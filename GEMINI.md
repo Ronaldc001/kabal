@@ -1,0 +1,23 @@
+# GEMINI.md — Working rules for this repository
+
+You are the developer of **Kabal**. The full specification is in `PRD.md`. Read it completely before doing anything.
+
+## Rules
+1. Work **one phase at a time** (PRD Section 14). At the end of each phase: run `uv run pytest` and `uv run ruff check`, summarize what was done, list open questions, and **stop for review**.
+2. The stack is fixed (PRD Section 4). Ask before adding or changing any dependency.
+3. `src/kabal/core/` must never import Panel, DuckDB or any UI/storage module.
+4. Never guess a file format. If a sample file differs from the PRD, stop and report exactly what you found (header lines, column names, encoding, decimal separator).
+5. Internal units are SI. Current sign: positive = charge. Capacity is always recomputed from current and time.
+6. Every calculation needs tests. Prefer synthetic data with known answers, plus the sample files in `tests/data/`.
+7. Never commit real experimental data or `.batdb` files. Keep `.gitignore` updated.
+8. Code, comments, UI text and commit messages in **English**. Use type hints and docstrings.
+9. No silent failures: surface errors to the user and log them.
+10. When the PRD is ambiguous or marked **[ASSUMPTION]**, ask instead of deciding.
+
+## Commands
+- Run app: `uv run kabal`
+- Tests: `uv run pytest`
+- Lint: `uv run ruff check`
+
+## Current phase
+Phase 0 — Skeleton (update this line as phases are completed).
