@@ -160,15 +160,27 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 | `technique` | `cycling`, `cv`, `eis`, `unknown` |
 | `instrument` | `biologic`, `maccor`, `generic` |
 | `source_filename`, `file_hash` (SHA-256), `import_date` | |
+| `mass_type` | `"active"` or `"composite"` (user-selectable; the EC-Lab mass field may hold either). If `"composite"`, `active_mass_g = composite_mass_g × active_fraction` |
 | `composite_mass_g` | Mass of the composite electrode, if known |
 | `active_fraction` | 0–1, fraction of active material in the composite **[ASSUMPTION]** |
 | `active_mass_g` | Either read directly or `composite_mass_g × active_fraction` |
 | `mass_source` | `file`, `user`, `inherited_from_sample`, `none` |
 | `mass_confirmed` | bool — false until the user confirms a value read from a file |
+| `theoretical_capacity_mAh_g` | Theoretical specific capacity, used to compute C-rate |
+| `theoretical_capacity_source` | `file`, `user`, `inherited_from_sample`, `none` |
+| `theoretical_capacity_confirmed` | bool — false until the user confirms a value read from a file |
+| `nominal_capacity_mAh` | Nominal cell capacity (from EC-Lab battery capacity field if present) |
+| `nominal_capacity_source` | `file`, `user`, `inherited_from_sample`, `none` |
+| `nominal_capacity_confirmed` | bool — false until the user confirms a value read from a file |
+| `c_rate` | Derived from applied current and capacity when possible |
+| `c_rate_source` | `file`, `user`, `inherited_from_sample`, `none` |
+| `c_rate_confirmed` | bool — false until confirmed if read from file |
 | `area_cm2` | Electrode area (for areal capacity) |
 | `first_half_cycle` | `charge` or `discharge` — auto-detected, user-overridable |
 | `tags`, `notes` | Free text |
 | `parser_warnings` | List of strings produced at import |
+
+*Note on metadata provenance:* Each of these fields (`mass`, `mass_type`, `theoretical_capacity_mAh_g`, `nominal_capacity_mAh`, `c_rate`) has a `*_source` (`file`, `user`, `inherited_from_sample`, `none`) and `*_confirmed` flag, following the same logic as mass.
 
 ### 6.3 Cycle definition **[ASSUMPTION]**
 - Detect the direction of the first non-rest half-cycle and store it in `first_half_cycle`.
@@ -200,7 +212,9 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - Typical columns: `time/s`, `Ewe/V`, `I/mA` or `<I>/mA`, `(Q-Qo)/mA.h`, `cycle number`, `ox/red`, `mode`, `Ns`. Match column names flexibly; tolerate variants.
 - **Encoding:** usually Windows-1252/Latin-1, not UTF-8.
 - **Decimal separator:** may be a comma when exported on a PC with German/European locale. Detect and handle.
-- **Mass:** look for header lines mentioning the mass of active material / characteristic mass (with units). If found → `mass_source = file`, `mass_confirmed = false`. If zero or unparseable → treat as missing.
+- **Mass and header metadata:** look for header lines mentioning the mass of active material / characteristic mass (with units). If found → `mass_source = file`, `mass_confirmed = false`. If zero or unparseable → treat as missing.
+  - Also extract battery capacity (`nominal_capacity_mAh`), molecular weight, electrons transferred and similar header fields when present (`*_source = file`, `*_confirmed = false`).
+  - Missing fields must not cause errors; mark them as source `"none"`.
 - Validate everything against the sample files in `tests/data/`.
 
 ### 7.3 BioLogic `.mpr` (binary)
@@ -316,7 +330,7 @@ Additional rules:
 ## 11. User interface (English)
 
 ### 11.1 Layout
-- **Left sidebar — Catalog:** search box, filters (technique, tag, sample), dataset list with checkboxes for selection, import button, project menu.
+- **Left sidebar — Catalog:** search box, filters (technique, tag, sample), dataset list with checkboxes for selection (datasets with missing required fields show a ⚠ icon with hover tooltip), import button, project menu.
 - **Main area — Tabs:** `Profiles` · `dQ/dV` · `Efficiency` · `Data` (raw table preview + summary table).
 - **Right panel — Parameters:** context-sensitive controls for the active tab (cycle selector, units, smoothing, ΔV, reference cycle, charge/discharge toggles).
 - **Warning banners** appear above the plot area.
@@ -330,6 +344,14 @@ Additional rules:
 ### 11.3 Import dialog
 - Lists the selected files with detected instrument, technique, confidence, mass found (yes/no) and warnings.
 - The user can correct the technique, assign a sample and enter mass/area before confirming.
+
+### 11.4 Field status in metadata editors
+Applies to all metadata editors (import dialog and dataset metadata panel):
+- **RED border + red label:** field is missing and required by at least one analysis.
+- **AMBER border:** value read from file but not confirmed by the user.
+- **Normal:** confirmed or entered by the user.
+- **Catalog list indicator:** show a ⚠ icon next to any dataset with at least one RED field. Hovering the icon shows a tooltip listing the missing fields.
+- **Accessibility:** colors must also be distinguishable without color alone (icon + text label).
 
 ---
 
@@ -380,6 +402,6 @@ Each phase ends with passing tests and Ronal's review.
 
 - [ ] Provide sample files in `tests/data/` (at least one `.mpt`, one `.mpr`, one Maccor `.txt`; ideally one charge-first and one discharge-first cell).
 - [ ] Confirm the current sign convention (6.1) and cycle definition (6.3).
-- [ ] Confirm whether EC-Lab mass fields in the lab typically hold composite or active mass.
+- [x] Confirm whether EC-Lab mass fields in the lab typically hold composite or active mass. *(Resolved: added `mass_type` selector ["active" or "composite"] in Section 6.2; if composite, active mass is derived using `active_fraction`).*
 - [ ] Confirm the default reference cycle for retention (9.3).
 - [ ] Confirm the plot theme preferences (fonts, sizes) for publication figures.
