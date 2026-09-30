@@ -1,14 +1,35 @@
 [project]
 name = "kabal"
 version = "0.1.0"
-description = "Add your description here"
+description = "Straight to the insight — Battery cycling analysis and visualization"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "duckdb>=1.0.0",
+    "galvani>=0.4.0",
+    "numpy>=1.26.0",
+    "pandas>=2.2.0",
+    "panel>=1.4.0",
+    "plotly>=5.20.0",
+    "scipy>=1.12.0",
+]
 
 [project.scripts]
-kabal = "kabal:main"
+kabal = "kabal.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.4.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.21,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

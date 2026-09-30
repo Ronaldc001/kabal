@@ -1,0 +1,3 @@
+@echo off
+echo Starting Kabal...
+uv run kabal
