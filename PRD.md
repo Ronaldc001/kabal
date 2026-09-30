@@ -146,6 +146,7 @@ All parsers convert to this schema. **Internal units are SI**; conversion to dis
 | `cycle` | int | – | Derived (see 6.3), starts at 1 |
 | `capacity_Ah` | float | Ah | Derived: `∫|I|dt`, **reset to 0 at the start of each half-cycle**, always positive |
 | `energy_Wh` | float | Wh | Derived: `∫|V·I|dt`, reset per half-cycle |
+| `c_rate` | float | – | Derived per half-cycle: `|mean current| / nominal capacity` (from `nominal_capacity_mAh`, or `theoretical_capacity_mAh_g × active_mass_g`). If neither is available, `c_rate` is NaN. Displayed in the UI as the nearest common fraction label (e.g. "C/20", "C/10", "C/5", "1C", "2C"). |
 | `temperature_C` | float | °C | Optional |
 
 Capacity and energy are **always recomputed** from `current_A` and `time_s`. The instrument's own capacity column, if present, is kept as `instrument_capacity_Ah` for cross-checking only (see 13.2).
@@ -172,15 +173,13 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 | `nominal_capacity_mAh` | Nominal cell capacity (from EC-Lab battery capacity field if present) |
 | `nominal_capacity_source` | `file`, `user`, `inherited_from_sample`, `none` |
 | `nominal_capacity_confirmed` | bool — false until the user confirms a value read from a file |
-| `c_rate` | Derived from applied current and capacity when possible |
-| `c_rate_source` | `file`, `user`, `inherited_from_sample`, `none` |
-| `c_rate_confirmed` | bool — false until confirmed if read from file |
+| `header_extra` | dict — other parsed header values (molecular weight, electrons transferred, etc.) not currently used by analyses |
 | `area_cm2` | Electrode area (for areal capacity) |
 | `first_half_cycle` | `charge` or `discharge` — auto-detected, user-overridable |
 | `tags`, `notes` | Free text |
 | `parser_warnings` | List of strings produced at import |
 
-*Note on metadata provenance:* Each of these fields (`mass`, `mass_type`, `theoretical_capacity_mAh_g`, `nominal_capacity_mAh`, `c_rate`) has a `*_source` (`file`, `user`, `inherited_from_sample`, `none`) and `*_confirmed` flag, following the same logic as mass.
+*Note on metadata provenance:* Each of these fields (`mass`, `mass_type`, `theoretical_capacity_mAh_g`, `nominal_capacity_mAh`) has a `*_source` (`file`, `user`, `inherited_from_sample`, `none`) and `*_confirmed` flag, following the same logic as mass.
 
 ### 6.3 Cycle definition **[ASSUMPTION]**
 - Detect the direction of the first non-rest half-cycle and store it in `first_half_cycle`.
@@ -212,9 +211,10 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - Typical columns: `time/s`, `Ewe/V`, `I/mA` or `<I>/mA`, `(Q-Qo)/mA.h`, `cycle number`, `ox/red`, `mode`, `Ns`. Match column names flexibly; tolerate variants.
 - **Encoding:** usually Windows-1252/Latin-1, not UTF-8.
 - **Decimal separator:** may be a comma when exported on a PC with German/European locale. Detect and handle.
-- **Mass and header metadata:** look for header lines mentioning the mass of active material / characteristic mass (with units). If found → `mass_source = file`, `mass_confirmed = false`. If zero or unparseable → treat as missing.
-  - Also extract battery capacity (`nominal_capacity_mAh`), molecular weight, electrons transferred and similar header fields when present (`*_source = file`, `*_confirmed = false`).
-  - Missing fields must not cause errors; mark them as source `"none"`.
+- **Mass and header metadata:** look for header lines mentioning the mass of active material / characteristic mass (with units). If found → `mass_source = file`, `mass_confirmed = false`. If zero or unparseable → treat as missing (`mass_source = none`).
+  - Also extract battery capacity (`nominal_capacity_mAh`, `nominal_capacity_source = file`, `nominal_capacity_confirmed = false`). If missing → `nominal_capacity_source = none`.
+  - Store other parsed header values (molecular weight, electrons transferred, etc.) in `header_extra` (dict). Missing fields must not cause errors.
+  - If the EC-Lab header contains programmed C-rate settings, parse them into `header_extra` and use them to cross-check computed values; add a parser warning if they differ by more than 10%.
 - Validate everything against the sample files in `tests/data/`.
 
 ### 7.3 BioLogic `.mpr` (binary)
@@ -289,8 +289,9 @@ Cycle selection and multi-dataset overlay follow the same rules as 9.1.
 Handle edge cases: half-cycles with fewer points than the smoothing window (skip with a warning), incomplete last cycle, flat plateaus.
 
 ### 9.3 Efficiency and cycle summary
-Build a per-cycle summary table: `cycle`, `Q_charge`, `Q_discharge`, `E_charge`, `E_discharge`, `CE`, `EE`, `retention`.
+Build a per-cycle summary table: `cycle`, `c_rate`, `Q_charge`, `Q_discharge`, `E_charge`, `E_discharge`, `CE`, `EE`, `retention`.
 
+- **C-rate display:** `c_rate` is displayed as the nearest common fraction label (e.g. "C/20", "C/10", "C/5", "1C", "2C").
 - **Coulombic efficiency** (depends on `first_half_cycle`):
   - Starts with charge: `CE = Q_discharge / Q_charge` (same cycle).
   - Starts with discharge: `CE = Q_charge / Q_discharge` (same cycle).
