@@ -56,6 +56,7 @@ Battery researchers generate many files per week (galvanostatic cycling, CV, EIS
 - Cloud sync, multi-user, authentication.
 - Native binary formats other than `.mpr` (Maccor `.raw`, Neware `.nda`, Arbin `.res`).
 - Web/Pyodide build and `.exe` packaging (future phases; see Section 4.3).
+- Control cell background subtraction: subtracting a control cell's capacity contribution from an active cell (same electrolyte, matched current) to isolate the active material's capacity (future feature).
 
 EIS, CV and OCV files **must still import** into the catalog (labeled by technique), showing the message: *"Analysis for this technique is not available yet."*
 
@@ -148,7 +149,7 @@ All parsers convert to this schema. **Internal units are SI**; conversion to dis
 | `cycle` | int | – | Derived (see 6.3), starts at 1 |
 | `capacity_Ah` | float | Ah | Derived: `∫|I|dt`, **reset to 0 at the start of each half-cycle**, always positive |
 | `energy_Wh` | float | Wh | Derived: `∫|V·I|dt`, reset per half-cycle |
-| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. For every programmed step (`Ns`), determine `current_mode` (`"manual"` for `Apply I/C: I` or `"c_rate"` for `Apply I/C: C`). If EC-Lab used `Apply I/C: C` with a C/N setting, use the instrument's basis. If current was set manually (`Apply I/C: I`), basis is `theoretical_capacity_mAh_g × active_mass_g` (from user/sample metadata). Filename hints (e.g. "0p05C") may only suggest a basis (`|I| / 0.05`) as an amber, unconfirmed suggestion (never applied silently). Files without programming info use the theoretical basis. If no basis is available, `c_rate` is NaN plus a warning. Store `current_mode` and `c_rate_basis_mAh` in `header_extra`, displayed next to C-rate in UI (e.g. "C/20 · manual current"). Displayed as nearest fraction ("C/20", "C/10", "1C", etc.). |
+| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. For every programmed step (`Ns`), determine `current_mode` (`"manual"` for `Apply I/C: I` or `"c_rate"` for `Apply I/C: C`). If EC-Lab used `Apply I/C: C` with a C/N setting, use the instrument's basis. If current was set manually (`Apply I/C: I`), basis is `theoretical_capacity_mAh_g × active_mass_g` (from user/sample metadata). Filename hints (e.g. "0p05C") may only suggest a basis (`|I| / 0.05`) as an amber, unconfirmed suggestion (never applied silently). Files without programming info use the theoretical basis. If no basis is available, `c_rate` is NaN plus a warning. Store `current_mode` and `c_rate_basis_mAh` in `header_extra`, displayed next to C-rate in UI (e.g. "C/20 · manual current", or "C/20 · matched current" for control cells where the current was set manually to match an active cell). Displayed as nearest fraction ("C/20", "C/10", "1C", etc.). |
 | `temperature_C` | float | °C | Optional |
 
 Capacity and energy are **always recomputed** from `current_A` and `time_s`. The instrument's own capacity column, if present, is kept as `instrument_capacity_Ah` for cross-checking only (see 13.2).
@@ -160,6 +161,7 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 | `dataset_id` | UUID |
 | `name` | Editable display name (default: filename stem) |
 | `sample_id` | Links to a sample record (optional) |
+| `cell_role` | `"active"` (default) or `"control"` — inherited from sample, user-overridable |
 | `technique` | `cycling`, `cv`, `eis`, `ocv`, `unknown` |
 | `instrument` | `biologic`, `maccor`, `generic` |
 | `source_filename`, `file_hash` (SHA-256), `import_date` | |
@@ -192,7 +194,7 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 - The instrument's own cycle number is stored as `instrument_cycle` but **not** used for analysis.
 
 ### 6.4 Sample records
-Samples group datasets (e.g. several cells of the same composition). Fields: `sample_id`, `name`, `composite_mass_g`, `active_fraction`, `area_cm2`, `tags`, `notes`. Datasets without their own mass **inherit** it from their sample.
+Samples group datasets (e.g. several cells of the same composition). Fields: `sample_id`, `name`, `cell_role` (`"active"` [default] or `"control"`), `composite_mass_g`, `active_fraction`, `area_cm2`, `tags`, `notes`. Datasets without their own mass or role **inherit** them from their sample.
 
 ### 6.5 Experiment linking
 
@@ -320,6 +322,7 @@ All analysis functions live in `core/analysis/`, are pure functions, and are uni
 - **Nominal:** voltage (V) vs capacity (mAh).
 - **Specific:** voltage vs mAh/g (requires active mass).
 - **Areal:** voltage vs mAh/cm² (requires area).
+- **Control cells (`cell_role = "control"`):** Cells containing no active material (e.g. CNF + electrolyte only, to measure electrolyte degradation). Default capacity display is absolute (mAh) or areal (mAh/cm²). Specific capacity is allowed only with an explicitly chosen reference mass, clearly labeled in axes and legends (e.g. "mAh/g (per composite mass)"). Show an info banner: *"Control cell — no active material."*
 - Capacity resets at each half-cycle (from 6.1).
 - **Cycle selector:** explicit list (`1, 2, 5, 10`), ranges (`1-10`), "every Nth", first/last.
 - Show charge, discharge, or both.
@@ -360,6 +363,7 @@ Build a per-cycle summary table: `cycle`, `c_rate`, `Q_charge`, `Q_discharge`, `
 
 Every plot declares its requirements. Before rendering, `core/requirements.py` returns one of:
 - **READY** — plot is shown.
+- **INFO** — plot is shown with a neutral/blue informational banner (e.g. *"Control cell — no active material"*).
 - **WARNING** — plot is shown with a yellow banner (e.g. unconfirmed mass).
 - **BLOCKED** — plot is **not** shown. A panel explains what is missing and offers a direct action button.
 
@@ -373,6 +377,8 @@ Every plot declares its requirements. Before rendering, `core/requirements.py` r
 | Coulombic efficiency | ≥ 1 complete cycle | BLOCKED: *"No complete cycle found."* |
 | Energy efficiency | + voltage and current over time | BLOCKED if not integrable |
 | Any plot using mass read from file | `mass_confirmed = true` | WARNING: *"Mass read from file header ({value}) — please confirm. [Confirm] [Edit]"* |
+| Specific profile (control cell) | explicitly selected reference mass | BLOCKED: *"Control cell has no active material. Select reference mass (e.g. composite mass) to display specific capacity."* |
+| Any plot for control cell | `cell_role = "control"` | INFO: *"Control cell — no active material."* |
 
 Additional rules:
 - When several datasets are selected and only some meet the requirements, plot those and list the excluded ones with the reason.
