@@ -45,7 +45,7 @@ Battery researchers generate many files per week (galvanostatic cycling, CV, EIS
 
 ### In scope (MVP)
 - Import: BioLogic EC-Lab `.mpr` and `.mpt`, Maccor `.txt`, generic `.csv`/`.txt` via a column mapper.
-- Technique detection (GCPL/cycling, CV, EIS). Only **cycling** gets analyses in the MVP.
+- Technique detection (GCPL/cycling, CV, EIS, OCV). Only **cycling** gets analyses in the MVP.
 - Local catalog in a single project file.
 - Analyses: charge/discharge profiles (nominal, specific, areal), dQ/dV, coulombic and energy efficiency, capacity retention.
 - Requirements-and-warnings system for all plots.
@@ -57,7 +57,7 @@ Battery researchers generate many files per week (galvanostatic cycling, CV, EIS
 - Native binary formats other than `.mpr` (Maccor `.raw`, Neware `.nda`, Arbin `.res`).
 - Web/Pyodide build and `.exe` packaging (future phases; see Section 4.3).
 
-EIS and CV files **must still import** into the catalog (labeled by technique), showing the message: *"Analysis for this technique is not available yet."*
+EIS, CV and OCV files **must still import** into the catalog (labeled by technique), showing the message: *"Analysis for this technique is not available yet."*
 
 ---
 
@@ -108,6 +108,7 @@ kabal/
 │  │  │  ├─ maccor_txt.py
 │  │  │  └─ generic_table.py
 │  │  ├─ segmentation.py   # half-cycles, cycles, step types
+│  │  ├─ linking.py        # experiment auto-linking and merging
 │  │  ├─ analysis/
 │  │  │  ├─ profiles.py
 │  │  │  ├─ dqdv.py
@@ -158,7 +159,7 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 | `dataset_id` | UUID |
 | `name` | Editable display name (default: filename stem) |
 | `sample_id` | Links to a sample record (optional) |
-| `technique` | `cycling`, `cv`, `eis`, `unknown` |
+| `technique` | `cycling`, `cv`, `eis`, `ocv`, `unknown` |
 | `instrument` | `biologic`, `maccor`, `generic` |
 | `source_filename`, `file_hash` (SHA-256), `import_date` | |
 | `mass_type` | `"active"` or `"composite"` (user-selectable; the EC-Lab mass field may hold either). If `"composite"`, `active_mass_g = composite_mass_g × active_fraction` |
@@ -192,16 +193,58 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 ### 6.4 Sample records
 Samples group datasets (e.g. several cells of the same composition). Fields: `sample_id`, `name`, `composite_mass_g`, `active_fraction`, `area_cm2`, `tags`, `notes`. Datasets without their own mass **inherit** it from their sample.
 
+### 6.5 Experiment linking
+
+EC-Lab's *Modulo Bat* (MB) and linked-technique mode splits one physical experiment across several files — e.g. one file for charge half-cycles, another for discharge, with PEIS files inserted between them. These must be reunited to produce complete cycles.
+
+#### 6.5.1 Experiment entity
+An **experiment** groups datasets that belong to the same physical cell run. Stored in the catalog (table `experiments`) with fields: `experiment_id` (UUID), `name` (editable, default from shared filename base), `merged_dataset_id` (the combined cycling dataset, if any), `link_confidence` (float 0–1), `notes`.
+**Membership:** Membership lives only in the `experiment_members` table (`experiment_id`, `dataset_id`, `sequence_order`) as the single source of truth. A dataset belongs to at most one experiment.
+
+#### 6.5.2 Auto-linking (confidence score)
+Linking uses a **composite confidence score** from several cues — never a single one:
+
+| Cue | Weight | Description |
+|-----|--------|-------------|
+| **Absolute time** | Strongest | File start datetime (from header) + relative time. Members of one experiment interleave in time without overlapping. |
+| **Filename pattern** | Strong | Same base name, sequential technique index, same channel. EC-Lab linked-technique naming: `{base}__{NN}_{TECHNIQUE}_{CHANNEL}.{ext}` (e.g. `…XCL08__01_OCV_C04.mpr`, `…XCL08__02_PEIS_C04.mpr`, `…XCL08__03_MB_C04.txt`). |
+| **Same channel** | Medium | Same potentiostat channel identifier (e.g. `C04`). |
+| **Same cell metadata** | Medium | Matching mass, sample name, comments in file headers. |
+| **Complementary current sign** | Supporting | One file contains only charge half-cycles, another only discharge — together they form complete cycles. |
+
+#### 6.5.3 Merging
+- **Tolerate missing members and time gaps:** Experiments must tolerate missing members and time gaps. For example, an OCV file (e.g. 16 h) may not be imported, so the timeline starts at ~16.5 h. A valid experiment does not need to start at t = 0.
+- **Time handling:** Before merging, detect per file whether the relative time column restarts near 0 or is already continuous from experiment start (e.g. the MB `.txt` sample starts at ~16.5 h). Only add the file start datetime when needed, so time is never double-counted. Add a test for both cases.
+- Build a **combined cycling dataset** by collecting all cycling half-cycles from the experiment's member datasets and ordering them by absolute time.
+- Run normal segmentation (Section 6.3) on the merged timeline to assign `half_cycle`, `cycle`, `capacity_Ah`, `energy_Wh`, `c_rate`.
+- The merged dataset is a new dataset entry that references its source datasets via `experiment_members`. The source datasets remain unchanged in the catalog.
+- If a source dataset is reprocessed, the merged dataset is re-merged automatically.
+
+#### 6.5.4 Linking behavior
+- **High confidence:** link automatically and notify the user (non-modal banner: *"Linked 3 files into experiment '{name}'."*).
+- **Ambiguous** (several candidate matches or low confidence): show the proposed grouping in the import dialog and let the user confirm or reassign. **Never merge silently when ambiguous.**
+- The user can **manually link or unlink** datasets at any time via the catalog UI.
+
+#### 6.5.5 PEIS and OCV files in experiments
+PEIS and OCV files are imported and attached to the experiment with their absolute time, so a future EIS phase can associate each spectrum with its cycle position and state (after charge / after discharge), and OCV rest periods are documented. **No EIS or OCV analysis in the MVP** — only import, time-stamp, and attachment to the experiment.
+
 ---
 
 ## 7. Input formats and detection
 
 ### 7.1 Detection pipeline (`detect.py`)
-1. By extension and signature: `.mpr` → BioLogic binary; `.mpt` or text starting with the EC-Lab header marker → BioLogic text; text with Maccor-style header/columns → Maccor; anything else tabular → generic.
-2. By content (technique):
+1. **Format/Instrument detection:** Both BioLogic headerless exports and Maccor exports use the `.txt` extension. Format detection must be based on content signatures (column names, current sign convention, header structure), never on file extension alone:
+   - `.mpr` → BioLogic binary (galvani signature).
+   - `.mpt` or text starting with the EC-Lab header marker (`Nb header lines`) → BioLogic text (`biologic_mpt`).
+   - Headerless `.txt` matching BioLogic column conventions (`time/s`, `Ewe/V`, `I/mA`, `ox/red`, etc.) → BioLogic text (`biologic_txt`).
+   - Text with Maccor-style header/columns (e.g. `Rec#`, `Cycle`, `Step`, `TestTime`, `Amps`, `Volts`, `State`) → Maccor (`maccor_txt`).
+   - Anything else tabular → generic.
+   *(Acceptance test in Phase 1b: each `.txt` sample in `tests/data/` is classified as the correct instrument.)*
+2. **Technique detection:** By content:
    - Frequency column present → `eis`.
    - Linear potential sweep with direction reversals and no constant-current steps → `cv`.
-   - Constant-current segments with alternating sign → `cycling`.
+   - Near-zero current with no applied steps → `ocv`.
+   - Constant-current segments with alternating sign (or constant current half-cycles) → `cycling`.
 3. If confidence is low, **ask the user** in the import dialog. Never silently guess.
 
 Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
@@ -247,12 +290,12 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - Store a `schema_version`; include a migration mechanism from day one.
 
 ### 8.2 Tables
-- `samples`, `datasets` (metadata), `timeseries` (keyed by `dataset_id`), `raw_files` (original file bytes as a blob, for reprocessing), `mapping_profiles`, `app_meta`.
+- `samples`, `experiments` (experiment metadata, `link_confidence`, `merged_dataset_id`, notes), `experiment_members` (single source of truth for dataset membership: `experiment_id`, `dataset_id`, `sequence_order`; a dataset belongs to at most one experiment), `datasets` (metadata, including optional `sample_id`), `timeseries` (keyed by `dataset_id`), `raw_files` (original file bytes as a blob, for reprocessing), `mapping_profiles`, `app_meta`.
 
 ### 8.3 Catalog operations
 - Batch import via multi-file picker and drag & drop, with a progress bar. Processing must not freeze the UI.
 - Duplicate detection by `file_hash`: warn and offer *skip* or *import anyway*.
-- Rename, delete (with confirmation), edit metadata, assign to a sample, add tags.
+- Rename, delete (with confirmation), edit metadata, assign to a sample, link/unlink experiments, add tags.
 - **Reprocess**: re-run the parser on the stored raw file (useful after parser fixes).
 - Search and filter by name, tag, technique, sample, instrument.
 - Export a dataset's canonical time series and derived tables to CSV.
@@ -331,7 +374,7 @@ Additional rules:
 ## 11. User interface (English)
 
 ### 11.1 Layout
-- **Left sidebar — Catalog:** search box, filters (technique, tag, sample), dataset list with checkboxes for selection (datasets with missing required fields show a ⚠ icon with hover tooltip), import button, project menu.
+- **Left sidebar — Catalog:** search box, filters (technique, tag, sample, experiment), dataset list with checkboxes for selection (datasets with missing required fields show a ⚠ icon with hover tooltip), import button, project menu. **Experiment display:** show the merged dataset by default; its source datasets appear collapsed under the experiment, so the same data cannot be selected twice by accident. Allows manual linking/unlinking of datasets to experiments.
 - **Main area — Tabs:** `Profiles` · `dQ/dV` · `Efficiency` · `Data` (raw table preview + summary table).
 - **Right panel — Parameters:** context-sensitive controls for the active tab (cycle selector, units, smoothing, ΔV, reference cycle, charge/discharge toggles).
 - **Warning banners** appear above the plot area.
@@ -343,8 +386,8 @@ Additional rules:
 - Export: PNG (300 dpi) and SVG, with user-set width/height.
 
 ### 11.3 Import dialog
-- Lists the selected files with detected instrument, technique, confidence, mass found (yes/no) and warnings.
-- The user can correct the technique, assign a sample and enter mass/area before confirming.
+- Lists the selected files with detected instrument, technique, confidence, mass found (yes/no) and warnings. Shows proposed experiment auto-linkings for review/confirmation or manual reassignment.
+- The user can correct the technique, assign a sample, review experiment links, and enter mass/area before confirming.
 
 ### 11.4 Field status in metadata editors
 Applies to all metadata editors (import dialog and dataset metadata panel):
@@ -388,10 +431,12 @@ Each phase ends with passing tests and Ronal's review.
 | Phase | Deliverable | Acceptance criteria |
 |---|---|---|
 | 0 — Skeleton | Repo structure, `pyproject.toml`, `uv run kabal` opens an empty Panel app, start scripts, ruff + pytest configured | App launches; empty test suite runs |
-| 1 — Parsers | `.mpt`, `.mpr`, Maccor `.txt` parsers → canonical model; segmentation; detection | All sample files parse; validation reports generated; 0.5 % capacity cross-check passes |
+| 1a — BioLogic parsers | BioLogic parsers (`.mpt`, `.mpr`, headerless `.txt`) → canonical model; segmentation; technique detection | Validation reports for BioLogic samples; 0.5 % capacity cross-check passes |
+| 1b — Maccor parser | Maccor `.txt` parser → canonical model; content-based format detection | Validation report for the Maccor sample; 0.5 % capacity cross-check passes; every `.txt` sample in `tests/data/` classified as the correct instrument |
+| 1c — Experiment linking | Experiment linking and merging logic (`core/linking.py`) | Complementary half-cycles linked and merged; time-gap and continuous-time tests pass |
 | 2 — Generic importer | CSV/TXT sniffing + column mapper logic + mapping profiles (core only) | Tests with synthetic CSVs in several locales |
-| 3 — Storage | DuckDB project file, schema, catalog CRUD, raw file storage, reprocess, duplicates | Create → import → close → reopen restores everything |
-| 4 — UI shell | Catalog sidebar, import dialog (incl. column mapper UI), metadata editing, requirements banners | Full import flow works with sample files |
+| 3 — Storage | DuckDB project file, schema (including experiments and experiment_members tables, samples, datasets, timeseries), catalog CRUD, raw file storage, reprocess, duplicates | Create → import → close → reopen restores everything |
+| 4 — UI shell | Catalog sidebar, import dialog (incl. column mapper UI), experiment link confirmation/editing UI in import dialog and catalog, metadata editing, requirements banners | Full import flow works with sample files; experiment linking review and manual link/unlink work |
 | 5 — Profiles | Profiles tab with all options from 9.1 | Correct plots for single and multiple datasets |
 | 6 — dQ/dV | dQ/dV tab with all options from 9.2 | Synthetic plateau test passes; UI controls update the plot live |
 | 7 — Efficiency | Summary table, CE/EE/retention plots | Matches the approved validation reports |
