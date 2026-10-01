@@ -148,7 +148,7 @@ All parsers convert to this schema. **Internal units are SI**; conversion to dis
 | `cycle` | int | – | Derived (see 6.3), starts at 1 |
 | `capacity_Ah` | float | Ah | Derived: `∫|I|dt`, **reset to 0 at the start of each half-cycle**, always positive |
 | `energy_Wh` | float | Wh | Derived: `∫|V·I|dt`, reset per half-cycle |
-| `c_rate` | float | – | Derived per half-cycle: `|mean current| / nominal capacity` (from `nominal_capacity_mAh`, or `theoretical_capacity_mAh_g × active_mass_g`). If neither is available, `c_rate` is NaN. Displayed in the UI as the nearest common fraction label (e.g. "C/20", "C/10", "C/5", "1C", "2C"). |
+| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. `c_rate` must be computed against the capacity basis the instrument actually used when it can be determined from the header (e.g. programmed C/N or C-rate settings relative to applied current, or theoretical/nominal capacity matching programmed current); otherwise use `nominal_capacity_mAh` (or `theoretical_capacity_mAh_g × active_mass_g`) and add a warning. The chosen basis is stored in `header_extra["c_rate_basis_mAh"]` and displayed next to the C-rate in the UI. Displayed in the UI as the nearest common fraction label (e.g. "C/20", "C/10", "C/5", "1C", "2C"). If no capacity basis is available, `c_rate` is NaN. |
 | `temperature_C` | float | °C | Optional |
 
 Capacity and energy are **always recomputed** from `current_A` and `time_s`. The instrument's own capacity column, if present, is kept as `instrument_capacity_Ah` for cross-checking only (see 13.2).
