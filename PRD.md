@@ -105,6 +105,7 @@ kabal/
 │  │  ├─ parsers/
 │  │  │  ├─ biologic_mpt.py
 │  │  │  ├─ biologic_mpr.py
+│  │  │  ├─ biologic_txt.py
 │  │  │  ├─ maccor_txt.py
 │  │  │  └─ generic_table.py
 │  │  ├─ segmentation.py   # half-cycles, cycles, step types
@@ -265,12 +266,21 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - If the mass cannot be extracted, set `mass_source = none` and add a warning. Do not reverse-engineer undocumented binary fields in the MVP.
 
 ### 7.4 Maccor `.txt`
-- Tab-delimited export with metadata header lines before the column header row. Detect where the table starts.
-- Typical columns: record number, cycle, step, test time, step time, Amp-hr, Watt-hr, Amps, Volts, State. Names vary by export template; match flexibly.
-- Numbers may contain **thousands separators**.
-- Current is usually a positive magnitude plus a **State** column (charge/discharge/rest); convert to the signed convention in 6.1.
-- Test time may be in a `d hh:mm:ss`-style format; parse to seconds.
-- Mass is usually absent → `mass_source = none`.
+- **Metadata header:** Tab-delimited key-value header (e.g. `Name:`, `Channel:`, `Tester`, `Procedure`, `Description`, `Started`, `SCap`, `C Rate`, `Comment:`).
+  - Extract `Comment:` for active mass (e.g. `...CAM 2mg` → `active_mass_g = 0.002`, `mass_source = file`, `mass_confirmed = false`). If absent, `mass_source = none`.
+  - Extract nominal capacity / C-rate references (`SCap`, `C Rate`) into `header_extra` / `nominal_capacity_mAh`.
+- **Table structure & Units row:**
+  - Header row with column names (`Rec`, `Time`, `Voltage`, `Current` or variants like `Rec#`, `Cycle`, `Step`, `TestTime`, `Amps`, `Volts`, `State`).
+  - Followed optionally by a **units row** (e.g. `[h]`, `[V]`, `[A]`), which must be detected and stripped from data rows.
+- **Columns & Variants:**
+  - *Minimal export (observed in sample):* 4 columns (`Rec`, `Time`, `Voltage`, `Current`). No `State`, `Cycle`, `Step`, `Amp-hr`, or `Watt-hr` columns.
+  - *Full export:* columns include `Cycle`, `Step`, `State` (C/D/R), `Amp-hr`, `Watt-hr`.
+- **Time format:** `Time` may be decimal hours (`[h]`, convert to SI seconds `time_s = Time * 3600`) or in `d hh:mm:ss` format.
+- **Numbers & Separators:** Standard decimal `.` (dot); tolerate thousands separators if present in other templates.
+- **Current sign convention & Segmentation:**
+  - When `State` column is present: use state (`C` → positive, `D` → negative, `R` → 0).
+  - When `State` column is absent and current is strictly positive magnitude: sign and half-cycles are inferred from voltage direction during CC cycling as a **fallback only** (rising voltage = charge / positive current, falling voltage = discharge / negative current, zero current = rest). When this fallback is used, add a parser warning: *"Charge/discharge inferred from voltage; re-export with State column for reliable results"*, and recommend exporting with a template that includes State, Cycle and Step.
+- **Capacity:** Derived from current and time per Section 6.1 (`∫|I|dt`); if the export contains an `Amp-hr` column, keep it as `instrument_capacity_Ah` for cross-checking.
 
 ### 7.5 Generic CSV/TXT (column mapper)
 - Sniff delimiter (`,` `;` tab), decimal separator and header row.
