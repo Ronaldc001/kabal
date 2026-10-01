@@ -1,0 +1,139 @@
+"""Canonical data model, metadata structures, and constants for Kabal.
+
+Per PRD Section 4.1 and Section 6:
+- Internal units are strictly SI (seconds, volts, amperes, ampere-hours, watt-hours).
+- Sign convention: positive current = charge (oxidation of working electrode),
+  negative current = discharge (reduction of working electrode).
+- Modules in core/ must never import Panel, DuckDB, or UI/storage libraries.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+# Canonical column names for time-series data
+TIME_COL = "time_s"
+VOLTAGE_COL = "voltage_V"
+CURRENT_COL = "current_A"
+STEP_INDEX_COL = "step_index"
+STEP_TYPE_COL = "step_type"
+HALF_CYCLE_COL = "half_cycle"
+CYCLE_COL = "cycle"
+CAPACITY_COL = "capacity_Ah"
+ENERGY_COL = "energy_Wh"
+C_RATE_COL = "c_rate"
+TEMPERATURE_COL = "temperature_C"
+
+CANONICAL_COLUMNS: list[str] = [
+    TIME_COL,
+    VOLTAGE_COL,
+    CURRENT_COL,
+    STEP_INDEX_COL,
+    STEP_TYPE_COL,
+    HALF_CYCLE_COL,
+    CYCLE_COL,
+    CAPACITY_COL,
+    ENERGY_COL,
+    C_RATE_COL,
+    TEMPERATURE_COL,
+]
+
+# Valid values for categorical fields
+TECHNIQUES = {"cycling", "cv", "eis", "ocv", "unknown"}
+INSTRUMENTS = {"biologic", "maccor", "generic", "unknown"}
+MASS_TYPES = {"active", "composite"}
+METADATA_SOURCES = {"file", "user", "inherited_from_sample", "none"}
+FIRST_HALF_CYCLES = {"charge", "discharge"}
+STEP_TYPES = {
+    "cc_charge",
+    "cc_discharge",
+    "cv_charge",
+    "cv_discharge",
+    "rest",
+    "other",
+}
+
+
+@dataclass
+class DatasetMetadata:
+    """Metadata record for an imported battery dataset."""
+
+    dataset_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    name: str = ""
+    sample_id: str | None = None
+    technique: str = "unknown"  # cycling, cv, eis, ocv, unknown
+    instrument: str = "unknown"  # biologic, maccor, generic
+    source_filename: str = ""
+    file_hash: str = ""  # SHA-256 hex digest
+    import_date: str = field(
+        default_factory=lambda: datetime.now(UTC).isoformat()
+    )
+
+    # Mass & composite properties
+    mass_type: str = "active"  # "active" or "composite"
+    composite_mass_g: float | None = None
+    active_fraction: float = 1.0  # Fraction of active material in composite (0-1)
+    active_mass_g: float | None = None
+    mass_source: str = "none"  # file, user, inherited_from_sample, none
+    mass_confirmed: bool = False
+
+    # Capacity & C-rate metadata
+    theoretical_capacity_mAh_g: float | None = None
+    theoretical_capacity_source: str = "none"
+    theoretical_capacity_confirmed: bool = False
+
+    nominal_capacity_mAh: float | None = None
+    nominal_capacity_source: str = "none"
+    nominal_capacity_confirmed: bool = False
+
+    # Programmed steps and C-rate basis info
+    # header_extra may contain:
+    # - "steps": dict/list of programmed steps (Ns) with current_mode ("manual" / "c_rate")
+    # - "c_rate_basis_mAh": float (effective capacity basis used)
+    # - "c_rate_basis_source": str ("instrument", "theoretical_user", "hint_unconfirmed", etc.)
+    header_extra: dict[str, Any] = field(default_factory=dict)
+
+    # Geometry & cycling configuration
+    area_cm2: float | None = None
+    first_half_cycle: str = "charge"  # "charge" or "discharge"
+    tags: list[str] = field(default_factory=list)
+    notes: str = ""
+    parser_warnings: list[str] = field(default_factory=list)
+
+
+def compute_file_sha256(file_path: str | Path) -> str:
+    """Compute SHA-256 hash of a file for duplicate detection."""
+    sha = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        while chunk := f.read(65536):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def create_empty_canonical_df() -> pd.DataFrame:
+    """Create an empty DataFrame with the canonical schema and proper dtypes."""
+    df = pd.DataFrame(
+        {
+            TIME_COL: pd.Series(dtype="float64"),
+            VOLTAGE_COL: pd.Series(dtype="float64"),
+            CURRENT_COL: pd.Series(dtype="float64"),
+            STEP_INDEX_COL: pd.Series(dtype="int64"),
+            STEP_TYPE_COL: pd.Series(
+                dtype=pd.CategoricalDtype(categories=sorted(STEP_TYPES))
+            ),
+            HALF_CYCLE_COL: pd.Series(dtype="int64"),
+            CYCLE_COL: pd.Series(dtype="int64"),
+            CAPACITY_COL: pd.Series(dtype="float64"),
+            ENERGY_COL: pd.Series(dtype="float64"),
+            C_RATE_COL: pd.Series(dtype="float64"),
+            TEMPERATURE_COL: pd.Series(dtype="float64"),
+        }
+    )
+    return df

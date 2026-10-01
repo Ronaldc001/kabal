@@ -3,3 +3,40 @@
 Note: Modules in core must remain purely computational and never import Panel,
 DuckDB, or any UI/storage components.
 """
+
+from kabal.core.detect import detect_file_format, detect_technique
+from kabal.core.model import (
+    C_RATE_COL,
+    CANONICAL_COLUMNS,
+    CAPACITY_COL,
+    CURRENT_COL,
+    CYCLE_COL,
+    ENERGY_COL,
+    HALF_CYCLE_COL,
+    STEP_INDEX_COL,
+    STEP_TYPE_COL,
+    TIME_COL,
+    VOLTAGE_COL,
+    DatasetMetadata,
+    compute_file_sha256,
+)
+from kabal.core.segmentation import segment_timeseries
+
+__all__ = [
+    "CANONICAL_COLUMNS",
+    "CAPACITY_COL",
+    "CURRENT_COL",
+    "CYCLE_COL",
+    "C_RATE_COL",
+    "ENERGY_COL",
+    "HALF_CYCLE_COL",
+    "STEP_INDEX_COL",
+    "STEP_TYPE_COL",
+    "TIME_COL",
+    "VOLTAGE_COL",
+    "DatasetMetadata",
+    "compute_file_sha256",
+    "detect_file_format",
+    "detect_technique",
+    "segment_timeseries",
+]

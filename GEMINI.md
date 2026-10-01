@@ -20,4 +20,4 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 0 — Skeleton (update this line as phases are completed).
+Phase 1b — Maccor .txt parser.
