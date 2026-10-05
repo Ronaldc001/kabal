@@ -215,14 +215,26 @@ EC-Lab's *Modulo Bat* (MB) and linked-technique mode splits one physical experim
 - **Channel (potentiostat hardware):** From header ("Run on channel : N") and the `C{nn}` in the EC-Lab suffix. Stored separately as `channel` (e.g. `4` or `47`). Never confuse channel with cell ID.
 
 An **experiment** groups datasets that belong to the same physical cell run. Stored in the catalog (table `experiments`) with fields:
-- `experiment_id`: unique internal ID matching `EXP-xxxx` (e.g. `EXP-04a1f28b`).
-- `name`: editable display name, defaulting to `"{batch} · {cell_id} · {start date YYYY-MM-DD}"` (omitting missing parts, e.g. `B24 · XCL08 · 2026-09-22`).
+- `experiment_id`: unique sequential internal ID matching `EXP-xxxx` (e.g. `EXP-0001`, `EXP-0002`).
+- `notebook_id`: optional, user-entered free text field linking the experiment to handwritten lab notes.
+  - Belongs to the experiment, not to individual datasets; all member files share it.
+  - Different from the internal `EXP-xxxx` ID, the batch and the `cell_id` (cells are reused; each physical run gets its own `notebook_id`).
+  - Warns (does not block) if the same `notebook_id` is already used by another experiment.
+  - Searchable and filterable in the catalog.
+  - When present, it leads the display name: `"{notebook_id} · {batch} · {cell_id} · {start date}"`.
+  - Never overwritten by reprocess (user data).
+- `name`: editable display name, defaulting to `"{notebook_id} · {batch} · {cell_id} · {start date YYYY-MM-DD}"` (omitting missing parts, e.g. `B24 · XCL08 · 2026-09-22`).
 - `base_name`: the full original shared filename base stored in metadata.
 - `batch`: optional string (e.g. `B24`).
+- `batch_source`: `"filename"` or `"user"`.
+- `batch_confirmed`: boolean (`false` = AMBER suggestion, `true` = confirmed).
 - `cell_id`: optional string (e.g. `XCL08`).
+- `cell_id_source`: `"filename"` or `"user"`.
+- `cell_id_confirmed`: boolean (`false` = AMBER suggestion, `true` = confirmed).
 - `channel`: optional int or string (e.g. `4`).
 - `merged_dataset_id`: the combined cycling dataset, if any.
 - `link_confidence`: float 0–1.
+- `is_ambiguous`: boolean.
 - `notes`: user notes.
 
 **Gap threshold & experiment separation:**
@@ -332,16 +344,32 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - Menu actions: **New project**, **Open project**, **Save a copy as…**
 - The file is self-contained and portable: copying it to another PC and opening it in the app must restore everything.
 - Store a `schema_version`; include a migration mechanism from day one.
+- **DuckDB file safety:**
+  - Always `CHECKPOINT` on close so no `.wal` file is left behind.
+  - On open, if a leftover `.wal` exists, recover and warn: *"Recovered leftover write-ahead log (.wal). Project was saved cleanly."*
+  - If the file is already open or locked by another process, show: *"This project is already open in another window or is locked by another program (e.g. sync)."*
 
 ### 8.2 Tables
-- `samples`, `experiments` (experiment metadata, `link_confidence`, `merged_dataset_id`, notes), `experiment_members` (single source of truth for dataset membership: `experiment_id`, `dataset_id`, `sequence_order`; a dataset belongs to at most one experiment), `datasets` (metadata, including optional `sample_id`), `timeseries` (keyed by `dataset_id`), `raw_files` (original file bytes as a blob, for reprocessing), `mapping_profiles`, `app_meta`.
+- `app_meta`: key-value store (`schema_version`, `kabal_version`, `created_at`, `updated_at`, `next_experiment_seq`).
+- `raw_files`: `file_hash` (PK, SHA-256), `filename`, `filesize_bytes`, `file_blob` (raw bytes blob for lossless reprocessing), `imported_at`.
+- `batches`: `batch_id` (PK), `name`, `description`, `created_at`, `updated_at`.
+- `samples`: `sample_id` (PK), `name`, `cell_role` (`active`/`control`), `composite_mass_g`, `active_fraction`, `area_cm2`, `tags`, `notes`, `created_at`, `updated_at`.
+- `experiments`: `experiment_id` (PK, sequential `EXP-0001`, `EXP-0002`), `notebook_id` (optional free text lab notebook reference), `name` (editable display name), `base_name`, `batch`, `batch_source`, `batch_confirmed`, `cell_id`, `cell_id_source`, `cell_id_confirmed`, `channel`, `merged_dataset_id`, `link_confidence`, `is_ambiguous`, `notes`, `created_at`, `updated_at`.
+- `experiment_members`: single source of truth for dataset membership: `experiment_id`, `dataset_id`, `sequence_order`, `is_canonical`, `is_duplicate`, `duplicate_of_id`, `linking_score`, `score_breakdown_json`. `PRIMARY KEY (experiment_id, dataset_id)`.
+- `datasets`: metadata entity (`dataset_id` PK), `name`, `technique`, `instrument`, `source_filename`, `file_hash`, `sample_id`, `batch_id`, `mass_type`, `composite_mass_g`, `active_fraction`, `active_mass_g`, `mass_source`, `mass_confirmed`, `theoretical_capacity_mAh_g`, `theoretical_capacity_source`, `theoretical_capacity_confirmed`, `nominal_capacity_mAh`, `nominal_capacity_source`, `nominal_capacity_confirmed`, `area_cm2`, `first_half_cycle`, `header_extra_json`, `parser_warnings_json`, `is_merged` (boolean).
+- `timeseries`: keyed by `(dataset_id, row_index)` with index on `dataset_id` (EC-Lab can record repeated timestamps). Stores `time_s`, `voltage_V`, `current_A`, `step_index`, `half_cycle`, `cycle`, `capacity_Ah`, `energy_Wh`, `step_type`, `c_rate`, `instrument_capacity_Ah`.
+  - **Storage size optimization:** Datasets flagged as duplicates store metadata and raw file only; no timeseries rows (reprocessed on demand).
+  - **Merged cycling dataset cache:** Stored as derived data (`is_merged = true`); rebuilt automatically whenever member datasets change or are reprocessed, notifying the user.
+- `mapping_profiles`: reserved for the deferred generic importer (`profile_id`, `name`, `format_json`, `created_at`).
 
 ### 8.3 Catalog operations
 - Batch import via multi-file picker and drag & drop, with a progress bar. Processing must not freeze the UI.
 - Duplicate detection by `file_hash`: warn and offer *skip* or *import anyway*.
-- Rename, delete (with confirmation), edit metadata, assign to a sample, link/unlink experiments, add tags.
-- **Reprocess**: re-run the parser on the stored raw file (useful after parser fixes).
-- Search and filter by name, tag, technique, sample, instrument.
+- Duplicate detection by values: non-canonical duplicate representations flagged, linked to canonical member, excluded from timeseries storage and merged timeline.
+- Rename, delete (with confirmation flag: `confirm=True`), edit metadata, assign to a sample/batch, link/unlink experiments, add tags.
+- **Reprocess:** re-run the parser on the stored raw file blob (useful after parser updates or bug fixes).
+  - **User edit preservation:** only fields whose `*_source` is `"file"` or `"none"` are refreshed from the raw file. Fields entered or confirmed by the user (`mass`, `area`, `theoretical_capacity`, names, `batch`, `cell_id`, links, `cell_role`, `notebook_id`) are NEVER overwritten.
+- Search and filter by name, tag, technique, sample, instrument, batch, cell ID, notebook ID.
 - Export a dataset's canonical time series and derived tables to CSV.
 
 ---
@@ -483,13 +511,13 @@ Each phase ends with passing tests and Ronal's review.
 | 1a — BioLogic parsers | BioLogic parsers (`.mpt`, `.mpr`, headerless `.txt`) → canonical model; segmentation; technique detection | Validation reports for BioLogic samples; 0.5 % capacity cross-check passes |
 | 1b — Maccor parser | Maccor `.txt` parser → canonical model; content-based format detection | Validation report for the Maccor sample; 0.5 % capacity cross-check passes; every `.txt` sample in `tests/data/` classified as the correct instrument |
 | 1c — Experiment linking | Experiment linking and merging logic (`core/linking.py`) | Complementary half-cycles linked and merged; time-gap and continuous-time tests pass |
-| 2 — Generic importer | CSV/TXT sniffing + column mapper logic + mapping profiles (core only) | Tests with synthetic CSVs in several locales |
-| 3 — Storage | DuckDB project file, schema (including experiments and experiment_members tables, samples, datasets, timeseries), catalog CRUD, raw file storage, reprocess, duplicates | Create → import → close → reopen restores everything |
-| 4 — UI shell | Catalog sidebar, import dialog (incl. column mapper UI), experiment link confirmation/editing UI in import dialog and catalog, metadata editing, requirements banners | Full import flow works with sample files; experiment linking review and manual link/unlink work |
+| 3 — Storage | DuckDB project file, schema (including experiments and experiment_members tables, samples, batches, datasets, timeseries, raw_files), catalog CRUD, raw file storage, reprocess, duplicates | Create → import → close → reopen restores everything |
+| 4 — UI shell | Catalog sidebar, import dialog, experiment link confirmation/editing UI in import dialog and catalog, metadata editing, requirements banners | Full import flow works with sample files; experiment linking review and manual link/unlink work |
 | 5 — Profiles | Profiles tab with all options from 9.1 | Correct plots for single and multiple datasets |
 | 6 — dQ/dV | dQ/dV tab with all options from 9.2 | Synthetic plateau test passes; UI controls update the plot live |
 | 7 — Efficiency | Summary table, CE/EE/retention plots | Matches the approved validation reports |
-| 8 — Polish | Plot export, CSV export, theme, performance tuning, README | Non-functional targets in Section 12 met |
+| 8 — Generic importer | CSV/TXT sniffing + column mapper logic + mapping profiles (deferred from Phase 2) | Tests with synthetic CSVs in several locales |
+| 9 — Polish | Plot export, CSV export, theme, performance tuning, README | Non-functional targets in Section 12 met |
 
 ---
 

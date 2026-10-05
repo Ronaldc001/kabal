@@ -102,13 +102,16 @@ def generate_experiment_id() -> str:
 
 
 def format_experiment_display_name(
-    batch: str | None,
-    cell_id: str | None,
-    start_dt: datetime | date | None,
+    batch: str | None = None,
+    cell_id: str | None = None,
+    start_dt: datetime | date | None = None,
+    notebook_id: str | None = None,
     fallback: str = "Unnamed Experiment",
 ) -> str:
-    """Format default display name: '{batch} · {cell_id} · {start date YYYY-MM-DD}' (omitting missing parts)."""
+    """Format default display name: '{notebook_id} · {batch} · {cell_id} · {start date YYYY-MM-DD}' (omitting missing parts)."""
     parts = []
+    if notebook_id:
+        parts.append(notebook_id)
     if batch:
         parts.append(batch)
     if cell_id:
@@ -125,10 +128,15 @@ class ExperimentGroup:
     """An experiment grouping datasets belonging to the same physical cell run."""
 
     experiment_id: str = field(default_factory=generate_experiment_id)
+    notebook_id: str | None = None
     name: str = ""
     base_name: str = ""
     batch: str | None = None
+    batch_source: str = "none"
+    batch_confirmed: bool = False
     cell_id: str | None = None
+    cell_id_source: str = "none"
+    cell_id_confirmed: bool = False
     channel: int | str | None = None
     members: list[ExperimentMember] = field(default_factory=list)
     link_confidence: float = 0.0
@@ -654,7 +662,11 @@ def group_datasets_into_experiments(
             name=display_name,
             base_name=base,
             batch=batch,
+            batch_source="filename" if batch else "none",
+            batch_confirmed=False,
             cell_id=cell,
+            cell_id_source="filename" if cell else "none",
+            cell_id_confirmed=False,
             channel=channel,
             members=members,
             link_confidence=round(avg_confidence, 3),
@@ -673,7 +685,7 @@ def group_datasets_into_experiments(
 
 
 def merge_experiment_cycling(
-    experiment: ExperimentGroup,
+    experiment: ExperimentGroup | list[ExperimentMember],
 ) -> tuple[pd.DataFrame, DatasetMetadata] | None:
     """Merge canonical non-duplicate cycling members into a unified cycling time series.
 
@@ -683,13 +695,15 @@ def merge_experiment_cycling(
     - Re-runs segmentation to assign unified half_cycle and cycle indices.
     - Retains source metadata and tracks member dataset IDs.
     """
+    raw_list = experiment if isinstance(experiment, list) else experiment.members
     cycling_members = [
-        m for m in experiment.members
+        m for m in raw_list
         if not m.is_duplicate and m.technique == "cycling"
     ]
 
     if not cycling_members:
         return None
+
 
     if len(cycling_members) == 1:
         return cycling_members[0].df.copy(), cycling_members[0].metadata
@@ -779,6 +793,7 @@ def generate_linking_report(experiment: ExperimentGroup, output_path: str | Path
         "",
         "## 1. Experiment Overview",
         f"- **Experiment ID:** `{experiment.experiment_id}`",
+        f"- **Notebook ID:** `{experiment.notebook_id or 'N/A'}`",
         f"- **Display Name:** `{experiment.name}`",
         f"- **Base Name:** `{experiment.base_name}`",
         f"- **Batch:** `{experiment.batch or 'N/A'}`",

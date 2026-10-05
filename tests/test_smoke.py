@@ -6,10 +6,15 @@ import sys
 
 def test_core_isolation() -> None:
     """Enforce PRD Section 4.1: importing kabal.core must never import panel or duckdb."""
+    if "duckdb" in sys.modules or "panel" in sys.modules:
+        test_core_isolation_clean_process()
+        return
+
     import kabal.core  # noqa: F401
 
     assert "panel" not in sys.modules, "kabal.core imported panel!"
     assert "duckdb" not in sys.modules, "kabal.core imported duckdb!"
+
 
 
 def test_core_isolation_clean_process() -> None:

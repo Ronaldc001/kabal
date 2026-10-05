@@ -20,6 +20,7 @@ from kabal.core.model import (
     DatasetMetadata,
     compute_file_sha256,
 )
+from kabal.core.parsers import parse_file
 from kabal.core.segmentation import segment_timeseries
 
 __all__ = [
@@ -38,5 +39,7 @@ __all__ = [
     "compute_file_sha256",
     "detect_file_format",
     "detect_technique",
+    "parse_file",
     "segment_timeseries",
 ]
+
