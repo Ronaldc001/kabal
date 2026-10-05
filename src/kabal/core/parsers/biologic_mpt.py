@@ -18,11 +18,13 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.model import (
+    CAPACITY_COL,
     CURRENT_COL,
     STEP_INDEX_COL,
     TIME_COL,
     VOLTAGE_COL,
     DatasetMetadata,
+    check_theoretical_capacity_warning,
     compute_file_sha256,
 )
 from kabal.core.segmentation import segment_timeseries
@@ -35,45 +37,6 @@ def _parse_float_with_comma_or_dot(val_str: str) -> float | None:
         return float(cleaned)
     except (ValueError, AttributeError):
         return None
-
-
-def _extract_composite_mass_g(text_lines: list[str], filename: str) -> float | None:
-    """Search header lines, comments, and filename for composite electrode mass."""
-    # Check lines for "COMPOSITE MASS <val>"
-    composite_regex = re.compile(r"composite\s+mass\s*[:=]?\s*([0-9]+(?:[.,][0-9]+)?)\s*(mg|g|ug|µg)?", re.IGNORECASE)
-    for line in text_lines:
-        m = composite_regex.search(line)
-        if m:
-            val = _parse_float_with_comma_or_dot(m.group(1))
-            unit = (m.group(2) or "mg").lower()
-            if val is not None:
-                if unit == "mg":
-                    return val * 1e-3
-                elif unit in ("ug", "µg"):
-                    return val * 1e-6
-                elif unit == "g":
-                    return val
-
-    # Check filename pattern, e.g. 5p00mg-Composite or 5.76mg-Composite
-    fn_m = re.search(r"([0-9]+(?:[p.][0-9]+)?)\s*(mg|g)?-composite", filename, re.IGNORECASE)
-    if fn_m:
-        val_str = fn_m.group(1).replace("p", ".")
-        val = _parse_float_with_comma_or_dot(val_str)
-        unit = (fn_m.group(2) or "mg").lower()
-        if val is not None:
-            return val * 1e-3 if unit == "mg" else val
-
-    return None
-
-
-def _extract_c_rate_filename_hint(filename: str) -> float | None:
-    """Extract C-rate hint from filename like 0p05C -> 0.05 (which is C/20)."""
-    m = re.search(r"([0-9]+(?:[p.][0-9]+)?)\s*C", filename)
-    if m:
-        val_str = m.group(1).replace("p", ".")
-        val = _parse_float_with_comma_or_dot(val_str)
-        return val
-    return None
 
 
 def _parse_programmed_steps(header_lines: list[str]) -> dict[int, dict[str, Any]]:
@@ -187,6 +150,7 @@ def parse_biologic_mpt(
     area_cm2: float | None = None
     channel: int | None = None
     electrode_material = ""
+    comments: list[str] = []
 
     for line in header_lines:
         line_clean = line.strip()
@@ -199,6 +163,10 @@ def parse_biologic_mpt(
                     unit = parts[1].lower() if len(parts) > 1 else "mg"
                     if val is not None:
                         active_mass_g = val * 1e-3 if unit == "mg" else val
+        elif line_clean.startswith("Comments :"):
+            comm = line_clean.split(":", 1)[-1].strip()
+            if comm:
+                comments.append(comm)
         elif "Battery capacity :" in line_clean:
             parts = line_clean.split(":")[-1].strip().split()
             if parts:
@@ -214,15 +182,11 @@ def parse_biologic_mpt(
         elif "Electrode material :" in line_clean:
             electrode_material = line_clean.split(":")[-1].strip()
 
-    # Composite mass extraction
-    composite_mass_g = _extract_composite_mass_g(header_lines, path.name)
+    # Per Simplification Rule:
+    # Active mass is taken ONLY from dedicated instrument fields. Comments/filenames are never interpreted.
+    composite_mass_g = None
     active_fraction = 1.0
     mass_type = "active"
-
-    if active_mass_g is not None and composite_mass_g is not None and composite_mass_g > 0:
-        active_fraction = active_mass_g / composite_mass_g
-        # Per user instruction: mass_type remains "active" because the field holds active mass
-        mass_type = "active"
 
     # User override takes precedence
     if active_mass_g_override is not None:
@@ -319,15 +283,6 @@ def parse_biologic_mpt(
     else:
         warnings.append("No confirmed theoretical capacity or C-rate basis available; c_rate set to NaN.")
 
-    # Check for filename suggestion
-    fn_hint = _extract_c_rate_filename_hint(path.name)
-    suggested_basis_mAh = None
-    if fn_hint is not None:
-        # |mean active current in mA| / fn_hint
-        active_current_mA = np.abs(current_A[np.abs(current_A) > 1e-9]) * 1e3
-        if len(active_current_mA) > 0:
-            suggested_basis_mAh = float(np.mean(active_current_mA) / fn_hint)
-
     # Build canonical DataFrame
     canonical_df = pd.DataFrame(
         {
@@ -358,17 +313,26 @@ def parse_biologic_mpt(
                     instrument_capacity_Ah[idx] -= instrument_capacity_Ah[idx[0]]
         canonical_df["instrument_capacity_Ah"] = np.abs(instrument_capacity_Ah)
 
-    # Build Metadata object
+    # Check theoretical capacity warning per PRD Section 10
+    if not canonical_df.empty:
+        theo_warn = check_theoretical_capacity_warning(
+            float(canonical_df[CAPACITY_COL].max()),
+            active_mass_g,
+            theoretical_capacity_mAh_g,
+        )
+        if theo_warn:
+            warnings.append(theo_warn)
+
+    # Build Metadata object with verbatim comment and filename
     header_extra: dict[str, Any] = {
         "channel": channel,
         "electrode_material": electrode_material,
         "steps": steps_dict,
         "c_rate_basis_mAh": c_rate_basis_mAh,
         "c_rate_basis_source": c_rate_basis_source,
+        "comment": "\n".join(comments),
+        "filename": path.name,
     }
-    if fn_hint is not None:
-        header_extra["filename_c_rate_hint"] = fn_hint
-        header_extra["suggested_basis_mAh"] = suggested_basis_mAh
 
     metadata = DatasetMetadata(
         name=path.stem,

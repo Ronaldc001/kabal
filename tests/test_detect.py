@@ -81,3 +81,18 @@ def test_txt_classification_signature_distinction():
 
     assert detect_file_format(bio_txt) == "biologic_txt"
     assert detect_file_format(maccor_txt) == "maccor_txt"
+
+
+def test_every_txt_in_data_dir_classified_as_correct_instrument():
+    """Acceptance criteria Phase 1b: every .txt sample in tests/data/ is classified as the correct instrument."""
+    txt_files = list(DATA_DIR.glob("*.txt"))
+    assert len(txt_files) >= 2, "Expected at least 2 .txt sample files in tests/data"
+
+    for txt_file in txt_files:
+        fmt = detect_file_format(txt_file)
+        if "PRJ" in txt_file.name:
+            assert fmt == "maccor_txt", f"Expected maccor_txt for {txt_file.name}, got {fmt}"
+        elif "SES" in txt_file.name or "MB" in txt_file.name:
+            assert fmt == "biologic_txt", f"Expected biologic_txt for {txt_file.name}, got {fmt}"
+        else:
+            assert fmt in ("maccor_txt", "biologic_txt"), f"Unrecognized format {fmt} for {txt_file.name}"

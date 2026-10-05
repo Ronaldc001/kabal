@@ -9,21 +9,19 @@ Per PRD Section 7.1:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from kabal.core.model import (
+    CAPACITY_COL,
     CURRENT_COL,
     STEP_INDEX_COL,
     TIME_COL,
     VOLTAGE_COL,
     DatasetMetadata,
+    check_theoretical_capacity_warning,
     compute_file_sha256,
-)
-from kabal.core.parsers.biologic_mpt import (
-    _extract_c_rate_filename_hint,
-    _extract_composite_mass_g,
 )
 from kabal.core.segmentation import segment_timeseries
 
@@ -88,9 +86,8 @@ def parse_biologic_txt(
     if "mode" in df_raw.columns:
         step_indices = df_raw["mode"].to_numpy(dtype=int)
 
-    # Check filename metadata hints
-    composite_mass_g = _extract_composite_mass_g([], path.name)
-    fn_hint = _extract_c_rate_filename_hint(path.name)
+    # Check metadata (Simplification Rule: active mass only from dedicated fields, none here)
+    composite_mass_g = None
 
     active_mass_g = active_mass_g_override
     mass_source = "user" if active_mass_g is not None else "none"
@@ -129,15 +126,21 @@ def parse_biologic_txt(
         first_half_cycle=first_half_cycle_override,
     )
 
-    header_extra: dict[str, any] = {
+    # Check theoretical capacity warning per PRD Section 10
+    if not canonical_df.empty:
+        theo_warn = check_theoretical_capacity_warning(
+            float(canonical_df[CAPACITY_COL].max()),
+            active_mass_g,
+            theoretical_capacity_mAh_g,
+        )
+        if theo_warn:
+            warnings.append(theo_warn)
+
+    header_extra: dict[str, Any] = {
         "c_rate_basis_mAh": c_rate_basis_mAh,
         "c_rate_basis_source": c_rate_basis_source,
+        "filename": path.name,
     }
-    if fn_hint is not None:
-        header_extra["filename_c_rate_hint"] = fn_hint
-        active_current_mA = np.abs(current_A[np.abs(current_A) > 1e-9]) * 1e3
-        if len(active_current_mA) > 0:
-            header_extra["suggested_basis_mAh"] = float(np.mean(active_current_mA) / fn_hint)
 
     metadata = DatasetMetadata(
         name=path.stem,

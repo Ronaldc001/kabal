@@ -44,8 +44,10 @@ def test_biologic_mpt_03_metadata_and_parsing():
     assert meta.technique == "cycling"
     assert meta.mass_type == "active"
     assert pytest.approx(0.004928, rel=1e-5) == meta.active_mass_g
-    assert pytest.approx(0.00576, rel=1e-5) == meta.composite_mass_g
-    assert pytest.approx(0.004928 / 0.00576, rel=1e-4) == meta.active_fraction
+    assert meta.composite_mass_g is None
+    assert meta.active_fraction == 1.0
+    assert "COMPOSITE MASS 5,76mg" in meta.header_extra.get("comment", "")
+    assert meta.header_extra.get("filename") == fpath.name
     assert pytest.approx(3.699, rel=1e-5) == meta.nominal_capacity_mAh
     assert pytest.approx(0.785, rel=1e-5) == meta.area_cm2
     assert meta.first_half_cycle == "discharge"

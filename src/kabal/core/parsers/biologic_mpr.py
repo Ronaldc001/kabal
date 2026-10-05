@@ -19,16 +19,14 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.model import (
+    CAPACITY_COL,
     CURRENT_COL,
     STEP_INDEX_COL,
     TIME_COL,
     VOLTAGE_COL,
     DatasetMetadata,
+    check_theoretical_capacity_warning,
     compute_file_sha256,
-)
-from kabal.core.parsers.biologic_mpt import (
-    _extract_c_rate_filename_hint,
-    _extract_composite_mass_g,
 )
 from kabal.core.segmentation import segment_timeseries
 
@@ -122,9 +120,8 @@ def parse_biologic_mpr(
             instrument_capacity_Ah = np.abs(np.asarray(rec_data[cand], dtype=float)) * 1e-3
             break
 
-    # Metadata extraction
-    composite_mass_g = _extract_composite_mass_g([], path.name)
-    fn_hint = _extract_c_rate_filename_hint(path.name)
+    # Metadata extraction (Simplification Rule: active mass only from dedicated fields, none here)
+    composite_mass_g = None
 
     active_mass_g = active_mass_g_override
     mass_source = "user" if active_mass_g is not None else "none"
@@ -165,17 +162,23 @@ def parse_biologic_mpr(
         first_half_cycle=first_half_cycle_override,
     )
 
+    # Check theoretical capacity warning per PRD Section 10
+    if not canonical_df.empty:
+        theo_warn = check_theoretical_capacity_warning(
+            float(canonical_df[CAPACITY_COL].max()),
+            active_mass_g,
+            theoretical_capacity_mAh_g,
+        )
+        if theo_warn:
+            warnings.append(theo_warn)
+
     header_extra: dict[str, Any] = {
         "timestamp": getattr(mpr, "timestamp", None),
         "startdate": getattr(mpr, "startdate", None),
         "c_rate_basis_mAh": c_rate_basis_mAh,
         "c_rate_basis_source": c_rate_basis_source,
+        "filename": path.name,
     }
-    if fn_hint is not None:
-        header_extra["filename_c_rate_hint"] = fn_hint
-        active_current_mA = np.abs(current_A[np.abs(current_A) > 1e-9]) * 1e3
-        if len(active_current_mA) > 0:
-            header_extra["suggested_basis_mAh"] = float(np.mean(active_current_mA) / fn_hint)
 
     metadata = DatasetMetadata(
         name=path.stem,

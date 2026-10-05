@@ -137,3 +137,30 @@ def create_empty_canonical_df() -> pd.DataFrame:
         }
     )
     return df
+
+
+def check_theoretical_capacity_warning(
+    max_capacity_Ah: float,
+    active_mass_g: float | None,
+    theoretical_capacity_mAh_g: float | None,
+) -> str | None:
+    """Check if specific capacity exceeds theoretical capacity by > 20% per PRD Section 10.
+
+    Returns:
+        Warning message string if threshold is exceeded, else None.
+    """
+    if active_mass_g is None or active_mass_g <= 0:
+        return None
+    if theoretical_capacity_mAh_g is None or theoretical_capacity_mAh_g <= 0:
+        return None
+
+    spec_cap_mAh_g = (max_capacity_Ah * 1000.0) / active_mass_g
+    if spec_cap_mAh_g > 1.20 * theoretical_capacity_mAh_g:
+        pct_excess = (
+            (spec_cap_mAh_g - theoretical_capacity_mAh_g) / theoretical_capacity_mAh_g
+        ) * 100.0
+        return (
+            f"Specific capacity exceeds theoretical by {pct_excess:.0f} % — "
+            f"check mass, voltage window and reaction mechanism."
+        )
+    return None

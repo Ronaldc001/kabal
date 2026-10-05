@@ -149,7 +149,7 @@ All parsers convert to this schema. **Internal units are SI**; conversion to dis
 | `cycle` | int | – | Derived (see 6.3), starts at 1 |
 | `capacity_Ah` | float | Ah | Derived: `∫|I|dt`, **reset to 0 at the start of each half-cycle**, always positive |
 | `energy_Wh` | float | Wh | Derived: `∫|V·I|dt`, reset per half-cycle |
-| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. For every programmed step (`Ns`), determine `current_mode` (`"manual"` for `Apply I/C: I` or `"c_rate"` for `Apply I/C: C`). If EC-Lab used `Apply I/C: C` with a C/N setting, use the instrument's basis. If current was set manually (`Apply I/C: I`), basis is `theoretical_capacity_mAh_g × active_mass_g` (from user/sample metadata). Filename hints (e.g. "0p05C") may only suggest a basis (`|I| / 0.05`) as an amber, unconfirmed suggestion (never applied silently). Files without programming info use the theoretical basis. If no basis is available, `c_rate` is NaN plus a warning. Store `current_mode` and `c_rate_basis_mAh` in `header_extra`, displayed next to C-rate in UI (e.g. "C/20 · manual current", or "C/20 · matched current" for control cells where the current was set manually to match an active cell). Displayed as nearest fraction ("C/20", "C/10", "1C", etc.). |
+| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. For every programmed step (`Ns`), determine `current_mode` (`"manual"` for `Apply I/C: I` or `"c_rate"` for `Apply I/C: C`). If EC-Lab used `Apply I/C: C` with a C/N setting, use the instrument's basis. If current was set manually (`Apply I/C: I`), basis is `theoretical_capacity_mAh_g × active_mass_g` (from user/sample metadata). Comments and filenames are stored verbatim in `header_extra["comment"]` and `header_extra["filename"]` and are NEVER interpreted: no mass, composite mass, C-rate or any other value is extracted from them. Files without programming info use the theoretical basis. If no basis is available, `c_rate` is NaN plus a warning. Store `current_mode` and `c_rate_basis_mAh` in `header_extra`, displayed next to C-rate in UI (e.g. "C/20 · manual current", or "C/20 · matched current" for control cells where the current was set manually to match an active cell). Displayed as nearest fraction ("C/20", "C/10", "1C", etc.). |
 | `temperature_C` | float | °C | Optional |
 
 Capacity and energy are **always recomputed** from `current_A` and `time_s`. The instrument's own capacity column, if present, is kept as `instrument_capacity_Ah` for cross-checking only (see 13.2).
@@ -168,7 +168,7 @@ Capacity and energy are **always recomputed** from `current_A` and `time_s`. The
 | `mass_type` | `"active"` or `"composite"` (user-selectable; the EC-Lab mass field may hold either). If `"composite"`, `active_mass_g = composite_mass_g × active_fraction` |
 | `composite_mass_g` | Mass of the composite electrode, if known |
 | `active_fraction` | 0–1, fraction of active material in the composite **[ASSUMPTION]** |
-| `active_mass_g` | Either read directly or `composite_mass_g × active_fraction` |
+| `active_mass_g` | Active material mass. Taken ONLY from dedicated instrument fields (e.g. EC-Lab "Mass of active material"), always amber until user confirms. If no dedicated field exists, `mass_source = "none"` and field is RED unless sample provides it. |
 | `mass_source` | `file`, `user`, `inherited_from_sample`, `none` |
 | `mass_confirmed` | bool — false until the user confirms a value read from a file |
 | `theoretical_capacity_mAh_g` | Theoretical specific capacity, used to compute C-rate |
@@ -268,9 +268,12 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - If the mass cannot be extracted, set `mass_source = none` and add a warning. Do not reverse-engineer undocumented binary fields in the MVP.
 
 ### 7.4 Maccor `.txt`
-- **Metadata header:** Tab-delimited key-value header (e.g. `Name:`, `Channel:`, `Tester`, `Procedure`, `Description`, `Started`, `SCap`, `C Rate`, `Comment:`).
-  - Extract `Comment:` for active mass (e.g. `...CAM 2mg` → `active_mass_g = 0.002`, `mass_source = file`, `mass_confirmed = false`). If absent, `mass_source = none`.
-  - Extract nominal capacity / C-rate references (`SCap`, `C Rate`) into `header_extra` / `nominal_capacity_mAh`.
+- **Metadata header:** Tab-delimited key-value header (e.g. `Name:`, `Channel:`, `Tester`, `Procedure`, `Description`, `Started`, `SCap`, `C Rate`, `Ch. max. V`, `DisCh. min. V`, `Ch. max. I`, `DisCh. max. I`, `Comment:`).
+  - Comments and filenames are stored verbatim in `header_extra["comment"]` and `header_extra["filename"]` and are NEVER interpreted: no mass, composite mass, C-rate or any other value is extracted from them.
+  - Active mass: no dedicated instrument field exists in the Maccor export → `mass_source = "none"`, field is RED unless sample provides it.
+  - Maccor "C Rate" (e.g. 0.001914 → 1.914 mAh) is the instrument's C-rate basis; use it for `c_rate` and store it as `c_rate_basis_mAh` with source `"instrument"`. Never mix it with any other capacity field.
+  - Maccor header field "SCap" (0.002000): meaning is unconfirmed (may be nominal capacity in Ah or active mass in grams); store it as `header_extra["SCap"]` with an "unconfirmed" note, and do not use it for mass or capacity until confirmed.
+  - Procedure limits: extract `Ch. max. V`, `DisCh. min. V`, `Ch. max. I`, `DisCh. max. I` into `header_extra`.
 - **Table structure & Units row:**
   - Header row with column names (`Rec`, `Time`, `Voltage`, `Current` or variants like `Rec#`, `Cycle`, `Step`, `TestTime`, `Amps`, `Volts`, `State`).
   - Followed optionally by a **units row** (e.g. `[h]`, `[V]`, `[A]`), which must be detected and stripped from data rows.
@@ -279,10 +282,13 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
   - *Full export:* columns include `Cycle`, `Step`, `State` (C/D/R), `Amp-hr`, `Watt-hr`.
 - **Time format:** `Time` may be decimal hours (`[h]`, convert to SI seconds `time_s = Time * 3600`) or in `d hh:mm:ss` format.
 - **Numbers & Separators:** Standard decimal `.` (dot); tolerate thousands separators if present in other templates.
-- **Current sign convention & Segmentation:**
+- **Current sign convention & Turnaround Detection:**
   - When `State` column is present: use state (`C` → positive, `D` → negative, `R` → 0).
-  - When `State` column is absent and current is strictly positive magnitude: sign and half-cycles are inferred from voltage direction during CC cycling as a **fallback only** (rising voltage = charge / positive current, falling voltage = discharge / negative current, zero current = rest). When this fallback is used, add a parser warning: *"Charge/discharge inferred from voltage; re-export with State column for reliable results"*, and recommend exporting with a template that includes State, Cycle and Step.
-- **Capacity:** Derived from current and time per Section 6.1 (`∫|I|dt`); if the export contains an `Amp-hr` column, keep it as `instrument_capacity_Ah` for cross-checking.
+  - When `State` column is absent and current is strictly positive magnitude:
+    - Primary signal: voltage reaching the procedure limits read from the header (`Ch. max V`, `DisCh. min V`, within a small tolerance), plus the IR jump at reversal.
+    - Fallback: peak/valley detection (local extremum) plus the IR jump at reversal.
+    - When the fallback or voltage-based sign inference is used, add the parser warning: *"Charge/discharge inferred from voltage; re-export with State column for reliable results."*
+- **Capacity:** Derived from current and time per Section 6.1 (`∫|I|dt`); if the export contains an `Amp-hr` column, keep it as `instrument_capacity_Ah` for cross-checking. For exports without an instrument capacity column, comparison of `∫|I|dt` against `I·Δt` is self-consistency only.
 
 ### 7.5 Generic CSV/TXT (column mapper)
 - Sniff delimiter (`,` `;` tab), decimal separator and header row.
@@ -377,6 +383,7 @@ Every plot declares its requirements. Before rendering, `core/requirements.py` r
 | Coulombic efficiency | ≥ 1 complete cycle | BLOCKED: *"No complete cycle found."* |
 | Energy efficiency | + voltage and current over time | BLOCKED if not integrable |
 | Any plot using mass read from file | `mass_confirmed = true` | WARNING: *"Mass read from file header ({value}) — please confirm. [Confirm] [Edit]"* |
+| Any specific plot with theoretical capacity | specific capacity $\le 1.20 \times \text{theoretical}$ | WARNING: *"Specific capacity exceeds theoretical by X % — check mass, voltage window and reaction mechanism."* (triggered when theoretical capacity is known and specific capacity exceeds it by > 20 %) |
 | Specific profile (control cell) | explicitly selected reference mass | BLOCKED: *"Control cell has no active material. Select reference mass (e.g. composite mass) to display specific capacity."* |
 | Any plot for control cell | `cell_role = "control"` | INFO: *"Control cell — no active material."* |
 
