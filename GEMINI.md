@@ -13,6 +13,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 8. Code, comments, UI text and commit messages in **English**. Use type hints and docstrings.
 9. No silent failures: surface errors to the user and log them.
 10. When the PRD is ambiguous or marked **[ASSUMPTION]**, ask instead of deciding.
+11. Even in auto-approve mode, NEVER run without asking first: deleting files or folders (Remove-Item, rm, del), git reset, git checkout --, git clean, git push, or any command that touches paths outside this repository.
 
 ## Commands
 - Run app: `uv run kabal`
