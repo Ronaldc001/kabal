@@ -21,4 +21,4 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 1c — Experiment linking.
+Phase 2 — Generic importer.

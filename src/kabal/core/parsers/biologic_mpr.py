@@ -67,7 +67,7 @@ def parse_biologic_mpr(
         mpr = galvani.MPRfile(str(path))
     except Exception as e:
         error_msg = (
-            f"Cannot decode .mpr format for {path.name}: {e}. "
+            f"Cannot decode .mpr format for {path.name}: This .mpr version is not supported yet. "
             "Please export as .mpt from EC-Lab."
         )
         raise ValueError(error_msg) from e

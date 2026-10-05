@@ -149,7 +149,7 @@ All parsers convert to this schema. **Internal units are SI**; conversion to dis
 | `cycle` | int | – | Derived (see 6.3), starts at 1 |
 | `capacity_Ah` | float | Ah | Derived: `∫|I|dt`, **reset to 0 at the start of each half-cycle**, always positive |
 | `energy_Wh` | float | Wh | Derived: `∫|V·I|dt`, reset per half-cycle |
-| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. For every programmed step (`Ns`), determine `current_mode` (`"manual"` for `Apply I/C: I` or `"c_rate"` for `Apply I/C: C`). If EC-Lab used `Apply I/C: C` with a C/N setting, use the instrument's basis. If current was set manually (`Apply I/C: I`), basis is `theoretical_capacity_mAh_g × active_mass_g` (from user/sample metadata). Comments and filenames are stored verbatim in `header_extra["comment"]` and `header_extra["filename"]` and are NEVER interpreted: no mass, composite mass, C-rate or any other value is extracted from them. Files without programming info use the theoretical basis. If no basis is available, `c_rate` is NaN plus a warning. Store `current_mode` and `c_rate_basis_mAh` in `header_extra`, displayed next to C-rate in UI (e.g. "C/20 · manual current", or "C/20 · matched current" for control cells where the current was set manually to match an active cell). Displayed as nearest fraction ("C/20", "C/10", "1C", etc.). |
+| `c_rate` | float | – | Derived per half-cycle: `|mean current| / capacity_basis`. For every programmed step (`Ns`), determine `current_mode` (`"manual"` for `Apply I/C: I` or `"c_rate"` for `Apply I/C: C`). If EC-Lab used `Apply I/C: C` with a C/N setting, use the instrument's basis. If current was set manually (`Apply I/C: I`), basis is `theoretical_capacity_mAh_g × active_mass_g` (from user/sample metadata). Comments and filenames are stored verbatim in `header_extra["comment"]` and `header_extra["filename"]` and are NEVER interpreted: no mass, composite mass, C-rate or any other value is extracted from them (the only two allowed exceptions from filenames are `batch` and `cell_id`, which are suggestions marked AMBER until confirmed). Files without programming info use the theoretical basis. If no basis is available, `c_rate` is NaN plus a warning. Store `current_mode` and `c_rate_basis_mAh` in `header_extra`, displayed next to C-rate in UI (e.g. "C/20 · manual current", or "C/20 · matched current" for control cells where the current was set manually to match an active cell). Displayed as nearest fraction ("C/20", "C/10", "1C", etc.). |
 | `temperature_C` | float | °C | Optional |
 
 Capacity and energy are **always recomputed** from `current_A` and `time_s`. The instrument's own capacity column, if present, is kept as `instrument_capacity_Ah` for cross-checking only (see 13.2).
@@ -200,8 +200,34 @@ Samples group datasets (e.g. several cells of the same composition). Fields: `sa
 
 EC-Lab's *Modulo Bat* (MB) and linked-technique mode splits one physical experiment across several files — e.g. one file for charge half-cycles, another for discharge, with PEIS files inserted between them. These must be reunited to produce complete cycles.
 
-#### 6.5.1 Experiment entity
-An **experiment** groups datasets that belong to the same physical cell run. Stored in the catalog (table `experiments`) with fields: `experiment_id` (UUID), `name` (editable, default from shared filename base), `merged_dataset_id` (the combined cycling dataset, if any), `link_confidence` (float 0–1), `notes`.
+#### 6.5.1 Hierarchy and Experiment entity
+
+**Hierarchy:**
+`batch` (optional, e.g. `B24`, `B25`) → `experiment` (unique `EXP-xxxx`) → `datasets`.
+`cell_id` is an attribute of the experiment. Neither `batch` nor `cell_id` is unique per experiment (a batch contains multiple experiments; a cell body is reused across multiple experiments).
+
+- **Batch (optional):** Extracted from filename tokens matching `^B\d+$` (e.g. `B24`, `B25`). Filename suggestion: AMBER until confirmed.
+- **Cell ID (hardware):** Test cells are physical bodies reused across experiments. The user writes the cell ID manually as the LAST token of their part of the filename: letters (owner initials) + number, e.g. `XCL08`, `ZQ3`, `RC04`, `XCL05`.
+  - In EC-Lab linked-technique files, EC-Lab appends an automatic suffix `__{NN}_{TECHNIQUE}_C{channel}` (e.g. `__03_MB_C04`). Strip that suffix first; the cell ID is the last underscore-delimited token before it (e.g. `XCL08`).
+  - In files without that suffix (e.g. Maccor `..._0p05C_ZQ3.txt`), the cell ID is the last token before the extension (`ZQ3`).
+  - Valid pattern: 1–4 uppercase letters followed by digits (`^[A-Z]{1,4}\d+$`). If the last token does not match, leave `cell_id` empty.
+  - Like the batch, it is a filename suggestion: AMBER until confirmed. It is the second (and last) allowed exception to the "never interpret filenames" rule.
+- **Channel (potentiostat hardware):** From header ("Run on channel : N") and the `C{nn}` in the EC-Lab suffix. Stored separately as `channel` (e.g. `4` or `47`). Never confuse channel with cell ID.
+
+An **experiment** groups datasets that belong to the same physical cell run. Stored in the catalog (table `experiments`) with fields:
+- `experiment_id`: unique internal ID matching `EXP-xxxx` (e.g. `EXP-04a1f28b`).
+- `name`: editable display name, defaulting to `"{batch} · {cell_id} · {start date YYYY-MM-DD}"` (omitting missing parts, e.g. `B24 · XCL08 · 2026-09-22`).
+- `base_name`: the full original shared filename base stored in metadata.
+- `batch`: optional string (e.g. `B24`).
+- `cell_id`: optional string (e.g. `XCL08`).
+- `channel`: optional int or string (e.g. `4`).
+- `merged_dataset_id`: the combined cycling dataset, if any.
+- `link_confidence`: float 0–1.
+- `notes`: user notes.
+
+**Gap threshold & experiment separation:**
+Configurable gap threshold (default 48 h). If files share the same base name but their start timestamps are separated by more than the threshold, they are not split automatically: they are kept in the candidate experiment, marked as **ambiguous**, and surfaced to the user for confirmation.
+
 **Membership:** Membership lives only in the `experiment_members` table (`experiment_id`, `dataset_id`, `sequence_order`) as the single source of truth. A dataset belongs to at most one experiment.
 
 #### 6.5.2 Auto-linking (confidence score)

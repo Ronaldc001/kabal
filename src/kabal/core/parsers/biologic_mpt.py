@@ -151,6 +151,7 @@ def parse_biologic_mpt(
     channel: int | None = None
     electrode_material = ""
     comments: list[str] = []
+    started_str: str | None = None
 
     for line in header_lines:
         line_clean = line.strip()
@@ -179,8 +180,20 @@ def parse_biologic_mpt(
             m_chan = re.search(r"Run on channel\s*:\s*(\d+)", line_clean)
             if m_chan:
                 channel = int(m_chan.group(1))
+        elif "Acquisition started on :" in line_clean:
+            started_str = line_clean.split(":", 1)[-1].strip()
         elif "Electrode material :" in line_clean:
             electrode_material = line_clean.split(":")[-1].strip()
+
+    technique = "cycling"
+    for hline in header_lines[:10]:
+        l_up = hline.strip().upper()
+        if "IMPEDANCE" in l_up or "PEIS" in l_up or "GEIS" in l_up:
+            technique = "peis"
+            break
+        if "OPEN CIRCUIT" in l_up or "WAIT" in l_up:
+            technique = "ocv"
+            break
 
     # Per Simplification Rule:
     # Active mass is taken ONLY from dedicated instrument fields. Comments/filenames are never interpreted.
@@ -332,11 +345,13 @@ def parse_biologic_mpt(
         "c_rate_basis_source": c_rate_basis_source,
         "comment": "\n".join(comments),
         "filename": path.name,
+        "acquisition_started_on": started_str,
+        "started": started_str,
     }
 
     metadata = DatasetMetadata(
         name=path.stem,
-        technique="cycling",
+        technique=technique,
         instrument="biologic",
         source_filename=path.name,
         file_hash=compute_file_sha256(path),

@@ -1,0 +1,868 @@
+"""Experiment linking and merging engine for Kabal.
+
+Per PRD Section 6.5:
+- Groups datasets that belong to the same physical cell run.
+- Hierarchy: batch (optional) -> experiment (EXP-xxxx) -> datasets; cell_id is an attribute of experiment.
+- Cell ID (hardware): extracted from last token before EC-Lab suffix or extension (^[A-Z]{1,4}\\d+$).
+- Batch: extracted from token matching ^B\\d+$.
+- Channel: potentiostat hardware channel, kept distinct from cell_id.
+- Duplicate detection: compares voltage and current values on shared timestamps (no reliance on filename).
+  Picks canonical member by format priority (.mpt > .mpr > .txt > generic).
+- Confidence scoring: explicit weights for cues; auto-link threshold >= 0.75.
+- Time handling: continuous time preserved; restart-at-zero with absolute timestamp offset;
+  restart-at-zero without absolute timestamp flagged as ambiguous (no guessing).
+- Merging: preserves source rest rows; never inserts synthetic rows; time gaps stay as gaps.
+- Warnings emitted if members disagree on cell metadata.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from kabal.core.model import (
+    CAPACITY_COL,
+    CURRENT_COL,
+    CYCLE_COL,
+    HALF_CYCLE_COL,
+    TIME_COL,
+    VOLTAGE_COL,
+    DatasetMetadata,
+)
+from kabal.core.segmentation import segment_timeseries
+
+# Weights for composite confidence score per PRD Section 6.5.2
+LINKING_WEIGHTS: dict[str, float] = {
+    "time_interleaving": 0.25,
+    "filename_pattern": 0.20,
+    "channel": 0.15,
+    "cell_id": 0.15,
+    "batch": 0.10,
+    "complementary_sign": 0.10,
+    "metadata_consistency": 0.05,
+}
+
+AUTO_LINK_THRESHOLD: float = 0.75
+AMBIGUOUS_THRESHOLD: float = 0.50
+
+# Format priority ranking for duplicate resolution (lower = higher priority)
+FORMAT_PRIORITY: dict[str, int] = {
+    "biologic_mpt": 1,
+    "biologic_mpr": 2,
+    "biologic_txt": 3,
+    "maccor_txt": 4,
+    "generic": 5,
+    "unknown": 6,
+}
+
+
+@dataclass
+class MemberScoreBreakdown:
+    """Individual cue score breakdown for an experiment member."""
+
+    dataset_id: str
+    filename: str
+    time_interleaving: float = 0.0
+    filename_pattern: float = 0.0
+    channel_match: float = 0.0
+    cell_id_match: float = 0.0
+    batch_match: float = 0.0
+    complementary_sign: float = 0.0
+    metadata_consistency: float = 0.0
+    total_score: float = 0.0
+    notes: str = ""
+
+
+@dataclass
+class ExperimentMember:
+    """A dataset member of an experiment."""
+
+    dataset_id: str
+    metadata: DatasetMetadata
+    df: pd.DataFrame
+    sequence_index: int | None = None
+    technique: str = "unknown"
+    t_start_s: float = 0.0
+    t_end_s: float = 0.0
+    is_duplicate: bool = False
+    duplicate_of_id: str | None = None
+    score_breakdown: MemberScoreBreakdown | None = None
+
+
+def generate_experiment_id() -> str:
+    """Generate a unique experiment ID matching EXP-xxxx."""
+    return f"EXP-{uuid.uuid4().hex[:8]}"
+
+
+def format_experiment_display_name(
+    batch: str | None,
+    cell_id: str | None,
+    start_dt: datetime | date | None,
+    fallback: str = "Unnamed Experiment",
+) -> str:
+    """Format default display name: '{batch} · {cell_id} · {start date YYYY-MM-DD}' (omitting missing parts)."""
+    parts = []
+    if batch:
+        parts.append(batch)
+    if cell_id:
+        parts.append(cell_id)
+    if start_dt and isinstance(start_dt, (datetime, date)):
+        parts.append(start_dt.strftime("%Y-%m-%d"))
+    if not parts:
+        return fallback
+    return " · ".join(parts)
+
+
+@dataclass
+class ExperimentGroup:
+    """An experiment grouping datasets belonging to the same physical cell run."""
+
+    experiment_id: str = field(default_factory=generate_experiment_id)
+    name: str = ""
+    base_name: str = ""
+    batch: str | None = None
+    cell_id: str | None = None
+    channel: int | str | None = None
+    members: list[ExperimentMember] = field(default_factory=list)
+    link_confidence: float = 0.0
+    is_ambiguous: bool = False
+    merged_dataset: tuple[pd.DataFrame, DatasetMetadata] | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+def extract_filename_metadata(filename: str) -> dict[str, Any]:
+    """Extract base_name, sequence_index, channel, batch, cell_id, and technique from filename.
+
+    Allowed exceptions to the 'never interpret filenames' rule:
+    1. Batch: ^B\\d+$ (e.g. B24, B25).
+    2. Cell ID: last token of user stem matching ^[A-Z]{1,4}\\d+$ (e.g. XCL08, ZQ3).
+    Channel: extracted from EC-Lab suffix __{NN}_{TECHNIQUE}_C{channel}.
+    """
+    stem = re.sub(r"\.[^.]+$", "", filename)
+
+    # 1. EC-Lab linked-technique suffix: __{NN}_{TECHNIQUE}_C{channel}
+    ec_lab_match = re.search(r"__(?P<seq>\d+)_(?P<tech>[A-Za-z0-9]+)_C(?P<channel>\d+)$", stem)
+    channel = None
+    sequence_index = None
+    technique = None
+    if ec_lab_match:
+        channel = int(ec_lab_match.group("channel"))
+        sequence_index = int(ec_lab_match.group("seq"))
+        technique = ec_lab_match.group("tech")
+        user_stem = stem[: ec_lab_match.start()]
+    else:
+        user_stem = stem
+
+    tokens = user_stem.split("_")
+
+    # Batch: token matching ^B\d+$
+    batch = None
+    for tok in tokens:
+        if re.match(r"^B\d+$", tok):
+            batch = tok
+            break
+
+    # Cell ID: last token of user stem matching 1-4 uppercase letters + digits
+    cell_id = None
+    if tokens:
+        last_tok = tokens[-1]
+        if re.match(r"^[A-Z]{1,4}\d+$", last_tok):
+            cell_id = last_tok
+
+    return {
+        "base_name": user_stem,
+        "batch": batch,
+        "cell_id": cell_id,
+        "channel": channel,
+        "sequence_index": sequence_index,
+        "technique": technique,
+    }
+
+
+def check_is_duplicate(
+    df1: pd.DataFrame,
+    df2: pd.DataFrame,
+    v_tol: float = 1e-3,
+    i_tol: float = 1e-6,
+) -> bool:
+    """Check if two DataFrames are alternative representations of the same dataset.
+
+    Compares voltage and current values on shared timestamps within float tolerance.
+    Does not rely on filename or channel.
+    """
+    if len(df1) == 0 or len(df2) == 0:
+        return False
+
+    t1_min, t1_max = float(df1[TIME_COL].iloc[0]), float(df1[TIME_COL].iloc[-1])
+    t2_min, t2_max = float(df2[TIME_COL].iloc[0]), float(df2[TIME_COL].iloc[-1])
+
+    overlap_start = max(t1_min, t2_min)
+    overlap_end = min(t1_max, t2_max)
+
+    if overlap_end <= overlap_start:
+        return False
+
+    dur1 = t1_max - t1_min
+    dur2 = t2_max - t2_min
+    overlap_dur = overlap_end - overlap_start
+
+    if dur1 > 0 and (overlap_dur / dur1) < 0.85:
+        return False
+    if dur2 > 0 and (overlap_dur / dur2) < 0.85:
+        return False
+
+    # Check identical row count and time alignment
+    if len(df1) == len(df2) and np.allclose(df1[TIME_COL], df2[TIME_COL], atol=1e-4):
+        v_match = np.allclose(df1[VOLTAGE_COL], df2[VOLTAGE_COL], atol=v_tol)
+        i_match = np.allclose(df1[CURRENT_COL], df2[CURRENT_COL], atol=i_tol)
+        return bool(v_match and i_match)
+
+    # Sample comparison on shared time window
+    sub1 = df1[(df1[TIME_COL] >= overlap_start) & (df1[TIME_COL] <= overlap_end)]
+    sub2 = df2[(df2[TIME_COL] >= overlap_start) & (df2[TIME_COL] <= overlap_end)]
+
+    if len(sub1) == 0 or len(sub2) == 0:
+        return False
+
+    # Interpolate onto sub1 timestamps
+    v2_interp = np.interp(sub1[TIME_COL], sub2[TIME_COL], sub2[VOLTAGE_COL])
+    i2_interp = np.interp(sub1[TIME_COL], sub2[TIME_COL], sub2[CURRENT_COL])
+
+    v_close = np.allclose(sub1[VOLTAGE_COL], v2_interp, atol=v_tol)
+    i_close = np.allclose(sub1[CURRENT_COL], i2_interp, atol=i_tol)
+
+    return bool(v_close and i_close)
+
+
+def identify_and_flag_duplicates(members: list[ExperimentMember]) -> list[ExperimentMember]:
+    """Identify duplicate representations and flag non-canonical members.
+
+    Builds connected components of duplicate datasets using value comparison.
+    Within each cluster, picks the highest-priority format (.mpt > .mpr > .txt)
+    as canonical and points all duplicates to it.
+    """
+    n = len(members)
+    adj: dict[int, list[int]] = {i: [] for i in range(n)}
+    ext_prio = {".mpt": 1, ".mpr": 2, ".txt": 3}
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if check_is_duplicate(members[i].df, members[j].df):
+                adj[i].append(j)
+                adj[j].append(i)
+
+    visited: set[int] = set()
+    for i in range(n):
+        if i in visited:
+            continue
+        cluster: list[int] = []
+        queue = [i]
+        visited.add(i)
+        while queue:
+            curr = queue.pop(0)
+            cluster.append(curr)
+            for neighbor in adj[curr]:
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append(neighbor)
+
+        if len(cluster) > 1:
+            def sort_key(idx: int) -> tuple[int, int]:
+                m = members[idx]
+                fmt = m.metadata.header_extra.get("format", m.metadata.instrument)
+                prio = FORMAT_PRIORITY.get(fmt, 5)
+                ext = Path(m.metadata.source_filename).suffix.lower()
+                return (prio, ext_prio.get(ext, 4))
+
+            cluster_sorted = sorted(cluster, key=sort_key)
+            canonical = members[cluster_sorted[0]]
+            canonical.is_duplicate = False
+            for dup_idx in cluster_sorted[1:]:
+                members[dup_idx].is_duplicate = True
+                members[dup_idx].duplicate_of_id = canonical.dataset_id
+
+    return members
+
+
+def parse_datetime_flexible(val: Any) -> datetime | None:
+    """Parse start date/datetime from string, date, or datetime objects."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.replace(tzinfo=UTC) if val.tzinfo is None else val
+    if isinstance(val, date):
+        return datetime(val.year, val.month, val.day, tzinfo=UTC)
+    if not isinstance(val, str):
+        return None
+    cleaned = val.strip()
+    if not cleaned:
+        return None
+    patterns = [
+        "%m/%d/%Y %I:%M:%S %p",       # 9/23/2026 5:24:08 PM
+        "%m/%d/%Y %H:%M:%S",          # 09/22/2026 17:36:55
+        "%m/%d/%Y %H:%M:%S.%f",       # 09/22/2026 17:36:55.466
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d",
+    ]
+    for pat in patterns:
+        try:
+            return datetime.strptime(cleaned, pat).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+    return None
+
+
+def _get_active_intervals(df: pd.DataFrame) -> list[tuple[float, float]]:
+    """Extract contiguous time intervals where current is active (|I| > 1 uA)."""
+    if df.empty or CURRENT_COL not in df.columns or TIME_COL not in df.columns:
+        return []
+    is_active = (np.abs(df[CURRENT_COL]) > 1e-6).to_numpy()
+    if not np.any(is_active):
+        return []
+    times = df[TIME_COL].to_numpy()
+    intervals = []
+    in_interval = False
+    t_start = 0.0
+    max_gap_s = 60.0
+    for i, act in enumerate(is_active):
+        if act:
+            if not in_interval:
+                in_interval = True
+                t_start = float(times[i])
+            elif i > 0 and (times[i] - times[i - 1]) > max_gap_s:
+                intervals.append((t_start, float(times[i - 1])))
+                t_start = float(times[i])
+        elif in_interval:
+            in_interval = False
+            intervals.append((t_start, float(times[i - 1])))
+    if in_interval:
+        intervals.append((t_start, float(times[-1])))
+    return intervals
+
+
+def calculate_member_score(
+    member: ExperimentMember,
+    canonical_members: list[ExperimentMember],
+    base_name: str,
+    exp_batch: str | None,
+    exp_cell_id: str | None,
+    exp_channel: int | str | None,
+    has_complementary_partner: bool,
+) -> MemberScoreBreakdown:
+    """Calculate the composite linking score for a single experiment member."""
+    breakdown = MemberScoreBreakdown(
+        dataset_id=member.dataset_id,
+        filename=member.metadata.source_filename,
+    )
+
+    fn_meta = extract_filename_metadata(member.metadata.source_filename)
+
+    # 1. Filename pattern
+    if fn_meta["base_name"] == base_name and fn_meta["sequence_index"] is not None:
+        breakdown.filename_pattern = LINKING_WEIGHTS["filename_pattern"]
+
+    # 2. Channel match
+    mem_channel = member.metadata.header_extra.get("channel") or fn_meta.get("channel")
+    if exp_channel is not None and mem_channel is not None:
+        if str(exp_channel) == str(mem_channel):
+            breakdown.channel_match = LINKING_WEIGHTS["channel"]
+    elif exp_channel is None:
+        breakdown.channel_match = LINKING_WEIGHTS["channel"] * 0.5
+
+    # 3. Cell ID match
+    if exp_cell_id is not None and fn_meta.get("cell_id") == exp_cell_id:
+        breakdown.cell_id_match = LINKING_WEIGHTS["cell_id"]
+    elif exp_cell_id is None:
+        breakdown.cell_id_match = LINKING_WEIGHTS["cell_id"] * 0.5
+
+    # 4. Batch match
+    if exp_batch is not None and fn_meta.get("batch") == exp_batch:
+        breakdown.batch_match = LINKING_WEIGHTS["batch"]
+    elif exp_batch is None:
+        breakdown.batch_match = LINKING_WEIGHTS["batch"] * 0.5
+
+    # 5. Time interleaving: check active current doesn't conflict with other members
+    conflicting_overlap = False
+    m_intervals = _get_active_intervals(member.df)
+    for other in canonical_members:
+        if other.dataset_id == member.dataset_id or other.is_duplicate:
+            continue
+        o_intervals = _get_active_intervals(other.df)
+        for m_t0, m_t1 in m_intervals:
+            for o_t0, o_t1 in o_intervals:
+                if max(m_t0, o_t0) < min(m_t1, o_t1):
+                    conflicting_overlap = True
+                    break
+            if conflicting_overlap:
+                break
+        if conflicting_overlap:
+            break
+
+    if not conflicting_overlap:
+        breakdown.time_interleaving = LINKING_WEIGHTS["time_interleaving"]
+
+    # 6. Complementary current sign
+    if has_complementary_partner:
+        breakdown.complementary_sign = LINKING_WEIGHTS["complementary_sign"]
+
+    # 7. Metadata consistency
+    has_conflict = False
+    if member.metadata.active_mass_g is not None:
+        for other in canonical_members:
+            if (
+                other.dataset_id != member.dataset_id
+                and other.metadata.active_mass_g is not None
+                and not np.isclose(member.metadata.active_mass_g, other.metadata.active_mass_g, rtol=1e-4)
+            ):
+                has_conflict = True
+                break
+    if not has_conflict:
+        breakdown.metadata_consistency = LINKING_WEIGHTS["metadata_consistency"]
+    else:
+        breakdown.metadata_consistency = 0.0
+
+    total = (
+        breakdown.time_interleaving
+        + breakdown.filename_pattern
+        + breakdown.channel_match
+        + breakdown.cell_id_match
+        + breakdown.batch_match
+        + breakdown.complementary_sign
+        + breakdown.metadata_consistency
+    )
+    breakdown.total_score = round(total, 4)
+    return breakdown
+
+
+def group_datasets_into_experiments(
+    datasets: list[Any],
+    gap_threshold_hours: float = 48.0,
+) -> list[ExperimentGroup]:
+    """Group datasets into experiments with duplicate handling and confidence scoring.
+
+    Parameters:
+        datasets: List of (DataFrame, DatasetMetadata, ...) tuples
+        gap_threshold_hours: Maximum allowable time gap between start dates of members
+            sharing the same base name before marking the experiment as ambiguous.
+            Default is 48.0 hours.
+    """
+    if not datasets:
+        return []
+
+    # 1. Build initial member records
+    raw_members: list[ExperimentMember] = []
+    for item in datasets:
+        df, meta = item[0], item[1]
+        fn_meta = extract_filename_metadata(meta.source_filename)
+        t_start = float(df[TIME_COL].iloc[0]) if len(df) > 0 else 0.0
+        t_end = float(df[TIME_COL].iloc[-1]) if len(df) > 0 else 0.0
+
+        raw_tech = fn_meta.get("technique") or meta.technique
+        if raw_tech.upper() in ["PEIS", "GEIS", "EIS"]:
+            tech = "peis"
+        elif raw_tech.upper() in ["OCV", "WAIT"]:
+            tech = "ocv"
+        elif raw_tech.upper() in ["MB", "GCPL", "CYC", "CYCLING"]:
+            tech = "cycling"
+        else:
+            tech = meta.technique
+
+        mem = ExperimentMember(
+            dataset_id=meta.dataset_id,
+            metadata=meta,
+            df=df,
+            sequence_index=fn_meta.get("sequence_index"),
+            technique=tech,
+            t_start_s=t_start,
+            t_end_s=t_end,
+        )
+        raw_members.append(mem)
+
+    # 2. Partition into candidate experiment groups using Union-Find
+    n = len(raw_members)
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        if parent[i] == i:
+            return i
+        parent[i] = find(parent[i])
+        return parent[i]
+
+    def union(i: int, j: int) -> None:
+        root_i = find(i)
+        root_j = find(j)
+        if root_i != root_j:
+            parent[root_j] = root_i
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            m_i, m_j = raw_members[i], raw_members[j]
+            fn_i = extract_filename_metadata(m_i.metadata.source_filename)
+            fn_j = extract_filename_metadata(m_j.metadata.source_filename)
+
+            # Base name match required if present
+            if fn_i["base_name"] != fn_j["base_name"]:
+                continue
+
+            # Cell ID match if both present
+            cell_i, cell_j = fn_i.get("cell_id"), fn_j.get("cell_id")
+            if cell_i is not None and cell_j is not None and cell_i != cell_j:
+                continue
+
+            # Channel match if both present
+            chan_i = m_i.metadata.header_extra.get("channel") or fn_i.get("channel")
+            chan_j = m_j.metadata.header_extra.get("channel") or fn_j.get("channel")
+            if chan_i is not None and chan_j is not None and str(chan_i) != str(chan_j):
+                continue
+
+            # Do not split members sharing base name by gap; union them into candidate group
+            union(i, j)
+
+    clusters: dict[int, list[ExperimentMember]] = {}
+    for i in range(n):
+        r = find(i)
+        clusters.setdefault(r, []).append(raw_members[i])
+
+    experiment_groups: list[ExperimentGroup] = []
+
+    for members in clusters.values():
+        first_fn_meta = extract_filename_metadata(members[0].metadata.source_filename)
+        base = first_fn_meta["base_name"]
+        batch = next(
+            (extract_filename_metadata(m.metadata.source_filename).get("batch")
+             for m in members if extract_filename_metadata(m.metadata.source_filename).get("batch")),
+            None,
+        )
+        cell = next(
+            (extract_filename_metadata(m.metadata.source_filename).get("cell_id")
+             for m in members if extract_filename_metadata(m.metadata.source_filename).get("cell_id")),
+            None,
+        )
+        channel = next(
+            (m.metadata.header_extra.get("channel") or extract_filename_metadata(m.metadata.source_filename).get("channel")
+             for m in members if (m.metadata.header_extra.get("channel") or extract_filename_metadata(m.metadata.source_filename).get("channel"))),
+            None,
+        )
+
+        # Duplicate detection within the group
+        members = identify_and_flag_duplicates(members)
+
+        exp_warnings: list[str] = []
+        canonical_members = [m for m in members if not m.is_duplicate]
+
+        # Check metadata discrepancies across canonical members
+        masses = [
+            m.metadata.active_mass_g
+            for m in canonical_members
+            if m.metadata.active_mass_g is not None
+        ]
+        if len(set(masses)) > 1:
+            exp_warnings.append(
+                f"Members disagree on active mass: {set(masses)} g. Check source files."
+            )
+
+        # Check gap threshold across member start datetimes
+        member_dts: list[datetime] = []
+        for m in members:
+            dt = parse_datetime_flexible(
+                m.metadata.header_extra.get("started")
+                or m.metadata.header_extra.get("startdate")
+                or m.metadata.header_extra.get("acquisition_started_on")
+                or m.metadata.header_extra.get("timestamp")
+            )
+            if dt is not None:
+                member_dts.append(dt)
+
+        is_ambiguous = False
+        if len(member_dts) >= 2:
+            min_dt, max_dt = min(member_dts), max(member_dts)
+            gap_h = (max_dt - min_dt).total_seconds() / 3600.0
+            if gap_h > gap_threshold_hours:
+                is_ambiguous = True
+                exp_warnings.append(
+                    f"Members share base name '{base}' but are separated by {gap_h:.1f} hours "
+                    f"(> {gap_threshold_hours:.1f} h threshold). Cannot determine if this is the "
+                    f"same run; user confirmation required."
+                )
+
+        # Check for restart-at-zero without absolute start timestamps
+        for m in canonical_members:
+            if m.t_start_s < 1.0 and len(canonical_members) > 1:
+                has_abs_ts = bool(
+                    m.metadata.header_extra.get("started")
+                    or m.metadata.header_extra.get("startdate")
+                    or m.metadata.header_extra.get("acquisition_started_on")
+                    or m.metadata.header_extra.get("timestamp")
+                )
+                if not has_abs_ts:
+                    is_ambiguous = True
+                    exp_warnings.append(
+                        f"Member '{m.metadata.source_filename}' restarts time at zero "
+                        f"without absolute start timestamps. Cannot determine offset automatically; "
+                        f"user confirmation required."
+                    )
+
+        # Check complementary partners
+        has_discharge = any(
+            m.metadata.first_half_cycle == "discharge" and m.technique == "cycling"
+            for m in canonical_members
+        )
+        has_charge = any(
+            m.metadata.first_half_cycle == "charge" and m.technique == "cycling"
+            for m in canonical_members
+        )
+        has_comp = bool(has_discharge and has_charge)
+
+        # Calculate scores
+        member_scores = []
+        for m in members:
+            breakdown = calculate_member_score(
+                member=m,
+                canonical_members=canonical_members,
+                base_name=base,
+                exp_batch=batch,
+                exp_cell_id=cell,
+                exp_channel=channel,
+                has_complementary_partner=has_comp,
+            )
+            m.score_breakdown = breakdown
+            if not m.is_duplicate:
+                member_scores.append(breakdown.total_score)
+
+        avg_confidence = float(np.mean(member_scores)) if member_scores else 0.0
+
+        if is_ambiguous or avg_confidence < AUTO_LINK_THRESHOLD:
+            is_ambiguous = True
+
+        earliest_dt = min(member_dts) if member_dts else None
+        display_name = format_experiment_display_name(
+            batch=batch,
+            cell_id=cell,
+            start_dt=earliest_dt,
+            fallback=base,
+        )
+
+        exp = ExperimentGroup(
+            name=display_name,
+            base_name=base,
+            batch=batch,
+            cell_id=cell,
+            channel=channel,
+            members=members,
+            link_confidence=round(avg_confidence, 3),
+            is_ambiguous=is_ambiguous,
+            warnings=exp_warnings,
+        )
+
+        # Merge cycling data if non-ambiguous
+        if len(canonical_members) >= 2 and not is_ambiguous:
+            merged = merge_experiment_cycling(exp)
+            exp.merged_dataset = merged
+
+        experiment_groups.append(exp)
+
+    return experiment_groups
+
+
+def merge_experiment_cycling(
+    experiment: ExperimentGroup,
+) -> tuple[pd.DataFrame, DatasetMetadata] | None:
+    """Merge canonical non-duplicate cycling members into a unified cycling time series.
+
+    Per PRD Section 6.5.3:
+    - Retains source rest rows; never inserts synthetic rows; time gaps stay as gaps.
+    - Concatenates canonical cycling datasets and sorts by time_s.
+    - Re-runs segmentation to assign unified half_cycle and cycle indices.
+    - Retains source metadata and tracks member dataset IDs.
+    """
+    cycling_members = [
+        m for m in experiment.members
+        if not m.is_duplicate and m.technique == "cycling"
+    ]
+
+    if not cycling_members:
+        return None
+
+    if len(cycling_members) == 1:
+        return cycling_members[0].df.copy(), cycling_members[0].metadata
+
+    # Order cycling members by start time
+    cycling_members = sorted(cycling_members, key=lambda m: m.t_start_s)
+
+    # Check time alignment: adjust restart-at-zero members if absolute timestamps available
+    dfs_to_concat = []
+    exp_start_dt = parse_datetime_flexible(
+        cycling_members[0].metadata.header_extra.get("started")
+        or cycling_members[0].metadata.header_extra.get("startdate")
+        or cycling_members[0].metadata.header_extra.get("acquisition_started_on")
+        or cycling_members[0].metadata.header_extra.get("timestamp")
+    )
+
+    for m in cycling_members:
+        df_m = m.df.copy()
+        if m.t_start_s < 1.0 and exp_start_dt:
+            m_dt = parse_datetime_flexible(
+                m.metadata.header_extra.get("started")
+                or m.metadata.header_extra.get("startdate")
+                or m.metadata.header_extra.get("acquisition_started_on")
+                or m.metadata.header_extra.get("timestamp")
+            )
+            if m_dt and m_dt > exp_start_dt:
+                offset_s = (m_dt - exp_start_dt).total_seconds()
+                df_m[TIME_COL] += offset_s
+        dfs_to_concat.append(df_m)
+
+    # Concatenate without inserting synthetic rows
+    merged_df = pd.concat(dfs_to_concat, ignore_index=True)
+    merged_df = merged_df.sort_values(by=TIME_COL).reset_index(drop=True)
+
+    # First cycling member metadata for basis
+    first_mem = cycling_members[0]
+    c_basis_mAh = first_mem.metadata.header_extra.get("c_rate_basis_mAh")
+    c_basis_Ah = (c_basis_mAh * 1e-3) if c_basis_mAh else None
+    first_hc_dir = first_mem.metadata.first_half_cycle
+
+    segmented_df, detected_dir = segment_timeseries(
+        merged_df,
+        capacity_basis_Ah=c_basis_Ah,
+        first_half_cycle=first_hc_dir,
+    )
+
+    # Build merged DatasetMetadata
+    source_ids = [m.dataset_id for m in cycling_members]
+    source_files = [m.metadata.source_filename for m in cycling_members]
+
+    merged_metadata = DatasetMetadata(
+        dataset_id=str(uuid.uuid4()),
+        name=f"{experiment.name}_merged",
+        technique="cycling",
+        instrument=first_mem.metadata.instrument,
+        source_filename="; ".join(source_files),
+        first_half_cycle=detected_dir,
+        active_mass_g=first_mem.metadata.active_mass_g,
+        mass_source=first_mem.metadata.mass_source,
+        mass_confirmed=first_mem.metadata.mass_confirmed,
+        area_cm2=first_mem.metadata.area_cm2,
+        header_extra={
+            "experiment_id": experiment.experiment_id,
+            "experiment_name": experiment.name,
+            "base_name": experiment.base_name,
+            "source_dataset_ids": source_ids,
+            "c_rate_basis_mAh": c_basis_mAh,
+            "c_rate_basis_source": first_mem.metadata.header_extra.get("c_rate_basis_source", "none"),
+            "batch": experiment.batch,
+            "cell_id": experiment.cell_id,
+            "channel": experiment.channel,
+        },
+    )
+
+    return segmented_df, merged_metadata
+
+
+def generate_linking_report(experiment: ExperimentGroup, output_path: str | Path) -> str:
+    """Generate a Markdown linking report detailing the score breakdown and merge results."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    status_str = "AUTO-LINKED" if not experiment.is_ambiguous else "AMBIGUOUS (NEEDS CONFIRMATION)"
+
+    lines = [
+        f"# Experiment Linking Report: {experiment.name}",
+        "",
+        "## 1. Experiment Overview",
+        f"- **Experiment ID:** `{experiment.experiment_id}`",
+        f"- **Display Name:** `{experiment.name}`",
+        f"- **Base Name:** `{experiment.base_name}`",
+        f"- **Batch:** `{experiment.batch or 'N/A'}`",
+        f"- **Cell ID (Hardware):** `{experiment.cell_id or 'N/A'}`",
+        f"- **Channel (Potentiostat):** `{experiment.channel or 'N/A'}`",
+        f"- **Link Confidence:** {experiment.link_confidence:.3f} (Threshold: {AUTO_LINK_THRESHOLD})",
+        f"- **Status:** **{status_str}**",
+        f"- **Total Files Ingested:** {len(experiment.members)}",
+        "",
+        "## 2. Confidence Score Breakdown per Member",
+        "| Member File | Seq | Tech | Time Interleaving (0.25) | Filename Pattern (0.20) | Channel (0.15) | Cell ID (0.15) | Batch (0.10) | Comp. Sign (0.10) | Meta Consistency (0.05) | Total Score | Notes |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    for m in experiment.members:
+        sb = m.score_breakdown
+        fn = m.metadata.source_filename
+        seq = m.sequence_index if m.sequence_index is not None else "-"
+        dup_tag = " [DUPLICATE]" if m.is_duplicate else ""
+        if sb:
+            lines.append(
+                f"| `{fn}`{dup_tag} | {seq} | `{m.technique}` | {sb.time_interleaving:.2f} | "
+                f"{sb.filename_pattern:.2f} | {sb.channel_match:.2f} | {sb.cell_id_match:.2f} | "
+                f"{sb.batch_match:.2f} | {sb.complementary_sign:.2f} | {sb.metadata_consistency:.2f} | "
+                f"**{sb.total_score:.3f}** | {sb.notes or 'OK'} |"
+            )
+
+    lines.extend([
+        "",
+        "## 3. Duplicate Representation Resolution",
+        "| Canonical File | Duplicate File | Shared Time Window | Action |",
+        "|---|---|---|---|",
+    ])
+
+    dups = [m for m in experiment.members if m.is_duplicate]
+    if dups:
+        for d in dups:
+            canon = next((m for m in experiment.members if m.dataset_id == d.duplicate_of_id), None)
+            canon_name = canon.metadata.source_filename if canon else "Unknown"
+            lines.append(
+                f"| `{canon_name}` | `{d.metadata.source_filename}` | {d.t_start_s/3600:.2f}h – {d.t_end_s/3600:.2f}h | Tagged duplicate; excluded from merge |"
+            )
+    else:
+        lines.append("| None | None | N/A | No duplicate representations detected |")
+
+    # 4. Merged dataset half-cycles
+    if experiment.merged_dataset is not None:
+        merged_df, merged_meta = experiment.merged_dataset
+        lines.extend([
+            "",
+            "## 4. Merged Cycling Dataset Half-Cycle Summary",
+            f"- **Merged Dataset ID:** `{merged_meta.dataset_id}`",
+            f"- **First Half-Cycle:** {merged_meta.first_half_cycle.title()}",
+            f"- **Total Rows:** {len(merged_df)}",
+            f"- **Total Cycles:** {int(merged_df[CYCLE_COL].max())}",
+            "",
+            "| Half-Cycle | Direction / Step Type | Cycle | Start Time (h) | End Time (h) | Duration (h) | Capacity (mAh) | C-rate |",
+            "|---|---|---|---|---|---|---|---|",
+        ])
+
+        for hc in range(1, int(merged_df[HALF_CYCLE_COL].max()) + 1):
+            sub = merged_df[merged_df[HALF_CYCLE_COL] == hc]
+            st = sub["step_type"].iloc[0]
+            cyc = int(sub[CYCLE_COL].iloc[0])
+            t0 = float(sub[TIME_COL].iloc[0]) / 3600.0
+            t1 = float(sub[TIME_COL].iloc[-1]) / 3600.0
+            dur = (t1 - t0)
+            cap = float(sub[CAPACITY_COL].max()) * 1e3
+            crate = float(sub["c_rate"].iloc[0])
+            lines.append(
+                f"| {hc} | `{st}` | {cyc} | {t0:.2f} | {t1:.2f} | {dur:.2f} | {cap:.5f} | {crate:.4f} |"
+            )
+
+    # 5. Warnings
+    lines.extend([
+        "",
+        "## 5. Experiment Warnings",
+    ])
+    if experiment.warnings:
+        for w in experiment.warnings:
+            lines.append(f"- ⚠️ {w}")
+    else:
+        lines.append("- None")
+
+    content = "\n".join(lines) + "\n"
+    path.write_text(content, encoding="utf-8")
+    return content
