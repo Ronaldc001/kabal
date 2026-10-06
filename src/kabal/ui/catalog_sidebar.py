@@ -38,6 +38,8 @@ class CatalogSidebar(param.Parameterized):
     on_selection_changed = param.Parameter(default=None)
     on_inspector_changed = param.Parameter(default=None)
     on_import_requested = param.Parameter(default=None)
+    on_delete_experiment_requested = param.Parameter(default=None)
+    on_dataset_action_requested = param.Parameter(default=None)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
@@ -181,12 +183,27 @@ class CatalogSidebar(param.Parameterized):
 
         exp_title_btn.on_click(inspect_exp)
 
+        del_exp_btn = pn.widgets.Button(
+            name="🗑",
+            button_type="light",
+            width=28,
+            margin=(2, 0, 0, 2),
+            styles={"font-size": "0.75rem", "background": "transparent", "border": "none"},
+        )
+
+        def on_del_exp_click(_event: Any) -> None:
+            if self.on_delete_experiment_requested:
+                self.on_delete_experiment_requested(exp_id)
+
+        del_exp_btn.on_click(on_del_exp_click)
+
         exp_header = pn.Row(
             exp_title_btn,
             pn.pane.HTML(
                 f"<span class='kabal-status-badge kabal-badge-normal' title='Lab Notebook ID'>{notebook_id}</span>"
                 if notebook_id else ""
             ),
+            del_exp_btn,
             sizing_mode="stretch_width",
             margin=(0, 0, 4, 0),
         )
@@ -329,11 +346,26 @@ class CatalogSidebar(param.Parameterized):
         if is_duplicate:
             dup_badge = "<span style='color: #94a3b8; font-size: 0.7rem;'>[Duplicate]</span>"
 
+        action_btn = pn.widgets.Button(
+            name="⋯",
+            button_type="light",
+            width=24,
+            margin=(2, 0, 0, 2),
+            styles={"font-size": "0.75rem", "background": "transparent", "border": "none"},
+        )
+
+        def on_action_click(_event: Any) -> None:
+            if self.on_dataset_action_requested:
+                self.on_dataset_action_requested(ds_id)
+
+        action_btn.on_click(on_action_click)
+
         return pn.Row(
             cb,
             pn.pane.HTML(warn_html, margin=(4, 0, 0, 0)),
             item_btn,
-            pn.pane.HTML(f"{dup_badge} {tech_pill}", margin=(4, 5, 0, 0)),
+            pn.pane.HTML(f"{dup_badge} {tech_pill}", margin=(4, 2, 0, 0)),
+            action_btn,
             sizing_mode="stretch_width",
             margin=(0, 0, 2, 0),
         )

@@ -18,6 +18,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -362,3 +363,134 @@ class ImportService:
 
         self.db.checkpoint()
         return result
+
+    def replace_dataset_file(
+        self,
+        dataset_id: str,
+        new_file_path: str | Path,
+    ) -> dict[str, Any]:
+        """Replace the raw file for an existing dataset, reprocess, and preserve confirmed/user metadata.
+
+        Per Requirement 4:
+        - Choose a new file for an existing dataset.
+        - Store the new raw file in raw_files.
+        - Reprocess (re-parse and store timeseries).
+        - PRESERVE all user-entered/confirmed fields:
+          active_mass_g, mass_confirmed, mass_source,
+          area_cm2, theoretical_capacity_mAh_g, notes, cell_role, sample_id, etc.
+        - If dataset belongs to an experiment with a merged dataset, rebuild merged dataset.
+        - Return dictionary describing what changed and what was preserved.
+        """
+        path = Path(new_file_path).resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"Replacement file not found: {path}")
+
+        old_ds = self.catalog.get_dataset(dataset_id)
+        if not old_ds:
+            raise ValueError(f"Dataset not found: {dataset_id}")
+
+        blob = path.read_bytes()
+        new_hash = hashlib.sha256(blob).hexdigest()
+
+        # Store raw blob in raw_files
+        now_iso = datetime.now(UTC).isoformat()
+        self.db.connection.execute(
+            """
+            INSERT OR REPLACE INTO raw_files (
+                file_hash, filename, filesize_bytes, file_blob, imported_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            [new_hash, path.name, len(blob), blob, now_iso],
+        )
+
+        # Parse replacement file
+        new_df, new_meta, warns = parse_file(path)
+
+        # Capture old timeseries row count
+        old_df = self.catalog.get_timeseries(dataset_id)
+        old_rows = len(old_df)
+
+        # Preserve user-entered / confirmed fields
+        user_preserved: dict[str, Any] = {}
+
+        # 1. Active mass
+        if old_ds.get("mass_confirmed") or old_ds.get("mass_source") == "user":
+            active_mass_g = old_ds.get("active_mass_g")
+            mass_confirmed = bool(old_ds.get("mass_confirmed"))
+            mass_source = old_ds.get("mass_source") or "user"
+            user_preserved["active_mass_g"] = active_mass_g
+            user_preserved["mass_confirmed"] = mass_confirmed
+        else:
+            active_mass_g = new_meta.active_mass_g
+            mass_confirmed = False
+            mass_source = "file" if active_mass_g is not None else "none"
+
+        # 2. Area
+        if old_ds.get("area_cm2") is not None:
+            area_cm2 = old_ds.get("area_cm2")
+            user_preserved["area_cm2"] = area_cm2
+        else:
+            area_cm2 = new_meta.area_cm2
+
+        # 3. Theoretical capacity
+        if old_ds.get("theoretical_capacity_mAh_g") is not None:
+            theo_cap = old_ds.get("theoretical_capacity_mAh_g")
+            user_preserved["theoretical_capacity_mAh_g"] = theo_cap
+        else:
+            theo_cap = new_meta.theoretical_capacity_mAh_g
+
+        # 4. Notes
+        notes = old_ds.get("notes") or ""
+        if notes:
+            user_preserved["notes"] = notes
+
+        # 5. Name: preserve custom name if different from old source filename
+        old_src = old_ds.get("source_filename") or ""
+        old_name = old_ds.get("name") or ""
+        if old_name and old_name != old_src:
+            final_name = old_name
+            user_preserved["name"] = final_name
+        else:
+            final_name = path.name
+
+        # Store replacement timeseries
+        self.catalog.store_timeseries(dataset_id, new_df)
+
+        # Update dataset metadata in DuckDB
+        self.catalog.update_dataset_metadata(
+            dataset_id,
+            name=final_name,
+            source_filename=path.name,
+            file_hash=new_hash,
+            technique=new_meta.technique,
+            instrument=new_meta.instrument,
+            active_mass_g=active_mass_g,
+            mass_confirmed=mass_confirmed,
+            mass_source=mass_source,
+            area_cm2=area_cm2,
+            theoretical_capacity_mAh_g=theo_cap,
+            parser_warnings=warns,
+            header_extra=new_meta.header_extra or {},
+        )
+
+        # Rebuild merged cycling dataset if this dataset is part of an experiment
+        exp_rows = self.db.connection.execute(
+            "SELECT experiment_id FROM experiment_members WHERE dataset_id = ?", [dataset_id]
+        ).fetchall()
+        for r in exp_rows:
+            exp_id = r[0]
+            exp = self.catalog.get_experiment(exp_id)
+            if exp and exp.get("merged_dataset_id"):
+                self.catalog.rebuild_merged_cycling_dataset(exp_id)
+
+        self.db.checkpoint()
+
+        return {
+            "dataset_id": dataset_id,
+            "old_filename": old_src,
+            "new_filename": path.name,
+            "old_rows": old_rows,
+            "new_rows": len(new_df),
+            "preserved_fields": user_preserved,
+            "warnings": warns,
+        }

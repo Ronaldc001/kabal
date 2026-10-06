@@ -63,11 +63,17 @@ class KabalApp:
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
         self.sidebar.on_inspector_changed = self._on_item_inspected
+        self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
+        self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.editor.on_change_callback = self._on_metadata_edited
+        self.editor.on_delete_experiment_callback = self._confirm_delete_experiment
+        self.editor.on_delete_dataset_callback = self._confirm_delete_dataset
+        self.editor.on_replace_file_callback = self._trigger_replace_dataset_file
         self.banner.on_action_requested = self._on_banner_action_requested
         self.import_dialog.on_import_finished = self._on_import_finished
 
         # UI state
+        self._action_modal = pn.Column(sizing_mode="stretch_width", visible=False)
         self._status_alert = pn.pane.Alert("", alert_type="info", visible=False, sizing_mode="stretch_width")
         self._project_title_pane = pn.pane.HTML("<b>No Project Loaded</b>", margin=(5, 10, 0, 0))
         self._download_btn = pn.widgets.FileDownload(
@@ -355,16 +361,18 @@ class KabalApp:
     def _get_active_tab_plot_type(self) -> str:
         """Map active tab index to plot requirement type."""
         idx = self.main_tabs.active
-        if idx == 0:
+        if idx in (0, 1):  # 0: Metadata, 1: Profiles
             return "nominal_profile"
-        elif idx == 1:
+        elif idx == 2:  # dQ/dV
             return "dq_dv_nominal"
-        elif idx == 2:
+        elif idx == 3:  # Efficiency
             return "coulombic_efficiency"
         return "nominal_profile"
 
     def _build_tabs(self) -> None:
-        """Build main analysis tabs."""
+        """Build main analysis tabs with Metadata tab as the first tab."""
+        metadata_content = self.editor.panel()
+
         profiles_content = pn.Column(
             pn.pane.Markdown("### Charge / Discharge Profiles\n*Plots will arrive in Phase 5.*"),
             sizing_mode="stretch_both",
@@ -379,18 +387,23 @@ class KabalApp:
         )
         self._data_raw_table_pane = pn.Column(
             pn.pane.Markdown("### Raw Data Table Preview\n*Select a dataset from the catalog sidebar to view raw data and cycle summary.*"),
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_width",
+            margin=(0, 0, 15, 0),
         )
         self._data_summary_pane = pn.Column(
             sizing_mode="stretch_width",
+            margin=(0, 0, 15, 0),
         )
         data_preview_content = pn.Column(
             self._data_raw_table_pane,
             self._data_summary_pane,
+            scroll=True,
             sizing_mode="stretch_both",
+            styles={"overflow-y": "auto", "padding": "15px"},
         )
 
         self.main_tabs = pn.Tabs(
+            ("Metadata", metadata_content),
             ("Profiles", profiles_content),
             ("dQ/dV", dqdv_content),
             ("Efficiency", efficiency_content),
@@ -426,12 +439,16 @@ class KabalApp:
                 return
 
             preview_df = df.head(100)
-            self._data_raw_table_pane.append(
-                pn.pane.Markdown(f"### Raw Data Table: `{meta.name if meta else dataset_id}` ({len(df)} total rows)")
+            raw_card = pn.Card(
+                pn.pane.DataFrame(preview_df, sizing_mode="stretch_width", max_rows=100, styles={"overflow-x": "auto"}),
+                title=f"Raw Data Table: {meta.name if meta else dataset_id} ({len(df)} total rows)",
+                collapsed=False,
+                header_background="#f1f5f9",
+                header_color="#0f172a",
+                sizing_mode="stretch_width",
+                margin=(0, 0, 20, 0),
             )
-            self._data_raw_table_pane.append(
-                pn.pane.DataFrame(preview_df, sizing_mode="stretch_width", max_rows=100)
-            )
+            self._data_raw_table_pane.append(raw_card)
 
             if "half_cycle" in df.columns:
                 summary_rows = []
@@ -452,11 +469,239 @@ class KabalApp:
                     })
                 if summary_rows:
                     sum_df = pd.DataFrame(summary_rows)
-                    self._data_summary_pane.append(pn.pane.Markdown("### Cycle / Half-Cycle Summary"))
-                    self._data_summary_pane.append(pn.pane.DataFrame(sum_df, sizing_mode="stretch_width"))
+                    summary_card = pn.Card(
+                        pn.pane.DataFrame(sum_df, sizing_mode="stretch_width", styles={"overflow-x": "auto"}),
+                        title="Cycle / Half-Cycle Summary",
+                        collapsed=False,
+                        header_background="#f1f5f9",
+                        header_color="#0f172a",
+                        sizing_mode="stretch_width",
+                        margin=(0, 0, 20, 0),
+                    )
+                    self._data_summary_pane.append(summary_card)
         except Exception as e:
             logger.exception("Error rendering Data tab preview")
             self.notify_error(f"Error previewing dataset: {e}")
+
+    # =========================================================================
+    # Dataset & Experiment Actions (Delete, Replace File)
+    # =========================================================================
+
+    def _open_action_modal(self) -> None:
+        """Display the action dialog modal."""
+        self.import_dialog.modal.visible = False
+        self._action_modal.visible = True
+        if self.template is not None and hasattr(self.template, "open_modal"):
+            self.template.open_modal()
+
+    def _close_action_modal(self) -> None:
+        """Dismiss the action dialog modal."""
+        self._action_modal.visible = False
+        if self.template is not None and hasattr(self.template, "close_modal"):
+            self.template.close_modal()
+
+    def _confirm_delete_experiment(self, experiment_id: str) -> None:
+        """Show confirmation dialog to delete an experiment."""
+        exp = self.catalog.get_experiment(experiment_id) if self.catalog else None
+        exp_name = exp.get("name") if exp else experiment_id
+
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+        delete_btn = pn.widgets.Button(name="Delete Experiment", button_type="danger", width=160)
+
+        def on_confirm_delete(_e: Any) -> None:
+            try:
+                if self.catalog:
+                    self.catalog.delete_experiment(experiment_id, confirm=True)
+                self._close_action_modal()
+                self.sidebar.rebuild_tree()
+                self.editor.set_selection("", "")
+                self.notify_success(f"Deleted experiment: {exp_name}")
+            except Exception as e:
+                logger.exception("Error deleting experiment %s", experiment_id)
+                self.notify_error(f"Could not delete experiment: {e}")
+
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+        delete_btn.on_click(on_confirm_delete)
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(f"### Confirm Deletion: `{exp_name}`"),
+            pn.pane.Markdown(
+                f"Are you sure you want to delete experiment **{exp_name}** (`{experiment_id}`)?\n\n"
+                "This will permanently delete the experiment and its membership links."
+            ),
+            pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _confirm_delete_dataset(self, dataset_id: str) -> None:
+        """Show confirmation dialog to delete a dataset."""
+        ds = self.catalog.get_dataset(dataset_id) if self.catalog else None
+        ds_name = ds.get("name") if ds else dataset_id
+
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+        delete_btn = pn.widgets.Button(name="Delete Dataset", button_type="danger", width=140)
+
+        def on_confirm_delete(_e: Any) -> None:
+            try:
+                if self.catalog:
+                    self.catalog.delete_dataset(dataset_id, confirm=True)
+                self._close_action_modal()
+                self.sidebar.rebuild_tree()
+                self.editor.refresh()
+                self._update_data_tab(None)
+                self.notify_success(f"Deleted dataset: {ds_name}")
+            except Exception as e:
+                logger.exception("Error deleting dataset %s", dataset_id)
+                self.notify_error(f"Could not delete dataset: {e}")
+
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+        delete_btn.on_click(on_confirm_delete)
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(f"### Confirm Deletion: `{ds_name}`"),
+            pn.pane.Markdown(
+                f"Are you sure you want to delete dataset **{ds_name}** (`{dataset_id}`)?\n\n"
+                "This will permanently delete the dataset and its timeseries data."
+            ),
+            pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _show_dataset_action_dialog(self, dataset_id: str) -> None:
+        """Display action choice dialog for a dataset from the sidebar."""
+        ds = self.catalog.get_dataset(dataset_id) if self.catalog else None
+        ds_name = ds.get("name") if ds else dataset_id
+
+        replace_btn = pn.widgets.Button(name="🔄 Replace File...", button_type="default", width=150)
+        delete_btn = pn.widgets.Button(name="🗑 Delete Dataset...", button_type="danger", width=150)
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+
+        def on_rep(_e: Any) -> None:
+            self._close_action_modal()
+            self._trigger_replace_dataset_file(dataset_id)
+
+        def on_del(_e: Any) -> None:
+            self._close_action_modal()
+            self._confirm_delete_dataset(dataset_id)
+
+        replace_btn.on_click(on_rep)
+        delete_btn.on_click(on_del)
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(f"### Actions: `{ds_name}`"),
+            pn.pane.Markdown("Choose an action to perform on this dataset:"),
+            pn.Row(replace_btn, delete_btn, margin=(10, 0, 10, 0)),
+            pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
+        ])
+        self._open_action_modal()
+
+    def _trigger_replace_dataset_file(self, dataset_id: str) -> None:
+        """Handle replace file request for a dataset."""
+        if not self.import_service:
+            self.notify_warning("No active project loaded.")
+            return
+
+        if can_use_native_dialogs():
+            files = ask_import_files()
+            if not files:
+                return
+            self._perform_file_replacement(dataset_id, files[0])
+        else:
+            self._show_browser_replace_dialog(dataset_id)
+
+    def _show_browser_replace_dialog(self, dataset_id: str) -> None:
+        """Show browser upload dialog for replacing a dataset file (Codespaces mode)."""
+        ds = self.catalog.get_dataset(dataset_id) if self.catalog else None
+        ds_name = ds.get("name") or dataset_id if ds else dataset_id
+
+        file_input = pn.widgets.FileInput(accept=".mpt,.mpr,.txt,.csv", sizing_mode="stretch_width")
+        replace_btn = pn.widgets.Button(name="Upload & Replace", button_type="primary", disabled=True)
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+
+        def on_file_selected(event: Any) -> None:
+            replace_btn.disabled = not bool(event.new)
+
+        file_input.param.watch(on_file_selected, "value")
+
+        def on_replace_click(_e: Any) -> None:
+            if not file_input.value:
+                return
+            import tempfile
+            fname = file_input.filename or "replacement_file.txt"
+            suffix = Path(fname).suffix
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                tmp.write(file_input.value)
+                tmp_path = Path(tmp.name)
+            self._close_action_modal()
+            self._perform_file_replacement(dataset_id, tmp_path)
+
+        replace_btn.on_click(on_replace_click)
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(f"### Replace File for Dataset: `{ds_name}`"),
+            pn.pane.Markdown("Select a new data file from your computer. User-confirmed metadata (active mass, notes, etc.) will be preserved."),
+            file_input,
+            pn.Row(pn.Spacer(), cancel_btn, replace_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _perform_file_replacement(self, dataset_id: str, new_path: Path) -> None:
+        """Execute file replacement and display what changed."""
+        try:
+            if not self.import_service:
+                return
+            res = self.import_service.replace_dataset_file(dataset_id, new_path)
+            self.sidebar.rebuild_tree()
+            self.editor.refresh()
+            self._update_data_tab(dataset_id)
+            self._show_replacement_summary_dialog(res)
+            self.notify_success(f"Replaced file with {new_path.name}")
+        except Exception as e:
+            logger.exception("Error replacing file for dataset %s", dataset_id)
+            self.notify_error(f"Error replacing file: {e}")
+
+    def _show_replacement_summary_dialog(self, res: dict[str, Any]) -> None:
+        """Display 'What Changed' summary modal after replacing a file."""
+        preserved = res.get("preserved_fields", {})
+        preserved_items = []
+        if "active_mass_g" in preserved:
+            val_mg = (preserved["active_mass_g"] * 1000.0) if preserved["active_mass_g"] is not None else 0
+            preserved_items.append(f"• **Active mass**: {val_mg:.4f} mg (confirmed)")
+        if "area_cm2" in preserved:
+            preserved_items.append(f"• **Electrode area**: {preserved['area_cm2']} cm²")
+        if "theoretical_capacity_mAh_g" in preserved:
+            preserved_items.append(f"• **Theoretical capacity**: {preserved['theoretical_capacity_mAh_g']} mAh/g")
+        if "notes" in preserved:
+            preserved_items.append(f"• **Notes**: '{preserved['notes']}'")
+
+        preserved_text = "\n".join(preserved_items) if preserved_items else "• *No custom fields were set*"
+        warnings = res.get("warnings", [])
+        warn_text = f"\n\n**Warnings ({len(warnings)}):**\n" + "\n".join(f"• {w}" for w in warnings) if warnings else ""
+
+        body = (
+            f"### File Replaced Successfully ✓\n\n"
+            f"- **Dataset ID**: `{res['dataset_id']}`\n"
+            f"- **Old file**: `{res['old_filename']}` ({res['old_rows']} rows)\n"
+            f"- **New file**: `{res['new_filename']}` ({res['new_rows']} rows)\n\n"
+            f"**Preserved User Metadata:**\n{preserved_text}"
+            f"{warn_text}"
+        )
+
+        ok_btn = pn.widgets.Button(name="Done", button_type="primary", width=100)
+        ok_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(body),
+            pn.Row(pn.Spacer(), ok_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
 
     def _build_template(self) -> None:
         """Construct the FastListTemplate layout."""
@@ -512,21 +757,24 @@ class KabalApp:
             sizing_mode="stretch_both",
         )
 
+        # Modal container holding import dialog modal and action modal
+        self._modal_container = pn.Column(
+            self.import_dialog.modal,
+            self._action_modal,
+            sizing_mode="stretch_width",
+        )
+
         # Template
         self.template = pn.template.FastListTemplate(
             title="Kabal — Straight to the insight",
             sidebar=[sidebar_layout],
             main=[main_layout],
             header=[header_row],
-            header_background="#0f172a",
+            header_background="#1f3a5f",
             theme_toggle=False,
             raw_css=[CSS_FIELD_STYLES],
-            modal=[self.import_dialog.modal],
+            modal=[self._modal_container],
         )
-
-        # Add right inspector sidebar
-        self.template.sidebar.append(pn.layout.Divider())
-        self.template.sidebar.append(self.editor.panel())
 
 
 def create_app(initial_db_path: str | Path | None = None) -> pn.template.FastListTemplate:

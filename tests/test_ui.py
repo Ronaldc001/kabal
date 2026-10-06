@@ -24,6 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import panel as pn
 import pytest
 
 from kabal.core.detect import detect_file_format
@@ -621,5 +622,315 @@ def test_show_log_action_and_rotating_logging(tmp_path: Path):
     assert log_dir == test_log_dir
     # open_log_folder should execute safely without raising
     _ = open_log_folder()
+
+
+# =========================================================================
+# Phase 4 Manual Testing Feedback Tests (Items 1, 2, 3, 4)
+# =========================================================================
+
+
+def test_notebook_id_autosave_and_persistence(tmp_path: Path):
+    """Verify Bug 1: notebook_id auto-saves on change and persists across close/reopen."""
+    db_file = tmp_path / "persist_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    test_file = tmp_path / "sample_03_MB_C10.mpt"
+    _create_synthetic_mpt(test_file, n_points=20, channel=10)
+    app.import_service.import_files([test_file])
+    app.sidebar.rebuild_tree()
+
+    exps = app.catalog.list_experiments()
+    assert len(exps) == 1
+    exp_id = exps[0]["experiment_id"]
+
+    # Select experiment in editor
+    app.editor.set_selection(exp_id, "experiment")
+    panel_widgets = app.editor.panel().select()
+    nb_inputs = [w for w in panel_widgets if getattr(w, "name", "") == "Lab Notebook ID"]
+    assert len(nb_inputs) == 1
+    nb_widget = nb_inputs[0]
+
+    # Enter notebook_id (simulating user entering on blur/Enter)
+    nb_widget.value = "NB-2026-P99-PERSIST"
+
+    # Verify auto-saved in active DB
+    saved_exp = app.catalog.get_experiment(exp_id)
+    assert saved_exp["notebook_id"] == "NB-2026-P99-PERSIST"
+
+    # Close project
+    app.db.close()
+
+    # Reopen in new app instance
+    reopened_app = KabalApp(initial_db_path=db_file)
+    persisted_exp = reopened_app.catalog.get_experiment(exp_id)
+    assert persisted_exp["notebook_id"] == "NB-2026-P99-PERSIST"
+
+    # Inspect in editor and verify value in widget
+    reopened_app.editor.set_selection(exp_id, "experiment")
+    reopened_widgets = reopened_app.editor.panel().select()
+    reopened_nb_inputs = [w for w in reopened_widgets if getattr(w, "name", "") == "Lab Notebook ID"]
+    assert len(reopened_nb_inputs) == 1
+    assert reopened_nb_inputs[0].value == "NB-2026-P99-PERSIST"
+
+    reopened_app.db.close()
+
+
+def test_all_metadata_fields_autosave_and_persist(tmp_path: Path):
+    """Verify all experiment and dataset metadata fields auto-save without separate save step."""
+    db_file = tmp_path / "all_fields_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    test_file = tmp_path / "sample_03_MB_C10.mpt"
+    _create_synthetic_mpt(test_file, n_points=20, channel=10)
+    app.import_service.import_files([test_file])
+
+    exps = app.catalog.list_experiments()
+    exp_id = exps[0]["experiment_id"]
+    datasets = app.catalog.list_datasets()
+    ds_id = datasets[0]["dataset_id"]
+
+    app.editor.set_selection(exp_id, "experiment")
+    panel_widgets = app.editor.panel().select()
+
+    # Find widgets
+    name_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Display Name")
+    batch_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Batch")
+    cell_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Cell ID (hardware)")
+    chan_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Potentiostat Channel")
+    exp_notes_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Experiment Notes")
+
+    ds_name_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Dataset Name")
+    role_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Cell Role")
+    sample_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Sample")
+    mass_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Active Mass (mg)")
+    area_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Electrode Area (cm²)")
+    theo_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Theoretical Capacity (mAh/g)")
+    ds_notes_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Dataset Notes")
+
+    # Update all fields
+    name_w.value = "Updated Experiment 42"
+    batch_w.value = "B99"
+    cell_w.value = "CELL-88"
+    chan_w.value = "7"
+    exp_notes_w.value = "Special experiment note"
+
+    ds_name_w.value = "Custom Dataset Name"
+    role_w.value = "control"
+    sample_w.value = "SMPL-X"
+    mass_w.value = 5.250
+    area_w.value = 1.15
+    theo_w.value = 167.5
+    ds_notes_w.value = "Custom dataset note"
+
+    # Close and reopen
+    app.db.close()
+
+    reopened_db = ProjectDatabase.open(db_file)
+    catalog = CatalogManager(reopened_db)
+
+    exp = catalog.get_experiment(exp_id)
+    assert exp["name"] == "Updated Experiment 42"
+    assert exp["batch"] == "B99"
+    assert exp["cell_id"] == "CELL-88"
+    assert exp["channel"] == "7"
+    assert exp["notes"] == "Special experiment note"
+
+    ds = catalog.get_dataset(ds_id)
+    assert ds["name"] == "Custom Dataset Name"
+    assert ds["cell_role"] == "control"
+    assert ds["sample_id"] == "SMPL-X"
+    assert ds["active_mass_g"] == pytest.approx(0.005250)
+    assert ds["mass_confirmed"] is True
+    assert ds["area_cm2"] == pytest.approx(1.15)
+    assert ds["theoretical_capacity_mAh_g"] == pytest.approx(167.5)
+    assert ds["notes"] == "Custom dataset note"
+
+    reopened_db.close()
+
+
+def test_metadata_tab_is_first_tab_and_contains_required_fields(tmp_path: Path):
+    """Verify Requirement 2: Metadata tab is FIRST tab and contains all PRD fields."""
+    db_file = tmp_path / "metadata_tab_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    # 1. Assert tab names and order: [Metadata] [Profiles] [dQ/dV] [Efficiency] [Data]
+    tab_names = list(app.main_tabs._names)
+    assert tab_names == ["Metadata", "Profiles", "dQ/dV", "Efficiency", "Data"]
+    assert tab_names[0] == "Metadata"
+
+    # 2. Assert no duplicate inspector at bottom of sidebar
+    assert len(app.template.sidebar) == 1  # only sidebar_layout
+
+    # 3. Import dataset and inspect
+    test_file = tmp_path / "sample_03_MB_C10.mpt"
+    _create_synthetic_mpt(test_file, n_points=20, channel=10)
+    app.import_service.import_files([test_file])
+
+    exps = app.catalog.list_experiments()
+    exp_id = exps[0]["experiment_id"]
+    app.editor.set_selection(exp_id, "experiment")
+
+    widgets = app.editor.panel().select()
+    widget_names = [getattr(w, "name", "") for w in widgets]
+
+    # Verify all fields present
+    assert "Display Name" in widget_names
+    assert "Lab Notebook ID" in widget_names
+    assert "Batch" in widget_names
+    assert "Cell ID (hardware)" in widget_names
+    assert "Potentiostat Channel" in widget_names
+    assert "Experiment Notes" in widget_names
+    assert "Dataset Name" in widget_names
+    assert "Technique" in widget_names
+    assert "Cell Role" in widget_names
+    assert "Sample" in widget_names
+    assert "Active Mass (mg)" in widget_names
+    assert "Electrode Area (cm²)" in widget_names
+    assert "Theoretical Capacity (mAh/g)" in widget_names
+    assert "Dataset Notes" in widget_names
+
+    # Check button widgets for confirm and actions
+    btn_names = [getattr(w, "name", "") for w in widgets if isinstance(w, pn.widgets.Button)]
+    assert "✓ Confirm" in btn_names
+    assert "🗑 Delete Experiment" in btn_names
+    assert "🔄 Replace File..." in btn_names
+    assert "🗑 Delete" in btn_names
+
+    app.db.close()
+
+
+def test_data_tab_stacked_layout_no_overlap(tmp_path: Path):
+    """Verify bug fix 3: Data tab sections stack cleanly inside cards without overlapping."""
+    db_file = tmp_path / "data_tab_layout.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    test_file = tmp_path / "sample_03_MB_C10.mpt"
+    _create_synthetic_mpt(test_file, n_points=50, channel=10)
+    app.import_service.import_files([test_file])
+
+    datasets = app.catalog.list_datasets()
+    ds_id = datasets[0]["dataset_id"]
+
+    # Trigger data tab update
+    app._update_data_tab(ds_id)
+
+    # Assert raw data card exists and contains DataFrame
+    assert len(app._data_raw_table_pane) == 1
+    raw_card = app._data_raw_table_pane[0]
+    assert isinstance(raw_card, pn.Card)
+    assert "Raw Data Table" in raw_card.title
+
+    # Assert cycle summary card exists and contains DataFrame
+    assert len(app._data_summary_pane) == 1
+    sum_card = app._data_summary_pane[0]
+    assert isinstance(sum_card, pn.Card)
+    assert "Cycle / Half-Cycle Summary" in sum_card.title
+
+    app.db.close()
+
+
+def test_delete_actions_with_confirmation(tmp_path: Path):
+    """Verify Requirement 4: Delete experiment and delete dataset with confirmation dialog."""
+    db_file = tmp_path / "delete_action_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    test_file = tmp_path / "sample_03_MB_C10.mpt"
+    _create_synthetic_mpt(test_file, n_points=20, channel=10)
+    app.import_service.import_files([test_file])
+
+    exps = app.catalog.list_experiments()
+    assert len(exps) == 1
+    exp_id = exps[0]["experiment_id"]
+    datasets = app.catalog.list_datasets()
+    assert len(datasets) == 1
+    ds_id = datasets[0]["dataset_id"]
+
+    # 1. Trigger delete dataset
+    app._confirm_delete_dataset(ds_id)
+    assert app._action_modal.visible is True
+    assert "Confirm Deletion" in app._action_modal[0].object
+
+    # Click confirm delete
+    delete_btn = next(w for w in app._action_modal.select() if getattr(w, "name", "") == "Delete Dataset")
+    delete_btn.clicks += 1
+
+    # Assert dataset removed
+    assert app.catalog.get_dataset(ds_id) is None
+    assert len(app.catalog.list_datasets()) == 0
+
+    # 2. Trigger delete experiment
+    app._confirm_delete_experiment(exp_id)
+    assert app._action_modal.visible is True
+    assert "Confirm Deletion" in app._action_modal[0].object
+
+    # Click confirm delete
+    del_exp_btn = next(w for w in app._action_modal.select() if getattr(w, "name", "") == "Delete Experiment")
+    del_exp_btn.clicks += 1
+
+    # Assert experiment removed
+    assert app.catalog.get_experiment(exp_id) is None
+    assert len(app.catalog.list_experiments()) == 0
+
+    app.db.close()
+
+
+def test_replace_file_preserves_confirmed_metadata(tmp_path: Path):
+    """Verify Requirement 4: Replace file stores raw blob, reprocesses, and PRESERVES confirmed metadata."""
+    db_file = tmp_path / "replace_file_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    f1 = tmp_path / "initial_file_C10.mpt"
+    _create_synthetic_mpt(f1, n_points=25, channel=10)
+    app.import_service.import_files([f1])
+
+    ds = app.catalog.list_datasets()[0]
+    ds_id = ds["dataset_id"]
+
+    # User confirms mass and adds custom notes
+    app.catalog.update_dataset_metadata(
+        ds_id,
+        active_mass_g=0.005120,
+        mass_confirmed=True,
+        mass_source="user",
+        area_cm2=0.85,
+        theoretical_capacity_mAh_g=180.0,
+        notes="Confirmed by researcher",
+    )
+
+    # Create new file with 60 points
+    f2 = tmp_path / "replacement_file_C10.mpt"
+    _create_synthetic_mpt(f2, n_points=60, channel=10)
+
+    # Perform file replacement
+    res = app.import_service.replace_dataset_file(ds_id, f2)
+
+    # Assert what changed report
+    assert res["dataset_id"] == ds_id
+    assert res["old_filename"] == "initial_file_C10.mpt"
+    assert res["new_filename"] == "replacement_file_C10.mpt"
+    assert res["old_rows"] == 25
+    assert res["new_rows"] == 60
+
+    # Assert confirmed/user metadata is PRESERVED
+    updated_ds = app.catalog.get_dataset(ds_id)
+    assert updated_ds["active_mass_g"] == pytest.approx(0.005120)
+    assert updated_ds["mass_confirmed"] is True
+    assert updated_ds["mass_source"] == "user"
+    assert updated_ds["area_cm2"] == pytest.approx(0.85)
+    assert updated_ds["theoretical_capacity_mAh_g"] == pytest.approx(180.0)
+    assert updated_ds["notes"] == "Confirmed by researcher"
+
+    # Assert new raw file is stored in raw_files table
+    raw_row = app.db.connection.execute(
+        "SELECT filename, filesize_bytes FROM raw_files WHERE filename = ?", ["replacement_file_C10.mpt"]
+    ).fetchone()
+    assert raw_row is not None
+    assert raw_row[0] == "replacement_file_C10.mpt"
+
+    # Assert new timeseries rows stored
+    ts = app.catalog.get_timeseries(ds_id)
+    assert len(ts) == 60
+
+    app.db.close()
 
 

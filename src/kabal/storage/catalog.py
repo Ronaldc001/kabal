@@ -608,6 +608,14 @@ class CatalogManager:
             res["parser_warnings"] = _safe_json_loads(res["parser_warnings_json"], [])
         if res.get("tags"):
             res["tags"] = _safe_json_loads(res["tags"], [])
+
+        # Join cell_role and sample_name from samples table
+        res["cell_role"] = "active"
+        if res.get("sample_id"):
+            sample = self.get_sample(res["sample_id"])
+            if sample:
+                res["cell_role"] = sample.get("cell_role", "active")
+                res["sample_name"] = sample.get("name")
         return res
 
 
@@ -621,6 +629,7 @@ class CatalogManager:
             dataset_id=row["dataset_id"],
             name=row["name"],
             sample_id=row.get("sample_id"),
+            cell_role=row.get("cell_role", "active"),
             technique=row.get("technique") or "unknown",
             instrument=row.get("instrument") or "unknown",
             source_filename=row.get("source_filename") or "",
@@ -690,6 +699,26 @@ class CatalogManager:
             if not ds:
                 raise ValueError(f"Dataset not found: {dataset_id}")
             return ds
+
+        # Delegate cell_role to samples table
+        cell_role = kwargs.pop("cell_role", None)
+        if cell_role is not None:
+            curr_ds = self.get_dataset(dataset_id)
+            sid = curr_ds.get("sample_id") if curr_ds else None
+            if not sid:
+                s_name = curr_ds.get("name") if curr_ds else dataset_id
+                sid = self.create_sample(name=s_name, cell_role=cell_role)
+                kwargs["sample_id"] = sid
+            else:
+                self.update_sample(sid, cell_role=cell_role)
+
+        # Ensure sample record exists if sample_id is explicitly set
+        if kwargs.get("sample_id"):
+            sid = kwargs["sample_id"]
+            if not self.get_sample(sid):
+                curr_ds = self.get_dataset(dataset_id)
+                current_role = curr_ds.get("cell_role", "active") if curr_ds else "active"
+                self.create_sample(sample_id=sid, name=sid, cell_role=current_role)
 
         kwargs["updated_at"] = datetime.now(UTC).isoformat()
         if "header_extra" in kwargs:

@@ -474,6 +474,33 @@ Applies to all metadata editors (import dialog and dataset metadata panel):
 - **Catalog list indicator:** show a ⚠ icon next to any dataset with at least one RED field. Hovering the icon shows a tooltip listing the missing fields.
 - **Accessibility:** colors must also be distinguishable without color alone (icon + text label).
 
+### 11.5 Visual design system ("Clean laboratory")
+Philosophy: neutral, minimalist, light mode. Plots on screen look exactly like publication figures (white background).
+
+1. **UI palette (light only for MVP):**
+   - Canvas & background: warm neutral whites and greys (`#fbfbfc`, `#f4f4f5`).
+   - Surfaces: pure white (`#ffffff`).
+   - Borders: subtle warm grey (`#e4e4e7`, 1px solid, 6px radius).
+   - Restrained accent: single ink blue (`#1f3a5f`, hover `#152740`) for active tabs, primary buttons, and highlights.
+   - Status colors: red (`#dc2626` = missing required), amber (`#d97706` = unconfirmed), green (`#16a34a` = confirmed). Status colors are used **ONLY** for status badges and banners, never for data series.
+2. **Typography:**
+   - UI text: **IBM Plex Sans** (Google Fonts with system fallback: Inter, -apple-system, sans-serif).
+   - Numeric data: **IBM Plex Mono** (Google Fonts with system fallback: "SF Mono", Menlo, Consolas, monospace) for all numeric values (masses, capacities, voltages, C-rates, IDs, hashes).
+3. **Components:**
+   - Cards: flat cards with 1px borders (`#e4e4e7`), small radius (6px), generous whitespace, no drop shadows.
+   - Tables: right-aligned monospace numeric data, sticky headers, subtle zebra striping.
+   - Banners: left accent border (4px solid), clean light background, accessible icon + text.
+4. **Plot style (publication standard on screen AND on export):**
+   - Background: white (`#ffffff`).
+   - Spines & axes: black axes with a full box (mirrored axes enclosing the plot area).
+   - Ticks: inward ticks with minor ticks enabled, zero outward tick overhang.
+   - Gridlines: none by default (toggle available).
+   - Fonts: Arial / Helvetica in plots; axis labels 12 pt, tick labels 10 pt, legends 9 pt.
+   - Line width: ~1.5 pt.
+   - Single dataset, multiple cycles: sequential colormap (`viridis`) by cycle number with a colorbar. Charge and discharge of the same cycle share the **SAME color** (literature convention); optional dashed line for discharge. **Never use red/green to distinguish charge and discharge.**
+   - Multiple datasets: Okabe-Ito colorblind-safe palette (`#0072B2`, `#D55E00`, `#009E73`, `#E69F00`, `#56B4E9`, `#CC79A7`, `#F0E442`, `#000000`).
+   - Export: SVG and PNG at 600 DPI, always white background.
+
 ---
 
 ## 12. Non-functional requirements
@@ -527,4 +554,4 @@ Each phase ends with passing tests and Ronal's review.
 - [ ] Confirm the current sign convention (6.1) and cycle definition (6.3).
 - [x] Confirm whether EC-Lab mass fields in the lab typically hold composite or active mass. *(Resolved: added `mass_type` selector ["active" or "composite"] in Section 6.2; if composite, active mass is derived using `active_fraction`).*
 - [ ] Confirm the default reference cycle for retention (9.3).
-- [ ] Confirm the plot theme preferences (fonts, sizes) for publication figures.
+- [x] Confirm the plot theme preferences (fonts, sizes) for publication figures. *(Resolved: "Clean laboratory" design system in Section 11.5).*
