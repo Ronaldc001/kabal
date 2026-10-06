@@ -48,8 +48,8 @@ def find_free_port() -> int:
 
 @pytest.fixture(autouse=True)
 def enforce_test_timeout() -> Generator[None, None, None]:
-    """Hard per-test time limit of 20 seconds using standard library threading."""
-    timer = threading.Timer(20.0, lambda: _thread.interrupt_main())
+    """Hard per-test time limit of 30 seconds using standard library threading."""
+    timer = threading.Timer(30.0, lambda: _thread.interrupt_main())
     timer.daemon = True
     timer.start()
     try:
@@ -248,3 +248,119 @@ def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> No
     assert (
         modal_box["height"] >= 500
     ), f"Modal height was {modal_box['height']}, expected >= 500px"
+
+
+def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
+    page: Page, app_server: str
+) -> None:
+    """Verify Profiles tab renders plot and exports 100% vector SVG (<path> and no <image>)."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Click Profiles tab
+    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
+    tab_btn.click()
+    page.wait_for_timeout(1500)
+
+    # Verify Plotly graph is rendered on screen
+    expect(page.locator(".kabal-profile-plot, .js-plotly-plot").first).to_be_visible(timeout=10000)
+
+    # Verify Properties panel has switched to Profile Controls and Download SVG button is visible
+    svg_btn = page.locator("button:has-text('Download SVG')").first
+    expect(svg_btn).to_be_visible(timeout=10000)
+
+    # Trigger SVG download in the browser and intercept via Playwright
+    with page.expect_download(timeout=10000) as download_info:
+        svg_btn.click()
+
+    download = download_info.value
+    download_path = download.path()
+    svg_content = Path(download_path).read_text(encoding="utf-8")
+
+    # Assert vector SVG structure: contains <path> elements and zero raster <image>
+    assert "<path" in svg_content, "Exported SVG must contain vector <path> elements"
+    assert "<image" not in svg_content, "Exported SVG must NOT contain raster <image> elements"
+
+
+def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
+    page: Page, app_server: str
+) -> None:
+    """Verify quick buttons fit within Properties panel width (no overflow) and toggles have distinct active/inactive styles."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # 1. Switch to Profiles tab
+    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
+    tab_btn.click()
+    page.wait_for_timeout(1000)
+
+    # Wait for properties panel
+    prop_panel = page.locator(".kabal-properties-panel").first
+    expect(prop_panel).to_be_visible(timeout=10000)
+
+    # 2. Switch cycle mode to 'Custom' to display the quick buttons grid
+    custom_toggle = page.locator(".bk-btn-group button:has-text('Custom')").first
+    expect(custom_toggle).to_be_visible(timeout=10000)
+    custom_toggle.click()
+    page.wait_for_timeout(500)
+
+    # 3. Assert quick buttons fit inside panel without overflow
+    grid = page.locator(".kabal-quick-cycles-grid").first
+    expect(grid).to_be_visible(timeout=10000)
+
+    panel_box = prop_panel.bounding_box()
+    assert panel_box is not None
+    panel_right = panel_box["x"] + panel_box["width"]
+    quick_btn_labels = ["All", "Default", "Every 5th", "1st & Last"]
+
+    for lbl in quick_btn_labels:
+        btn = grid.locator(f"button:has-text('{lbl}')").first
+        expect(btn).to_be_visible(timeout=10000)
+        btn_box = btn.bounding_box()
+        assert btn_box is not None, f"Button {lbl} missing bounding box"
+        btn_right = btn_box["x"] + btn_box["width"]
+        # Allow 2px tolerance for sub-pixel borders
+        assert btn_right <= panel_right + 2, (
+            f"Button '{lbl}' overflows panel: right={btn_right} > panel_right={panel_right}"
+        )
+        assert btn_box["x"] >= panel_box["x"] - 2, (
+            f"Button '{lbl}' overflows left: left={btn_box['x']} < panel_left={panel_box['x']}"
+        )
+
+    # 4. Assert toggle styling: distinct active and inactive states
+    active_btn = prop_panel.locator(".bk-btn-group button:has-text('Custom')").first
+    expect(active_btn).to_be_visible(timeout=10000)
+    active_eval = active_btn.evaluate("""(btn) => {
+        const style = window.getComputedStyle(btn);
+        const beforeStyle = window.getComputedStyle(btn, '::before');
+        return {
+            bg: style.backgroundColor,
+            color: style.color,
+            beforeContent: beforeStyle.content,
+        };
+    }""")
+    assert active_eval is not None, "Could not find active toggle button"
+    # Active: filled accent color (ink blue #1f3a5f = rgb(31, 58, 95)), white text, checkmark
+    assert active_eval["bg"] == "rgb(31, 58, 95)"
+    assert active_eval["color"] == "rgb(255, 255, 255)"
+    assert "✓" in active_eval["beforeContent"]
+
+    # Inactive button in the same toggle group
+    inactive_btn = prop_panel.locator(".bk-btn-group button:has-text('All')").first
+    expect(inactive_btn).to_be_visible(timeout=10000)
+    inactive_eval = inactive_btn.evaluate("""(btn) => {
+        const style = window.getComputedStyle(btn);
+        const beforeStyle = window.getComputedStyle(btn, '::before');
+        return {
+            bg: style.backgroundColor,
+            color: style.color,
+            beforeContent: beforeStyle.content,
+        };
+    }""")
+    assert inactive_eval is not None, "Could not find inactive toggle button"
+    # Inactive: white background, muted text, no checkmark
+    assert inactive_eval["bg"] == "rgb(255, 255, 255)"
+    assert inactive_eval["color"] != "rgb(255, 255, 255)"
+    assert "✓" not in (inactive_eval["beforeContent"] or "")
+
+

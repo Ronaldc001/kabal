@@ -44,10 +44,17 @@ class RequirementCheck:
     excluded_datasets: list[tuple[str, str]] = field(default_factory=list)  # (dataset_id, reason)
 
 
+def _get_meta_val(obj: Any, key: str, default: Any = None) -> Any:
+    """Helper to extract property from either DatasetMetadata or experiment dictionary."""
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
 def evaluate_dataset_for_plot(
     plot_type: str,
     df: pd.DataFrame,
-    meta: DatasetMetadata,
+    meta: DatasetMetadata | dict[str, Any],
     reference_mass_g: float | None = None,
 ) -> RequirementCheck:
     """Evaluate requirements for a single dataset against a specific plot type."""
@@ -61,7 +68,9 @@ def evaluate_dataset_for_plot(
             )
 
     # 2. Control cell check
-    is_control = getattr(meta, "cell_role", "active") == "control"
+    is_control = _get_meta_val(meta, "cell_role", "active") == "control"
+    active_mass = _get_meta_val(meta, "active_mass_g")
+    area_val = _get_meta_val(meta, "area_cm2")
 
     # 3. Check according to plot type
     if plot_type == "nominal_profile":
@@ -81,7 +90,7 @@ def evaluate_dataset_for_plot(
                 missing_fields=["reference_mass"],
             )
 
-        eff_mass = reference_mass_g if is_control else meta.active_mass_g
+        eff_mass = reference_mass_g if is_control else active_mass
         if eff_mass is None or eff_mass <= 0:
             return RequirementCheck(
                 status="BLOCKED",
@@ -92,7 +101,7 @@ def evaluate_dataset_for_plot(
             )
 
     elif plot_type == "areal_profile":
-        if meta.area_cm2 is None or meta.area_cm2 <= 0:
+        if area_val is None or area_val <= 0:
             return RequirementCheck(
                 status="BLOCKED",
                 message="Electrode area unknown.",
@@ -116,7 +125,7 @@ def evaluate_dataset_for_plot(
                 message="dQ/dV requires at least 1 complete CC half-cycle.",
                 missing_fields=["half_cycle"],
             )
-        eff_mass = reference_mass_g if is_control else meta.active_mass_g
+        eff_mass = reference_mass_g if is_control else active_mass
         if eff_mass is None or eff_mass <= 0:
             return RequirementCheck(
                 status="BLOCKED",
@@ -136,20 +145,19 @@ def evaluate_dataset_for_plot(
             missing_fields=["cycle"],
         )
 
-
     # 4. Warnings and Info checks
-    # Check theoretical capacity warning (> 20% excess)
+    theo_cap = _get_meta_val(meta, "theoretical_capacity_mAh_g")
     if (
         plot_type in ["specific_profile", "dq_dv_specific"]
-        and meta.active_mass_g
-        and meta.theoretical_capacity_mAh_g
+        and active_mass
+        and theo_cap
         and CAPACITY_COL in df.columns
         and not df.empty
     ):
         max_cap_Ah = float(df[CAPACITY_COL].max())
-        spec_cap_mAh_g = (max_cap_Ah * 1000.0) / meta.active_mass_g
-        if spec_cap_mAh_g > 1.20 * meta.theoretical_capacity_mAh_g:
-            pct = ((spec_cap_mAh_g - meta.theoretical_capacity_mAh_g) / meta.theoretical_capacity_mAh_g) * 100.0
+        spec_cap_mAh_g = (max_cap_Ah * 1000.0) / active_mass
+        if spec_cap_mAh_g > 1.20 * theo_cap:
+            pct = ((spec_cap_mAh_g - theo_cap) / theo_cap) * 100.0
             return RequirementCheck(
                 status="WARNING",
                 message=(
@@ -161,13 +169,15 @@ def evaluate_dataset_for_plot(
             )
 
     # Check unconfirmed mass read from file
+    mass_src = _get_meta_val(meta, "active_mass_source") or _get_meta_val(meta, "mass_source", "none")
+    mass_conf = bool(_get_meta_val(meta, "active_mass_confirmed") or _get_meta_val(meta, "mass_confirmed"))
     if (
         plot_type in ["specific_profile", "dq_dv_specific"]
-        and meta.mass_source == "file"
-        and not meta.mass_confirmed
-        and meta.active_mass_g is not None
+        and mass_src == "file"
+        and not mass_conf
+        and active_mass is not None
     ):
-        mass_mg = meta.active_mass_g * 1000.0
+        mass_mg = active_mass * 1000.0
         return RequirementCheck(
             status="WARNING",
             message=f"Mass read from file header ({mass_mg:.3f} mg) — please confirm.",
@@ -187,7 +197,7 @@ def evaluate_dataset_for_plot(
 
 def evaluate_plot_requirements(
     plot_type: str,
-    datasets: list[tuple[pd.DataFrame, DatasetMetadata]],
+    datasets: list[tuple[pd.DataFrame, DatasetMetadata | dict[str, Any]]],
     reference_mass_g: float | None = None,
 ) -> RequirementCheck:
     """Evaluate requirements for a collection of selected datasets for a given plot type.
@@ -211,21 +221,22 @@ def evaluate_plot_requirements(
     action_label = None
 
     for df, meta in datasets:
+        item_name = str(_get_meta_val(meta, "name") or _get_meta_val(meta, "source_filename") or _get_meta_val(meta, "experiment_id", "Item"))
         res = evaluate_dataset_for_plot(plot_type, df, meta, reference_mass_g=reference_mass_g)
         if res.status == "BLOCKED":
-            excluded.append((meta.name or meta.source_filename, res.message))
+            excluded.append((item_name, res.message))
             if action_type is None and res.action_type:
                 action_type = res.action_type
                 action_label = res.action_label
         elif res.status == "WARNING":
             ready_count += 1
-            warnings.append(f"{meta.name or meta.source_filename}: {res.message}")
+            warnings.append(f"{item_name}: {res.message}")
             if action_type is None and res.action_type:
                 action_type = res.action_type
                 action_label = res.action_label
         elif res.status == "INFO":
             ready_count += 1
-            infos.append(f"{meta.name or meta.source_filename}: {res.message}")
+            infos.append(f"{item_name}: {res.message}")
         else:
             ready_count += 1
 

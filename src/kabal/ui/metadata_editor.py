@@ -125,6 +125,47 @@ body, html, .bk-root {
     border-color: #152740 !important;
 }
 
+/* Toggle and Segmented Button Groups: active = ink blue with white text and checkmark, inactive = white with grey outline */
+.bk-btn-group {
+    display: inline-flex !important;
+    width: 100% !important;
+    border-radius: 6px !important;
+    overflow: hidden !important;
+}
+
+.bk-btn-group .bk-btn,
+.bk-btn-group button {
+    background-color: #ffffff !important;
+    color: #475569 !important;
+    border: 1px solid #d1d5db !important;
+    font-weight: 500 !important;
+    font-size: 0.85rem !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease !important;
+}
+
+.bk-btn-group .bk-btn:hover:not(.bk-active),
+.bk-btn-group button:hover:not(.bk-active) {
+    background-color: #f1f5f9 !important;
+    color: #1e293b !important;
+}
+
+.bk-btn-group .bk-btn.bk-active,
+.bk-btn-group button.bk-active {
+    background-color: #1f3a5f !important;
+    border-color: #1f3a5f !important;
+    color: #ffffff !important;
+    font-weight: 600 !important;
+}
+
+.bk-btn-group .bk-btn.bk-active::before,
+.bk-btn-group button.bk-active::before {
+    content: "✓ " !important;
+    margin-right: 3px !important;
+    font-weight: 700 !important;
+    color: #ffffff !important;
+}
+
 /* Active Tab indicator */
 .bk-tab.bk-active {
     border-bottom: 3px solid #1f3a5f !important;

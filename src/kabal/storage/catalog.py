@@ -693,13 +693,6 @@ class CatalogManager:
         if res.get("tags"):
             res["tags"] = _safe_json_loads(res["tags"], [])
 
-        # Join cell_role and sample_name from samples table
-        res["cell_role"] = "active"
-        if res.get("sample_id"):
-            sample = self.get_sample(res["sample_id"])
-            if sample:
-                res["cell_role"] = sample.get("cell_role", "active")
-                res["sample_name"] = sample.get("name")
         return res
 
 
@@ -713,11 +706,11 @@ class CatalogManager:
         exp_row = self.con.execute(
             """
             SELECT e.* FROM experiments e
-            JOIN experiment_members em ON e.experiment_id = em.experiment_id
-            WHERE em.dataset_id = ?
+            LEFT JOIN experiment_members em ON e.experiment_id = em.experiment_id
+            WHERE em.dataset_id = ? OR e.merged_dataset_id = ?
             LIMIT 1
             """,
-            [dataset_id],
+            [dataset_id, dataset_id],
         ).fetchone()
 
         exp: dict[str, Any] = {}

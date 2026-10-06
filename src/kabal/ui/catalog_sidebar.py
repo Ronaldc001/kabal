@@ -209,6 +209,11 @@ class CatalogSidebar(param.Parameterized):
         self.compared_experiment_ids = curr
         self._update_selected_dataset_ids()
 
+    @property
+    def selected_comparison_experiment_ids(self) -> list[str]:
+        """List of experiment IDs currently selected for comparison."""
+        return list(self.compared_experiment_ids)
+
     def clear_comparison(self) -> None:
         """Clear all experiments from comparison."""
         self.compared_experiment_ids = []
@@ -262,17 +267,15 @@ class CatalogSidebar(param.Parameterized):
             exp_id = exp["experiment_id"]
             members = self.catalog.get_experiment_members(exp_id)
 
-            # Filter by technique and cell role across members
-            matches_filter = False
+            role = (exp.get("cell_role") or "active").lower()
+            role_ok = (self.cell_role_filter == "All") or (role == self.cell_role_filter.lower())
+
             for m in members:
                 ds = self.catalog.get_dataset(m["dataset_id"])
                 if not ds:
                     continue
                 tech = (ds.get("technique") or "unknown").lower()
-                role = (ds.get("cell_role") or "active").lower()
-
                 tech_ok = (self.technique_filter == "All") or (tech == self.technique_filter.lower())
-                role_ok = (self.cell_role_filter == "All") or (role == self.cell_role_filter.lower())
                 if tech_ok and role_ok:
                     matches_filter = True
                     break

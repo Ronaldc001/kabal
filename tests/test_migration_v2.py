@@ -303,3 +303,72 @@ def test_c_rate_recomputed_on_experiment_mass_change(tmp_path: Path):
     assert ts2["c_rate"].iloc[0] == pytest.approx(50.0)
 
     db.close()
+
+
+def test_single_source_of_truth_merged_dataset_and_no_cell_meta_on_datasets(tmp_path: Path):
+    """Assert merged datasets resolve cell metadata from experiments and datasets table has no cell metadata."""
+    db_file = tmp_path / "single_source_truth.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    catalog = CatalogManager(db)
+
+    # 1. Verify schema: datasets table does NOT have cell metadata columns
+    cols = {
+        row[0]
+        for row in db.connection.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'datasets'"
+        ).fetchall()
+    }
+    forbidden = [
+        "active_mass_g",
+        "composite_mass_g",
+        "active_fraction",
+        "area_cm2",
+        "theoretical_capacity_mAh_g",
+        "cell_role",
+        "mass_confirmed",
+        "mass_source",
+    ]
+    for col in forbidden:
+        assert col not in cols, f"Forbidden column '{col}' exists in datasets table!"
+
+    # Querying any forbidden column directly on datasets must fail
+    for col in forbidden:
+        with pytest.raises(duckdb.Error):
+            db.connection.execute(f"SELECT {col} FROM datasets")
+
+    # 2. Create experiment with cell metadata
+    exp_id = catalog.create_experiment(
+        batch="B24",
+        cell_id="XCL08",
+        active_mass_g=0.00576,
+        active_mass_source="user",
+        active_mass_confirmed=True,
+        composite_mass_g=0.00576,
+        area_cm2=0.785,
+        area_confirmed=True,
+        theoretical_capacity_mAh_g=167.0,
+        cell_role="active",
+    )
+
+    # 3. Create a merged dataset (referenced via e.merged_dataset_id, not in experiment_members)
+    merged_meta = DatasetMetadata(name="Merged Cycling Dataset", technique="cycling")
+    merged_ds_id = catalog.create_dataset(merged_meta, is_merged=True)
+    catalog.update_experiment(exp_id, merged_dataset_id=merged_ds_id)
+
+    # Assert get_dataset does not contain cell-level columns
+    raw_ds = catalog.get_dataset(merged_ds_id)
+    assert raw_ds is not None
+    for col in forbidden:
+        assert col not in raw_ds, f"Forbidden column '{col}' found in catalog.get_dataset dict!"
+
+    # Assert get_dataset_metadata successfully resolves cell metadata from the experiment
+    meta = catalog.get_dataset_metadata(merged_ds_id)
+    assert meta is not None
+    assert meta.active_mass_g == pytest.approx(0.00576)
+    assert meta.mass_confirmed is True
+    assert meta.area_cm2 == pytest.approx(0.785)
+    assert meta.theoretical_capacity_mAh_g == pytest.approx(167.0)
+    assert meta.cell_role == "active"
+
+    db.close()
+

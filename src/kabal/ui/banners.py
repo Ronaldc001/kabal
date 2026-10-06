@@ -36,6 +36,11 @@ class RequirementsBanner(param.Parameterized):
         self._panel = pn.Column(sizing_mode="stretch_width")
         self._current_check: RequirementCheck | None = None
 
+    @property
+    def current_check(self) -> RequirementCheck | None:
+        """Return the current RequirementCheck state."""
+        return self._current_check
+
     def update_evaluation(
         self,
         plot_type: str,

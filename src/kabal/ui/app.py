@@ -38,9 +38,10 @@ from kabal.ui.dialogs import (
 )
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
+from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import PropertiesSidebar
 
-pn.extension(notifications=True)
+pn.extension("plotly", notifications=True)
 setup_logging()
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,11 @@ class KabalApp:
         self.properties_sidebar = PropertiesSidebar(catalog=None)
         self.banner = RequirementsBanner()
         self.import_dialog = ImportDialog(catalog=None, import_service=None)
+        self.profiles_view = ProfilesView(
+            catalog=None,
+            on_banner_action=self._on_banner_action_requested,
+        )
+        self.properties_sidebar.set_profiles_view(self.profiles_view)
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
@@ -239,6 +245,7 @@ class KabalApp:
         self.sidebar.set_catalog(self.catalog)
         self.editor.catalog = self.catalog
         self.properties_sidebar.set_catalog(self.catalog)
+        self.profiles_view.set_catalog(self.catalog)
         self.import_dialog.catalog = self.catalog
         self.import_dialog.import_service = self.import_service
 
@@ -249,6 +256,7 @@ class KabalApp:
             self.sidebar.set_active_experiment(first_eid)
             self.editor.set_selection(first_eid, "experiment")
             self.properties_sidebar.set_active_experiment(first_eid)
+            self.profiles_view.set_comparison_experiments([first_eid])
 
         # Update header with high-contrast active project title (Rule 7)
         self._project_title_pane.object = (
@@ -432,6 +440,12 @@ class KabalApp:
             active_tab_type = self._get_active_tab_plot_type()
             self.banner.update_evaluation(active_tab_type, datasets)
             self._update_data_tab(selected_ids[0] if selected_ids else None)
+
+            # Update comparison experiments in Profiles tab
+            comp_eids = self.sidebar.selected_comparison_experiment_ids
+            if not comp_eids and self.editor.selected_id:
+                comp_eids = [self.editor.selected_id]
+            self.profiles_view.set_comparison_experiments(comp_eids)
         except Exception as e:
             logger.exception("Error updating dataset selection")
             self.notify_error(f"Selection update error: {e}")
@@ -442,6 +456,9 @@ class KabalApp:
             self.editor.set_selection(item_id, item_type)
             if item_type == "experiment":
                 self.properties_sidebar.set_active_experiment(item_id)
+                comp_eids = self.sidebar.selected_comparison_experiment_ids
+                if not comp_eids:
+                    self.profiles_view.set_comparison_experiments([item_id])
                 exp = self.catalog.get_experiment(item_id) if self.catalog else None
                 if exp and exp.get("merged_dataset_id"):
                     self._update_data_tab(exp["merged_dataset_id"])
@@ -516,11 +533,8 @@ class KabalApp:
     def _build_tabs(self) -> None:
         """Build main analysis tabs with Metadata tab as the first tab."""
         metadata_content = self.editor.panel()
+        profiles_content = self.profiles_view.panel()
 
-        profiles_content = pn.Column(
-            pn.pane.Markdown("### Charge / Discharge Profiles\n*Plots will arrive in Phase 5.*"),
-            sizing_mode="stretch_both",
-        )
         dqdv_content = pn.Column(
             pn.pane.Markdown("### Differential Capacity (dQ/dV)\n*Plots will arrive in Phase 6.*"),
             sizing_mode="stretch_both",
@@ -556,10 +570,21 @@ class KabalApp:
             sizing_mode="stretch_both",
         )
 
-        def on_tab_switch(_event: Any) -> None:
+        def on_tab_switch(event: Any) -> None:
+            active_idx = event.new
+            tab_names = ["Metadata", "Profiles", "dQ/dV", "Efficiency", "Data"]
+            current_tab = tab_names[active_idx] if 0 <= active_idx < len(tab_names) else "Metadata"
+            self.properties_sidebar.set_active_tab(current_tab)
+
             active_type = self._get_active_tab_plot_type()
             self.editor.set_active_plot_type(active_type)
             self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
+
+            if current_tab == "Profiles":
+                comp_eids = self.sidebar.selected_comparison_experiment_ids
+                if not comp_eids and self.editor.selected_id:
+                    comp_eids = [self.editor.selected_id]
+                self.profiles_view.set_comparison_experiments(comp_eids)
 
         self.main_tabs.param.watch(on_tab_switch, "active")
 
