@@ -221,10 +221,24 @@ class KabalApp:
         if self.db.recovery_message:
             self.notify_warning(self.db.recovery_message)
 
+        # Auto-select the first experiment if available
+        experiments = self.catalog.search_experiments()
+        if experiments:
+            first_exp_id = experiments[0]["experiment_id"]
+            self.editor.set_selection(first_exp_id, "experiment")
+            merged_id = experiments[0].get("merged_dataset_id")
+            if merged_id:
+                self.sidebar.selected_dataset_ids = [merged_id]
+                self._update_data_tab(merged_id)
+        else:
+            self.editor.set_selection("", "")
+
     def open_import_dialog_for_files(self, files: list[Path]) -> None:
         """Open review dialog for files and ensure UI update runs on the Bokeh event loop."""
         def _show() -> None:
             logger.info("Opening review dialog for %d file(s)", len(files))
+            self.import_dialog.modal.visible = True
+            self._action_modal.visible = False
             self.import_dialog.open_for_files(files)
             if self.template is not None and hasattr(self.template, "open_modal"):
                 self.template.open_modal()
@@ -250,6 +264,8 @@ class KabalApp:
                     return
                 self.open_import_dialog_for_files(files)
             else:
+                self.import_dialog.modal.visible = True
+                self._action_modal.visible = False
                 self.import_dialog.open_browser_upload()
                 if self.template is not None and hasattr(self.template, "open_modal"):
                     self.template.open_modal()
@@ -343,6 +359,15 @@ class KabalApp:
         """Refresh sidebar tree and notify user with honest summary."""
         try:
             self.sidebar.rebuild_tree()
+            if self.catalog and not self.editor.selected_id:
+                experiments = self.catalog.search_experiments()
+                if experiments:
+                    first_exp_id = experiments[0]["experiment_id"]
+                    self.editor.set_selection(first_exp_id, "experiment")
+                    merged_id = experiments[0].get("merged_dataset_id")
+                    if merged_id:
+                        self.sidebar.selected_dataset_ids = [merged_id]
+                        self._update_data_tab(merged_id)
             if not isinstance(import_res, ImportResult):
                 self.notify_info("Import process complete.")
                 return
@@ -758,10 +783,48 @@ class KabalApp:
         )
 
         # Modal container holding import dialog modal and action modal
+        modal_helper = pn.pane.HTML(
+            """
+            <script>
+            (function() {
+                function setupModalObserver() {
+                    const modal = document.getElementById('pn-Modal');
+                    if (!modal) return;
+                    const observer = new MutationObserver(function() {
+                        if (modal.style.display === 'block' || modal.style.display === 'flex' || !modal.hasAttribute('hidden')) {
+                            if (modal.hasAttribute('hidden')) {
+                                modal.removeAttribute('hidden');
+                            }
+                            window.dispatchEvent(new Event('resize'));
+                        }
+                    });
+                    observer.observe(modal, { attributes: true, attributeFilter: ['style', 'hidden'] });
+                }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', setupModalObserver);
+                } else {
+                    setupModalObserver();
+                }
+            })();
+            </script>
+            """,
+            width=0,
+            height=0,
+            margin=0,
+        )
+
         self._modal_container = pn.Column(
+            modal_helper,
             self.import_dialog.modal,
             self._action_modal,
             sizing_mode="stretch_width",
+            min_height=520,
+            styles={
+                "min-height": "520px",
+                "max-height": "82vh",
+                "overflow-y": "auto",
+                "width": "100%",
+            },
         )
 
         # Template

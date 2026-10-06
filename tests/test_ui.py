@@ -934,3 +934,79 @@ def test_replace_file_preserves_confirmed_metadata(tmp_path: Path):
     app.db.close()
 
 
+def test_metadata_tab_auto_selects_first_experiment_on_project_open(tmp_path: Path):
+    """Verify that opening an existing project automatically selects the first experiment and populates editable inputs."""
+    db_file = tmp_path / "existing_proj.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db)
+
+    f = tmp_path / "cell_data_C01.mpt"
+    _create_synthetic_mpt(f, n_points=20, channel=1)
+    service.import_files([f])
+    db.close()
+
+    # Open existing project
+    app = KabalApp(initial_db_path=db_file)
+
+    # 1. First experiment is auto-selected
+    assert app.editor.selected_id != ""
+    assert app.editor.selected_type == "experiment"
+
+    # 2. Check editor panel contains editable inputs
+    panel_objects = list(app.editor._panel.objects)
+    assert len(panel_objects) >= 2  # Experiment card + Datasets container
+
+    # Check for presence of editable TextInput and FloatInput widgets
+    all_widgets = []
+    for obj in app.editor._panel:
+        if hasattr(obj, "select"):
+            all_widgets.extend(obj.select(lambda w: isinstance(w, (pn.widgets.TextInput, pn.widgets.FloatInput))))
+    assert len(all_widgets) > 0, "Metadata tab must contain editable inputs"
+
+    app.db.close()
+
+
+def test_metadata_tab_shows_placeholder_when_no_experiment(tmp_path: Path):
+    """Verify placeholder is displayed when opening an empty project with no experiments."""
+    db_file = tmp_path / "empty_proj.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    db.close()
+
+    app = KabalApp(initial_db_path=db_file)
+
+    # selected_id is empty
+    assert app.editor.selected_id == ""
+
+    # Editor panel displays the placeholder message
+    content_str = str([getattr(o, "object", "") or getattr(o, "title", "") for o in app.editor._panel.objects])
+    assert "Select an experiment in the catalog" in content_str or "No Experiment Selected" in content_str
+
+    app.db.close()
+
+
+def test_modal_container_and_import_dialog_dimensions(tmp_path: Path):
+    """Verify modal container and import dialog have real non-zero dimensions (min_height >= 500)."""
+    db_file = tmp_path / "modal_dim_proj.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    db.close()
+
+    app = KabalApp(initial_db_path=db_file)
+
+    # 1. Modal container and import dialog have non-zero min_height
+    assert app._modal_container.min_height >= 500
+    assert app.import_dialog.modal.min_height >= 500
+
+    # 2. Styles enforce min-height and max-height with internal scroll
+    assert "min-height" in str(app._modal_container.styles)
+    assert "overflow-y" in str(app._modal_container.styles)
+
+    # 3. Opening files marks modal visible
+    f = tmp_path / "dummy_C02.mpt"
+    _create_synthetic_mpt(f, n_points=10, channel=2)
+    app.import_dialog.open_for_files([f])
+    assert app.import_dialog.modal.visible is True
+
+    app.db.close()
+
+
+

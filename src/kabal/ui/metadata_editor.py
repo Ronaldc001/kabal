@@ -190,6 +190,63 @@ body, html, .bk-root {
     display: inline-block;
     margin-left: 8px;
 }
+
+/* Template Modal (Import Dialog & Action Modals) styling: ensure real dimensions and internal scrolling */
+#pn-Modal, fast-dialog#pn-Modal, .pn-modal {
+    --dialog-width: 85vw !important;
+    --dialog-height: 85vh !important;
+    width: 85vw !important;
+    min-width: 650px !important;
+    max-width: 1200px !important;
+    height: 85vh !important;
+    min-height: 520px !important;
+    max-height: 88vh !important;
+    background: #ffffff !important;
+    border-radius: 8px !important;
+    border: 1px solid #e4e4e7 !important;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25) !important;
+    z-index: 1000 !important;
+}
+
+#pn-Modal[style*="display: block"] {
+    display: flex !important;
+    flex-direction: column !important;
+}
+
+.pn-modal-content {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    height: calc(85vh - 35px) !important;
+    min-height: 480px !important;
+    max-height: calc(85vh - 35px) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding: 15px 20px !important;
+    box-sizing: border-box !important;
+}
+
+.pn-modal-content > .bk-root {
+    width: 100% !important;
+    min-height: 450px !important;
+    height: auto !important;
+}
+
+.pn-modal-close, #pn-closeModal {
+    position: absolute !important;
+    top: 14px !important;
+    right: 18px !important;
+    font-size: 1.5rem !important;
+    color: #475569 !important;
+    cursor: pointer !important;
+    z-index: 1001 !important;
+    background: transparent !important;
+    border: none !important;
+}
+
+.pn-modal-close:hover, #pn-closeModal:hover {
+    color: #0f172a !important;
+}
 """
 
 
@@ -209,6 +266,21 @@ class MetadataEditor(param.Parameterized):
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
         self._panel = pn.Column(scroll=True, sizing_mode="stretch_both", styles={"overflow-y": "auto", "padding": "15px"})
+        if not self.selected_id and self.catalog:
+            exps = self.catalog.search_experiments()
+            if exps:
+                self.selected_id = exps[0]["experiment_id"]
+                self.selected_type = "experiment"
+        self.refresh()
+
+    @param.depends("catalog", watch=True)
+    def _on_catalog_updated(self) -> None:
+        """Automatically refresh view and select initial experiment when catalog changes."""
+        if not self.selected_id and self.catalog:
+            exps = self.catalog.search_experiments()
+            if exps:
+                self.selected_id = exps[0]["experiment_id"]
+                self.selected_type = "experiment"
         self.refresh()
 
     def set_selection(self, item_id: str, item_type: str) -> None:
@@ -226,14 +298,42 @@ class MetadataEditor(param.Parameterized):
         """Re-render the editor based on current selection."""
         self._panel.clear()
 
-        if not self.catalog or not self.selected_id:
+        if not self.catalog:
             self._panel.append(
-                pn.pane.Markdown(
-                    "### No Experiment Selected\n*Select an experiment or dataset from the catalog sidebar to view and edit its metadata.*",
-                    styles={"color": "#64748b", "font-style": "italic", "padding": "20px"},
+                pn.Card(
+                    pn.pane.Markdown(
+                        "### 📁 No Project Loaded\n\n*Create or open a `.batdb` project from the File menu to view and edit metadata.*",
+                        styles={"color": "#64748b", "padding": "15px"},
+                    ),
+                    title="Metadata Editor",
+                    sizing_mode="stretch_width",
+                    margin=(20, 20),
                 )
             )
             return
+
+        if not self.selected_id:
+            # Auto-select the first experiment if available in catalog
+            experiments = self.catalog.search_experiments()
+            if experiments:
+                self.selected_id = experiments[0]["experiment_id"]
+                self.selected_type = "experiment"
+            else:
+                self._panel.append(
+                    pn.Card(
+                        pn.pane.Markdown(
+                            "### ℹ️ Select an experiment in the catalog to view and edit its metadata.\n\n"
+                            "*Import battery data files or click an experiment in the left catalog to inspect and edit its properties.*",
+                            styles={"color": "#334155", "padding": "15px"},
+                        ),
+                        title="No Experiment Selected",
+                        header_background="#f8fafc",
+                        header_color="#1e293b",
+                        sizing_mode="stretch_width",
+                        margin=(20, 20),
+                    )
+                )
+                return
 
         exp_id = self.selected_id
         focus_dataset_id: str | None = None
@@ -765,19 +865,46 @@ class MetadataEditor(param.Parameterized):
             step=1.0,
             width=180,
         )
+        theo_confirm_btn = pn.widgets.Button(
+            name="✓ Confirm",
+            button_type="warning" if theo_status == "AMBER" else "default",
+            width=90,
+            disabled=theo_val is None or theo_status == "NORMAL",
+            margin=(24, 0, 0, 5),
+        )
 
         def on_theo_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, theoretical_capacity_mAh_g=event.new)
+            self.catalog.update_dataset_metadata(
+                ds_id,
+                theoretical_capacity_mAh_g=event.new,
+                theoretical_capacity_confirmed=event.new is not None,
+                theoretical_capacity_source="user" if event.new is not None else "none",
+            )
             flash_ds_saved()
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
 
         theo_input.param.watch(on_theo_change, "value")
+
+        def on_confirm_theo(_e: Any) -> None:
+            if theo_input.value is not None:
+                self.catalog.update_dataset_metadata(
+                    ds_id,
+                    theoretical_capacity_mAh_g=theo_input.value,
+                    theoretical_capacity_confirmed=True,
+                    theoretical_capacity_source="user",
+                )
+                flash_ds_saved()
+                self.refresh()
+                if self.on_change_callback:
+                    self.on_change_callback()
+
+        theo_confirm_btn.on_click(on_confirm_theo)
         theo_badge = self._make_badge(theo_status, theo_desc)
         theo_row = pn.Column(
             pn.Row(pn.pane.HTML(f"<b>Theoretical Capacity</b> {theo_badge}"), margin=(0, 0, -10, 0)),
-            theo_input,
+            pn.Row(theo_input, theo_confirm_btn),
             css_classes=[f"kabal-field-container kabal-field-{theo_status.lower()}"],
         )
 

@@ -60,7 +60,16 @@ class ImportDialog(param.Parameterized):
         self._loop_items: list[tuple[Path, list[int]]] = []
         self._failed_items: list[tuple[Path, str]] = []
         self._groups: list[ExperimentGroup] = []
-        self._modal_content = pn.Column(sizing_mode="stretch_width")
+        self._modal_content = pn.Column(
+            sizing_mode="stretch_width",
+            min_height=520,
+            styles={
+                "min-height": "520px",
+                "max-height": "82vh",
+                "overflow-y": "auto",
+                "padding": "10px",
+            },
+        )
         self._progress_bar = pn.widgets.Progress(value=0, max=100, sizing_mode="stretch_width", visible=False)
         self._status_text = pn.pane.Markdown("", visible=False)
         self.template: Any | None = None
@@ -82,6 +91,7 @@ class ImportDialog(param.Parameterized):
             logger.warning("ImportDialog: 0 existing files in candidate_paths")
             return
 
+        self._modal_content.visible = True
         self._parse_and_group_candidates()
         self._render_dialog_contents()
         self.is_open = True
@@ -97,6 +107,7 @@ class ImportDialog(param.Parameterized):
     def open_browser_upload(self) -> None:
         """Open modal with browser FileInput widget (for Codespaces/headless)."""
         logger.info("Opening review dialog in browser upload mode")
+        self._modal_content.visible = True
         self._render_browser_upload_view()
         self.is_open = True
         if self.template is not None and hasattr(self.template, "open_modal"):
@@ -329,6 +340,8 @@ class ImportDialog(param.Parameterized):
             header_background="#f8fafc",
             header_color="#1e293b",
             sizing_mode="stretch_width",
+            min_height=140,
+            styles={"min-height": "140px"},
             margin=(0, 0, 15, 0),
         )
 
