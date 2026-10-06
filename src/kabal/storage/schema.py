@@ -12,10 +12,11 @@ Per PRD Section 8.1 and Section 8.2:
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 class DatabaseVersionError(Exception):
@@ -65,7 +66,7 @@ SCHEMA_TABLE_STATEMENTS = [
         updated_at VARCHAR NOT NULL
     );
     """,
-    # 5. Experiments
+    # 5. Experiments (Single physical cell definition & metadata)
     """
     CREATE TABLE IF NOT EXISTS experiments (
         experiment_id VARCHAR PRIMARY KEY,
@@ -79,10 +80,30 @@ SCHEMA_TABLE_STATEMENTS = [
         cell_id_source VARCHAR DEFAULT 'none',
         cell_id_confirmed BOOLEAN DEFAULT FALSE,
         channel VARCHAR,
+        start_date VARCHAR,
         merged_dataset_id VARCHAR,
         link_confidence DOUBLE DEFAULT 0.0,
         is_ambiguous BOOLEAN DEFAULT FALSE,
         notes VARCHAR,
+        active_mass_g DOUBLE,
+        active_mass_source VARCHAR DEFAULT 'none',
+        active_mass_confirmed BOOLEAN DEFAULT FALSE,
+        composite_mass_g DOUBLE,
+        composite_mass_source VARCHAR DEFAULT 'none',
+        composite_mass_confirmed BOOLEAN DEFAULT FALSE,
+        active_fraction DOUBLE DEFAULT 1.0,
+        area_cm2 DOUBLE,
+        area_source VARCHAR DEFAULT 'none',
+        area_confirmed BOOLEAN DEFAULT FALSE,
+        theoretical_capacity_mAh_g DOUBLE,
+        theoretical_capacity_source VARCHAR DEFAULT 'none',
+        theoretical_capacity_confirmed BOOLEAN DEFAULT FALSE,
+        nominal_capacity_mAh DOUBLE,
+        nominal_capacity_source VARCHAR DEFAULT 'none',
+        nominal_capacity_confirmed BOOLEAN DEFAULT FALSE,
+        cell_role VARCHAR DEFAULT 'active',
+        cell_role_confirmed BOOLEAN DEFAULT FALSE,
+        conflict_warnings_json VARCHAR,
         created_at VARCHAR NOT NULL,
         updated_at VARCHAR NOT NULL
     );
@@ -101,7 +122,7 @@ SCHEMA_TABLE_STATEMENTS = [
         PRIMARY KEY (experiment_id, dataset_id)
     );
     """,
-    # 7. Datasets metadata entity
+    # 7. Datasets metadata entity (File-level artifacts and header evidence only)
     """
     CREATE TABLE IF NOT EXISTS datasets (
         dataset_id VARCHAR PRIMARY KEY,
@@ -112,19 +133,6 @@ SCHEMA_TABLE_STATEMENTS = [
         file_hash VARCHAR,
         sample_id VARCHAR,
         batch_id VARCHAR,
-        mass_type VARCHAR DEFAULT 'active',
-        composite_mass_g DOUBLE,
-        active_fraction DOUBLE DEFAULT 1.0,
-        active_mass_g DOUBLE,
-        mass_source VARCHAR DEFAULT 'none',
-        mass_confirmed BOOLEAN DEFAULT FALSE,
-        theoretical_capacity_mAh_g DOUBLE,
-        theoretical_capacity_source VARCHAR DEFAULT 'none',
-        theoretical_capacity_confirmed BOOLEAN DEFAULT FALSE,
-        nominal_capacity_mAh DOUBLE,
-        nominal_capacity_source VARCHAR DEFAULT 'none',
-        nominal_capacity_confirmed BOOLEAN DEFAULT FALSE,
-        area_cm2 DOUBLE,
         first_half_cycle VARCHAR DEFAULT 'charge',
         header_extra_json VARCHAR,
         parser_warnings_json VARCHAR,
@@ -188,12 +196,212 @@ def init_database_schema(con: duckdb.DuckDBPyConnection) -> None:
 MIGRATIONS: dict[int, Callable[[duckdb.DuckDBPyConnection], None]] = {}
 
 
-def register_migration(from_version: int) -> Callable[[Callable[[duckdb.DuckDBPyConnection], None]], Callable[[duckdb.DuckDBPyConnection], None]]:
+def register_migration(
+    from_version: int,
+) -> Callable[[Callable[[duckdb.DuckDBPyConnection], None]], Callable[[duckdb.DuckDBPyConnection], None]]:
     """Decorator to register a migration function from a specific schema version."""
-    def decorator(fn: Callable[[duckdb.DuckDBPyConnection], None]) -> Callable[[duckdb.DuckDBPyConnection], None]:
+    def decorator(
+        fn: Callable[[duckdb.DuckDBPyConnection], None],
+    ) -> Callable[[duckdb.DuckDBPyConnection], None]:
         MIGRATIONS[from_version] = fn
         return fn
+
     return decorator
+
+
+def _resolve_migration_field(
+    members: list[dict[str, Any]],
+    conflict_warnings: list[str],
+    val_key: str,
+    conf_key: str,
+    _src_key: str,
+    label: str,
+    default_val: Any = None,
+) -> tuple[Any, str, bool]:
+    if not members:
+        return default_val, "none", False
+
+    # 1. Check user confirmed values
+    confirmed_entries = [
+        (m.get("source_filename") or m["dataset_id"], m[val_key])
+        for m in members
+        if val_key in m and m[val_key] is not None and bool(m.get(conf_key))
+    ]
+    if confirmed_entries:
+        unique_vals = list({val for _, val in confirmed_entries})
+        if len(unique_vals) == 1:
+            return unique_vals[0], "user", True
+        else:
+            details = ", ".join(f"{fn}: {v}" for fn, v in confirmed_entries)
+            conflict_warnings.append(f"{label} conflict among confirmed values: {details}")
+            return unique_vals[0], "conflict", False
+
+    # 2. Check unconfirmed file values
+    file_entries = [
+        (m.get("source_filename") or m["dataset_id"], m[val_key])
+        for m in members
+        if val_key in m and m[val_key] is not None
+    ]
+    if file_entries:
+        unique_vals = list({val for _, val in file_entries})
+        if len(unique_vals) == 1:
+            return unique_vals[0], "file", False
+        else:
+            details = ", ".join(f"{fn}: {v}" for fn, v in file_entries)
+            conflict_warnings.append(f"{label} conflict among member files: {details}")
+            return unique_vals[0], "conflict", False
+
+    return default_val, "none", False
+
+
+@register_migration(1)
+def migrate_v1_to_v2(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v1 to v2: move cell-level metadata to experiments.
+
+    Per Phase 4 Part A:
+    - Add cell-level columns to experiments.
+    - Backfill from member datasets: prefer user-confirmed values; if member datasets
+      have differing confirmed or file values, set field to conflict and record warning.
+    - Drop cell-level columns from datasets (single source of truth).
+    """
+    import json
+
+    # 1. Add cell metadata columns to experiments
+    exp_cols = [
+        "active_mass_g DOUBLE",
+        "active_mass_source VARCHAR DEFAULT 'none'",
+        "active_mass_confirmed BOOLEAN DEFAULT FALSE",
+        "composite_mass_g DOUBLE",
+        "composite_mass_source VARCHAR DEFAULT 'none'",
+        "composite_mass_confirmed BOOLEAN DEFAULT FALSE",
+        "active_fraction DOUBLE DEFAULT 1.0",
+        "area_cm2 DOUBLE",
+        "area_source VARCHAR DEFAULT 'none'",
+        "area_confirmed BOOLEAN DEFAULT FALSE",
+        "theoretical_capacity_mAh_g DOUBLE",
+        "theoretical_capacity_source VARCHAR DEFAULT 'none'",
+        "theoretical_capacity_confirmed BOOLEAN DEFAULT FALSE",
+        "nominal_capacity_mAh DOUBLE",
+        "nominal_capacity_source VARCHAR DEFAULT 'none'",
+        "nominal_capacity_confirmed BOOLEAN DEFAULT FALSE",
+        "cell_role VARCHAR DEFAULT 'active'",
+        "cell_role_confirmed BOOLEAN DEFAULT FALSE",
+        "conflict_warnings_json VARCHAR",
+    ]
+    for col_def in exp_cols:
+        try:
+            con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col_def}")
+        except duckdb.Error:
+            pass
+
+    # 2. Check if datasets table has old columns to migrate
+    ds_cols_info = con.execute("PRAGMA table_info('datasets')").fetchall()
+    ds_col_names = {c[1] for c in ds_cols_info}
+
+    if "active_mass_g" in ds_col_names or "mass_confirmed" in ds_col_names:
+        # Fetch all experiments
+        experiments = con.execute("SELECT experiment_id FROM experiments").fetchall()
+        for (exp_id,) in experiments:
+            # Fetch member datasets
+            mem_query = """
+                SELECT d.*, s.cell_role as sample_cell_role
+                FROM datasets d
+                JOIN experiment_members em ON d.dataset_id = em.dataset_id
+                LEFT JOIN samples s ON d.sample_id = s.sample_id
+                WHERE em.experiment_id = ?
+            """
+            cursor = con.execute(mem_query, [exp_id])
+            desc = [c[0] for c in cursor.description]
+            members = [dict(zip(desc, row, strict=False)) for row in cursor.fetchall()]
+
+            conflict_warnings: list[str] = []
+
+            active_mass, mass_src, mass_conf = _resolve_migration_field(
+                members, conflict_warnings, "active_mass_g", "mass_confirmed", "mass_source", "Active mass"
+            )
+            comp_mass, comp_src, comp_conf = _resolve_migration_field(
+                members, conflict_warnings, "composite_mass_g", "mass_confirmed", "mass_source", "Composite mass"
+            )
+            act_frac, _frac_src, _frac_conf = _resolve_migration_field(
+                members, conflict_warnings, "active_fraction", "mass_confirmed", "mass_source", "Active fraction", default_val=1.0
+            )
+            area, area_src, area_conf = _resolve_migration_field(
+                members, conflict_warnings, "area_cm2", "area_confirmed", "area_source", "Electrode area"
+            )
+            theo, theo_src, theo_conf = _resolve_migration_field(
+                members, conflict_warnings, "theoretical_capacity_mAh_g", "theoretical_capacity_confirmed", "theoretical_capacity_source", "Theoretical capacity"
+            )
+            nom, nom_src, nom_conf = _resolve_migration_field(
+                members, conflict_warnings, "nominal_capacity_mAh", "nominal_capacity_confirmed", "nominal_capacity_source", "Nominal capacity"
+            )
+
+            role_val = "active"
+            for m in members:
+                if m.get("sample_cell_role"):
+                    role_val = m["sample_cell_role"]
+                    break
+                elif m.get("cell_role"):
+                    role_val = m["cell_role"]
+                    break
+
+            warn_json = json.dumps(conflict_warnings) if conflict_warnings else None
+
+            con.execute(
+                """
+                UPDATE experiments SET
+                    active_mass_g = ?, active_mass_source = ?, active_mass_confirmed = ?,
+                    composite_mass_g = ?, composite_mass_source = ?, composite_mass_confirmed = ?,
+                    active_fraction = ?,
+                    area_cm2 = ?, area_source = ?, area_confirmed = ?,
+                    theoretical_capacity_mAh_g = ?, theoretical_capacity_source = ?, theoretical_capacity_confirmed = ?,
+                    nominal_capacity_mAh = ?, nominal_capacity_source = ?, nominal_capacity_confirmed = ?,
+                    cell_role = ?, conflict_warnings_json = ?
+                WHERE experiment_id = ?
+                """,
+                [
+                    active_mass,
+                    mass_src,
+                    mass_conf,
+                    comp_mass,
+                    comp_src,
+                    comp_conf,
+                    act_frac,
+                    area,
+                    area_src,
+                    area_conf,
+                    theo,
+                    theo_src,
+                    theo_conf,
+                    nom,
+                    nom_src,
+                    nom_conf,
+                    role_val,
+                    warn_json,
+                    exp_id,
+                ],
+            )
+
+        # 3. Drop cell-level columns from datasets (single source of truth)
+        cols_to_drop = [
+            "active_mass_g",
+            "composite_mass_g",
+            "active_fraction",
+            "mass_type",
+            "mass_source",
+            "mass_confirmed",
+            "theoretical_capacity_mAh_g",
+            "theoretical_capacity_source",
+            "theoretical_capacity_confirmed",
+            "nominal_capacity_mAh",
+            "nominal_capacity_source",
+            "nominal_capacity_confirmed",
+            "area_cm2",
+        ]
+        for c in cols_to_drop:
+            try:
+                con.execute(f"ALTER TABLE datasets DROP COLUMN IF EXISTS {c}")
+            except duckdb.Error:
+                pass
 
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:

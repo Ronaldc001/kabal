@@ -19,3 +19,12 @@ logs/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Scratch & debug dumps
+*_dump.html
+page_dump.html
+*.dump
+debug_*.py
+temp_*.batdb
+temp_*.batdb.wal
+

@@ -14,7 +14,9 @@ Per PRD Section 8.1:
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -49,11 +51,13 @@ class ProjectDatabase:
         con: duckdb.DuckDBPyConnection,
         wal_recovered: bool = False,
         recovery_message: str | None = None,
+        migration_message: str | None = None,
     ) -> None:
         self._path = path.resolve()
         self._con: duckdb.DuckDBPyConnection | None = con
         self._wal_recovered = wal_recovered
         self._recovery_message = recovery_message
+        self._migration_message = migration_message
 
     @property
     def path(self) -> Path:
@@ -76,6 +80,11 @@ class ProjectDatabase:
     def recovery_message(self) -> str | None:
         """User-facing warning message if a leftover .wal file was recovered, else None."""
         return self._recovery_message
+
+    @property
+    def migration_message(self) -> str | None:
+        """User-facing informational message if project was migrated to a new schema version."""
+        return self._migration_message
 
     @classmethod
     def create_new(cls, filepath: str | Path, overwrite: bool = False) -> ProjectDatabase:
@@ -157,14 +166,59 @@ class ProjectDatabase:
             recovery_msg = "Recovered leftover write-ahead log (.wal). Project was saved cleanly."
             logger.warning(recovery_msg)
 
+        # Check if migration is needed before running it
+        version_row = None
+        try:
+            version_row = con.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()
+        except duckdb.Error:
+            pass
+
+        current_db_ver = 1
+        if version_row and version_row[0]:
+            with contextlib.suppress(ValueError):
+                current_db_ver = int(version_row[0])
+
+        backup_file: Path | None = None
+        migration_msg: str | None = None
+        if current_db_ver < CURRENT_SCHEMA_VERSION and not read_only:
+            backup_file = path.with_name(f"{path.stem}.v{current_db_ver}.bak{path.suffix}")
+            logger.info(
+                "Database migration required (v%d -> v%d). Creating backup at %s",
+                current_db_ver,
+                CURRENT_SCHEMA_VERSION,
+                backup_file.name,
+            )
+            con.execute("CHECKPOINT")
+            con.close()
+            shutil.copy2(path, backup_file)
+            logger.info("Created backup before migration: %s", backup_file.name)
+            con = duckdb.connect(str(path), read_only=False)
+
         # Run schema migration or verification
         try:
-            migrate_database(con)
-        except DatabaseVersionError:
+            new_ver = migrate_database(con)
+            if current_db_ver < new_ver:
+                bak_name = backup_file.name if backup_file else f"{path.stem}.v{current_db_ver}.bak.batdb"
+                migration_msg = (
+                    f"Project migrated to schema v{new_ver}. Backup saved as '{bak_name}'."
+                )
+                logger.info(migration_msg)
+        except Exception as e:
             con.close()
-            raise
+            if backup_file and backup_file.exists():
+                logger.error("Migration failed (%s). Rolling back to untouched backup: %s", e, backup_file.name)
+                shutil.copy2(backup_file, path)
+            if isinstance(e, DatabaseVersionError):
+                raise
+            raise StorageError(f"Database migration failed: {e}") from e
 
-        return cls(path, con, wal_recovered=leftover_wal, recovery_message=recovery_msg)
+        return cls(
+            path,
+            con,
+            wal_recovered=leftover_wal,
+            recovery_message=recovery_msg,
+            migration_message=migration_msg,
+        )
 
     def save_copy_as(self, new_filepath: str | Path) -> ProjectDatabase:
         """Save a complete, clean copy of the database to another path and return the copy database.

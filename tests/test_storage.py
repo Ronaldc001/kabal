@@ -110,16 +110,16 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
         notebook_id="NB-XCL08-2026",
     )
 
-    # User confirms active mass on one dataset
+    # User confirms active mass on EXP-0001
     canonical_mpt = next(
         d for d in catalog.list_datasets()
         if "03_MB" in d["source_filename"] and d["source_filename"].endswith(".mpt")
     )
-    catalog.update_dataset_metadata(
-        canonical_mpt["dataset_id"],
-        mass_confirmed=True,
+    catalog.update_experiment(
+        "EXP-0001",
+        active_mass_confirmed=True,
         active_mass_g=0.00576,
-        mass_source="user",
+        active_mass_source="user",
     )
 
     # Record snapshot before closing
@@ -154,17 +154,21 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
     assert CAPACITY_COL in merged_ts.columns
     assert merged_ts[CAPACITY_COL].max() > 0
 
-    # Check confirmed mass restored exactly
-    reopened_ds = reopened_catalog.get_dataset(canonical_mpt["dataset_id"])
-    assert reopened_ds["mass_confirmed"] is True
-    assert reopened_ds["mass_source"] == "user"
-    assert reopened_ds["active_mass_g"] == pytest.approx(0.00576)
+    # Check confirmed mass restored exactly on experiment and metadata
+    assert exp1["active_mass_confirmed"] is True
+    assert exp1["active_mass_source"] == "user"
+    assert exp1["active_mass_g"] == pytest.approx(0.00576)
+
+    reopened_meta = reopened_catalog.get_dataset_metadata(canonical_mpt["dataset_id"])
+    assert reopened_meta.active_mass_g == pytest.approx(0.00576)
+    assert reopened_meta.mass_confirmed is True
 
     # Check timeseries identical point-by-point
     post_ts = reopened_catalog.get_timeseries(canonical_mpt["dataset_id"])
     pd.testing.assert_frame_equal(pre_ts, post_ts)
 
     reopened_db.close()
+
 
 
 # =========================================================================
@@ -429,12 +433,12 @@ def test_reprocess_preserves_user_edits(tmp_path: Path):
     assert exp is not None
     ds_id = exp["members"][0]["dataset_id"]
 
-    # Step 1: User edits and confirms active mass
+    # Step 1: User edits and confirms active mass on the experiment
     user_mass = 0.00245
-    catalog.update_dataset_metadata(
-        ds_id,
-        mass_confirmed=True,
-        mass_source="user",
+    catalog.update_experiment(
+        "EXP-0001",
+        active_mass_confirmed=True,
+        active_mass_source="user",
         active_mass_g=user_mass,
     )
 
@@ -448,20 +452,23 @@ def test_reprocess_preserves_user_edits(tmp_path: Path):
     )
 
     # Step 3: Trigger reprocess from raw file
-    updated_ds, _ = catalog.reprocess_dataset(ds_id, preserve_user_edits=True)
+    _updated_ds, _ = catalog.reprocess_dataset(ds_id, preserve_user_edits=True)
 
     # Step 4: Assert user edits survive 100%
-
-    assert updated_ds["active_mass_g"] == pytest.approx(user_mass)
-    assert updated_ds["mass_confirmed"] is True
-    assert updated_ds["mass_source"] == "user"
-
     exp_after = catalog.get_experiment("EXP-0001")
+    assert exp_after["active_mass_g"] == pytest.approx(user_mass)
+    assert exp_after["active_mass_confirmed"] is True
+    assert exp_after["active_mass_source"] == "user"
     assert exp_after["name"] == custom_exp_name
     assert exp_after["notebook_id"] == "NB-PAGE-99"
     assert exp_after["cell_id_confirmed"] is True
 
+    meta_after = catalog.get_dataset_metadata(ds_id)
+    assert meta_after.active_mass_g == pytest.approx(user_mass)
+    assert meta_after.mass_confirmed is True
+
     # Assert timeseries was properly repopulated
+
     ts = catalog.get_timeseries(ds_id)
     assert not ts.empty
     assert len(ts) > 100

@@ -138,6 +138,26 @@ class ExperimentGroup:
     cell_id_source: str = "none"
     cell_id_confirmed: bool = False
     channel: int | str | None = None
+    start_date: str | None = None
+    active_mass_g: float | None = None
+    active_mass_source: str = "none"
+    active_mass_confirmed: bool = False
+    composite_mass_g: float | None = None
+    composite_mass_source: str = "none"
+    composite_mass_confirmed: bool = False
+    active_fraction: float = 1.0
+    area_cm2: float | None = None
+    area_source: str = "none"
+    area_confirmed: bool = False
+    theoretical_capacity_mAh_g: float | None = None
+    theoretical_capacity_source: str = "none"
+    theoretical_capacity_confirmed: bool = False
+    nominal_capacity_mAh: float | None = None
+    nominal_capacity_source: str = "none"
+    nominal_capacity_confirmed: bool = False
+    cell_role: str = "active"
+    cell_role_confirmed: bool = False
+    conflict_warnings: list[str] = field(default_factory=list)
     members: list[ExperimentMember] = field(default_factory=list)
     link_confidence: float = 0.0
     is_ambiguous: bool = False
@@ -451,6 +471,29 @@ def calculate_member_score(
     return breakdown
 
 
+def _aggregate_member_field(
+    members: list[ExperimentMember],
+    conflict_warnings: list[str],
+    val_fn: Any,
+    label: str,
+    default_val: Any = None,
+) -> tuple[Any, str, bool]:
+    non_null_entries = [
+        (m.metadata.source_filename or m.dataset_id, val_fn(m.metadata))
+        for m in members
+        if val_fn(m.metadata) is not None
+    ]
+    if not non_null_entries:
+        return default_val, "none", False
+    unique_vals = list({v for _, v in non_null_entries})
+    if len(unique_vals) == 1:
+        return unique_vals[0], "file", False
+    else:
+        details = ", ".join(f"{fn}: {v}" for fn, v in non_null_entries)
+        conflict_warnings.append(f"{label} conflict among member files: {details}")
+        return unique_vals[0], "conflict", False
+
+
 def group_datasets_into_experiments(
     datasets: list[Any],
     gap_threshold_hours: float = 48.0,
@@ -652,11 +695,37 @@ def group_datasets_into_experiments(
             is_ambiguous = True
 
         earliest_dt = min(member_dts) if member_dts else None
+        start_date_str = earliest_dt.strftime("%Y-%m-%d") if earliest_dt else None
         display_name = format_experiment_display_name(
             batch=batch,
             cell_id=cell,
             start_dt=earliest_dt,
-            fallback=base,
+            fallback=f"{batch or 'Exp'} · {cell or '1'}" if (batch or cell) else "Unnamed Experiment",
+        )
+
+        # Aggregate cell-level metadata across members (Part A)
+        conflict_warnings: list[str] = []
+
+        act_mass, act_src, act_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "active_mass_g", None), "Active mass"
+        )
+        comp_mass, comp_src, comp_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "composite_mass_g", None), "Composite mass"
+        )
+        act_frac, _frac_src, _frac_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "active_fraction", None), "Active fraction", default_val=1.0
+        )
+        area, area_src, area_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "area_cm2", None), "Electrode area"
+        )
+        theo, theo_src, theo_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "theoretical_capacity_mAh_g", None), "Theoretical capacity"
+        )
+        nom, nom_src, nom_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "nominal_capacity_mAh", None), "Nominal capacity"
+        )
+        role_val, _role_src, role_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "cell_role", None), "Cell role", default_val="active"
         )
 
         exp = ExperimentGroup(
@@ -669,6 +738,26 @@ def group_datasets_into_experiments(
             cell_id_source="filename" if cell else "none",
             cell_id_confirmed=False,
             channel=channel,
+            start_date=start_date_str,
+            active_mass_g=act_mass,
+            active_mass_source=act_src,
+            active_mass_confirmed=act_conf,
+            composite_mass_g=comp_mass,
+            composite_mass_source=comp_src,
+            composite_mass_confirmed=comp_conf,
+            active_fraction=act_frac,
+            area_cm2=area,
+            area_source=area_src,
+            area_confirmed=area_conf,
+            theoretical_capacity_mAh_g=theo,
+            theoretical_capacity_source=theo_src,
+            theoretical_capacity_confirmed=theo_conf,
+            nominal_capacity_mAh=nom,
+            nominal_capacity_source=nom_src,
+            nominal_capacity_confirmed=nom_conf,
+            cell_role=role_val,
+            cell_role_confirmed=role_conf,
+            conflict_warnings=conflict_warnings,
             members=members,
             link_confidence=round(avg_confidence, 3),
             is_ambiguous=is_ambiguous,

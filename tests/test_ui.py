@@ -73,29 +73,29 @@ def test_ses08_active_mass_and_area_display(tmp_path: Path):
     f_03_mpt = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
     service.import_files([f_03_mpt])
 
-    datasets = catalog.list_datasets()
-    assert len(datasets) == 1
-    ds = datasets[0]
+    exps = catalog.list_experiments()
+    assert len(exps) == 1
+    exp = exps[0]
 
-    # Verify real parsed active mass is 4.928 mg (0.004928 g)
-    assert ds["active_mass_g"] == pytest.approx(0.004928)
-    assert ds["active_mass_g"] != pytest.approx(0.00576)  # NEVER 5.76 mg
+    # Verify real parsed active mass is 4.928 mg (0.004928 g) on experiment
+    assert exp["active_mass_g"] == pytest.approx(0.004928)
+    assert exp["active_mass_g"] != pytest.approx(0.00576)  # NEVER 5.76 mg from comment
 
     # Verify real parsed area is 0.785 cm²
-    assert ds["area_cm2"] == pytest.approx(0.785)
+    assert exp["area_cm2"] == pytest.approx(0.785)
 
     # Check field statuses
-    mass_status, mass_desc = get_field_status("active_mass_g", ds)
+    mass_status, mass_desc = get_field_status("active_mass_g", exp)
     assert mass_status == "AMBER"
     assert "4.928 mg" in mass_desc
 
-    area_status, area_desc = get_field_status("area_cm2", ds)
+    area_status, area_desc = get_field_status("area_cm2", exp)
     assert area_status == "AMBER"
     assert "0.785 cm²" in area_desc
 
     # Test UI MetadataEditor renders 4.928 mg
     editor = MetadataEditor(catalog=catalog)
-    editor.set_selection(ds["dataset_id"], "dataset")
+    editor.set_selection(exp["experiment_id"], "experiment")
 
     # Locate the mass float input in the editor panel
     mass_inputs = [w for w in editor.panel().select() if getattr(w, "name", "") == "Active Mass (mg)"]
@@ -108,6 +108,7 @@ def test_ses08_active_mass_and_area_display(tmp_path: Path):
     assert area_inputs[0].value == pytest.approx(0.785)
 
     db.close()
+
 
 
 # =========================================================================
@@ -686,41 +687,37 @@ def test_all_metadata_fields_autosave_and_persist(tmp_path: Path):
 
     exps = app.catalog.list_experiments()
     exp_id = exps[0]["experiment_id"]
-    datasets = app.catalog.list_datasets()
-    ds_id = datasets[0]["dataset_id"]
 
     app.editor.set_selection(exp_id, "experiment")
     panel_widgets = app.editor.panel().select()
 
-    # Find widgets
+    # Find experiment widgets
     name_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Display Name")
     batch_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Batch")
     cell_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Cell ID (hardware)")
     chan_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Potentiostat Channel")
-    exp_notes_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Experiment Notes")
-
-    ds_name_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Dataset Name")
     role_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Cell Role")
-    sample_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Sample")
     mass_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Active Mass (mg)")
+    comp_mass_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Composite Mass (mg)")
+    act_frac_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Active Fraction")
     area_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Electrode Area (cm²)")
     theo_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Theoretical Capacity (mAh/g)")
-    ds_notes_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Dataset Notes")
+    nom_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Nominal Capacity (mAh)")
+    exp_notes_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Experiment Notes")
 
     # Update all fields
     name_w.value = "Updated Experiment 42"
     batch_w.value = "B99"
     cell_w.value = "CELL-88"
     chan_w.value = "7"
-    exp_notes_w.value = "Special experiment note"
-
-    ds_name_w.value = "Custom Dataset Name"
     role_w.value = "control"
-    sample_w.value = "SMPL-X"
     mass_w.value = 5.250
+    comp_mass_w.value = 6.000
+    act_frac_w.value = 0.875
     area_w.value = 1.15
     theo_w.value = 167.5
-    ds_notes_w.value = "Custom dataset note"
+    nom_w.value = 2.5
+    exp_notes_w.value = "Special experiment note"
 
     # Close and reopen
     app.db.close()
@@ -733,17 +730,15 @@ def test_all_metadata_fields_autosave_and_persist(tmp_path: Path):
     assert exp["batch"] == "B99"
     assert exp["cell_id"] == "CELL-88"
     assert exp["channel"] == "7"
+    assert exp["cell_role"] == "control"
+    assert exp["active_mass_g"] == pytest.approx(0.005250)
+    assert exp["active_mass_confirmed"] is True
+    assert exp["composite_mass_g"] == pytest.approx(0.006000)
+    assert exp["active_fraction"] == pytest.approx(0.875)
+    assert exp["area_cm2"] == pytest.approx(1.15)
+    assert exp["theoretical_capacity_mAh_g"] == pytest.approx(167.5)
+    assert exp["nominal_capacity_mAh"] == pytest.approx(2.5)
     assert exp["notes"] == "Special experiment note"
-
-    ds = catalog.get_dataset(ds_id)
-    assert ds["name"] == "Custom Dataset Name"
-    assert ds["cell_role"] == "control"
-    assert ds["sample_id"] == "SMPL-X"
-    assert ds["active_mass_g"] == pytest.approx(0.005250)
-    assert ds["mass_confirmed"] is True
-    assert ds["area_cm2"] == pytest.approx(1.15)
-    assert ds["theoretical_capacity_mAh_g"] == pytest.approx(167.5)
-    assert ds["notes"] == "Custom dataset note"
 
     reopened_db.close()
 
@@ -773,30 +768,29 @@ def test_metadata_tab_is_first_tab_and_contains_required_fields(tmp_path: Path):
     widgets = app.editor.panel().select()
     widget_names = [getattr(w, "name", "") for w in widgets]
 
-    # Verify all fields present
+    # Verify all PRD experiment fields present
     assert "Display Name" in widget_names
     assert "Lab Notebook ID" in widget_names
     assert "Batch" in widget_names
     assert "Cell ID (hardware)" in widget_names
     assert "Potentiostat Channel" in widget_names
-    assert "Experiment Notes" in widget_names
-    assert "Dataset Name" in widget_names
-    assert "Technique" in widget_names
     assert "Cell Role" in widget_names
-    assert "Sample" in widget_names
     assert "Active Mass (mg)" in widget_names
+    assert "Composite Mass (mg)" in widget_names
+    assert "Active Fraction" in widget_names
     assert "Electrode Area (cm²)" in widget_names
     assert "Theoretical Capacity (mAh/g)" in widget_names
-    assert "Dataset Notes" in widget_names
+    assert "Nominal Capacity (mAh)" in widget_names
+    assert "Experiment Notes" in widget_names
 
     # Check button widgets for confirm and actions
     btn_names = [getattr(w, "name", "") for w in widgets if isinstance(w, pn.widgets.Button)]
     assert "✓ Confirm" in btn_names
     assert "🗑 Delete Experiment" in btn_names
-    assert "🔄 Replace File..." in btn_names
-    assert "🗑 Delete" in btn_names
+    assert "🔄 Replace" in btn_names
 
     app.db.close()
+
 
 
 def test_data_tab_stacked_layout_no_overlap(tmp_path: Path):
@@ -911,14 +905,21 @@ def test_replace_file_preserves_confirmed_metadata(tmp_path: Path):
     assert res["old_rows"] == 25
     assert res["new_rows"] == 60
 
-    # Assert confirmed/user metadata is PRESERVED
-    updated_ds = app.catalog.get_dataset(ds_id)
-    assert updated_ds["active_mass_g"] == pytest.approx(0.005120)
-    assert updated_ds["mass_confirmed"] is True
-    assert updated_ds["mass_source"] == "user"
-    assert updated_ds["area_cm2"] == pytest.approx(0.85)
-    assert updated_ds["theoretical_capacity_mAh_g"] == pytest.approx(180.0)
-    assert updated_ds["notes"] == "Confirmed by researcher"
+    # Assert confirmed/user metadata is PRESERVED on experiment and dataset metadata
+    exp_after = app.catalog.list_experiments()[0]
+    assert exp_after["active_mass_g"] == pytest.approx(0.005120)
+    assert exp_after["active_mass_confirmed"] is True
+    assert exp_after["active_mass_source"] == "user"
+    assert exp_after["area_cm2"] == pytest.approx(0.85)
+    assert exp_after["theoretical_capacity_mAh_g"] == pytest.approx(180.0)
+
+    updated_meta = app.catalog.get_dataset_metadata(ds_id)
+    assert updated_meta.active_mass_g == pytest.approx(0.005120)
+    assert updated_meta.mass_confirmed is True
+    assert updated_meta.mass_source == "user"
+    assert updated_meta.area_cm2 == pytest.approx(0.85)
+    assert updated_meta.theoretical_capacity_mAh_g == pytest.approx(180.0)
+
 
     # Assert new raw file is stored in raw_files table
     raw_row = app.db.connection.execute(

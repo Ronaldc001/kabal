@@ -25,7 +25,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.ui.banners import RequirementsBanner
-from kabal.ui.catalog_sidebar import CatalogSidebar
+from kabal.ui.catalog_sidebar import CatalogSidebar, format_experiment_row_label
 from kabal.ui.dialogs import (
     DialogError,
     ask_import_files,
@@ -38,6 +38,7 @@ from kabal.ui.dialogs import (
 )
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
+from kabal.ui.properties_sidebar import PropertiesSidebar
 
 pn.extension(notifications=True)
 setup_logging()
@@ -57,6 +58,7 @@ class KabalApp:
         # Components
         self.sidebar = CatalogSidebar(catalog=None)
         self.editor = MetadataEditor(catalog=None)
+        self.properties_sidebar = PropertiesSidebar(catalog=None)
         self.banner = RequirementsBanner()
         self.import_dialog = ImportDialog(catalog=None, import_service=None)
 
@@ -69,13 +71,38 @@ class KabalApp:
         self.editor.on_delete_experiment_callback = self._confirm_delete_experiment
         self.editor.on_delete_dataset_callback = self._confirm_delete_dataset
         self.editor.on_replace_file_callback = self._trigger_replace_dataset_file
+        self.properties_sidebar.on_reprocess_requested = self._on_reprocess_requested
+        self.properties_sidebar.on_replace_file_requested = self._trigger_replace_dataset_file
         self.banner.on_action_requested = self._on_banner_action_requested
         self.import_dialog.on_import_finished = self._on_import_finished
 
         # UI state
         self._action_modal = pn.Column(sizing_mode="stretch_width", visible=False)
         self._status_alert = pn.pane.Alert("", alert_type="info", visible=False, sizing_mode="stretch_width")
-        self._project_title_pane = pn.pane.HTML("<b>No Project Loaded</b>", margin=(5, 10, 0, 0))
+        self._project_title_pane = pn.pane.HTML(
+            "<span style='display: inline-flex; align-items: center; "
+            "background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2); "
+            "border-radius: 4px; padding: 4px 10px; color: #cbd5e1; font-size: 13px;'>"
+            "No Project Loaded</span>",
+            margin=(5, 10, 0, 0),
+        )
+
+        self._comparison_bar = pn.Row(
+            pn.pane.HTML(
+                "<span style='color: #64748b; font-size: 0.85rem; font-style: italic;'>"
+                "Comparing: Select experiments with checkboxes in the Data panel to compare."
+                "</span>"
+            ),
+            sizing_mode="stretch_width",
+            styles={
+                "background": "#f8fafc",
+                "border-bottom": "1px solid #e2e8f0",
+                "padding": "6px 12px",
+                "align-items": "center",
+                "min-height": "40px",
+            },
+            margin=(0, 0, 8, 0),
+        )
         self._download_btn = pn.widgets.FileDownload(
             filename="project.batdb",
             button_type="light",
@@ -118,11 +145,14 @@ class KabalApp:
         self._set_on_screen_message("ERROR", message)
 
     def notify_success(self, message: str) -> None:
-        """Show success notification, log, and update on-screen message."""
+        """Show success notification as auto-dismissing toast (Rule 3)."""
         logger.info("Success: %s", message)
         if getattr(pn.state, "notifications", None) is not None:
-            pn.state.notifications.success(message)
-        self._set_on_screen_message("SUCCESS", message)
+            pn.state.notifications.success(message, duration=3500)
+        # Rule 3: Do not leave persistent banner for success
+        self._status_alert.alert_type = "success"
+        self._status_alert.object = f"**SUCCESS**: {message}"
+        self._status_alert.visible = False
 
     def _set_on_screen_message(self, level: str, message: str) -> None:
         """Render on-screen notification alert even if notifications widget is unavailable."""
@@ -208,11 +238,27 @@ class KabalApp:
         # Update components
         self.sidebar.set_catalog(self.catalog)
         self.editor.catalog = self.catalog
+        self.properties_sidebar.set_catalog(self.catalog)
         self.import_dialog.catalog = self.catalog
         self.import_dialog.import_service = self.import_service
 
-        # Update header
-        self._project_title_pane.object = f"📁 Active Project: <b>{self.active_project_path.name}</b>"
+        # Auto-select first experiment if present
+        exps = self.catalog.list_experiments()
+        if exps:
+            first_eid = exps[0]["experiment_id"]
+            self.sidebar.set_active_experiment(first_eid)
+            self.editor.set_selection(first_eid, "experiment")
+            self.properties_sidebar.set_active_experiment(first_eid)
+
+        # Update header with high-contrast active project title (Rule 7)
+        self._project_title_pane.object = (
+            f"<span style='display: inline-flex; align-items: center; "
+            f"background: rgba(255, 255, 255, 0.15); border: 1px solid rgba(255, 255, 255, 0.35); "
+            f"border-radius: 4px; padding: 4px 12px; color: #ffffff; font-size: 13px; font-weight: 500;'>"
+            f"📁 Project:&nbsp;<b style='color: #ffffff; font-weight: 700;'>{self.active_project_path.name}</b>"
+            f"</span>"
+        )
+
         if self._download_btn:
             self._download_btn.file = str(self.active_project_path)
             self._download_btn.filename = self.active_project_path.name
@@ -306,9 +352,73 @@ class KabalApp:
             logger.exception("Error triggering folder import")
             self.notify_error(f"Error opening folder: {e}")
 
+    def _update_comparison_bar(self) -> None:
+        """Update top comparison bar chips."""
+        self._comparison_bar.clear()
+        compared = self.sidebar.compared_experiment_ids
+        if not compared:
+            self._comparison_bar.append(
+                pn.pane.HTML(
+                    "<span style='color: #64748b; font-size: 0.85rem; font-style: italic;'>"
+                    "Comparing: Select experiments with checkboxes in the Data panel to compare."
+                    "</span>"
+                )
+            )
+            return
+
+        chips: list[pn.viewable.Viewable] = [
+            pn.pane.HTML(
+                f"<b style='font-size: 0.85rem; color: #1f3a5f; margin-right: 8px;'>Comparing ({len(compared)}):</b>"
+            )
+        ]
+        for exp_id in compared:
+            exp = self.catalog.get_experiment(exp_id) if self.catalog else None
+            lbl = format_experiment_row_label(exp) if exp else exp_id
+            chip_btn = pn.widgets.Button(
+                name=f"🔬 {lbl} ✕",
+                button_type="default",
+                width=140,
+                styles={"font-size": "0.8rem", "border-radius": "12px", "border": "1px solid #cbd5e1"},
+            )
+
+            def make_remove_cb(target_eid: str):
+                def _h(_e: Any) -> None:
+                    self.sidebar.toggle_comparison(target_eid, False)
+                    self._update_comparison_bar()
+                return _h
+
+            chip_btn.on_click(make_remove_cb(exp_id))
+            chips.append(chip_btn)
+
+        clear_btn = pn.widgets.Button(
+            name="Clear All",
+            button_type="default",
+            width=80,
+            styles={"font-size": "0.8rem"},
+        )
+        clear_btn.on_click(lambda _e: (self.sidebar.clear_comparison(), self._update_comparison_bar()))
+        chips.extend([pn.Spacer(), clear_btn])
+
+        self._comparison_bar.extend(chips)
+
+    def _on_reprocess_requested(self, exp_id: str) -> None:
+        """Reprocess merged cycling dataset for an experiment."""
+        try:
+            if not self.catalog:
+                return
+            self.catalog.rebuild_merged_cycling_dataset(exp_id)
+            self.sidebar.rebuild_tree()
+            self.editor.refresh()
+            self.properties_sidebar.build_ui()
+            self.notify_success(f"Reprocessed experiment {exp_id} successfully.")
+        except Exception as e:
+            logger.exception("Error reprocessing experiment %s", exp_id)
+            self.notify_error(f"Error reprocessing experiment: {e}")
+
     def _on_dataset_selection_changed(self, selected_ids: list[str]) -> None:
         """Evaluate requirements and update banners when plot selections change."""
         try:
+            self._update_comparison_bar()
             if not self.catalog:
                 return
 
@@ -327,10 +437,19 @@ class KabalApp:
             self.notify_error(f"Selection update error: {e}")
 
     def _on_item_inspected(self, item_id: str, item_type: str) -> None:
-        """Focus selected item in the right-side Metadata Inspector."""
+        """Focus selected item in the Metadata Editor and Properties panel."""
         try:
             self.editor.set_selection(item_id, item_type)
-            if item_type == "dataset":
+            if item_type == "experiment":
+                self.properties_sidebar.set_active_experiment(item_id)
+                exp = self.catalog.get_experiment(item_id) if self.catalog else None
+                if exp and exp.get("merged_dataset_id"):
+                    self._update_data_tab(exp["merged_dataset_id"])
+                else:
+                    members = self.catalog.get_experiment_members(item_id) if self.catalog else []
+                    if members:
+                        self._update_data_tab(members[0]["dataset_id"])
+            elif item_type == "dataset":
                 self._update_data_tab(item_id)
         except Exception as e:
             logger.exception("Error inspecting item %s", item_id)
@@ -774,11 +893,19 @@ class KabalApp:
             sizing_mode="stretch_width",
         )
 
-        # Center area: on-screen status alert, requirements banner on top, tabs below
-        main_layout = pn.Column(
+        # Center canvas: comparison chips bar on top, status alert, requirements banner, tabs
+        canvas_layout = pn.Column(
+            self._comparison_bar,
             self._status_alert,
             self.banner.panel(),
             self.main_tabs,
+            sizing_mode="stretch_both",
+        )
+
+        # Main area: Center Canvas + Right Properties panel
+        main_layout = pn.Row(
+            canvas_layout,
+            self.properties_sidebar.panel(),
             sizing_mode="stretch_both",
         )
 
@@ -835,6 +962,7 @@ class KabalApp:
             header=[header_row],
             header_background="#1f3a5f",
             theme_toggle=False,
+            sidebar_width=360,
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
         )

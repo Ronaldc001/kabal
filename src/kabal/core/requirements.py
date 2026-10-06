@@ -287,13 +287,16 @@ def get_field_status(
         d = meta
 
     if field_name == "active_mass_g":
-        confirmed = d.get("mass_confirmed", False)
-        source = d.get("mass_source", "none")
+        confirmed = bool(d.get("active_mass_confirmed") or d.get("mass_confirmed", False))
+        source = d.get("active_mass_source") or d.get("mass_source", "none")
         val = d.get("active_mass_g")
 
         if confirmed or source == "user":
             return "NORMAL", "Confirmed by user"
-        if source == "file" and val is not None:
+        if source == "conflict":
+            val_str = f" ({val * 1000.0:.3f} mg)" if val is not None else ""
+            return "AMBER", f"Conflict among member files{val_str}, unconfirmed"
+        if (source == "file" or not confirmed) and val is not None and val > 0:
             return "AMBER", f"From file header ({val * 1000.0:.3f} mg), unconfirmed"
         if val is None or val <= 0:
             return "RED", "Missing and required for specific capacity"
@@ -301,12 +304,15 @@ def get_field_status(
 
     elif field_name == "area_cm2":
         val = d.get("area_cm2")
-        # Header value present (like XCL08 having 0.785 cm2)
-        if val is not None:
-            header_extra = d.get("header_extra") or {}
-            if header_extra.get("area_cm2") or d.get("instrument") == "biologic":
-                return "AMBER", f"From file header ({val} cm²), unconfirmed"
-            return "NORMAL", "Entered by user"
+        confirmed = bool(d.get("area_confirmed", False))
+        source = d.get("area_source", "none")
+        if confirmed or source == "user":
+            return "NORMAL", "Confirmed by user"
+        if source == "conflict":
+            val_str = f" ({val} cm²)" if val is not None else ""
+            return "AMBER", f"Conflict among member files{val_str}, unconfirmed"
+        if val is not None and val > 0:
+            return "AMBER", f"From file header ({val} cm²), unconfirmed"
         # Area is missing: only RED if currently active plot requires it
         if active_plot_type == "areal_profile":
             return "RED", "Missing and required for areal capacity"
@@ -314,26 +320,30 @@ def get_field_status(
 
     elif field_name == "theoretical_capacity_mAh_g":
         val = d.get("theoretical_capacity_mAh_g")
-        confirmed = d.get("theoretical_capacity_confirmed", False)
+        confirmed = bool(d.get("theoretical_capacity_confirmed", False))
         source = d.get("theoretical_capacity_source", "none")
 
         if confirmed or source == "user":
-            return "NORMAL", "Confirmed"
-        if source == "file" and val is not None:
+            return "NORMAL", "Confirmed by user"
+        if source == "conflict":
+            val_str = f" ({val} mAh/g)" if val is not None else ""
+            return "AMBER", f"Conflict among member files{val_str}, unconfirmed"
+        if val is not None and val > 0 and (source == "file" or not confirmed):
             return "AMBER", f"From file ({val} mAh/g), unconfirmed"
         if val is None and active_plot_type == "c_rate_theoretical":
             return "RED", "Required for theoretical C-rate basis"
         return "NORMAL", "Optional"
 
     elif field_name in ["batch", "cell_id"]:
-        confirmed = d.get(f"{field_name}_confirmed", False)
+        confirmed = bool(d.get(f"{field_name}_confirmed", False))
         source = d.get(f"{field_name}_source", "none")
         val = d.get(field_name)
 
         if confirmed or source == "user":
-            return "NORMAL", "Confirmed"
+            return "NORMAL", "Confirmed by user"
         if source == "filename" and val:
             return "AMBER", f"Suggested from filename ({val})"
         return "NORMAL", ""
 
     return "NORMAL", ""
+

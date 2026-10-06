@@ -198,7 +198,7 @@ class ImportDialog(param.Parameterized):
                         instrument="biologic",
                         technique=fn_meta.get("technique") or "undecoded",
                         tags="undecoded",
-                        notes=warn_msg,
+                        notes="",
                         parser_warnings=[warn_msg],
                         header_extra={"status": "undecoded", "error": str(e)},
                     )

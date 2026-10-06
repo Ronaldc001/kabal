@@ -1,23 +1,21 @@
 """Metadata Editor and Inspector for Kabal.
 
-Per PRD Section 11.4 and Phase 4 specifications:
-- NEW 'Metadata' tab displays selected experiment and its member datasets.
-- Fields:
-  - Experiment: Display Name, notebook_id, batch, cell_id, channel, notes.
-  - Datasets: name, technique, cell_role, sample, active mass, area, theoretical capacity,
-    notes, parser warnings, source file details.
-- Visual status indicators:
+Per PRD Section 11.4, Phase 4 specifications, and Phase 5 UX redesign:
+- Cell-level metadata belongs to the EXPERIMENT (Single physical cell = one set of cell metadata).
+- Form layout in clean 2-3 column grid with sections:
+  - Identification (notebook ID, batch, cell ID, channel)
+  - Cell (active mass, composite mass, active fraction, area, theoretical capacity, nominal capacity, cell role)
+  - Notes (user notes + read-only file header comment)
+  - Files (list of member files, format evidence, duplicates, replace action)
+  - Danger Zone (Delete experiment)
+- Visual indicators & styling:
+  - One label per field; suggestion/status as small text underneath (no duplicate labels).
   - RED: Missing and required by an analysis (active mass always RED when missing).
-  - AMBER: Value read from file or filename suggestion, not yet confirmed by user.
-    Adjacent [Confirm] button marks confirmed.
+  - AMBER: Suggestion from file header/filename, not yet confirmed; adjacent [Confirm] button.
   - NORMAL: Confirmed or entered by user.
-- Auto-save:
-  - All fields auto-save on Enter or blur (no separate 'Save Changes' step).
-  - Instant 'Saved ✓' confirmation display on update.
-- Actions:
-  - Delete experiment (confirmation dialog).
-  - Delete dataset (confirmation dialog).
-  - Replace file (store raw, reprocess, preserve confirmed fields).
+  - Auto-saving on Enter/blur with auto-dismissing toast notifications (3-4 s).
+  - Conflict warning banner when member files disagree on metadata (with one-click adopt buttons).
+  - Sample field hidden for now (batch + experiment cover it).
 """
 
 from __future__ import annotations
@@ -50,6 +48,7 @@ CSS_FIELD_STYLES = """
 
 body, html, .bk-root {
     font-family: var(--font-ui) !important;
+    font-size: 14px !important;
     background-color: var(--kabal-bg) !important;
     color: var(--kabal-text) !important;
 }
@@ -57,6 +56,54 @@ body, html, .bk-root {
 /* Monospace numeric values */
 .kabal-mono, code, pre, .bk-input[type="number"], .kabal-numeric, .bk-root table td:nth-child(n+2) {
     font-family: var(--font-mono) !important;
+}
+
+/* Typography Scale */
+.kabal-page-title {
+    font-family: var(--font-ui);
+    font-size: 18px !important;
+    font-weight: 700 !important;
+    color: #0f172a !important;
+    margin: 0 0 12px 0 !important;
+}
+
+.kabal-section-header {
+    font-family: var(--font-ui);
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    color: #1f3a5f !important;
+    margin: 18px 0 10px 0 !important;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #e4e4e7;
+}
+
+.bk-root label, .bk-input-group label {
+    font-family: var(--font-ui) !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    color: #71717a !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.04em !important;
+    margin-bottom: 4px !important;
+}
+
+.kabal-field-subtext {
+    font-family: var(--font-ui);
+    font-size: 11px !important;
+    color: #71717a;
+    margin-top: 3px;
+    line-height: 1.3;
+}
+.kabal-field-subtext-amber {
+    color: #d97706 !important;
+    font-weight: 500;
+}
+.kabal-field-subtext-red {
+    color: #dc2626 !important;
+    font-weight: 500;
+}
+.kabal-field-subtext-normal {
+    color: #16a34a !important;
 }
 
 /* Header toolbar: Ink blue restrained accent */
@@ -101,43 +148,14 @@ body, html, .bk-root {
     color: #1f3a5f !important;
 }
 
-/* Tables with right-aligned monospace numbers and sticky headers */
-.bk-root table {
-    width: 100%;
-    border-collapse: collapse;
-}
-
-.bk-root table th {
-    position: sticky;
-    top: 0;
-    background: #f4f4f5 !important;
-    color: #3f3f46 !important;
-    font-family: var(--font-ui) !important;
-    font-size: 0.8rem !important;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 8px 12px !important;
-    border-bottom: 1px solid #e4e4e7 !important;
-    z-index: 2;
-}
-
-.bk-root table td {
-    padding: 8px 12px !important;
-    border-bottom: 1px solid #f4f4f5 !important;
-}
-
-.bk-root table td:nth-child(n+3) {
-    font-family: var(--font-mono) !important;
-    text-align: right !important;
-}
-
-/* Form fields container */
+/* Form field containers with status borders */
 .kabal-field-container {
-    margin-bottom: 12px;
-    padding: 8px 10px;
+    margin-bottom: 8px;
+    padding: 6px 8px;
     border-radius: 6px;
     background: #ffffff;
     border: 1px solid #e4e4e7;
+    box-sizing: border-box;
 }
 .kabal-field-red {
     border: 1.5px solid #dc2626 !important;
@@ -177,7 +195,7 @@ body, html, .bk-root {
     border: 1px solid #e4e4e7;
 }
 
-/* Real-time saved indicator */
+/* Real-time saved indicator (for inline fallbacks) */
 .kabal-saved-indicator {
     font-family: var(--font-ui);
     color: #16a34a;
@@ -191,7 +209,7 @@ body, html, .bk-root {
     margin-left: 8px;
 }
 
-/* Template Modal (Import Dialog & Action Modals) styling: ensure real dimensions and internal scrolling */
+/* Template Modal styling */
 #pn-Modal, fast-dialog#pn-Modal, .pn-modal {
     --dialog-width: 85vw !important;
     --dialog-height: 85vh !important;
@@ -247,11 +265,45 @@ body, html, .bk-root {
 .pn-modal-close:hover, #pn-closeModal:hover {
     color: #0f172a !important;
 }
+
+/* DATA (Left) Panel & Experiment Rows */
+.kabal-data-panel {
+    min-width: 280px !important;
+}
+
+#sidebar, .bk-sidebar, .sidebar {
+    min-width: 280px !important;
+    max-width: 650px;
+    resize: horizontal;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+}
+
+.kabal-exp-row {
+    font-size: 14px !important;
+    padding: 4px 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    transition: background 0.15s, border-color 0.15s;
+    cursor: pointer;
+    margin-bottom: 3px;
+}
+
+.kabal-exp-row:hover {
+    background: #f1f5f9;
+}
+
+.kabal-exp-row-active {
+    background: #eef4ff !important;
+    border: 1px solid #bfdbfe !important;
+    border-left: 4px solid #1f3a5f !important;
+    font-weight: 600;
+}
 """
 
 
 class MetadataEditor(param.Parameterized):
-    """Panel component for inspecting and editing experiment and dataset metadata."""
+    """Panel component for inspecting and editing experiment-level and file metadata."""
 
     catalog = param.Parameter(default=None)
     selected_id = param.String(default="")
@@ -265,7 +317,11 @@ class MetadataEditor(param.Parameterized):
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
-        self._panel = pn.Column(scroll=True, sizing_mode="stretch_both", styles={"overflow-y": "auto", "padding": "15px"})
+        self._panel = pn.Column(
+            scroll=True,
+            sizing_mode="stretch_both",
+            styles={"overflow-y": "auto", "padding": "16px 20px"},
+        )
         if not self.selected_id and self.catalog:
             exps = self.catalog.search_experiments()
             if exps:
@@ -294,6 +350,11 @@ class MetadataEditor(param.Parameterized):
         self.active_plot_type = plot_type
         self.refresh()
 
+    def _show_toast(self, message: str = "Saved ✓") -> None:
+        """Display an auto-dismissing toast notification (3-4 s)."""
+        if getattr(pn.state, "notifications", None) is not None:
+            pn.state.notifications.success(message, duration=3500)
+
     def refresh(self) -> None:
         """Re-render the editor based on current selection."""
         self._panel.clear()
@@ -313,7 +374,6 @@ class MetadataEditor(param.Parameterized):
             return
 
         if not self.selected_id:
-            # Auto-select the first experiment if available in catalog
             experiments = self.catalog.search_experiments()
             if experiments:
                 self.selected_id = experiments[0]["experiment_id"]
@@ -336,65 +396,34 @@ class MetadataEditor(param.Parameterized):
                 return
 
         exp_id = self.selected_id
-        focus_dataset_id: str | None = None
-
         if self.selected_type == "dataset":
-            focus_dataset_id = self.selected_id
-            # Locate parent experiment
+            # Map dataset to its parent experiment (cell metadata belongs to the experiment)
             row = self.catalog.con.execute(
-                "SELECT experiment_id FROM experiment_members WHERE dataset_id = ?",
+                "SELECT experiment_id FROM experiment_members WHERE dataset_id = ? LIMIT 1",
                 [self.selected_id],
             ).fetchone()
             if row:
                 exp_id = row[0]
-            else:
-                # Standalone dataset without experiment
-                self._render_standalone_dataset(self.selected_id)
-                return
 
         exp = self.catalog.get_experiment(exp_id)
         if not exp:
             self._panel.append(pn.pane.Alert(f"Experiment {exp_id} not found.", alert_type="danger"))
             return
 
-        self._render_experiment_and_datasets(exp, focus_dataset_id=focus_dataset_id)
+        self._render_experiment_form(exp)
 
-    def _render_experiment_and_datasets(self, exp: dict[str, Any], focus_dataset_id: str | None = None) -> None:
-        """Render selected experiment and all its datasets."""
+    def _render_experiment_form(self, exp: dict[str, Any]) -> None:
+        """Render experiment-level metadata form in 2-3 column grid per Part B."""
         exp_id = exp["experiment_id"]
 
         # ---------------------------------------------------------
-        # 1. Experiment Details Section
+        # Header: Title & Display Name
         # ---------------------------------------------------------
-        exp_saved_pane = pn.pane.HTML("", visible=False)
-
-        def flash_exp_saved(msg: str = "Saved ✓") -> None:
-            exp_saved_pane.object = f"<span class='kabal-saved-indicator'>{msg}</span>"
-            exp_saved_pane.visible = True
-
-        delete_exp_btn = pn.widgets.Button(
-            name="🗑 Delete Experiment",
-            button_type="danger",
-            width=160,
-            margin=(0, 0, 0, 10),
+        page_title = pn.pane.HTML(
+            f"<div class='kabal-page-title'>Experiment: <code>{exp_id}</code></div>",
+            margin=(0, 0, 8, 0),
         )
 
-        def on_delete_exp_click(_e: Any) -> None:
-            if self.on_delete_experiment_callback:
-                self.on_delete_experiment_callback(exp_id)
-
-        delete_exp_btn.on_click(on_delete_exp_click)
-
-        exp_header = pn.Row(
-            pn.pane.Markdown(f"### Experiment: `{exp_id}`", margin=(0, 0, 0, 0)),
-            exp_saved_pane,
-            pn.Spacer(),
-            delete_exp_btn,
-            sizing_mode="stretch_width",
-            margin=(0, 0, 10, 0),
-        )
-
-        # Name
         name_input = pn.widgets.TextInput(
             name="Display Name",
             value=exp.get("name") or "",
@@ -404,13 +433,43 @@ class MetadataEditor(param.Parameterized):
         def on_name_change(event: Any) -> None:
             new_val = event.new.strip() if event.new else exp_id
             self.catalog.update_experiment(exp_id, name=new_val)
-            flash_exp_saved()
+            self._show_toast("Display Name updated ✓")
             if self.on_change_callback:
                 self.on_change_callback()
 
         name_input.param.watch(on_name_change, "value")
 
-        # Lab Notebook ID (Auto-saves on Enter or blur)
+        # ---------------------------------------------------------
+        # Conflict Warnings Banner (Part A)
+        # ---------------------------------------------------------
+        conflict_elements = []
+        conflicts = exp.get("conflict_warnings") or []
+        if conflicts:
+            conflict_items = []
+            for w in conflicts:
+                conflict_items.append(f"<li>{w}</li>")
+            conflict_box = pn.pane.HTML(
+                f"""
+                <div style="background: #fffbeb; border: 1.5px solid #f59e0b; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px;">
+                    <div style="font-weight: 600; color: #b45309; font-size: 13px;">⚠️ Discrepancies Detected Among Member Files</div>
+                    <ul style="margin: 6px 0 6px 18px; color: #78350f; font-size: 12px; line-height: 1.4;">
+                        {''.join(conflict_items)}
+                    </ul>
+                    <div style="font-size: 11px; color: #92400e; font-style: italic;">
+                        Please verify and confirm the desired values below. Confirming a value marks it as user-approved.
+                    </div>
+                </div>
+                """,
+                sizing_mode="stretch_width",
+            )
+            conflict_elements.append(conflict_box)
+
+        # ---------------------------------------------------------
+        # Section 1: Identification
+        # ---------------------------------------------------------
+        sec_ident_header = pn.pane.HTML("<div class='kabal-section-header'>Identification</div>")
+
+        # 1.1 Lab Notebook ID
         notebook_id_val = exp.get("notebook_id") or ""
         notebook_input = pn.widgets.TextInput(
             name="Lab Notebook ID",
@@ -418,20 +477,20 @@ class MetadataEditor(param.Parameterized):
             placeholder="e.g. NB-2026-P42",
             sizing_mode="stretch_width",
         )
-        nb_warning_pane = pn.pane.Markdown("", visible=False)
+        nb_warn_pane = pn.pane.HTML("", visible=False)
 
         def on_notebook_id_change(event: Any) -> None:
             new_val = event.new.strip() if event.new else None
             warn = self.catalog.check_notebook_id_duplicate(new_val or "", current_experiment_id=exp_id)
             if warn:
-                nb_warning_pane.object = f"⚠️ **Warning**: {warn}"
-                nb_warning_pane.visible = True
+                nb_warn_pane.object = f"<div class='kabal-field-subtext kabal-field-subtext-amber'>⚠️ {warn}</div>"
+                nb_warn_pane.visible = True
             else:
-                nb_warning_pane.object = ""
-                nb_warning_pane.visible = False
+                nb_warn_pane.object = "<div class='kabal-field-subtext'>Project laboratory notebook reference</div>"
+                nb_warn_pane.visible = True
 
             self.catalog.update_experiment(exp_id, notebook_id=new_val)
-            flash_exp_saved()
+            self._show_toast()
             if self.on_change_callback:
                 self.on_change_callback()
 
@@ -439,10 +498,23 @@ class MetadataEditor(param.Parameterized):
         if notebook_id_val:
             warn = self.catalog.check_notebook_id_duplicate(notebook_id_val, current_experiment_id=exp_id)
             if warn:
-                nb_warning_pane.object = f"⚠️ **Warning**: {warn}"
-                nb_warning_pane.visible = True
+                nb_warn_pane.object = f"<div class='kabal-field-subtext kabal-field-subtext-amber'>⚠️ {warn}</div>"
+                nb_warn_pane.visible = True
+            else:
+                nb_warn_pane.object = "<div class='kabal-field-subtext'>Project laboratory notebook reference</div>"
+                nb_warn_pane.visible = True
+        else:
+            nb_warn_pane.object = "<div class='kabal-field-subtext'>Project laboratory notebook reference</div>"
+            nb_warn_pane.visible = True
 
-        # Batch
+        nb_container = pn.Column(
+            notebook_input,
+            nb_warn_pane,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+        # 1.2 Batch
         batch_val = exp.get("batch") or ""
         batch_confirmed = bool(exp.get("batch_confirmed"))
         batch_status, batch_desc = get_field_status("batch", exp)
@@ -451,14 +523,15 @@ class MetadataEditor(param.Parameterized):
             name="Batch",
             value=batch_val,
             placeholder="e.g. B24",
-            width=200,
+            sizing_mode="stretch_width",
         )
         batch_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
             button_type="warning" if batch_status == "AMBER" else "default",
-            width=90,
+            width=85,
             disabled=batch_confirmed or not batch_val,
-            margin=(24, 0, 0, 5),
+            visible=batch_status == "AMBER",
+            margin=(22, 0, 0, 5),
         )
 
         def on_batch_change(event: Any) -> None:
@@ -469,7 +542,7 @@ class MetadataEditor(param.Parameterized):
                 batch_confirmed=bool(new_val),
                 batch_source="user" if new_val else "none",
             )
-            flash_exp_saved()
+            self._show_toast()
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
@@ -483,20 +556,21 @@ class MetadataEditor(param.Parameterized):
                 batch_confirmed=True,
                 batch_source="user",
             )
-            flash_exp_saved()
+            self._show_toast("Batch confirmed ✓")
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
 
         batch_confirm_btn.on_click(on_confirm_batch)
-        batch_badge = self._make_badge(batch_status, batch_desc)
-        batch_row = pn.Column(
-            pn.Row(pn.pane.HTML(f"<b>Batch</b> {batch_badge}"), margin=(0, 0, -10, 0)),
-            pn.Row(batch_input, batch_confirm_btn),
-            css_classes=[f"kabal-field-container kabal-field-{batch_status.lower()}"],
+        batch_subtext = self._make_subtext(batch_status, batch_desc or "Synthesis batch identifier")
+        batch_container = pn.Column(
+            pn.Row(batch_input, batch_confirm_btn, sizing_mode="stretch_width"),
+            batch_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{batch_status.lower()}"],
+            sizing_mode="stretch_width",
         )
 
-        # Cell ID
+        # 1.3 Cell ID (hardware)
         cell_val = exp.get("cell_id") or ""
         cell_confirmed = bool(exp.get("cell_id_confirmed"))
         cell_status, cell_desc = get_field_status("cell_id", exp)
@@ -505,14 +579,15 @@ class MetadataEditor(param.Parameterized):
             name="Cell ID (hardware)",
             value=cell_val,
             placeholder="e.g. XCL08, ZQ3",
-            width=200,
+            sizing_mode="stretch_width",
         )
         cell_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
             button_type="warning" if cell_status == "AMBER" else "default",
-            width=90,
+            width=85,
             disabled=cell_confirmed or not cell_val,
-            margin=(24, 0, 0, 5),
+            visible=cell_status == "AMBER",
+            margin=(22, 0, 0, 5),
         )
 
         def on_cell_change(event: Any) -> None:
@@ -523,7 +598,7 @@ class MetadataEditor(param.Parameterized):
                 cell_id_confirmed=bool(new_val),
                 cell_id_source="user" if new_val else "none",
             )
-            flash_exp_saved()
+            self._show_toast()
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
@@ -537,252 +612,86 @@ class MetadataEditor(param.Parameterized):
                 cell_id_confirmed=True,
                 cell_id_source="user",
             )
-            flash_exp_saved()
+            self._show_toast("Cell ID confirmed ✓")
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
 
         cell_confirm_btn.on_click(on_confirm_cell)
-        cell_badge = self._make_badge(cell_status, cell_desc)
-        cell_row = pn.Column(
-            pn.Row(pn.pane.HTML(f"<b>Cell ID</b> {cell_badge}"), margin=(0, 0, -10, 0)),
-            pn.Row(cell_input, cell_confirm_btn),
-            css_classes=[f"kabal-field-container kabal-field-{cell_status.lower()}"],
+        cell_subtext = self._make_subtext(cell_status, cell_desc or "Physical hardware cell identifier")
+        cell_container = pn.Column(
+            pn.Row(cell_input, cell_confirm_btn, sizing_mode="stretch_width"),
+            cell_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{cell_status.lower()}"],
+            sizing_mode="stretch_width",
         )
 
-        # Channel & Notes
+        # 1.4 Potentiostat Channel
         channel_input = pn.widgets.TextInput(
             name="Potentiostat Channel",
             value=str(exp.get("channel") or ""),
             placeholder="e.g. 4",
-            width=200,
+            sizing_mode="stretch_width",
         )
 
         def on_channel_change(event: Any) -> None:
             self.catalog.update_experiment(exp_id, channel=event.new.strip() or None)
-            flash_exp_saved()
+            self._show_toast()
             if self.on_change_callback:
                 self.on_change_callback()
 
         channel_input.param.watch(on_channel_change, "value")
-
-        notes_input = pn.widgets.TextAreaInput(
-            name="Experiment Notes",
-            value=exp.get("notes") or "",
-            rows=2,
+        chan_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Hardware channel on cycler</div>")
+        channel_container = pn.Column(
+            channel_input,
+            chan_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
             sizing_mode="stretch_width",
         )
 
-        def on_notes_change(event: Any) -> None:
-            self.catalog.update_experiment(exp_id, notes=event.new.strip())
-            flash_exp_saved()
-            if self.on_change_callback:
-                self.on_change_callback()
-
-        notes_input.param.watch(on_notes_change, "value")
-
-        exp_card = pn.Card(
-            exp_header,
-            pn.Row(name_input, sizing_mode="stretch_width"),
-            pn.Row(notebook_input, sizing_mode="stretch_width"),
-            nb_warning_pane,
-            pn.Row(batch_row, cell_row, channel_input),
-            notes_input,
-            title=f"Experiment Overview: {exp.get('name') or exp_id}",
-            header_background="#0f172a",
-            header_color="#ffffff",
-            sizing_mode="stretch_width",
-            margin=(0, 0, 20, 0),
-        )
-
-        # ---------------------------------------------------------
-        # 2. Member Datasets Section
-        # ---------------------------------------------------------
-        members = self.catalog.get_experiment_members(exp_id)
-        merged_id = exp.get("merged_dataset_id")
-
-        datasets_to_render: list[tuple[dict[str, Any], bool, bool]] = []
-
-        # Add merged dataset if present
-        if merged_id:
-            merged_ds = self.catalog.get_dataset(merged_id)
-            if merged_ds:
-                datasets_to_render.append((merged_ds, True, False))
-
-        # Add source file datasets
-        for m in members:
-            ds_id = m["dataset_id"]
-            if merged_id and ds_id == merged_id:
-                continue
-            ds_record = self.catalog.get_dataset(ds_id)
-            if ds_record:
-                is_dup = bool(m.get("is_duplicate"))
-                datasets_to_render.append((ds_record, False, is_dup))
-
-        # Re-order so focused dataset is first if specified
-        if focus_dataset_id:
-            datasets_to_render.sort(key=lambda t: 0 if t[0]["dataset_id"] == focus_dataset_id else 1)
-
-        dataset_cards: list[pn.viewable.Viewable] = []
-        for ds, is_merged, is_dup in datasets_to_render:
-            card = self._render_dataset_card(ds, is_merged=is_merged, is_duplicate=is_dup)
-            dataset_cards.append(card)
-
-        datasets_container = pn.Column(
-            pn.pane.Markdown(f"### Datasets ({len(datasets_to_render)})", margin=(5, 0, 10, 0)),
-            *dataset_cards,
-            sizing_mode="stretch_width",
-        )
-
-        self._panel.extend([exp_card, datasets_container])
-
-    def _render_dataset_card(
-        self,
-        ds: dict[str, Any],
-        is_merged: bool = False,
-        is_duplicate: bool = False,
-    ) -> pn.Card:
-        """Render an individual editable card for a dataset."""
-        ds_id = ds["dataset_id"]
-        ds_saved_pane = pn.pane.HTML("", visible=False)
-
-        def flash_ds_saved(msg: str = "Saved ✓") -> None:
-            ds_saved_pane.object = f"<span class='kabal-saved-indicator'>{msg}</span>"
-            ds_saved_pane.visible = True
-
-        # Header action buttons: Replace File, Delete Dataset
-        replace_btn = pn.widgets.Button(
-            name="🔄 Replace File...",
-            button_type="default",
-            width=135,
-            disabled=is_merged,  # Merged is derived
-        )
-        delete_btn = pn.widgets.Button(
-            name="🗑 Delete",
-            button_type="danger",
-            width=85,
-        )
-
-        def on_replace_click(_e: Any) -> None:
-            if self.on_replace_file_callback:
-                self.on_replace_file_callback(ds_id)
-
-        def on_delete_click(_e: Any) -> None:
-            if self.on_delete_dataset_callback:
-                self.on_delete_dataset_callback(ds_id)
-
-        replace_btn.on_click(on_replace_click)
-        delete_btn.on_click(on_delete_click)
-
-        tech = ds.get("technique") or "unknown"
-        tag_label = "Merged Cycling" if is_merged else ("Duplicate" if is_duplicate else "Canonical")
-        title_text = f"Dataset: {ds.get('name') or ds.get('source_filename') or ds_id} [{tag_label}]"
-
-        header_row = pn.Row(
-            pn.pane.Markdown(f"#### `{ds.get('name') or ds_id}`", margin=(0, 0, 0, 0)),
-            pn.pane.HTML(
-                f"<span class='kabal-status-badge kabal-badge-normal'>{tech.upper()}</span> "
-                f"<span class='kabal-status-badge kabal-badge-normal'>{tag_label}</span>"
-            ),
-            ds_saved_pane,
-            pn.Spacer(),
-            replace_btn,
-            delete_btn,
+        ident_grid = pn.Row(
+            pn.Column(nb_container, batch_container, sizing_mode="stretch_width"),
+            pn.Column(cell_container, channel_container, sizing_mode="stretch_width"),
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
 
-        # 1. Dataset Name
-        ds_name_input = pn.widgets.TextInput(
-            name="Dataset Name",
-            value=ds.get("name") or "",
-            sizing_mode="stretch_width",
-        )
+        # ---------------------------------------------------------
+        # Section 2: Cell Properties
+        # ---------------------------------------------------------
+        sec_cell_header = pn.pane.HTML("<div class='kabal-section-header'>Cell</div>")
 
-        def on_name_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, name=event.new.strip())
-            flash_ds_saved()
-            if self.on_change_callback:
-                self.on_change_callback()
-
-        ds_name_input.param.watch(on_name_change, "value")
-
-        # 2. Technique, Cell Role & Sample
-        tech_input = pn.widgets.Select(
-            name="Technique",
-            options=["cycling", "eis", "ocv", "cv", "unknown"],
-            value=ds.get("technique") or "cycling",
-            width=150,
-        )
-
-        def on_tech_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, technique=event.new)
-            flash_ds_saved()
-            if self.on_change_callback:
-                self.on_change_callback()
-
-        tech_input.param.watch(on_tech_change, "value")
-
-        role_input = pn.widgets.Select(
-            name="Cell Role",
-            options=["active", "control"],
-            value=ds.get("cell_role") or "active",
-            width=150,
-        )
-
-        def on_role_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, cell_role=event.new)
-            flash_ds_saved()
-            if self.on_change_callback:
-                self.on_change_callback()
-
-        role_input.param.watch(on_role_change, "value")
-
-        sample_input = pn.widgets.TextInput(
-            name="Sample",
-            value=ds.get("sample_id") or "",
-            placeholder="e.g. CTRL",
-            width=180,
-        )
-
-        def on_sample_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, sample_id=event.new.strip() or None)
-            flash_ds_saved()
-            if self.on_change_callback:
-                self.on_change_callback()
-
-        sample_input.param.watch(on_sample_change, "value")
-
-        # 3. Active Mass
-        mass_val_g = ds.get("active_mass_g")
+        # 2.1 Active Mass (mg)
+        mass_val_g = exp.get("active_mass_g")
         mass_val_mg = (mass_val_g * 1000.0) if mass_val_g is not None else None
-        mass_status, mass_desc = get_field_status("active_mass_g", ds, self.active_plot_type)
+        mass_status, mass_desc = get_field_status("active_mass_g", exp, self.active_plot_type)
 
         mass_input = pn.widgets.FloatInput(
             name="Active Mass (mg)",
             value=round(mass_val_mg, 4) if mass_val_mg is not None else None,
-            placeholder="Enter active mass in mg",
+            placeholder="Active mass in mg",
             step=0.001,
-            width=180,
+            sizing_mode="stretch_width",
         )
         mass_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
             button_type="warning" if mass_status == "AMBER" else "default",
-            width=90,
-            disabled=bool(ds.get("mass_confirmed")) or mass_val_mg is None,
-            margin=(24, 0, 0, 5),
+            width=85,
+            disabled=bool(exp.get("active_mass_confirmed")) or mass_val_mg is None,
+            visible=mass_status == "AMBER",
+            margin=(22, 0, 0, 5),
         )
 
         def on_mass_change(event: Any) -> None:
             new_val = event.new
             new_g = (float(new_val) * 1e-3) if new_val is not None else None
-            self.catalog.update_dataset_metadata(
-                ds_id,
+            self.catalog.update_experiment(
+                exp_id,
                 active_mass_g=new_g,
-                mass_confirmed=new_g is not None,
-                mass_source="user" if new_g is not None else "none",
+                active_mass_confirmed=new_g is not None,
+                active_mass_source="user" if new_g is not None else "none",
             )
-            flash_ds_saved()
+            self._show_toast()
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
@@ -791,47 +700,116 @@ class MetadataEditor(param.Parameterized):
 
         def on_confirm_mass(_e: Any) -> None:
             if mass_input.value is not None:
-                self.catalog.update_dataset_metadata(
-                    ds_id,
+                self.catalog.update_experiment(
+                    exp_id,
                     active_mass_g=mass_input.value * 1e-3,
-                    mass_confirmed=True,
-                    mass_source="user",
+                    active_mass_confirmed=True,
+                    active_mass_source="user",
                 )
-                flash_ds_saved()
+                self._show_toast("Active mass confirmed ✓")
                 self.refresh()
                 if self.on_change_callback:
                     self.on_change_callback()
 
         mass_confirm_btn.on_click(on_confirm_mass)
-        mass_badge = self._make_badge(mass_status, mass_desc)
-        mass_row = pn.Column(
-            pn.Row(pn.pane.HTML(f"<b>Active Mass</b> {mass_badge}"), margin=(0, 0, -10, 0)),
-            pn.Row(mass_input, mass_confirm_btn),
-            css_classes=[f"kabal-field-container kabal-field-{mass_status.lower()}"],
+        mass_subtext = self._make_subtext(mass_status, mass_desc or "Required for specific capacity (mAh/g)")
+        mass_container = pn.Column(
+            pn.Row(mass_input, mass_confirm_btn, sizing_mode="stretch_width"),
+            mass_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{mass_status.lower()}"],
+            sizing_mode="stretch_width",
         )
 
-        # 4. Electrode Area
-        area_val = ds.get("area_cm2")
-        area_status, area_desc = get_field_status("area_cm2", ds, self.active_plot_type)
+        # 2.2 Composite Mass (mg)
+        comp_mass_g = exp.get("composite_mass_g")
+        comp_mass_mg = (comp_mass_g * 1000.0) if comp_mass_g is not None else None
+        comp_mass_input = pn.widgets.FloatInput(
+            name="Composite Mass (mg)",
+            value=round(comp_mass_mg, 4) if comp_mass_mg is not None else None,
+            placeholder="Optional",
+            step=0.001,
+            sizing_mode="stretch_width",
+        )
+
+        def on_comp_mass_change(event: Any) -> None:
+            new_val = event.new
+            new_g = (float(new_val) * 1e-3) if new_val is not None else None
+            self.catalog.update_experiment(
+                exp_id,
+                composite_mass_g=new_g,
+                composite_mass_confirmed=new_g is not None,
+                composite_mass_source="user" if new_g is not None else "none",
+            )
+            self._show_toast()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        comp_mass_input.param.watch(on_comp_mass_change, "value")
+        comp_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Optional total composite electrode mass</div>")
+        comp_container = pn.Column(
+            comp_mass_input,
+            comp_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+        # 2.3 Active Fraction
+        act_frac_val = exp.get("active_fraction") if exp.get("active_fraction") is not None else 1.0
+        act_frac_input = pn.widgets.FloatInput(
+            name="Active Fraction",
+            value=act_frac_val,
+            placeholder="1.0",
+            step=0.01,
+            start=0.0,
+            end=1.0,
+            sizing_mode="stretch_width",
+        )
+
+        def on_act_frac_change(event: Any) -> None:
+            new_val = float(event.new) if event.new is not None else 1.0
+            self.catalog.update_experiment(exp_id, active_fraction=new_val)
+            self._show_toast()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        act_frac_input.param.watch(on_act_frac_change, "value")
+        frac_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Mass fraction of active material (0.0 to 1.0)</div>")
+        act_frac_container = pn.Column(
+            act_frac_input,
+            frac_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+
+        # 2.4 Electrode Area (cm²)
+        area_val = exp.get("area_cm2")
+        area_status, area_desc = get_field_status("area_cm2", exp, self.active_plot_type)
 
         area_input = pn.widgets.FloatInput(
             name="Electrode Area (cm²)",
             value=area_val,
             placeholder="Optional",
             step=0.01,
-            width=180,
+            sizing_mode="stretch_width",
         )
         area_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
             button_type="warning" if area_status == "AMBER" else "default",
-            width=90,
+            width=85,
             disabled=area_val is None or area_status == "NORMAL",
-            margin=(24, 0, 0, 5),
+            visible=area_status == "AMBER",
+            margin=(22, 0, 0, 5),
         )
 
         def on_area_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, area_cm2=event.new)
-            flash_ds_saved()
+            self.catalog.update_experiment(
+                exp_id,
+                area_cm2=event.new,
+                area_confirmed=event.new is not None,
+                area_source="user" if event.new is not None else "none",
+            )
+            self._show_toast()
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
@@ -840,47 +818,54 @@ class MetadataEditor(param.Parameterized):
 
         def on_confirm_area(_e: Any) -> None:
             if area_input.value is not None:
-                self.catalog.update_dataset_metadata(ds_id, area_cm2=area_input.value)
-                flash_ds_saved()
+                self.catalog.update_experiment(
+                    exp_id,
+                    area_cm2=area_input.value,
+                    area_confirmed=True,
+                    area_source="user",
+                )
+                self._show_toast("Electrode area confirmed ✓")
                 self.refresh()
                 if self.on_change_callback:
                     self.on_change_callback()
 
         area_confirm_btn.on_click(on_confirm_area)
-        area_badge = self._make_badge(area_status, area_desc)
-        area_row = pn.Column(
-            pn.Row(pn.pane.HTML(f"<b>Electrode Area</b> {area_badge}"), margin=(0, 0, -10, 0)),
-            pn.Row(area_input, area_confirm_btn),
-            css_classes=[f"kabal-field-container kabal-field-{area_status.lower()}"],
+        area_subtext = self._make_subtext(area_status, area_desc or "Geometric area for areal capacity")
+        area_container = pn.Column(
+            pn.Row(area_input, area_confirm_btn, sizing_mode="stretch_width"),
+            area_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{area_status.lower()}"],
+            sizing_mode="stretch_width",
         )
 
-        # 5. Theoretical Capacity
-        theo_val = ds.get("theoretical_capacity_mAh_g")
-        theo_status, theo_desc = get_field_status("theoretical_capacity_mAh_g", ds, self.active_plot_type)
+        # 2.5 Theoretical Capacity (mAh/g)
+        theo_val = exp.get("theoretical_capacity_mAh_g")
+        theo_status, theo_desc = get_field_status("theoretical_capacity_mAh_g", exp, self.active_plot_type)
 
         theo_input = pn.widgets.FloatInput(
             name="Theoretical Capacity (mAh/g)",
             value=theo_val,
             placeholder="Optional",
             step=1.0,
-            width=180,
+            sizing_mode="stretch_width",
         )
         theo_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
             button_type="warning" if theo_status == "AMBER" else "default",
-            width=90,
+            width=85,
             disabled=theo_val is None or theo_status == "NORMAL",
-            margin=(24, 0, 0, 5),
+            visible=theo_status == "AMBER",
+            margin=(22, 0, 0, 5),
         )
 
         def on_theo_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(
-                ds_id,
+            self.catalog.update_experiment(
+                exp_id,
                 theoretical_capacity_mAh_g=event.new,
                 theoretical_capacity_confirmed=event.new is not None,
                 theoretical_capacity_source="user" if event.new is not None else "none",
             )
-            flash_ds_saved()
+            self._show_toast()
             self.refresh()
             if self.on_change_callback:
                 self.on_change_callback()
@@ -889,96 +874,268 @@ class MetadataEditor(param.Parameterized):
 
         def on_confirm_theo(_e: Any) -> None:
             if theo_input.value is not None:
-                self.catalog.update_dataset_metadata(
-                    ds_id,
+                self.catalog.update_experiment(
+                    exp_id,
                     theoretical_capacity_mAh_g=theo_input.value,
                     theoretical_capacity_confirmed=True,
                     theoretical_capacity_source="user",
                 )
-                flash_ds_saved()
+                self._show_toast("Theoretical capacity confirmed ✓")
                 self.refresh()
                 if self.on_change_callback:
                     self.on_change_callback()
 
         theo_confirm_btn.on_click(on_confirm_theo)
-        theo_badge = self._make_badge(theo_status, theo_desc)
-        theo_row = pn.Column(
-            pn.Row(pn.pane.HTML(f"<b>Theoretical Capacity</b> {theo_badge}"), margin=(0, 0, -10, 0)),
-            pn.Row(theo_input, theo_confirm_btn),
-            css_classes=[f"kabal-field-container kabal-field-{theo_status.lower()}"],
-        )
-
-        # 6. Notes
-        ds_notes_input = pn.widgets.TextAreaInput(
-            name="Dataset Notes",
-            value=ds.get("notes") or "",
-            rows=2,
+        theo_subtext = self._make_subtext(theo_status, theo_desc or "Material theoretical capacity")
+        theo_container = pn.Column(
+            pn.Row(theo_input, theo_confirm_btn, sizing_mode="stretch_width"),
+            theo_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{theo_status.lower()}"],
             sizing_mode="stretch_width",
         )
 
-        def on_ds_notes_change(event: Any) -> None:
-            self.catalog.update_dataset_metadata(ds_id, notes=event.new.strip())
-            flash_ds_saved()
+        # 2.6 Nominal Capacity (mAh)
+        nom_val = exp.get("nominal_capacity_mAh")
+        nom_input = pn.widgets.FloatInput(
+            name="Nominal Capacity (mAh)",
+            value=nom_val,
+            placeholder="Optional",
+            step=0.1,
+            sizing_mode="stretch_width",
+        )
+
+        def on_nom_change(event: Any) -> None:
+            self.catalog.update_experiment(
+                exp_id,
+                nominal_capacity_mAh=event.new,
+                nominal_capacity_confirmed=event.new is not None,
+                nominal_capacity_source="user" if event.new is not None else "none",
+            )
+            self._show_toast()
             if self.on_change_callback:
                 self.on_change_callback()
 
-        ds_notes_input.param.watch(on_ds_notes_change, "value")
-
-        # 7. Parser Warnings
-        warns = ds.get("parser_warnings") or []
-        if warns:
-            warn_items = "".join(f"<li>{w}</li>" for w in warns)
-            warn_pane = pn.pane.HTML(
-                f"<div style='background: #fffbeb; border: 1px solid #fef3c7; border-left: 4px solid #f59e0b; padding: 8px 12px; border-radius: 4px; margin-bottom: 10px;'>"
-                f"<b style='color: #b45309;'>⚠️ Parser Warnings ({len(warns)}):</b>"
-                f"<ul style='margin: 4px 0 0 16px; color: #78350f; font-size: 0.85rem;'>{warn_items}</ul>"
-                f"</div>",
-                sizing_mode="stretch_width",
-            )
-        else:
-            warn_pane = pn.pane.HTML(
-                "<div style='color: #10b981; font-size: 0.85rem; margin-bottom: 8px;'>✓ No parser warnings</div>",
-                sizing_mode="stretch_width",
-            )
-
-        # 8. Source File Info
-        src_fn = ds.get("source_filename") or "None"
-        file_hash = ds.get("file_hash") or "N/A"
-        inst = ds.get("instrument") or "N/A"
-        source_info_pane = pn.pane.HTML(
-            f"<div style='font-size: 0.85rem; color: #64748b; background: #f8fafc; padding: 8px 10px; border-radius: 4px; border: 1px solid #e2e8f0;'>"
-            f"<b>Source File:</b> <code>{src_fn}</code> &nbsp;|&nbsp; "
-            f"<b>Instrument:</b> {inst} &nbsp;|&nbsp; "
-            f"<b>SHA-256:</b> <code>{file_hash[:12]}...</code> &nbsp;|&nbsp; "
-            f"<b>Raw Blob:</b> Stored in raw_files ✓"
-            f"</div>",
+        nom_input.param.watch(on_nom_change, "value")
+        nom_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Cell nominal capacity basis</div>")
+        nom_container = pn.Column(
+            nom_input,
+            nom_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
             sizing_mode="stretch_width",
         )
 
-        return pn.Card(
-            header_row,
-            ds_name_input,
-            pn.Row(tech_input, role_input, sample_input),
-            pn.Row(mass_row, area_row, theo_row),
-            ds_notes_input,
-            warn_pane,
-            source_info_pane,
-            title=title_text,
+        # 2.7 Cell Role
+        role_val = exp.get("cell_role") or "active"
+        role_input = pn.widgets.Select(
+            name="Cell Role",
+            options=["active", "control"],
+            value=role_val,
+            sizing_mode="stretch_width",
+        )
+
+        def on_role_change(event: Any) -> None:
+            self.catalog.update_experiment(
+                exp_id,
+                cell_role=event.new,
+                cell_role_confirmed=True,
+            )
+            self._show_toast()
+            self.refresh()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        role_input.param.watch(on_role_change, "value")
+        role_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>'active' working electrode or 'control' cell</div>")
+        role_container = pn.Column(
+            role_input,
+            role_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+        # Grid rows for Cell section (3 columns per row)
+        cell_grid_r1 = pn.Row(mass_container, comp_container, act_frac_container, sizing_mode="stretch_width")
+        cell_grid_r2 = pn.Row(area_container, theo_container, nom_container, sizing_mode="stretch_width")
+        cell_grid_r3 = pn.Row(role_container, pn.Spacer(), pn.Spacer(), sizing_mode="stretch_width")
+
+        # ---------------------------------------------------------
+        # Section 3: Notes
+        # ---------------------------------------------------------
+        sec_notes_header = pn.pane.HTML("<div class='kabal-section-header'>Notes</div>")
+
+        # Extract file header comments across member files (Rule 2: read-only from file header)
+        members = self.catalog.get_experiment_members(exp_id)
+        file_comments: list[str] = []
+        for m in members:
+            ds_rec = self.catalog.get_dataset(m["dataset_id"])
+            if ds_rec:
+                c = (ds_rec.get("header_extra") or {}).get("comment", "").strip()
+                if c and c not in file_comments:
+                    file_comments.append(c)
+
+        file_comment_elements = []
+        if file_comments:
+            joined_comment = "\n".join(file_comments)
+            file_comment_elements.append(
+                pn.Column(
+                    pn.pane.HTML("<div style='font-size: 11px; font-weight: 600; color: #71717a; text-transform: uppercase; margin-bottom: 3px;'>File comment (read-only from file header)</div>"),
+                    pn.pane.HTML(
+                        f"<div class='kabal-mono' style='background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 6px 10px; font-size: 0.85rem; color: #334155; white-space: pre-wrap; margin-bottom: 8px;'>{joined_comment}</div>",
+                        sizing_mode="stretch_width",
+                    ),
+                    sizing_mode="stretch_width",
+                )
+            )
+
+        exp_notes_input = pn.widgets.TextAreaInput(
+            name="Experiment Notes",
+            value=exp.get("notes") or "",
+            placeholder="User notes...",
+            rows=3,
+            sizing_mode="stretch_width",
+        )
+
+        def on_exp_notes_change(event: Any) -> None:
+            self.catalog.update_experiment(exp_id, notes=event.new.strip())
+            self._show_toast("Notes saved ✓")
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        exp_notes_input.param.watch(on_exp_notes_change, "value")
+        notes_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>User notes (never overwritten by file headers)</div>")
+        notes_container = pn.Column(
+            exp_notes_input,
+            notes_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+        # ---------------------------------------------------------
+        # Section 4: Files (Member files)
+        # ---------------------------------------------------------
+        sec_files_header = pn.pane.HTML("<div class='kabal-section-header'>Files</div>")
+
+        file_rows = []
+        for m in members:
+            m_ds_id = m["dataset_id"]
+            m_ds_record = self.catalog.get_dataset(m_ds_id)
+            if not m_ds_record:
+                continue
+            is_dup = bool(m.get("is_duplicate"))
+            is_undecoded = bool(
+                m_ds_record.get("tags") == "undecoded"
+                or (m_ds_record.get("header_extra") and m_ds_record.get("header_extra").get("status") == "undecoded")
+            )
+            fn = m_ds_record.get("source_filename") or m_ds_record.get("name") or m_ds_id
+            tech_label = (m_ds_record.get("technique") or "unknown").upper()
+            f_hash = (m_ds_record.get("file_hash") or "")[:12]
+
+            if is_undecoded:
+                badge_html = "<span class='kabal-status-badge kabal-badge-red'>Undecoded (.mpr)</span>"
+            elif is_dup:
+                badge_html = "<span class='kabal-status-badge kabal-badge-amber' title='Duplicate representation'>Duplicate</span>"
+            else:
+                badge_html = "<span class='kabal-status-badge kabal-badge-normal'>Canonical</span>"
+
+            rep_btn = pn.widgets.Button(
+                name="🔄 Replace",
+                button_type="default",
+                width=85,
+                styles={"font-size": "0.75rem"},
+            )
+
+            def make_rep_handler(target_id: str):
+                def _h(_e: Any) -> None:
+                    if self.on_replace_file_callback:
+                        self.on_replace_file_callback(target_id)
+                return _h
+
+            rep_btn.on_click(make_rep_handler(m_ds_id))
+
+            f_row = pn.Row(
+                pn.pane.HTML(f"<code class='kabal-mono' title='{fn}' style='font-size:0.85rem;'>{fn}</code>", width=250),
+                pn.pane.HTML(f"<span style='font-size:0.8rem; font-weight:600;'>{tech_label}</span>", width=70),
+                pn.pane.HTML(badge_html, width=120),
+                pn.pane.HTML(f"<span class='kabal-mono' style='font-size:0.8rem; color:#64748b;'>{f_hash}...</span>", width=110),
+                rep_btn,
+                sizing_mode="stretch_width",
+                margin=(0, 0, 4, 0),
+                styles={"align-items": "center"},
+            )
+            file_rows.append(f_row)
+
+        files_card = pn.Card(
+            *(file_rows if file_rows else [pn.pane.Markdown("*No files linked.*")]),
+            title=f"Linked Files ({len(file_rows)})",
             collapsed=False,
             header_background="#f8fafc",
             header_color="#1e293b",
             sizing_mode="stretch_width",
-            margin=(0, 0, 15, 0),
+            margin=(0, 0, 16, 0),
         )
 
-    def _render_standalone_dataset(self, dataset_id: str) -> None:
-        """Render a standalone dataset when not part of an experiment."""
-        ds = self.catalog.get_dataset(dataset_id)
-        if not ds:
-            self._panel.append(pn.pane.Alert(f"Dataset {dataset_id} not found.", alert_type="danger"))
-            return
-        card = self._render_dataset_card(ds)
-        self._panel.append(card)
+        # ---------------------------------------------------------
+        # Section 5: Danger Zone
+        # ---------------------------------------------------------
+        delete_exp_btn = pn.widgets.Button(
+            name="🗑 Delete Experiment",
+            button_type="danger",
+            width=170,
+            margin=(5, 0, 0, 0),
+        )
+
+        def on_delete_exp_click(_e: Any) -> None:
+            if self.on_delete_experiment_callback:
+                self.on_delete_experiment_callback(exp_id)
+
+        delete_exp_btn.on_click(on_delete_exp_click)
+
+        danger_card = pn.Card(
+            pn.pane.Markdown(
+                "Permanently delete this experiment and all associated metadata links. This action cannot be undone.",
+                styles={"color": "#64748b", "font-size": "12px", "margin-bottom": "8px"},
+            ),
+            delete_exp_btn,
+            title="Danger Zone",
+            collapsed=True,
+            header_background="#fef2f2",
+            header_color="#dc2626",
+            sizing_mode="stretch_width",
+            margin=(20, 0, 20, 0),
+        )
+
+        # Assemble full form
+        elements: list[pn.viewable.Viewable] = [
+            page_title,
+            name_input,
+            *conflict_elements,
+            sec_ident_header,
+            ident_grid,
+            sec_cell_header,
+            cell_grid_r1,
+            cell_grid_r2,
+            cell_grid_r3,
+            sec_notes_header,
+            *file_comment_elements,
+            notes_container,
+            sec_files_header,
+            files_card,
+            danger_card,
+        ]
+
+        self._panel.extend(elements)
+
+    def _make_subtext(self, status: str, text: str) -> pn.pane.HTML:
+        """Create small sub-label status text underneath input."""
+        cls = f"kabal-field-subtext-{status.lower()}"
+        icon = ""
+        if status == "AMBER":
+            icon = "❓ "
+        elif status == "RED":
+            icon = "⚠️ "
+        elif status == "NORMAL" and "Confirmed" in text:
+            icon = "✓ "
+        return pn.pane.HTML(f"<div class='kabal-field-subtext {cls}'>{icon}{text}</div>")
 
     def _make_badge(self, status: str, description: str) -> str:
         """Create HTML badge matching PRD Section 11.4 status."""

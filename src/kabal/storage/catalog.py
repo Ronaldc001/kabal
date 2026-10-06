@@ -321,10 +321,30 @@ class CatalogManager:
         cell_id_source: str = "none",
         cell_id_confirmed: bool = False,
         channel: int | str | None = None,
+        start_date: str | None = None,
         merged_dataset_id: str | None = None,
         link_confidence: float = 0.0,
         is_ambiguous: bool = False,
         notes: str = "",
+        active_mass_g: float | None = None,
+        active_mass_source: str = "none",
+        active_mass_confirmed: bool = False,
+        composite_mass_g: float | None = None,
+        composite_mass_source: str = "none",
+        composite_mass_confirmed: bool = False,
+        active_fraction: float = 1.0,
+        area_cm2: float | None = None,
+        area_source: str = "none",
+        area_confirmed: bool = False,
+        theoretical_capacity_mAh_g: float | None = None,
+        theoretical_capacity_source: str = "none",
+        theoretical_capacity_confirmed: bool = False,
+        nominal_capacity_mAh: float | None = None,
+        nominal_capacity_source: str = "none",
+        nominal_capacity_confirmed: bool = False,
+        cell_role: str = "active",
+        cell_role_confirmed: bool = False,
+        conflict_warnings: list[str] | None = None,
     ) -> str:
         """Create a new experiment record with sequential ID EXP-xxxx."""
         exp_id = experiment_id or self.get_next_experiment_id()
@@ -343,15 +363,22 @@ class CatalogManager:
 
         now_iso = datetime.now(UTC).isoformat()
         chan_str = str(channel) if channel is not None else None
+        warn_json = json.dumps(conflict_warnings) if conflict_warnings else None
 
         self.con.execute(
             """
             INSERT INTO experiments (
                 experiment_id, notebook_id, name, base_name, batch,
                 batch_source, batch_confirmed, cell_id, cell_id_source, cell_id_confirmed,
-                channel, merged_dataset_id, link_confidence, is_ambiguous, notes,
+                channel, start_date, merged_dataset_id, link_confidence, is_ambiguous, notes,
+                active_mass_g, active_mass_source, active_mass_confirmed,
+                composite_mass_g, composite_mass_source, composite_mass_confirmed,
+                active_fraction, area_cm2, area_source, area_confirmed,
+                theoretical_capacity_mAh_g, theoretical_capacity_source, theoretical_capacity_confirmed,
+                nominal_capacity_mAh, nominal_capacity_source, nominal_capacity_confirmed,
+                cell_role, cell_role_confirmed, conflict_warnings_json,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -365,10 +392,30 @@ class CatalogManager:
                 cell_id_source,
                 cell_id_confirmed,
                 chan_str,
+                start_date,
                 merged_dataset_id,
                 link_confidence,
                 is_ambiguous,
                 notes,
+                active_mass_g,
+                active_mass_source,
+                active_mass_confirmed,
+                composite_mass_g,
+                composite_mass_source,
+                composite_mass_confirmed,
+                active_fraction,
+                area_cm2,
+                area_source,
+                area_confirmed,
+                theoretical_capacity_mAh_g,
+                theoretical_capacity_source,
+                theoretical_capacity_confirmed,
+                nominal_capacity_mAh,
+                nominal_capacity_source,
+                nominal_capacity_confirmed,
+                cell_role,
+                cell_role_confirmed,
+                warn_json,
                 now_iso,
                 now_iso,
             ],
@@ -385,6 +432,10 @@ class CatalogManager:
         if not row:
             return None
         exp = dict(zip(cols, row, strict=False))
+        if exp.get("conflict_warnings_json"):
+            exp["conflict_warnings"] = _safe_json_loads(exp["conflict_warnings_json"], [])
+        else:
+            exp["conflict_warnings"] = []
         exp["members"] = self.get_experiment_members(experiment_id)
         return exp
 
@@ -413,9 +464,49 @@ class CatalogManager:
         results = []
         for row in cursor.fetchall():
             exp = dict(zip(cols, row, strict=False))
+            if exp.get("conflict_warnings_json"):
+                exp["conflict_warnings"] = _safe_json_loads(exp["conflict_warnings_json"], [])
+            else:
+                exp["conflict_warnings"] = []
             exp["members"] = self.get_experiment_members(exp["experiment_id"])
             results.append(exp)
         return results
+
+    def recompute_experiment_c_rates(self, experiment_id: str) -> None:
+        """Recompute c_rate column in timeseries for all datasets in this experiment."""
+        exp = self.get_experiment(experiment_id)
+        if not exp:
+            return
+        active_mass = exp.get("active_mass_g")
+        theo = exp.get("theoretical_capacity_mAh_g")
+        nom = exp.get("nominal_capacity_mAh")
+
+        basis_Ah = None
+        if theo is not None and active_mass is not None and theo > 0 and active_mass > 0:
+            basis_Ah = (theo * active_mass) * 1e-3
+        elif nom is not None and nom > 0:
+            basis_Ah = nom * 1e-3
+
+        if basis_Ah and basis_Ah > 0:
+            self.con.execute(
+                """
+                UPDATE timeseries SET c_rate = abs(current_A) / ?
+                WHERE dataset_id IN (
+                    SELECT dataset_id FROM experiment_members WHERE experiment_id = ?
+                )
+                """,
+                [basis_Ah, experiment_id],
+            )
+        else:
+            self.con.execute(
+                """
+                UPDATE timeseries SET c_rate = NULL
+                WHERE dataset_id IN (
+                    SELECT dataset_id FROM experiment_members WHERE experiment_id = ?
+                )
+                """,
+                [experiment_id],
+            )
 
     def update_experiment(self, experiment_id: str, **kwargs: Any) -> dict[str, Any]:
         """Update experiment fields."""
@@ -428,6 +519,10 @@ class CatalogManager:
         if "notebook_id" in kwargs:
             self.check_notebook_id_duplicate(kwargs["notebook_id"], current_experiment_id=experiment_id)
 
+        if "conflict_warnings" in kwargs:
+            warns = kwargs.pop("conflict_warnings")
+            kwargs["conflict_warnings_json"] = json.dumps(warns) if warns else None
+
         kwargs["updated_at"] = datetime.now(UTC).isoformat()
         if "channel" in kwargs and kwargs["channel"] is not None:
             kwargs["channel"] = str(kwargs["channel"])
@@ -438,6 +533,11 @@ class CatalogManager:
             f"UPDATE experiments SET {', '.join(set_clauses)} WHERE experiment_id = ?",
             values,
         )
+
+        # Requirement 4: Recompute stored c_rate values when active mass or capacities change
+        if any(k in kwargs for k in ["active_mass_g", "theoretical_capacity_mAh_g", "nominal_capacity_mAh"]):
+            self.recompute_experiment_c_rates(experiment_id)
+
         exp = self.get_experiment(experiment_id)
         if not exp:
             raise ValueError(f"Experiment not found after update: {experiment_id}")
@@ -550,13 +650,10 @@ class CatalogManager:
             """
             INSERT OR REPLACE INTO datasets (
                 dataset_id, name, technique, instrument, source_filename,
-                file_hash, sample_id, batch_id, mass_type, composite_mass_g,
-                active_fraction, active_mass_g, mass_source, mass_confirmed,
-                theoretical_capacity_mAh_g, theoretical_capacity_source, theoretical_capacity_confirmed,
-                nominal_capacity_mAh, nominal_capacity_source, nominal_capacity_confirmed,
-                area_cm2, first_half_cycle, header_extra_json, parser_warnings_json,
+                file_hash, sample_id, batch_id, first_half_cycle,
+                header_extra_json, parser_warnings_json,
                 tags, notes, is_merged, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 metadata.dataset_id,
@@ -567,19 +664,6 @@ class CatalogManager:
                 metadata.file_hash,
                 metadata.sample_id,
                 batch_id,
-                metadata.mass_type,
-                metadata.composite_mass_g,
-                metadata.active_fraction,
-                metadata.active_mass_g,
-                metadata.mass_source,
-                metadata.mass_confirmed,
-                metadata.theoretical_capacity_mAh_g,
-                metadata.theoretical_capacity_source,
-                metadata.theoretical_capacity_confirmed,
-                metadata.nominal_capacity_mAh,
-                metadata.nominal_capacity_source,
-                metadata.nominal_capacity_confirmed,
-                metadata.area_cm2,
                 metadata.first_half_cycle,
                 header_extra_json,
                 warnings_json,
@@ -625,30 +709,46 @@ class CatalogManager:
         if not row:
             return None
 
+        # Cell-level metadata is retrieved from the parent experiment (Single Source of Truth)
+        exp_row = self.con.execute(
+            """
+            SELECT e.* FROM experiments e
+            JOIN experiment_members em ON e.experiment_id = em.experiment_id
+            WHERE em.dataset_id = ?
+            LIMIT 1
+            """,
+            [dataset_id],
+        ).fetchone()
+
+        exp: dict[str, Any] = {}
+        if exp_row:
+            cols = [c[0] for c in self.con.description]
+            exp = dict(zip(cols, exp_row, strict=False))
+
         return DatasetMetadata(
             dataset_id=row["dataset_id"],
             name=row["name"],
             sample_id=row.get("sample_id"),
-            cell_role=row.get("cell_role", "active"),
+            cell_role=exp.get("cell_role") or row.get("cell_role", "active"),
             technique=row.get("technique") or "unknown",
             instrument=row.get("instrument") or "unknown",
             source_filename=row.get("source_filename") or "",
             file_hash=row.get("file_hash") or "",
             import_date=row.get("created_at") or "",
-            mass_type=row.get("mass_type") or "active",
-            composite_mass_g=row.get("composite_mass_g"),
-            active_fraction=row.get("active_fraction") if row.get("active_fraction") is not None else 1.0,
-            active_mass_g=row.get("active_mass_g"),
-            mass_source=row.get("mass_source") or "none",
-            mass_confirmed=bool(row.get("mass_confirmed")),
-            theoretical_capacity_mAh_g=row.get("theoretical_capacity_mAh_g"),
-            theoretical_capacity_source=row.get("theoretical_capacity_source") or "none",
-            theoretical_capacity_confirmed=bool(row.get("theoretical_capacity_confirmed")),
-            nominal_capacity_mAh=row.get("nominal_capacity_mAh"),
-            nominal_capacity_source=row.get("nominal_capacity_source") or "none",
-            nominal_capacity_confirmed=bool(row.get("nominal_capacity_confirmed")),
+            mass_type="active",
+            composite_mass_g=exp.get("composite_mass_g"),
+            active_fraction=exp.get("active_fraction") if exp.get("active_fraction") is not None else 1.0,
+            active_mass_g=exp.get("active_mass_g"),
+            mass_source=exp.get("active_mass_source") or "none",
+            mass_confirmed=bool(exp.get("active_mass_confirmed")),
+            theoretical_capacity_mAh_g=exp.get("theoretical_capacity_mAh_g"),
+            theoretical_capacity_source=exp.get("theoretical_capacity_source") or "none",
+            theoretical_capacity_confirmed=bool(exp.get("theoretical_capacity_confirmed")),
+            nominal_capacity_mAh=exp.get("nominal_capacity_mAh"),
+            nominal_capacity_source=exp.get("nominal_capacity_source") or "none",
+            nominal_capacity_confirmed=bool(exp.get("nominal_capacity_confirmed")),
             header_extra=row.get("header_extra") or {},
-            area_cm2=row.get("area_cm2"),
+            area_cm2=exp.get("area_cm2"),
             first_half_cycle=row.get("first_half_cycle") or "charge",
             tags=row.get("tags") or [],
             notes=row.get("notes") or "",
@@ -720,6 +820,46 @@ class CatalogManager:
                 current_role = curr_ds.get("cell_role", "active") if curr_ds else "active"
                 self.create_sample(sample_id=sid, name=sid, cell_role=current_role)
 
+        # Extract cell-level metadata and route to parent experiment (Single Source of Truth)
+        cell_keys_map = {
+            "active_mass_g": "active_mass_g",
+            "mass_confirmed": "active_mass_confirmed",
+            "active_mass_confirmed": "active_mass_confirmed",
+            "mass_source": "active_mass_source",
+            "active_mass_source": "active_mass_source",
+            "composite_mass_g": "composite_mass_g",
+            "composite_mass_confirmed": "composite_mass_confirmed",
+            "composite_mass_source": "composite_mass_source",
+            "active_fraction": "active_fraction",
+            "area_cm2": "area_cm2",
+            "area_confirmed": "area_confirmed",
+            "area_source": "area_source",
+            "theoretical_capacity_mAh_g": "theoretical_capacity_mAh_g",
+            "theoretical_capacity_confirmed": "theoretical_capacity_confirmed",
+            "theoretical_capacity_source": "theoretical_capacity_source",
+            "nominal_capacity_mAh": "nominal_capacity_mAh",
+            "nominal_capacity_confirmed": "nominal_capacity_confirmed",
+            "nominal_capacity_source": "nominal_capacity_source",
+        }
+        exp_updates = {}
+        for k, exp_k in cell_keys_map.items():
+            if k in kwargs:
+                exp_updates[exp_k] = kwargs.pop(k)
+
+        if exp_updates:
+            exp_row = self.con.execute(
+                "SELECT experiment_id FROM experiment_members WHERE dataset_id = ? LIMIT 1",
+                [dataset_id],
+            ).fetchone()
+            if exp_row and exp_row[0]:
+                self.update_experiment(exp_row[0], **exp_updates)
+
+        if not kwargs:
+            ds = self.get_dataset(dataset_id)
+            if not ds:
+                raise ValueError(f"Dataset not found: {dataset_id}")
+            return ds
+
         kwargs["updated_at"] = datetime.now(UTC).isoformat()
         if "header_extra" in kwargs:
             kwargs["header_extra_json"] = json.dumps(kwargs.pop("header_extra"), default=str)
@@ -734,6 +874,7 @@ class CatalogManager:
             f"UPDATE datasets SET {', '.join(set_clauses)} WHERE dataset_id = ?",
             values,
         )
+
         ds = self.get_dataset(dataset_id)
         if not ds:
             raise ValueError(f"Dataset not found after update: {dataset_id}")
@@ -952,72 +1093,10 @@ class CatalogManager:
             if tmp_path.exists():
                 tmp_path.unlink()
 
-        # Build updated metadata preserving user edits
+        # Build updated metadata preserving user edits (file-level only)
         updated_fields: dict[str, Any] = {}
-
         if preserve_user_edits:
-            # Name: preserve if custom or confirmed
             updated_fields["name"] = ds["name"]
-
-            # Mass preservation:
-            if ds.get("mass_confirmed") or ds.get("mass_source") == "user":
-                updated_fields["composite_mass_g"] = ds.get("composite_mass_g")
-                updated_fields["active_fraction"] = ds.get("active_fraction")
-                updated_fields["active_mass_g"] = ds.get("active_mass_g")
-                updated_fields["mass_type"] = ds.get("mass_type")
-                updated_fields["mass_source"] = ds.get("mass_source")
-                updated_fields["mass_confirmed"] = ds.get("mass_confirmed")
-            else:
-                updated_fields["composite_mass_g"] = new_meta.composite_mass_g
-                updated_fields["active_fraction"] = new_meta.active_fraction
-                updated_fields["active_mass_g"] = new_meta.active_mass_g
-                updated_fields["mass_type"] = new_meta.mass_type
-                updated_fields["mass_source"] = new_meta.mass_source
-                updated_fields["mass_confirmed"] = new_meta.mass_confirmed
-
-            # Theoretical capacity preservation:
-            if (
-                ds.get("theoretical_capacity_confirmed")
-                or ds.get("theoretical_capacity_source") == "user"
-            ):
-                updated_fields["theoretical_capacity_mAh_g"] = ds.get("theoretical_capacity_mAh_g")
-                updated_fields["theoretical_capacity_source"] = ds.get("theoretical_capacity_source")
-                updated_fields["theoretical_capacity_confirmed"] = ds.get("theoretical_capacity_confirmed")
-            else:
-                updated_fields["theoretical_capacity_mAh_g"] = new_meta.theoretical_capacity_mAh_g
-                updated_fields["theoretical_capacity_source"] = new_meta.theoretical_capacity_source
-                updated_fields["theoretical_capacity_confirmed"] = new_meta.theoretical_capacity_confirmed
-
-            # Nominal capacity preservation:
-            if ds.get("nominal_capacity_confirmed") or ds.get("nominal_capacity_source") == "user":
-                updated_fields["nominal_capacity_mAh"] = ds.get("nominal_capacity_mAh")
-                updated_fields["nominal_capacity_source"] = ds.get("nominal_capacity_source")
-                updated_fields["nominal_capacity_confirmed"] = ds.get("nominal_capacity_confirmed")
-            else:
-                updated_fields["nominal_capacity_mAh"] = new_meta.nominal_capacity_mAh
-                updated_fields["nominal_capacity_source"] = new_meta.nominal_capacity_source
-                updated_fields["nominal_capacity_confirmed"] = new_meta.nominal_capacity_confirmed
-
-            # Area preservation:
-            if ds.get("area_cm2") is not None and new_meta.area_cm2 is None:
-                updated_fields["area_cm2"] = ds.get("area_cm2")
-            else:
-                updated_fields["area_cm2"] = new_meta.area_cm2
-
-        else:
-            updated_fields["composite_mass_g"] = new_meta.composite_mass_g
-            updated_fields["active_fraction"] = new_meta.active_fraction
-            updated_fields["active_mass_g"] = new_meta.active_mass_g
-            updated_fields["mass_type"] = new_meta.mass_type
-            updated_fields["mass_source"] = new_meta.mass_source
-            updated_fields["mass_confirmed"] = new_meta.mass_confirmed
-            updated_fields["theoretical_capacity_mAh_g"] = new_meta.theoretical_capacity_mAh_g
-            updated_fields["theoretical_capacity_source"] = new_meta.theoretical_capacity_source
-            updated_fields["theoretical_capacity_confirmed"] = new_meta.theoretical_capacity_confirmed
-            updated_fields["nominal_capacity_mAh"] = new_meta.nominal_capacity_mAh
-            updated_fields["nominal_capacity_source"] = new_meta.nominal_capacity_source
-            updated_fields["nominal_capacity_confirmed"] = new_meta.nominal_capacity_confirmed
-            updated_fields["area_cm2"] = new_meta.area_cm2
 
         # Parser extra & warnings are refreshed
         updated_fields["header_extra"] = new_meta.header_extra
@@ -1062,6 +1141,9 @@ class CatalogManager:
 
         # Rebuild merged cycling dataset
         self.rebuild_experiment_merged_dataset(experiment_id)
+
+        # Recompute c_rate with experiment's capacity basis
+        self.recompute_experiment_c_rates(experiment_id)
         return all_warnings
 
     # =========================================================================
@@ -1099,10 +1181,11 @@ class CatalogManager:
                     OR base_name ILIKE ?
                     OR batch ILIKE ?
                     OR cell_id ILIKE ?
+                    OR start_date ILIKE ?
                     OR notes ILIKE ?
                 )
             """
-            params.extend([q_like] * 7)
+            params.extend([q_like] * 8)
 
         sql += " ORDER BY experiment_id ASC"
         cursor = self.con.execute(sql, params)
