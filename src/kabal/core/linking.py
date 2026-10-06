@@ -154,9 +154,10 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
     Channel: extracted from EC-Lab suffix __{NN}_{TECHNIQUE}_C{channel}.
     """
     stem = re.sub(r"\.[^.]+$", "", filename)
+    stem = stem.removesuffix("_LOOP")
 
-    # 1. EC-Lab linked-technique suffix: __{NN}_{TECHNIQUE}_C{channel}
-    ec_lab_match = re.search(r"__(?P<seq>\d+)_(?P<tech>[A-Za-z0-9]+)_C(?P<channel>\d+)$", stem)
+    # 1. EC-Lab linked-technique suffix: __{NN}_{TECHNIQUE}_C{channel} or _{NN}_{TECHNIQUE}_C{channel}
+    ec_lab_match = re.search(r"_{1,2}(?P<seq>\d+)_(?P<tech>[A-Za-z0-9]+)_C(?P<channel>\d+)$", stem)
     channel = None
     sequence_index = None
     technique = None
@@ -170,11 +171,11 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
 
     tokens = user_stem.split("_")
 
-    # Batch: token matching ^B\d+$
+    # Batch: token matching ^[Bb]\d+$, normalized to uppercase B...
     batch = None
     for tok in tokens:
-        if re.match(r"^B\d+$", tok):
-            batch = tok
+        if re.match(r"^[Bb]\d+$", tok):
+            batch = tok.upper()
             break
 
     # Cell ID: last token of user stem matching 1-4 uppercase letters + digits
@@ -392,7 +393,7 @@ def calculate_member_score(
         breakdown.cell_id_match = LINKING_WEIGHTS["cell_id"] * 0.5
 
     # 4. Batch match
-    if exp_batch is not None and fn_meta.get("batch") == exp_batch:
+    if exp_batch is not None and (fn_meta.get("batch") or "").upper() == exp_batch.upper():
         breakdown.batch_match = LINKING_WEIGHTS["batch"]
     elif exp_batch is None:
         breakdown.batch_match = LINKING_WEIGHTS["batch"] * 0.5

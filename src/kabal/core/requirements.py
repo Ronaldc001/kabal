@@ -1,0 +1,339 @@
+"""Requirements and warnings engine for Kabal plots and metadata editors.
+
+Per PRD Section 10 and Section 11.4:
+- Every plot declares its requirements. Evaluates dataset readiness before rendering:
+  - READY: plot can be shown.
+  - INFO: neutral/blue informational banner (e.g. control cell without active material).
+  - WARNING: yellow banner (e.g. unconfirmed mass, specific capacity > 1.2 * theoretical).
+  - BLOCKED: plot cannot be shown, action button offered.
+- Field status determination for metadata editors:
+  - RED: missing and required by an analysis (active mass always RED when missing;
+    area and theoretical capacity are neutral optional until a plot requiring them is selected).
+  - AMBER: read from file header or suggested from filename, not yet confirmed by user.
+  - NORMAL: confirmed or entered by user.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import pandas as pd
+
+from kabal.core.model import (
+    CAPACITY_COL,
+    CURRENT_COL,
+    CYCLE_COL,
+    HALF_CYCLE_COL,
+    TIME_COL,
+    VOLTAGE_COL,
+    DatasetMetadata,
+)
+
+
+@dataclass
+class RequirementCheck:
+    """Result of evaluating requirements for a plot or analysis."""
+
+    status: str  # "READY", "INFO", "WARNING", "BLOCKED"
+    message: str = ""
+    action_type: str | None = None  # "enter_mass", "confirm_mass", "enter_area", etc.
+    action_label: str | None = None
+    missing_fields: list[str] = field(default_factory=list)
+    details: list[str] = field(default_factory=list)
+    excluded_datasets: list[tuple[str, str]] = field(default_factory=list)  # (dataset_id, reason)
+
+
+def evaluate_dataset_for_plot(
+    plot_type: str,
+    df: pd.DataFrame,
+    meta: DatasetMetadata,
+    reference_mass_g: float | None = None,
+) -> RequirementCheck:
+    """Evaluate requirements for a single dataset against a specific plot type."""
+    # 1. Base check: time, voltage, current must exist and have usable data
+    for col in [TIME_COL, VOLTAGE_COL, CURRENT_COL]:
+        if col not in df.columns or df[col].dropna().empty:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="File has no usable voltage/current data.",
+                missing_fields=[col],
+            )
+
+    # 2. Control cell check
+    is_control = getattr(meta, "cell_role", "active") == "control"
+
+    # 3. Check according to plot type
+    if plot_type == "nominal_profile":
+        # Base requirements met
+        pass
+
+    elif plot_type == "specific_profile":
+        if is_control and reference_mass_g is None:
+            return RequirementCheck(
+                status="BLOCKED",
+                message=(
+                    "Control cell has no active material. "
+                    "Select reference mass (e.g. composite mass) to display specific capacity."
+                ),
+                action_type="select_reference_mass",
+                action_label="Select reference mass",
+                missing_fields=["reference_mass"],
+            )
+
+        eff_mass = reference_mass_g if is_control else meta.active_mass_g
+        if eff_mass is None or eff_mass <= 0:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="Active mass not found in this file.",
+                action_type="enter_mass",
+                action_label="Enter mass",
+                missing_fields=["active_mass_g"],
+            )
+
+    elif plot_type == "areal_profile":
+        if meta.area_cm2 is None or meta.area_cm2 <= 0:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="Electrode area unknown.",
+                action_type="enter_area",
+                action_label="Enter area",
+                missing_fields=["area_cm2"],
+            )
+
+    elif plot_type == "dq_dv_nominal":
+        if HALF_CYCLE_COL not in df.columns or df[HALF_CYCLE_COL].max() < 1:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="dQ/dV requires at least 1 complete CC half-cycle.",
+                missing_fields=["half_cycle"],
+            )
+
+    elif plot_type == "dq_dv_specific":
+        if HALF_CYCLE_COL not in df.columns or df[HALF_CYCLE_COL].max() < 1:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="dQ/dV requires at least 1 complete CC half-cycle.",
+                missing_fields=["half_cycle"],
+            )
+        eff_mass = reference_mass_g if is_control else meta.active_mass_g
+        if eff_mass is None or eff_mass <= 0:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="Active mass not found in this file.",
+                action_type="enter_mass",
+                action_label="Enter mass",
+                missing_fields=["active_mass_g"],
+            )
+
+    elif (
+        plot_type in ["coulombic_efficiency", "energy_efficiency"]
+        and (CYCLE_COL not in df.columns or df[CYCLE_COL].max() < 1)
+    ):
+        return RequirementCheck(
+            status="BLOCKED",
+            message="Efficiency plots require at least 1 complete cycle.",
+            missing_fields=["cycle"],
+        )
+
+
+    # 4. Warnings and Info checks
+    # Check theoretical capacity warning (> 20% excess)
+    if (
+        plot_type in ["specific_profile", "dq_dv_specific"]
+        and meta.active_mass_g
+        and meta.theoretical_capacity_mAh_g
+        and CAPACITY_COL in df.columns
+        and not df.empty
+    ):
+        max_cap_Ah = float(df[CAPACITY_COL].max())
+        spec_cap_mAh_g = (max_cap_Ah * 1000.0) / meta.active_mass_g
+        if spec_cap_mAh_g > 1.20 * meta.theoretical_capacity_mAh_g:
+            pct = ((spec_cap_mAh_g - meta.theoretical_capacity_mAh_g) / meta.theoretical_capacity_mAh_g) * 100.0
+            return RequirementCheck(
+                status="WARNING",
+                message=(
+                    f"Specific capacity exceeds theoretical by {pct:.0f} % — "
+                    "check mass, voltage window and reaction mechanism."
+                ),
+                action_type="edit_metadata",
+                action_label="Review metadata",
+            )
+
+    # Check unconfirmed mass read from file
+    if (
+        plot_type in ["specific_profile", "dq_dv_specific"]
+        and meta.mass_source == "file"
+        and not meta.mass_confirmed
+        and meta.active_mass_g is not None
+    ):
+        mass_mg = meta.active_mass_g * 1000.0
+        return RequirementCheck(
+            status="WARNING",
+            message=f"Mass read from file header ({mass_mg:.3f} mg) — please confirm.",
+            action_type="confirm_mass",
+            action_label="Confirm mass",
+        )
+
+    # Check control cell info
+    if is_control:
+        return RequirementCheck(
+            status="INFO",
+            message="Control cell — no active material.",
+        )
+
+    return RequirementCheck(status="READY", message="Ready to display.")
+
+
+def evaluate_plot_requirements(
+    plot_type: str,
+    datasets: list[tuple[pd.DataFrame, DatasetMetadata]],
+    reference_mass_g: float | None = None,
+) -> RequirementCheck:
+    """Evaluate requirements for a collection of selected datasets for a given plot type.
+
+    Per PRD Section 10:
+    - When several datasets are selected and only some meet requirements, plot those
+      and list the excluded ones with the reason.
+    - If none meet requirements, returns BLOCKED with reasons.
+    """
+    if not datasets:
+        return RequirementCheck(
+            status="BLOCKED",
+            message="No dataset selected.",
+        )
+
+    ready_count = 0
+    excluded: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    infos: list[str] = []
+    action_type = None
+    action_label = None
+
+    for df, meta in datasets:
+        res = evaluate_dataset_for_plot(plot_type, df, meta, reference_mass_g=reference_mass_g)
+        if res.status == "BLOCKED":
+            excluded.append((meta.name or meta.source_filename, res.message))
+            if action_type is None and res.action_type:
+                action_type = res.action_type
+                action_label = res.action_label
+        elif res.status == "WARNING":
+            ready_count += 1
+            warnings.append(f"{meta.name or meta.source_filename}: {res.message}")
+            if action_type is None and res.action_type:
+                action_type = res.action_type
+                action_label = res.action_label
+        elif res.status == "INFO":
+            ready_count += 1
+            infos.append(f"{meta.name or meta.source_filename}: {res.message}")
+        else:
+            ready_count += 1
+
+    # If all datasets blocked
+    if ready_count == 0:
+        msg = excluded[0][1] if len(excluded) == 1 else "None of the selected datasets meet requirements."
+        return RequirementCheck(
+            status="BLOCKED",
+            message=msg,
+            action_type=action_type,
+            action_label=action_label,
+            excluded_datasets=excluded,
+        )
+
+    # If some blocked and some ready
+    if excluded:
+        excluded_summary = "; ".join(f"{name} ({reason})" for name, reason in excluded)
+        warn_msg = f"{len(excluded)} dataset(s) excluded: {excluded_summary}"
+        return RequirementCheck(
+            status="WARNING",
+            message=warn_msg,
+            excluded_datasets=excluded,
+        )
+
+    # If any warnings exist
+    if warnings:
+        return RequirementCheck(
+            status="WARNING",
+            message=warnings[0],
+            action_type=action_type,
+            action_label=action_label,
+            details=warnings,
+        )
+
+    # If any info exists
+    if infos:
+        return RequirementCheck(
+            status="INFO",
+            message=infos[0],
+            details=infos,
+        )
+
+    return RequirementCheck(status="READY", message="Ready to display.")
+
+
+def get_field_status(
+    field_name: str,
+    meta: DatasetMetadata | dict[str, Any],
+    active_plot_type: str | None = None,
+) -> tuple[str, str]:
+    """Determine visual status for a metadata field per PRD Section 11.4 and Phase 4 refinement.
+
+    Returns:
+        (status, description) where status is "RED", "AMBER", or "NORMAL".
+    """
+    if isinstance(meta, DatasetMetadata):
+        d = meta.__dict__
+    else:
+        d = meta
+
+    if field_name == "active_mass_g":
+        confirmed = d.get("mass_confirmed", False)
+        source = d.get("mass_source", "none")
+        val = d.get("active_mass_g")
+
+        if confirmed or source == "user":
+            return "NORMAL", "Confirmed by user"
+        if source == "file" and val is not None:
+            return "AMBER", f"From file header ({val * 1000.0:.3f} mg), unconfirmed"
+        if val is None or val <= 0:
+            return "RED", "Missing and required for specific capacity"
+        return "NORMAL", ""
+
+    elif field_name == "area_cm2":
+        val = d.get("area_cm2")
+        # Header value present (like XCL08 having 0.785 cm2)
+        if val is not None:
+            header_extra = d.get("header_extra") or {}
+            if header_extra.get("area_cm2") or d.get("instrument") == "biologic":
+                return "AMBER", f"From file header ({val} cm²), unconfirmed"
+            return "NORMAL", "Entered by user"
+        # Area is missing: only RED if currently active plot requires it
+        if active_plot_type == "areal_profile":
+            return "RED", "Missing and required for areal capacity"
+        return "NORMAL", "Optional"
+
+    elif field_name == "theoretical_capacity_mAh_g":
+        val = d.get("theoretical_capacity_mAh_g")
+        confirmed = d.get("theoretical_capacity_confirmed", False)
+        source = d.get("theoretical_capacity_source", "none")
+
+        if confirmed or source == "user":
+            return "NORMAL", "Confirmed"
+        if source == "file" and val is not None:
+            return "AMBER", f"From file ({val} mAh/g), unconfirmed"
+        if val is None and active_plot_type == "c_rate_theoretical":
+            return "RED", "Required for theoretical C-rate basis"
+        return "NORMAL", "Optional"
+
+    elif field_name in ["batch", "cell_id"]:
+        confirmed = d.get(f"{field_name}_confirmed", False)
+        source = d.get(f"{field_name}_source", "none")
+        val = d.get(field_name)
+
+        if confirmed or source == "user":
+            return "NORMAL", "Confirmed"
+        if source == "filename" and val:
+            return "AMBER", f"Suggested from filename ({val})"
+        return "NORMAL", ""
+
+    return "NORMAL", ""

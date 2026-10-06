@@ -12,18 +12,23 @@ Per PRD Section 8.1, 8.2, 8.3:
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 
+from kabal.core.detect import detect_file_format
 from kabal.core.linking import (
+    extract_filename_metadata,
     group_datasets_into_experiments,
 )
 from kabal.core.model import DatasetMetadata
 from kabal.core.parsers import parse_file
+from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 
@@ -38,6 +43,9 @@ class ImportResult:
     imported_experiment_ids: list[str] = field(default_factory=list)
     duplicate_dataset_ids: list[str] = field(default_factory=list)
     skipped_file_hashes: list[str] = field(default_factory=list)
+    imported_files: list[str] = field(default_factory=list)
+    skipped_files: list[str] = field(default_factory=list)
+    failed_files: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     rebuilt_merged_experiment_ids: list[str] = field(default_factory=list)
 
@@ -46,18 +54,41 @@ class ImportResult:
         """Total number of newly created datasets (canonical + duplicates)."""
         return len(self.imported_dataset_ids) + len(self.duplicate_dataset_ids)
 
+    def status_summary(self) -> str:
+        """Honest summary in standard format: 'Imported X files, Y skipped, Z failed'."""
+        x = len(self.imported_files)
+        y = len(self.skipped_files)
+        z = len(self.failed_files)
+        return f"Imported {x} files, {y} skipped, {z} failed"
+
+    def details_list(self) -> list[str]:
+        """List of detailed items explaining skipped, failed, or warned items."""
+        details: list[str] = []
+        if self.failed_files:
+            details.append("Failures:")
+            for fn, reason in self.failed_files:
+                details.append(f"  • {fn}: {reason}")
+        if self.skipped_files:
+            details.append("Skipped (duplicates):")
+            for fn in self.skipped_files:
+                details.append(f"  • {fn}")
+        if self.warnings:
+            details.append("Warnings:")
+            for w in self.warnings:
+                details.append(f"  • {w}")
+        return details
+
+    def full_report(self) -> str:
+        """Full human-readable honest report."""
+        summary = self.status_summary()
+        details = self.details_list()
+        if details:
+            return summary + "\n\n" + "\n".join(details)
+        return summary
+
     def summary(self) -> str:
         """User-readable summary string."""
-        lines = [
-            f"Import complete: {len(self.imported_dataset_ids)} canonical datasets imported,",
-            f"{len(self.duplicate_dataset_ids)} duplicate representations flagged,",
-            f"{len(self.imported_experiment_ids)} experiments created,",
-            f"{len(self.rebuilt_merged_experiment_ids)} merged cycling datasets built,",
-            f"{len(self.skipped_file_hashes)} duplicate files skipped.",
-        ]
-        if self.warnings:
-            lines.append(f"{len(self.warnings)} warning(s) emitted.")
-        return " ".join(lines)
+        return self.full_report()
 
 
 class ImportService:
@@ -91,6 +122,7 @@ class ImportService:
         """
         result = ImportResult()
         parsed_items: list[tuple[pd.DataFrame, DatasetMetadata]] = []
+        loop_files: list[tuple[Path, str]] = []
 
         # 1. Read files, verify hash, store raw blobs, parse into canonical model
         for f_path in file_paths:
@@ -98,6 +130,7 @@ class ImportService:
             if not path.is_file():
                 warn = f"File not found: {path}"
                 result.warnings.append(warn)
+                result.failed_files.append((path.name, "File not found"))
                 logger.warning(warn)
                 continue
 
@@ -111,6 +144,7 @@ class ImportService:
 
             if existing_row and skip_hash_duplicates:
                 result.skipped_file_hashes.append(file_hash)
+                result.skipped_files.append(path.name)
                 logger.info("Skipped duplicate file (by hash %s): %s", file_hash[:8], path.name)
                 continue
 
@@ -125,23 +159,114 @@ class ImportService:
                 [file_hash, path.name, len(blob), blob, now_iso],
             )
 
+            # Check if file is a BioLogic Loop index helper file
+            fmt = detect_file_format(path)
+            if fmt == "biologic_loop":
+                loop_files.append((path, file_hash))
+                result.imported_files.append(path.name)
+                continue
+
             # Parse file
             try:
                 df, meta, warns = parse_file(path)
             except Exception as e:
-                err_msg = f"Failed to parse {path.name}: {e}"
-                result.warnings.append(err_msg)
-                logger.exception(err_msg)
-                continue
-
+                # Requirement 5: Undecodable .mpr (e.g. PEIS with column 175):
+                # Do not drop the file. Attach to experiment as "undecoded", store raw file,
+                # show export as .mpt message, and allow reprocessing later.
+                if path.suffix.lower() == ".mpr" or blob.startswith(b"BIO-LOGIC"):
+                    fn_meta = extract_filename_metadata(path.name)
+                    warn_msg = (
+                        f"Cannot decode .mpr format for {path.name}: This .mpr version is not supported yet. "
+                        "Please export as .mpt from EC-Lab."
+                    )
+                    meta = DatasetMetadata(
+                        dataset_id=str(uuid.uuid4()),
+                        name=path.name,
+                        source_filename=path.name,
+                        file_hash=file_hash,
+                        instrument="biologic",
+                        technique=fn_meta.get("technique") or "undecoded",
+                        tags="undecoded",
+                        notes="Undecoded .mpr: export as .mpt from EC-Lab to process.",
+                        parser_warnings=[warn_msg],
+                        header_extra={"status": "undecoded", "error": str(e)},
+                    )
+                    df = pd.DataFrame()
+                    warns = [warn_msg]
+                    logger.warning(warn_msg)
+                else:
+                    err_msg = f"Failed to parse {path.name}: {e}"
+                    result.warnings.append(err_msg)
+                    result.failed_files.append((path.name, str(e)))
+                    logger.exception(err_msg)
+                    continue
 
             meta.file_hash = file_hash
             meta.source_filename = path.name
             if sample_id and not meta.sample_id:
                 meta.sample_id = sample_id
 
+            result.imported_files.append(path.name)
             result.warnings.extend(warns)
             parsed_items.append((df, meta))
+
+        # Process loop files: attach indices to matching measurement data file
+        for loop_path, _loop_hash in loop_files:
+            try:
+                loop_indices = parse_biologic_loop(loop_path)
+            except (ValueError, OSError, RuntimeError) as e:
+                result.warnings.append(f"Could not parse loop file {loop_path.name}: {e}")
+                continue
+
+            target_stem = loop_path.stem.removesuffix("_LOOP")
+
+            matched = False
+            # 1. Look in currently parsed items
+            for df_item, meta_item in parsed_items:
+                item_stem = Path(meta_item.source_filename).stem
+                if item_stem == target_stem or item_stem.startswith(target_stem) or target_stem.startswith(item_stem):
+                    matched = True
+                    if meta_item.header_extra is None:
+                        meta_item.header_extra = {}
+                    meta_item.header_extra["loop_start_rows"] = loop_indices
+                    meta_item.header_extra["loop_filename"] = loop_path.name
+                    loop_warns = validate_loop_indexes(df_item, loop_indices)
+                    if loop_warns:
+                        meta_item.parser_warnings.extend(loop_warns)
+                        result.warnings.extend(loop_warns)
+                    break
+
+            # 2. Look in already stored datasets
+            if not matched:
+                existing_datasets = self.catalog.list_datasets()
+                for d_rec in existing_datasets:
+                    src_fn = d_rec.get("source_filename") or ""
+                    d_stem = Path(src_fn).stem
+                    if d_stem and (d_stem == target_stem or d_stem.startswith(target_stem) or target_stem.startswith(d_stem)):
+                        matched = True
+                        d_id = d_rec["dataset_id"]
+                        d_meta = self.catalog.get_dataset_metadata(d_id)
+                        if d_meta:
+                            if d_meta.header_extra is None:
+                                d_meta.header_extra = {}
+                            d_meta.header_extra["loop_start_rows"] = loop_indices
+                            d_meta.header_extra["loop_filename"] = loop_path.name
+                            d_df = self.catalog.get_timeseries(d_id)
+                            loop_warns = validate_loop_indexes(d_df, loop_indices)
+                            if loop_warns:
+                                d_meta.parser_warnings.extend(loop_warns)
+                                result.warnings.extend(loop_warns)
+                            self.catalog.update_dataset(
+                                d_id,
+                                header_extra_json=json.dumps(d_meta.header_extra),
+                                parser_warnings_json=json.dumps(d_meta.parser_warnings),
+                            )
+                        break
+
+            if not matched:
+                msg = f"Loop index file without matching data file, skipped: {loop_path.name}"
+                result.warnings.append(msg)
+                logger.info(msg)
 
         if not parsed_items:
             self.db.checkpoint()
@@ -213,9 +338,11 @@ class ImportService:
                     score_breakdown=score_dict,
                 )
 
-                # Storage size rule: duplicate representations store 0 timeseries rows
+                # Storage size rule: duplicate representations and undecoded files store 0 timeseries rows
                 if mem.is_duplicate:
                     result.duplicate_dataset_ids.append(ds_id)
+                elif mem.metadata.header_extra and mem.metadata.header_extra.get("status") == "undecoded":
+                    result.imported_dataset_ids.append(ds_id)
                 else:
                     result.imported_dataset_ids.append(ds_id)
                     self.catalog.store_timeseries(ds_id, mem.df)

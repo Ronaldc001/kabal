@@ -52,6 +52,10 @@ def detect_file_format(file_path: str | Path) -> str:
     if not lines:
         return "unknown"
 
+    # BioLogic Loop index helper file: starts with 'VMP EXPERIMENT LOOP INDEXES'
+    if lines and lines[0].startswith("VMP EXPERIMENT LOOP INDEXES"):
+        return "biologic_loop"
+
     # BioLogic MPT: contains 'EC-Lab ASCII FILE' or 'Nb header lines'
     if any(
         "EC-Lab ASCII FILE" in line or "Nb header lines" in line for line in lines[:10]

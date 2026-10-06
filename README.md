@@ -1,0 +1,52 @@
+# Kabal — Battery Cycling Analytics
+
+Kabal is a fast, local-first battery cycling analytics workbench designed for electrochemists and battery researchers.
+
+## Features
+- **Lossless Ingestion**: High-speed parsing and storage of BioLogic (`.mpt`, `.mpr`, `.txt`) and Maccor (`.txt`) files into portable DuckDB `.batdb` project files.
+- **Experiment Linking**: Intelligent grouping of Modulo Bat (MB) half-cycles and PEIS steps into unified, continuous experiments.
+- **Visual Requirements System**: Real-time evaluation of data requirements (READY, INFO, WARNING, BLOCKED) per analysis.
+- **Catalog & Metadata**: Hierarchical tree navigation (`Batch -> Experiment -> Datasets`), duplicate resolution, and visual metadata inspection.
+
+---
+
+## Getting Started
+
+### Local Setup
+Ensure [uv](https://astral.sh/uv) is installed:
+
+```bash
+# Clone the repository
+git clone https://github.com/Ronaldc001/kabal.git
+cd kabal
+
+# Install dependencies and sync environment
+uv sync
+
+# Run the Kabal desktop application
+uv run kabal
+
+# Run test suite
+uv run pytest
+
+# Run linter
+uv run ruff check
+```
+
+---
+
+## Run in Codespaces
+
+Kabal includes full first-class support for **GitHub Codespaces**:
+
+1. Click **Code** -> **Codespaces** -> **Create codespace on master** in GitHub.
+2. The devcontainer automatically installs `uv`, restores all dependencies, and forwards port `5006`.
+3. Start the application:
+   ```bash
+   uv run kabal
+   ```
+4. When running inside Codespaces:
+   - `--no-browser` is enabled automatically.
+   - The websocket origin for `*.app.github.dev` is configured so the web page loads without blank screens.
+   - Native OS dialogs automatically switch to in-browser upload (`FileInput`).
+   - A **"Download .batdb"** button appears in the top toolbar so you can download your project database directly to your local computer.

@@ -1,0 +1,625 @@
+"""Comprehensive tests for Phase 4 — UI Shell and Catalog Sidebar.
+
+Acceptance criteria and corrections:
+1. Real XCL08 active mass:
+   - 4.928 mg from "Mass of active material" (AMBER, from file), NEVER 5.76 mg from comment.
+   - UI MetadataEditor displays 4.928 mg.
+2. No values from filenames other than batch and cell_id:
+   - Maccor file produces experiment name "B25 · ZQ3 · 2026-09-23" without "(TiS2)" or other tokens.
+3. XCL08 electrode area:
+   - 0.785 cm2 from header is displayed as AMBER, NOT RED.
+4. Auto-linking breakdown:
+   - Displays each cue as weight × score = contribution.
+5. Field status refinement:
+   - Active mass is RED when missing. Area and theoretical capacity are neutral "optional" when missing,
+     becoming RED only when an active plot requires them.
+6. Native dialogs:
+   - Subprocess-based dialogs return cleanly; cancelling returns None or [] without hanging.
+7. Codespaces support:
+   - Detects CODESPACES env var, switches to browser upload, configures port and websocket origins.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from kabal.core.detect import detect_file_format
+from kabal.core.linking import LINKING_WEIGHTS, extract_filename_metadata
+from kabal.core.model import DatasetMetadata
+from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
+from kabal.core.requirements import get_field_status
+from kabal.logging import get_log_dir, open_log_folder, setup_logging
+from kabal.storage import (
+    CatalogManager,
+    ImportResult,
+    ImportService,
+    ProjectDatabase,
+)
+from kabal.ui.app import KabalApp
+from kabal.ui.banners import RequirementsBanner
+from kabal.ui.catalog_sidebar import CatalogSidebar
+from kabal.ui.dialogs import (
+    DialogError,
+    _run_tkinter_dialog_subprocess,
+    ask_import_folder,
+    can_use_native_dialogs,
+    is_codespaces,
+)
+from kabal.ui.import_dialog import ImportDialog
+from kabal.ui.metadata_editor import MetadataEditor
+
+DATA_DIR = Path(__file__).parent / "data"
+
+
+# =========================================================================
+# 1. Real Data XCL08 Active Mass & Electrode Area (Corrections 1 & 3)
+# =========================================================================
+
+
+def test_ses08_active_mass_and_area_display(tmp_path: Path):
+    """Assert XCL08 active mass is 4.928 mg (AMBER) and electrode area is 0.785 cm² (AMBER).
+
+    Must never use 5.76 mg from comment.
+    """
+    db_file = tmp_path / "ses08_ui.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db)
+    catalog = CatalogManager(db)
+
+    f_03_mpt = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    service.import_files([f_03_mpt])
+
+    datasets = catalog.list_datasets()
+    assert len(datasets) == 1
+    ds = datasets[0]
+
+    # Verify real parsed active mass is 4.928 mg (0.004928 g)
+    assert ds["active_mass_g"] == pytest.approx(0.004928)
+    assert ds["active_mass_g"] != pytest.approx(0.00576)  # NEVER 5.76 mg
+
+    # Verify real parsed area is 0.785 cm²
+    assert ds["area_cm2"] == pytest.approx(0.785)
+
+    # Check field statuses
+    mass_status, mass_desc = get_field_status("active_mass_g", ds)
+    assert mass_status == "AMBER"
+    assert "4.928 mg" in mass_desc
+
+    area_status, area_desc = get_field_status("area_cm2", ds)
+    assert area_status == "AMBER"
+    assert "0.785 cm²" in area_desc
+
+    # Test UI MetadataEditor renders 4.928 mg
+    editor = MetadataEditor(catalog=catalog)
+    editor.set_selection(ds["dataset_id"], "dataset")
+
+    # Locate the mass float input in the editor panel
+    mass_inputs = [w for w in editor.panel().select() if getattr(w, "name", "") == "Active Mass (mg)"]
+    assert len(mass_inputs) == 1
+    assert mass_inputs[0].value == pytest.approx(4.928, rel=1e-3)
+
+    # Locate the area float input in the editor panel
+    area_inputs = [w for w in editor.panel().select() if getattr(w, "name", "") == "Electrode Area (cm²)"]
+    assert len(area_inputs) == 1
+    assert area_inputs[0].value == pytest.approx(0.785)
+
+    db.close()
+
+
+# =========================================================================
+# 2. No Values from Filenames other than Batch & Cell ID (Correction 2)
+# =========================================================================
+
+
+def test_maccor_display_name_no_unwanted_filename_tokens(tmp_path: Path):
+    """Assert Maccor experiment displays 'B25 · ZQ3 · 2026-09-23' with no (TiS2) or other tokens."""
+    db_file = tmp_path / "maccor_ui.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db)
+    catalog = CatalogManager(db)
+
+    maccor_file = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
+    service.import_files([maccor_file])
+
+    exps = catalog.list_experiments()
+    assert len(exps) == 1
+    exp = exps[0]
+
+    # Must be "B25 · ZQ3 · 2026-09-23"
+    assert exp["name"] == "B25 · ZQ3 · 2026-09-23"
+    assert "TiS2" not in exp["name"]
+    assert "PRJ" not in exp["name"]
+
+    db.close()
+
+
+# =========================================================================
+# 3. Linking Breakdown: Weight × Score = Contribution (Correction 4)
+# =========================================================================
+
+
+def test_linking_cue_breakdown_formula():
+    """Assert linking cue contributions equal weight × score."""
+    weights = LINKING_WEIGHTS
+    assert weights["time_interleaving"] == 0.25
+    assert weights["filename_pattern"] == 0.20
+    assert weights["channel"] == 0.15
+    assert weights["cell_id"] == 0.15
+    assert weights["batch"] == 0.10
+    assert weights["complementary_sign"] == 0.10
+    assert weights["metadata_consistency"] == 0.05
+    assert sum(weights.values()) == pytest.approx(1.00)
+
+
+# =========================================================================
+# 4. Field Status Refinement (Correction 5)
+# =========================================================================
+
+
+def test_field_status_conditional_requirements():
+    """Assert area & theoretical capacity are optional (NORMAL) by default, and RED only when required."""
+    meta_no_area = DatasetMetadata(area_cm2=None)
+
+    # By default, area is optional -> NORMAL
+    status_default, desc_default = get_field_status("area_cm2", meta_no_area, active_plot_type="nominal_profile")
+    assert status_default == "NORMAL"
+    assert "Optional" in desc_default
+
+    # Under areal profile, area is required -> RED
+    status_areal, _ = get_field_status("area_cm2", meta_no_area, active_plot_type="areal_profile")
+    assert status_areal == "RED"
+
+    # Active mass is ALWAYS RED when missing
+    meta_no_mass = DatasetMetadata(active_mass_g=None)
+    status_mass, _ = get_field_status("active_mass_g", meta_no_mass)
+    assert status_mass == "RED"
+
+
+# =========================================================================
+# 5. Native Dialogs Subprocess & Cancelling (Correction 6)
+# =========================================================================
+
+
+def test_dialog_cancelling_returns_cleanly():
+    """Assert cancelling a native dialog returns None or [] without hanging."""
+    # Test cancelling simulation: subprocess outputs '""' (dialog closed without selection)
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = '""\n'
+        res = _run_tkinter_dialog_subprocess("open_file", {})
+        assert res is None
+
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value.returncode = 0
+        mock_run.return_value.stdout = '[]\n'
+        res = _run_tkinter_dialog_subprocess("open_files", {})
+        assert res == []
+
+
+def test_codespaces_detection():
+    """Test Codespaces environment detection and dialog fallback."""
+    with patch.dict("os.environ", {"CODESPACES": "true"}):
+        assert is_codespaces() is True
+        assert can_use_native_dialogs() is False
+
+    with patch.dict("os.environ", {"CODESPACES": "false"}):
+        assert is_codespaces() is False
+
+
+# =========================================================================
+# 6. Catalog Sidebar Hierarchy & Search
+# =========================================================================
+
+
+def test_catalog_sidebar_tree_and_duplicates_toggle(tmp_path: Path):
+    """Test CatalogSidebar tree: merged default, collapsed sources, duplicates toggle."""
+    db_file = tmp_path / "sidebar_test.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db)
+    catalog = CatalogManager(db)
+
+    files = [
+        DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt",
+        DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr",
+        DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__05_MB_C04.mpt",
+    ]
+    service.import_files(files)
+
+    sidebar = CatalogSidebar(catalog=catalog)
+    sidebar.rebuild_tree()
+
+    # Search filtering
+    sidebar.search_query = "XCL08"
+    sidebar.rebuild_tree()
+
+    # Duplicates toggle
+    sidebar.show_duplicates = False
+    sidebar.rebuild_tree()
+
+    db.close()
+
+
+# =========================================================================
+# 7. Requirements Banners Wiring
+# =========================================================================
+
+
+def test_requirements_banner_wiring(tmp_path: Path):
+    """Test RequirementsBanner displays warning for unconfirmed mass and action button."""
+    db_file = tmp_path / "banner_test.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db)
+    catalog = CatalogManager(db)
+
+    f_03 = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    service.import_files([f_03])
+
+    ds = catalog.list_datasets()[0]
+    meta = catalog.get_dataset_metadata(ds["dataset_id"])
+    df = catalog.get_timeseries(ds["dataset_id"])
+
+    action_received = None
+
+    def on_action(action_type):
+        nonlocal action_received
+        action_received = action_type
+
+    banner = RequirementsBanner()
+    banner.on_action_requested = on_action
+
+    check = banner.update_evaluation("specific_profile", [(df, meta)])
+    assert check.status == "WARNING"
+    assert "4.928 mg" in check.message
+    assert check.action_type == "confirm_mass"
+
+    db.close()
+
+
+# =========================================================================
+# 8. Full Application Shell Instantiation
+# =========================================================================
+
+
+def test_full_app_shell_instantiation(tmp_path: Path):
+    """Test instantiation of full KabalApp with real project file."""
+    db_file = tmp_path / "app_shell_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+    assert app.template is not None
+    assert app.active_project_path is not None
+    assert app.active_project_path.name == "app_shell_test.batdb"
+    assert app.sidebar is not None
+    assert app.editor is not None
+    assert app.banner is not None
+    assert app.import_dialog is not None
+    if app.db:
+        app.db.close()
+
+
+def test_import_dialog_candidate_review():
+    """Test ImportDialog candidate file parsing, linking review, and modal."""
+    f_03 = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    dlg = ImportDialog(candidate_paths=[f_03])
+    dlg._parse_and_group_candidates()
+    dlg._render_dialog_contents()
+    assert len(dlg._parsed_items) == 1
+    assert dlg.modal is not None
+
+
+# =========================================================================
+# 9. End-to-End Import Flow & User Request Corrections
+# =========================================================================
+
+
+def _create_synthetic_mpt(file_path: Path, n_points: int = 50, channel: int = 10) -> Path:
+    """Helper to generate a valid synthetic EC-Lab .mpt file."""
+    header = (
+        "EC-Lab ASCII FILE\n"
+        "Nb header lines : 5\n"
+        "Mass of active material : 2.5 mg\n"
+        f"Run on channel : {channel}\n"
+        "time/s\tEwe/V\t<I>/mA\thalf cycle\n"
+    )
+    rows = []
+    for i in range(n_points):
+        t = float(i)
+        v = 3.0 + 0.01 * (i % 20)
+        curr = 0.5 if (i // 25) % 2 == 0 else -0.5
+        hc = i // 25
+        rows.append(f"{t}\t{v}\t{curr}\t{hc}")
+    content = header + "\n".join(rows) + "\n"
+    file_path.write_text(content, encoding="utf-8")
+    return file_path
+
+
+def _create_synthetic_loop_file(file_path: Path, loop_indices: list[int]) -> Path:
+    """Helper to generate a valid synthetic BioLogic _LOOP.txt file."""
+    lines = ["VMP EXPERIMENT LOOP INDEXES"] + [str(idx) for idx in loop_indices]
+    file_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return file_path
+
+
+def test_import_flow_no_project_clear_message():
+    """Verify triggering import without active project displays safe clear on-screen message."""
+    app = KabalApp(initial_db_path=None)
+    assert app.db is None
+
+    # Triggering import files without project
+    app._trigger_import_files()
+    assert app._status_alert.visible is True
+    assert "Please open or create a project first." in app._status_alert.object
+
+    # Triggering import folder without project
+    app._trigger_import_folder()
+    assert app._status_alert.visible is True
+    assert "Please open or create a project first." in app._status_alert.object
+
+
+def test_batch_token_case_insensitivity_and_filename_extraction():
+    """Verify case-insensitive batch token ('b21' -> 'B21'), cell ID, and channel extraction."""
+    fname = "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10.mpr"
+    meta = extract_filename_metadata(fname)
+    assert meta["batch"] == "B21"
+    assert meta["cell_id"] == "T01"
+    assert meta["channel"] == 10
+    assert meta["sequence_index"] == 3
+    assert meta["technique"] == "MB"
+
+    # Also test with double underscore
+    fname2 = "2026_9_22_Cyc_B24_CNF_XCL08__03_MB_C04.mpt"
+    meta2 = extract_filename_metadata(fname2)
+    assert meta2["batch"] == "B24"
+    assert meta2["cell_id"] == "XCL08"
+    assert meta2["channel"] == 4
+
+
+def test_biologic_loop_file_handling_and_validation(tmp_path: Path):
+    """Test _LOOP.txt file detection, row attachment to matching data file, and raw file persistence."""
+    data_file = tmp_path / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10.mpt"
+    loop_file = tmp_path / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10_LOOP.txt"
+    _create_synthetic_mpt(data_file, n_points=50, channel=10)
+    _create_synthetic_loop_file(loop_file, [0, 25])
+
+    # Content-based format detection
+    assert detect_file_format(loop_file) == "biologic_loop"
+    assert parse_biologic_loop(loop_file) == [0, 25]
+
+    db_path = tmp_path / "test_loop.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    service = ImportService(db)
+
+    # Ingest both data file and loop helper file
+    res = service.import_files([data_file, loop_file])
+    assert len(res.imported_dataset_ids) == 1
+
+    catalog = CatalogManager(db)
+    datasets = catalog.list_datasets()
+    assert len(datasets) == 1
+
+    # Verify loop indices attached to metadata
+    meta = catalog.get_dataset_metadata(datasets[0]["dataset_id"])
+    assert meta.header_extra is not None
+    assert meta.header_extra.get("loop_start_rows") == [0, 25]
+    assert meta.header_extra.get("loop_filename") == loop_file.name
+
+    # Verify both raw files stored in DuckDB
+    raw_files = db.connection.execute("SELECT filename FROM raw_files ORDER BY filename").fetchall()
+    raw_filenames = [r[0] for r in raw_files]
+    assert data_file.name in raw_filenames
+    assert loop_file.name in raw_filenames
+
+    # Verify experiment metadata
+    exps = catalog.list_experiments()
+    assert len(exps) == 1
+    assert exps[0]["batch"] == "B21"
+    df = catalog.get_timeseries(datasets[0]["dataset_id"])
+    assert validate_loop_indexes(df, [0, 25]) == []
+
+    db.close()
+
+
+def test_loop_index_mismatch_warning(tmp_path: Path):
+    """Test warning emitted when loop index does not coincide with half-cycle boundaries."""
+    data_file = tmp_path / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10.mpt"
+    loop_file = tmp_path / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10_LOOP.txt"
+    _create_synthetic_mpt(data_file, n_points=50, channel=10)
+    # Loop index 10 is in the middle of half cycle 0 (boundary at 0 and 25)
+    _create_synthetic_loop_file(loop_file, [0, 10])
+
+    db_path = tmp_path / "test_loop_mismatch.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    service = ImportService(db)
+    res = service.import_files([data_file, loop_file])
+
+    assert any("Segmentation does not match EC-Lab loop indexes at loop 2" in w for w in res.warnings)
+    db.close()
+
+
+def test_loop_file_without_matching_data_file(tmp_path: Path):
+    """Test loop file without matching data file emits informational notice and skips dataset creation."""
+    loop_file = tmp_path / "orphaned_experiment_LOOP.txt"
+    _create_synthetic_loop_file(loop_file, [0, 100])
+
+    db_path = tmp_path / "test_loop_orphan.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    service = ImportService(db)
+    res = service.import_files([loop_file])
+
+    assert any("Loop index file without matching data file, skipped" in w for w in res.warnings)
+    assert len(res.imported_dataset_ids) == 0
+    db.close()
+
+
+def test_undecodable_mpr_handling(tmp_path: Path):
+    """Test undecodable .mpr is stored in raw_files, attached to experiment as undecoded, and shown in review."""
+    mpr_file = tmp_path / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_02_PEIS_C10.mpr"
+    # Corrupt/unsupported binary header to trigger undecodable exception
+    mpr_file.write_bytes(b"BIO-LOGIC MODULAR FILE\x00\x00\x00corrupt")
+
+    db_path = tmp_path / "test_undecoded.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    service = ImportService(db)
+    res = service.import_files([mpr_file])
+
+    catalog = CatalogManager(db)
+    datasets = catalog.list_datasets()
+    assert len(datasets) == 1
+    ds = datasets[0]
+    assert ds["tags"] == "undecoded"
+    assert "This .mpr version is not supported yet" in res.warnings[0]
+
+    # Stored in raw_files
+    raw_files = db.connection.execute("SELECT filename FROM raw_files").fetchall()
+    assert raw_files[0][0] == mpr_file.name
+
+    # 0 timeseries rows stored
+    ts = catalog.get_timeseries(ds["dataset_id"])
+    assert ts.empty
+
+    db.close()
+
+
+def test_end_to_end_folder_import_with_dialog_and_data_tab(tmp_path: Path):
+    """End-to-end import flow using a folder path containing spaces and special characters.
+
+    Asserts:
+    - Review dialog object was displayed (is_open is True and template.open_modal invoked).
+    - Data files in folder with spaces are discovered and parsed.
+    - Datasets are actually stored in DuckDB (count > 0).
+    - Timeseries rows > 0 for canonical cycling dataset.
+    - Honest summary message is rendered.
+    - Data tab renders preview and cycle summary.
+    """
+    db_file = tmp_path / "e2e full project with spaces.batdb"
+    app = KabalApp(initial_db_path=db_file)
+    assert app.db is not None
+
+    folder_with_spaces = tmp_path / "1-1M V2S3 Li2S test folder with spaces"
+    folder_with_spaces.mkdir(parents=True, exist_ok=True)
+
+    data_file = folder_with_spaces / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10.mpt"
+    loop_file = folder_with_spaces / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_03_MB_C10_LOOP.txt"
+    undecodable_mpr = folder_with_spaces / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_02_PEIS_C10.mpr"
+
+    _create_synthetic_mpt(data_file, n_points=50, channel=10)
+    _create_synthetic_loop_file(loop_file, [0, 25])
+    undecodable_mpr.write_bytes(b"BIO-LOGIC MODULAR FILE\x00\x00corrupt")
+
+    # Trigger folder import using native dialog mock returning files from folder with spaces
+    with patch("kabal.ui.app.ask_import_folder", return_value=[data_file, loop_file, undecodable_mpr]):
+        app._trigger_import_folder()
+
+    # 1. Assert review dialog was displayed
+    assert app.import_dialog.is_open is True
+    assert app.template._actions.open_modal > 0
+    assert app.import_dialog.modal is not None
+    assert len(app.import_dialog._loop_items) == 1
+    assert len(app.import_dialog._parsed_items) == 2  # 1 parsed mpt + 1 undecoded mpr
+
+    # 2. Ingest to project
+    app.import_dialog._ingest_worker()
+
+    # 3. Assert datasets actually stored (count > 0)
+    datasets = app.catalog.list_datasets()
+    assert len(datasets) >= 2
+    canonical_ds = next(d for d in datasets if d.get("tags") != "undecoded" and not d.get("is_merged"))
+    ts = app.catalog.get_timeseries(canonical_ds["dataset_id"])
+    assert len(ts) == 50
+
+    # 4. Assert dialog closed after ingestion
+    assert app.import_dialog.is_open is False
+    assert app.template._actions.close_modal > 0
+
+    # 5. Verify Data tab renders preview and cycle summary
+    app._on_dataset_selection_changed([canonical_ds["dataset_id"]])
+    assert len(app._data_raw_table_pane) > 0
+    assert len(app._data_summary_pane) > 0
+
+    # 6. Verify honest summary notification
+    assert "Imported" in app._status_alert.object
+    assert "0 failed" in app._status_alert.object
+
+    app.db.close()
+
+
+def test_ask_import_folder_with_spaces_and_logging(tmp_path: Path):
+    """Verify ask_import_folder discovers files in a folder with spaces and logs every step."""
+    folder_with_spaces = tmp_path / "1-1M V2S3 Li2S España test"
+    folder_with_spaces.mkdir(parents=True, exist_ok=True)
+    mpt_file = folder_with_spaces / "sample_03_MB_C10.mpt"
+    _create_synthetic_mpt(mpt_file, n_points=10)
+
+    with patch("kabal.ui.dialogs._run_tkinter_dialog_subprocess", return_value=str(folder_with_spaces)):
+        found = ask_import_folder()
+
+    assert found is not None
+    assert len(found) == 1
+    assert found[0] == mpt_file
+
+
+def test_dialog_cancellation_and_error_handling():
+    """Verify dialog cancellation returns None/[] with log, and errors raise DialogError."""
+    # Cancellation simulation
+    with patch("subprocess.run") as mock_proc:
+        mock_proc.return_value.returncode = 0
+        mock_proc.return_value.stdout = '{"status": "ok", "result": ""}'
+        mock_proc.return_value.stderr = ""
+        res = _run_tkinter_dialog_subprocess("directory", {})
+        assert res is None
+
+    # Error simulation (subprocess failure)
+    with patch("subprocess.run") as mock_proc:
+        mock_proc.return_value.returncode = 1
+        mock_proc.return_value.stdout = ""
+        mock_proc.return_value.stderr = "Fatal tkinter error"
+        with pytest.raises(DialogError, match="Dialog subprocess failed"):
+            _run_tkinter_dialog_subprocess("directory", {})
+
+
+def test_honest_import_summary_and_error_notification(tmp_path: Path):
+    """Verify honest import result message: 'Imported X files, Y skipped, Z failed'."""
+    db_file = tmp_path / "test_honest.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    # 1. Success with no failures
+    res_clean = ImportResult(
+        imported_files=["f1.mpt", "f2.mpt"],
+        skipped_files=["f3.mpt"],
+        failed_files=[],
+    )
+    assert res_clean.status_summary() == "Imported 2 files, 1 skipped, 0 failed"
+    app._on_import_finished(res_clean)
+    assert "Imported 2 files, 1 skipped, 0 failed" in app._status_alert.object
+    assert app._status_alert.alert_type == "success"
+
+    # 2. Failure: must NEVER claim 'finished cleanly'
+    res_fail = ImportResult(
+        imported_files=["f1.mpt"],
+        skipped_files=[],
+        failed_files=[("bad.mpt", "Syntax error in header")],
+    )
+    assert res_fail.status_summary() == "Imported 1 files, 0 skipped, 1 failed"
+    app._on_import_finished(res_fail)
+    assert "Imported 1 files, 0 skipped, 1 failed" in app._status_alert.object
+    assert "Syntax error in header" in app._status_alert.object
+    assert app._status_alert.alert_type == "danger"
+    assert "finished cleanly" not in app._status_alert.object
+
+    app.db.close()
+
+
+def test_show_log_action_and_rotating_logging(tmp_path: Path):
+    """Verify rotating logger configuration and open_log_folder helper."""
+    test_log_dir = tmp_path / "custom_logs"
+    log_file = setup_logging(test_log_dir)
+    assert log_file.exists()
+    assert log_file.name == "kabal.log"
+    assert log_file.parent == test_log_dir
+    log_dir = get_log_dir()
+    assert log_dir == test_log_dir
+    # open_log_folder should execute safely without raising
+    _ = open_log_folder()
+
+

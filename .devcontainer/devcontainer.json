@@ -1,0 +1,20 @@
+{
+  "name": "Kabal Development",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "forwardPorts": [5006],
+  "portsAttributes": {
+    "5006": {
+      "label": "Kabal App",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "postCreateCommand": "curl -LsSf https://astral.sh/uv/install.sh | sh && export PATH=\"$HOME/.local/bin:$PATH\" && uv sync",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ]
+    }
+  }
+}

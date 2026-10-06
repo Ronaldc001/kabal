@@ -21,6 +21,12 @@ from kabal.core.model import (
     compute_file_sha256,
 )
 from kabal.core.parsers import parse_file
+from kabal.core.requirements import (
+    RequirementCheck,
+    evaluate_dataset_for_plot,
+    evaluate_plot_requirements,
+    get_field_status,
+)
 from kabal.core.segmentation import segment_timeseries
 
 __all__ = [
@@ -36,10 +42,16 @@ __all__ = [
     "TIME_COL",
     "VOLTAGE_COL",
     "DatasetMetadata",
+    "RequirementCheck",
     "compute_file_sha256",
     "detect_file_format",
     "detect_technique",
+    "evaluate_dataset_for_plot",
+    "evaluate_plot_requirements",
+    "get_field_status",
     "parse_file",
     "segment_timeseries",
 ]
+
+
 

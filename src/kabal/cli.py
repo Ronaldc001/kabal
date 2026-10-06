@@ -1,19 +1,46 @@
-"""Command-line interface entry points for Kabal."""
+"""Command-line interface entry points for Kabal.
 
-import logging
+Per PRD Section 11 and Phase 4 specifications:
+- CLI flags: --no-browser and --port.
+- If CODESPACES env var is "true":
+  - Automatically enables --no-browser.
+  - Defaults port to 5006.
+  - Allows websocket origin for *.app.github.dev.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
 import sys
 
+from kabal.logging import setup_logging
 from kabal.ui.app import serve_app
 
 
 def main() -> None:
     """Launch the Kabal application."""
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    parser = argparse.ArgumentParser(description="Kabal — Battery Cycling Analytics")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=5006,
+        help="Port to serve application on (default: 5006)",
     )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not open default browser automatically",
+    )
+    args = parser.parse_args()
+
+    setup_logging()
+
+    in_codespaces = os.environ.get("CODESPACES", "").lower() == "true"
+    show_browser = not args.no_browser and not in_codespaces
+
     try:
-        serve_app()
+        serve_app(port=args.port, show=show_browser)
     except KeyboardInterrupt:
         sys.exit(0)
 

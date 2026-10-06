@@ -98,6 +98,7 @@ def test_batch_and_cell_id_extraction_edge_cases():
     # Valid cell IDs: 1 to 4 uppercase letters followed by digits
     valid_cases = [
         ("Run_B01_Cell_XCL08", "B01", "XCL08"),
+        ("Run_b01_XCL08", "B01", "XCL08"),
         ("Test_B123_Sample_ZQ3", "B123", "ZQ3"),
         ("Exp_B5_RC04", "B5", "RC04"),
         ("Run_B99_A1", "B99", "A1"),
@@ -119,11 +120,11 @@ def test_batch_and_cell_id_extraction_edge_cases():
         res = extract_filename_metadata(fn)
         assert res["cell_id"] is None
 
-    # Invalid batch patterns: not ^B\d+$ -> batch is None
+    # Invalid batch patterns: not ^[Bb]\d+$ -> batch is None
     invalid_batch = [
         "Run_Batch01_XCL08",
         "Run_B_XCL08",
-        "Run_b01_XCL08",
+        "Run_b_XCL08",
     ]
     for fn in invalid_batch:
         res = extract_filename_metadata(fn)

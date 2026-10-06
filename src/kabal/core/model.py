@@ -75,6 +75,7 @@ class DatasetMetadata:
     import_date: str = field(
         default_factory=lambda: datetime.now(UTC).isoformat()
     )
+    cell_role: str = "active"  # "active" (default) or "control"
 
     # Mass & composite properties
     mass_type: str = "active"  # "active" or "composite"
