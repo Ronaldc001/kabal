@@ -15,6 +15,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 10. When the PRD is ambiguous or marked **[ASSUMPTION]**, ask instead of deciding.
 11. Even in auto-approve mode, NEVER run without asking first: deleting files or folders (Remove-Item, rm, del), git reset, git checkout --, git clean, git push, or any command that touches paths outside this repository.
 12. Never amend, rebase or rewrite commits that have already been pushed. Always create a new commit.
+14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
 
 ## Commands
 - Run app: `uv run kabal`
