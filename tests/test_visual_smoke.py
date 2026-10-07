@@ -399,4 +399,39 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     assert "<image" not in svg_content, "Exported dQ/dV SVG must NOT contain raster <image> elements"
 
 
+def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
+    page: Page, app_server: str
+) -> None:
+    """Verify Efficiency tab renders plot, displays cycle summary table, and exports 100% vector SVG."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Click Efficiency tab
+    tab_btn = page.locator(".bk-tab").filter(has_text="Efficiency").first
+    tab_btn.click()
+    page.wait_for_timeout(1500)
+
+    # Verify Efficiency Plotly graph is rendered on screen
+    expect(page.locator(".kabal-efficiency-plot, .js-plotly-plot").first).to_be_visible(timeout=10000)
+
+    # Verify Cycle Summary Table is visible
+    expect(page.locator("text=Cycle Summary Table").first).to_be_visible(timeout=10000)
+
+    # Verify Properties panel has switched to Efficiency controls and Download SVG button is visible
+    svg_btn = page.locator("button:has-text('Download SVG')").first
+    expect(svg_btn).to_be_visible(timeout=10000)
+
+    # Trigger SVG download in the browser and intercept via Playwright
+    with page.expect_download(timeout=10000) as download_info:
+        svg_btn.click()
+
+    download = download_info.value
+    download_path = download.path()
+    svg_content = Path(download_path).read_text(encoding="utf-8")
+
+    # Assert vector SVG structure: contains <path> elements and zero raster <image>
+    assert "<path" in svg_content, "Exported Efficiency SVG must contain vector <path> elements"
+    assert "<image" not in svg_content, "Exported Efficiency SVG must NOT contain raster <image> elements"
+
+
 

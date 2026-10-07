@@ -307,8 +307,89 @@ class PropertiesSidebar(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
+        # Efficiency state and widgets
+        self._efficiency_view: Any = None
+        self._eff_view_type_select = pn.widgets.Select(
+            name="Plot View",
+            options=["Capacity & CE", "Retention"],
+            value="Capacity & CE",
+            sizing_mode="stretch_width",
+        )
+        self._eff_retention_basis_select = pn.widgets.Select(
+            name="Retention Basis",
+            options=["Discharge capacity", "Charge capacity"],
+            value="Discharge capacity",
+            sizing_mode="stretch_width",
+            visible=False,
+        )
+        self._eff_retention_ref_cycle_input = pn.widgets.IntInput(
+            name="Retention Reference Cycle",
+            value=1,
+            start=1,
+            end=1000,
+            step=1,
+            sizing_mode="stretch_width",
+            visible=False,
+        )
+        self._eff_retention_label_pane = pn.pane.HTML(
+            "<div style='font-size:12px; color:#475569; margin: 2px 0 8px 0;'>"
+            "Plotting: <b>Retention vs cycle 1 (discharge)</b>"
+            "</div>",
+            sizing_mode="stretch_width",
+            visible=False,
+        )
+        self._eff_ce_autoscale_check = pn.widgets.Checkbox(
+            name="Autoscale CE Axis",
+            value=False,
+        )
+        self._eff_ce_min_input = pn.widgets.FloatInput(
+            name="CE Min (%)",
+            value=80.0,
+            step=5.0,
+            sizing_mode="stretch_width",
+        )
+        self._eff_ce_max_input = pn.widgets.FloatInput(
+            name="CE Max (%)",
+            value=102.0,
+            step=2.0,
+            sizing_mode="stretch_width",
+        )
+        self._eff_ce_range_row = pn.Row(
+            self._eff_ce_min_input,
+            self._eff_ce_max_input,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 8, 0),
+        )
+        self._eff_direction_label = pn.pane.HTML(
+            "<label style='font-weight: 500; font-size: 0.85rem; color: #1e293b; margin-top: 4px; display: block;'>"
+            "Plot Capacity"
+            "</label>",
+            sizing_mode="stretch_width",
+        )
+        self._eff_direction_select = pn.widgets.RadioButtonGroup(
+            name="Plot Capacity",
+            options=["Discharge", "Charge", "Both"],
+            value="Discharge",
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._eff_show_ce_check = pn.widgets.Checkbox(
+            name="Show Coulombic Efficiency",
+            value=True,
+        )
+        self._eff_show_incomplete_check = pn.widgets.Checkbox(
+            name="Show Incomplete Cycles",
+            value=False,
+        )
+        self._eff_rate_bands_check = pn.widgets.Checkbox(
+            name="Show Rate Bands",
+            value=True,
+        )
+
         self._setup_export_callbacks()
         self._setup_profile_control_watchers()
+        self._setup_efficiency_control_watchers()
 
         self._panel = pn.Column(
             sizing_mode="stretch_height",
@@ -338,6 +419,33 @@ class PropertiesSidebar(param.Parameterized):
         if dv and hasattr(dv, "on_resolution_detected"):
             dv.on_resolution_detected = self.update_dqdv_resolution_hint
         self._sync_to_dqdv_view()
+
+    def set_efficiency_view(self, ev: Any) -> None:
+        """Attach reference to active EfficiencyView."""
+        self._efficiency_view = ev
+        if ev and hasattr(ev, "on_max_cycle_changed"):
+            ev.on_max_cycle_changed = self._update_efficiency_cycle_bounds
+        self._sync_to_efficiency_view()
+
+    def _update_efficiency_cycle_bounds(self, max_cycle: int) -> None:
+        """Update retention reference cycle bounds based on available dataset cycles."""
+        max_c = max(1, max_cycle)
+        self._eff_retention_ref_cycle_input.end = max_c
+        self._eff_retention_ref_cycle_input.value = min(
+            max(1, int(self._eff_retention_ref_cycle_input.value or 1)),
+            max_c,
+        )
+        self._update_retention_label_display()
+
+    def _update_retention_label_display(self) -> None:
+        """Update HTML label indicating which reference cycle and basis retention is plotted against."""
+        ref_c = int(self._eff_retention_ref_cycle_input.value or 1)
+        basis = "discharge" if "Discharge" in str(self._eff_retention_basis_select.value) else "charge"
+        self._eff_retention_label_pane.object = (
+            f"<div style='font-size:12px; color:#475569; margin: 2px 0 8px 0;'>"
+            f"Plotting: <b>Retention vs cycle {ref_c} ({basis})</b>"
+            f"</div>"
+        )
 
     def update_dqdv_resolution_hint(self, res_V: float) -> None:
         """Update suggested resolution from dataset."""
@@ -413,7 +521,7 @@ class PropertiesSidebar(param.Parameterized):
             code="""
 function findPlotEl(root) {
     if (!root) return null;
-    const el = root.querySelector && (root.querySelector('.kabal-dqdv-plot .js-plotly-plot') || root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
+    const el = root.querySelector && (root.querySelector('.kabal-efficiency-plot .js-plotly-plot') || root.querySelector('.kabal-dqdv-plot .js-plotly-plot') || root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
     if (el) return el;
     const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
     for (const child of children) {
@@ -443,7 +551,7 @@ if (plotEl && window.Plotly) {
             code="""
 function findPlotEl(root) {
     if (!root) return null;
-    const el = root.querySelector && (root.querySelector('.kabal-dqdv-plot .js-plotly-plot') || root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
+    const el = root.querySelector && (root.querySelector('.kabal-efficiency-plot .js-plotly-plot') || root.querySelector('.kabal-dqdv-plot .js-plotly-plot') || root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
     if (el) return el;
     const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
     for (const child of children) {
@@ -477,6 +585,8 @@ if (plotEl && window.Plotly) {
                 self._sync_to_profiles_view()
             elif self.active_tab == "dQ/dV":
                 self._sync_to_dqdv_view()
+            elif self.active_tab == "Efficiency":
+                self._sync_to_efficiency_view()
 
         self._mode_select.param.watch(sync_active_view, "value")
         self._ref_mass_select.param.watch(sync_active_view, "value")
@@ -554,6 +664,57 @@ if (plotEl && window.Plotly) {
         self._dqdv_trim_ir_check.param.watch(on_dqdv_change, "value")
         self._dqdv_track_peaks_check.param.watch(on_dqdv_change, "value")
         self._dqdv_peak_prominence_input.param.watch(on_dqdv_change, "value")
+
+    def _setup_efficiency_control_watchers(self) -> None:
+        """Watch efficiency widget changes and synchronize with EfficiencyView."""
+        def on_view_type_change(event: Any) -> None:
+            is_retention = event.new == "Retention"
+            self._eff_direction_label.visible = not is_retention
+            self._eff_direction_select.visible = not is_retention
+            self._eff_show_ce_check.visible = not is_retention
+            self._eff_retention_basis_select.visible = is_retention
+            self._eff_retention_ref_cycle_input.visible = is_retention
+            self._eff_retention_label_pane.visible = is_retention
+            ce_visible = (not is_retention) and self._eff_show_ce_check.value
+            self._eff_ce_autoscale_check.visible = ce_visible
+            self._eff_ce_range_row.visible = ce_visible and (not self._eff_ce_autoscale_check.value)
+            if self.active_tab == "Efficiency":
+                self._sync_to_efficiency_view()
+
+        self._eff_view_type_select.param.watch(on_view_type_change, "value")
+
+        def on_retention_control_change(_event: Any = None) -> None:
+            self._update_retention_label_display()
+            if self.active_tab == "Efficiency":
+                self._sync_to_efficiency_view()
+
+        self._eff_retention_basis_select.param.watch(on_retention_control_change, "value")
+        self._eff_retention_ref_cycle_input.param.watch(on_retention_control_change, "value")
+
+        def on_autoscale_change(event: Any) -> None:
+            self._eff_ce_range_row.visible = not event.new
+            if self.active_tab == "Efficiency":
+                self._sync_to_efficiency_view()
+
+        self._eff_ce_autoscale_check.param.watch(on_autoscale_change, "value")
+
+        def sync_eff(_event: Any = None) -> None:
+            if self.active_tab == "Efficiency":
+                self._sync_to_efficiency_view()
+
+        def on_show_ce_change(event: Any) -> None:
+            is_retention = self._eff_view_type_select.value == "Retention"
+            ce_visible = (not is_retention) and event.new
+            self._eff_ce_autoscale_check.visible = ce_visible
+            self._eff_ce_range_row.visible = ce_visible and (not self._eff_ce_autoscale_check.value)
+            sync_eff()
+
+        self._eff_show_ce_check.param.watch(on_show_ce_change, "value")
+        self._eff_direction_select.param.watch(sync_eff, "value")
+        self._eff_show_incomplete_check.param.watch(sync_eff, "value")
+        self._eff_ce_min_input.param.watch(sync_eff, "value")
+        self._eff_ce_max_input.param.watch(sync_eff, "value")
+        self._eff_rate_bands_check.param.watch(sync_eff, "value")
 
     def _update_ref_mass_options(self) -> None:
         """Populate reference mass choices for control cells from user-entered masses only."""
@@ -733,6 +894,72 @@ if (plotEl && window.Plotly) {
             aspect_ratio=aspect_val,
         )
 
+    def _sync_to_efficiency_view(self) -> None:
+        """Pass current widget values to the EfficiencyView."""
+        if not self._efficiency_view:
+            return
+
+        mode_val = "nominal"
+        if "Specific" in self._mode_select.value:
+            mode_val = "specific"
+        elif "Areal" in self._mode_select.value:
+            mode_val = "areal"
+
+        is_control = False
+        if self.catalog and self.active_experiment_id:
+            exp = self.catalog.get_experiment(self.active_experiment_id)
+            is_control = bool(exp and exp.get("cell_role") == "control")
+        self._ref_mass_select.visible = bool(is_control and mode_val == "specific" and self._ref_mass_select.options)
+
+        if self._export_preset.value == "2 columns (17.8 cm)":
+            w_cm = 17.8
+        elif self._export_preset.value == "Custom (cm)":
+            w_cm = float(self._custom_w_input.value or 8.5)
+        else:
+            w_cm = 8.5
+
+        ref_val = float(self._ref_mass_select.value) if self._ref_mass_select.value else None
+        ref_label = None
+        if ref_val and self._ref_mass_select.options:
+            for k, v in self._ref_mass_select.options.items():
+                if v == ref_val:
+                    ref_label = k
+                    break
+
+        aspect_presets = {
+            "4:3": 4.0 / 3.0,
+            "3:2": 3.0 / 2.0,
+            "1:1": 1.0,
+            "16:9": 16.0 / 9.0,
+        }
+        aspect_val = aspect_presets.get(self._aspect_select.value, float(self._custom_aspect_input.value or 1.33))
+
+        view_type = "capacity_ce" if self._eff_view_type_select.value == "Capacity & CE" else "retention"
+        ret_basis = "discharge" if "Discharge" in str(self._eff_retention_basis_select.value) else "charge"
+        ret_ref_c = int(self._eff_retention_ref_cycle_input.value or 1)
+
+        ce_min = float(self._eff_ce_min_input.value or 80.0)
+        ce_max = float(self._eff_ce_max_input.value or 102.0)
+        ce_range = None if self._eff_ce_autoscale_check.value else (ce_min, ce_max)
+
+        self._efficiency_view.set_controls(
+            capacity_mode=mode_val,
+            view_type=view_type,
+            capacity_direction=self._eff_direction_select.value,
+            show_ce=self._eff_show_ce_check.value,
+            show_incomplete_cycles=self._eff_show_incomplete_check.value,
+            retention_basis=ret_basis,
+            retention_ref_cycle=ret_ref_c,
+            ce_autoscale=self._eff_ce_autoscale_check.value,
+            ce_range=ce_range,
+            show_rate_bands=self._eff_rate_bands_check.value,
+            show_grid=self._grid_check.value,
+            reference_mass_g=ref_val,
+            reference_mass_label=ref_label,
+            physical_width_cm=w_cm,
+            aspect_ratio=aspect_val,
+        )
+
     def build_ui(self) -> None:
         """Render properties panel content depending on active tab."""
         self._panel.clear()
@@ -764,6 +991,8 @@ if (plotEl && window.Plotly) {
             header_title = "Profile Controls"
         elif self.active_tab == "dQ/dV":
             header_title = "dQ/dV Controls"
+        elif self.active_tab == "Efficiency":
+            header_title = "Efficiency Controls"
         else:
             header_title = "Properties"
 
@@ -781,8 +1010,71 @@ if (plotEl && window.Plotly) {
         elif self.active_tab == "dQ/dV":
             self._render_dqdv_controls(header_row)
             self._sync_to_dqdv_view()
+        elif self.active_tab == "Efficiency":
+            self._render_efficiency_controls(header_row)
+            self._sync_to_efficiency_view()
         else:
             self._render_experiment_actions(header_row)
+
+    def _render_efficiency_controls(self, header_row: pn.Row) -> None:
+        """Render controls and export options for Efficiency tab."""
+        # Ensure retention and display controls visibility matches current view type
+        is_retention = self._eff_view_type_select.value == "Retention"
+        self._eff_direction_label.visible = not is_retention
+        self._eff_direction_select.visible = not is_retention
+        self._eff_show_ce_check.visible = not is_retention
+        self._eff_retention_basis_select.visible = is_retention
+        self._eff_retention_ref_cycle_input.visible = is_retention
+        self._eff_retention_label_pane.visible = is_retention
+        ce_visible = (not is_retention) and self._eff_show_ce_check.value
+        self._eff_ce_autoscale_check.visible = ce_visible
+        self._eff_ce_range_row.visible = ce_visible and (not self._eff_ce_autoscale_check.value)
+        self._update_retention_label_display()
+
+        # 1. Display Card
+        display_card = pn.Card(
+            self._mode_select,
+            self._ref_mass_select,
+            self._eff_view_type_select,
+            self._eff_direction_label,
+            self._eff_direction_select,
+            self._eff_show_ce_check,
+            self._eff_retention_basis_select,
+            self._eff_retention_ref_cycle_input,
+            self._eff_retention_label_pane,
+            self._eff_ce_autoscale_check,
+            self._eff_ce_range_row,
+            self._eff_show_incomplete_check,
+            self._eff_rate_bands_check,
+            self._grid_check,
+            title="Display Options",
+            collapsed=False,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 12, 0),
+        )
+
+        # 2. Publication Export Card (reused)
+        export_card = pn.Card(
+            self._export_preset,
+            self._custom_w_input,
+            self._aspect_select,
+            self._custom_aspect_input,
+            self._svg_export_btn,
+            self._png_export_btn,
+            pn.pane.HTML(
+                "<div style='font-size:11px; color:#64748b; line-height:1.4; margin-top:4px;'>"
+                "• SVG: 100% vector paths, no rasterization.<br>"
+                "• PNG: Publication-standard 600 DPI.<br>"
+                "• Fixed font point sizes (12 pt axis, 10 pt ticks)."
+                "</div>"
+            ),
+            title="Publication Export",
+            collapsed=False,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 12, 0),
+        )
+
+        self._panel.extend([header_row, display_card, export_card])
 
     def _render_dqdv_controls(self, header_row: pn.Row) -> None:
         """Render controls and export options for dQ/dV tab."""

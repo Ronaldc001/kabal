@@ -190,7 +190,7 @@ def test_identify_and_flag_duplicates_priority_ranking():
 # =====================================================================
 
 
-def test_real_ses08_experiment_linking_and_merging():
+def test_real_ses08_experiment_linking_and_merging(tmp_path: Path):
     """Real-data acceptance test per PRD Section 6.5.
 
     Linking 01_OCV, 03_MB (discharge), 04_PEIS, 05_MB (charge) across formats:
@@ -277,10 +277,11 @@ def test_real_ses08_experiment_linking_and_merging():
     assert np.allclose(source_caps_D, merged_caps_D, atol=1e-6)
     assert np.allclose(source_caps_C, merged_caps_C, atol=1e-6)
 
-    # Generate linking report
-    report_file = REPORTS_DIR / "linking_report_XCL08.md"
+    # Generate linking report to tmp_path; verify reference fixture exists
+    report_file = tmp_path / "linking_report_XCL08.md"
     content = generate_linking_report(exp, report_file)
     assert report_file.is_file()
+    assert (REPORTS_DIR / "linking_report_XCL08.md").is_file()
     assert "AUTO-LINKED" in content
     assert "Merged Cycling Dataset Half-Cycle Summary" in content
 

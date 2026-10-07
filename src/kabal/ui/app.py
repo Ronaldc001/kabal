@@ -20,6 +20,7 @@ from typing import Any
 import pandas as pd
 import panel as pn
 
+from kabal.core.analysis.efficiency import compute_cycle_summary
 from kabal.core.model import DatasetMetadata
 from kabal.logging import get_log_dir, open_log_folder, setup_logging
 from kabal.storage.catalog import CatalogManager
@@ -39,6 +40,7 @@ from kabal.ui.dialogs import (
     is_codespaces,
 )
 from kabal.ui.dqdv_view import DQDVView
+from kabal.ui.efficiency_view import EfficiencyView
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
@@ -73,8 +75,13 @@ class KabalApp:
             catalog=None,
             on_banner_action=self._on_banner_action_requested,
         )
+        self.efficiency_view = EfficiencyView(
+            catalog=None,
+            on_banner_action=self._on_banner_action_requested,
+        )
         self.properties_sidebar.set_profiles_view(self.profiles_view)
         self.properties_sidebar.set_dqdv_view(self.dqdv_view)
+        self.properties_sidebar.set_efficiency_view(self.efficiency_view)
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
@@ -307,6 +314,7 @@ class KabalApp:
         self.properties_sidebar.set_catalog(self.catalog)
         self.profiles_view.set_catalog(self.catalog)
         self.dqdv_view.set_catalog(self.catalog)
+        self.efficiency_view.set_catalog(self.catalog)
         self.import_dialog.catalog = self.catalog
         self.import_dialog.import_service = self.import_service
 
@@ -319,6 +327,7 @@ class KabalApp:
             self.properties_sidebar.set_active_experiment(first_eid)
             self.profiles_view.set_comparison_experiments([first_eid])
             self.dqdv_view.set_comparison_experiments([first_eid])
+            self.efficiency_view.set_comparison_experiments([first_eid])
 
         # Update header with high-contrast active project title (Rule 7)
         self._project_title_pane.object = (
@@ -513,12 +522,13 @@ class KabalApp:
             self.banner.update_evaluation(active_tab_type, datasets)
             self._update_data_tab(selected_ids[0] if selected_ids else None)
 
-            # Update comparison experiments in Profiles and dQ/dV tabs
+            # Update comparison experiments in Profiles, dQ/dV and Efficiency tabs
             comp_eids = self.sidebar.selected_comparison_experiment_ids
             if not comp_eids and self.editor.selected_id:
                 comp_eids = [self.editor.selected_id]
             self.profiles_view.set_comparison_experiments(comp_eids)
             self.dqdv_view.set_comparison_experiments(comp_eids)
+            self.efficiency_view.set_comparison_experiments(comp_eids)
         except Exception as e:
             logger.exception("Error updating dataset selection")
             self.notify_error(f"Selection update error: {e}")
@@ -533,6 +543,7 @@ class KabalApp:
                 if not comp_eids:
                     self.profiles_view.set_comparison_experiments([item_id])
                     self.dqdv_view.set_comparison_experiments([item_id])
+                    self.efficiency_view.set_comparison_experiments([item_id])
                 exp = self.catalog.get_experiment(item_id) if self.catalog else None
                 if exp and exp.get("merged_dataset_id"):
                     self._update_data_tab(exp["merged_dataset_id"])
@@ -621,7 +632,20 @@ class KabalApp:
                 return "dq_dv_areal"
             return "dq_dv_nominal"
         elif idx == 3:  # Efficiency
-            return "coulombic_efficiency"
+            mode = getattr(self.efficiency_view, "capacity_mode", "nominal")
+            is_ret = getattr(self.efficiency_view, "view_type", "capacity_ce") == "retention"
+            if is_ret:
+                if mode == "specific":
+                    return "retention_specific"
+                elif mode == "areal":
+                    return "retention_areal"
+                return "retention_nominal"
+            else:
+                if mode == "specific":
+                    return "efficiency_specific"
+                elif mode == "areal":
+                    return "efficiency_areal"
+                return "efficiency_nominal"
         return "nominal_profile"
 
     def _build_tabs(self) -> None:
@@ -629,10 +653,7 @@ class KabalApp:
         metadata_content = self.editor.panel()
         profiles_content = self.profiles_view.panel()
         dqdv_content = self.dqdv_view.panel()
-        efficiency_content = pn.Column(
-            pn.pane.Markdown("### Efficiency & Cycle Summary\n*Plots will arrive in Phase 7.*"),
-            sizing_mode="stretch_both",
-        )
+        efficiency_content = self.efficiency_view.panel()
         self._data_raw_table_pane = pn.Column(
             pn.pane.Markdown("### Raw Data Table Preview\n*Select a dataset from the catalog sidebar to view raw data and cycle summary.*"),
             sizing_mode="stretch_width",
@@ -670,14 +691,16 @@ class KabalApp:
             self.editor.set_active_plot_type(active_type)
             self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
 
-            if current_tab in ("Profiles", "dQ/dV"):
+            if current_tab in ("Profiles", "dQ/dV", "Efficiency"):
                 comp_eids = self.sidebar.selected_comparison_experiment_ids
                 if not comp_eids and self.editor.selected_id:
                     comp_eids = [self.editor.selected_id]
                 if current_tab == "Profiles":
                     self.profiles_view.set_comparison_experiments(comp_eids)
-                else:
+                elif current_tab == "dQ/dV":
                     self.dqdv_view.set_comparison_experiments(comp_eids)
+                elif current_tab == "Efficiency":
+                    self.efficiency_view.set_comparison_experiments(comp_eids)
 
         self.main_tabs.param.watch(on_tab_switch, "active")
 
@@ -712,28 +735,27 @@ class KabalApp:
             )
             self._data_raw_table_pane.append(raw_card)
 
-            if "half_cycle" in df.columns:
-                summary_rows = []
-                for hc, group in df.groupby("half_cycle"):
-                    t_start = float(group["time_s"].iloc[0]) if "time_s" in group.columns else 0.0
-                    t_end = float(group["time_s"].iloc[-1]) if "time_s" in group.columns else 0.0
-                    v_min = float(group["voltage_V"].min()) if "voltage_V" in group.columns else 0.0
-                    v_max = float(group["voltage_V"].max()) if "voltage_V" in group.columns else 0.0
-                    cap_mAh = float(group["capacity_Ah"].iloc[-1] * 1000.0) if "capacity_Ah" in group.columns else 0.0
-                    is_chg = (group["current_A"] > 0).sum() >= (group["current_A"] < 0).sum() if "current_A" in group.columns else True
-                    summary_rows.append({
-                        "Half-Cycle": hc,
-                        "Type": "Charge" if is_chg else "Discharge",
-                        "Duration (s)": round(t_end - t_start, 2),
-                        "Capacity (mAh)": round(cap_mAh, 4),
-                        "Min V": round(v_min, 4),
-                        "Max V": round(v_max, 4),
-                    })
-                if summary_rows:
-                    sum_df = pd.DataFrame(summary_rows)
+            if "cycle" in df.columns:
+                first_hc = meta.first_half_cycle if meta else None
+                act_mass = None
+                area = None
+                if self.catalog:
+                    exp = self.catalog.get_experiment_for_dataset(dataset_id)
+                    if exp:
+                        act_mass = exp.get("active_mass_g")
+                        area = exp.get("area_cm2")
+
+                sum_df, _rows = compute_cycle_summary(
+                    df,
+                    first_half_cycle=first_hc,
+                    capacity_mode="nominal",
+                    active_mass_g=act_mass,
+                    area_cm2=area,
+                )
+                if not sum_df.empty:
                     summary_card = pn.Card(
                         pn.pane.DataFrame(sum_df, sizing_mode="stretch_width", styles={"overflow-x": "auto"}),
-                        title="Cycle / Half-Cycle Summary",
+                        title=f"Cycle / Half-Cycle Summary ({len(sum_df)} cycles)",
                         collapsed=False,
                         header_background="#f1f5f9",
                         header_color="#0f172a",
@@ -1248,17 +1270,16 @@ class KabalApp:
             sizing_mode="stretch_width",
         )
 
-        # Center canvas: comparison chips bar on top, status alert, requirements banner, tabs
+        # Center canvas: comparison chips bar on top, status alert, tabs
         canvas_layout = pn.Column(
             self._comparison_bar,
             self._status_alert,
-            self.banner.panel(),
             self.main_tabs,
             sizing_mode="stretch_both",
         )
 
         # Main area: Center Canvas + Right Properties panel
-        main_layout = pn.Row(
+        self.main_layout = pn.Row(
             canvas_layout,
             self.properties_sidebar.panel(),
             sizing_mode="stretch_both",
@@ -1313,7 +1334,7 @@ class KabalApp:
         self.template = pn.template.FastListTemplate(
             title="Kabal — Straight to the insight",
             sidebar=[sidebar_layout],
-            main=[main_layout],
+            main=[self.main_layout],
             header=[header_row],
             header_background="#1f3a5f",
             theme_toggle=False,

@@ -439,6 +439,21 @@ class CatalogManager:
         exp["members"] = self.get_experiment_members(experiment_id)
         return exp
 
+    def get_experiment_for_dataset(self, dataset_id: str) -> dict[str, Any] | None:
+        """Fetch the parent experiment for a dataset (whether a member or merged dataset)."""
+        row = self.con.execute(
+            "SELECT experiment_id FROM experiment_members WHERE dataset_id = ? LIMIT 1",
+            [dataset_id],
+        ).fetchone()
+        if not row or not row[0]:
+            row = self.con.execute(
+                "SELECT experiment_id FROM experiments WHERE merged_dataset_id = ? LIMIT 1",
+                [dataset_id],
+            ).fetchone()
+        if row and row[0]:
+            return self.get_experiment(row[0])
+        return None
+
     def list_experiments(
         self,
         batch: str | None = None,

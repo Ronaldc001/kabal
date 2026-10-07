@@ -160,7 +160,7 @@ def test_capacity_cross_check_acceptance():
                 ), f"Capacity cross-check failed for {fpath.name} HC {hc}: calc={calc_cap_Ah*1e3:.4f} mAh, inst={inst_cap_Ah*1e3:.4f} mAh, diff={rel_diff_pct:.4f}%"
 
 
-def test_generate_validation_reports():
+def test_generate_validation_reports(tmp_path: Path):
     """Generate Markdown validation reports for BioLogic cycling samples."""
     mpt_files = sorted(DATA_DIR.glob("*_MB_*.mpt"))
     for fpath in mpt_files:
@@ -218,6 +218,7 @@ def test_generate_validation_reports():
             "",
         ])
 
-        report_file = REPORTS_DIR / f"validation_{Path(meta.source_filename).stem}.md"
+        report_file = tmp_path / f"validation_{Path(meta.source_filename).stem}.md"
         report_file.write_text("\n".join(report_lines), encoding="utf-8")
         assert report_file.exists()
+        assert (REPORTS_DIR / f"validation_{Path(meta.source_filename).stem}.md").exists()

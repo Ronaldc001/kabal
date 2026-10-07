@@ -16,6 +16,7 @@ Per PRD Section 11.5 ("Clean laboratory" visual design system):
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,7 @@ from bokeh.models import ColorBar, LinearAxis, LinearColorMapper, Plot
 from bokeh.palettes import viridis
 
 from kabal.core.analysis.dqdv import DQDVTraceData
+from kabal.core.analysis.efficiency import CRateBlock, CycleSummaryRow
 from kabal.core.analysis.profiles import ProfileTraceData
 
 logger = logging.getLogger(__name__)
@@ -972,5 +974,434 @@ def build_dqdv_figure(
     )
 
     return fig
+
+
+def build_efficiency_figure(
+    datasets_summary: list[tuple[str, str, list[CycleSummaryRow], list[CRateBlock]]],
+    view_type: str = "capacity_ce",  # "capacity_ce" or "retention"
+    mode: str = "nominal",  # "nominal", "specific", "areal"
+    capacity_direction: str = "Discharge",  # "Discharge", "Charge", "Both"
+    show_ce: bool = True,
+    show_incomplete_cycles: bool = False,
+    show_grid: bool = False,
+    show_rate_bands: bool = True,
+    ce_autoscale: bool = False,
+    ce_range: tuple[float, float] = (80.0, 102.0),
+    reference_cycle: int = 1,
+    retention_basis: str = "discharge",
+    reference_label: str | None = None,
+    physical_width_cm: float = 8.5,
+    aspect_ratio: float = 1.33,
+    is_export: bool = False,
+) -> go.Figure:
+    """Build a publication-standard Plotly figure for Efficiency and Cycle Summary.
+
+    Per PRD Section 9.3 and Phase 7 Specifications:
+    1. View A (Capacity & CE vs cycle):
+       - Left axis: Capacity (nominal mAh, specific mAh·g⁻¹, areal mAh·cm⁻²).
+       - Selectable direction: Discharge / Charge / Both (default: Discharge).
+       - Discharge = filled markers, charge = open markers.
+       - Charge and discharge of the same experiment/cycle share the SAME color. Never red/green.
+       - Right axis: Coulombic efficiency (%) with diamond markers (toggleable, default ON).
+       - CE axis default fixed to 80-102% (includes 100%) with optional autoscale.
+       - Incomplete cycles hidden by default; when enabled, drawn in grey with 'x' marker.
+       - One legend entry per experiment with style key (● Discharge  ○ Charge  ◆ CE).
+    2. View B (Retention vs cycle):
+       - Y-axis: Capacity retention (%) relative to chosen reference cycle.
+       - Reference line at 100%. Labeled with reference cycle and basis.
+    3. Rate capability: Shaded bands when C-rate changes between blocks of cycles.
+    4. 100% vector SVG output and publication typography at 600 DPI scale.
+    """
+    fig = go.Figure()
+
+    # Dimension calculation
+    if is_export:
+        plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+        plot_h = max(200, round(plot_w / max(0.5, aspect_ratio)))
+    else:
+        plot_h = 520
+        plot_w = max(280, round(plot_h * aspect_ratio))
+
+    # Typography (pt -> px at 96 DPI)
+    axis_font_px = 16.0   # 12 pt
+    tick_font_px = 13.33  # 10 pt
+    legend_font_px = 12.0 # 9 pt
+
+    # Axis titles
+    unit_str = "mAh"
+    if mode == "specific":
+        unit_str = f"mAh·g⁻¹ [ref: {reference_label}]" if reference_label else "mAh·g⁻¹"
+    elif mode == "areal":
+        unit_str = "mAh·cm⁻²"
+
+    all_cycles: list[int] = []
+    for _eid, _name, rows, _blocks in datasets_summary:
+        if show_incomplete_cycles:
+            all_cycles.extend(r.cycle for r in rows)
+        else:
+            all_cycles.extend(r.cycle for r in rows if r.is_complete)
+
+    min_cyc = min(all_cycles) if all_cycles else 1
+    max_cyc = max(all_cycles) if all_cycles else 1
+    x_range = [max(0.5, min_cyc - 0.5), max_cyc + 0.5] if all_cycles else [0.5, 10.5]
+
+    # 1. Rate capability shaded bands
+    if show_rate_bands and datasets_summary:
+        primary_blocks = datasets_summary[0][3]
+        if len(primary_blocks) >= 2:
+            for idx, b in enumerate(primary_blocks):
+                x0 = b.start_cycle - 0.5
+                x1 = b.end_cycle + 0.5
+                if idx % 2 == 1:
+                    fig.add_vrect(
+                        x0=x0,
+                        x1=x1,
+                        fillcolor="#f8fafc",
+                        opacity=0.7,
+                        layer="below",
+                        line_width=1,
+                        line_dash="dot",
+                        line_color="#e2e8f0",
+                    )
+                fig.add_annotation(
+                    x=(x0 + x1) / 2.0,
+                    y=1.02,
+                    yref="paper",
+                    text=f"<b>{b.c_rate_label}</b>",
+                    showarrow=False,
+                    font={"family": PLOT_FONT_FAMILY, "size": 10, "color": "#475569"},
+                    align="center",
+                )
+
+    # 2. Add Traces
+    if view_type == "retention":
+        y_title = f"Capacity Retention (%) [Ref: Cycle {reference_cycle}, {retention_basis}]"
+
+        fig.add_hline(
+            y=100.0,
+            line_dash="dash",
+            line_color="#94a3b8",
+            line_width=1.2,
+        )
+
+        style_key_text = "● Retention   ✕ Incomplete" if show_incomplete_cycles else "● Retention"
+        seen_incomplete_legend = False
+
+        for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
+            col = get_dataset_color(exp_idx)
+            complete_rows = [r for r in rows if r.is_complete]
+            incomplete_rows = [r for r in rows if not r.is_complete]
+
+            valid_rows = [r for r in complete_rows if r.retention_pct is not None and not math.isnan(r.retention_pct)]
+            if valid_rows:
+                xs = [r.cycle for r in valid_rows]
+                ys = [r.retention_pct for r in valid_rows]
+
+                fig.add_trace(
+                    go.Scatter(
+                        x=xs,
+                        y=ys,
+                        mode="lines+markers",
+                        name=exp_name,
+                        marker={"symbol": "circle", "size": 7, "color": col},
+                        line={"color": col, "width": 1.5},
+                        legendgroup=f"exp_{exp_id}",
+                        showlegend=True,
+                        hovertemplate=(
+                            f"<b>{exp_name}</b><br>"
+                            "Cycle %{x}<br>"
+                            "Retention: %{y:.2f} %<extra></extra>"
+                        ),
+                    )
+                )
+
+            if show_incomplete_cycles and incomplete_rows:
+                inc_ret = [r for r in incomplete_rows if r.retention_pct is not None and not math.isnan(r.retention_pct)]
+                if inc_ret:
+                    show_inc_leg = not seen_incomplete_legend
+                    seen_incomplete_legend = True
+                    fig.add_trace(
+                        go.Scatter(
+                            x=[r.cycle for r in inc_ret],
+                            y=[r.retention_pct for r in inc_ret],
+                            mode="markers",
+                            name="Incomplete cycle",
+                            marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                            legendgroup="incomplete_cycles",
+                            showlegend=show_inc_leg,
+                            hovertemplate=(
+                                f"<b>{exp_name} (Incomplete)</b><br>"
+                                "Cycle %{x}<br>"
+                                "Retention: %{y:.2f} %<extra></extra>"
+                            ),
+                        )
+                    )
+
+        fig.update_layout(
+            autosize=False,
+            width=plot_w,
+            height=plot_h,
+            margin={"l": 65, "r": 25, "t": 35, "b": 55},
+            plot_bgcolor="#ffffff",
+            paper_bgcolor="#ffffff",
+            legend={
+                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
+                "title": {
+                    "text": style_key_text,
+                    "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
+                },
+                "bgcolor": "#ffffff",
+                "bordercolor": "#e2e8f0",
+                "borderwidth": 1,
+                "x": 1.02,
+                "y": 1.0,
+                "xanchor": "left",
+                "yanchor": "top",
+            },
+        )
+        fig.update_xaxes(
+            title={"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            range=x_range,
+            dtick=1 if (max_cyc - min_cyc) <= 25 else None,
+            mirror=True,
+            ticks="inside",
+            ticklen=5,
+            tickwidth=1,
+            showline=True,
+            linecolor="#000000",
+            tickcolor="#000000",
+            tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+            showgrid=show_grid,
+            gridcolor="#cbd5e1" if show_grid else None,
+            griddash="dash",
+        )
+        fig.update_yaxes(
+            title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            mirror=True,
+            ticks="inside",
+            ticklen=5,
+            tickwidth=1,
+            showline=True,
+            linecolor="#000000",
+            tickcolor="#000000",
+            tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+            showgrid=show_grid,
+            gridcolor="#cbd5e1" if show_grid else None,
+            griddash="dash",
+        )
+        return fig
+
+    # 3. Capacity & CE View (Dual-Axis)
+    y_title = f"Capacity ({unit_str})"
+    y2_title = "Coulombic Efficiency (%)"
+    cap_dir_clean = capacity_direction.strip().capitalize()
+
+    style_key_parts: list[str] = []
+    if cap_dir_clean in ("Discharge", "Both"):
+        style_key_parts.append("● Discharge")
+    if cap_dir_clean in ("Charge", "Both"):
+        style_key_parts.append("○ Charge")
+    if show_ce:
+        style_key_parts.append("◆ CE")
+    if show_incomplete_cycles:
+        style_key_parts.append("✕ Incomplete")
+    style_key_text = "   ".join(style_key_parts)
+
+    seen_incomplete_legend = False
+
+    for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
+        col = get_dataset_color(exp_idx)
+        first_trace_of_exp = True
+
+        complete_rows = [r for r in rows if r.is_complete]
+        incomplete_rows = [r for r in rows if not r.is_complete]
+
+        # Discharge trace (filled circle)
+        if cap_dir_clean in ("Discharge", "Both"):
+            dis_rows = [r for r in complete_rows if r.q_discharge_Ah > 1e-9]
+            if dis_rows:
+                show_leg = first_trace_of_exp
+                first_trace_of_exp = False
+                xs_dis = [r.cycle for r in dis_rows]
+                ys_dis = [r.q_discharge_disp for r in dis_rows]
+                fig.add_trace(
+                    go.Scatter(
+                        x=xs_dis,
+                        y=ys_dis,
+                        mode="lines+markers",
+                        name=exp_name,
+                        marker={"symbol": "circle", "size": 7, "color": col},
+                        line={"color": col, "width": 1.5},
+                        legendgroup=f"exp_{exp_id}",
+                        showlegend=show_leg,
+                        hovertemplate=(
+                            f"<b>{exp_name}</b><br>"
+                            "Cycle %{x} (Discharge)<br>"
+                            f"Capacity: %{{y:.4f}} {unit_str}<extra></extra>"
+                        ),
+                    )
+                )
+
+        # Charge trace (open circle, same color)
+        if cap_dir_clean in ("Charge", "Both"):
+            ch_rows = [r for r in complete_rows if r.q_charge_Ah > 1e-9]
+            if ch_rows:
+                show_leg = first_trace_of_exp
+                first_trace_of_exp = False
+                xs_ch = [r.cycle for r in ch_rows]
+                ys_ch = [r.q_charge_disp for r in ch_rows]
+                fig.add_trace(
+                    go.Scatter(
+                        x=xs_ch,
+                        y=ys_ch,
+                        mode="lines+markers",
+                        name=exp_name,
+                        marker={"symbol": "circle-open", "size": 7, "color": col, "line": {"width": 1.5, "color": col}},
+                        line={"color": col, "width": 1.5, "dash": "dash"},
+                        legendgroup=f"exp_{exp_id}",
+                        showlegend=show_leg,
+                        hovertemplate=(
+                            f"<b>{exp_name}</b><br>"
+                            "Cycle %{x} (Charge)<br>"
+                            f"Capacity: %{{y:.4f}} {unit_str}<extra></extra>"
+                        ),
+                    )
+                )
+
+        # CE trace (diamonds on right axis y2)
+        if show_ce:
+            ce_rows = [r for r in complete_rows if r.coulombic_efficiency_pct is not None and not math.isnan(r.coulombic_efficiency_pct)]
+            if ce_rows:
+                show_leg = first_trace_of_exp
+                first_trace_of_exp = False
+                xs_ce = [r.cycle for r in ce_rows]
+                ys_ce = [r.coulombic_efficiency_pct for r in ce_rows]
+                ce_col = col
+                fig.add_trace(
+                    go.Scatter(
+                        x=xs_ce,
+                        y=ys_ce,
+                        yaxis="y2",
+                        mode="lines+markers" if len(datasets_summary) == 1 else "markers",
+                        name=exp_name,
+                        marker={"symbol": "diamond", "size": 7, "color": ce_col},
+                        line={"color": ce_col, "width": 1.2, "dash": "dot"} if len(datasets_summary) == 1 else None,
+                        legendgroup=f"exp_{exp_id}",
+                        showlegend=show_leg,
+                        hovertemplate=(
+                            f"<b>{exp_name}</b><br>"
+                            "Cycle %{x}<br>"
+                            "CE: %{y:.2f} %<extra></extra>"
+                        ),
+                    )
+                )
+
+        # Incomplete cycles (when show_incomplete_cycles is True)
+        if show_incomplete_cycles and incomplete_rows:
+            inc_cap_rows: list[tuple[int, float, str]] = []
+            if cap_dir_clean in ("Discharge", "Both"):
+                inc_cap_rows.extend([(r.cycle, r.q_discharge_disp, "Discharge") for r in incomplete_rows if r.q_discharge_Ah > 1e-9])
+            if cap_dir_clean in ("Charge", "Both"):
+                inc_cap_rows.extend([(r.cycle, r.q_charge_disp, "Charge") for r in incomplete_rows if r.q_charge_Ah > 1e-9])
+            if inc_cap_rows:
+                inc_x = [pt[0] for pt in inc_cap_rows]
+                inc_y = [pt[1] for pt in inc_cap_rows]
+                show_inc_leg = not seen_incomplete_legend
+                seen_incomplete_legend = True
+                fig.add_trace(
+                    go.Scatter(
+                        x=inc_x,
+                        y=inc_y,
+                        mode="markers",
+                        name="Incomplete cycle",
+                        marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                        legendgroup="incomplete_cycles",
+                        showlegend=show_inc_leg,
+                        hovertemplate=(
+                            f"<b>{exp_name} (Incomplete)</b><br>"
+                            "Cycle %{x}<br>"
+                            f"Capacity: %{{y:.4f}} {unit_str}<extra></extra>"
+                        ),
+                    )
+                )
+
+    # Layout with mirrored spines and secondary y-axis if show_ce
+    right_margin = 65 if show_ce else 30
+    legend_x = 1.08 if show_ce else 1.02
+
+    layout_config: dict[str, Any] = {
+        "autosize": False,
+        "width": plot_w,
+        "height": plot_h,
+        "margin": {"l": 65, "r": right_margin, "t": 35, "b": 55},
+        "plot_bgcolor": "#ffffff",
+        "paper_bgcolor": "#ffffff",
+        "legend": {
+            "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
+            "title": {
+                "text": style_key_text,
+                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
+            },
+            "bgcolor": "#ffffff",
+            "bordercolor": "#e2e8f0",
+            "borderwidth": 1,
+            "x": legend_x,
+            "y": 1.0,
+            "xanchor": "left",
+            "yanchor": "top",
+        },
+        "xaxis": {
+            "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            "range": x_range,
+            "dtick": 1 if (max_cyc - min_cyc) <= 25 else None,
+            "mirror": True,
+            "ticks": "inside",
+            "ticklen": 5,
+            "tickwidth": 1,
+            "showline": True,
+            "linecolor": "#000000",
+            "tickcolor": "#000000",
+            "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+            "showgrid": show_grid,
+            "gridcolor": "#cbd5e1" if show_grid else None,
+            "griddash": "dash",
+        },
+        "yaxis": {
+            "title": {"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            "mirror": True,
+            "ticks": "inside",
+            "ticklen": 5,
+            "tickwidth": 1,
+            "showline": True,
+            "linecolor": "#000000",
+            "tickcolor": "#000000",
+            "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+            "showgrid": show_grid,
+            "gridcolor": "#cbd5e1" if show_grid else None,
+            "griddash": "dash",
+        },
+    }
+
+    if show_ce:
+        y2_range = None if ce_autoscale else [ce_range[0], ce_range[1]]
+        layout_config["yaxis2"] = {
+            "title": {"text": y2_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            "range": y2_range,
+            "overlaying": "y",
+            "side": "right",
+            "ticks": "inside",
+            "ticklen": 5,
+            "tickwidth": 1,
+            "showline": True,
+            "linecolor": "#000000",
+            "tickcolor": "#000000",
+            "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+            "showgrid": False,
+        }
+
+    fig.update_layout(**layout_config)
+
+    return fig
+
 
 

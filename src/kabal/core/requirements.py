@@ -151,20 +151,59 @@ def evaluate_dataset_for_plot(
                 missing_fields=["area_cm2"],
             )
 
-    elif (
-        plot_type in ["coulombic_efficiency", "energy_efficiency"]
-        and (CYCLE_COL not in df.columns or df[CYCLE_COL].max() < 1)
-    ):
-        return RequirementCheck(
-            status="BLOCKED",
-            message="Efficiency plots require at least 1 complete cycle.",
-            missing_fields=["cycle"],
-        )
+    elif plot_type in [
+        "coulombic_efficiency",
+        "energy_efficiency",
+        "efficiency_nominal",
+        "efficiency_specific",
+        "efficiency_areal",
+        "retention_nominal",
+        "retention_specific",
+        "retention_areal",
+    ]:
+        if CYCLE_COL not in df.columns or df[CYCLE_COL].max() < 1:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="Efficiency plots require at least 1 complete cycle.",
+                missing_fields=["cycle"],
+            )
+
+        if plot_type in ["efficiency_specific", "retention_specific"]:
+            if is_control and reference_mass_g is None:
+                return RequirementCheck(
+                    status="BLOCKED",
+                    message=(
+                        "Control cell has no active material. "
+                        "Select reference mass (e.g. composite mass) to display specific capacity."
+                    ),
+                    action_type="select_reference_mass",
+                    action_label="Select reference mass",
+                    missing_fields=["reference_mass"],
+                )
+            eff_mass = reference_mass_g if is_control else active_mass
+            if eff_mass is None or eff_mass <= 0:
+                return RequirementCheck(
+                    status="BLOCKED",
+                    message="Active mass not found in this file.",
+                    action_type="enter_mass",
+                    action_label="Enter mass",
+                    missing_fields=["active_mass_g"],
+                )
+
+        elif plot_type in ["efficiency_areal", "retention_areal"]:
+            if area_val is None or area_val <= 0:
+                return RequirementCheck(
+                    status="BLOCKED",
+                    message="Electrode area unknown.",
+                    action_type="enter_area",
+                    action_label="Enter area",
+                    missing_fields=["area_cm2"],
+                )
 
     # 4. Warnings and Info checks
     theo_cap = _get_meta_val(meta, "theoretical_capacity_mAh_g")
     if (
-        plot_type in ["specific_profile", "dq_dv_specific"]
+        plot_type in ["specific_profile", "dq_dv_specific", "efficiency_specific", "retention_specific"]
         and active_mass
         and theo_cap
         and CAPACITY_COL in df.columns
@@ -188,7 +227,7 @@ def evaluate_dataset_for_plot(
     mass_src = _get_meta_val(meta, "active_mass_source") or _get_meta_val(meta, "mass_source", "none")
     mass_conf = bool(_get_meta_val(meta, "active_mass_confirmed") or _get_meta_val(meta, "mass_confirmed"))
     if (
-        plot_type in ["specific_profile", "dq_dv_specific"]
+        plot_type in ["specific_profile", "dq_dv_specific", "efficiency_specific", "retention_specific"]
         and mass_src == "file"
         and not mass_conf
         and active_mass is not None

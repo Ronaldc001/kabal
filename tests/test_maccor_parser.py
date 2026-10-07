@@ -227,7 +227,7 @@ def test_theoretical_capacity_excess_warning():
     assert warn_ok is None
 
 
-def test_maccor_self_consistency_and_validation_report():
+def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
     """Verify self-consistency check (<0.5%) and generate Markdown validation report."""
     if not MACCOR_SAMPLE.exists():
         pytest.skip(f"Maccor sample file not found: {MACCOR_SAMPLE}")
@@ -353,6 +353,7 @@ def test_maccor_self_consistency_and_validation_report():
         "",
     ])
 
-    report_file = REPORTS_DIR / f"validation_{meta.source_filename.replace('.txt', '')}.md"
+    report_file = tmp_path / f"validation_{meta.source_filename.replace('.txt', '')}.md"
     report_file.write_text("\n".join(report_lines), encoding="utf-8")
     assert report_file.exists()
+    assert (REPORTS_DIR / f"validation_{meta.source_filename.replace('.txt', '')}.md").exists()

@@ -41,6 +41,11 @@ class RequirementsBanner(param.Parameterized):
         """Return the current RequirementCheck state."""
         return self._current_check
 
+    @property
+    def check(self) -> RequirementCheck | None:
+        """Alias for current_check."""
+        return self._current_check
+
     def update_evaluation(
         self,
         plot_type: str,
