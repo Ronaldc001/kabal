@@ -135,6 +135,22 @@ def evaluate_dataset_for_plot(
                 missing_fields=["active_mass_g"],
             )
 
+    elif plot_type == "dq_dv_areal":
+        if HALF_CYCLE_COL not in df.columns or df[HALF_CYCLE_COL].max() < 1:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="dQ/dV requires at least 1 complete CC half-cycle.",
+                missing_fields=["half_cycle"],
+            )
+        if area_val is None or area_val <= 0:
+            return RequirementCheck(
+                status="BLOCKED",
+                message="Electrode area unknown.",
+                action_type="enter_area",
+                action_label="Enter area",
+                missing_fields=["area_cm2"],
+            )
+
     elif (
         plot_type in ["coulombic_efficiency", "energy_efficiency"]
         and (CYCLE_COL not in df.columns or df[CYCLE_COL].max() < 1)
@@ -325,7 +341,7 @@ def get_field_status(
         if val is not None and val > 0:
             return "AMBER", f"From file header ({val} cm²), unconfirmed"
         # Area is missing: only RED if currently active plot requires it
-        if active_plot_type == "areal_profile":
+        if active_plot_type in ("areal_profile", "dq_dv_areal"):
             return "RED", "Missing and required for areal capacity"
         return "NORMAL", "Optional"
 

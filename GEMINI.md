@@ -22,5 +22,5 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 5 — Profiles.
+Phase 6 — dQ/dV complete. Next: Phase 7 — Efficiency & Cycle Summary.
 

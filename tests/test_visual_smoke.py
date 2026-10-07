@@ -364,3 +364,39 @@ def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
     assert "✓" not in (inactive_eval["beforeContent"] or "")
 
 
+def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
+    page: Page, app_server: str
+) -> None:
+    """Verify dQ/dV tab renders plot, displays peak table, and exports 100% vector SVG (<path> and no <image>)."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Click dQ/dV tab
+    tab_btn = page.locator(".bk-tab").filter(has_text="dQ/dV").first
+    tab_btn.click()
+    page.wait_for_timeout(1500)
+
+    # Verify dQ/dV Plotly graph is rendered on screen
+    expect(page.locator(".kabal-dqdv-plot, .js-plotly-plot").first).to_be_visible(timeout=10000)
+
+    # Verify Peak Tracking Table is visible
+    expect(page.locator("text=Peak Tracking Table").first).to_be_visible(timeout=10000)
+
+    # Verify Properties panel has switched to dQ/dV controls and Download SVG button is visible
+    svg_btn = page.locator("button:has-text('Download SVG')").first
+    expect(svg_btn).to_be_visible(timeout=10000)
+
+    # Trigger SVG download in the browser and intercept via Playwright
+    with page.expect_download(timeout=10000) as download_info:
+        svg_btn.click()
+
+    download = download_info.value
+    download_path = download.path()
+    svg_content = Path(download_path).read_text(encoding="utf-8")
+
+    # Assert vector SVG structure: contains <path> elements and zero raster <image>
+    assert "<path" in svg_content, "Exported dQ/dV SVG must contain vector <path> elements"
+    assert "<image" not in svg_content, "Exported dQ/dV SVG must NOT contain raster <image> elements"
+
+
+

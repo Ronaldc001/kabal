@@ -36,6 +36,7 @@ from kabal.ui.dialogs import (
     can_use_native_dialogs,
     is_codespaces,
 )
+from kabal.ui.dqdv_view import DQDVView
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
@@ -66,7 +67,12 @@ class KabalApp:
             catalog=None,
             on_banner_action=self._on_banner_action_requested,
         )
+        self.dqdv_view = DQDVView(
+            catalog=None,
+            on_banner_action=self._on_banner_action_requested,
+        )
         self.properties_sidebar.set_profiles_view(self.profiles_view)
+        self.properties_sidebar.set_dqdv_view(self.dqdv_view)
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
@@ -246,6 +252,7 @@ class KabalApp:
         self.editor.catalog = self.catalog
         self.properties_sidebar.set_catalog(self.catalog)
         self.profiles_view.set_catalog(self.catalog)
+        self.dqdv_view.set_catalog(self.catalog)
         self.import_dialog.catalog = self.catalog
         self.import_dialog.import_service = self.import_service
 
@@ -257,6 +264,7 @@ class KabalApp:
             self.editor.set_selection(first_eid, "experiment")
             self.properties_sidebar.set_active_experiment(first_eid)
             self.profiles_view.set_comparison_experiments([first_eid])
+            self.dqdv_view.set_comparison_experiments([first_eid])
 
         # Update header with high-contrast active project title (Rule 7)
         self._project_title_pane.object = (
@@ -441,11 +449,12 @@ class KabalApp:
             self.banner.update_evaluation(active_tab_type, datasets)
             self._update_data_tab(selected_ids[0] if selected_ids else None)
 
-            # Update comparison experiments in Profiles tab
+            # Update comparison experiments in Profiles and dQ/dV tabs
             comp_eids = self.sidebar.selected_comparison_experiment_ids
             if not comp_eids and self.editor.selected_id:
                 comp_eids = [self.editor.selected_id]
             self.profiles_view.set_comparison_experiments(comp_eids)
+            self.dqdv_view.set_comparison_experiments(comp_eids)
         except Exception as e:
             logger.exception("Error updating dataset selection")
             self.notify_error(f"Selection update error: {e}")
@@ -459,6 +468,7 @@ class KabalApp:
                 comp_eids = self.sidebar.selected_comparison_experiment_ids
                 if not comp_eids:
                     self.profiles_view.set_comparison_experiments([item_id])
+                    self.dqdv_view.set_comparison_experiments([item_id])
                 exp = self.catalog.get_experiment(item_id) if self.catalog else None
                 if exp and exp.get("merged_dataset_id"):
                     self._update_data_tab(exp["merged_dataset_id"])
@@ -484,7 +494,15 @@ class KabalApp:
     def _on_banner_action_requested(self, action_type: str | None) -> None:
         """Focus the corresponding field in the metadata editor when banner button clicked."""
         try:
-            if action_type in ["enter_mass", "confirm_mass"] and self.sidebar.selected_dataset_ids:
+            self.main_tabs.active = 0
+            target_eid = self.properties_sidebar.active_experiment_id or (
+                self.sidebar.selected_comparison_experiment_ids[0]
+                if self.sidebar.selected_comparison_experiment_ids
+                else None
+            )
+            if target_eid:
+                self.editor.set_selection(target_eid, "experiment")
+            elif self.sidebar.selected_dataset_ids:
                 first_id = self.sidebar.selected_dataset_ids[0]
                 self.editor.set_selection(first_id, "dataset")
         except Exception as e:
@@ -522,9 +540,21 @@ class KabalApp:
     def _get_active_tab_plot_type(self) -> str:
         """Map active tab index to plot requirement type."""
         idx = self.main_tabs.active
-        if idx in (0, 1):  # 0: Metadata, 1: Profiles
+        if idx == 0:  # Metadata
+            return "nominal_profile"
+        elif idx == 1:  # Profiles
+            mode = getattr(self.profiles_view, "capacity_mode", "nominal")
+            if mode == "specific":
+                return "specific_profile"
+            elif mode == "areal":
+                return "areal_profile"
             return "nominal_profile"
         elif idx == 2:  # dQ/dV
+            mode = getattr(self.dqdv_view, "capacity_mode", "nominal")
+            if mode == "specific":
+                return "dq_dv_specific"
+            elif mode == "areal":
+                return "dq_dv_areal"
             return "dq_dv_nominal"
         elif idx == 3:  # Efficiency
             return "coulombic_efficiency"
@@ -534,11 +564,7 @@ class KabalApp:
         """Build main analysis tabs with Metadata tab as the first tab."""
         metadata_content = self.editor.panel()
         profiles_content = self.profiles_view.panel()
-
-        dqdv_content = pn.Column(
-            pn.pane.Markdown("### Differential Capacity (dQ/dV)\n*Plots will arrive in Phase 6.*"),
-            sizing_mode="stretch_both",
-        )
+        dqdv_content = self.dqdv_view.panel()
         efficiency_content = pn.Column(
             pn.pane.Markdown("### Efficiency & Cycle Summary\n*Plots will arrive in Phase 7.*"),
             sizing_mode="stretch_both",
@@ -580,11 +606,14 @@ class KabalApp:
             self.editor.set_active_plot_type(active_type)
             self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
 
-            if current_tab == "Profiles":
+            if current_tab in ("Profiles", "dQ/dV"):
                 comp_eids = self.sidebar.selected_comparison_experiment_ids
                 if not comp_eids and self.editor.selected_id:
                     comp_eids = [self.editor.selected_id]
-                self.profiles_view.set_comparison_experiments(comp_eids)
+                if current_tab == "Profiles":
+                    self.profiles_view.set_comparison_experiments(comp_eids)
+                else:
+                    self.dqdv_view.set_comparison_experiments(comp_eids)
 
         self.main_tabs.param.watch(on_tab_switch, "active")
 

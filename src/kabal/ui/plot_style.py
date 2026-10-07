@@ -23,6 +23,7 @@ import plotly.graph_objects as go
 from bokeh.models import ColorBar, LinearAxis, LinearColorMapper, Plot
 from bokeh.palettes import viridis
 
+from kabal.core.analysis.dqdv import DQDVTraceData
 from kabal.core.analysis.profiles import ProfileTraceData
 
 logger = logging.getLogger(__name__)
@@ -583,4 +584,393 @@ def build_profile_figure(
     )
 
     return fig
+
+
+def build_dqdv_figure(
+    traces: list[DQDVTraceData],
+    is_single_exp: bool = True,
+    mode: str = "nominal",
+    show_grid: bool = False,
+    show_raw_overlay: bool = False,
+    show_peaks: bool = True,
+    discharge_negative: bool = True,
+    use_webgl: bool = False,
+    physical_width_cm: float = 8.5,
+    aspect_ratio: float = 1.33,
+    is_export: bool = False,
+    reference_label: str | None = None,
+    title: str | None = None,
+    comparison_info: list[dict[str, Any]] | None = None,
+    cycle_label: str | None = None,
+) -> go.Figure:
+    """Build a publication-standard Plotly figure for differential capacity (dQ/dV).
+
+    Per Phase 6 Requirements:
+    1. Axes: x = Voltage (V), including negative voltages (e.g. -0.6 to 2.4 V vs Li-In); never clipped at 0.
+       y = dQ/dV in current mode units (nominal mAh/V, specific mAh·g⁻¹·V⁻¹, areal mAh·cm⁻²·V⁻¹).
+    2. Honesty about smoothing: raw (unsmoothed) dQ/dV overlaid in light grey behind smoothed curve.
+    3. Traces: 100% vector go.Scatter on export (no embedded raster <image>).
+    4. Single experiment: Viridis colormap by cycle with colorbar.
+    5. Multiple experiments: Okabe-Ito colorblind palette per experiment.
+    6. Peak detection: diamond markers on detected peaks when enabled.
+    7. WYSIWYG shape: on-screen adopts chosen aspect_ratio preset matching publication style.
+    """
+    fig = go.Figure()
+
+    # Dimension calculation
+    if is_export:
+        plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+        plot_h = max(200, round(plot_w / max(0.5, aspect_ratio)))
+    else:
+        plot_h = 520
+        plot_w = max(280, round(plot_h * aspect_ratio))
+
+    # Typography (fixed physical pt converted to CSS px at 96 DPI)
+    title_font_px = 16.0  # 12 pt
+    axis_font_px = 16.0   # 12 pt
+    tick_font_px = 13.33  # 10 pt
+    legend_font_px = 12.0 # 9 pt
+
+    # Axis titles
+    x_title = "Voltage (V)"
+    if mode == "specific":
+        y_title = f"dQ/dV (mAh·g⁻¹·V⁻¹ [ref: {reference_label}])" if reference_label else "dQ/dV (mAh·g⁻¹·V⁻¹)"
+    elif mode == "areal":
+        y_title = "dQ/dV (mAh·cm⁻²·V⁻¹)"
+    else:
+        y_title = "dQ/dV (mAh/V)"
+
+    unit_str = "mAh/V" if mode == "nominal" else ("mAh·g⁻¹·V⁻¹" if mode == "specific" else "mAh·cm⁻²·V⁻¹")
+
+    # Autoscale calculation including negative voltages
+    if traces and any(len(t.voltage_V) > 0 for t in traces):
+        valid_traces = [t for t in traces if len(t.voltage_V) > 0]
+        min_v = float(min(np.min(t.voltage_V) for t in valid_traces))
+        max_v = float(max(np.max(t.voltage_V) for t in valid_traces))
+        v_span = max(0.05, max_v - min_v)
+        x_range = [min_v - 0.05 * v_span, max_v + 0.05 * v_span]
+
+        # Y-range considering smoothed (and raw if overlay is active)
+        all_y_min = []
+        all_y_max = []
+        for t in valid_traces:
+            all_y_min.append(float(np.min(t.dq_dv)))
+            all_y_max.append(float(np.max(t.dq_dv)))
+            if show_raw_overlay and len(t.dq_dv_raw) > 0:
+                all_y_min.append(float(np.min(t.dq_dv_raw)))
+                all_y_max.append(float(np.max(t.dq_dv_raw)))
+
+        min_y = min(all_y_min)
+        max_y = max(all_y_max)
+        y_span = max(0.01, max_y - min_y)
+        y_range = [min_y - 0.05 * y_span, max_y + 0.05 * y_span]
+    else:
+        x_range = [-1.0, 4.0]
+        y_range = [-1.0, 10.0]
+
+    # Select trace class: for export ALWAYS go.Scatter (vector); on screen go.Scatter unless use_webgl
+    scatter_cls = go.Scatter if (is_export or not use_webgl) else go.Scattergl
+
+    annotations: list[dict[str, Any]] = []
+
+    # 1. Raw unsmoothed overlay (if requested)
+    if show_raw_overlay:
+        for t in traces:
+            if len(t.voltage_V) == 0 or len(t.dq_dv_raw) == 0:
+                continue
+            fig.add_trace(
+                scatter_cls(
+                    x=t.voltage_V,
+                    y=t.dq_dv_raw,
+                    mode="lines",
+                    line={"color": "#cbd5e1", "width": 1.0, "dash": "solid"},
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+
+    # 2. Smoothed curves
+    if is_single_exp:
+        cycles = [t.cycle for t in traces] if traces else [1]
+        min_c = min(cycles) if cycles else 1
+        max_c = max(cycles) if cycles else 1
+
+        for t in traces:
+            if len(t.voltage_V) == 0:
+                continue
+            color = get_cycle_color(t.cycle, min_c, max_c)
+            dash_style = "solid" if t.direction == "charge" else "dash"
+            custom_data = np.column_stack([
+                np.full(len(t.voltage_V), t.display_name),
+                np.full(len(t.voltage_V), t.cycle),
+                np.full(len(t.voltage_V), t.direction),
+                np.full(len(t.voltage_V), unit_str),
+            ])
+
+            fig.add_trace(
+                scatter_cls(
+                    x=t.voltage_V,
+                    y=t.dq_dv,
+                    mode="lines",
+                    line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": dash_style},
+                    showlegend=False,
+                    customdata=custom_data,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br>"
+                        "Cycle %{customdata[1]} · %{customdata[2]}<br>"
+                        "Voltage: %{x:.4f} V<br>"
+                        "dQ/dV: %{y:.4f} %{customdata[3]}<extra></extra>"
+                    ),
+                )
+            )
+
+            # Peak markers
+            if show_peaks and t.peaks:
+                p_v = [p.voltage_V for p in t.peaks]
+                p_y = [p.height for p in t.peaks]
+                fig.add_trace(
+                    go.Scatter(
+                        x=p_v,
+                        y=p_y,
+                        mode="markers",
+                        marker={
+                            "symbol": "diamond",
+                            "size": 8,
+                            "color": color,
+                            "line": {"color": "#0f172a", "width": 1},
+                        },
+                        showlegend=False,
+                        customdata=np.column_stack([
+                            np.full(len(p_v), t.cycle),
+                            np.full(len(p_v), t.direction),
+                            np.full(len(p_v), unit_str),
+                        ]),
+                        hovertemplate=(
+                            "<b>Peak (Cycle %{customdata[0]} · %{customdata[1]})</b><br>"
+                            "Voltage: %{x:.4f} V<br>"
+                            "dQ/dV: %{y:.4f} %{customdata[2]}<extra></extra>"
+                        ),
+                    )
+                )
+
+        # Continuous ColorBar for single experiment
+        if max_c > min_c:
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="markers",
+                    marker={
+                        "colorscale": PLOTLY_VIRIDIS_TRUNCATED,
+                        "cmin": min_c,
+                        "cmax": max_c,
+                        "colorbar": {
+                            "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px}},
+                            "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px},
+                            "thickness": 14,
+                            "len": 0.85,
+                            "outlinewidth": 1,
+                            "outlinecolor": "#000000",
+                        },
+                        "showscale": True,
+                    },
+                    showlegend=False,
+                    hoverinfo="none",
+                )
+            )
+
+        # Style key annotation
+        annotations.append(
+            {
+                "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
+                "showarrow": False,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.98,
+                "y": 1.04,
+                "xanchor": "right",
+                "yanchor": "bottom",
+                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
+            }
+        )
+
+    else:
+        # Multiple experiments: Okabe-Ito palette per experiment, legendgroup
+        seen_exp_legend: set[str] = set()
+
+        if comparison_info:
+            exp_order = [str(info.get("experiment_id", "")) for info in comparison_info]
+            exp_name_map = {
+                str(info.get("experiment_id", "")): str(info.get("display_name", ""))
+                for info in comparison_info
+                if info.get("display_name")
+            }
+        else:
+            exp_order = list(dict.fromkeys(t.experiment_id for t in traces))
+            exp_name_map = {}
+
+        for t in traces:
+            if len(t.voltage_V) == 0:
+                continue
+            exp_idx = exp_order.index(t.experiment_id) if t.experiment_id in exp_order else 0
+            color = get_dataset_color(exp_idx)
+            dash_style = "solid" if t.direction == "charge" else "dash"
+            show_leg = t.experiment_id not in seen_exp_legend
+            if show_leg:
+                seen_exp_legend.add(t.experiment_id)
+
+            exp_display = exp_name_map.get(t.experiment_id) or t.display_name
+            custom_data = np.column_stack([
+                np.full(len(t.voltage_V), exp_display),
+                np.full(len(t.voltage_V), t.cycle),
+                np.full(len(t.voltage_V), t.direction),
+                np.full(len(t.voltage_V), unit_str),
+            ])
+
+            fig.add_trace(
+                scatter_cls(
+                    x=t.voltage_V,
+                    y=t.dq_dv,
+                    mode="lines",
+                    line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": dash_style},
+                    name=exp_display,
+                    legendgroup=t.experiment_id,
+                    showlegend=show_leg,
+                    customdata=custom_data,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br>"
+                        "Cycle %{customdata[1]} · %{customdata[2]}<br>"
+                        "Voltage: %{x:.4f} V<br>"
+                        "dQ/dV: %{y:.4f} %{customdata[3]}<extra></extra>"
+                    ),
+                )
+            )
+
+            # Peak markers
+            if show_peaks and t.peaks:
+                p_v = [p.voltage_V for p in t.peaks]
+                p_y = [p.height for p in t.peaks]
+                fig.add_trace(
+                    go.Scatter(
+                        x=p_v,
+                        y=p_y,
+                        mode="markers",
+                        marker={
+                            "symbol": "diamond",
+                            "size": 8,
+                            "color": color,
+                            "line": {"color": "#0f172a", "width": 1},
+                        },
+                        legendgroup=t.experiment_id,
+                        showlegend=False,
+                        customdata=np.column_stack([
+                            np.full(len(p_v), exp_display),
+                            np.full(len(p_v), t.cycle),
+                            np.full(len(p_v), t.direction),
+                            np.full(len(p_v), unit_str),
+                        ]),
+                        hovertemplate=(
+                            "<b>Peak: %{customdata[0]} (Cycle %{customdata[1]} · %{customdata[2]})</b><br>"
+                            "Voltage: %{x:.4f} V<br>"
+                            "dQ/dV: %{y:.4f} %{customdata[3]}<extra></extra>"
+                        ),
+                    )
+                )
+
+        if comparison_info:
+            for idx, info in enumerate(comparison_info):
+                eid = str(info.get("experiment_id", ""))
+                dname = info.get("display_name") or eid
+                if eid not in seen_exp_legend:
+                    color = get_dataset_color(idx)
+                    missing_name = f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
+                    fig.add_trace(
+                        go.Scatter(
+                            x=[None],
+                            y=[None],
+                            mode="lines",
+                            line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": "solid"},
+                            name=missing_name,
+                            legendgroup=eid,
+                            showlegend=True,
+                            hoverinfo="none",
+                        )
+                    )
+
+        annotations.append(
+            {
+                "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
+                "showarrow": False,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.02,
+                "y": 1.04,
+                "xanchor": "left",
+                "yanchor": "bottom",
+                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
+            }
+        )
+
+    # Layout styling with Clean Laboratory publication standard
+    fig.update_layout(
+        template="simple_white",
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        font={"family": PLOT_FONT_FAMILY, "color": "#000000"},
+        title={
+            "text": title or "",
+            "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
+        } if title else None,
+        width=plot_w,
+        height=plot_h,
+        autosize=False,
+        margin={"l": 65, "r": 70, "t": 45, "b": 55},
+        annotations=annotations,
+        legend={
+            "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
+            "bgcolor": "#ffffff",
+            "bordercolor": "#e2e8f0",
+            "borderwidth": 1,
+            "x": 1.02,
+            "y": 1.0,
+            "xanchor": "left",
+            "yanchor": "top",
+        },
+    )
+
+    # Full box mirrored axes with inward ticks
+    fig.update_xaxes(
+        title={"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        range=x_range,
+        mirror=True,
+        ticks="inside",
+        ticklen=5,
+        tickwidth=1,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+    )
+
+    fig.update_yaxes(
+        title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        range=y_range,
+        mirror=True,
+        ticks="inside",
+        ticklen=5,
+        tickwidth=1,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+    )
+
+    return fig
+
 

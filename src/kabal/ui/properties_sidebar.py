@@ -23,6 +23,7 @@ from typing import Any
 import panel as pn
 import param
 
+from kabal.core.analysis.dqdv import convert_smoothing_window_to_points
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -238,6 +239,74 @@ class PropertiesSidebar(param.Parameterized):
             margin=(0, 0, 6, 0),
         )
 
+        # dQ/dV state and widgets
+        self._dqdv_view: Any = None
+        self._detected_resolution_V: float | None = None
+
+        self._dqdv_delta_v_input = pn.widgets.FloatInput(
+            name="Grid Step ΔV (mV)",
+            value=1.0,
+            step=0.5,
+            start=0.1,
+            end=20.0,
+            sizing_mode="stretch_width",
+        )
+        self._dqdv_resolution_hint_pane = pn.pane.HTML(
+            "",
+            sizing_mode="stretch_width",
+        )
+        self._dqdv_smoothing_check = pn.widgets.Checkbox(
+            name="Savitzky–Golay Smoothing",
+            value=True,
+        )
+        self._dqdv_window_input = pn.widgets.FloatInput(
+            name="Smoothing Window (mV)",
+            value=10.0,
+            step=1.0,
+            start=1.0,
+            end=100.0,
+            sizing_mode="stretch_width",
+        )
+        self._dqdv_effective_window_pane = pn.pane.HTML(
+            "<div style='font-size:11px; color:#475569; margin-top:-2px; margin-bottom:6px;'>Effective window: <b>11.0 mV</b> (11 points)</div>",
+            sizing_mode="stretch_width",
+        )
+        self._dqdv_order_input = pn.widgets.IntInput(
+            name="Polynomial Order",
+            value=3,
+            step=1,
+            start=1,
+            end=5,
+            sizing_mode="stretch_width",
+        )
+        self._dqdv_raw_overlay_check = pn.widgets.Checkbox(
+            name="Overlay raw (unsmoothed) dQ/dV",
+            value=False,
+        )
+        self._dqdv_discharge_sign_select = pn.widgets.RadioButtonGroup(
+            name="Discharge Sign",
+            options=["Negative", "Absolute"],
+            value="Negative",
+            sizing_mode="stretch_width",
+            button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._dqdv_trim_ir_check = pn.widgets.Checkbox(
+            name="Trim Initial IR Jump",
+            value=True,
+        )
+        self._dqdv_track_peaks_check = pn.widgets.Checkbox(
+            name="Track Peaks & Show Table",
+            value=True,
+        )
+        self._dqdv_peak_prominence_input = pn.widgets.FloatInput(
+            name="Peak Prominence",
+            value=None,
+            step=0.01,
+            placeholder="Auto (5% span)",
+            sizing_mode="stretch_width",
+        )
+
         self._setup_export_callbacks()
         self._setup_profile_control_watchers()
 
@@ -260,6 +329,54 @@ class PropertiesSidebar(param.Parameterized):
         if pv and hasattr(pv, "on_cycle_bounds_changed"):
             pv.on_cycle_bounds_changed = self.update_cycle_bounds
         self._sync_to_profiles_view()
+
+    def set_dqdv_view(self, dv: Any) -> None:
+        """Attach reference to active DQDVView."""
+        self._dqdv_view = dv
+        if dv and hasattr(dv, "on_cycle_bounds_changed"):
+            dv.on_cycle_bounds_changed = self.update_cycle_bounds
+        if dv and hasattr(dv, "on_resolution_detected"):
+            dv.on_resolution_detected = self.update_dqdv_resolution_hint
+        self._sync_to_dqdv_view()
+
+    def update_dqdv_resolution_hint(self, res_V: float) -> None:
+        """Update suggested resolution from dataset."""
+        self._detected_resolution_V = res_V
+        self._refresh_resolution_hint_display()
+
+    def _refresh_resolution_hint_display(self) -> None:
+        """Render resolution hint and step-finer warning."""
+        if self._detected_resolution_V is None:
+            self._dqdv_resolution_hint_pane.object = ""
+            return
+        res_mV = self._detected_resolution_V * 1000.0
+        cur_delta_mV = float(self._dqdv_delta_v_input.value or 1.0)
+        warning_html = ""
+        if cur_delta_mV < 0.2 * res_mV:
+            warning_html = (
+                "<div style='font-size:11px; color:#b91c1c; margin-top:2px; font-weight:500;'>"
+                "⚠️ Step is much finer than data resolution; risk of staircase artifacts."
+                "</div>"
+            )
+        self._dqdv_resolution_hint_pane.object = (
+            f"<div style='font-size:11px; color:#475569; margin-top:-2px; margin-bottom:4px;'>"
+            f"Data resolution: ~<b>{res_mV:.2f} mV</b> (suggested)"
+            f"{warning_html}"
+            f"</div>"
+        )
+
+    def _update_dqdv_effective_window_display(self) -> None:
+        """Calculate and display effective Savitzky-Golay smoothing window."""
+        delta_V_V = max(1e-4, float(self._dqdv_delta_v_input.value or 1.0) / 1000.0)
+        w_mV = max(1.0, float(self._dqdv_window_input.value or 10.0))
+        order = int(self._dqdv_order_input.value or 3)
+        pts = convert_smoothing_window_to_points(w_mV, delta_V_V=delta_V_V, polyorder=order)
+        eff_mV = pts * (delta_V_V * 1000.0)
+        self._dqdv_effective_window_pane.object = (
+            f"<div style='font-size:11px; color:#475569; margin-top:-2px; margin-bottom:6px;'>"
+            f"Effective window: <b>{eff_mV:.1f} mV</b> ({pts} points)"
+            f"</div>"
+        )
 
     def update_cycle_bounds(self, max_cycle: int) -> None:
         """Update single cycle slider bounds and label based on available dataset cycles."""
@@ -296,7 +413,7 @@ class PropertiesSidebar(param.Parameterized):
             code="""
 function findPlotEl(root) {
     if (!root) return null;
-    const el = root.querySelector && (root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
+    const el = root.querySelector && (root.querySelector('.kabal-dqdv-plot .js-plotly-plot') || root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
     if (el) return el;
     const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
     for (const child of children) {
@@ -311,7 +428,7 @@ var plotEl = findPlotEl(document.body);
 if (plotEl && window.Plotly) {
     var w = Math.round(window.__kabal_export_width_px || 321);
     var h = Math.round(window.__kabal_export_height_px || 241);
-    var fn = window.__kabal_export_filename || "profile_vector";
+    var fn = window.__kabal_export_filename || "export_vector";
     window.Plotly.downloadImage(plotEl, {
         format: 'svg',
         width: w,
@@ -326,7 +443,7 @@ if (plotEl && window.Plotly) {
             code="""
 function findPlotEl(root) {
     if (!root) return null;
-    const el = root.querySelector && (root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
+    const el = root.querySelector && (root.querySelector('.kabal-dqdv-plot .js-plotly-plot') || root.querySelector('.kabal-profile-plot .js-plotly-plot') || root.querySelector('.js-plotly-plot'));
     if (el) return el;
     const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
     for (const child of children) {
@@ -341,7 +458,7 @@ var plotEl = findPlotEl(document.body);
 if (plotEl && window.Plotly) {
     var w = Math.round(window.__kabal_export_width_px || 321);
     var h = Math.round(window.__kabal_export_height_px || 241);
-    var fn = window.__kabal_export_filename || "profile_600dpi";
+    var fn = window.__kabal_export_filename || "export_600dpi";
     window.Plotly.downloadImage(plotEl, {
         format: 'png',
         width: w,
@@ -354,26 +471,29 @@ if (plotEl && window.Plotly) {
         )
 
     def _setup_profile_control_watchers(self) -> None:
-        """Watch widget changes and synchronize with ProfilesView."""
-        def on_change(_event: Any = None) -> None:
-            self._sync_to_profiles_view()
+        """Watch widget changes and synchronize with active view."""
+        def sync_active_view(_event: Any = None) -> None:
+            if self.active_tab == "Profiles":
+                self._sync_to_profiles_view()
+            elif self.active_tab == "dQ/dV":
+                self._sync_to_dqdv_view()
 
-        self._mode_select.param.watch(on_change, "value")
-        self._ref_mass_select.param.watch(on_change, "value")
-        self._cycle_input.param.watch(on_change, "value")
-        self._segments_check.param.watch(on_change, "value")
-        self._grid_check.param.watch(on_change, "value")
-        self._custom_w_input.param.watch(on_change, "value")
+        self._mode_select.param.watch(sync_active_view, "value")
+        self._ref_mass_select.param.watch(sync_active_view, "value")
+        self._cycle_input.param.watch(sync_active_view, "value")
+        self._segments_check.param.watch(sync_active_view, "value")
+        self._grid_check.param.watch(sync_active_view, "value")
+        self._custom_w_input.param.watch(sync_active_view, "value")
 
         def on_aspect_change(event: Any) -> None:
             if event.new == "Custom (W:H)":
                 self._custom_aspect_input.visible = True
             else:
                 self._custom_aspect_input.visible = False
-            self._sync_to_profiles_view()
+            sync_active_view()
 
         self._aspect_select.param.watch(on_aspect_change, "value")
-        self._custom_aspect_input.param.watch(lambda _e: self._sync_to_profiles_view(), "value")
+        self._custom_aspect_input.param.watch(lambda _e: sync_active_view(), "value")
 
         def on_cycle_mode_change(event: Any) -> None:
             mode = event.new
@@ -387,14 +507,14 @@ if (plotEl && window.Plotly) {
             elif mode == "Custom":
                 self._single_cycle_container.visible = False
                 self._custom_cycle_container.visible = True
-            self._sync_to_profiles_view()
+            sync_active_view()
 
         self._cycle_mode_select.param.watch(on_cycle_mode_change, "value")
 
         def on_slider_change(event: Any) -> None:
             self._single_cycle_slider.name = f"Cycle {event.new} of {self._single_cycle_slider.end}"
             if self._cycle_mode_select.value == "Single":
-                self._sync_to_profiles_view()
+                sync_active_view()
 
         self._single_cycle_slider.param.watch(on_slider_change, "value")
 
@@ -414,9 +534,26 @@ if (plotEl && window.Plotly) {
                 self._custom_w_input.visible = True
             else:
                 self._custom_w_input.visible = False
-            self._sync_to_profiles_view()
+            sync_active_view()
 
         self._export_preset.param.watch(on_preset_change, "value")
+
+        # dQ/dV specific watchers
+        def on_dqdv_change(_event: Any = None) -> None:
+            self._update_dqdv_effective_window_display()
+            self._refresh_resolution_hint_display()
+            if self.active_tab == "dQ/dV":
+                self._sync_to_dqdv_view()
+
+        self._dqdv_delta_v_input.param.watch(on_dqdv_change, "value")
+        self._dqdv_smoothing_check.param.watch(on_dqdv_change, "value")
+        self._dqdv_window_input.param.watch(on_dqdv_change, "value")
+        self._dqdv_order_input.param.watch(on_dqdv_change, "value")
+        self._dqdv_raw_overlay_check.param.watch(on_dqdv_change, "value")
+        self._dqdv_discharge_sign_select.param.watch(on_dqdv_change, "value")
+        self._dqdv_trim_ir_check.param.watch(on_dqdv_change, "value")
+        self._dqdv_track_peaks_check.param.watch(on_dqdv_change, "value")
+        self._dqdv_peak_prominence_input.param.watch(on_dqdv_change, "value")
 
     def _update_ref_mass_options(self) -> None:
         """Populate reference mass choices for control cells from user-entered masses only."""
@@ -519,6 +656,83 @@ if (plotEl && window.Plotly) {
             aspect_ratio=aspect_val,
         )
 
+    def _sync_to_dqdv_view(self) -> None:
+        """Pass current widget values to the DQDVView."""
+        if not self._dqdv_view:
+            return
+
+        mode_val = "nominal"
+        if "Specific" in self._mode_select.value:
+            mode_val = "specific"
+        elif "Areal" in self._mode_select.value:
+            mode_val = "areal"
+
+        is_control = False
+        if self.catalog and self.active_experiment_id:
+            exp = self.catalog.get_experiment(self.active_experiment_id)
+            is_control = bool(exp and exp.get("cell_role") == "control")
+        self._ref_mass_select.visible = bool(is_control and mode_val == "specific" and self._ref_mass_select.options)
+
+        segs = [s.lower() for s in self._segments_check.value] if self._segments_check.value else ["charge", "discharge"]
+
+        if self._export_preset.value == "2 columns (17.8 cm)":
+            w_cm = 17.8
+        elif self._export_preset.value == "Custom (cm)":
+            w_cm = float(self._custom_w_input.value or 8.5)
+        else:
+            w_cm = 8.5
+
+        ref_val = float(self._ref_mass_select.value) if self._ref_mass_select.value else None
+        ref_label = None
+        if ref_val and self._ref_mass_select.options:
+            for k, v in self._ref_mass_select.options.items():
+                if v == ref_val:
+                    ref_label = k
+                    break
+
+        if self._cycle_mode_select.value == "All":
+            cycle_spec = "all"
+        elif self._cycle_mode_select.value == "Single":
+            cycle_spec = str(self._single_cycle_slider.value)
+        else:
+            cycle_spec = self._cycle_input.value.strip() or "all"
+
+        aspect_presets = {
+            "4:3": 4.0 / 3.0,
+            "3:2": 3.0 / 2.0,
+            "1:1": 1.0,
+            "16:9": 16.0 / 9.0,
+        }
+        aspect_val = aspect_presets.get(self._aspect_select.value, float(self._custom_aspect_input.value or 1.33))
+
+        delta_V_V = max(1e-4, float(self._dqdv_delta_v_input.value or 1.0) / 1000.0)
+        smoothing_window_mV = max(1.0, float(self._dqdv_window_input.value or 10.0))
+        savgol_order = int(self._dqdv_order_input.value or 3)
+        discharge_neg = self._dqdv_discharge_sign_select.value == "Negative"
+
+        self._update_dqdv_effective_window_display()
+        self._refresh_resolution_hint_display()
+
+        self._dqdv_view.set_controls(
+            capacity_mode=mode_val,
+            cycle_spec=cycle_spec,
+            step_types=tuple(segs),
+            delta_V_V=delta_V_V,
+            apply_smoothing=self._dqdv_smoothing_check.value,
+            smoothing_window_mV=smoothing_window_mV,
+            savgol_order=savgol_order,
+            show_raw_overlay=self._dqdv_raw_overlay_check.value,
+            discharge_negative=discharge_neg,
+            show_peaks=self._dqdv_track_peaks_check.value,
+            peak_prominence=self._dqdv_peak_prominence_input.value,
+            trim_ir=self._dqdv_trim_ir_check.value,
+            show_grid=self._grid_check.value,
+            reference_mass_g=ref_val,
+            reference_mass_label=ref_label,
+            physical_width_cm=w_cm,
+            aspect_ratio=aspect_val,
+        )
+
     def build_ui(self) -> None:
         """Render properties panel content depending on active tab."""
         self._panel.clear()
@@ -546,7 +760,13 @@ if (plotEl && window.Plotly) {
         )
         collapse_btn.on_click(lambda _e: self.toggle_collapsed())
 
-        header_title = "Profile Controls" if self.active_tab == "Profiles" else "Properties"
+        if self.active_tab == "Profiles":
+            header_title = "Profile Controls"
+        elif self.active_tab == "dQ/dV":
+            header_title = "dQ/dV Controls"
+        else:
+            header_title = "Properties"
+
         header_row = pn.Row(
             pn.pane.HTML(f"<h4 style='margin:0; color:#1f3a5f;'>{header_title}</h4>"),
             pn.Spacer(),
@@ -557,8 +777,83 @@ if (plotEl && window.Plotly) {
 
         if self.active_tab == "Profiles":
             self._render_profile_controls(header_row)
+            self._sync_to_profiles_view()
+        elif self.active_tab == "dQ/dV":
+            self._render_dqdv_controls(header_row)
+            self._sync_to_dqdv_view()
         else:
             self._render_experiment_actions(header_row)
+
+    def _render_dqdv_controls(self, header_row: pn.Row) -> None:
+        """Render controls and export options for dQ/dV tab."""
+        # 1. Display & Cycles Card
+        cycle_label_pane = pn.pane.HTML(
+            "<label style='font-weight: 500; font-size: 0.85rem; color: #1e293b; margin-top: 4px; display: block;'>"
+            "Cycle Selection"
+            "</label>"
+        )
+
+        display_card = pn.Card(
+            self._mode_select,
+            self._ref_mass_select,
+            cycle_label_pane,
+            self._cycle_mode_select,
+            self._single_cycle_container,
+            self._custom_cycle_container,
+            self._segments_check,
+            self._grid_check,
+            title="Display & Cycles",
+            collapsed=False,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 12, 0),
+        )
+
+        # 2. dQ/dV Parameters Card
+        dqdv_params_card = pn.Card(
+            self._dqdv_delta_v_input,
+            self._dqdv_resolution_hint_pane,
+            self._dqdv_smoothing_check,
+            self._dqdv_window_input,
+            self._dqdv_effective_window_pane,
+            self._dqdv_order_input,
+            self._dqdv_raw_overlay_check,
+            pn.pane.HTML(
+                "<label style='font-weight:500; font-size:0.85rem; color:#1e293b; margin-top:4px; display:block;'>"
+                "Discharge Sign"
+                "</label>"
+            ),
+            self._dqdv_discharge_sign_select,
+            self._dqdv_trim_ir_check,
+            self._dqdv_track_peaks_check,
+            self._dqdv_peak_prominence_input,
+            title="dQ/dV Parameters",
+            collapsed=False,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 12, 0),
+        )
+
+        # 3. Publication Export Card (reused)
+        export_card = pn.Card(
+            self._export_preset,
+            self._custom_w_input,
+            self._aspect_select,
+            self._custom_aspect_input,
+            self._svg_export_btn,
+            self._png_export_btn,
+            pn.pane.HTML(
+                "<div style='font-size:11px; color:#64748b; line-height:1.4; margin-top:4px;'>"
+                "• SVG: 100% vector paths, no rasterization.<br>"
+                "• PNG: Publication-standard 600 DPI.<br>"
+                "• Fixed font point sizes (12 pt axis, 10 pt ticks)."
+                "</div>"
+            ),
+            title="Publication Export",
+            collapsed=False,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 12, 0),
+        )
+
+        self._panel.extend([header_row, display_card, dqdv_params_card, export_card])
 
     def _render_profile_controls(self, header_row: pn.Row) -> None:
         """Render controls and export options for Profiles tab."""
