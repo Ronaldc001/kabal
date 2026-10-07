@@ -89,6 +89,20 @@ def can_use_native_dialogs() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+PROJECTS_DIR = Path("projects")
+
+
+def get_projects_dir() -> Path:
+    """Return projects directory inside the workspace, ensuring it exists."""
+    env_dir = os.environ.get("KABAL_PROJECTS_DIR")
+    if env_dir:
+        p = Path(env_dir).resolve()
+    else:
+        p = PROJECTS_DIR.resolve()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def _run_tkinter_dialog_subprocess(dialog_type: str, kwargs: dict) -> Any:
     """Run tkinter filedialog in a short-lived subprocess and return decoded result.
 

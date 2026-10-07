@@ -14,6 +14,7 @@ wheels/
 # Kabal Project & Data files
 *.batdb
 *.batdb.wal
+projects/
 logs/
 
 # Operating system files

@@ -12,6 +12,7 @@ Per PRD Section 11.1 and Phase 4 specifications:
 
 from __future__ import annotations
 
+import html
 import logging
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ from kabal.ui.dialogs import (
     ask_open_project_file,
     ask_save_project_copy,
     can_use_native_dialogs,
+    get_projects_dir,
     is_codespaces,
 )
 from kabal.ui.dqdv_view import DQDVView
@@ -181,7 +183,15 @@ class KabalApp:
     def create_new_project(self, target_path: str | Path | None = None) -> None:
         """Create and open a new .batdb project."""
         try:
-            p = target_path or ask_new_project_file()
+            if target_path is None:
+                if not can_use_native_dialogs():
+                    logger.info("New Project clicked (headless mode)")
+                    self._show_headless_new_project_dialog()
+                    return
+                logger.info("New Project clicked (native dialog mode)")
+                p = ask_new_project_file()
+            else:
+                p = target_path
             if not p:
                 return
 
@@ -201,7 +211,15 @@ class KabalApp:
     def open_project(self, file_path: str | Path | None = None) -> None:
         """Open an existing .batdb project."""
         try:
-            p = file_path or ask_open_project_file()
+            if file_path is None:
+                if not can_use_native_dialogs():
+                    logger.info("Open Project clicked (headless mode)")
+                    self._show_headless_open_project_dialog()
+                    return
+                logger.info("Open Project clicked (native dialog mode)")
+                p = ask_open_project_file()
+            else:
+                p = file_path
             if not p:
                 return
 
@@ -224,15 +242,32 @@ class KabalApp:
     def save_project_copy(self, target_path: str | Path | None = None) -> None:
         """Save a clean copy of the database to another location."""
         try:
-            if not self.db:
-                self.notify_warning("No active project to save.")
-                return
-
-            p = target_path or ask_save_project_copy()
+            if target_path is None:
+                if not can_use_native_dialogs():
+                    logger.info("Save Copy clicked (headless mode)")
+                    if not self.db:
+                        self.notify_warning("No active project to save.")
+                        return
+                    self._show_headless_save_copy_dialog()
+                    return
+                logger.info("Save Copy clicked (native dialog mode)")
+                if not self.db:
+                    self.notify_warning("No active project to save.")
+                    return
+                p = ask_save_project_copy()
+            else:
+                if not self.db:
+                    self.notify_warning("No active project to save.")
+                    return
+                p = target_path
             if not p:
                 return
 
             self.db.save_copy_as(p)
+            if self._download_btn:
+                self._download_btn.file = str(Path(p).resolve())
+                self._download_btn.filename = Path(p).name
+                self._download_btn.visible = True
             self.notify_success(f"Project copy saved to {Path(p).name}")
         except DialogError as e:
             logger.exception("Dialog error saving project copy")
@@ -240,6 +275,25 @@ class KabalApp:
         except Exception as e:
             logger.exception("Error saving project copy")
             self.notify_error(f"Could not save copy: {e}")
+
+    def show_log(self) -> None:
+        """Display the application log (native folder explorer or headless modal viewer)."""
+        if not can_use_native_dialogs():
+            logger.info("Show Log clicked (headless mode)")
+            self._show_headless_log_dialog()
+            return
+
+        logger.info("Show Log clicked (native mode)")
+        try:
+            opened = open_log_folder()
+            if opened:
+                self.notify_info(f"Opened log directory: {get_log_dir()}")
+            else:
+                logger.info("Could not launch native file explorer for logs; falling back to modal viewer")
+                self._show_headless_log_dialog()
+        except Exception:
+            logger.exception("Error opening log directory")
+            self._show_headless_log_dialog()
 
     def _init_project_state(self, path: Path) -> None:
         """Initialize state after opening/creating a project database."""
@@ -311,12 +365,16 @@ class KabalApp:
     def _trigger_import_files(self) -> None:
         """Handle Import Files action."""
         try:
+            if not can_use_native_dialogs():
+                logger.info("Import Files clicked (headless mode)")
+            else:
+                logger.info("Import Files clicked (native dialog mode)")
+
             if not self.db:
                 self.notify_warning("Please open or create a project first.")
                 return
 
             if can_use_native_dialogs():
-                logger.info("Triggered Import Files (native dialog)")
                 files = ask_import_files()
                 if files is None:
                     # Cancelled by user
@@ -341,12 +399,16 @@ class KabalApp:
     def _trigger_import_folder(self) -> None:
         """Handle Import Folder action."""
         try:
+            if not can_use_native_dialogs():
+                logger.info("Import Folder clicked (headless mode)")
+            else:
+                logger.info("Import Folder clicked (native dialog mode)")
+
             if not self.db:
                 self.notify_warning("Please open or create a project first.")
                 return
 
             if can_use_native_dialogs():
-                logger.info("Triggered Import Folder (native dialog)")
                 files = ask_import_folder()
                 if files is None:
                     # Cancelled by user
@@ -358,6 +420,8 @@ class KabalApp:
                     return
                 self.open_import_dialog_for_files(files)
             else:
+                self.import_dialog.modal.visible = True
+                self._action_modal.visible = False
                 self.import_dialog.open_browser_upload()
                 if self.template is not None and hasattr(self.template, "open_modal"):
                     self.template.open_modal()
@@ -901,6 +965,255 @@ class KabalApp:
         ])
         self._open_action_modal()
 
+    # =========================================================================
+    # Headless / Codespaces Browser Fallback Dialogs
+    # =========================================================================
+
+    def _show_headless_new_project_dialog(self) -> None:
+        """Display modal dialog to create a new project in headless/Codespaces mode."""
+        projects_dir = get_projects_dir()
+        name_input = pn.widgets.TextInput(
+            name="Project Name",
+            placeholder="e.g. my_battery_project",
+            value="",
+            sizing_mode="stretch_width",
+        )
+        error_pane = pn.pane.Markdown("", visible=False, styles={"color": "#dc2626", "font-size": "13px"})
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+        create_btn = pn.widgets.Button(name="Create Project", button_type="primary", width=130)
+
+        def on_create(_e: Any) -> None:
+            raw_name = name_input.value.strip()
+            if not raw_name:
+                error_pane.object = "⚠️ Please enter a project name."
+                error_pane.visible = True
+                return
+            clean_name = raw_name[:-6] if raw_name.lower().endswith(".batdb") else raw_name
+            clean_name = "".join(c for c in clean_name if c.isalnum() or c in ("-", "_", " ")).strip()
+            if not clean_name:
+                error_pane.object = "⚠️ Invalid project name. Use alphanumeric characters, dashes, or underscores."
+                error_pane.visible = True
+                return
+
+            target = projects_dir / f"{clean_name}.batdb"
+            self._close_action_modal()
+            self.create_new_project(target)
+
+        create_btn.on_click(on_create)
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown("### Create New Project"),
+            pn.pane.Markdown(
+                "Enter a project name. The database file will be created in the `projects/` folder inside your workspace."
+            ),
+            name_input,
+            error_pane,
+            pn.Row(pn.Spacer(), cancel_btn, create_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _show_headless_open_project_dialog(self) -> None:
+        """Display modal dialog to open a project from workspace projects/ or upload from PC."""
+        projects_dir = get_projects_dir()
+        existing_files = sorted(
+            [p for p in projects_dir.glob("*.batdb") if not p.name.endswith(".bak.batdb")],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+
+        modal_items: list[pn.viewable.Viewable] = [
+            pn.pane.Markdown("### Open Project"),
+        ]
+
+        if existing_files:
+            file_options = {f"{p.name} ({p.stat().st_size / 1024:.1f} KB)": p for p in existing_files}
+            project_select = pn.widgets.Select(
+                name="Existing Projects in workspace `projects/` folder:",
+                options=file_options,
+                sizing_mode="stretch_width",
+            )
+            open_btn = pn.widgets.Button(name="Open Project", button_type="primary", width=130)
+
+            def on_open_selected(_e: Any) -> None:
+                selected_path = project_select.value
+                if selected_path and Path(selected_path).is_file():
+                    self._close_action_modal()
+                    self.open_project(selected_path)
+
+            open_btn.on_click(on_open_selected)
+            modal_items.extend([
+                project_select,
+                pn.Row(open_btn, margin=(5, 0, 15, 0)),
+                pn.layout.Divider(),
+            ])
+        else:
+            modal_items.extend([
+                pn.pane.Markdown(
+                    "*No existing projects found in `projects/` folder.*",
+                    styles={"color": "#64748b", "font-style": "italic"},
+                ),
+                pn.layout.Divider(),
+            ])
+
+        file_input = pn.widgets.FileInput(accept=".batdb", sizing_mode="stretch_width")
+        upload_btn = pn.widgets.Button(name="Upload & Open", button_type="primary", disabled=True, width=140)
+
+        def on_file_selected(event: Any) -> None:
+            upload_btn.disabled = not bool(event.new)
+
+        file_input.param.watch(on_file_selected, "value")
+
+        def on_upload_open(_e: Any) -> None:
+            if not file_input.value:
+                return
+            fname = file_input.filename or "uploaded_project.batdb"
+            target_path = projects_dir / fname
+            try:
+                target_path.write_bytes(file_input.value)
+                logger.info("Saved uploaded project to %s", target_path)
+                self._close_action_modal()
+                self.open_project(target_path)
+            except Exception as e:
+                logger.exception("Failed to write uploaded .batdb file")
+                self.notify_error(f"Failed to upload project: {e}")
+
+        upload_btn.on_click(on_upload_open)
+
+        modal_items.extend([
+            pn.pane.Markdown("#### Or Upload a Project from your PC"),
+            pn.pane.Markdown("Select a `.batdb` file from your computer to upload to `projects/` and open."),
+            file_input,
+            pn.Row(upload_btn, margin=(5, 0, 10, 0)),
+            pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend(modal_items)
+        self._open_action_modal()
+
+    def _show_headless_save_copy_dialog(self) -> None:
+        """Display modal dialog to save a project copy in headless/Codespaces mode."""
+        if not self.db:
+            self.notify_warning("No active project to save.")
+            return
+
+        projects_dir = get_projects_dir()
+        cur_name = self.active_project_path.stem if self.active_project_path else "project"
+        name_input = pn.widgets.TextInput(
+            name="Copy Name",
+            value=f"{cur_name}_copy",
+            sizing_mode="stretch_width",
+        )
+        error_pane = pn.pane.Markdown("", visible=False, styles={"color": "#dc2626", "font-size": "13px"})
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+        save_btn = pn.widgets.Button(name="Save Copy", button_type="primary", width=120)
+
+        def on_save(_e: Any) -> None:
+            raw_name = name_input.value.strip()
+            if not raw_name:
+                error_pane.object = "⚠️ Please enter a copy name."
+                error_pane.visible = True
+                return
+            clean_name = raw_name[:-6] if raw_name.lower().endswith(".batdb") else raw_name
+            clean_name = "".join(c for c in clean_name if c.isalnum() or c in ("-", "_", " ")).strip()
+            if not clean_name:
+                error_pane.object = "⚠️ Invalid copy name."
+                error_pane.visible = True
+                return
+
+            target = projects_dir / f"{clean_name}.batdb"
+            try:
+                self.save_project_copy(target)
+                copy_download = pn.widgets.FileDownload(
+                    file=str(target.resolve()),
+                    filename=target.name,
+                    button_type="primary",
+                    label=f"Download {target.name}",
+                    sizing_mode="stretch_width",
+                )
+                done_btn = pn.widgets.Button(name="Done", button_type="default", width=100)
+                done_btn.on_click(lambda _ev: self._close_action_modal())
+
+                self._action_modal.clear()
+                self._action_modal.extend([
+                    pn.pane.Markdown("### Project Copy Saved ✓"),
+                    pn.pane.Markdown(
+                        f"Saved copy to `{target.name}` in workspace `projects/` folder.\n\n"
+                        "Click below to download it to your computer:"
+                    ),
+                    copy_download,
+                    pn.Row(pn.Spacer(), done_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+                ])
+            except Exception as exc:
+                logger.exception("Failed saving copy in headless dialog")
+                error_pane.object = f"⚠️ Failed to save copy: {exc}"
+                error_pane.visible = True
+
+        save_btn.on_click(on_save)
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown("### Save Project Copy"),
+            pn.pane.Markdown(
+                "Save a copy of the current project to the `projects/` folder in your workspace. "
+                "You can also download it to your PC using the **Download .batdb** button."
+            ),
+            name_input,
+            error_pane,
+            pn.Row(pn.Spacer(), cancel_btn, save_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _show_headless_log_dialog(self) -> None:
+        """Display last ~500 lines of application log in a modal viewer with download option."""
+        log_dir = get_log_dir()
+        log_file = log_dir / "kabal.log"
+
+        if log_file.is_file():
+            try:
+                with open(log_file, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()
+                tail_lines = lines[-500:] if len(lines) > 500 else lines
+                log_text = "".join(tail_lines)
+            except OSError as e:
+                log_text = f"Error reading log file: {e}"
+        else:
+            log_text = f"No log file found at {log_file}"
+
+        log_pane = pn.pane.HTML(
+            f"<pre style='background: #0f172a; color: #f8fafc; padding: 12px; border-radius: 6px; "
+            f"max-height: 380px; overflow-y: auto; font-size: 11px; font-family: monospace; white-space: pre-wrap;'>"
+            f"{html.escape(log_text)}</pre>",
+            sizing_mode="stretch_width",
+        )
+
+        download_btn = pn.widgets.FileDownload(
+            file=str(log_file) if log_file.is_file() else None,
+            filename="kabal.log",
+            button_type="primary",
+            label="Download Log",
+            width=130,
+            visible=log_file.is_file(),
+        )
+        close_btn = pn.widgets.Button(name="Close", button_type="default", width=100)
+        close_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown("### Application Log (Last 500 lines)"),
+            pn.pane.Markdown(f"`{log_file}`", styles={"color": "#64748b", "font-size": "12px", "margin-top": "-8px"}),
+            log_pane,
+            pn.Row(pn.Spacer(), download_btn, close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
     def _build_template(self) -> None:
         """Construct the FastListTemplate layout."""
         # Top toolbar action buttons
@@ -912,19 +1225,7 @@ class KabalApp:
         new_btn.on_click(lambda _e: self.create_new_project())
         open_btn.on_click(lambda _e: self.open_project())
         save_btn.on_click(lambda _e: self.save_project_copy())
-
-        def on_show_log(_e: Any) -> None:
-            try:
-                opened = open_log_folder()
-                if opened:
-                    self.notify_info(f"Opened log directory: {get_log_dir()}")
-                else:
-                    self.notify_info(f"Log directory: {get_log_dir()}")
-            except Exception as e:
-                logger.exception("Error opening log directory")
-                self.notify_error(f"Could not open log folder: {e}")
-
-        show_log_btn.on_click(on_show_log)
+        show_log_btn.on_click(lambda _e: self.show_log())
 
         header_row = pn.Row(
             pn.Row(new_btn, open_btn, save_btn, show_log_btn, margin=(5, 10, 0, 0)),
