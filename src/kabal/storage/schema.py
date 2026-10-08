@@ -81,6 +81,8 @@ SCHEMA_TABLE_STATEMENTS = [
         cell_id_confirmed BOOLEAN DEFAULT FALSE,
         channel VARCHAR,
         start_date VARCHAR,
+        start_date_source VARCHAR DEFAULT 'none',
+        start_date_confirmed BOOLEAN DEFAULT FALSE,
         merged_dataset_id VARCHAR,
         link_confidence DOUBLE DEFAULT 0.0,
         is_ambiguous BOOLEAN DEFAULT FALSE,
@@ -193,11 +195,13 @@ def init_database_schema(con: duckdb.DuckDBPyConnection) -> None:
         con.execute(stmt)
     for stmt in SCHEMA_INDEX_STATEMENTS:
         con.execute(stmt)
-    # Ensure reference electrode columns exist on existing databases
+    # Ensure reference electrode and start date columns exist on existing databases
     for col, dflt, col_type in [
         ("reference_electrode", "''", "VARCHAR"),
         ("reference_electrode_source", "'none'", "VARCHAR"),
         ("reference_electrode_confirmed", "FALSE", "BOOLEAN"),
+        ("start_date_source", "'none'", "VARCHAR"),
+        ("start_date_confirmed", "FALSE", "BOOLEAN"),
     ]:
         try:
             con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {dflt}")

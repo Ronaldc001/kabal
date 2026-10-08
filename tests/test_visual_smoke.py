@@ -552,6 +552,52 @@ def test_visual_smoke_cycle_table_modal_shows_visible_rows(
     page.wait_for_timeout(300)
 
 
+def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(
+    page: Page, app_server: str
+) -> None:
+    """Verify that clicking 'Edit experiment info' opens a side sheet (~520px wide) with no horizontal overflow."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+
+    # Click 'Edit experiment info' button
+    edit_btn = page.locator("button:has-text('Edit experiment info')").first
+    expect(edit_btn).to_be_visible(timeout=10000)
+    edit_btn.click()
+
+    # Side sheet header must be visible
+    page.wait_for_selector("h3:has-text('Edit Experiment Info')", timeout=10000)
+    header_el = page.locator("h3:has-text('Edit Experiment Info')").first
+    expect(header_el).to_be_visible(timeout=10000)
+
+    # Check side sheet container element width and overflow
+    side_sheet = page.locator(".kabal-edit-side-sheet").first
+    box = side_sheet.bounding_box()
+    assert box is not None, "Side sheet container missing bounding box"
+    assert box["width"] >= 500, f"Expected side sheet width >= 500 px, got {box['width']}"
+
+    # Evaluate scrollWidth vs clientWidth on the side sheet
+    overflow_info = side_sheet.evaluate(
+        """(el) => {
+            const hasContainerOverflow = el.scrollWidth > el.clientWidth + 2;
+            return {
+                scrollWidth: el.scrollWidth,
+                clientWidth: el.clientWidth,
+                hasOverflow: hasContainerOverflow
+            };
+        }"""
+    )
+    assert not overflow_info["hasOverflow"], (
+        f"Side sheet has horizontal overflow: scrollWidth={overflow_info['scrollWidth']}, "
+        f"clientWidth={overflow_info['clientWidth']}"
+    )
+
+    # Close side sheet
+    close_btn = page.locator("button:has-text('✕ Close')").first
+    expect(close_btn).to_be_visible(timeout=10000)
+    close_btn.click()
+    page.wait_for_timeout(300)
+
+
 
 
 

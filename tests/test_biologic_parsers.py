@@ -222,3 +222,46 @@ def test_generate_validation_reports(tmp_path: Path):
         report_file.write_text("\n".join(report_lines), encoding="utf-8")
         assert report_file.exists()
         assert (REPORTS_DIR / f"validation_{Path(meta.source_filename).stem}.md").exists()
+
+
+def test_biologic_mpr_start_date_matches_mpt():
+    """Verify that BioLogic .mpr parser extracts startdate matching .mpt Acquisition started on."""
+    from datetime import date
+
+    from kabal.core.linking import group_datasets_into_experiments
+    from kabal.core.parsers.biologic_mpr import _robust_parse_biologic_date
+
+    mpr_path = (
+        DATA_DIR
+        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
+    )
+    mpt_path = (
+        DATA_DIR
+        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    )
+
+    if not mpr_path.exists() or not mpt_path.exists():
+        pytest.skip("Sample files not found")
+
+    mpr_df, mpr_meta, _ = parse_biologic_mpr(mpr_path)
+    _mpt_df, mpt_meta, _ = parse_biologic_mpt(mpt_path)
+
+    # 1. Check MPR extracted start date
+    assert "startdate" in mpr_meta.header_extra
+    assert mpr_meta.header_extra["startdate"] == "2026-09-22"
+
+    # 2. Check MPT acquisition started on header
+    assert "acquisition_started_on" in mpt_meta.header_extra
+    # MPT header is "09/22/2026 17:36:55.466" -> date is 2026-09-22
+    assert "09/22/2026" in mpt_meta.header_extra["acquisition_started_on"]
+
+    # 3. Test robust parser on European day-first format (e.g. 16/09/26)
+    assert _robust_parse_biologic_date(b"16/09/26") == date(2026, 9, 16)
+    assert _robust_parse_biologic_date(b"09/22/26") == date(2026, 9, 22)
+
+    # 4. Grouping into an experiment sets start_date and start_date_source="file"
+    groups = group_datasets_into_experiments([(mpr_df, mpr_meta)])
+    assert len(groups) == 1
+    exp = groups[0]
+    assert exp.start_date == "2026-09-22"
+    assert exp.start_date_source == "file"

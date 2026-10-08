@@ -411,5 +411,18 @@ def get_field_status(
             return "AMBER", f"Suggested from filename ({val})"
         return "NORMAL", ""
 
+    elif field_name == "start_date":
+        confirmed = bool(d.get("start_date_confirmed", False))
+        source = d.get("start_date_source", "none")
+        val = d.get("start_date")
+
+        if confirmed or source == "user":
+            return "NORMAL", "Confirmed by user"
+        if source == "file" and val:
+            return "AMBER", f"From file ({val}), unconfirmed"
+        if val:
+            return "NORMAL", ""
+        return "NORMAL", "Acquisition start date"
+
     return "NORMAL", ""
 

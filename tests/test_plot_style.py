@@ -128,3 +128,95 @@ def test_charge_discharge_dash_convention():
     """Verify charge is solid, discharge is dashed, and neither relies on red/green."""
     assert CHARGE_LINE_DASH == "solid"
     assert DISCHARGE_LINE_DASH == [5, 4]
+
+
+def test_build_efficiency_figure_out_of_range_ce_clamped():
+    """Verify CE values outside ce_range are clamped with triangle markers and annotated."""
+    from kabal.core.analysis.efficiency import CycleSummaryRow
+    from kabal.ui.plot_style import build_efficiency_figure
+
+    # Cycle 1: 72.5% (below 80%), Cycle 2: 98.2% (in range), Cycle 3: 104.0% (above 102%)
+    row1 = CycleSummaryRow(
+        cycle=1,
+        c_rate_label="0.1C",
+        c_rate_numeric=0.1,
+        q_charge_Ah=0.001,
+        q_discharge_Ah=0.000725,
+        q_charge_disp=1.0,
+        q_discharge_disp=0.725,
+        e_charge_Wh=0.003,
+        e_discharge_Wh=0.002,
+        e_charge_disp=3.0,
+        e_discharge_disp=2.0,
+        coulombic_efficiency_pct=72.5,
+        energy_efficiency_pct=66.7,
+        retention_pct=100.0,
+        is_complete=True,
+        status="complete",
+    )
+    row2 = CycleSummaryRow(
+        cycle=2,
+        c_rate_label="0.1C",
+        c_rate_numeric=0.1,
+        q_charge_Ah=0.001,
+        q_discharge_Ah=0.000982,
+        q_charge_disp=1.0,
+        q_discharge_disp=0.982,
+        e_charge_Wh=0.003,
+        e_discharge_Wh=0.0029,
+        e_charge_disp=3.0,
+        e_discharge_disp=2.9,
+        coulombic_efficiency_pct=98.2,
+        energy_efficiency_pct=96.7,
+        retention_pct=100.0,
+        is_complete=True,
+        status="complete",
+    )
+    row3 = CycleSummaryRow(
+        cycle=3,
+        c_rate_label="0.1C",
+        c_rate_numeric=0.1,
+        q_charge_Ah=0.001,
+        q_discharge_Ah=0.00104,
+        q_charge_disp=1.0,
+        q_discharge_disp=1.04,
+        e_charge_Wh=0.003,
+        e_discharge_Wh=0.0031,
+        e_charge_disp=3.0,
+        e_discharge_disp=3.1,
+        coulombic_efficiency_pct=104.0,
+        energy_efficiency_pct=103.3,
+        retention_pct=100.0,
+        is_complete=True,
+        status="complete",
+    )
+
+    data = [("EXP-001", "Cell A", [row1, row2, row3], [])]
+    fig = build_efficiency_figure(
+        data,
+        show_ce=True,
+        ce_autoscale=False,
+        ce_range=(80.0, 102.0),
+    )
+
+    # Find the CE traces
+    ce_traces = [t for t in fig.data if t.yaxis == "y2"]
+    symbols = []
+    y_vals = []
+    for t in ce_traces:
+        if t.marker and t.marker.symbol:
+            symbols.append(t.marker.symbol)
+            y_vals.extend(t.y)
+
+    assert "triangle-down" in symbols
+    assert "triangle-up" in symbols
+    assert "diamond" in symbols
+
+    # Clamped values must be at the boundary
+    assert 80.0 in y_vals
+    assert 102.0 in y_vals
+    assert 98.2 in y_vals
+
+    # Check annotation
+    ann_texts = [a.text for a in fig.layout.annotations if a.text]
+    assert any("2 points outside CE range" in t for t in ann_texts)

@@ -361,8 +361,13 @@ class MetadataEditor(param.Parameterized):
         super().__init__(catalog=catalog, **params)
         self._panel = pn.Column(
             scroll=True,
-            sizing_mode="stretch_both",
-            styles={"overflow-y": "auto", "padding": "16px 20px"},
+            sizing_mode="stretch_width",
+            styles={
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "padding": "16px 20px",
+                "box-sizing": "border-box",
+            },
         )
         if not self.selected_id and self.catalog:
             exps = self.catalog.search_experiments()
@@ -691,9 +696,104 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
-        ident_grid = pn.Row(
-            pn.Column(nb_container, batch_container, sizing_mode="stretch_width"),
-            pn.Column(cell_container, channel_container, sizing_mode="stretch_width"),
+        # 1.5 Start Date (Acquisition start date)
+        start_date_val = exp.get("start_date") or ""
+        start_date_confirmed = bool(exp.get("start_date_confirmed"))
+        start_date_status, start_date_desc = get_field_status("start_date", exp)
+
+        start_date_input = pn.widgets.TextInput(
+            name="Start Date",
+            value=start_date_val,
+            placeholder="YYYY-MM-DD",
+            sizing_mode="stretch_width",
+        )
+        start_date_confirm_btn = pn.widgets.Button(
+            name="✓ Confirm",
+            button_type="warning" if start_date_status == "AMBER" else "default",
+            width=85,
+            disabled=start_date_confirmed or not start_date_val,
+            visible=start_date_status == "AMBER",
+            margin=(22, 0, 0, 5),
+        )
+
+        def on_start_date_change(event: Any) -> None:
+            new_val = event.new.strip() if event.new else None
+            self.catalog.update_experiment(
+                exp_id,
+                start_date=new_val,
+                start_date_confirmed=bool(new_val),
+                start_date_source="user" if new_val else "none",
+            )
+            self._show_toast()
+            self.refresh()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        start_date_input.param.watch(on_start_date_change, "value")
+
+        def on_confirm_start_date(_e: Any) -> None:
+            if start_date_input.value:
+                self.catalog.update_experiment(
+                    exp_id,
+                    start_date=start_date_input.value.strip(),
+                    start_date_confirmed=True,
+                    start_date_source="user",
+                )
+                self._show_toast("Start date confirmed ✓")
+                self.refresh()
+                if self.on_change_callback:
+                    self.on_change_callback()
+
+        start_date_confirm_btn.on_click(on_confirm_start_date)
+        start_date_subtext = self._make_subtext(
+            start_date_status, start_date_desc or "Acquisition start date (YYYY-MM-DD)"
+        )
+        start_date_container = pn.Column(
+            pn.Row(start_date_input, start_date_confirm_btn, sizing_mode="stretch_width"),
+            start_date_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{start_date_status.lower()}"],
+            sizing_mode="stretch_width",
+        )
+
+        # 1.6 Reference Electrode
+        ref_val = exp.get("reference_electrode") or ""
+        ref_input = pn.widgets.TextInput(
+            name="Reference Electrode",
+            value=ref_val,
+            placeholder="e.g. Li-In, Li/Li⁺ (optional)",
+            sizing_mode="stretch_width",
+        )
+
+        def on_ref_change(event: Any) -> None:
+            new_val = event.new.strip() if event.new else ""
+            self.catalog.update_experiment(
+                exp_id,
+                reference_electrode=new_val,
+                reference_electrode_confirmed=bool(new_val),
+                reference_electrode_source="user" if new_val else "none",
+            )
+            self._show_toast()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        ref_input.param.watch(on_ref_change, "value")
+        ref_subtext = pn.pane.HTML(
+            "<div class='kabal-field-subtext'>Optional reference electrode for voltage axis labels (e.g. Li-In)</div>"
+        )
+        ref_container = pn.Column(
+            ref_input,
+            ref_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+        ident_column = pn.Column(
+            nb_container,
+            batch_container,
+            cell_container,
+            channel_container,
+            start_date_container,
+            ref_container,
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
@@ -995,10 +1095,17 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
-        # Grid rows for Cell section (3 columns per row)
-        cell_grid_r1 = pn.Row(mass_container, comp_container, act_frac_container, sizing_mode="stretch_width")
-        cell_grid_r2 = pn.Row(area_container, theo_container, nom_container, sizing_mode="stretch_width")
-        cell_grid_r3 = pn.Row(role_container, pn.Spacer(), pn.Spacer(), sizing_mode="stretch_width")
+        cell_column = pn.Column(
+            mass_container,
+            comp_container,
+            act_frac_container,
+            area_container,
+            theo_container,
+            nom_container,
+            role_container,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 8, 0),
+        )
 
         # ---------------------------------------------------------
         # Section 3: Notes
@@ -1094,15 +1201,31 @@ class MetadataEditor(param.Parameterized):
 
             rep_btn.on_click(make_rep_handler(m_ds_id))
 
-            f_row = pn.Row(
-                pn.pane.HTML(f"<code class='kabal-mono' title='{fn}' style='font-size:0.85rem;'>{fn}</code>", width=250),
-                pn.pane.HTML(f"<span style='font-size:0.8rem; font-weight:600;'>{tech_label}</span>", width=70),
-                pn.pane.HTML(badge_html, width=120),
-                pn.pane.HTML(f"<span class='kabal-mono' style='font-size:0.8rem; color:#64748b;'>{f_hash}...</span>", width=110),
-                rep_btn,
+            f_row = pn.Column(
+                pn.Row(
+                    pn.pane.HTML(
+                        f"<code class='kabal-mono' title='{fn}' style='font-size:0.85rem; font-weight:600; word-break:break-all;'>{fn}</code>",
+                        sizing_mode="stretch_width",
+                    ),
+                    rep_btn,
+                    sizing_mode="stretch_width",
+                    styles={"align-items": "center"},
+                    margin=(0, 0, 4, 0),
+                ),
+                pn.Row(
+                    pn.pane.HTML(
+                        f"<span style='font-size:0.8rem; color:#475569;'><b>{tech_label}</b> · {f_hash}...</span>",
+                        margin=(0, 0, 0, 0),
+                    ),
+                    pn.Spacer(),
+                    pn.pane.HTML(badge_html, margin=(0, 0, 0, 0)),
+                    sizing_mode="stretch_width",
+                    styles={"align-items": "center"},
+                    margin=(0, 0, 0, 0),
+                ),
+                css_classes=["kabal-field-container", "kabal-field-normal"],
                 sizing_mode="stretch_width",
-                margin=(0, 0, 4, 0),
-                styles={"align-items": "center"},
+                margin=(0, 0, 6, 0),
             )
             file_rows.append(f_row)
 
@@ -1173,17 +1296,15 @@ class MetadataEditor(param.Parameterized):
             margin=(20, 0, 20, 0),
         )
 
-        # Assemble full form
+        # Assemble full form (single-column layout)
         elements: list[pn.viewable.Viewable] = [
             page_title,
             name_input,
             *conflict_elements,
             sec_ident_header,
-            ident_grid,
+            ident_column,
             sec_cell_header,
-            cell_grid_r1,
-            cell_grid_r2,
-            cell_grid_r3,
+            cell_column,
             sec_notes_header,
             *file_comment_elements,
             notes_container,

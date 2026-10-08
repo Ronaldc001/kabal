@@ -370,6 +370,8 @@ class ImportService:
                     cell_id_confirmed=grp.cell_id_confirmed,
                     channel=grp.channel,
                     start_date=grp.start_date,
+                    start_date_source=grp.start_date_source,
+                    start_date_confirmed=grp.start_date_confirmed,
                     link_confidence=grp.link_confidence,
                     is_ambiguous=grp.is_ambiguous,
                     notes="",

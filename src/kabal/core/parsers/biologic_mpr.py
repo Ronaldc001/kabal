@@ -10,6 +10,9 @@ Per PRD Section 7.3:
 
 from __future__ import annotations
 
+import logging
+import time
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,8 @@ from kabal.core.model import (
 )
 from kabal.core.segmentation import segment_timeseries
 
+logger = logging.getLogger(__name__)
+
 # Register known modern EC-Lab column IDs not present in standard galvani
 EXTRA_VMP_COLUMN_TYPES: dict[int, tuple[str, str]] = {
     115: ("Energy ce charge/W.h", "<f8"),
@@ -42,6 +47,53 @@ EXTRA_VMP_COLUMN_TYPES: dict[int, tuple[str, str]] = {
 for col_id, mapping in EXTRA_VMP_COLUMN_TYPES.items():
     if col_id not in bl.VMPdata_colID_dtype_map:
         bl.VMPdata_colID_dtype_map[col_id] = mapping
+
+
+def _robust_parse_biologic_date(date_text: Any) -> date:
+    """Parse BioLogic date from various formats used by EC-Lab files."""
+    if isinstance(date_text, bytes):
+        date_string = date_text.decode("ascii", errors="replace")
+    else:
+        date_string = str(date_text)
+    date_string = date_string.strip("\x00 \t\r\n")
+    date_formats = [
+        "%m/%d/%y",
+        "%m-%d-%y",
+        "%m.%d.%y",
+        "%d/%m/%y",
+        "%d-%m-%y",
+        "%d.%m.%y",
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+        "%Y.%m.%d",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+    ]
+    for fmt in date_formats:
+        try:
+            tm = time.strptime(date_string, fmt)
+            return date(tm.tm_year, tm.tm_mon, tm.tm_mday)
+        except ValueError:
+            continue
+    raise ValueError(f"Could not parse BioLogic date {date_string!r} with supported formats")
+
+
+bl.parse_BioLogic_date = _robust_parse_biologic_date
+
+_orig_mpr_init = bl.MPRfile.__init__
+
+
+def _safe_mpr_init(self: Any, file_or_path: Any) -> None:
+    try:
+        _orig_mpr_init(self, file_or_path)
+    except ValueError as e:
+        if "Date mismatch" in str(e):
+            logger.warning("BioLogic .mpr date mismatch ignored during module init: %s", e)
+        else:
+            raise
+
+
+bl.MPRfile.__init__ = _safe_mpr_init
 
 
 def parse_biologic_mpr(
@@ -172,9 +224,32 @@ def parse_biologic_mpr(
         if theo_warn:
             warnings.append(theo_warn)
 
+    raw_timestamp = getattr(mpr, "timestamp", None)
+    raw_startdate = getattr(mpr, "startdate", None)
+
+    start_date_iso: str | None = None
+    if raw_timestamp is not None:
+        if isinstance(raw_timestamp, datetime):
+            start_date_iso = raw_timestamp.isoformat()
+        else:
+            start_date_iso = str(raw_timestamp)
+    elif raw_startdate is not None:
+        if isinstance(raw_startdate, (date, datetime)):
+            start_date_iso = raw_startdate.isoformat()
+        else:
+            start_date_iso = str(raw_startdate)
+
+    if start_date_iso is None:
+        logger.warning(
+            "Could not extract acquisition start date from .mpr settings or log module for %s",
+            path.name,
+        )
+
     header_extra: dict[str, Any] = {
-        "timestamp": getattr(mpr, "timestamp", None),
-        "startdate": getattr(mpr, "startdate", None),
+        "timestamp": raw_timestamp,
+        "startdate": start_date_iso,
+        "started": start_date_iso,
+        "acquisition_started_on": start_date_iso,
         "c_rate_basis_mAh": c_rate_basis_mAh,
         "c_rate_basis_source": c_rate_basis_source,
         "filename": path.name,

@@ -139,6 +139,8 @@ class ExperimentGroup:
     cell_id_confirmed: bool = False
     channel: int | str | None = None
     start_date: str | None = None
+    start_date_source: str = "none"
+    start_date_confirmed: bool = False
     active_mass_g: float | None = None
     active_mass_source: str = "none"
     active_mass_confirmed: bool = False
@@ -744,6 +746,8 @@ def group_datasets_into_experiments(
             cell_id_confirmed=False,
             channel=channel,
             start_date=start_date_str,
+            start_date_source="file" if start_date_str else "none",
+            start_date_confirmed=False,
             active_mass_g=act_mass,
             active_mass_source=act_src,
             active_mass_confirmed=act_conf,

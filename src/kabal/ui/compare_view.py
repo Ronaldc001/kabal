@@ -100,8 +100,8 @@ class CompareView:
         self.pick_cycle_spec: str = ""
 
         # Advanced settings state (Savitzky-Golay smoothing only)
-        self.smoothing_window_mv: float = 15.0
-        self.savgol_order: int = 2
+        self.smoothing_window_mv: float = 10.0
+        self.savgol_order: int = 3
         self.delta_v_mv: float = 2.0
         self.peak_prominence: float = 0.05
         self.ce_autoscale: bool = False

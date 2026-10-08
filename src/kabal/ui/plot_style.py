@@ -1219,6 +1219,8 @@ def build_efficiency_figure(
         style_key_parts.append("✕ Incomplete")
     style_key_text = "   ".join(style_key_parts)
 
+    total_out_of_range_ce = 0
+
     seen_incomplete_legend = False
 
     for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
@@ -1280,33 +1282,128 @@ def build_efficiency_figure(
                     )
                 )
 
-        # CE trace (diamonds on right axis y2)
+        # CE trace (diamonds on right axis y2 with clamping for out-of-range points)
         if show_ce:
             ce_rows = [r for r in complete_rows if r.coulombic_efficiency_pct is not None and not math.isnan(r.coulombic_efficiency_pct)]
             if ce_rows:
                 show_leg = first_trace_of_exp
                 first_trace_of_exp = False
-                xs_ce = [r.cycle for r in ce_rows]
-                ys_ce = [r.coulombic_efficiency_pct for r in ce_rows]
                 ce_col = col
-                fig.add_trace(
-                    go.Scatter(
-                        x=xs_ce,
-                        y=ys_ce,
-                        yaxis="y2",
-                        mode="lines+markers" if len(datasets_summary) == 1 else "markers",
-                        name=exp_name,
-                        marker={"symbol": "diamond", "size": 7, "color": ce_col},
-                        line={"color": ce_col, "width": 1.2, "dash": "dot"} if len(datasets_summary) == 1 else None,
-                        legendgroup=f"exp_{exp_id}",
-                        showlegend=show_leg,
-                        hovertemplate=(
-                            f"<b>{exp_name}</b><br>"
-                            "Cycle %{x}<br>"
-                            "CE: %{y:.2f} %<extra></extra>"
-                        ),
+
+                ce_min = ce_range[0] if not ce_autoscale else None
+                ce_max = ce_range[1] if not ce_autoscale else None
+
+                in_range_x: list[int] = []
+                in_range_y: list[float] = []
+                below_x: list[int] = []
+                below_y_clamped: list[float] = []
+                below_hover: list[str] = []
+                above_x: list[int] = []
+                above_y_clamped: list[float] = []
+                above_hover: list[str] = []
+
+                line_x: list[int] = []
+                line_y: list[float | None] = []
+
+                for r in ce_rows:
+                    cyc = r.cycle
+                    val = r.coulombic_efficiency_pct
+                    if ce_min is not None and val < ce_min:
+                        below_x.append(cyc)
+                        below_y_clamped.append(ce_min)
+                        below_hover.append(
+                            f"<b>{exp_name}</b><br>Cycle {cyc}<br>CE: {val:.2f} %<extra></extra>"
+                        )
+                        line_x.append(cyc)
+                        line_y.append(None)
+                        total_out_of_range_ce += 1
+                    elif ce_max is not None and val > ce_max:
+                        above_x.append(cyc)
+                        above_y_clamped.append(ce_max)
+                        above_hover.append(
+                            f"<b>{exp_name}</b><br>Cycle {cyc}<br>CE: {val:.2f} %<extra></extra>"
+                        )
+                        line_x.append(cyc)
+                        line_y.append(None)
+                        total_out_of_range_ce += 1
+                    else:
+                        in_range_x.append(cyc)
+                        in_range_y.append(val)
+                        line_x.append(cyc)
+                        line_y.append(val)
+
+                # Connecting line only connects consecutive in-range points without leaving the plot
+                if len(datasets_summary) == 1 and any(v is not None for v in line_y):
+                    fig.add_trace(
+                        go.Scatter(
+                            x=line_x,
+                            y=line_y,
+                            yaxis="y2",
+                            mode="lines",
+                            name=exp_name,
+                            line={"color": ce_col, "width": 1.2, "dash": "dot"},
+                            legendgroup=f"exp_{exp_id}",
+                            showlegend=False,
+                            hoverinfo="skip",
+                        )
                     )
-                )
+
+                # In-range diamonds
+                if in_range_x:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=in_range_x,
+                            y=in_range_y,
+                            yaxis="y2",
+                            mode="markers",
+                            name=exp_name,
+                            marker={"symbol": "diamond", "size": 7, "color": ce_col},
+                            legendgroup=f"exp_{exp_id}",
+                            showlegend=show_leg,
+                            hovertemplate=(
+                                f"<b>{exp_name}</b><br>"
+                                "Cycle %{x}<br>"
+                                "CE: %{y:.2f} %<extra></extra>"
+                            ),
+                        )
+                    )
+                    show_leg = False
+
+                # Clamped below-range points (▼ marker at lower axis edge)
+                if below_x:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=below_x,
+                            y=below_y_clamped,
+                            yaxis="y2",
+                            mode="markers",
+                            name=exp_name,
+                            marker={"symbol": "triangle-down", "size": 8, "color": ce_col},
+                            legendgroup=f"exp_{exp_id}",
+                            showlegend=show_leg,
+                            hoverinfo="text",
+                            hovertext=below_hover,
+                        )
+                    )
+                    show_leg = False
+
+                # Clamped above-range points (▲ marker at upper axis edge)
+                if above_x:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=above_x,
+                            y=above_y_clamped,
+                            yaxis="y2",
+                            mode="markers",
+                            name=exp_name,
+                            marker={"symbol": "triangle-up", "size": 8, "color": ce_col},
+                            legendgroup=f"exp_{exp_id}",
+                            showlegend=show_leg,
+                            hoverinfo="text",
+                            hovertext=above_hover,
+                        )
+                    )
+                    show_leg = False
 
         # Incomplete cycles (when show_incomplete_cycles is True)
         if show_incomplete_cycles and incomplete_rows:
@@ -1412,6 +1509,24 @@ def build_efficiency_figure(
         }
 
     fig.update_layout(**layout_config)
+
+    if show_ce and not ce_autoscale and total_out_of_range_ce > 0:
+        note_str = (
+            "1 point outside CE range"
+            if total_out_of_range_ce == 1
+            else f"{total_out_of_range_ce} points outside CE range"
+        )
+        fig.add_annotation(
+            xref="paper",
+            yref="paper",
+            x=0.98,
+            y=0.03,
+            text=f"*{note_str}*",
+            showarrow=False,
+            font={"family": PLOT_FONT_FAMILY, "size": 10, "color": "#71717a"},
+            xanchor="right",
+            yanchor="bottom",
+        )
 
     return fig
 

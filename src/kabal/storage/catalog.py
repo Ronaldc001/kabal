@@ -322,6 +322,8 @@ class CatalogManager:
         cell_id_confirmed: bool = False,
         channel: int | str | None = None,
         start_date: str | None = None,
+        start_date_source: str = "none",
+        start_date_confirmed: bool = False,
         merged_dataset_id: str | None = None,
         link_confidence: float = 0.0,
         is_ambiguous: bool = False,
@@ -373,7 +375,8 @@ class CatalogManager:
             INSERT INTO experiments (
                 experiment_id, notebook_id, name, base_name, batch,
                 batch_source, batch_confirmed, cell_id, cell_id_source, cell_id_confirmed,
-                channel, start_date, merged_dataset_id, link_confidence, is_ambiguous, notes,
+                channel, start_date, start_date_source, start_date_confirmed,
+                merged_dataset_id, link_confidence, is_ambiguous, notes,
                 active_mass_g, active_mass_source, active_mass_confirmed,
                 composite_mass_g, composite_mass_source, composite_mass_confirmed,
                 active_fraction, area_cm2, area_source, area_confirmed,
@@ -383,7 +386,7 @@ class CatalogManager:
                 reference_electrode, reference_electrode_source, reference_electrode_confirmed,
                 conflict_warnings_json,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -398,6 +401,8 @@ class CatalogManager:
                 cell_id_confirmed,
                 chan_str,
                 start_date,
+                start_date_source,
+                start_date_confirmed,
                 merged_dataset_id,
                 link_confidence,
                 is_ambiguous,
