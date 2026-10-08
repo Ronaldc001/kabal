@@ -29,6 +29,7 @@ from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.catalog_sidebar import CatalogSidebar, format_experiment_row_label
+from kabal.ui.compare_view import CompareView
 from kabal.ui.dialogs import (
     DialogError,
     ask_import_files,
@@ -90,6 +91,12 @@ class KabalApp:
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
             on_add_to_comparison=self._on_add_experiment_to_comparison,
             on_create_figure_requested=self._open_create_figure_dialog,
+        )
+        self.compare_view = CompareView(
+            catalog=None,
+            on_comparison_changed=self._on_comparison_changed_from_chips,
+            on_create_figure_requested=self._open_create_figure_dialog,
+            on_view_cycle_table_requested=self._show_cycle_summary_modal,
         )
 
         # Wire callbacks
@@ -341,6 +348,8 @@ class KabalApp:
             self.dqdv_view.set_comparison_experiments([first_eid])
             self.efficiency_view.set_comparison_experiments([first_eid])
             self.experiment_view.set_active_experiment(first_eid)
+        self.compare_view.catalog = self.catalog
+        self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
 
         # Update header with high-contrast active project title (Rule 7)
         self._project_title_pane.object = (
@@ -457,6 +466,10 @@ class KabalApp:
     def _on_sidebar_collapse_toggled(self, collapsed: bool) -> None:
         """Handle library panel collapse/expand and trigger plot resize."""
         logger.info("Library panel collapsed: %s", collapsed)
+        if getattr(self, "mode_switch", None) is not None and self.mode_switch.value == "Experiment":
+            self.experiment_view.refresh()
+        elif getattr(self, "compare_view", None) is not None:
+            self.compare_view.refresh()
 
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
@@ -470,19 +483,20 @@ class KabalApp:
             ])
             self.experiment_view.refresh()
         elif new_mode == "Compare":
-            self.properties_sidebar.panel().visible = True
+            self.properties_sidebar.panel().visible = False
             self._canvas_container.clear()
             self._canvas_container.extend([
-                self._comparison_bar,
                 self._status_alert,
-                self.main_tabs,
+                self.compare_view.panel(),
             ])
             comp_eids = self.sidebar.selected_comparison_experiment_ids
             if not comp_eids and self.sidebar.active_experiment_id:
                 comp_eids = [self.sidebar.active_experiment_id]
-            self.profiles_view.set_comparison_experiments(comp_eids)
-            self.dqdv_view.set_comparison_experiments(comp_eids)
-            self.efficiency_view.set_comparison_experiments(comp_eids)
+                self.sidebar.toggle_comparison(self.sidebar.active_experiment_id, True)
+                if self.sidebar.active_experiment_id in self.sidebar._checkbox_map:
+                    self.sidebar._checkbox_map[self.sidebar.active_experiment_id].value = True
+            self.compare_view.set_selected_experiments(comp_eids)
+            self.compare_view.refresh()
 
     def _open_edit_side_sheet(self) -> None:
         """Open right slide-over side sheet with full metadata editor."""
@@ -590,9 +604,22 @@ class KabalApp:
         self._action_modal.extend(modal_items)
         self._open_action_modal()
 
+    def _on_comparison_changed_from_chips(self, new_eids: list[str]) -> None:
+        """Handle chip removal or clear in CompareView."""
+        logger.info("Comparison changed from chips: %s", new_eids)
+        for eid in list(self.sidebar.compared_experiment_ids):
+            if eid not in new_eids:
+                self.sidebar.toggle_comparison(eid, False)
+        for eid, chk in self.sidebar._checkbox_map.items():
+            chk.value = eid in new_eids
+        self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
+
     def _on_add_experiment_to_comparison(self, exp_id: str) -> None:
         """Add active experiment to comparison set and notify user."""
         self.sidebar.toggle_comparison(exp_id, True)
+        if exp_id in self.sidebar._checkbox_map:
+            self.sidebar._checkbox_map[exp_id].value = True
+        self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
         self._update_comparison_bar()
         exp = self.catalog.get_experiment(exp_id) if self.catalog else None
         lbl = format_experiment_row_label(exp) if exp else exp_id
@@ -756,6 +783,7 @@ class KabalApp:
             self.profiles_view.set_comparison_experiments(comp_eids)
             self.dqdv_view.set_comparison_experiments(comp_eids)
             self.efficiency_view.set_comparison_experiments(comp_eids)
+            self.compare_view.set_selected_experiments(comp_eids)
         except Exception as e:
             logger.exception("Error updating dataset selection")
             self.notify_error(f"Selection update error: {e}")
@@ -1525,9 +1553,8 @@ class KabalApp:
             margin=(5, 10, 5, 10),
         )
 
-        # Center canvas: holds ExperimentView in Experiment mode, or comparison view in Compare mode
+        # Center canvas: holds ExperimentView in Experiment mode, or CompareView in Compare mode
         self._canvas_container = pn.Column(
-            self._comparison_bar,
             self._status_alert,
             self.experiment_view.panel(),
             sizing_mode="stretch_both",

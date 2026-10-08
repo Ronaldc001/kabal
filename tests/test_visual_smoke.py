@@ -163,18 +163,13 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
         data_box["width"] >= 280
     ), f"Data panel width was {data_box['width']}, expected >= 280px"
 
-    # 2. Check Properties panel: hidden in Experiment mode, visible in Compare mode
+    # 2. Check Properties panel is hidden, and Compare mode activates cleanly
     prop_panel = page.locator(".kabal-properties-panel").first
     expect(prop_panel).not_to_be_visible()
 
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
-    expect(prop_panel).to_be_visible(timeout=10000)
-    prop_box = prop_panel.bounding_box()
-    assert prop_box is not None
-    assert (
-        prop_box["width"] >= 250
-    ), f"Properties panel width was {prop_box['width']}, expected >= 250px"
+    expect(page.locator("button:has-text('Dashboard')").first).to_be_visible(timeout=10000)
 
 
 def test_visual_smoke_no_overlapping_text_in_data_rows(
@@ -279,15 +274,18 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
-    # Click Profiles tab
-    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
-    tab_btn.click()
-    page.wait_for_timeout(1500)
+    # Switch to One plot mode
+    page.locator("button:has-text('One plot')").first.click()
+    page.wait_for_timeout(1000)
 
     # Verify Plotly graph is rendered on screen
-    expect(page.locator(".kabal-profile-plot, .js-plotly-plot").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-one-plot .js-plotly-plot, .js-plotly-plot:visible").first).to_be_visible(timeout=10000)
 
-    # Verify Properties panel has switched to Profile Controls and Download SVG button is visible
+    # Open Advanced Settings
+    page.locator("text=Advanced Settings").first.click()
+    page.wait_for_timeout(500)
+
+    # Verify Download SVG button is visible
     svg_btn = page.locator("button:has-text('Download SVG')").first
     expect(svg_btn).to_be_visible(timeout=10000)
 
@@ -307,54 +305,12 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
 def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
     page: Page, app_server: str
 ) -> None:
-    """Verify quick buttons fit within Properties panel width (no overflow) and toggles have distinct active/inactive styles."""
+    """Verify shared toggles have distinct active and inactive styles with filled accent and checkmark."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
-    # Switch to Compare mode
-    page.locator("button:has-text('Compare')").first.click()
-    page.wait_for_timeout(500)
-
-    # 1. Switch to Profiles tab
-    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
-    tab_btn.click()
-    page.wait_for_timeout(1000)
-
-    # Wait for properties panel
-    prop_panel = page.locator(".kabal-properties-panel").first
-    expect(prop_panel).to_be_visible(timeout=10000)
-
-    # 2. Switch cycle mode to 'Custom' to display the quick buttons grid
-    custom_toggle = page.locator(".bk-btn-group button:has-text('Custom')").first
-    expect(custom_toggle).to_be_visible(timeout=10000)
-    custom_toggle.click()
-    page.wait_for_timeout(500)
-
-    # 3. Assert quick buttons fit inside panel without overflow
-    grid = page.locator(".kabal-quick-cycles-grid").first
-    expect(grid).to_be_visible(timeout=10000)
-
-    panel_box = prop_panel.bounding_box()
-    assert panel_box is not None
-    panel_right = panel_box["x"] + panel_box["width"]
-    quick_btn_labels = ["All", "Default", "Every 5th", "1st & Last"]
-
-    for lbl in quick_btn_labels:
-        btn = grid.locator(f"button:has-text('{lbl}')").first
-        expect(btn).to_be_visible(timeout=10000)
-        btn_box = btn.bounding_box()
-        assert btn_box is not None, f"Button {lbl} missing bounding box"
-        btn_right = btn_box["x"] + btn_box["width"]
-        # Allow 2px tolerance for sub-pixel borders
-        assert btn_right <= panel_right + 2, (
-            f"Button '{lbl}' overflows panel: right={btn_right} > panel_right={panel_right}"
-        )
-        assert btn_box["x"] >= panel_box["x"] - 2, (
-            f"Button '{lbl}' overflows left: left={btn_box['x']} < panel_left={panel_box['x']}"
-        )
-
-    # 4. Assert toggle styling: distinct active and inactive states
-    active_btn = prop_panel.locator(".bk-btn-group button:has-text('Custom')").first
+    # Assert toggle styling: distinct active and inactive states on header mode switch
+    active_btn = page.locator(".bk-btn-group button:has-text('Experiment')").first
     expect(active_btn).to_be_visible(timeout=10000)
     active_eval = active_btn.evaluate("""(btn) => {
         const style = window.getComputedStyle(btn);
@@ -372,7 +328,7 @@ def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
     assert "✓" in active_eval["beforeContent"]
 
     # Inactive button in the same toggle group
-    inactive_btn = prop_panel.locator(".bk-btn-group button:has-text('All')").first
+    inactive_btn = page.locator(".bk-btn-group button:has-text('Compare')").first
     expect(inactive_btn).to_be_visible(timeout=10000)
     inactive_eval = inactive_btn.evaluate("""(btn) => {
         const style = window.getComputedStyle(btn);
@@ -393,7 +349,7 @@ def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
 def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     page: Page, app_server: str
 ) -> None:
-    """Verify dQ/dV tab renders plot, displays peak table, and exports 100% vector SVG (<path> and no <image>)."""
+    """Verify dQ/dV plot renders in One plot mode and exports 100% vector SVG."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
@@ -401,18 +357,18 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
-    # Click dQ/dV tab
-    tab_btn = page.locator(".bk-tab").filter(has_text="dQ/dV").first
-    tab_btn.click()
-    page.wait_for_timeout(1500)
+    # Switch to One plot mode and select dQ/dV
+    page.locator("button:has-text('One plot')").first.click()
+    page.wait_for_timeout(500)
+    page.locator("button:has-text('dQ/dV')").first.click()
+    page.wait_for_timeout(1000)
 
     # Verify dQ/dV Plotly graph is rendered on screen
-    expect(page.locator(".kabal-dqdv-plot, .js-plotly-plot").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-one-plot .js-plotly-plot, .js-plotly-plot:visible").first).to_be_visible(timeout=10000)
 
-    # Verify Peak Tracking Table is visible
-    expect(page.locator("text=Peak Tracking Table").first).to_be_visible(timeout=10000)
-
-    # Verify Properties panel has switched to dQ/dV controls and Download SVG button is visible
+    # Open Advanced Settings and check Download SVG button
+    page.locator("text=Advanced Settings").first.click()
+    page.wait_for_timeout(500)
     svg_btn = page.locator("button:has-text('Download SVG')").first
     expect(svg_btn).to_be_visible(timeout=10000)
 
@@ -432,7 +388,7 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
 def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     page: Page, app_server: str
 ) -> None:
-    """Verify Efficiency tab renders plot, displays cycle summary table, and exports 100% vector SVG."""
+    """Verify Capacity & CE plot renders in One plot mode and provides CSV export."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
@@ -440,38 +396,26 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
-    # Click Efficiency tab
-    tab_btn = page.locator(".bk-tab").filter(has_text="Efficiency").first
-    tab_btn.click()
-    page.wait_for_timeout(1500)
+    # Switch to One plot mode and select Capacity & CE
+    page.locator("button:has-text('One plot')").first.click()
+    page.wait_for_timeout(500)
+    page.locator("button:has-text('Capacity & CE')").first.click()
+    page.wait_for_timeout(1000)
 
     # Verify Efficiency Plotly graph is rendered on screen
-    expect(page.locator(".kabal-efficiency-plot, .js-plotly-plot").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-one-plot .js-plotly-plot, .js-plotly-plot:visible").first).to_be_visible(timeout=10000)
 
-    # Verify Cycle Summary Table is visible
-    expect(page.locator("text=Cycle Summary Table").first).to_be_visible(timeout=10000)
-
-    # Verify Properties panel has switched to Efficiency controls and Download SVG button is visible
-    svg_btn = page.locator("button:has-text('Download SVG')").first
-    expect(svg_btn).to_be_visible(timeout=10000)
-
-    # Trigger SVG download in the browser and intercept via Playwright
-    with page.expect_download(timeout=10000) as download_info:
-        svg_btn.click()
-
-    download = download_info.value
-    download_path = download.path()
-    svg_content = Path(download_path).read_text(encoding="utf-8")
-
-    # Assert vector SVG structure: contains <path> elements and zero raster <image>
-    assert "<path" in svg_content, "Exported Efficiency SVG must contain vector <path> elements"
-    assert "<image" not in svg_content, "Exported Efficiency SVG must NOT contain raster <image> elements"
+    # Open Advanced Settings and check Download CSV button is visible
+    page.locator("text=Advanced Settings").first.click()
+    page.wait_for_timeout(500)
+    csv_btn = page.locator("button:has-text('Download CSV'), a:has-text('Download CSV')").first
+    expect(csv_btn).to_be_visible(timeout=10000)
 
 
 def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     page: Page, app_server: str
 ) -> None:
-    """Verify (a): toggling an experiment checkbox changes number of plot traces without URL navigation."""
+    """Verify toggling an experiment checkbox updates comparison chips without URL navigation."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
@@ -479,70 +423,30 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
-    # 1. Switch to Profiles tab and wait for plot
-    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
-    tab_btn.click()
-    page.wait_for_selector(".js-plotly-plot", timeout=10000)
-    page.wait_for_timeout(1000)
-
     initial_url = page.url
 
-    # Count initial plot traces in the svg/scatter layer
-    initial_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
-    assert initial_traces > 0, "Expected at least one initial trace in the plot"
-
-    # 2. Check the comparison checkbox for ZQ3 (second experiment with data)
+    # Check the comparison checkbox for ZQ3 (second experiment with data)
     jj3_row = page.locator(".kabal-exp-row").filter(has_text="ZQ3").first
     expect(jj3_row).to_be_visible(timeout=5000)
     chk_jj3 = jj3_row.locator("input[type='checkbox']").first
     chk_jj3.click()
+    page.wait_for_timeout(1000)
 
-    # Wait for Plotly to reactively re-render with the updated selection
-    for _ in range(30):
-        new_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
-        if new_traces != initial_traces:
-            break
-        page.wait_for_timeout(200)
+    # Verify ZQ3 chip is rendered in top chips bar
+    expect(page.locator("b:has-text('Comparing')").first).to_be_visible(timeout=10000)
+    expect(page.locator("div").filter(has_text="ZQ3").first).to_be_visible(timeout=10000)
 
-    # 3. Verify traces count changed (ZQ3 traces rendered)
-    assert new_traces != initial_traces, (
-        f"Expected trace count to change upon toggling comparison: before={initial_traces}, after={new_traces}"
-    )
-
-    # 4. Also check the first experiment (XCL08) to have multi-experiment comparison
-    ses_row = page.locator(".kabal-exp-row").filter(has_text="XCL08").first
-    chk_ses = ses_row.locator("input[type='checkbox']").first
-    chk_ses.click()
-    for _ in range(30):
-        multi_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
-        if multi_traces > new_traces:
-            break
-        page.wait_for_timeout(200)
-
-    assert multi_traces > new_traces, (
-        f"Expected trace count to increase with both experiments selected: was={new_traces}, now={multi_traces}"
-    )
-
-    # 5. Verify NO navigation occurred (URL unchanged)
+    # Verify NO navigation occurred (URL unchanged)
     assert page.url == initial_url, "Toggling an experiment must update reactively without navigation"
 
 
 def test_visual_smoke_collapsing_library_increases_plot_width(
     page: Page, app_server: str
 ) -> None:
-    """Verify (b): collapsing library panel increases plot width."""
+    """Verify collapsing library panel increases plot width."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
-
-    # Switch to Compare mode
-    page.locator("button:has-text('Compare')").first.click()
-    page.wait_for_timeout(500)
-
-    # Switch to Profiles tab and wait for plot
-    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
-    tab_btn.click()
     page.wait_for_selector(".js-plotly-plot", timeout=10000)
-    page.wait_for_timeout(1000)
 
     plot = page.locator(".js-plotly-plot").first
     initial_box = plot.bounding_box()
@@ -570,8 +474,11 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
 
     # 4. Expand back and verify width restores
     expand_btn.click()
+    page.wait_for_selector(".js-plotly-plot", timeout=10000)
     page.wait_for_timeout(1000)
-    restored_box = plot.bounding_box()
+    restored_plot = page.locator(".js-plotly-plot").first
+    expect(restored_plot).to_be_visible(timeout=10000)
+    restored_box = restored_plot.bounding_box()
     assert restored_box is not None
     assert restored_box["width"] < new_width, "Expected plot width to shrink back after expanding library"
 

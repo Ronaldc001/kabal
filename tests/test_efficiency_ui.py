@@ -415,6 +415,6 @@ def test_no_duplicate_banner_in_canvas_layout():
     canvas = app.main_layout[1] if len(app.main_layout) > 1 else app.main_layout[0]
     # Check that no RequirementsBanner panel is in canvas
     assert not any(isinstance(c, RequirementsBanner) for c in canvas)
-    # Check length of canvas children is 3 (comparison_bar, status_alert, main_tabs)
-    assert len(canvas) == 3
+    # Check canvas has status alert and active view panel (no duplicate banner)
+    assert len(canvas) == 2
 

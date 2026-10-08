@@ -16,6 +16,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 11. Even in auto-approve mode, NEVER run without asking first: deleting files or folders (Remove-Item, rm, del), git reset, git checkout --, git clean, git push, or any command that touches paths outside this repository.
 12. Never amend, rebase or rewrite commits that have already been pushed. Always create a new commit.
 14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
+15. Never cite a file, header line or value you did not actually read in this session. If you did not verify it, say so.
 
 ## Commands
 - Run app: `uv run kabal`
@@ -23,5 +24,4 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 8b complete. Current: Phase 8c — Compare mode (chips, One plot with Advanced settings, Dashboard with 4 plots, shared controls).
-
+Phase 8c complete (awaiting review). Next: Phase 8d — Create Figure studio (verified journal presets, real-size preview, multi-panel export).
