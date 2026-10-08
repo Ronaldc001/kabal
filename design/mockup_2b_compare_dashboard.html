@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kabal Compare Dashboard</title>
+
+</head>
+<body>
+
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1f3a5f}a:hover{color:#142840}
+</style>
+
+<div style="min-height: 1000px; background: #f6f5f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #1c1d1f; font-size: 15px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; background: #ffffff; border-bottom: 1px solid #e3e1dc">
+<div style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: #1f3a5f">Kabal</div>
+<nav aria-label="Mode" style="display: flex; background: #efeee9; border-radius: 10px; padding: 4px; gap: 4px">
+<a href="mockup_1_experiment.html" style="padding: 8px 18px; border-radius: 8px; color: #45474c; text-decoration: none; font-weight: 500; font-size: 15px">Experiment</a>
+<a href="mockup_2a_compare_one_plot.html" style="padding: 8px 18px; border-radius: 8px; background: #1f3a5f; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 15px">Compare</a>
+</nav>
+<div style="flex: 1 1 auto"></div>
+<div style="font-size: 14px; color: #5b5e64">Project <span style="font-family: 'IBM Plex Mono', monospace; color: #1c1d1f">V2S3.batdb</span></div>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 28px; background: #ffffff; border-bottom: 1px solid #e3e1dc">
+<span style="font-size: 14px; font-weight: 600">Comparing</span>
+<span style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid #d6d3cc; font-size: 14px"><span style="width: 10px; height: 10px; border-radius: 50%; background: #0072B2"></span>B21 · T01<button type="button" aria-label="Remove B21 · T01" style="font: inherit; border: none; background: none; cursor: pointer; color: #5b5e64; padding: 0 2px">×</button></span>
+<span style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid #d6d3cc; font-size: 14px"><span style="width: 10px; height: 10px; border-radius: 50%; background: #D55E00"></span>B22 · ZQ6<button type="button" aria-label="Remove B22 · ZQ6" style="font: inherit; border: none; background: none; cursor: pointer; color: #5b5e64; padding: 0 2px">×</button></span>
+<span style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid #d6d3cc; font-size: 14px"><span style="width: 10px; height: 10px; border-radius: 50%; background: #009E73"></span>B21 · R03<button type="button" aria-label="Remove B21 · R03" style="font: inherit; border: none; background: none; cursor: pointer; color: #5b5e64; padding: 0 2px">×</button></span>
+<button type="button" style="font: inherit; font-size: 14px; padding: 6px 12px; min-height: 36px; border-radius: 999px; border: 1px dashed #b9b5ad; background: #ffffff; cursor: pointer">+ Add</button>
+<div style="flex: 1 1 auto"></div>
+<div role="group" aria-label="Layout" style="display: flex; background: #efeee9; border-radius: 10px; padding: 4px; gap: 4px">
+<a href="mockup_2a_compare_one_plot.html" style="display: inline-flex; align-items: center; font-size: 15px; padding: 0 16px; min-height: 40px; border-radius: 8px; color: #45474c; text-decoration: none">One plot</a>
+<span style="display: inline-flex; align-items: center; font-size: 15px; font-weight: 600; padding: 0 16px; min-height: 40px; border-radius: 8px; background: #ffffff; box-shadow: 0 1px 2px rgba(0,0,0,0.08)">Dashboard</span>
+</div>
+</div>
+
+<main style="padding: 24px 28px; display: flex; flex-direction: column; gap: 20px; flex: 1 1 auto">
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px">
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">Voltage profile · cycle 2</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Focus</a></div>
+<svg viewBox="0 0 440 260" role="img" aria-label="Voltage profiles overlaid" style="width: 100%; height: auto; display: block">
+<rect x="44" y="10" width="384" height="214" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<path d="M44 220 C110 200 150 140 210 118 S350 60 420 16" fill="none" stroke="#0072B2" stroke-width="2"></path>
+<path d="M44 218 C80 200 110 150 150 125 S230 50 270 20" fill="none" stroke="#D55E00" stroke-width="2"></path>
+<path d="M44 219 C95 198 135 150 180 128 S300 70 360 24" fill="none" stroke="#009E73" stroke-width="2"></path>
+<text x="236" y="252" font-size="12" text-anchor="middle" fill="#45474c" font-family="Arial">Specific capacity (mAh g⁻¹)</text>
+</svg>
+</article>
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">dQ/dV · cycle 2</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Focus</a></div>
+<svg viewBox="0 0 440 260" role="img" aria-label="dQ/dV overlaid" style="width: 100%; height: auto; display: block">
+<rect x="44" y="10" width="384" height="214" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<path d="M44 160 C100 158 130 60 160 156 S240 150 280 120 S350 158 420 158" fill="none" stroke="#0072B2" stroke-width="2"></path>
+<path d="M44 160 C90 158 115 90 140 156 S220 150 260 140 S350 158 420 158" fill="none" stroke="#D55E00" stroke-width="2"></path>
+<path d="M44 160 C96 158 125 75 152 156 S235 150 272 128 S350 158 420 158" fill="none" stroke="#009E73" stroke-width="2"></path>
+<text x="236" y="252" font-size="12" text-anchor="middle" fill="#45474c" font-family="Arial">Voltage (V vs Li-In)</text>
+</svg>
+</article>
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">Discharge capacity &amp; CE</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Focus</a></div>
+<svg viewBox="0 0 440 260" role="img" aria-label="Capacity versus cycle overlaid" style="width: 100%; height: auto; display: block">
+<rect x="44" y="10" width="360" height="214" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<polyline points="90,60 180,54 270,56 360,58" fill="none" stroke="#0072B2" stroke-width="1.5"></polyline>
+<polyline points="90,150 180,140 270,138 360,138" fill="none" stroke="#D55E00" stroke-width="1.5"></polyline>
+<polyline points="90,90 180,96 270,104 360,112" fill="none" stroke="#009E73" stroke-width="1.5"></polyline>
+<g fill="#0072B2"><circle cx="90" cy="60" r="4.5"></circle><circle cx="180" cy="54" r="4.5"></circle><circle cx="270" cy="56" r="4.5"></circle><circle cx="360" cy="58" r="4.5"></circle></g>
+<g fill="#D55E00"><circle cx="90" cy="150" r="4.5"></circle><circle cx="180" cy="140" r="4.5"></circle><circle cx="270" cy="138" r="4.5"></circle><circle cx="360" cy="138" r="4.5"></circle></g>
+<g fill="#009E73"><circle cx="90" cy="90" r="4.5"></circle><circle cx="180" cy="96" r="4.5"></circle><circle cx="270" cy="104" r="4.5"></circle><circle cx="360" cy="112" r="4.5"></circle></g>
+<text x="224" y="252" font-size="12" text-anchor="middle" fill="#45474c" font-family="Arial">Cycle</text>
+</svg>
+</article>
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">Retention vs cycle 1</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Focus</a></div>
+<svg viewBox="0 0 440 260" role="img" aria-label="Retention overlaid" style="width: 100%; height: auto; display: block">
+<rect x="44" y="10" width="384" height="214" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<line x1="44" y1="40" x2="428" y2="40" stroke="#b9b5ad" stroke-width="1" stroke-dasharray="4 4"></line>
+<polyline points="90,40 190,36 290,38 390,40" fill="none" stroke="#0072B2" stroke-width="2"></polyline>
+<polyline points="90,40 190,30 290,28 390,28" fill="none" stroke="#D55E00" stroke-width="2"></polyline>
+<polyline points="90,40 190,56 290,74 390,92" fill="none" stroke="#009E73" stroke-width="2"></polyline>
+<text x="236" y="252" font-size="12" text-anchor="middle" fill="#45474c" font-family="Arial">Cycle</text>
+</svg>
+</article>
+
+</div>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; background: #ffffff; border: 1px solid #e3e1dc; border-radius: 14px; padding: 12px 18px">
+<span style="font-size: 14px; font-weight: 600">Shared controls</span>
+<button type="button" aria-label="Previous cycle" style="font: inherit; width: 44px; height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; cursor: pointer">‹</button>
+<span style="font-family: 'IBM Plex Mono', monospace">Cycle 2</span>
+<button type="button" aria-label="Next cycle" style="font: inherit; width: 44px; height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; cursor: pointer">›</button>
+<div style="display: flex; background: #efeee9; border-radius: 10px; padding: 4px; gap: 4px">
+<button type="button" style="font: inherit; font-size: 14px; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: #45474c; cursor: pointer">Charge</button>
+<button type="button" style="font: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: #ffffff; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.08)">Discharge</button>
+<button type="button" style="font: inherit; font-size: 14px; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: #45474c; cursor: pointer">Both</button>
+</div>
+<div style="flex: 1 1 auto"></div>
+<a href="mockup_3_create_figure.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px; background: #1f3a5f; color: #ffffff; text-decoration: none; font-weight: 600">Export as multi-panel figure</a>
+</div>
+
+</main>
+</div>
+
+
+</body>
+</html>

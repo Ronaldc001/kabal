@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kabal Cell View</title>
+
+</head>
+<body>
+
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1f3a5f}a:hover{color:#142840}
+</style>
+
+<div style="min-height: 900px; background: #f6f5f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #1c1d1f; font-size: 15px; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; background: #ffffff; border-bottom: 1px solid #e3e1dc">
+<div style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: #1f3a5f">Kabal</div>
+<nav aria-label="Mode" style="display: flex; background: #efeee9; border-radius: 10px; padding: 4px; gap: 4px">
+<a href="mockup_1_experiment.html" style="padding: 8px 18px; border-radius: 8px; background: #1f3a5f; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 15px">Experiment</a>
+<a href="mockup_2a_compare_one_plot.html" style="padding: 8px 18px; border-radius: 8px; color: #45474c; text-decoration: none; font-weight: 500; font-size: 15px">Compare</a>
+</nav>
+<div style="flex: 1 1 auto"></div>
+<div style="font-size: 14px; color: #5b5e64">Project <span style="font-family: 'IBM Plex Mono', monospace; color: #1c1d1f">V2S3.batdb</span></div>
+<button type="button" style="font: inherit; font-size: 15px; font-weight: 600; padding: 10px 18px; min-height: 44px; border-radius: 10px; border: none; background: #1f3a5f; color: #ffffff; cursor: pointer">Import data</button>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; flex: 1 1 auto">
+
+<aside style="flex: 1 1 300px; max-width: 340px; min-width: 260px; background: #ffffff; border-right: 1px solid #e3e1dc; padding: 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74">Library</div>
+<label style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 13px; color: #5b5e64">Search</span>
+<input type="search" placeholder="Batch, cell, notebook ID…" style="font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid #d6d3cc; border-radius: 10px; background: #fbfaf8">
+</label>
+<div style="font-size: 13px; color: #5b5e64">Grouped by <strong style="color: #1c1d1f">Batch</strong></div>
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; color: #6b6e74; padding: 6px 4px">B21</div>
+<button type="button" style="font: inherit; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid #1f3a5f; background: #edf1f6; cursor: pointer; min-height: 44px">
+<span style="font-size: 15px; font-weight: 600; color: #1c1d1f">T01 <span style="font-weight: 400; color: #5b5e64">· MA505</span></span>
+<span style="font-size: 13px; color: #5b5e64">2026-09-16 · 4 cycles</span>
+</button>
+<div style="font-size: 13px; font-weight: 600; color: #6b6e74; padding: 10px 4px 6px">B22</div>
+<button type="button" style="font: inherit; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid #e3e1dc; background: #ffffff; cursor: pointer; min-height: 44px">
+<span style="font-size: 15px; font-weight: 600; color: #1c1d1f">ZQ6</span>
+<span style="font-size: 13px; color: #5b5e64">2026-09-18 · 4 cycles</span>
+</button>
+<div style="font-size: 13px; font-weight: 600; color: #6b6e74; padding: 10px 4px 6px">B23</div>
+<button type="button" style="font: inherit; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid #e3e1dc; background: #ffffff; cursor: pointer; min-height: 44px">
+<span style="font-size: 15px; font-weight: 600; color: #1c1d1f">T02</span>
+<span style="font-size: 13px; color: #9a5b12">Needs active mass</span>
+</button>
+<div style="font-size: 13px; font-weight: 600; color: #6b6e74; padding: 10px 4px 6px">B24</div>
+<button type="button" style="font: inherit; text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid #e3e1dc; background: #ffffff; cursor: pointer; min-height: 44px">
+<span style="font-size: 15px; font-weight: 600; color: #1c1d1f">XCL08 <span style="font-weight: 400; color: #5b5e64">· control</span></span>
+<span style="font-size: 13px; color: #5b5e64">2026-09-22 · 3.5 cycles</span>
+</button>
+</div>
+</aside>
+
+<main style="flex: 999 1 640px; min-width: 0; padding: 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+
+<section aria-label="Cell summary" style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 20px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px">
+<div style="font-size: 13px; color: #5b5e64">B21 · notebook MA505</div>
+<h1 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em">B21 · T01</h1>
+<div style="font-size: 14px; color: #5b5e64">1:1 V₂S₃ : Li₂S · started 2026-09-16 · C/20</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; flex: 2 1 420px">
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 13px; color: #5b5e64">Active mass</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500">2.000 mg</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 13px; color: #5b5e64">Area</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500">0.785 cm²</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 13px; color: #5b5e64">1st discharge</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500">[computed]</span></div>
+</div>
+<button type="button" style="font: inherit; font-size: 15px; font-weight: 600; padding: 10px 16px; min-height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; color: #1c1d1f; cursor: pointer">Edit experiment info</button>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; background: #ffffff; border: 1px solid #e3e1dc; border-radius: 14px; padding: 12px 18px">
+<span style="font-size: 14px; font-weight: 600">Cycles</span>
+<div style="display: flex; background: #efeee9; border-radius: 10px; padding: 4px; gap: 4px">
+<button type="button" style="font: inherit; font-size: 14px; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: #45474c; cursor: pointer">All</button>
+<button type="button" style="font: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: #ffffff; color: #1c1d1f; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.08)">One</button>
+<button type="button" style="font: inherit; font-size: 14px; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: #45474c; cursor: pointer">Pick…</button>
+</div>
+<button type="button" aria-label="Previous cycle" style="font: inherit; width: 44px; height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; cursor: pointer">‹</button>
+<span style="font-family: 'IBM Plex Mono', monospace; font-size: 15px">Cycle 2 of 4</span>
+<button type="button" aria-label="Next cycle" style="font: inherit; width: 44px; height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; cursor: pointer">›</button>
+<div style="flex: 1 1 auto"></div>
+<div style="display: flex; background: #efeee9; border-radius: 10px; padding: 4px; gap: 4px">
+<button type="button" style="font: inherit; font-size: 14px; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: #45474c; cursor: pointer">mAh</button>
+<button type="button" style="font: inherit; font-size: 14px; font-weight: 600; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: #ffffff; color: #1c1d1f; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.08)">mAh/g</button>
+<button type="button" style="font: inherit; font-size: 14px; padding: 8px 14px; min-height: 36px; border: none; border-radius: 8px; background: transparent; color: #45474c; cursor: pointer">mAh/cm²</button>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">Voltage profile</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Expand</a></div>
+<svg viewBox="0 0 320 220" role="img" aria-label="Voltage profile preview" style="width: 100%; height: auto; display: block">
+<rect x="36" y="10" width="274" height="180" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<path d="M36 186 C80 170 110 120 150 100 S240 60 300 18" fill="none" stroke="#3b528b" stroke-width="2"></path>
+<path d="M36 40 C70 60 100 70 130 110 S220 175 300 182" fill="none" stroke="#3b528b" stroke-width="2" stroke-dasharray="6 4"></path>
+<text x="173" y="212" font-size="11" text-anchor="middle" fill="#45474c" font-family="Arial">Specific capacity (mAh g⁻¹)</text>
+<text x="12" y="100" font-size="11" text-anchor="middle" fill="#45474c" font-family="Arial" transform="rotate(-90 12 100)">Voltage (V)</text>
+</svg>
+</article>
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">dQ/dV</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Expand</a></div>
+<svg viewBox="0 0 320 220" role="img" aria-label="dQ/dV preview" style="width: 100%; height: auto; display: block">
+<rect x="36" y="10" width="274" height="180" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<line x1="36" y1="100" x2="310" y2="100" stroke="#c9c6bf" stroke-width="1"></line>
+<path d="M36 98 C80 96 100 40 120 96 S170 90 200 70 S240 98 310 98" fill="none" stroke="#3b528b" stroke-width="2"></path>
+<path d="M36 102 C70 104 90 170 110 104 S160 112 190 150 S250 103 310 102" fill="none" stroke="#3b528b" stroke-width="2" stroke-dasharray="6 4"></path>
+<path d="M114 46 l5 -6 l5 6 l-5 6 z" fill="#1c1d1f"></path>
+<text x="173" y="212" font-size="11" text-anchor="middle" fill="#45474c" font-family="Arial">Voltage (V)</text>
+</svg>
+</article>
+
+<article style="background: #ffffff; border: 1px solid #e3e1dc; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between"><h2 style="margin: 0; font-size: 17px; font-weight: 600">Capacity &amp; efficiency</h2><a href="mockup_2a_compare_one_plot.html" style="font-size: 14px; font-weight: 500">Expand</a></div>
+<svg viewBox="0 0 320 220" role="img" aria-label="Capacity and efficiency preview" style="width: 100%; height: auto; display: block">
+<rect x="36" y="10" width="248" height="180" fill="none" stroke="#1c1d1f" stroke-width="1"></rect>
+<polyline points="70,70 130,60 190,62 250,64" fill="none" stroke="#3b528b" stroke-width="1.5"></polyline>
+<circle cx="70" cy="70" r="5" fill="#3b528b"></circle><circle cx="130" cy="60" r="5" fill="#3b528b"></circle><circle cx="190" cy="62" r="5" fill="#3b528b"></circle><circle cx="250" cy="64" r="5" fill="#3b528b"></circle>
+<path d="M70 40 l5 -6 l5 6 l-5 6 z M130 30 l5 -6 l5 6 l-5 6 z M190 28 l5 -6 l5 6 l-5 6 z" fill="#8a8d93"></path>
+<text x="160" y="212" font-size="11" text-anchor="middle" fill="#45474c" font-family="Arial">Cycle</text>
+</svg>
+<div style="font-size: 13px; color: #5b5e64">Incomplete last cycle hidden · <a href="mockup_2a_compare_one_plot.html">show</a></div>
+</article>
+
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<a href="mockup_3_create_figure.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 10px; background: #1f3a5f; color: #ffffff; text-decoration: none; font-weight: 600">Create figure</a>
+<button type="button" style="font: inherit; font-size: 15px; font-weight: 500; padding: 0 18px; min-height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; cursor: pointer">View cycle table</button>
+<button type="button" style="font: inherit; font-size: 15px; font-weight: 500; padding: 0 18px; min-height: 44px; border-radius: 10px; border: 1px solid #d6d3cc; background: #ffffff; cursor: pointer">Add to comparison</button>
+</div>
+
+</main>
+</div>
+</div>
+
+
+</body>
+</html>
