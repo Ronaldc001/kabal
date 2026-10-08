@@ -163,8 +163,12 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
         data_box["width"] >= 280
     ), f"Data panel width was {data_box['width']}, expected >= 280px"
 
-    # 2. Check Properties panel width
+    # 2. Check Properties panel: hidden in Experiment mode, visible in Compare mode
     prop_panel = page.locator(".kabal-properties-panel").first
+    expect(prop_panel).not_to_be_visible()
+
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
     expect(prop_panel).to_be_visible(timeout=10000)
     prop_box = prop_panel.bounding_box()
     assert prop_box is not None
@@ -205,7 +209,7 @@ def test_visual_smoke_no_overlapping_text_in_data_rows(
 def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(
     page: Page, app_server: str
 ) -> None:
-    """Verify Metadata tab renders all fields for an experiment even without metadata."""
+    """Verify Metadata fields render for an experiment even without metadata."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
 
@@ -213,6 +217,12 @@ def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(
     empty_row = page.locator("button:has-text('Empty Exp')").first
     if empty_row.is_visible():
         empty_row.click()
+        page.wait_for_timeout(500)
+
+    # Open Edit experiment info side sheet
+    edit_btn = page.locator("button:has-text('Edit experiment info')").first
+    if edit_btn.is_visible():
+        edit_btn.click()
         page.wait_for_timeout(500)
 
     # Verify form fields are rendered
@@ -265,6 +275,10 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
+    # Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
+
     # Click Profiles tab
     tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
     tab_btn.click()
@@ -296,6 +310,10 @@ def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
     """Verify quick buttons fit within Properties panel width (no overflow) and toggles have distinct active/inactive styles."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
 
     # 1. Switch to Profiles tab
     tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
@@ -379,6 +397,10 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
+    # Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
+
     # Click dQ/dV tab
     tab_btn = page.locator(".bk-tab").filter(has_text="dQ/dV").first
     tab_btn.click()
@@ -413,6 +435,10 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     """Verify Efficiency tab renders plot, displays cycle summary table, and exports 100% vector SVG."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
 
     # Click Efficiency tab
     tab_btn = page.locator(".bk-tab").filter(has_text="Efficiency").first
@@ -449,6 +475,10 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
+    # Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
+
     # 1. Switch to Profiles tab and wait for plot
     tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
     tab_btn.click()
@@ -468,10 +498,13 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     chk_jj3.click()
 
     # Wait for Plotly to reactively re-render with the updated selection
-    page.wait_for_timeout(2000)
+    for _ in range(30):
+        new_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
+        if new_traces != initial_traces:
+            break
+        page.wait_for_timeout(200)
 
     # 3. Verify traces count changed (ZQ3 traces rendered)
-    new_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
     assert new_traces != initial_traces, (
         f"Expected trace count to change upon toggling comparison: before={initial_traces}, after={new_traces}"
     )
@@ -480,9 +513,12 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     ses_row = page.locator(".kabal-exp-row").filter(has_text="XCL08").first
     chk_ses = ses_row.locator("input[type='checkbox']").first
     chk_ses.click()
-    page.wait_for_timeout(2000)
+    for _ in range(30):
+        multi_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
+        if multi_traces > new_traces:
+            break
+        page.wait_for_timeout(200)
 
-    multi_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
     assert multi_traces > new_traces, (
         f"Expected trace count to increase with both experiments selected: was={new_traces}, now={multi_traces}"
     )
@@ -497,6 +533,10 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
     """Verify (b): collapsing library panel increases plot width."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
 
     # Switch to Profiles tab and wait for plot
     tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
@@ -534,6 +574,77 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
     restored_box = plot.bounding_box()
     assert restored_box is not None
     assert restored_box["width"] < new_width, "Expected plot width to shrink back after expanding library"
+
+
+def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(
+    page: Page, app_server: str
+) -> None:
+    """Verify Experiment mode renders summary card, shared controls, and all 3 plots together."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+
+    # Summary card elements
+    expect(page.locator(".kabal-exp-summary-card").first).to_be_visible(timeout=10000)
+    expect(page.locator("button:has-text('Edit experiment info')").first).to_be_visible(timeout=10000)
+
+    # Shared controls bar
+    expect(page.locator(".kabal-exp-controls-bar").first).to_be_visible(timeout=10000)
+    expect(page.locator("button:has-text('View cycle table')").first).to_be_visible(timeout=10000)
+    expect(page.locator("button:has-text('Add to comparison')").first).to_be_visible(timeout=10000)
+
+    # All 3 plots rendered
+    page.wait_for_selector(".js-plotly-plot", timeout=10000)
+    plots = page.locator(".js-plotly-plot").all()
+    assert len(plots) >= 3, f"Expected at least 3 plots in 3-plot grid, found {len(plots)}"
+
+
+def test_visual_smoke_experiment_mode_expand_and_restore(
+    page: Page, app_server: str
+) -> None:
+    """Verify clicking Expand switches to single-plot view and Back restores 3-plot grid."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector("button:has-text('⤢ Expand')", timeout=10000)
+
+    # Click Expand on the first plot card
+    page.locator("button:has-text('⤢ Expand')").first.click()
+    page.wait_for_selector("button:has-text('⤡ Back to 3 plots')", timeout=10000)
+
+    back_btn = page.locator("button:has-text('⤡ Back to 3 plots')").first
+    expect(back_btn).to_be_visible(timeout=10000)
+
+    # Click Back to 3 plots
+    back_btn.click()
+    page.wait_for_selector("button:has-text('⤢ Expand')", timeout=10000)
+    expect(page.locator("button:has-text('⤢ Expand')").first).to_be_visible(timeout=10000)
+
+
+def test_visual_smoke_cycle_table_modal_shows_visible_rows(
+    page: Page, app_server: str
+) -> None:
+    """Verify 'View cycle table' button opens modal with visible Tabulator rows."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+
+    # Click 'View cycle table' button
+    view_table_btn = page.locator("button:has-text('View cycle table')").first
+    expect(view_table_btn).to_be_visible(timeout=10000)
+    view_table_btn.click()
+
+    # Modal should open and show Cycle Summary title
+    page.wait_for_selector("#pn-Modal", timeout=10000)
+    expect(page.locator("h3:has-text('Cycle Summary')").first).to_be_visible(timeout=10000)
+
+    # Tabulator rows must be visible and populated
+    page.wait_for_selector(".tabulator-row", timeout=10000)
+    rows = page.locator(".tabulator-row").all()
+    assert len(rows) > 0, "Expected at least one visible row in cycle summary table"
+
+    # Close modal
+    close_btn = page.locator("#pn-Modal button:has-text('Close')").first
+    close_btn.click()
+    page.wait_for_timeout(300)
+
+
 
 
 

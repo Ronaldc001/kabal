@@ -423,6 +423,7 @@ def build_profile_figure(
                             "len": 0.85,
                             "outlinewidth": 1,
                             "outlinecolor": "#000000",
+                            "xpad": 6,
                         },
                         "showscale": True,
                     },
@@ -431,16 +432,16 @@ def build_profile_figure(
                 )
             )
 
-        # Style key for single experiment as well
+        # Style key for single experiment positioned top-left to avoid modebar and colorbar
         annotations.append(
             {
                 "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
                 "showarrow": False,
                 "xref": "paper",
                 "yref": "paper",
-                "x": 0.98,
+                "x": 0.02,
                 "y": 1.04,
-                "xanchor": "right",
+                "xanchor": "left",
                 "yanchor": "bottom",
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
             }
@@ -543,7 +544,7 @@ def build_profile_figure(
         width=plot_w,
         height=plot_h,
         autosize=not is_export,
-        margin={"l": 65, "r": 70, "t": 45, "b": 55},
+        margin={"l": 65, "r": 85, "t": 45, "b": 55},
         annotations=annotations,
         legend={
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
@@ -782,6 +783,7 @@ def build_dqdv_figure(
                             "len": 0.85,
                             "outlinewidth": 1,
                             "outlinecolor": "#000000",
+                            "xpad": 6,
                         },
                         "showscale": True,
                     },
@@ -790,16 +792,16 @@ def build_dqdv_figure(
                 )
             )
 
-        # Style key annotation
+        # Style key annotation positioned top-left to avoid modebar and colorbar
         annotations.append(
             {
                 "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
                 "showarrow": False,
                 "xref": "paper",
                 "yref": "paper",
-                "x": 0.98,
+                "x": 0.02,
                 "y": 1.04,
-                "xanchor": "right",
+                "xanchor": "left",
                 "yanchor": "bottom",
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
             }
@@ -935,7 +937,7 @@ def build_dqdv_figure(
         width=plot_w,
         height=plot_h,
         autosize=not is_export,
-        margin={"l": 65, "r": 70, "t": 45, "b": 55},
+        margin={"l": 65, "r": 85, "t": 45, "b": 55},
         annotations=annotations,
         legend={
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
@@ -1147,10 +1149,10 @@ def build_efficiency_figure(
                     )
 
         fig.update_layout(
-            autosize=False,
+            autosize=not is_export,
             width=plot_w,
             height=plot_h,
-            margin={"l": 65, "r": 25, "t": 35, "b": 55},
+            margin={"l": 65, "r": 35, "t": 45, "b": 55},
             plot_bgcolor="#ffffff",
             paper_bgcolor="#ffffff",
             legend={
@@ -1159,13 +1161,14 @@ def build_efficiency_figure(
                     "text": style_key_text,
                     "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
                 },
-                "bgcolor": "#ffffff",
+                "bgcolor": "rgba(255, 255, 255, 0.9)",
                 "bordercolor": "#e2e8f0",
                 "borderwidth": 1,
-                "x": 1.02,
-                "y": 1.0,
+                "orientation": "h",
+                "x": 0.02,
+                "y": 1.08,
                 "xanchor": "left",
-                "yanchor": "top",
+                "yanchor": "bottom",
             },
         )
         fig.update_xaxes(
@@ -1335,14 +1338,13 @@ def build_efficiency_figure(
                 )
 
     # Layout with mirrored spines and secondary y-axis if show_ce
-    right_margin = 65 if show_ce else 30
-    legend_x = 1.08 if show_ce else 1.02
+    right_margin = 85 if show_ce else 30
 
     layout_config: dict[str, Any] = {
         "autosize": not is_export,
         "width": plot_w,
         "height": plot_h,
-        "margin": {"l": 65, "r": right_margin, "t": 35, "b": 55},
+        "margin": {"l": 65, "r": right_margin, "t": 45, "b": 55},
         "plot_bgcolor": "#ffffff",
         "paper_bgcolor": "#ffffff",
         "legend": {
@@ -1351,13 +1353,14 @@ def build_efficiency_figure(
                 "text": style_key_text,
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
             },
-            "bgcolor": "#ffffff",
+            "bgcolor": "rgba(255, 255, 255, 0.9)",
             "bordercolor": "#e2e8f0",
             "borderwidth": 1,
-            "x": legend_x,
-            "y": 1.0,
+            "orientation": "h",
+            "x": 0.02,
+            "y": 1.08,
             "xanchor": "left",
-            "yanchor": "top",
+            "yanchor": "bottom",
         },
         "xaxis": {
             "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},

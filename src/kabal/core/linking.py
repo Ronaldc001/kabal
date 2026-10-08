@@ -337,9 +337,14 @@ def parse_datetime_flexible(val: Any) -> datetime | None:
         "%m/%d/%Y %I:%M:%S %p",       # 9/23/2026 5:24:08 PM
         "%m/%d/%Y %H:%M:%S",          # 09/22/2026 17:36:55
         "%m/%d/%Y %H:%M:%S.%f",       # 09/22/2026 17:36:55.466
+        "%d/%m/%Y %I:%M:%S %p",       # 24/09/2026 10:15:32 AM
+        "%d/%m/%Y %H:%M:%S",          # 24/09/2026 10:15:32
+        "%d/%m/%Y %H:%M:%S.%f",       # 24/09/2026 10:15:32.123
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
     ]
     for pat in patterns:
         try:

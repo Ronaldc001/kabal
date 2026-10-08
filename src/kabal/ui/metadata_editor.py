@@ -355,6 +355,7 @@ class MetadataEditor(param.Parameterized):
     on_delete_experiment_callback = param.Parameter(default=None)
     on_delete_dataset_callback = param.Parameter(default=None)
     on_replace_file_callback = param.Parameter(default=None)
+    on_reprocess_experiment_callback = param.Parameter(default=None)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
@@ -1105,8 +1106,35 @@ class MetadataEditor(param.Parameterized):
             )
             file_rows.append(f_row)
 
+        reprocess_btn = pn.widgets.Button(
+            name="🔄 Reprocess Experiment",
+            button_type="primary",
+            sizing_mode="stretch_width",
+            margin=(8, 0, 4, 0),
+        )
+
+        def on_reprocess_click(_e: Any) -> None:
+            if self.on_reprocess_experiment_callback:
+                self.on_reprocess_experiment_callback(exp_id)
+
+        reprocess_btn.on_click(on_reprocess_click)
+
+        reprocess_desc = pn.pane.HTML(
+            "<div style='font-size: 11px; color: #71717a; margin-bottom: 8px;'>"
+            "Re-parse raw blobs, recompute half-cycle segmentation and update merged dataset while preserving user-confirmed metadata."
+            "</div>",
+            sizing_mode="stretch_width",
+        )
+
+        card_items: list[pn.viewable.Viewable] = list(file_rows) if file_rows else [pn.pane.Markdown("*No files linked.*")]
+        card_items.extend([
+            pn.layout.Divider(margin=(10, 0, 8, 0)),
+            reprocess_btn,
+            reprocess_desc,
+        ])
+
         files_card = pn.Card(
-            *(file_rows if file_rows else [pn.pane.Markdown("*No files linked.*")]),
+            *card_items,
             title=f"Linked Files ({len(file_rows)})",
             collapsed=False,
             header_background="#f8fafc",

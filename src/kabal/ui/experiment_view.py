@@ -1,0 +1,851 @@
+"""Experiment mode view for Kabal UI.
+
+Per Phase 8b specifications:
+- EXPERIMENT mode:
+  1. Summary card on top:
+     - batch · cell, notebook ID, start date, C-rate, active mass, area, first discharge capacity
+     - 'Edit experiment info' button opening the right slide-over side sheet
+  2. Single shared control bar below summary card:
+     - Cycle selector: All / One with ‹ › steppers / Pick…
+     - Units selector: mAh, mAh/g, mAh/cm²
+     - Action buttons: Create figure, View cycle table, Add to comparison
+  3. 3-plot grid together:
+     - Profile (voltage vs capacity)
+     - dQ/dV (differential capacity)
+     - Capacity & Coulombic Efficiency
+     - Adapts automatically: 3 columns when they fit, otherwise 2 + 1
+     - Each plot has an 'Expand' button to expand to full size with a 'Back to 3 plots' restore button
+  4. Live updates when metadata is edited in the side sheet.
+  5. Strictly adheres to Rule 14: never state numerical results unless computed from data.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import panel as pn
+
+from kabal.core.analysis.dqdv import prepare_dqdv_series
+from kabal.core.analysis.efficiency import compute_cycle_summary
+from kabal.core.analysis.profiles import (
+    get_default_cycle_selection,
+    parse_cycle_spec,
+    prepare_profile_series,
+)
+from kabal.core.formatting import format_sig_figs
+from kabal.storage.catalog import CatalogManager
+from kabal.ui.banners import RequirementsBanner
+from kabal.ui.catalog_sidebar import format_experiment_row_label
+from kabal.ui.plot_style import (
+    build_dqdv_figure,
+    build_efficiency_figure,
+    build_profile_figure,
+)
+from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+
+logger = logging.getLogger(__name__)
+
+SKELETON_CSS = """
+@keyframes kabalPulse {
+    0% { transform: scale(0.96); opacity: 0.6; }
+    50% { transform: scale(1.04); opacity: 1.0; }
+    100% { transform: scale(0.96); opacity: 0.6; }
+}
+@keyframes kabalProgressiveMsg {
+    0% { opacity: 0; }
+    60% { opacity: 0; }
+    100% { opacity: 1; }
+}
+"""
+
+
+def create_plot_skeleton(label: str, height: int = 380) -> pn.pane.HTML:
+    """Build a pulsing skeleton loading placeholder with progressive message."""
+    html_content = f"""
+    <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:{height}px; width:100%; background:#f8fafc; border-radius:6px; border:1px dashed #cbd5e1; padding:20px; box-sizing:border-box;">
+        <div style="width:44px; height:44px; border-radius:50%; background:linear-gradient(135deg, #cbd5e1, #e2e8f0, #94a3b8); animation:kabalPulse 1.4s infinite ease-in-out; margin-bottom:12px;"></div>
+        <div style="font-weight:600; color:#1f3a5f; font-size:0.9rem; margin-bottom:6px;">{label}</div>
+        <div style="font-size:0.8rem; color:#64748b; animation:kabalProgressiveMsg 2s forwards;">Processing timeseries...</div>
+    </div>
+    """
+    return pn.pane.HTML(html_content, sizing_mode="stretch_width", height=height, visible=False, stylesheets=[SKELETON_CSS])
+
+
+
+class ExperimentView:
+    """Experiment mode view component coordinating summary card, shared controls, and 3-plot grid."""
+
+    def __init__(
+        self,
+        catalog: CatalogManager | None = None,
+        on_edit_experiment_requested: Callable[[], None] | None = None,
+        on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None] | Callable[[pd.DataFrame, str], None] | None = None,
+        on_add_to_comparison: Callable[[str], None] | None = None,
+        on_create_figure_requested: Callable[[], None] | None = None,
+    ) -> None:
+        self.catalog = catalog
+        self.on_edit_experiment_requested = on_edit_experiment_requested
+        self.on_view_cycle_table_requested = on_view_cycle_table_requested
+        self.on_add_to_comparison = on_add_to_comparison
+        self.on_create_figure_requested = on_create_figure_requested
+
+        self.active_experiment_id: str | None = None
+        self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
+        self.cycle_mode: str = "All"         # "All", "One", "Pick..."
+        self.current_single_cycle: int = 1
+        self.pick_cycle_spec: str = ""
+        self.max_available_cycle: int = 1
+        self.available_cycles: list[int] = []
+        self.expanded_plot_key: str | None = None  # None = 3-plot grid, "profiles", "dqdv", "efficiency"
+
+        # Requirement banners for each plot
+        self.profiles_banner = RequirementsBanner()
+        self.dqdv_banner = RequirementsBanner()
+        self.efficiency_banner = RequirementsBanner()
+
+        # Plot panes
+        self._profiles_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=400)
+        self._dqdv_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=400)
+        self._efficiency_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=300)
+
+        # Loading skeleton panes
+        self._profiles_loading = create_plot_skeleton("Computing voltage profiles…", height=400)
+        self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…", height=400)
+        self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…", height=300)
+
+        # Expanded view pane
+        self._expanded_plot_pane = pn.pane.Plotly(sizing_mode="stretch_width", min_height=580)
+        self._expanded_title_pane = pn.pane.HTML("<h3>Expanded Plot</h3>")
+
+        # Container elements
+        self._summary_card_pane = pn.Column(
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=(0, 0, 10, 0),
+            css_classes=["kabal-exp-summary-card"],
+        )
+        self._control_bar_pane = pn.Row(
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=(0, 0, 12, 0),
+            css_classes=["kabal-exp-controls-bar"],
+        )
+        self._grid_flex = pn.FlexBox(
+            justify_content="space-between",
+            align_items="stretch",
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=(0, 0, 0, 0),
+        )
+        self._expanded_container = pn.Column(
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=(0, 0, 0, 0),
+        )
+
+        # Empty state placeholder
+        self._placeholder_pane = pn.pane.Markdown(
+            "### No Experiment Selected\n"
+            "*Select an experiment from the Library on the left to view its summary, profiles, dQ/dV, and efficiency.*",
+            styles={"color": "#64748b", "padding": "40px 20px", "text-align": "center"},
+            visible=True,
+        )
+
+        self._main_container = pn.Column(
+            self._placeholder_pane,
+            self._summary_card_pane,
+            self._control_bar_pane,
+            self._grid_flex,
+            self._expanded_container,
+            sizing_mode="stretch_width",
+            styles={"padding": "12px 16px"},
+        )
+
+        self._init_control_bar()
+        self._init_expanded_container()
+
+    def panel(self) -> pn.Column:
+        """Return the top-level viewable component for Experiment mode."""
+        return self._main_container
+
+    def set_catalog(self, catalog: CatalogManager | None) -> None:
+        """Update the active catalog manager."""
+        self.catalog = catalog
+        self.refresh()
+
+    def set_active_experiment(self, exp_id: str | None) -> None:
+        """Set active experiment and re-render."""
+        self.active_experiment_id = exp_id
+        self.current_single_cycle = 1
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Recompute metrics and re-render summary card, controls, and plots."""
+        if not self.catalog or not self.active_experiment_id:
+            self._placeholder_pane.visible = True
+            self._summary_card_pane.visible = False
+            self._control_bar_pane.visible = False
+            self._grid_flex.visible = False
+            self._expanded_container.visible = False
+            return
+
+        exp = self.catalog.get_experiment(self.active_experiment_id)
+        if not exp:
+            self._placeholder_pane.visible = True
+            self._summary_card_pane.visible = False
+            self._control_bar_pane.visible = False
+            self._grid_flex.visible = False
+            self._expanded_container.visible = False
+            return
+
+        self._placeholder_pane.visible = False
+        self._summary_card_pane.visible = True
+        self._control_bar_pane.visible = True
+
+        # 1. Fetch timeseries data
+        df = self._get_timeseries(self.active_experiment_id)
+
+        # 2. Extract cycle bounds
+        self._update_cycle_bounds(df)
+
+        # 3. Compute first discharge capacity dynamically
+        first_q_disp, first_q_unit, computed_c_rate = self._compute_first_discharge_capacity(df, exp)
+
+        # 4. Render Summary Card
+        self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate)
+
+        # 5. Render Plots
+        self._render_all_plots(df, exp)
+
+        # 6. Show either grid or expanded plot
+        if self.expanded_plot_key:
+            self._grid_flex.visible = False
+            self._expanded_container.visible = True
+        else:
+            self._grid_flex.visible = True
+            self._expanded_container.visible = False
+
+    def _get_timeseries(self, exp_id: str) -> pd.DataFrame | None:
+        """Fetch timeseries dataframe for an experiment."""
+        if not self.catalog:
+            return None
+        exp = self.catalog.get_experiment(exp_id)
+        if not exp:
+            return None
+
+        target_ds_id = exp.get("merged_dataset_id")
+        if not target_ds_id:
+            members = self.catalog.get_experiment_members(exp_id)
+            canonical = [m for m in members if not m.get("is_duplicate")]
+            if canonical:
+                target_ds_id = canonical[0]["dataset_id"]
+            elif members:
+                target_ds_id = members[0]["dataset_id"]
+
+        if not target_ds_id:
+            return None
+
+        return self.catalog.get_timeseries(target_ds_id)
+
+    def _update_cycle_bounds(self, df: pd.DataFrame | None) -> None:
+        """Determine available cycles from the dataframe."""
+        if df is not None and "cycle" in df.columns and len(df) > 0:
+            cycles = [int(c) for c in df["cycle"].dropna().unique() if c > 0]
+            self.available_cycles = sorted(cycles)
+            if self.available_cycles:
+                self.max_available_cycle = max(self.available_cycles)
+            else:
+                self.max_available_cycle = 1
+        else:
+            self.available_cycles = []
+            self.max_available_cycle = 1
+
+        self.current_single_cycle = min(self.current_single_cycle, self.max_available_cycle)
+
+        self._cycle_stepper_label.object = (
+            f"<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>"
+            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
+        )
+
+    def _compute_first_discharge_capacity(
+        self, df: pd.DataFrame | None, exp: dict[str, Any]
+    ) -> tuple[float | None, str, str]:
+        """Dynamically compute first discharge capacity and C-rate for the summary card per Rule 14."""
+        unit_str = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+        if df is None or df.empty or "voltage_V" not in df.columns:
+            return None, unit_str, "—"
+
+        cell_role = exp.get("cell_role", "active")
+        ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
+        first_hc = exp.get("first_half_cycle") or "discharge"
+
+        try:
+            _, rows = compute_cycle_summary(
+                df,
+                first_half_cycle=first_hc,
+                mode=self.capacity_mode,
+                active_mass_g=exp.get("active_mass_g"),
+                area_cm2=exp.get("area_cm2"),
+                reference_mass_g=ref_mass,
+            )
+            c_rate = rows[0].c_rate_label if rows and rows[0].c_rate_label else "—"
+            for r in rows:
+                if r.cycle == 1 and r.q_discharge_disp is not None and not np.isnan(r.q_discharge_disp):
+                    return float(r.q_discharge_disp), unit_str, c_rate
+            return None, unit_str, c_rate
+        except (ValueError, KeyError, TypeError, IndexError):
+            logger.debug("Failed to dynamically compute first discharge capacity for summary card")
+
+        return None, unit_str, "—"
+
+    def _render_summary_card(
+        self,
+        exp: dict[str, Any],
+        first_q: float | None,
+        first_q_unit: str,
+        computed_c_rate: str = "—",
+    ) -> None:
+        """Render the top summary card."""
+        self._summary_card_pane.clear()
+
+        clean_label = format_experiment_row_label(exp)
+        notebook_id = exp.get("notebook_id") or "—"
+        start_date = exp.get("start_date") or "—"
+        c_rate = exp.get("nominal_c_rate") or exp.get("c_rate") or (computed_c_rate if computed_c_rate != "—" else None) or "—"
+
+        mass_g = exp.get("active_mass_g")
+        mass_str = f"{mass_g * 1000.0:.3f} mg" if (mass_g is not None and mass_g > 0) else "—"
+
+        area_cm2 = exp.get("area_cm2")
+        area_str = f"{area_cm2:.3f} cm²" if (area_cm2 is not None and area_cm2 > 0) else "—"
+
+        first_q_str = f"{format_sig_figs(first_q, 4)} {first_q_unit}" if first_q is not None else "—"
+        ref_elec = exp.get("reference_electrode") or "—"
+
+        edit_btn = pn.widgets.Button(
+            name="Edit experiment info",
+            button_type="default",
+            width=180,
+            styles={"font-size": "0.85rem"},
+        )
+        if self.on_edit_experiment_requested:
+            edit_btn.on_click(lambda _e: self.on_edit_experiment_requested())
+
+        # Header row: title and Edit button
+        header_row = pn.Row(
+            pn.pane.HTML(
+                f"<div style='display:flex; align-items:center; gap:8px;'>"
+                f"<h2 style='margin:0; font-size:1.25rem; color:#1f3a5f; font-weight:700;'>🔬 {clean_label}</h2>"
+                f"<span style='background:#e2e8f0; color:#334155; font-size:0.75rem; padding:2px 8px; border-radius:12px; font-weight:600; text-transform:uppercase;'>{exp.get('cell_role', 'active')}</span>"
+                f"</div>"
+            ),
+            pn.Spacer(),
+            edit_btn,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center"},
+            margin=(0, 0, 8, 0),
+        )
+
+        # Metric chips grid
+        chips_html = f"""
+        <div style="display:flex; flex-wrap:wrap; gap:16px; font-size:0.85rem; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 16px;">
+            <div><span style="color:#64748b;">Notebook:</span> <b style="color:#0f172a;">{notebook_id}</b></div>
+            <div><span style="color:#64748b;">Start date:</span> <b style="color:#0f172a;">{start_date}</b></div>
+            <div><span style="color:#64748b;">C-rate:</span> <b style="color:#0f172a;">{c_rate}</b></div>
+            <div><span style="color:#64748b;">Active mass:</span> <b style="color:#0f172a;">{mass_str}</b></div>
+            <div><span style="color:#64748b;">Area:</span> <b style="color:#0f172a;">{area_str}</b></div>
+            <div><span style="color:#64748b;">1st Disch. Q:</span> <b style="color:#0f172a;">{first_q_str}</b></div>
+            <div><span style="color:#64748b;">Ref. electrode:</span> <b style="color:#0f172a;">{ref_elec}</b></div>
+        </div>
+        """
+        chips_pane = pn.pane.HTML(chips_html, sizing_mode="stretch_width")
+
+        self._summary_card_pane.extend([header_row, chips_pane])
+
+    def _init_control_bar(self) -> None:
+        """Initialize the shared control bar widgets."""
+        # 1. Cycle selection widgets
+        self._cycle_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Cycles",
+            options=["All", "One", "Pick..."],
+            value="All",
+            button_type="default",
+            width=180,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def on_cycle_mode_change(event: Any) -> None:
+            self.cycle_mode = event.new
+            self._update_cycle_stepper_visibility()
+            self._rerender_active_plots()
+
+        self._cycle_mode_btn.param.watch(on_cycle_mode_change, "value")
+
+        self._prev_cycle_btn = pn.widgets.Button(name="‹", width=36, button_type="default")
+        self._next_cycle_btn = pn.widgets.Button(name="›", width=36, button_type="default")
+        self._cycle_stepper_label = pn.pane.HTML(
+            "<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>Cycle 1 of 1</span>"
+        )
+
+        def on_prev(_e: Any) -> None:
+            if self.current_single_cycle > 1:
+                self.current_single_cycle -= 1
+                self._update_cycle_stepper_label()
+                self._rerender_active_plots()
+
+        def on_next(_e: Any) -> None:
+            if self.current_single_cycle < self.max_available_cycle:
+                self.current_single_cycle += 1
+                self._update_cycle_stepper_label()
+                self._rerender_active_plots()
+
+        self._prev_cycle_btn.on_click(on_prev)
+        self._next_cycle_btn.on_click(on_next)
+
+        self._stepper_box = pn.Row(
+            self._prev_cycle_btn,
+            self._cycle_stepper_label,
+            self._next_cycle_btn,
+            visible=False,
+            styles={"align-items": "center"},
+            margin=(0, 0, 0, 8),
+        )
+
+        self._pick_input = pn.widgets.TextInput(
+            placeholder="e.g. 1, 2, 5 or 1-5",
+            width=140,
+            visible=False,
+            margin=(0, 0, 0, 8),
+        )
+
+        def on_pick_change(event: Any) -> None:
+            self.pick_cycle_spec = event.new.strip()
+            self._rerender_active_plots()
+
+        self._pick_input.param.watch(on_pick_change, "value")
+
+        # 2. Units selector
+        self._unit_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Units",
+            options=["mAh", "mAh/g", "mAh/cm²"],
+            value="mAh",
+            button_type="default",
+            width=220,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def on_unit_change(event: Any) -> None:
+            val = event.new
+            if val == "mAh":
+                self.capacity_mode = "nominal"
+            elif val == "mAh/g":
+                self.capacity_mode = "specific"
+            elif val == "mAh/cm²":
+                self.capacity_mode = "areal"
+            self.refresh()
+
+        self._unit_mode_btn.param.watch(on_unit_change, "value")
+
+        # 3. Action buttons
+        create_fig_btn = pn.widgets.Button(name="Create figure", button_type="default", width=120)
+        view_table_btn = pn.widgets.Button(name="View cycle table", button_type="default", width=130)
+        add_comp_btn = pn.widgets.Button(name="Add to comparison", button_type="default", width=150)
+
+        if self.on_create_figure_requested:
+            create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
+
+        view_table_btn.on_click(lambda _e: self._trigger_view_cycle_table())
+
+        def on_add_comp(_e: Any) -> None:
+            if self.active_experiment_id and self.on_add_to_comparison:
+                self.on_add_to_comparison(self.active_experiment_id)
+
+        add_comp_btn.on_click(on_add_comp)
+
+        self._control_bar_pane.extend([
+            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:6px;'>Cycles:</b>", margin=(6, 0, 0, 0)),
+            self._cycle_mode_btn,
+            self._stepper_box,
+            self._pick_input,
+            pn.pane.HTML("<span style='border-left:1px solid #cbd5e1; height:24px; margin:0 12px;'></span>", margin=(4, 0, 0, 0)),
+            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:6px;'>Units:</b>", margin=(6, 0, 0, 0)),
+            self._unit_mode_btn,
+            pn.Spacer(),
+            create_fig_btn,
+            view_table_btn,
+            add_comp_btn,
+        ])
+
+    def _update_cycle_stepper_visibility(self) -> None:
+        """Toggle cycle stepper or picker input visibility."""
+        if self.cycle_mode == "One":
+            self._stepper_box.visible = True
+            self._pick_input.visible = False
+        elif self.cycle_mode == "Pick...":
+            self._stepper_box.visible = False
+            self._pick_input.visible = True
+        else:
+            self._stepper_box.visible = False
+            self._pick_input.visible = False
+
+    def _update_cycle_stepper_label(self) -> None:
+        """Update the text label between the stepper buttons."""
+        self._cycle_stepper_label.object = (
+            f"<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>"
+            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
+        )
+
+    def _init_expanded_container(self) -> None:
+        """Initialize the expanded plot view."""
+        collapse_btn = pn.widgets.Button(
+            name="⤡ Back to 3 plots",
+            button_type="primary",
+            width=160,
+        )
+
+        def on_collapse(_e: Any) -> None:
+            self.expanded_plot_key = None
+            self._grid_flex.visible = True
+            self._expanded_container.visible = False
+
+        collapse_btn.on_click(on_collapse)
+
+        header_row = pn.Row(
+            self._expanded_title_pane,
+            pn.Spacer(),
+            collapse_btn,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center"},
+            margin=(0, 0, 10, 0),
+        )
+
+        self._expanded_container.extend([
+            header_row,
+            self._expanded_plot_pane,
+        ])
+
+    def _expand_plot(self, plot_key: str, title: str) -> None:
+        """Switch to expanded single-plot view for the chosen plot."""
+        self.expanded_plot_key = plot_key
+        self._expanded_title_pane.object = f"<h3 style='margin:0; color:#1f3a5f;'>{title} (Expanded)</h3>"
+
+        # Copy the plotly figure object to the expanded pane
+        if plot_key == "profiles":
+            fig = self._profiles_pane.object
+        elif plot_key == "dqdv":
+            fig = self._dqdv_pane.object
+        else:
+            fig = self._efficiency_pane.object
+
+        if fig is not None:
+            fig.update_layout(height=620, autosize=True)
+            self._expanded_plot_pane.object = fig
+
+        self._grid_flex.visible = False
+        self._expanded_container.visible = True
+
+    def _render_all_plots(self, df: pd.DataFrame | None, exp: dict[str, Any]) -> None:
+        """Compute and render all three plots."""
+        self._grid_flex.clear()
+
+        # Build Card 1: Profiles
+        profiles_card = self._build_plot_card(
+            title="📈 Voltage Profiles",
+            plot_key="profiles",
+            plot_pane=self._profiles_pane,
+            banner_pane=self.profiles_banner.panel(),
+            loading_pane=self._profiles_loading,
+            is_row2=False,
+        )
+
+        # Build Card 2: dQ/dV
+        dqdv_card = self._build_plot_card(
+            title="📊 Differential Capacity (dQ/dV)",
+            plot_key="dqdv",
+            plot_pane=self._dqdv_pane,
+            banner_pane=self.dqdv_banner.panel(),
+            loading_pane=self._dqdv_loading,
+            is_row2=False,
+        )
+
+        # Build Card 3: Capacity & CE
+        efficiency_card = self._build_plot_card(
+            title="📉 Capacity & Coulombic Efficiency",
+            plot_key="efficiency",
+            plot_pane=self._efficiency_pane,
+            banner_pane=self.efficiency_banner.panel(),
+            loading_pane=self._efficiency_loading,
+            is_row2=True,
+        )
+
+        self._grid_flex.extend([profiles_card, dqdv_card, efficiency_card])
+
+        self._rerender_active_plots(df=df, exp=exp)
+
+    def _build_plot_card(
+        self,
+        title: str,
+        plot_key: str,
+        plot_pane: pn.pane.Plotly,
+        banner_pane: pn.viewable.Viewable,
+        loading_pane: pn.pane.HTML | None = None,
+        is_row2: bool = False,
+    ) -> pn.Column:
+        """Build a responsive card for one of the three plots."""
+        expand_btn = pn.widgets.Button(
+            name="⤢ Expand",
+            button_type="default",
+            width=85,
+            styles={"font-size": "0.75rem"},
+        )
+        expand_btn.on_click(lambda _e, k=plot_key, t=title: self._expand_plot(k, t))
+
+        card_header = pn.Row(
+            pn.pane.HTML(f"<b style='color:#1f3a5f; font-size:0.95rem;'>{title}</b>"),
+            pn.Spacer(),
+            expand_btn,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center"},
+            margin=(0, 0, 6, 0),
+        )
+
+        elements: list[pn.viewable.Viewable] = [card_header, banner_pane]
+        if loading_pane is not None:
+            elements.append(loading_pane)
+        elements.append(plot_pane)
+
+        card_styles = {
+            "background": "#ffffff",
+            "border": "1px solid #e2e8f0",
+            "border-radius": "8px",
+            "padding": "12px",
+            "box-shadow": "0 1px 3px rgba(0,0,0,0.05)",
+            "margin-bottom": "12px",
+        }
+
+        if is_row2:
+            card_styles.update({
+                "flex": "1 1 100%",
+                "width": "100%",
+                "height": "380px",
+            })
+        else:
+            card_styles.update({
+                "flex": "1 1 560px",
+                "min-width": "340px",
+                "max-width": "100%",
+                "height": "480px",
+            })
+
+        return pn.Column(
+            *elements,
+            sizing_mode="stretch_width",
+            styles=card_styles,
+        )
+
+    def _resolve_selected_cycles(self) -> list[int] | None:
+        """Resolve current cycle filter based on cycle_mode."""
+        if self.cycle_mode == "All":
+            return None
+        elif self.cycle_mode == "One":
+            return [self.current_single_cycle]
+        elif self.cycle_mode == "Pick...":
+            if not self.pick_cycle_spec:
+                return get_default_cycle_selection(self.available_cycles)
+            return parse_cycle_spec(self.pick_cycle_spec, self.available_cycles)
+        return None
+
+    def _rerender_active_plots(
+        self,
+        df: pd.DataFrame | None = None,
+        exp: dict[str, Any] | None = None,
+    ) -> None:
+        """Re-render plotly traces across the three plots."""
+        if not self.active_experiment_id or not self.catalog:
+            return
+
+        if exp is None:
+            exp = self.catalog.get_experiment(self.active_experiment_id)
+        if not exp:
+            return
+
+        if df is None:
+            df = self._get_timeseries(self.active_experiment_id)
+
+        selected_cycles = self._resolve_selected_cycles()
+        ref_electrode = exp.get("reference_electrode") or ""
+        cell_role = exp.get("cell_role", "active")
+        active_ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
+
+        req_mode = "nominal_profile"
+        if self.capacity_mode == "specific":
+            req_mode = "specific_profile"
+        elif self.capacity_mode == "areal":
+            req_mode = "areal_profile"
+
+        dataset_tuples = [(df, exp)] if df is not None else []
+
+        # 1. Profiles plot
+        p_check = self.profiles_banner.update_evaluation(
+            req_mode, dataset_tuples, reference_mass_g=active_ref_mass
+        )
+        if p_check.status == "BLOCKED" or df is None or df.empty:
+            self._profiles_pane.visible = False
+        else:
+            try:
+                traces = prepare_profile_series(
+                    df=df,
+                    exp_metadata=exp,
+                    mode=self.capacity_mode,
+                    cycle_filter=selected_cycles,
+                    step_types=("charge", "discharge"),
+                    reference_mass_g=active_ref_mass,
+                )
+                fig_p = build_profile_figure(
+                    traces=traces,
+                    is_single_exp=True,
+                    mode=self.capacity_mode,
+                    reference_electrode=ref_electrode,
+                    is_export=False,
+                )
+                fig_p.update_layout(height=400, autosize=True, width=None)
+                self._profiles_pane.object = fig_p
+                self._profiles_pane.visible = True
+            except ValueError:
+                self._profiles_pane.visible = False
+
+        # 2. dQ/dV plot
+        dq_req_mode = "nominal_dqdv"
+        if self.capacity_mode == "specific":
+            dq_req_mode = "specific_dqdv"
+        elif self.capacity_mode == "areal":
+            dq_req_mode = "areal_dqdv"
+
+        dq_check = self.dqdv_banner.update_evaluation(
+            dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
+        )
+        if dq_check.status == "BLOCKED" or df is None or df.empty:
+            self._dqdv_pane.visible = False
+        else:
+            try:
+                dq_traces = prepare_dqdv_series(
+                    df=df,
+                    exp_metadata=exp,
+                    mode=self.capacity_mode,
+                    cycle_filter=selected_cycles,
+                    reference_mass_g=active_ref_mass,
+                )
+                fig_dq = build_dqdv_figure(
+                    traces=dq_traces,
+                    is_single_exp=True,
+                    mode=self.capacity_mode,
+                    reference_electrode=ref_electrode,
+                    is_export=False,
+                )
+                fig_dq.update_layout(height=400, autosize=True, width=None)
+                self._dqdv_pane.object = fig_dq
+                self._dqdv_pane.visible = True
+            except ValueError:
+                self._dqdv_pane.visible = False
+
+        # 3. Efficiency plot
+        eff_req_mode = "nominal_efficiency"
+        if self.capacity_mode == "specific":
+            eff_req_mode = "specific_efficiency"
+        elif self.capacity_mode == "areal":
+            eff_req_mode = "areal_efficiency"
+
+        eff_check = self.efficiency_banner.update_evaluation(
+            eff_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
+        )
+        if eff_check.status == "BLOCKED" or df is None or df.empty:
+            self._efficiency_pane.visible = False
+        else:
+            try:
+                first_hc = exp.get("first_half_cycle") or "discharge"
+                _sum_df, eff_rows = compute_cycle_summary(
+                    df=df,
+                    first_half_cycle=first_hc,
+                    mode=self.capacity_mode,
+                    active_mass_g=exp.get("active_mass_g"),
+                    area_cm2=exp.get("area_cm2"),
+                    reference_mass_g=active_ref_mass,
+                )
+                exp_id = exp.get("experiment_id", "")
+                dname = exp.get("name") or exp_id
+                fig_eff = build_efficiency_figure(
+                    datasets_summary=[(exp_id, dname, eff_rows, [])],
+                    view_type="capacity_ce",
+                    mode=self.capacity_mode,
+                    capacity_direction="Discharge",
+                    show_ce=True,
+                    show_incomplete_cycles=False,
+                    is_export=False,
+                )
+                fig_eff.update_layout(height=300, autosize=True, width=None)
+                self._efficiency_pane.object = fig_eff
+                self._efficiency_pane.visible = True
+            except ValueError:
+                self._efficiency_pane.visible = False
+
+        # Also update expanded plot if currently expanded
+        if self.expanded_plot_key:
+            if self.expanded_plot_key == "profiles":
+                fig_exp = self._profiles_pane.object
+            elif self.expanded_plot_key == "dqdv":
+                fig_exp = self._dqdv_pane.object
+            else:
+                fig_exp = self._efficiency_pane.object
+
+            if fig_exp is not None:
+                fig_exp.update_layout(height=620, autosize=True, width=None)
+                self._expanded_plot_pane.object = fig_exp
+
+    def _trigger_view_cycle_table(self) -> None:
+        """Compute cycle summary table and trigger callback for modal display."""
+        if not self.active_experiment_id or not self.catalog:
+            return
+
+        df = self._get_timeseries(self.active_experiment_id)
+        exp = self.catalog.get_experiment(self.active_experiment_id)
+        if df is None or not exp:
+            return
+
+        first_hc = exp.get("first_half_cycle") or "discharge"
+        cell_role = exp.get("cell_role", "active")
+        active_ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
+
+        notice: str | None = None
+        try:
+            sum_df, _rows = compute_cycle_summary(
+                df=df,
+                first_half_cycle=first_hc,
+                mode=self.capacity_mode,
+                active_mass_g=exp.get("active_mass_g"),
+                area_cm2=exp.get("area_cm2"),
+                reference_mass_g=active_ref_mass,
+            )
+        except ValueError:
+            # Fallback to nominal mode if active mass / area is missing
+            try:
+                sum_df, _rows = compute_cycle_summary(
+                    df=df,
+                    first_half_cycle=first_hc,
+                    mode="nominal",
+                )
+                if self.capacity_mode == "specific":
+                    notice = "Active mass missing — showing nominal capacity (mAh)"
+                elif self.capacity_mode == "areal":
+                    notice = "Electrode area missing — showing nominal capacity (mAh)"
+                else:
+                    notice = "Showing nominal capacity (mAh)"
+            except (ValueError, KeyError, TypeError, IndexError):
+                sum_df = pd.DataFrame()
+
+        clean_label = format_experiment_row_label(exp)
+        if self.on_view_cycle_table_requested:
+            self.on_view_cycle_table_requested(sum_df, clean_label, notice)

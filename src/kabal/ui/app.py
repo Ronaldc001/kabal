@@ -21,6 +21,7 @@ import pandas as pd
 import panel as pn
 
 from kabal.core.analysis.efficiency import compute_cycle_summary
+from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
 from kabal.logging import get_log_dir, open_log_folder, setup_logging
 from kabal.storage.catalog import CatalogManager
@@ -41,12 +42,13 @@ from kabal.ui.dialogs import (
 )
 from kabal.ui.dqdv_view import DQDVView
 from kabal.ui.efficiency_view import EfficiencyView
+from kabal.ui.experiment_view import ExperimentView
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
 
-pn.extension("plotly", notifications=True)
+pn.extension("plotly", "tabulator", notifications=True)
 setup_logging()
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,13 @@ class KabalApp:
         self.properties_sidebar.set_profiles_view(self.profiles_view)
         self.properties_sidebar.set_dqdv_view(self.dqdv_view)
         self.properties_sidebar.set_efficiency_view(self.efficiency_view)
+        self.experiment_view = ExperimentView(
+            catalog=None,
+            on_edit_experiment_requested=self._open_edit_side_sheet,
+            on_view_cycle_table_requested=self._show_cycle_summary_modal,
+            on_add_to_comparison=self._on_add_experiment_to_comparison,
+            on_create_figure_requested=self._open_create_figure_dialog,
+        )
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
@@ -93,6 +102,7 @@ class KabalApp:
         self.editor.on_delete_experiment_callback = self._confirm_delete_experiment
         self.editor.on_delete_dataset_callback = self._confirm_delete_dataset
         self.editor.on_replace_file_callback = self._trigger_replace_dataset_file
+        self.editor.on_reprocess_experiment_callback = self._on_reprocess_requested
         self.properties_sidebar.on_reprocess_requested = self._on_reprocess_requested
         self.properties_sidebar.on_replace_file_requested = self._trigger_replace_dataset_file
         self.banner.on_action_requested = self._on_banner_action_requested
@@ -316,6 +326,7 @@ class KabalApp:
         self.profiles_view.set_catalog(self.catalog)
         self.dqdv_view.set_catalog(self.catalog)
         self.efficiency_view.set_catalog(self.catalog)
+        self.experiment_view.set_catalog(self.catalog)
         self.import_dialog.catalog = self.catalog
         self.import_dialog.import_service = self.import_service
 
@@ -329,6 +340,7 @@ class KabalApp:
             self.profiles_view.set_comparison_experiments([first_eid])
             self.dqdv_view.set_comparison_experiments([first_eid])
             self.efficiency_view.set_comparison_experiments([first_eid])
+            self.experiment_view.set_active_experiment(first_eid)
 
         # Update header with high-contrast active project title (Rule 7)
         self._project_title_pane.object = (
@@ -450,18 +462,145 @@ class KabalApp:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
         if new_mode == "Experiment":
-            if self.sidebar.active_experiment_id:
-                eid = self.sidebar.active_experiment_id
-                self.profiles_view.set_comparison_experiments([eid])
-                self.dqdv_view.set_comparison_experiments([eid])
-                self.efficiency_view.set_comparison_experiments([eid])
+            self.properties_sidebar.panel().visible = False
+            self._canvas_container.clear()
+            self._canvas_container.extend([
+                self._status_alert,
+                self.experiment_view.panel(),
+            ])
+            self.experiment_view.refresh()
         elif new_mode == "Compare":
+            self.properties_sidebar.panel().visible = True
+            self._canvas_container.clear()
+            self._canvas_container.extend([
+                self._comparison_bar,
+                self._status_alert,
+                self.main_tabs,
+            ])
             comp_eids = self.sidebar.selected_comparison_experiment_ids
             if not comp_eids and self.sidebar.active_experiment_id:
                 comp_eids = [self.sidebar.active_experiment_id]
             self.profiles_view.set_comparison_experiments(comp_eids)
             self.dqdv_view.set_comparison_experiments(comp_eids)
             self.efficiency_view.set_comparison_experiments(comp_eids)
+
+    def _open_edit_side_sheet(self) -> None:
+        """Open right slide-over side sheet with full metadata editor."""
+        logger.info("Opening Edit experiment info side sheet")
+        if self.sidebar.active_experiment_id:
+            self.editor.set_selection(self.sidebar.active_experiment_id, "experiment")
+        self.properties_sidebar.panel().visible = False
+        self._side_sheet.visible = True
+
+    def _close_edit_side_sheet(self) -> None:
+        """Close right slide-over side sheet."""
+        logger.info("Closing Edit experiment info side sheet")
+        self._side_sheet.visible = False
+        if self.mode_switch.value != "Experiment":
+            self.properties_sidebar.panel().visible = True
+
+    def _show_cycle_summary_modal(
+        self, sum_df: pd.DataFrame, exp_name: str, notice: str | None = None
+    ) -> None:
+        """Show full cycle summary table modal with CSV download."""
+        import io
+
+        close_btn = pn.widgets.Button(name="Close", button_type="default", width=90)
+        close_btn.on_click(lambda _e: self._close_action_modal())
+
+        if sum_df is None or sum_df.empty:
+            empty_msg = pn.pane.Markdown(
+                "*No cycle summary data available for this experiment.*",
+                styles={"color": "#64748b", "padding": "20px"},
+            )
+            modal_items: list[Any] = [
+                pn.pane.HTML(f"<h3 style='margin:0 0 10px 0; color:#1f3a5f;'>Cycle Summary — {exp_name}</h3>"),
+            ]
+            if notice:
+                modal_items.append(
+                    pn.pane.Alert(notice, alert_type="warning", styles={"margin": "0 0 12px 0", "font-weight": "600"})
+                )
+            modal_items.extend([
+                empty_msg,
+                pn.Row(pn.Spacer(), close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ])
+            self._action_modal.clear()
+            self._action_modal.extend(modal_items)
+            self._open_action_modal()
+            return
+
+        # Ensure unit correctness when fallback occurred
+        if notice:
+            sum_df = sum_df.rename(
+                columns={c: c.replace("mAh/g", "mAh").replace("mAh/cm²", "mAh") for c in sum_df.columns}
+            )
+
+        csv_buf = io.BytesIO()
+        sum_df.to_csv(csv_buf, index=False)
+        csv_bytes = csv_buf.getvalue()
+
+        clean_slug = exp_name.replace(" ", "_").replace("·", "_").replace("/", "_")
+        dl_widget = pn.widgets.FileDownload(
+            file=io.BytesIO(csv_bytes),
+            filename=f"cycle_summary_{clean_slug}.csv",
+            button_type="primary",
+            label="Download CSV",
+            width=140,
+        )
+
+        disp_df = sum_df.copy()
+        for col in ["coulombic_efficiency_pct", "energy_efficiency_pct", "retention_pct"]:
+            if col in disp_df.columns:
+                disp_df[col] = disp_df[col].apply(
+                    lambda x: f"{x:.2f} %" if pd.notnull(x) else "—"
+                )
+
+        # 4 significant figures for capacity values in display table
+        for col in disp_df.columns:
+            if "Q_" in col:
+                disp_df[col] = disp_df[col].apply(
+                    lambda x: format_sig_figs(x, 4) if pd.notnull(x) and not (isinstance(x, str) and x == "NaN") else ("—" if pd.isnull(x) else x)
+                )
+
+        tbl = pn.widgets.Tabulator(
+            disp_df,
+            pagination="local",
+            page_size=15,
+            height=380,
+            theme="simple",
+            sizing_mode="stretch_width",
+            show_index=False,
+            disabled=True,
+            css_classes=["kabal-cycle-summary-table"],
+        )
+
+        modal_items = [
+            pn.pane.HTML(f"<h3 style='margin:0 0 10px 0; color:#1f3a5f;'>Cycle Summary — {exp_name}</h3>"),
+        ]
+        if notice:
+            modal_items.append(
+                pn.pane.Alert(notice, alert_type="warning", styles={"margin": "0 0 12px 0", "font-weight": "600"})
+            )
+        modal_items.extend([
+            tbl,
+            pn.Row(pn.Spacer(), dl_widget, close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+
+        self._action_modal.clear()
+        self._action_modal.extend(modal_items)
+        self._open_action_modal()
+
+    def _on_add_experiment_to_comparison(self, exp_id: str) -> None:
+        """Add active experiment to comparison set and notify user."""
+        self.sidebar.toggle_comparison(exp_id, True)
+        self._update_comparison_bar()
+        exp = self.catalog.get_experiment(exp_id) if self.catalog else None
+        lbl = format_experiment_row_label(exp) if exp else exp_id
+        self.notify_success(f"Added {lbl} to comparison")
+
+    def _open_create_figure_dialog(self) -> None:
+        """Open figure export notification or dialog."""
+        self.notify_info("Create figure: Use Export controls in Properties or Create Figure studio (Phase 8d).")
 
     def _trigger_download_project(self) -> None:
         """Provide download modal for active project database."""
@@ -627,6 +766,7 @@ class KabalApp:
             self.editor.set_selection(item_id, item_type)
             if item_type == "experiment":
                 self.properties_sidebar.set_active_experiment(item_id)
+                self.experiment_view.set_active_experiment(item_id)
                 comp_eids = self.sidebar.selected_comparison_experiment_ids
                 if not comp_eids:
                     self.profiles_view.set_comparison_experiments([item_id])
@@ -650,6 +790,7 @@ class KabalApp:
         try:
             self.sidebar.rebuild_tree()
             self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
+            self.experiment_view.refresh()
         except Exception as e:
             logger.exception("Error applying metadata edits")
             self.notify_error(f"Error saving metadata: {e}")
@@ -1384,21 +1525,57 @@ class KabalApp:
             margin=(5, 10, 5, 10),
         )
 
-        # Center canvas: comparison chips bar on top, status alert, tabs
-        canvas_layout = pn.Column(
+        # Center canvas: holds ExperimentView in Experiment mode, or comparison view in Compare mode
+        self._canvas_container = pn.Column(
             self._comparison_bar,
             self._status_alert,
-            self.main_tabs,
+            self.experiment_view.panel(),
             sizing_mode="stretch_both",
         )
 
-        # Main area: Left Library panel + Center Canvas + Right Properties panel
+        # Right slide-over side sheet for editing experiment info
+        close_side_sheet_btn = pn.widgets.Button(
+            name="✕ Close",
+            button_type="default",
+            width=80,
+            styles={"font-size": "0.85rem"},
+        )
+        close_side_sheet_btn.on_click(lambda _e: self._close_edit_side_sheet())
+
+        side_sheet_header = pn.Row(
+            pn.pane.HTML("<h3 style='margin:0; color:#1f3a5f; font-size:1.1rem; font-weight:700;'>Edit Experiment Info</h3>"),
+            pn.Spacer(),
+            close_side_sheet_btn,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center"},
+            margin=(0, 0, 10, 0),
+        )
+
+        self._side_sheet = pn.Column(
+            side_sheet_header,
+            self.editor.panel(),
+            sizing_mode="fixed",
+            width=450,
+            visible=False,
+            styles={
+                "background": "#ffffff",
+                "border-left": "1px solid #cbd5e1",
+                "box-shadow": "-3px 0 10px rgba(0,0,0,0.06)",
+                "padding": "16px",
+                "overflow-y": "auto",
+                "height": "100%",
+            },
+        )
+
+        # Main area: Left Library panel + Center Canvas + Right Properties panel + Side sheet
         self.main_layout = pn.Row(
             self.sidebar.panel(),
-            canvas_layout,
+            self._canvas_container,
             self.properties_sidebar.panel(),
+            self._side_sheet,
             sizing_mode="stretch_both",
         )
+        self.properties_sidebar.panel().visible = False
 
         # Modal container holding import dialog modal and action modal
         modal_helper = pn.pane.HTML(

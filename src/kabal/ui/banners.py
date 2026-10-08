@@ -71,13 +71,7 @@ class RequirementsBanner(param.Parameterized):
         check = self._current_check
 
         if check.status == "READY":
-            # Subtle ready indicator
-            self._panel.append(
-                pn.pane.HTML(
-                    "<div style='color: #15803d; font-size: 0.8rem; padding: 2px 4px;'>✓ Ready to display</div>",
-                    margin=(0, 0, 5, 0),
-                )
-            )
+            # Rule: Clean display, no repeated banners for normal ready state
             return
 
         if check.status == "INFO":

@@ -23,5 +23,5 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 7 — Efficiency & Cycle Summary complete. Next: Phase 8 — Generic importer.
+Phase 8b complete. Current: Phase 8c — Compare mode (chips, One plot with Advanced settings, Dashboard with 4 plots, shared controls).
 
