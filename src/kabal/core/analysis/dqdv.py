@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks, savgol_filter
 
+from kabal.core.analysis.filter import compute_active_current_mask
 from kabal.core.model import (
     C_RATE_COL,
     CAPACITY_COL,
@@ -378,16 +379,8 @@ def prepare_dqdv_series(
         if dir_str not in step_types:
             continue
 
-        # Filter points under current AND EXCLUDE CV and REST steps
-        curr_arr = sub[CURRENT_COL].to_numpy(dtype=float) if CURRENT_COL in sub.columns else np.zeros(len(sub))
-        active_mask = np.abs(curr_arr) > rest_threshold_A
-
-        if STEP_TYPE_COL in sub.columns:
-            st_series = sub[STEP_TYPE_COL].astype(str).str.lower()
-            # Must NOT be rest, ocv, or cv
-            not_rest = ~st_series.str.contains("rest|ocv", regex=True)
-            not_cv = ~st_series.str.contains("cv", regex=True)
-            active_mask = active_mask & not_rest.to_numpy() & not_cv.to_numpy()
+        # Filter points under current AND EXCLUDE CV and REST steps via shared core filter
+        active_mask = compute_active_current_mask(sub, exclude_cv=True)
 
         sub_cc = sub[active_mask]
         if len(sub_cc) < 4:

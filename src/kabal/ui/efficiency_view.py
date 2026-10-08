@@ -379,8 +379,8 @@ class EfficiencyView:
         )
 
         target_h = 520
-        target_w = max(280, round(target_h * self.aspect_ratio))
-        self._plot_pane.width = target_w
+        self._plot_pane.sizing_mode = "stretch_width"
+        self._plot_pane.width = None
         self._plot_pane.height = target_h
         self._plot_pane.object = fig
         self._plot_pane.visible = True

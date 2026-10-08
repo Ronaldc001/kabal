@@ -103,14 +103,18 @@ def app_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None,
     tmp_dir = tmp_path_factory.mktemp("smoke_app")
     db_file = tmp_dir / "smoke_test.batdb"
 
-    # Pre-populate database with XCL08 and an empty metadata experiment
+    # Pre-populate database with XCL08, ZQ3, and an empty metadata experiment
     db = ProjectDatabase.create_new(db_file)
     service = ImportService(db)
     f_ses = (
         DATA_DIR
         / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
     )
-    service.import_files([f_ses])
+    f_jj3 = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
+    files_to_import = [f_ses]
+    if f_jj3.exists():
+        files_to_import.append(f_jj3)
+    service.import_files(files_to_import)
 
     # Add experiment without metadata
     catalog = CatalogManager(db)
@@ -235,10 +239,14 @@ def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(
 def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> None:
     """Verify import modal opens with real height > 500 px."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector("button:has-text('Import')", timeout=10000)
+
+    # Click Import in the header
+    page.locator("button:has-text('Import')").first.click()
     page.wait_for_selector("button:has-text('Import Files...')", timeout=10000)
 
     # Click Import Files...
-    page.locator("button:has-text('Import Files...')").click()
+    page.locator("button:has-text('Import Files...')").first.click()
     page.wait_for_selector("#pn-Modal, fast-dialog#pn-Modal", timeout=10000)
 
     modal = page.locator("#pn-Modal, fast-dialog#pn-Modal").first
@@ -432,6 +440,100 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     # Assert vector SVG structure: contains <path> elements and zero raster <image>
     assert "<path" in svg_content, "Exported Efficiency SVG must contain vector <path> elements"
     assert "<image" not in svg_content, "Exported Efficiency SVG must NOT contain raster <image> elements"
+
+
+def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
+    page: Page, app_server: str
+) -> None:
+    """Verify (a): toggling an experiment checkbox changes number of plot traces without URL navigation."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # 1. Switch to Profiles tab and wait for plot
+    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
+    tab_btn.click()
+    page.wait_for_selector(".js-plotly-plot", timeout=10000)
+    page.wait_for_timeout(1000)
+
+    initial_url = page.url
+
+    # Count initial plot traces in the svg/scatter layer
+    initial_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
+    assert initial_traces > 0, "Expected at least one initial trace in the plot"
+
+    # 2. Check the comparison checkbox for ZQ3 (second experiment with data)
+    jj3_row = page.locator(".kabal-exp-row").filter(has_text="ZQ3").first
+    expect(jj3_row).to_be_visible(timeout=5000)
+    chk_jj3 = jj3_row.locator("input[type='checkbox']").first
+    chk_jj3.click()
+
+    # Wait for Plotly to reactively re-render with the updated selection
+    page.wait_for_timeout(2000)
+
+    # 3. Verify traces count changed (ZQ3 traces rendered)
+    new_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
+    assert new_traces != initial_traces, (
+        f"Expected trace count to change upon toggling comparison: before={initial_traces}, after={new_traces}"
+    )
+
+    # 4. Also check the first experiment (XCL08) to have multi-experiment comparison
+    ses_row = page.locator(".kabal-exp-row").filter(has_text="XCL08").first
+    chk_ses = ses_row.locator("input[type='checkbox']").first
+    chk_ses.click()
+    page.wait_for_timeout(2000)
+
+    multi_traces = page.locator(".js-plotly-plot .scatterlayer .trace").count()
+    assert multi_traces > new_traces, (
+        f"Expected trace count to increase with both experiments selected: was={new_traces}, now={multi_traces}"
+    )
+
+    # 5. Verify NO navigation occurred (URL unchanged)
+    assert page.url == initial_url, "Toggling an experiment must update reactively without navigation"
+
+
+def test_visual_smoke_collapsing_library_increases_plot_width(
+    page: Page, app_server: str
+) -> None:
+    """Verify (b): collapsing library panel increases plot width."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # Switch to Profiles tab and wait for plot
+    tab_btn = page.locator(".bk-tab").filter(has_text="Profiles").first
+    tab_btn.click()
+    page.wait_for_selector(".js-plotly-plot", timeout=10000)
+    page.wait_for_timeout(1000)
+
+    plot = page.locator(".js-plotly-plot").first
+    initial_box = plot.bounding_box()
+    assert initial_box is not None, "Plot missing bounding box"
+    initial_width = initial_box["width"]
+
+    # 1. Click collapse button in Library panel
+    collapse_btn = page.locator(".kabal-library-collapse-btn, button:has-text('◀')").first
+    expect(collapse_btn).to_be_visible(timeout=10000)
+    collapse_btn.click()
+    page.wait_for_timeout(1000)
+
+    # 2. Check that library is collapsed (expand button visible)
+    expand_btn = page.locator(".kabal-library-expand-btn, button:has-text('▶')").first
+    expect(expand_btn).to_be_visible(timeout=10000)
+
+    # 3. Verify plot width increased
+    new_box = plot.bounding_box()
+    assert new_box is not None, "Plot missing bounding box after collapse"
+    new_width = new_box["width"]
+
+    assert new_width >= initial_width + 100, (
+        f"Expected plot width to increase after collapsing library panel: initial={initial_width}, new={new_width}"
+    )
+
+    # 4. Expand back and verify width restores
+    expand_btn.click()
+    page.wait_for_timeout(1000)
+    restored_box = plot.bounding_box()
+    assert restored_box is not None
+    assert restored_box["width"] < new_width, "Expected plot width to shrink back after expanding library"
 
 
 

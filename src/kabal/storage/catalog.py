@@ -344,6 +344,9 @@ class CatalogManager:
         nominal_capacity_confirmed: bool = False,
         cell_role: str = "active",
         cell_role_confirmed: bool = False,
+        reference_electrode: str = "",
+        reference_electrode_source: str = "none",
+        reference_electrode_confirmed: bool = False,
         conflict_warnings: list[str] | None = None,
     ) -> str:
         """Create a new experiment record with sequential ID EXP-xxxx."""
@@ -376,9 +379,11 @@ class CatalogManager:
                 active_fraction, area_cm2, area_source, area_confirmed,
                 theoretical_capacity_mAh_g, theoretical_capacity_source, theoretical_capacity_confirmed,
                 nominal_capacity_mAh, nominal_capacity_source, nominal_capacity_confirmed,
-                cell_role, cell_role_confirmed, conflict_warnings_json,
+                cell_role, cell_role_confirmed,
+                reference_electrode, reference_electrode_source, reference_electrode_confirmed,
+                conflict_warnings_json,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -415,6 +420,9 @@ class CatalogManager:
                 nominal_capacity_confirmed,
                 cell_role,
                 cell_role_confirmed,
+                reference_electrode or "",
+                reference_electrode_source,
+                reference_electrode_confirmed,
                 warn_json,
                 now_iso,
                 now_iso,

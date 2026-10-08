@@ -411,7 +411,8 @@ def test_no_duplicate_banner_in_canvas_layout():
     from kabal.ui.banners import RequirementsBanner
 
     app = KabalApp()
-    canvas = app.main_layout[0]
+    # In the responsive 3-pane layout, canvas_layout is child index 1 of main_layout Row
+    canvas = app.main_layout[1] if len(app.main_layout) > 1 else app.main_layout[0]
     # Check that no RequirementsBanner panel is in canvas
     assert not any(isinstance(c, RequirementsBanner) for c in canvas)
     # Check length of canvas children is 3 (comparison_bar, status_alert, main_tabs)

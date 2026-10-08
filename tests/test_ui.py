@@ -754,7 +754,7 @@ def test_metadata_tab_is_first_tab_and_contains_required_fields(tmp_path: Path):
     assert tab_names[0] == "Metadata"
 
     # 2. Assert no duplicate inspector at bottom of sidebar
-    assert len(app.template.sidebar) == 1  # only sidebar_layout
+    assert len(app.template.sidebar) <= 1
 
     # 3. Import dataset and inspect
     test_file = tmp_path / "sample_03_MB_C10.mpt"

@@ -299,6 +299,7 @@ def build_profile_figure(
     aspect_ratio: float = 1.33,
     is_export: bool = False,
     reference_label: str | None = None,
+    reference_electrode: str | None = None,
     title: str | None = None,
     comparison_info: list[dict[str, Any]] | None = None,
     cycle_label: str | None = None,
@@ -343,7 +344,11 @@ def build_profile_figure(
         x_title = "Areal Capacity (mAh/cm²)"
     else:
         x_title = "Capacity (mAh)"
-    y_title = "Voltage (V)"
+
+    if reference_electrode and reference_electrode.strip():
+        y_title = f"Voltage (V vs {reference_electrode.strip()})"
+    else:
+        y_title = "Voltage (V)"
 
     unit_str = "mAh" if mode == "nominal" else ("mAh/g" if mode == "specific" else "mAh/cm²")
 
@@ -537,7 +542,7 @@ def build_profile_figure(
         } if title else None,
         width=plot_w,
         height=plot_h,
-        autosize=False,
+        autosize=not is_export,
         margin={"l": 65, "r": 70, "t": 45, "b": 55},
         annotations=annotations,
         legend={
@@ -601,6 +606,7 @@ def build_dqdv_figure(
     aspect_ratio: float = 1.33,
     is_export: bool = False,
     reference_label: str | None = None,
+    reference_electrode: str | None = None,
     title: str | None = None,
     comparison_info: list[dict[str, Any]] | None = None,
     cycle_label: str | None = None,
@@ -634,7 +640,10 @@ def build_dqdv_figure(
     legend_font_px = 12.0 # 9 pt
 
     # Axis titles
-    x_title = "Voltage (V)"
+    if reference_electrode and reference_electrode.strip():
+        x_title = f"Voltage (V vs {reference_electrode.strip()})"
+    else:
+        x_title = "Voltage (V)"
     if mode == "specific":
         y_title = f"dQ/dV (mAh·g⁻¹·V⁻¹ [ref: {reference_label}])" if reference_label else "dQ/dV (mAh·g⁻¹·V⁻¹)"
     elif mode == "areal":
@@ -925,7 +934,7 @@ def build_dqdv_figure(
         } if title else None,
         width=plot_w,
         height=plot_h,
-        autosize=False,
+        autosize=not is_export,
         margin={"l": 65, "r": 70, "t": 45, "b": 55},
         annotations=annotations,
         legend={
@@ -1330,7 +1339,7 @@ def build_efficiency_figure(
     legend_x = 1.08 if show_ce else 1.02
 
     layout_config: dict[str, Any] = {
-        "autosize": False,
+        "autosize": not is_export,
         "width": plot_w,
         "height": plot_h,
         "margin": {"l": 65, "r": right_margin, "t": 35, "b": 55},

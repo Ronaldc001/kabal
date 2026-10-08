@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from kabal.core.analysis.filter import compute_active_current_mask
 from kabal.core.model import (
     C_RATE_COL,
     CAPACITY_COL,
@@ -304,14 +305,8 @@ def prepare_profile_series(
         if dir_str not in step_types:
             continue
 
-        # Filter to points under current (CC and CV steps, |I| > rest_threshold; exclude rest/OCV)
-        curr_arr = sub[CURRENT_COL].to_numpy(dtype=float) if CURRENT_COL in sub.columns else np.zeros(len(sub))
-        active_mask = np.abs(curr_arr) > rest_threshold_A
-
-        if STEP_TYPE_COL in sub.columns:
-            st_series = sub[STEP_TYPE_COL].astype(str).str.lower()
-            not_rest_step = ~st_series.str.contains("rest|ocv", regex=True)
-            active_mask = active_mask & not_rest_step.to_numpy()
+        # Filter to points under current via shared core filter (CC and CV steps; exclude rest/OCV)
+        active_mask = compute_active_current_mask(sub, exclude_cv=False)
 
         sub_active = sub[active_mask]
         if sub_active.empty:

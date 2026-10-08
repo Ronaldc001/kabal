@@ -293,6 +293,12 @@ class ProfilesView:
         use_webgl = total_visible_pts > 50000
 
         ref_lbl = self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        ref_electrodes = {
+            str(e[2].get("reference_electrode", "")).strip()
+            for e in experiment_entries
+            if e[2].get("reference_electrode") and str(e[2].get("reference_electrode", "")).strip()
+        }
+        ref_el = ref_electrodes.pop() if len(ref_electrodes) == 1 else ""
 
         fig = build_profile_figure(
             traces=all_traces,
@@ -304,14 +310,15 @@ class ProfilesView:
             aspect_ratio=self.aspect_ratio,
             is_export=False,
             reference_label=ref_lbl,
+            reference_electrode=ref_el,
             comparison_info=comparison_info,
             cycle_label=cycle_label,
         )
 
         self._placeholder_pane.visible = False
         on_screen_h = 520
-        on_screen_w = max(280, round(on_screen_h * self.aspect_ratio))
-        self._plot_pane.width = on_screen_w
+        self._plot_pane.sizing_mode = "stretch_width"
+        self._plot_pane.width = None
         self._plot_pane.height = on_screen_h
         self._plot_pane.object = fig
         self._plot_pane.visible = True
@@ -384,6 +391,12 @@ class ProfilesView:
             })
 
         ref_lbl = self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        ref_electrodes = {
+            str(e[2].get("reference_electrode", "")).strip()
+            for e in experiment_entries
+            if e[2].get("reference_electrode") and str(e[2].get("reference_electrode", "")).strip()
+        }
+        ref_el = ref_electrodes.pop() if len(ref_electrodes) == 1 else ""
 
         # Build figure: is_export=True guarantees 100% go.Scatter without rasterization
         fig = build_profile_figure(
@@ -396,6 +409,7 @@ class ProfilesView:
             aspect_ratio=self.aspect_ratio,
             is_export=True,
             reference_label=ref_lbl,
+            reference_electrode=ref_el,
             comparison_info=comparison_info,
             cycle_label=cycle_label,
         )

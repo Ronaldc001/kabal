@@ -44,7 +44,7 @@ from kabal.ui.efficiency_view import EfficiencyView
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
-from kabal.ui.properties_sidebar import PropertiesSidebar
+from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
 
 pn.extension("plotly", notifications=True)
 setup_logging()
@@ -88,6 +88,7 @@ class KabalApp:
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
+        self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
         self.editor.on_change_callback = self._on_metadata_edited
         self.editor.on_delete_experiment_callback = self._confirm_delete_experiment
         self.editor.on_delete_dataset_callback = self._confirm_delete_dataset
@@ -440,6 +441,93 @@ class KabalApp:
         except Exception as e:
             logger.exception("Error triggering folder import")
             self.notify_error(f"Error opening folder: {e}")
+
+    def _on_sidebar_collapse_toggled(self, collapsed: bool) -> None:
+        """Handle library panel collapse/expand and trigger plot resize."""
+        logger.info("Library panel collapsed: %s", collapsed)
+
+    def _on_mode_switched(self, new_mode: str) -> None:
+        """Handle switching between Experiment and Compare modes."""
+        logger.info("Switched to mode: %s", new_mode)
+        if new_mode == "Experiment":
+            if self.sidebar.active_experiment_id:
+                eid = self.sidebar.active_experiment_id
+                self.profiles_view.set_comparison_experiments([eid])
+                self.dqdv_view.set_comparison_experiments([eid])
+                self.efficiency_view.set_comparison_experiments([eid])
+        elif new_mode == "Compare":
+            comp_eids = self.sidebar.selected_comparison_experiment_ids
+            if not comp_eids and self.sidebar.active_experiment_id:
+                comp_eids = [self.sidebar.active_experiment_id]
+            self.profiles_view.set_comparison_experiments(comp_eids)
+            self.dqdv_view.set_comparison_experiments(comp_eids)
+            self.efficiency_view.set_comparison_experiments(comp_eids)
+
+    def _trigger_download_project(self) -> None:
+        """Provide download modal for active project database."""
+        logger.info("Download .batdb requested")
+        if not self.active_project_path or not self.active_project_path.is_file():
+            self.notify_warning("No active project database to download.")
+            return
+
+        dl_widget = pn.widgets.FileDownload(
+            file=str(self.active_project_path.resolve()),
+            filename=self.active_project_path.name,
+            button_type="primary",
+            label=f"Download {self.active_project_path.name}",
+            sizing_mode="stretch_width",
+        )
+        close_btn = pn.widgets.Button(name="Close", button_type="default", width=100)
+        close_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(f"### Download Project: `{self.active_project_path.name}`"),
+            pn.pane.Markdown("Click the button below to download your `.batdb` database file to your computer:"),
+            dl_widget,
+            pn.Row(pn.Spacer(), close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _trigger_unified_import(self) -> None:
+        """Handle single Import button: dialog to select files or folder."""
+        logger.info("Import clicked")
+        if not self.db:
+            self.notify_warning("Please open or create a project first.")
+            return
+
+        if not can_use_native_dialogs():
+            self.import_dialog.modal.visible = True
+            self._action_modal.visible = False
+            self.import_dialog.open_browser_upload()
+            if self.template is not None and hasattr(self.template, "open_modal"):
+                self.template.open_modal()
+            return
+
+        files_btn = pn.widgets.Button(name="Import Files...", button_type="primary", width=160)
+        folder_btn = pn.widgets.Button(name="Import Folder...", button_type="default", width=160)
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+
+        def on_files(_e: Any) -> None:
+            self._close_action_modal()
+            self._trigger_import_files()
+
+        def on_folder(_e: Any) -> None:
+            self._close_action_modal()
+            self._trigger_import_folder()
+
+        files_btn.on_click(on_files)
+        folder_btn.on_click(on_folder)
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown("### Import Battery Data"),
+            pn.pane.Markdown("Choose whether to import individual test files or an entire folder of files (.mpt, .mpr, .txt, .csv):"),
+            pn.Row(files_btn, folder_btn, margin=(10, 0, 10, 0)),
+            pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
+        ])
+        self._open_action_modal()
 
     def _update_comparison_bar(self) -> None:
         """Update top comparison bar chips."""
@@ -1238,36 +1326,62 @@ class KabalApp:
 
     def _build_template(self) -> None:
         """Construct the FastListTemplate layout."""
-        # Top toolbar action buttons
-        new_btn = pn.widgets.Button(name="New Project", button_type="default", width=100)
-        open_btn = pn.widgets.Button(name="Open Project", button_type="default", width=100)
-        save_btn = pn.widgets.Button(name="Save Copy...", button_type="default", width=110)
-        show_log_btn = pn.widgets.Button(name="Show Log", button_type="default", width=95)
+        # Mode switch: segmented control (Experiment / Compare)
+        self.mode_switch = pn.widgets.RadioButtonGroup(
+            name="Mode",
+            options=["Experiment", "Compare"],
+            value="Experiment",
+            button_type="default",
+            width=210,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
 
-        new_btn.on_click(lambda _e: self.create_new_project())
-        open_btn.on_click(lambda _e: self.open_project())
-        save_btn.on_click(lambda _e: self.save_project_copy())
-        show_log_btn.on_click(lambda _e: self.show_log())
+        def on_mode_change(event: Any) -> None:
+            self._on_mode_switched(event.new)
+
+        self.mode_switch.param.watch(on_mode_change, "value")
+
+        # Project ▾ menu button
+        project_menu = pn.widgets.MenuButton(
+            name="Project ▾",
+            items=["New Project", "Open Project", "Save Copy...", "Download .batdb", "Show Log"],
+            button_type="default",
+            width=120,
+        )
+
+        def on_project_menu(event: Any) -> None:
+            action = getattr(event, "new", None) or str(event)
+            if action == "New Project":
+                self.create_new_project()
+            elif action == "Open Project":
+                self.open_project()
+            elif action == "Save Copy...":
+                self.save_project_copy()
+            elif action == "Download .batdb":
+                self._trigger_download_project()
+            elif action == "Show Log":
+                self.show_log()
+
+        project_menu.param.watch(on_project_menu, "clicked")
+
+        # Single Import button
+        import_btn = pn.widgets.Button(
+            name="Import",
+            button_type="primary",
+            width=90,
+        )
+        import_btn.on_click(lambda _e: self._trigger_unified_import())
 
         header_row = pn.Row(
-            pn.Row(new_btn, open_btn, save_btn, show_log_btn, margin=(5, 10, 0, 0)),
+            self.mode_switch,
             self._project_title_pane,
+            project_menu,
+            import_btn,
             pn.Spacer(),
             self._download_btn,
             sizing_mode="stretch_width",
-        )
-
-        # Import action buttons in sidebar
-        import_files_btn = pn.widgets.Button(name="Import Files...", button_type="primary", sizing_mode="stretch_width")
-        import_folder_btn = pn.widgets.Button(name="Import Folder...", button_type="default", sizing_mode="stretch_width")
-
-        import_files_btn.on_click(lambda _e: self._trigger_import_files())
-        import_folder_btn.on_click(lambda _e: self._trigger_import_folder())
-
-        sidebar_layout = pn.Column(
-            pn.Row(import_files_btn, import_folder_btn, sizing_mode="stretch_width", margin=(0, 0, 10, 0)),
-            self.sidebar.panel(),
-            sizing_mode="stretch_width",
+            styles={"align-items": "center"},
+            margin=(5, 10, 5, 10),
         )
 
         # Center canvas: comparison chips bar on top, status alert, tabs
@@ -1278,8 +1392,9 @@ class KabalApp:
             sizing_mode="stretch_both",
         )
 
-        # Main area: Center Canvas + Right Properties panel
+        # Main area: Left Library panel + Center Canvas + Right Properties panel
         self.main_layout = pn.Row(
+            self.sidebar.panel(),
             canvas_layout,
             self.properties_sidebar.panel(),
             sizing_mode="stretch_both",
@@ -1290,6 +1405,14 @@ class KabalApp:
             """
             <script>
             (function() {
+                function triggerPlotResize() {
+                    window.dispatchEvent(new Event('resize'));
+                    document.querySelectorAll('.js-plotly-plot').forEach(function(el) {
+                        if (window.Plotly && window.Plotly.Plots) {
+                            window.Plotly.Plots.resize(el);
+                        }
+                    });
+                }
                 function setupModalObserver() {
                     const modal = document.getElementById('pn-Modal');
                     if (!modal) return;
@@ -1298,11 +1421,21 @@ class KabalApp:
                             if (modal.hasAttribute('hidden')) {
                                 modal.removeAttribute('hidden');
                             }
-                            window.dispatchEvent(new Event('resize'));
+                            triggerPlotResize();
                         }
                     });
                     observer.observe(modal, { attributes: true, attributeFilter: ['style', 'hidden'] });
                 }
+                document.addEventListener('click', function(e) {
+                    if (e.target.closest('.kabal-library-collapse-btn') || e.target.closest('.kabal-library-expand-btn')) {
+                        setTimeout(triggerPlotResize, 50);
+                        setTimeout(triggerPlotResize, 200);
+                        setTimeout(triggerPlotResize, 400);
+                    }
+                });
+                window.addEventListener('resize', function() {
+                    triggerPlotResize();
+                });
                 if (document.readyState === 'loading') {
                     document.addEventListener('DOMContentLoaded', setupModalObserver);
                 } else {
@@ -1333,12 +1466,12 @@ class KabalApp:
         # Template
         self.template = pn.template.FastListTemplate(
             title="Kabal — Straight to the insight",
-            sidebar=[sidebar_layout],
+            sidebar=[],
             main=[self.main_layout],
             header=[header_row],
             header_background="#1f3a5f",
             theme_toggle=False,
-            sidebar_width=360,
+            sidebar_width=0,
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
         )

@@ -436,3 +436,101 @@ def test_compute_cycle_summary_missing_normalization_raises():
     with pytest.raises(ValueError, match="(?i)electrode area"):
         compute_cycle_summary(df, mode="areal", area_cm2=0.0)
 
+
+def test_profile_end_capacity_matches_cycle_summary(tmp_path: Path):
+    """Verify that profile end capacity equals the cycle-summary capacity for sample files."""
+    from kabal.core.analysis.profiles import prepare_profile_series
+
+    # Test ZQ3
+    jj3_file = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
+    if jj3_file.exists():
+        db_path = tmp_path / "jj3_comp.batdb"
+        db = ProjectDatabase.create_new(db_path, overwrite=True)
+        catalog = CatalogManager(db)
+        service = ImportService(db, catalog)
+        service.import_files([jj3_file])
+
+        exp = catalog.search_experiments()[0]
+        members = catalog.get_experiment_members(exp["experiment_id"])
+        ds_id = exp.get("merged_dataset_id") or members[0]["dataset_id"]
+        df = catalog.get_timeseries(ds_id)
+        first_hc = exp.get("first_half_cycle") or "discharge"
+
+        _, eff_rows = compute_cycle_summary(df, first_half_cycle=first_hc, mode="nominal")
+        traces = prepare_profile_series(df, exp_metadata=exp, mode="nominal")
+
+        for r in eff_rows:
+            if not r.is_complete:
+                continue
+            dis_traces = [t for t in traces if t.cycle == r.cycle and t.direction == "discharge"]
+            ch_traces = [t for t in traces if t.cycle == r.cycle and t.direction == "charge"]
+            if dis_traces:
+                assert dis_traces[0].raw_max_capacity == pytest.approx(r.q_discharge_disp, rel=1e-5)
+            if ch_traces:
+                assert ch_traces[0].raw_max_capacity == pytest.approx(r.q_charge_disp, rel=1e-5)
+
+        db.close()
+
+    # Test XCL08 merged
+    f1 = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    f2 = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__05_MB_C04.mpt"
+    if f1.exists() and f2.exists():
+        db_path = tmp_path / "ses08_comp.batdb"
+        db = ProjectDatabase.create_new(db_path, overwrite=True)
+        catalog = CatalogManager(db)
+        service = ImportService(db, catalog)
+        service.import_files([f1, f2])
+
+        exps = catalog.list_experiments()
+        exp = exps[0]
+        ds_id = exp.get("merged_dataset_id")
+        df = catalog.get_timeseries(ds_id)
+        first_hc = exp.get("first_half_cycle") or "discharge"
+
+        _, eff_rows = compute_cycle_summary(df, first_half_cycle=first_hc, mode="nominal")
+        traces = prepare_profile_series(df, exp_metadata=exp, mode="nominal")
+
+        for r in eff_rows:
+            if not r.is_complete:
+                continue
+            dis_traces = [t for t in traces if t.cycle == r.cycle and t.direction == "discharge"]
+            ch_traces = [t for t in traces if t.cycle == r.cycle and t.direction == "charge"]
+            if dis_traces:
+                assert dis_traces[0].raw_max_capacity == pytest.approx(r.q_discharge_disp, rel=1e-5)
+            if ch_traces:
+                assert ch_traces[0].raw_max_capacity == pytest.approx(r.q_charge_disp, rel=1e-5)
+
+        db.close()
+
+
+def test_current_filter_excludes_majority_rest_points_without_step_type():
+    """Verify that a half-cycle with 70% rest points and no step_type column excludes the rests."""
+    from kabal.core.analysis.filter import compute_active_current_mask
+
+    # 300 active points at 1 mA (0.001 A)
+    n_active = 300
+    active_current = np.full(n_active, 1e-3) + np.linspace(-1e-5, 1e-5, n_active)
+
+    # 700 rest points with noise current around 1e-10 A (70% rest)
+    n_rest = 700
+    rest_current = np.random.default_rng(42).uniform(-1e-10, 1e-10, n_rest)
+
+    all_current = np.concatenate([active_current, rest_current])
+    df_half_cycle = pd.DataFrame({
+        "current_A": all_current,
+        "voltage_V": np.linspace(3.0, 4.2, len(all_current)),
+    })
+
+    # No step_type column present
+    assert "step_type" not in df_half_cycle.columns
+
+    mask = compute_active_current_mask(df_half_cycle)
+
+    # All active points should be retained
+    assert mask[:n_active].all()
+    # All 70% rest points must be excluded
+    assert not mask[n_active:].any()
+    assert mask.sum() == n_active
+
+
+

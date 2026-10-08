@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from kabal.core.analysis.filter import compute_active_current_mask
 from kabal.core.model import (
     C_RATE_COL,
     CURRENT_COL,
@@ -217,14 +218,8 @@ def compute_cycle_summary(
         unit_label_q = "mAh/cm²"
         unit_label_e = "mWh/cm²"
 
-    # Rest filter mask
-    curr_arr = df[CURRENT_COL].to_numpy(dtype=float) if CURRENT_COL in df.columns else np.zeros(len(df))
-    active_mask = np.abs(curr_arr) > rest_threshold_A
-
-    if STEP_TYPE_COL in df.columns:
-        st_series = df[STEP_TYPE_COL].astype(str).str.lower()
-        active_mask = active_mask & (~st_series.str.contains("rest|ocv", regex=True).to_numpy())
-
+    # Filter points under current via shared core filter
+    active_mask = compute_active_current_mask(df, exclude_cv=False)
     df_active = df[active_mask]
     all_cycles = sorted(c for c in df[CYCLE_COL].dropna().unique() if int(c) >= 1)
     if not all_cycles:

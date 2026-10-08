@@ -103,6 +103,9 @@ SCHEMA_TABLE_STATEMENTS = [
         nominal_capacity_confirmed BOOLEAN DEFAULT FALSE,
         cell_role VARCHAR DEFAULT 'active',
         cell_role_confirmed BOOLEAN DEFAULT FALSE,
+        reference_electrode VARCHAR DEFAULT '',
+        reference_electrode_source VARCHAR DEFAULT 'none',
+        reference_electrode_confirmed BOOLEAN DEFAULT FALSE,
         conflict_warnings_json VARCHAR,
         created_at VARCHAR NOT NULL,
         updated_at VARCHAR NOT NULL
@@ -190,6 +193,16 @@ def init_database_schema(con: duckdb.DuckDBPyConnection) -> None:
         con.execute(stmt)
     for stmt in SCHEMA_INDEX_STATEMENTS:
         con.execute(stmt)
+    # Ensure reference electrode columns exist on existing databases
+    for col, dflt, col_type in [
+        ("reference_electrode", "''", "VARCHAR"),
+        ("reference_electrode_source", "'none'", "VARCHAR"),
+        ("reference_electrode_confirmed", "FALSE", "BOOLEAN"),
+    ]:
+        try:
+            con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {dflt}")
+        except duckdb.Error:
+            pass
 
 
 # Registry of schema migrations: maps starting version (e.g., 1) to migration callable

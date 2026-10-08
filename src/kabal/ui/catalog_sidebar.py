@@ -66,21 +66,29 @@ class CatalogSidebar(param.Parameterized):
     group_by = param.String(default="Batch")
     technique_filter = param.String(default="All")
     cell_role_filter = param.String(default="All")
+    is_collapsed = param.Boolean(default=False)
 
     on_selection_changed = param.Parameter(default=None)
     on_inspector_changed = param.Parameter(default=None)
     on_import_requested = param.Parameter(default=None)
     on_delete_experiment_requested = param.Parameter(default=None)
     on_dataset_action_requested = param.Parameter(default=None)
+    on_collapse_toggled = param.Parameter(default=None)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
         self._panel = pn.Column(
-            sizing_mode="stretch_width",
+            sizing_mode="stretch_height",
+            width=320,
             styles={
-                "min-width": "280px",
-                "width": "100%",
+                "min-width": "320px",
+                "max-width": "320px",
+                "width": "320px",
                 "font-size": "14px",
+                "background-color": "#ffffff",
+                "border-right": "1px solid #e4e4e7",
+                "padding": "12px",
+                "overflow-y": "auto",
             },
             css_classes=["kabal-data-panel"],
         )
@@ -92,8 +100,76 @@ class CatalogSidebar(param.Parameterized):
         self.catalog = catalog
         self.rebuild_tree()
 
+    def toggle_collapsed(self) -> None:
+        """Toggle collapsed state between thin 44px strip and full library width."""
+        self.is_collapsed = not self.is_collapsed
+        self.build_ui()
+        if self.on_collapse_toggled:
+            self.on_collapse_toggled(self.is_collapsed)
+
     def build_ui(self) -> None:
         """Initialize search, grouping, filters, and experiments tree."""
+        self._panel.clear()
+
+        if self.is_collapsed:
+            self._panel.width = 44
+            self._panel.styles = {
+                "min-width": "44px",
+                "max-width": "44px",
+                "width": "44px",
+                "background-color": "#f8fafc",
+                "border-right": "1px solid #e4e4e7",
+                "padding": "10px 4px",
+                "align-items": "center",
+                "overflow": "hidden",
+            }
+            expand_btn = pn.widgets.Button(
+                name="▶",
+                button_type="default",
+                width=32,
+                styles={"font-size": "0.85rem"},
+                css_classes=["kabal-library-expand-btn"],
+            )
+            expand_btn.on_click(lambda _e: self.toggle_collapsed())
+
+            vertical_label = pn.pane.HTML(
+                "<div style='writing-mode: vertical-rl; transform: rotate(180deg); color: #64748b; "
+                "font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; "
+                "margin-top: 18px; user-select: none;'>Library</div>"
+            )
+            self._panel.extend([expand_btn, vertical_label])
+            return
+
+        self._panel.width = 320
+        self._panel.styles = {
+            "min-width": "320px",
+            "max-width": "320px",
+            "width": "320px",
+            "font-size": "14px",
+            "background-color": "#ffffff",
+            "border-right": "1px solid #e4e4e7",
+            "padding": "12px",
+            "overflow-y": "auto",
+        }
+
+        # Header with Library title and collapse button
+        collapse_btn = pn.widgets.Button(
+            name="◀",
+            button_type="default",
+            width=32,
+            styles={"font-size": "0.85rem"},
+            css_classes=["kabal-library-collapse-btn"],
+        )
+        collapse_btn.on_click(lambda _e: self.toggle_collapsed())
+
+        header_row = pn.Row(
+            pn.pane.HTML("<h4 style='margin:0; color:#1f3a5f; font-weight: 700; font-size: 15px;'>Library</h4>"),
+            pn.Spacer(),
+            collapse_btn,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 10, 0),
+        )
+
         # 1. Search Box
         self.search_input = pn.widgets.TextInput(
             placeholder="Search notebook, batch, cell, date...",
@@ -183,8 +259,8 @@ class CatalogSidebar(param.Parameterized):
             margin=(0, 0, 10, 0),
         )
 
-        self._panel.clear()
         self._panel.extend([
+            header_row,
             self.search_input,
             self.group_by_select,
             self.tree_container,
@@ -302,7 +378,8 @@ class CatalogSidebar(param.Parameterized):
         if self.group_by == "Batch":
             groups: dict[str, list[dict[str, Any]]] = {}
             for exp in filtered_experiments:
-                b = exp.get("batch") or "No batch"  # Rule 5
+                raw_b = exp.get("batch")
+                b = raw_b.strip() if isinstance(raw_b, str) and raw_b.strip() else "No batch"
                 groups.setdefault(b, []).append(exp)
 
             # Render batch groups
