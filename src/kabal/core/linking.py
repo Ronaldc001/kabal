@@ -403,27 +403,39 @@ def calculate_member_score(
 
     # 1. Filename pattern
     if fn_meta["base_name"] == base_name and fn_meta["sequence_index"] is not None:
-        breakdown.filename_pattern = LINKING_WEIGHTS["filename_pattern"]
+        breakdown.filename_pattern = 1.0
+    else:
+        breakdown.filename_pattern = 0.0
 
     # 2. Channel match
     mem_channel = member.metadata.header_extra.get("channel") or fn_meta.get("channel")
     if exp_channel is not None and mem_channel is not None:
         if str(exp_channel) == str(mem_channel):
-            breakdown.channel_match = LINKING_WEIGHTS["channel"]
-    elif exp_channel is None:
-        breakdown.channel_match = LINKING_WEIGHTS["channel"] * 0.5
+            breakdown.channel_match = 1.0
+        else:
+            breakdown.channel_match = 0.0
+    elif exp_channel is None and mem_channel is None:
+        breakdown.channel_match = 0.5
+    else:
+        breakdown.channel_match = 0.5
 
     # 3. Cell ID match
-    if exp_cell_id is not None and fn_meta.get("cell_id") == exp_cell_id:
-        breakdown.cell_id_match = LINKING_WEIGHTS["cell_id"]
-    elif exp_cell_id is None:
-        breakdown.cell_id_match = LINKING_WEIGHTS["cell_id"] * 0.5
+    if exp_cell_id is not None and fn_meta.get("cell_id") is not None:
+        if fn_meta.get("cell_id") == exp_cell_id:
+            breakdown.cell_id_match = 1.0
+        else:
+            breakdown.cell_id_match = 0.0
+    else:
+        breakdown.cell_id_match = 0.5
 
     # 4. Batch match
-    if exp_batch is not None and (fn_meta.get("batch") or "").upper() == exp_batch.upper():
-        breakdown.batch_match = LINKING_WEIGHTS["batch"]
-    elif exp_batch is None:
-        breakdown.batch_match = LINKING_WEIGHTS["batch"] * 0.5
+    if exp_batch is not None and fn_meta.get("batch") is not None:
+        if fn_meta.get("batch", "").upper() == exp_batch.upper():
+            breakdown.batch_match = 1.0
+        else:
+            breakdown.batch_match = 0.0
+    else:
+        breakdown.batch_match = 0.5
 
     # 5. Time interleaving: check active current doesn't conflict with other members
     conflicting_overlap = False
@@ -443,11 +455,15 @@ def calculate_member_score(
             break
 
     if not conflicting_overlap:
-        breakdown.time_interleaving = LINKING_WEIGHTS["time_interleaving"]
+        breakdown.time_interleaving = 1.0
+    else:
+        breakdown.time_interleaving = 0.0
 
     # 6. Complementary current sign
     if has_complementary_partner:
-        breakdown.complementary_sign = LINKING_WEIGHTS["complementary_sign"]
+        breakdown.complementary_sign = 1.0
+    else:
+        breakdown.complementary_sign = 0.0
 
     # 7. Metadata consistency
     has_conflict = False
@@ -461,18 +477,18 @@ def calculate_member_score(
                 has_conflict = True
                 break
     if not has_conflict:
-        breakdown.metadata_consistency = LINKING_WEIGHTS["metadata_consistency"]
+        breakdown.metadata_consistency = 1.0
     else:
         breakdown.metadata_consistency = 0.0
 
     total = (
-        breakdown.time_interleaving
-        + breakdown.filename_pattern
-        + breakdown.channel_match
-        + breakdown.cell_id_match
-        + breakdown.batch_match
-        + breakdown.complementary_sign
-        + breakdown.metadata_consistency
+        LINKING_WEIGHTS["time_interleaving"] * breakdown.time_interleaving
+        + LINKING_WEIGHTS["filename_pattern"] * breakdown.filename_pattern
+        + LINKING_WEIGHTS["channel"] * breakdown.channel_match
+        + LINKING_WEIGHTS["cell_id"] * breakdown.cell_id_match
+        + LINKING_WEIGHTS["batch"] * breakdown.batch_match
+        + LINKING_WEIGHTS["complementary_sign"] * breakdown.complementary_sign
+        + LINKING_WEIGHTS["metadata_consistency"] * breakdown.metadata_consistency
     )
     breakdown.total_score = round(total, 4)
     return breakdown

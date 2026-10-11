@@ -539,9 +539,8 @@ def test_end_to_end_folder_import_with_dialog_and_data_tab(tmp_path: Path):
     assert len(app._data_raw_table_pane) > 0
     assert len(app._data_summary_pane) > 0
 
-    # 6. Verify honest summary notification
-    assert "Imported" in app._status_alert.object
-    assert "0 failed" in app._status_alert.object
+    # 6. Verify summary notification ("N imported, M skipped as duplicates")
+    assert "3 imported, 0 skipped as duplicates" in app._status_alert.object
 
     app.db.close()
 
@@ -1006,6 +1005,65 @@ def test_modal_container_and_import_dialog_dimensions(tmp_path: Path):
     _create_synthetic_mpt(f, n_points=10, channel=2)
     app.import_dialog.open_for_files([f])
     assert app.import_dialog.modal.visible is True
+
+def test_import_dialog_review_stage_cross_import_duplicate_check(tmp_path: Path):
+    """Verify cross-import duplicate check in the Import Review dialog."""
+    db_file = tmp_path / "dup_review_test.batdb"
+    app = KabalApp(initial_db_path=db_file)
+
+    # 1. First import: file1
+    file1 = tmp_path / "cellA_01_MB_C01.mpt"
+    _create_synthetic_mpt(file1, n_points=20, channel=1)
+    app.import_dialog.open_for_files([file1])
+    app.import_dialog._ingest_worker()
+
+    exps = app.catalog.search_experiments()
+    assert len(exps) == 1
+    exp_id = exps[0]["experiment_id"]
+    assert exp_id == "EXP-0001"
+
+    # 2. Second session: file2 (exact duplicate of file1) and file3 (new unique file)
+    file2 = tmp_path / "cellA_01_MB_C01_copy.mpt"
+    file2.write_bytes(file1.read_bytes())
+
+    file3 = tmp_path / "cellB_01_MB_C02.mpt"
+    _create_synthetic_mpt(file3, n_points=15, channel=2)
+
+    app.import_dialog.open_for_files([file2, file3])
+
+    # 3. Verify duplicate detection in review stage
+    assert file2.name in app.import_dialog._existing_duplicates
+    match_info = app.import_dialog._existing_duplicates[file2.name]
+    assert match_info["matched_experiment_id"] == "EXP-0001"
+
+    # Duplicate is excluded from proposed experiment groups
+    group_filenames = [m.metadata.source_filename for g in app.import_dialog._groups for m in g.members]
+    assert file2.name not in group_filenames
+    assert file3.name in group_filenames
+
+    # Check review dialog contents
+    all_widgets = app.import_dialog._modal_content.select()
+    rendered_text = " ".join(str(getattr(obj, "object", "")) for obj in all_widgets)
+
+    # Status shows amber "Duplicate of EXP-0001"
+    assert "Duplicate of EXP-0001" in rendered_text
+    assert "kabal-badge-amber" in rendered_text
+
+    # Single-file group for file3 shows "Single file" badge without confidence breakdown table
+    assert "Single file" in rendered_text
+    assert "Composite Confidence Breakdown" not in rendered_text
+
+    # Per-row duplicate action defaults to Skip
+    assert app.import_dialog._duplicate_actions[file2.name] == "Skip"
+
+    # 4. Ingest and verify summary toast
+    app.import_dialog._ingest_worker()
+    assert "1 imported, 1 skipped as duplicates" in app._status_alert.object
+    assert app._status_alert.alert_type == "success"
+
+    # Ensure no duplicate dataset was created for cellA
+    datasets = app.catalog.list_datasets()
+    assert len(datasets) == 2  # cellA canonical and cellB canonical
 
     app.db.close()
 

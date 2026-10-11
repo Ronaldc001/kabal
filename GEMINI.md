@@ -18,6 +18,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
 15. Never cite a file, header line or value you did not actually read in this session. If you did not verify it, say so.
 16. Tests are protected by pytest-timeout; run uv run pytest directly; never wrap it in Start-Job.
+17. Domain rule: the user does not always import every technique of a sequence. Gaps in step numbering (e.g. 07 → 09) are normal. Linking must never require contiguous step numbers and must never warn about missing steps.
 
 ## Commands
 - Run app: `uv run kabal`

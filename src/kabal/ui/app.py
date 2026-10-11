@@ -851,33 +851,42 @@ class KabalApp:
             logger.exception("Error handling banner action %s", action_type)
             self.notify_error(f"Action error: {e}")
 
-    def _on_import_finished(self, import_res: Any) -> None:
-        """Refresh sidebar tree and notify user with honest summary."""
-        try:
-            self.sidebar.rebuild_tree()
-            if self.catalog and not self.editor.selected_id:
-                experiments = self.catalog.search_experiments()
-                if experiments:
-                    first_exp_id = experiments[0]["experiment_id"]
-                    self.editor.set_selection(first_exp_id, "experiment")
-                    merged_id = experiments[0].get("merged_dataset_id")
-                    if merged_id:
-                        self.sidebar.selected_dataset_ids = [merged_id]
-                        self._update_data_tab(merged_id)
-            if not isinstance(import_res, ImportResult):
-                self.notify_info("Import process complete.")
-                return
+    def _on_import_finished(self, import_res: Any, summary_msg: str | None = None) -> None:
+        """Refresh sidebar tree and notify user with summary toast."""
+        def _ui_update() -> None:
+            try:
+                self.sidebar.rebuild_tree()
+                if self.catalog and not self.editor.selected_id:
+                    experiments = self.catalog.search_experiments()
+                    if experiments:
+                        first_exp_id = experiments[0]["experiment_id"]
+                        self.editor.set_selection(first_exp_id, "experiment")
+                        merged_id = experiments[0].get("merged_dataset_id")
+                        if merged_id:
+                            self.sidebar.selected_dataset_ids = [merged_id]
+                            self._update_data_tab(merged_id)
 
-            report = import_res.full_report()
-            if import_res.failed_files:
-                self.notify_error(report)
-            elif import_res.warnings:
-                self.notify_warning(report)
-            else:
-                self.notify_success(report)
-        except Exception as e:
-            logger.exception("Error finishing import refresh")
-            self.notify_error(f"Error updating after import: {e}")
+                if summary_msg:
+                    if getattr(import_res, "failed_files", None):
+                        err_details = "\n".join(f"{f}: {err}" for f, err in import_res.failed_files)
+                        self.notify_error(f"{summary_msg} ({len(import_res.failed_files)} failed)\n{err_details}")
+                    else:
+                        self.notify_success(summary_msg)
+                elif isinstance(import_res, ImportResult):
+                    report = import_res.full_report()
+                    if import_res.failed_files:
+                        self.notify_error(report)
+                    elif import_res.warnings:
+                        self.notify_warning(report)
+                    else:
+                        self.notify_success(report)
+                else:
+                    self.notify_info("Import process complete.")
+            except Exception as e:
+                logger.exception("Error finishing import refresh")
+                self.notify_error(f"Error updating after import: {e}")
+
+        pn.state.execute(_ui_update)
 
     def _get_active_tab_plot_type(self) -> str:
         """Map active tab index to plot requirement type."""

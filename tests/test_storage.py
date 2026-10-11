@@ -54,6 +54,7 @@ from kabal.core.model import (
     VOLTAGE_COL,
     DatasetMetadata,
 )
+from kabal.core.parsers import parse_file
 from kabal.storage import (
     CURRENT_SCHEMA_VERSION,
     CatalogManager,
@@ -642,3 +643,173 @@ def test_million_row_ingestion_performance(tmp_path: Path):
     assert row_count == n_rows
 
     db.close()
+
+
+# =========================================================================
+# 10. Phase 8e.1: Cross-Import Duplicate Detection & Sequence Step Gaps
+# =========================================================================
+
+
+def test_cross_import_value_duplicate_detection(tmp_path: Path):
+    """Test importing a .txt file and then matching .mpr in two separate import calls.
+
+    Per Phase 8e.1:
+    - Call 1 imports .txt file, creates 1 experiment and 1 dataset.
+    - Call 2 imports matching .mpr file of the same measurement step.
+    - Value duplicate check recognizes it against existing dataset in project.
+    - Assert one experiment and no duplicated datasets in database.
+    - Assert match details are captured with has_more_metadata=True (e.g. start date).
+    - Assert use_file_as_source updates the source file and adds start_date to experiment.
+    """
+    txt_file = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.txt"
+    mpr_file = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
+    assert txt_file.is_file(), f"Expected real test file not found: {txt_file}"
+    assert mpr_file.is_file(), f"Expected real test file not found: {mpr_file}"
+
+    db_path = tmp_path / "cross_import_dup.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    catalog = CatalogManager(db)
+    service = ImportService(db, catalog)
+
+    # 1. First import call: .txt file
+    res1 = service.import_files([txt_file])
+    assert len(res1.imported_experiment_ids) == 1
+    exp_id = res1.imported_experiment_ids[0]
+    assert len(catalog.list_experiments()) == 1
+    assert len(catalog.list_datasets()) == 1
+
+    exp_before = catalog.get_experiment(exp_id)
+    assert exp_before is not None
+    # Text file has no start date in header
+    assert exp_before.get("start_date") is None or exp_before.get("start_date_source") == "none"
+
+    # 2. Second import call in separate session: .mpr file of same measurement
+    res2 = service.import_files([mpr_file])
+
+    # Assert no new experiment created and no duplicated dataset created
+    assert len(res2.imported_experiment_ids) == 0
+    assert len(catalog.list_experiments()) == 1
+    assert len(catalog.list_datasets()) == 1
+
+    # Assert duplicate was detected by values against existing project dataset
+    assert len(res2.duplicate_matches) == 1
+    match = res2.duplicate_matches[0]
+    assert match["matched_experiment_id"] == exp_id
+    assert match["matched_source_filename"] == txt_file.name
+    assert match["new_filename"] == mpr_file.name
+    assert match["has_more_metadata"] is True
+    assert "start date" in match["extra_metadata_description"]
+
+    # Warning toast message names matched experiment and file
+    assert any(
+        txt_file.name in w and (exp_before.get("name") or exp_id) in w
+        for w in res2.warnings
+    )
+
+    # 3. Use higher-fidelity .mpr file as source
+    service.use_file_as_source(match)
+
+    # Verify dataset raw file and timeseries updated
+    ds_meta = catalog.get_dataset_metadata(match["matched_dataset_id"])
+    assert ds_meta is not None
+    assert ds_meta.source_filename == mpr_file.name
+
+    # Verify experiment start_date was populated from .mpr metadata
+    exp_after = catalog.get_experiment(exp_id)
+    assert exp_after is not None
+    assert exp_after.get("start_date") == "2026-09-22"
+    assert exp_after.get("start_date_source") == "file"
+
+    # Database still has exactly 1 experiment and 1 dataset
+    assert len(catalog.list_experiments()) == 1
+    assert len(catalog.list_datasets()) == 1
+
+    db.close()
+
+
+def test_import_sequence_with_step_number_gap(tmp_path: Path):
+    """Test importing a sequence with a gap in step numbers links into one experiment with no warning.
+
+    Per Phase 8e.1 & GEMINI.md Rule 17:
+    - Step 01 (OCV) and Step 03 (MB cycling) are imported together (Step 02 PEIS omitted).
+    - Assert all files link into one experiment.
+    - Assert no warning is raised regarding missing steps or step numbering gaps.
+    """
+    ocv_file = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__01_OCV_C04.mpr"
+    mb_file = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
+    assert ocv_file.is_file(), f"Expected real test file not found: {ocv_file}"
+    assert mb_file.is_file(), f"Expected real test file not found: {mb_file}"
+
+    db_path = tmp_path / "step_gap.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    catalog = CatalogManager(db)
+    service = ImportService(db, catalog)
+
+    res = service.import_files([ocv_file, mb_file])
+
+    # Assert both files link into one experiment
+    assert len(res.imported_experiment_ids) == 1
+    exps = catalog.list_experiments()
+    assert len(exps) == 1
+    exp_id = exps[0]["experiment_id"]
+
+    members = catalog.get_experiment_members(exp_id)
+    assert len(members) == 2
+
+    # Assert no warning is raised about missing steps or gaps in numbering
+    for warn in res.warnings:
+        warn_lower = warn.lower()
+        assert "missing step" not in warn_lower, f"Unexpected missing step warning: {warn}"
+        assert "step gap" not in warn_lower, f"Unexpected step gap warning: {warn}"
+        assert "gap in step" not in warn_lower, f"Unexpected gap in step warning: {warn}"
+
+    db.close()
+
+
+def test_cross_import_duplicate_detection_renamed_file(tmp_path: Path):
+    """Verify that same data imported under a completely different filename is detected as a duplicate.
+
+    Per Phase 8e.1:
+    - Pre-filter relies solely on physical cues (technique class, start datetime, duration, point count).
+    - Renamed file with zero filename cues (no channel, cell_id, sequence index) must still be detected.
+    - Value comparison remains the final authority.
+    """
+    src_txt = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.txt"
+    src_mpr = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
+    assert src_txt.is_file(), f"Missing test file: {src_txt}"
+    assert src_mpr.is_file(), f"Missing test file: {src_mpr}"
+
+    # 1. Create project and import first file under custom name
+    db_path = tmp_path / "renamed_dup.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    catalog = CatalogManager(db)
+    service = ImportService(db, catalog)
+
+    f1 = tmp_path / "custom_measurement_session_a.txt"
+    f1.write_bytes(src_txt.read_bytes())
+    res1 = service.import_files([f1])
+    assert len(res1.imported_experiment_ids) == 1
+    exp_id = res1.imported_experiment_ids[0]
+
+    # 2. Duplicate file with completely different name and no naming cues
+    f2 = tmp_path / "arbitrary_exported_run_without_cues.txt"
+    f2.write_bytes(src_txt.read_bytes())
+    df2, meta2, _ = parse_file(f2)
+
+    dup_match_txt = service._find_existing_value_duplicate(df2, meta2, f2)
+    assert dup_match_txt is not None
+    assert dup_match_txt["matched_experiment_id"] == exp_id
+    assert dup_match_txt["matched_source_filename"] == "custom_measurement_session_a.txt"
+
+    # 3. Twin .mpr file with completely different name
+    f3 = tmp_path / "raw_potentiostat_backup_no_cues.mpr"
+    f3.write_bytes(src_mpr.read_bytes())
+    df3, meta3, _ = parse_file(f3)
+
+    dup_match_mpr = service._find_existing_value_duplicate(df3, meta3, f3)
+    assert dup_match_mpr is not None
+    assert dup_match_mpr["matched_experiment_id"] == exp_id
+    assert dup_match_mpr["has_more_metadata"] is True
+
+    db.close()
+

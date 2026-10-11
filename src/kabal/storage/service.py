@@ -25,10 +25,13 @@ import pandas as pd
 
 from kabal.core.detect import detect_file_format
 from kabal.core.linking import (
+    FORMAT_PRIORITY,
+    check_is_duplicate,
     extract_filename_metadata,
     group_datasets_into_experiments,
+    parse_datetime_flexible,
 )
-from kabal.core.model import DatasetMetadata
+from kabal.core.model import TIME_COL, DatasetMetadata
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
 from kabal.storage.catalog import CatalogManager
@@ -50,6 +53,7 @@ class ImportResult:
     failed_files: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     rebuilt_merged_experiment_ids: list[str] = field(default_factory=list)
+    duplicate_matches: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def total_imported(self) -> int:
@@ -126,6 +130,153 @@ class ImportService:
         except duckdb.Error as e:
             logger.warning("Could not clean up orphan raw files: %s", e)
             return 0
+
+    def _find_existing_value_duplicate(
+        self, df: pd.DataFrame, meta: DatasetMetadata, path: Path
+    ) -> dict[str, Any] | None:
+        """Check if df is a value-based duplicate of an existing dataset already in the database."""
+        if df is None or df.empty or TIME_COL not in df.columns:
+            return None
+
+        t1_min = float(df[TIME_COL].iloc[0])
+        t1_max = float(df[TIME_COL].iloc[-1])
+        dur1 = t1_max - t1_min
+        n_pts1 = len(df)
+
+        new_dt = parse_datetime_flexible(
+            (meta.header_extra.get("started") if meta.header_extra else None)
+            or (meta.header_extra.get("startdate") if meta.header_extra else None)
+            or (meta.header_extra.get("acquisition_started_on") if meta.header_extra else None)
+            or (meta.header_extra.get("timestamp") if meta.header_extra else None)
+        )
+
+        existing_datasets = self.catalog.list_datasets()
+        if not existing_datasets:
+            return None
+
+        for ex_ds in existing_datasets:
+            if ex_ds.get("is_merged"):
+                continue
+
+            ex_id = ex_ds["dataset_id"]
+
+            # 1. Physical cue: Technique compatibility
+            ex_tech = (ex_ds.get("technique") or "").lower()
+            new_tech = (meta.technique or "").lower()
+            if ex_tech and new_tech and ex_tech not in ("unknown", "") and new_tech not in ("unknown", ""):
+                cycling_set = {"cycling", "mb", "gcpl", "cyc"}
+                if (ex_tech in cycling_set) != (new_tech in cycling_set):
+                    continue
+
+            # 2. Physical cue: Absolute start datetime consistency (when known on both)
+            ex_meta = self.catalog.get_dataset_metadata(ex_id)
+            ex_dt = parse_datetime_flexible(
+                (ex_meta.header_extra.get("started") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("startdate") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("acquisition_started_on") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("timestamp") if ex_meta and ex_meta.header_extra else None)
+            )
+            if new_dt is not None and ex_dt is not None and new_dt.date() != ex_dt.date():
+                continue
+
+            # 3. Physical cue: Timeseries duration and point count bounds from DuckDB
+            bounds = self.db.connection.execute(
+                "SELECT min(time_s), max(time_s), count(*) FROM timeseries WHERE dataset_id = ?",
+                [ex_id],
+            ).fetchone()
+            if not bounds or bounds[2] == 0:
+                continue
+
+            t2_min, t2_max, n_pts2 = float(bounds[0]), float(bounds[1]), int(bounds[2])
+            if (n_pts1 > 0 and n_pts2 > 0) and (n_pts1 < 0.7 * n_pts2 or n_pts2 < 0.7 * n_pts1):
+                continue
+
+            overlap_start = max(t1_min, t2_min)
+            overlap_end = min(t1_max, t2_max)
+            if overlap_end <= overlap_start:
+                continue
+            dur2 = t2_max - t2_min
+            overlap_dur = overlap_end - overlap_start
+            if dur1 > 0 and (overlap_dur / dur1) < 0.85:
+                continue
+            if dur2 > 0 and (overlap_dur / dur2) < 0.85:
+                continue
+
+            # 5. Full value comparison on candidate
+            ex_df = self.catalog.get_timeseries(ex_id)
+            if ex_df is None or ex_df.empty:
+                continue
+
+            if check_is_duplicate(df, ex_df):
+                exp_row = self.db.connection.execute(
+                    """
+                    SELECT e.experiment_id, e.name, e.start_date
+                    FROM experiment_members em
+                    JOIN experiments e ON em.experiment_id = e.experiment_id
+                    WHERE em.dataset_id = ?
+                    LIMIT 1
+                    """,
+                    [ex_id],
+                ).fetchone()
+                matched_exp_id = exp_row[0] if exp_row else "unknown"
+                matched_exp_name = exp_row[1] if exp_row else matched_exp_id
+                matched_exp_start_date = exp_row[2] if exp_row else None
+
+                new_s_date = new_dt.date().isoformat() if new_dt else None
+                has_more_metadata = False
+                extra_desc = []
+                if new_s_date and not matched_exp_start_date:
+                    has_more_metadata = True
+                    extra_desc.append(f"start date: {new_s_date}")
+
+                new_fmt_prio = FORMAT_PRIORITY.get(
+                    meta.header_extra.get("format", meta.instrument) if meta.header_extra else meta.instrument, 5
+                )
+                ex_fmt_prio = FORMAT_PRIORITY.get(
+                    (ex_meta.header_extra.get("format", ex_meta.instrument) if ex_meta and ex_meta.header_extra else "unknown"), 5
+                ) if ex_meta else 5
+                if new_fmt_prio < ex_fmt_prio:
+                    has_more_metadata = True
+                    extra_desc.append(f"higher-fidelity format {path.suffix}")
+
+                return {
+                    "new_filename": path.name,
+                    "new_path": path,
+                    "new_metadata": meta,
+                    "matched_dataset_id": ex_id,
+                    "matched_source_filename": ex_ds.get("source_filename") or ex_ds.get("name") or ex_id,
+                    "matched_experiment_id": matched_exp_id,
+                    "matched_experiment_name": matched_exp_name,
+                    "has_more_metadata": has_more_metadata,
+                    "extra_metadata_description": ", ".join(extra_desc) if extra_desc else "additional metadata",
+                }
+
+        return None
+
+    def use_file_as_source(self, duplicate_match: dict[str, Any]) -> dict[str, Any]:
+        """Replace existing dataset with the higher-fidelity duplicate file and update experiment metadata."""
+        dataset_id = duplicate_match["matched_dataset_id"]
+        new_path = duplicate_match["new_path"]
+        exp_id = duplicate_match.get("matched_experiment_id")
+
+        res = self.replace_dataset_file(dataset_id, new_path)
+
+        # Update experiment start_date if new metadata provided one and experiment has none
+        new_meta = duplicate_match.get("new_metadata")
+        if new_meta and exp_id:
+            dt = parse_datetime_flexible(
+                (new_meta.header_extra.get("startdate") if new_meta.header_extra else None)
+                or (new_meta.header_extra.get("started") if new_meta.header_extra else None)
+                or (new_meta.header_extra.get("acquisition_started_on") if new_meta.header_extra else None)
+                or (new_meta.header_extra.get("timestamp") if new_meta.header_extra else None)
+            )
+            if dt:
+                s_date = dt.date().isoformat()
+                exp = self.catalog.get_experiment(exp_id)
+                if exp and (not exp.get("start_date") or exp.get("start_date_source") == "none"):
+                    self.catalog.update_experiment(exp_id, start_date=s_date, start_date_source="file")
+
+        return res
 
     def import_files(
         self,
@@ -247,6 +398,20 @@ class ImportService:
             meta.notes = ""  # Rule 2: Notes are user-only and start EMPTY
             if sample_id and not meta.sample_id:
                 meta.sample_id = sample_id
+
+            # Check value-based duplicate against datasets ALREADY in the project
+            matched_dup = self._find_existing_value_duplicate(df, meta, path)
+            if matched_dup is not None:
+                raw_blobs.pop(file_hash, None)
+                result.skipped_files.append(path.name)
+                warn_msg = (
+                    f"File '{path.name}' is a duplicate of '{matched_dup['matched_source_filename']}' "
+                    f"in Experiment '{matched_dup['matched_experiment_name']}'"
+                )
+                result.warnings.append(warn_msg)
+                result.duplicate_matches.append(matched_dup)
+                logger.info("Skipped value-based duplicate: %s", warn_msg)
+                continue
 
             result.imported_files.append(path.name)
             result.warnings.extend(warns)

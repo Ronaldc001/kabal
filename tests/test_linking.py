@@ -585,3 +585,50 @@ def test_format_experiment_display_name():
     assert format_experiment_display_name("B24", "XCL08", None) == "B24 · XCL08"
     assert format_experiment_display_name(None, "XCL08", None) == "XCL08"
     assert format_experiment_display_name(None, None, None, fallback="MyExp") == "MyExp"
+
+
+def test_linking_confidence_breakdown_sum():
+    """Verify that total_score equals the exact sum of displayed weight * score."""
+    from kabal.core.linking import LINKING_WEIGHTS
+
+    f_03 = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    f_05 = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__05_MB_C04.mpt"
+    if not (f_03.exists() and f_05.exists()):
+        pytest.skip("Test data files not found")
+
+    df1, meta1, _ = parse_biologic_mpt(f_03)
+    df2, meta2, _ = parse_biologic_mpt(f_05)
+
+    groups = group_datasets_into_experiments([(df1, meta1), (df2, meta2)])
+    assert len(groups) == 1
+    exp = groups[0]
+
+    cue_mappings = [
+        ("time_interleaving", "time_interleaving"),
+        ("filename_pattern", "filename_pattern"),
+        ("channel", "channel_match"),
+        ("cell_id", "cell_id_match"),
+        ("batch", "batch_match"),
+        ("complementary_sign", "complementary_sign"),
+        ("metadata_consistency", "metadata_consistency"),
+    ]
+
+    for m in exp.members:
+        if m.is_duplicate:
+            continue
+        sb = m.score_breakdown
+        assert sb is not None
+
+        # Each individual cue score must be a normalized score in [0.0, 1.0]
+        for cue, attr in cue_mappings:
+            val = getattr(sb, attr)
+            assert 0.0 <= val <= 1.0, f"Cue {cue} score {val} not in [0.0, 1.0]"
+
+        # Sum of weight * score must strictly equal sb.total_score
+        weighted_sum = sum(LINKING_WEIGHTS[cue] * getattr(sb, attr) for cue, attr in cue_mappings)
+        assert round(weighted_sum, 4) == round(sb.total_score, 4)
+
+    # Average confidence of canonical members equals exp.link_confidence
+    canonical_scores = [m.score_breakdown.total_score for m in exp.members if not m.is_duplicate and m.score_breakdown]
+    assert round(float(np.mean(canonical_scores)), 4) == round(exp.link_confidence, 4)
+
