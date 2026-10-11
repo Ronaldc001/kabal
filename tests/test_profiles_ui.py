@@ -101,11 +101,10 @@ def test_build_profile_figure_multi_experiment_overlay():
     assert "EXP-0001" in groups
     assert "EXP-0002" in groups
 
-    # Verify style key annotation present
-    assert len(fig.layout.annotations) >= 1
-    ann_text = fig.layout.annotations[0].text
-    assert "Charge" in ann_text
-    assert "Discharge" in ann_text
+    # Verify style key merged into single legend row
+    legend_title = fig.layout.legend.title.text or ""
+    assert "Charge" in legend_title
+    assert "Discharge" in legend_title
 
 
 def test_hover_tooltip_template():
@@ -155,22 +154,18 @@ def test_physical_export_size_presets():
 
 
 def test_on_screen_figure_shape_wysiwyg():
-    """Verify on-screen figure adopts aspect_ratio WYSIWYG shape."""
+    """Verify on-screen figures use autosize=True with width/height None (card owns size via CSS)."""
     traces = _make_dummy_traces("EXP-0001", n_cycles=1)
-    # Default 4:3
-    fig_4_3 = build_profile_figure(traces, aspect_ratio=4.0 / 3.0, is_export=False)
-    assert fig_4_3.layout.height == 520
-    assert fig_4_3.layout.width == pytest.approx(round(520 * (4.0 / 3.0)), abs=1)
+    fig_screen = build_profile_figure(traces, aspect_ratio=4.0 / 3.0, is_export=False)
+    assert fig_screen.layout.autosize is True
+    assert fig_screen.layout.width is None
+    assert fig_screen.layout.height is None
 
-    # 1:1 square
-    fig_1_1 = build_profile_figure(traces, aspect_ratio=1.0, is_export=False)
-    assert fig_1_1.layout.height == 520
-    assert fig_1_1.layout.width == 520
-
-    # 16:9 widescreen
-    fig_16_9 = build_profile_figure(traces, aspect_ratio=16.0 / 9.0, is_export=False)
-    assert fig_16_9.layout.height == 520
-    assert fig_16_9.layout.width == pytest.approx(round(520 * (16.0 / 9.0)), abs=1)
+    # Export figures still keep strict physical width and height
+    fig_export = build_profile_figure(traces, physical_width_cm=8.5, aspect_ratio=4.0 / 3.0, is_export=True)
+    assert fig_export.layout.autosize is False
+    assert fig_export.layout.width is not None
+    assert fig_export.layout.height is not None
 
 
 def test_profiles_view_requirements_evaluation(tmp_path: Path):
@@ -397,10 +392,8 @@ def test_multi_experiment_cycle_missing_legend_fallback():
     assert legend_traces[0].line.color == get_dataset_color(0)
     assert legend_traces[1].line.color == get_dataset_color(1)
 
-    # Style key annotation positioned on the top-left (x=0.02, xanchor='left') away from modebar
-    assert any(
-        ann.x == 0.02 and ann.xanchor == "left"
-        for ann in fig.layout.annotations
-        if "Charge" in getattr(ann, "text", "")
-    )
+    # Style key merged into single legend row at top-left inside plot
+    assert fig.layout.legend.x == 0.01 and fig.layout.legend.xanchor == "left"
+    legend_title = fig.layout.legend.title.text or ""
+    assert "Charge" in legend_title
 

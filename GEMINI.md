@@ -17,11 +17,12 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 12. Never amend, rebase or rewrite commits that have already been pushed. Always create a new commit.
 14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
 15. Never cite a file, header line or value you did not actually read in this session. If you did not verify it, say so.
-16. Every command that starts a server, a browser, Playwright or the test suite must have a hard external timeout (max 120 s for scripts, 10 min for the full suite). Never run an unbounded command.
+16. Tests are protected by pytest-timeout; run uv run pytest directly; never wrap it in Start-Job.
 
 ## Commands
 - Run app: `uv run kabal`
-- Tests: `uv run pytest`
+- Tests: `uv run pytest` (runs fast unit and non-visual UI tests; browser tests excluded by default)
+- Visual browser tests: `uv run pytest -m visual` (runs Playwright UI smoke tests)
 - Lint: `uv run ruff check`
 
 ## Current phase

@@ -27,6 +27,65 @@ from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
 
+EXP_ROW_BTN_CSS = """
+:host, .bk-btn, .bk-btn-label {
+    white-space: pre-line !important;
+    text-align: left !important;
+    display: block !important;
+    line-height: 1.35 !important;
+    width: 100% !important;
+    font-size: 13px !important;
+    color: #5b5e64 !important;
+}
+.bk-btn {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+.bk-btn-label::first-line {
+    font-size: 14.5px !important;
+    font-weight: 600 !important;
+    color: #1c1d1f !important;
+}
+"""
+
+BATCH_HEADER_BTN_CSS = """
+:host, .bk-btn, button {
+    background: #e8edf3 !important;
+    background-color: #e8edf3 !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    text-align: left !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    color: #1f3a5f !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    padding: 8px 12px !important;
+    margin: 0 !important;
+    width: 100% !important;
+    cursor: pointer !important;
+    border-radius: 0 !important;
+    box-sizing: border-box !important;
+}
+.bk-btn .bk-btn-label {
+    text-align: left !important;
+    color: #1f3a5f !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+}
+:host:hover, .bk-btn:hover, button:hover {
+    background-color: #dde5ed !important;
+    color: #1f3a5f !important;
+}
+"""
+
 
 def format_experiment_row_label(exp: dict[str, Any]) -> str:
     """Format clean row label: strictly {notebook_id} · {cell} or {batch} · {cell}.
@@ -58,9 +117,9 @@ class CatalogSidebar(param.Parameterized):
     catalog = param.Parameter(default=None)
     selected_dataset_ids = param.List(default=[])
     compared_experiment_ids = param.List(default=[])
-    active_experiment_id = param.String(default="")
-    inspector_item_id = param.String(default="")
-    inspector_item_type = param.String(default="")
+    active_experiment_id = param.String(default="", allow_None=True)
+    inspector_item_id = param.String(default="", allow_None=True)
+    inspector_item_type = param.String(default="", allow_None=True)
     show_duplicates = param.Boolean(default=False)
     search_query = param.String(default="")
     group_by = param.String(default="Batch")
@@ -79,16 +138,18 @@ class CatalogSidebar(param.Parameterized):
         super().__init__(catalog=catalog, **params)
         self._panel = pn.Column(
             sizing_mode="stretch_height",
-            width=320,
+            width=340,
             styles={
-                "min-width": "320px",
-                "max-width": "320px",
-                "width": "320px",
-                "font-size": "14px",
+                "min-width": "300px",
+                "max-width": "360px",
+                "width": "340px",
+                "font-size": "15px",
                 "background-color": "#ffffff",
-                "border-right": "1px solid #e4e4e7",
-                "padding": "12px",
+                "border-right": "1px solid #e3e1dc",
+                "padding": "16px 12px",
+                "overflow-x": "hidden",
                 "overflow-y": "auto",
+                "box-sizing": "border-box",
             },
             css_classes=["kabal-data-panel"],
         )
@@ -117,11 +178,13 @@ class CatalogSidebar(param.Parameterized):
                 "min-width": "44px",
                 "max-width": "44px",
                 "width": "44px",
-                "background-color": "#f8fafc",
-                "border-right": "1px solid #e4e4e7",
-                "padding": "10px 4px",
+                "background-color": "#ffffff",
+                "border-right": "1px solid #e3e1dc",
+                "padding": "12px 4px",
                 "align-items": "center",
                 "overflow": "hidden",
+                "min-height": "calc(100vh - 65px)",
+                "height": "100%",
             }
             expand_btn = pn.widgets.Button(
                 name="▶",
@@ -133,23 +196,25 @@ class CatalogSidebar(param.Parameterized):
             expand_btn.on_click(lambda _e: self.toggle_collapsed())
 
             vertical_label = pn.pane.HTML(
-                "<div style='writing-mode: vertical-rl; transform: rotate(180deg); color: #64748b; "
-                "font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; "
+                "<div style='writing-mode: vertical-rl; transform: rotate(180deg); color: #6b6e74; "
+                "font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; "
                 "margin-top: 18px; user-select: none;'>Library</div>"
             )
             self._panel.extend([expand_btn, vertical_label])
             return
 
-        self._panel.width = 320
+        self._panel.width = 340
         self._panel.styles = {
-            "min-width": "320px",
-            "max-width": "320px",
-            "width": "320px",
-            "font-size": "14px",
+            "min-width": "300px",
+            "max-width": "360px",
+            "width": "340px",
+            "font-size": "15px",
             "background-color": "#ffffff",
-            "border-right": "1px solid #e4e4e7",
-            "padding": "12px",
+            "border-right": "1px solid #e3e1dc",
+            "padding": "16px 12px",
+            "overflow-x": "hidden",
             "overflow-y": "auto",
+            "box-sizing": "border-box",
         }
 
         # Header with Library title and collapse button
@@ -163,17 +228,19 @@ class CatalogSidebar(param.Parameterized):
         collapse_btn.on_click(lambda _e: self.toggle_collapsed())
 
         header_row = pn.Row(
-            pn.pane.HTML("<h4 style='margin:0; color:#1f3a5f; font-weight: 700; font-size: 15px;'>Library</h4>"),
+            pn.pane.HTML("<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74;'>Library</div>"),
             pn.Spacer(),
             collapse_btn,
             sizing_mode="stretch_width",
+            styles={"align-items": "center"},
             margin=(0, 0, 10, 0),
         )
 
         # 1. Search Box
         self.search_input = pn.widgets.TextInput(
-            placeholder="Search notebook, batch, cell, date...",
+            placeholder="Batch, cell, notebook ID…",
             sizing_mode="stretch_width",
+            css_classes=["kabal-search-input"],
             margin=(0, 0, 8, 0),
         )
 
@@ -268,11 +335,11 @@ class CatalogSidebar(param.Parameterized):
         ])
         self.rebuild_tree()
 
-    def set_active_experiment(self, exp_id: str) -> None:
+    def set_active_experiment(self, exp_id: str | None) -> None:
         """Mark an experiment as actively inspected and highlight its row."""
-        self.active_experiment_id = exp_id
-        self.inspector_item_id = exp_id
-        self.inspector_item_type = "experiment"
+        self.active_experiment_id = exp_id or ""
+        self.inspector_item_id = exp_id or ""
+        self.inspector_item_type = "experiment" if exp_id else ""
         self.rebuild_tree()
 
     def toggle_comparison(self, exp_id: str, is_compared: bool) -> None:
@@ -368,12 +435,6 @@ class CatalogSidebar(param.Parameterized):
             )
             return
 
-        # Auto-select first experiment if none active
-        if not self.active_experiment_id and filtered_experiments:
-            self.active_experiment_id = filtered_experiments[0]["experiment_id"]
-            self.inspector_item_id = self.active_experiment_id
-            self.inspector_item_type = "experiment"
-
         # Grouping
         if self.group_by == "Batch":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -385,8 +446,8 @@ class CatalogSidebar(param.Parameterized):
             # Render batch groups
             for group_name in sorted(groups.keys(), key=lambda x: (x == "No batch", x)):
                 exps = groups[group_name]
-                card = self._render_group_card(f"📁 Batch: {group_name}", exps)
-                self.tree_container.append(card)
+                section = self._render_group_section(f"Batch: {group_name}", exps)
+                self.tree_container.append(section)
 
         elif self.group_by == "Cell":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -396,8 +457,8 @@ class CatalogSidebar(param.Parameterized):
 
             for group_name in sorted(groups.keys(), key=lambda x: (x == "No cell", x)):
                 exps = groups[group_name]
-                card = self._render_group_card(f"🔬 Cell: {group_name}", exps)
-                self.tree_container.append(card)
+                section = self._render_group_section(f"Cell: {group_name}", exps)
+                self.tree_container.append(section)
 
         elif self.group_by == "Date":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -407,26 +468,63 @@ class CatalogSidebar(param.Parameterized):
 
             for group_name in sorted(groups.keys(), key=lambda x: (x == "No date", x)):
                 exps = groups[group_name]
-                card = self._render_group_card(f"📅 Date: {group_name}", exps)
-                self.tree_container.append(card)
+                section = self._render_group_section(f"Date: {group_name}", exps)
+                self.tree_container.append(section)
 
         else:  # None: flat list
             flat_rows = [self._render_experiment_row(exp) for exp in filtered_experiments]
             self.tree_container.extend(flat_rows)
 
-    def _render_group_card(self, title: str, exps: list[dict[str, Any]]) -> pn.Card:
-        """Render a collapsible group card containing experiment rows."""
+    def _render_group_section(self, label: str, exps: list[dict[str, Any]]) -> pn.Column:
+        """Render a collapsible group section with highlighted header (#e8edf3) and divided experiment rows."""
         rows = [self._render_experiment_row(exp) for exp in exps]
-        card_title = f"{title} ({len(exps)})"
-        return pn.Card(
+        rows_box = pn.Column(
             *rows,
-            title=card_title,
-            collapsed=False,
-            header_background="#f8fafc",
-            header_color="#1e293b",
             sizing_mode="stretch_width",
-            margin=(0, 0, 6, 0),
+            css_classes=["kabal-group-rows"],
+            styles={"gap": "0px", "width": "100%", "background": "#f3f6f9"},
+            margin=0,
         )
+
+        arrow_icon = "▾"
+        count_str = f"({len(exps)})"
+        header_btn = pn.widgets.Button(
+            name=f"{arrow_icon}  {label}  {count_str}",
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[BATCH_HEADER_BTN_CSS],
+            styles={
+                "width": "100%",
+                "box-sizing": "border-box",
+                "background": "#e8edf3",
+                "border": "none",
+                "padding": "0",
+                "margin": "0",
+            },
+        )
+
+        def toggle_group(_e: Any) -> None:
+            rows_box.visible = not rows_box.visible
+            arrow = "▾" if rows_box.visible else "▸"
+            header_btn.name = f"{arrow}  {label}  {count_str}"
+
+        header_btn.on_click(toggle_group)
+
+        col = pn.Column(
+            header_btn,
+            rows_box,
+            sizing_mode="stretch_width",
+            styles={
+                "width": "100%",
+                "border-radius": "10px",
+                "overflow": "hidden",
+                "margin-bottom": "8px",
+                "background": "#f3f6f9",
+            },
+            margin=0,
+        )
+        col.title = f"{label} {count_str}"
+        return col
 
     def _render_experiment_row(self, exp: dict[str, Any]) -> pn.Row:
         """Render a single EXPERIMENT row with two lines (Rule 6).
@@ -453,17 +551,21 @@ class CatalogSidebar(param.Parameterized):
         has_missing_mass = (not is_control) and (active_mass is None or active_mass <= 0)
 
         # Status text for line 2
-        status_parts = [start_date]
+        status_parts = []
+        if start_date and start_date != "—":
+            status_parts.append(start_date)
         if has_missing_mass:
             status_parts.append("⚠ Missing mass")
         status_parts.append(f"📄 {file_count}")
-        line2_str = " · ".join(status_parts)
+        line2_str = " · ".join(status_parts) if status_parts else "—"
+
+        tooltip_text = f"{clean_label}\n{line2_str}"
 
         # Comparison Checkbox inside row
         chk = pn.widgets.Checkbox(
             value=is_compared,
-            width=22,
-            margin=(6, 6, 0, 2),
+            width=20,
+            margin=(0, 8, 0, 0),
         )
         self._checkbox_map[exp_id] = chk
 
@@ -475,19 +577,23 @@ class CatalogSidebar(param.Parameterized):
         # Two-line clickable button covering the row
         exp_btn = pn.widgets.Button(
             name=f"{clean_label}\n{line2_str}",
+            description=tooltip_text,
             button_type="default",
             sizing_mode="stretch_width",
+            stylesheets=[EXP_ROW_BTN_CSS],
             styles={
                 "text-align": "left",
-                "font-size": "13px",
-                "font-weight": "600" if is_active else "400",
+                "font-size": "14px",
+                "font-weight": "600" if is_active else "500",
                 "background": "transparent",
                 "border": "none",
-                "padding": "3px 6px",
-                "white-space": "pre-line",
+                "padding": "0",
+                "margin": "0",
+                "overflow": "hidden",
+                "text-overflow": "ellipsis",
                 "line-height": "1.35",
-                "height": "auto",
-                "color": "#1f3a5f" if is_active else "#0f172a",
+                "min-height": "40px",
+                "color": "#1c1d1f",
             },
         )
 
@@ -508,10 +614,20 @@ class CatalogSidebar(param.Parameterized):
             sizing_mode="stretch_width",
             css_classes=row_classes,
             styles={
-                "align-items": "flex-start",
+                "align-items": "center",
                 "cursor": "pointer",
+                "background": "#e5ecf4" if is_active else "#f3f6f9",
+                "border": "none",
+                "border-bottom": "1px solid #e3e1dc",
+                "border-left": "3px solid #1f3a5f" if is_active else "3px solid transparent",
+                "border-radius": "0px",
+                "padding": "10px 14px",
+                "min-height": "48px",
+                "width": "100%",
+                "box-sizing": "border-box",
+                "overflow": "hidden",
             },
-            margin=(0, 0, 3, 0),
+            margin=0,
         )
         return row
 

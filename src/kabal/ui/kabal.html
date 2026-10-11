@@ -1,0 +1,91 @@
+{% extends "base/base.html" %}
+
+{% block preamble %}
+{{ super() }}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background-color: #f6f5f2;
+    color: #1c1d1f;
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    height: 100%;
+    overflow-x: hidden;
+  }
+</style>
+{% endblock %}
+
+{% block contents %}
+<div id="kabal-root" class="kabal-root">
+  {% block header %}
+  <header id="kabal-header" class="kabal-header">
+    <div class="kabal-header-brand">Kabal</div>
+    <div class="kabal-header-items">
+      {% for doc in docs %}
+      {% for root in doc.roots %}
+      {% if "header" in root.tags %}
+      {{ embed(root) }}
+      {% endif %}
+      {% endfor %}
+      {% endfor %}
+    </div>
+  </header>
+  {% endblock %}
+
+  {% block main %}
+  <main id="kabal-main" class="kabal-main">
+    {% for doc in docs %}
+    {% for root in doc.roots %}
+    {% if "main" in root.tags %}
+    {{ embed(root) }}
+    {% endif %}
+    {% endfor %}
+    {% endfor %}
+  </main>
+  {% endblock %}
+
+  <div id="pn-Modal" class="pn-modal">
+    <div class="pn-modal-content">
+      <span class="pn-modalclose" id="pn-closeModal">&times;</span>
+      {% for doc in docs %}
+      {% for root in doc.roots %}
+      {% if "modal" in root.tags %}
+      {{ embed(root) }}
+      {% endif %}
+      {% endfor %}
+      {% endfor %}
+    <div style="display: none;">
+      {% block state_roots %}
+      {{ super() }}
+      {% endblock %}
+      {% for doc in docs %}
+      {% for root in doc.roots %}
+      {% if "main" not in root.tags and "header" not in root.tags and "modal" not in root.tags %}
+      {{ embed(root) }}
+      {% endif %}
+      {% endfor %}
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<script>
+  (function() {
+    var modal = document.getElementById("pn-Modal");
+    var span = document.getElementById("pn-closeModal");
+    if (span && modal) {
+      span.onclick = function() {
+        modal.style.display = "none";
+      };
+    }
+    window.addEventListener("click", function(event) {
+      if (modal && event.target == modal) {
+        modal.style.display = "none";
+      }
+    });
+  })();
+</script>
+{% endblock %}

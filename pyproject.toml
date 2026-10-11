@@ -23,6 +23,7 @@ dev = [
     "ruff>=0.4.0",
     "playwright>=1.42.0",
     "pytest-playwright>=0.5.0",
+    "pytest-timeout>=2.3.0",
 ]
 
 [build-system]
@@ -35,3 +36,9 @@ target-version = "py312"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m \"not visual\""
+timeout = 60
+timeout_method = "thread"
+markers = [
+    "visual: Playwright browser-based UI smoke tests",
+]

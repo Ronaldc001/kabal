@@ -28,4 +28,9 @@ page_dump.html
 debug_*.py
 temp_*.batdb
 temp_*.batdb.wal
+.screenshots/
+screenshots/
+scratch/
+header_sample.png
+tests/test_debug_click.py
 

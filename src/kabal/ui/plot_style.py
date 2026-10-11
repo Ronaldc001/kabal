@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -50,10 +51,27 @@ LEGEND_FONT_SIZE = "9pt"
 TITLE_FONT_SIZE = "12pt"
 
 # Line and spine styling
-DEFAULT_LINE_WIDTH = 1.5
+DEFAULT_LINE_WIDTH = 2.0
 AXIS_LINE_WIDTH = 1.0
 MAJOR_TICK_IN = 5
 MINOR_TICK_IN = 3
+
+# Screen vs publication export styling (Phase 8e)
+EXPORT_LINE_WIDTH = 1.5
+EXPORT_AXIS_FONT_PX = 16.0   # 12 pt at 96 DPI
+EXPORT_TICK_FONT_PX = 13.33  # 10 pt at 96 DPI
+EXPORT_LEGEND_FONT_PX = 12.0 # 9 pt
+EXPORT_TITLE_FONT_PX = 16.0  # 12 pt
+EXPORT_TICK_LEN = 5
+EXPORT_TICK_WIDTH = 1.0
+
+SCREEN_LINE_WIDTH = 2.0
+SCREEN_AXIS_FONT_PX = 16.0
+SCREEN_TICK_FONT_PX = 14.0
+SCREEN_LEGEND_FONT_PX = 13.0
+SCREEN_TITLE_FONT_PX = 16.0
+SCREEN_TICK_LEN = 8
+SCREEN_TICK_WIDTH = 1.2
 
 # Step dash styles (charge solid, discharge dashed)
 CHARGE_LINE_DASH: str = "solid"
@@ -289,6 +307,19 @@ def apply_plotly_publication_theme(fig: Any, show_grid: bool = False) -> Any:
     return fig
 
 
+def _format_half_cycle_style_key(traces: Sequence[Any]) -> str | None:
+    """Format style key string showing only half-cycles actually present in traces."""
+    has_charge = any(getattr(t, "direction", "") == "charge" for t in traces)
+    has_discharge = any(getattr(t, "direction", "") == "discharge" for t in traces)
+    if has_charge and has_discharge:
+        return "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge"
+    if has_charge:
+        return "<b>—</b> Charge"
+    if has_discharge:
+        return "<b>- -</b> Discharge"
+    return None
+
+
 def build_profile_figure(
     traces: list[ProfileTraceData],
     is_single_exp: bool = True,
@@ -306,19 +337,13 @@ def build_profile_figure(
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for charge/discharge profiles.
 
-    Per Phase 5 Requirements & Adjustments:
-    1. Font sizes fixed in points at chosen physical size:
-       12 pt (title / axis label) = 12 * 96/72 = 16 px.
-       10 pt (tick label) = 10 * 96/72 = 13.33 px.
-       9 pt (legend / colorbar) = 9 * 96/72 = 12 px.
+    Per Phase 8e Requirements:
+    1. Color integrity: single experiment = Viridis colormap by cycle; comparison = Okabe-Ito palette.
     2. Physical size: width_px = round(width_cm / 2.54 * 96), height_px = round(width_px / aspect_ratio).
-    3. Traces: go.Scatter by default. go.Scattergl only if use_webgl and not is_export.
-       For export: ALWAYS go.Scatter (ensuring true vector SVG with <path> and no <image>).
-    4. Y-axis autoscale: includes negative voltages without clipping (e.g. -0.6 to 3.7 V).
-    5. Single experiment: truncated viridis colorbar with charge=solid, discharge=dashed.
-    6. Multiple experiments: Okabe-Ito palette, one legend item per experiment (legendgroup),
-       and header style key annotation ('— Charge   - - Discharge').
-    7. Hover tooltip: display name, cycle, charge/discharge, capacity, and voltage.
+    3. Line dash: charge solid, discharge dashed.
+    4. Traces: 100% vector go.Scatter on export (no embedded raster <image>).
+    5. Style key: shows only the half-cycles actually plotted.
+    6. Screen vs export styling: ~2px lines, ~14px axis fonts, ~12px ticks on screen.
     """
     fig = go.Figure()
 
@@ -331,11 +356,23 @@ def build_profile_figure(
         plot_h = 520
         plot_w = max(280, round(plot_h * aspect_ratio))
 
-    # Typography (fixed physical pt converted to CSS px at 96 DPI)
-    title_font_px = 16.0  # 12 pt
-    axis_font_px = 16.0   # 12 pt
-    tick_font_px = 13.33  # 10 pt
-    legend_font_px = 12.0 # 9 pt
+    # Typography & lines (Screen vs publication export)
+    if is_export:
+        line_w = EXPORT_LINE_WIDTH
+        title_font_px = EXPORT_TITLE_FONT_PX
+        axis_font_px = EXPORT_AXIS_FONT_PX
+        tick_font_px = EXPORT_TICK_FONT_PX
+        legend_font_px = EXPORT_LEGEND_FONT_PX
+        tick_len = EXPORT_TICK_LEN
+        tick_w = EXPORT_TICK_WIDTH
+    else:
+        line_w = SCREEN_LINE_WIDTH
+        title_font_px = SCREEN_TITLE_FONT_PX
+        axis_font_px = SCREEN_AXIS_FONT_PX
+        tick_font_px = SCREEN_TICK_FONT_PX
+        legend_font_px = SCREEN_LEGEND_FONT_PX
+        tick_len = SCREEN_TICK_LEN
+        tick_w = SCREEN_TICK_WIDTH
 
     # Axis titles
     if mode == "specific":
@@ -393,7 +430,7 @@ def build_profile_figure(
                     x=t.capacity_display,
                     y=t.voltage_V,
                     mode="lines",
-                    line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": dash_style},
+                    line={"color": color, "width": line_w, "dash": dash_style},
                     showlegend=False,
                     customdata=custom_data,
                     hovertemplate=(
@@ -432,20 +469,26 @@ def build_profile_figure(
                 )
             )
 
-        # Style key for single experiment positioned top-left to avoid modebar and colorbar
-        annotations.append(
-            {
-                "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
-                "showarrow": False,
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0.02,
-                "y": 1.04,
-                "xanchor": "left",
-                "yanchor": "bottom",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
-            }
-        )
+        # Style key for single experiment placed inside plot area at top-left
+        single_key = _format_half_cycle_style_key(traces)
+        if single_key:
+            annotations.append(
+                {
+                    "text": single_key,
+                    "showarrow": False,
+                    "xref": "paper",
+                    "yref": "paper",
+                    "x": 0.01,
+                    "y": 0.99,
+                    "xanchor": "left",
+                    "yanchor": "top",
+                    "bgcolor": "rgba(255, 255, 255, 0.8)",
+                    "bordercolor": "#e3e1dc",
+                    "borderwidth": 1,
+                    "borderpad": 4,
+                    "font": {"family": PLOT_FONT_FAMILY, "size": 12, "color": "#475569"},
+                }
+            )
 
     else:
         # Multiple experiments: Okabe-Ito palette per experiment, legendgroup
@@ -481,7 +524,7 @@ def build_profile_figure(
                     x=t.capacity_display,
                     y=t.voltage_V,
                     mode="lines",
-                    line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": dash_style},
+                    line={"color": color, "width": line_w, "dash": dash_style},
                     name=exp_display,
                     legendgroup=t.experiment_id,
                     showlegend=show_leg,
@@ -508,7 +551,7 @@ def build_profile_figure(
                             x=[None],
                             y=[None],
                             mode="lines",
-                            line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": "solid"},
+                            line={"color": color, "width": line_w, "dash": "solid"},
                             name=missing_name,
                             legendgroup=eid,
                             showlegend=True,
@@ -516,56 +559,58 @@ def build_profile_figure(
                         )
                     )
 
-        # Style key annotation positioned on the top-left to avoid Plotly modebar (top-right)
-        annotations.append(
-            {
-                "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
-                "showarrow": False,
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0.02,
-                "y": 1.04,
-                "xanchor": "left",
-                "yanchor": "bottom",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
-            }
-        )
+        # Style key merged into legend title
+        multi_key = _format_half_cycle_style_key(traces)
 
     # Layout styling with Clean Laboratory publication standard
-    fig.update_layout(
-        template="simple_white",
-        plot_bgcolor="#ffffff",
-        paper_bgcolor="#ffffff",
-        font={"family": PLOT_FONT_FAMILY, "color": "#000000"},
-        title={
+    right_margin = 75 if is_single_exp and len(traces) > 1 else 25
+    layout_kwargs: dict[str, Any] = {
+        "template": "simple_white",
+        "plot_bgcolor": "#ffffff",
+        "paper_bgcolor": "#ffffff",
+        "font": {"family": PLOT_FONT_FAMILY, "color": "#000000"},
+        "title": {
             "text": title or "",
             "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
         } if title else None,
-        width=plot_w,
-        height=plot_h,
-        autosize=not is_export,
-        margin={"l": 65, "r": 85, "t": 45, "b": 55},
-        annotations=annotations,
-        legend={
+        "margin": {"l": 65, "r": right_margin, "t": 15, "b": 55},
+        "annotations": annotations,
+        "showlegend": not is_single_exp,
+        "legend": {
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
-            "bgcolor": "#ffffff",
-            "bordercolor": "#e2e8f0",
+            "title": {
+                "text": multi_key,
+                "side": "left",
+                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
+            } if (not is_single_exp and multi_key) else None,
+            "bgcolor": "rgba(255, 255, 255, 0.8)",
+            "bordercolor": "#e3e1dc",
             "borderwidth": 1,
-            "x": 1.02,
-            "y": 1.0,
+            "orientation": "h",
+            "x": 0.01,
+            "y": 0.99,
             "xanchor": "left",
             "yanchor": "top",
         },
-    )
+    }
+    if is_export:
+        plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+        plot_h = max(200, round(plot_w / max(0.5, aspect_ratio)))
+        layout_kwargs.update({"width": plot_w, "height": plot_h, "autosize": False})
+    else:
+        layout_kwargs.update({"autosize": True})
+
+    fig.update_layout(**layout_kwargs)
 
     # Full box mirrored axes with inward ticks
     fig.update_xaxes(
         title={"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
         range=x_range,
+        automargin=True,
         mirror=True,
         ticks="inside",
-        ticklen=5,
-        tickwidth=1,
+        ticklen=tick_len,
+        tickwidth=tick_w,
         showline=True,
         linecolor="#000000",
         tickcolor="#000000",
@@ -578,10 +623,11 @@ def build_profile_figure(
     fig.update_yaxes(
         title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
         range=y_range,
+        automargin=True,
         mirror=True,
         ticks="inside",
-        ticklen=5,
-        tickwidth=1,
+        ticklen=tick_len,
+        tickwidth=tick_w,
         showline=True,
         linecolor="#000000",
         tickcolor="#000000",
@@ -634,11 +680,23 @@ def build_dqdv_figure(
         plot_h = 520
         plot_w = max(280, round(plot_h * aspect_ratio))
 
-    # Typography (fixed physical pt converted to CSS px at 96 DPI)
-    title_font_px = 16.0  # 12 pt
-    axis_font_px = 16.0   # 12 pt
-    tick_font_px = 13.33  # 10 pt
-    legend_font_px = 12.0 # 9 pt
+    # Typography & lines (Screen vs publication export)
+    if is_export:
+        line_w = EXPORT_LINE_WIDTH
+        title_font_px = EXPORT_TITLE_FONT_PX
+        axis_font_px = EXPORT_AXIS_FONT_PX
+        tick_font_px = EXPORT_TICK_FONT_PX
+        legend_font_px = EXPORT_LEGEND_FONT_PX
+        tick_len = EXPORT_TICK_LEN
+        tick_w = EXPORT_TICK_WIDTH
+    else:
+        line_w = SCREEN_LINE_WIDTH
+        title_font_px = SCREEN_TITLE_FONT_PX
+        axis_font_px = SCREEN_AXIS_FONT_PX
+        tick_font_px = SCREEN_TICK_FONT_PX
+        legend_font_px = SCREEN_LEGEND_FONT_PX
+        tick_len = SCREEN_TICK_LEN
+        tick_w = SCREEN_TICK_WIDTH
 
     # Axis titles
     if reference_electrode and reference_electrode.strip():
@@ -724,7 +782,7 @@ def build_dqdv_figure(
                     x=t.voltage_V,
                     y=t.dq_dv,
                     mode="lines",
-                    line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": dash_style},
+                    line={"color": color, "width": line_w, "dash": dash_style},
                     showlegend=False,
                     customdata=custom_data,
                     hovertemplate=(
@@ -792,20 +850,26 @@ def build_dqdv_figure(
                 )
             )
 
-        # Style key annotation positioned top-left to avoid modebar and colorbar
-        annotations.append(
-            {
-                "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
-                "showarrow": False,
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0.02,
-                "y": 1.04,
-                "xanchor": "left",
-                "yanchor": "bottom",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
-            }
-        )
+        # Style key for single experiment placed inside plot area at top-left
+        single_key = _format_half_cycle_style_key(traces)
+        if single_key:
+            annotations.append(
+                {
+                    "text": single_key,
+                    "showarrow": False,
+                    "xref": "paper",
+                    "yref": "paper",
+                    "x": 0.01,
+                    "y": 0.99,
+                    "xanchor": "left",
+                    "yanchor": "top",
+                    "bgcolor": "rgba(255, 255, 255, 0.8)",
+                    "bordercolor": "#e3e1dc",
+                    "borderwidth": 1,
+                    "borderpad": 4,
+                    "font": {"family": PLOT_FONT_FAMILY, "size": 12, "color": "#475569"},
+                }
+            )
 
     else:
         # Multiple experiments: Okabe-Ito palette per experiment, legendgroup
@@ -845,7 +909,7 @@ def build_dqdv_figure(
                     x=t.voltage_V,
                     y=t.dq_dv,
                     mode="lines",
-                    line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": dash_style},
+                    line={"color": color, "width": line_w, "dash": dash_style},
                     name=exp_display,
                     legendgroup=t.experiment_id,
                     showlegend=show_leg,
@@ -902,7 +966,7 @@ def build_dqdv_figure(
                             x=[None],
                             y=[None],
                             mode="lines",
-                            line={"color": color, "width": DEFAULT_LINE_WIDTH, "dash": "solid"},
+                            line={"color": color, "width": line_w, "dash": "solid"},
                             name=missing_name,
                             legendgroup=eid,
                             showlegend=True,
@@ -910,55 +974,58 @@ def build_dqdv_figure(
                         )
                     )
 
-        annotations.append(
-            {
-                "text": "<b>—</b> Charge &nbsp;&nbsp; <b>- -</b> Discharge",
-                "showarrow": False,
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0.02,
-                "y": 1.04,
-                "xanchor": "left",
-                "yanchor": "bottom",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#334155"},
-            }
-        )
+        # Style key merged into legend title
+        multi_key = _format_half_cycle_style_key(traces)
 
     # Layout styling with Clean Laboratory publication standard
-    fig.update_layout(
-        template="simple_white",
-        plot_bgcolor="#ffffff",
-        paper_bgcolor="#ffffff",
-        font={"family": PLOT_FONT_FAMILY, "color": "#000000"},
-        title={
+    right_margin = 75 if is_single_exp and len(traces) > 1 else 25
+    layout_kwargs: dict[str, Any] = {
+        "template": "simple_white",
+        "plot_bgcolor": "#ffffff",
+        "paper_bgcolor": "#ffffff",
+        "font": {"family": PLOT_FONT_FAMILY, "color": "#000000"},
+        "title": {
             "text": title or "",
             "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
         } if title else None,
-        width=plot_w,
-        height=plot_h,
-        autosize=not is_export,
-        margin={"l": 65, "r": 85, "t": 45, "b": 55},
-        annotations=annotations,
-        legend={
+        "margin": {"l": 65, "r": right_margin, "t": 15, "b": 55},
+        "annotations": annotations,
+        "showlegend": not is_single_exp,
+        "legend": {
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
-            "bgcolor": "#ffffff",
-            "bordercolor": "#e2e8f0",
+            "title": {
+                "text": multi_key,
+                "side": "left",
+                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
+            } if (not is_single_exp and multi_key) else None,
+            "bgcolor": "rgba(255, 255, 255, 0.8)",
+            "bordercolor": "#e3e1dc",
             "borderwidth": 1,
-            "x": 1.02,
-            "y": 1.0,
+            "orientation": "h",
+            "x": 0.01,
+            "y": 0.99,
             "xanchor": "left",
             "yanchor": "top",
         },
-    )
+    }
+    if is_export:
+        plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+        plot_h = max(200, round(plot_w / max(0.5, aspect_ratio)))
+        layout_kwargs.update({"width": plot_w, "height": plot_h, "autosize": False})
+    else:
+        layout_kwargs.update({"autosize": True})
+
+    fig.update_layout(**layout_kwargs)
 
     # Full box mirrored axes with inward ticks
     fig.update_xaxes(
         title={"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
         range=x_range,
+        automargin=True,
         mirror=True,
         ticks="inside",
-        ticklen=5,
-        tickwidth=1,
+        ticklen=tick_len,
+        tickwidth=tick_w,
         showline=True,
         linecolor="#000000",
         tickcolor="#000000",
@@ -971,10 +1038,11 @@ def build_dqdv_figure(
     fig.update_yaxes(
         title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
         range=y_range,
+        automargin=True,
         mirror=True,
         ticks="inside",
-        ticklen=5,
-        tickwidth=1,
+        ticklen=tick_len,
+        tickwidth=tick_w,
         showline=True,
         linecolor="#000000",
         tickcolor="#000000",
@@ -1033,10 +1101,21 @@ def build_efficiency_figure(
         plot_h = 520
         plot_w = max(280, round(plot_h * aspect_ratio))
 
-    # Typography (pt -> px at 96 DPI)
-    axis_font_px = 16.0   # 12 pt
-    tick_font_px = 13.33  # 10 pt
-    legend_font_px = 12.0 # 9 pt
+    # Typography & lines (Screen vs publication export)
+    if is_export:
+        line_w = EXPORT_LINE_WIDTH
+        axis_font_px = EXPORT_AXIS_FONT_PX
+        tick_font_px = EXPORT_TICK_FONT_PX
+        legend_font_px = EXPORT_LEGEND_FONT_PX
+        tick_len = EXPORT_TICK_LEN
+        tick_w = EXPORT_TICK_WIDTH
+    else:
+        line_w = SCREEN_LINE_WIDTH
+        axis_font_px = SCREEN_AXIS_FONT_PX
+        tick_font_px = SCREEN_TICK_FONT_PX
+        legend_font_px = SCREEN_LEGEND_FONT_PX
+        tick_len = SCREEN_TICK_LEN
+        tick_w = SCREEN_TICK_WIDTH
 
     # Axis titles
     unit_str = "mAh"
@@ -1115,7 +1194,7 @@ def build_efficiency_figure(
                         mode="lines+markers",
                         name=exp_name,
                         marker={"symbol": "circle", "size": 7, "color": col},
-                        line={"color": col, "width": 1.5},
+                        line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
                         showlegend=True,
                         hovertemplate=(
@@ -1148,37 +1227,44 @@ def build_efficiency_figure(
                         )
                     )
 
-        fig.update_layout(
-            autosize=not is_export,
-            width=plot_w,
-            height=plot_h,
-            margin={"l": 65, "r": 35, "t": 45, "b": 55},
-            plot_bgcolor="#ffffff",
-            paper_bgcolor="#ffffff",
-            legend={
+        ret_layout_kwargs: dict[str, Any] = {
+            "margin": {"l": 75, "r": 25, "t": 15, "b": 55},
+            "plot_bgcolor": "#ffffff",
+            "paper_bgcolor": "#ffffff",
+            "legend": {
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
                 "title": {
                     "text": style_key_text,
+                    "side": "left",
                     "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-                },
-                "bgcolor": "rgba(255, 255, 255, 0.9)",
-                "bordercolor": "#e2e8f0",
+                } if style_key_text else None,
+                "bgcolor": "rgba(255, 255, 255, 0.8)",
+                "bordercolor": "#e3e1dc",
                 "borderwidth": 1,
                 "orientation": "h",
-                "x": 0.02,
-                "y": 1.08,
+                "x": 0.01,
+                "y": 0.99,
                 "xanchor": "left",
-                "yanchor": "bottom",
+                "yanchor": "top",
             },
-        )
+        }
+        if is_export:
+            plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+            plot_h = max(200, round(plot_w / max(0.5, aspect_ratio)))
+            ret_layout_kwargs.update({"width": plot_w, "height": plot_h, "autosize": False})
+        else:
+            ret_layout_kwargs.update({"autosize": True})
+
+        fig.update_layout(**ret_layout_kwargs)
         fig.update_xaxes(
             title={"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
             range=x_range,
+            automargin=True,
             dtick=1 if (max_cyc - min_cyc) <= 25 else None,
             mirror=True,
             ticks="inside",
-            ticklen=5,
-            tickwidth=1,
+            ticklen=tick_len,
+            tickwidth=tick_w,
             showline=True,
             linecolor="#000000",
             tickcolor="#000000",
@@ -1189,10 +1275,11 @@ def build_efficiency_figure(
         )
         fig.update_yaxes(
             title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            automargin=True,
             mirror=True,
             ticks="inside",
-            ticklen=5,
-            tickwidth=1,
+            ticklen=tick_len,
+            tickwidth=tick_w,
             showline=True,
             linecolor="#000000",
             tickcolor="#000000",
@@ -1245,7 +1332,7 @@ def build_efficiency_figure(
                         mode="lines+markers",
                         name=exp_name,
                         marker={"symbol": "circle", "size": 7, "color": col},
-                        line={"color": col, "width": 1.5},
+                        line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
                         showlegend=show_leg,
                         hovertemplate=(
@@ -1271,7 +1358,7 @@ def build_efficiency_figure(
                         mode="lines+markers",
                         name=exp_name,
                         marker={"symbol": "circle-open", "size": 7, "color": col, "line": {"width": 1.5, "color": col}},
-                        line={"color": col, "width": 1.5, "dash": "dash"},
+                        line={"color": col, "width": line_w, "dash": "dash"},
                         legendgroup=f"exp_{exp_id}",
                         showlegend=show_leg,
                         hovertemplate=(
@@ -1379,6 +1466,7 @@ def build_efficiency_figure(
                             mode="markers",
                             name=exp_name,
                             marker={"symbol": "triangle-down", "size": 8, "color": ce_col},
+                            cliponaxis=False,
                             legendgroup=f"exp_{exp_id}",
                             showlegend=show_leg,
                             hoverinfo="text",
@@ -1397,6 +1485,7 @@ def build_efficiency_figure(
                             mode="markers",
                             name=exp_name,
                             marker={"symbol": "triangle-up", "size": 8, "color": ce_col},
+                            cliponaxis=False,
                             legendgroup=f"exp_{exp_id}",
                             showlegend=show_leg,
                             hoverinfo="text",
@@ -1434,39 +1523,67 @@ def build_efficiency_figure(
                     )
                 )
 
+    # Calculate capacity y-axis range with headroom padding to prevent points touching borders
+    all_caps: list[float] = []
+    for _eid, _name, rows, _blocks in datasets_summary:
+        target_rows = rows if show_incomplete_cycles else [r for r in rows if r.is_complete]
+        if cap_dir_clean in ("Discharge", "Both"):
+            all_caps.extend(
+                r.q_discharge_disp
+                for r in target_rows
+                if r.q_discharge_Ah > 1e-9
+                and r.q_discharge_disp is not None
+                and not math.isnan(r.q_discharge_disp)
+            )
+        if cap_dir_clean in ("Charge", "Both"):
+            all_caps.extend(
+                r.q_charge_disp
+                for r in target_rows
+                if r.q_charge_Ah > 1e-9
+                and r.q_charge_disp is not None
+                and not math.isnan(r.q_charge_disp)
+            )
+
+    if all_caps:
+        min_c = min(all_caps)
+        max_c = max(all_caps)
+        span_c = max(max_c - min_c, max_c * 0.1, 1e-3)
+        cap_y_range = [max(0.0, min_c - 0.05 * span_c), max_c + 0.08 * span_c]
+    else:
+        cap_y_range = None
+
     # Layout with mirrored spines and secondary y-axis if show_ce
-    right_margin = 85 if show_ce else 30
+    right_margin = 85 if show_ce else 25
 
     layout_config: dict[str, Any] = {
-        "autosize": not is_export,
-        "width": plot_w,
-        "height": plot_h,
-        "margin": {"l": 65, "r": right_margin, "t": 45, "b": 55},
+        "margin": {"l": 75, "r": right_margin, "t": 15, "b": 55},
         "plot_bgcolor": "#ffffff",
         "paper_bgcolor": "#ffffff",
         "legend": {
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
             "title": {
                 "text": style_key_text,
+                "side": "left",
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-            },
-            "bgcolor": "rgba(255, 255, 255, 0.9)",
-            "bordercolor": "#e2e8f0",
+            } if style_key_text else None,
+            "bgcolor": "rgba(255, 255, 255, 0.8)",
+            "bordercolor": "#e3e1dc",
             "borderwidth": 1,
             "orientation": "h",
-            "x": 0.02,
-            "y": 1.08,
+            "x": 0.01,
+            "y": 0.99,
             "xanchor": "left",
-            "yanchor": "bottom",
+            "yanchor": "top",
         },
         "xaxis": {
             "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
             "range": x_range,
+            "automargin": True,
             "dtick": 1 if (max_cyc - min_cyc) <= 25 else None,
             "mirror": True,
             "ticks": "inside",
-            "ticklen": 5,
-            "tickwidth": 1,
+            "ticklen": tick_len,
+            "tickwidth": tick_w,
             "showline": True,
             "linecolor": "#000000",
             "tickcolor": "#000000",
@@ -1477,10 +1594,12 @@ def build_efficiency_figure(
         },
         "yaxis": {
             "title": {"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            "range": cap_y_range,
+            "automargin": True,
             "mirror": True,
             "ticks": "inside",
-            "ticklen": 5,
-            "tickwidth": 1,
+            "ticklen": tick_len,
+            "tickwidth": tick_w,
             "showline": True,
             "linecolor": "#000000",
             "tickcolor": "#000000",
@@ -1498,15 +1617,20 @@ def build_efficiency_figure(
             "range": y2_range,
             "overlaying": "y",
             "side": "right",
+            "automargin": True,
             "ticks": "inside",
-            "ticklen": 5,
-            "tickwidth": 1,
+            "ticklen": tick_len,
+            "tickwidth": tick_w,
             "showline": True,
             "linecolor": "#000000",
             "tickcolor": "#000000",
             "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
             "showgrid": False,
         }
+    if is_export:
+        layout_config.update({"width": plot_w, "height": plot_h, "autosize": False})
+    else:
+        layout_config.update({"autosize": True})
 
     fig.update_layout(**layout_config)
 

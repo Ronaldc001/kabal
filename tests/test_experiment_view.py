@@ -51,8 +51,25 @@ def populated_db(tmp_path: Path) -> tuple[Path, str]:
         area_cm2=1.13,
         reference_electrode="Li-In",
     )
+    db.set_meta("last_viewed_experiment_id", exp_id)
     db.close()
     return db_path, exp_id
+
+
+def test_project_open_without_last_viewed_shows_empty_state(tmp_path: Path):
+    """Verify opening a project with no last_viewed_experiment_id shows empty placeholder."""
+    db_path = tmp_path / "fresh.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    service = ImportService(db)
+    service.import_files([DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"])
+    db.close()
+
+    app = KabalApp(initial_db_path=db_path)
+    assert app.sidebar.active_experiment_id == ""
+    assert app.experiment_view.active_experiment_id is None
+    assert app.experiment_view._placeholder_pane.visible is True
+    assert "Select an experiment in the Library" in str(app.experiment_view._placeholder_pane.object)
+    app.db.close()
 
 
 def test_experiment_view_placeholder_when_unselected(tmp_path: Path):

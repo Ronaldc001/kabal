@@ -48,6 +48,7 @@ from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
+from kabal.ui.template import KabalTemplate
 
 pn.extension("plotly", "tabulator", notifications=True)
 setup_logging()
@@ -119,10 +120,9 @@ class KabalApp:
         self._action_modal = pn.Column(sizing_mode="stretch_width", visible=False)
         self._status_alert = pn.pane.Alert("", alert_type="info", visible=False, sizing_mode="stretch_width")
         self._project_title_pane = pn.pane.HTML(
-            "<span style='display: inline-flex; align-items: center; "
-            "background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2); "
-            "border-radius: 4px; padding: 4px 10px; color: #cbd5e1; font-size: 13px;'>"
-            "No Project Loaded</span>",
+            "<div style='font-size: 14px; color: #5b5e64; display: flex; align-items: center; gap: 4px;'>"
+            "Project <span style=\"font-family: 'IBM Plex Mono', monospace; color: #1c1d1f;\">—</span>"
+            "</div>",
             margin=(5, 10, 0, 0),
         )
 
@@ -337,27 +337,33 @@ class KabalApp:
         self.import_dialog.catalog = self.catalog
         self.import_dialog.import_service = self.import_service
 
-        # Auto-select first experiment if present
-        exps = self.catalog.list_experiments()
-        if exps:
-            first_eid = exps[0]["experiment_id"]
-            self.sidebar.set_active_experiment(first_eid)
-            self.editor.set_selection(first_eid, "experiment")
-            self.properties_sidebar.set_active_experiment(first_eid)
-            self.profiles_view.set_comparison_experiments([first_eid])
-            self.dqdv_view.set_comparison_experiments([first_eid])
-            self.efficiency_view.set_comparison_experiments([first_eid])
-            self.experiment_view.set_active_experiment(first_eid)
+        # Remember last viewed experiment per project (app_meta)
+        last_eid = self.db.get_meta("last_viewed_experiment_id") if self.db else None
+        target_eid = last_eid if (last_eid and self.catalog.get_experiment(last_eid)) else None
+
+        if target_eid:
+            self.sidebar.set_active_experiment(target_eid)
+            self.editor.set_selection(target_eid, "experiment")
+            self.properties_sidebar.set_active_experiment(target_eid)
+            self.profiles_view.set_comparison_experiments([target_eid])
+            self.dqdv_view.set_comparison_experiments([target_eid])
+            self.efficiency_view.set_comparison_experiments([target_eid])
+            self.experiment_view.set_active_experiment(target_eid)
+        else:
+            # Do NOT auto-select the first experiment; keep unselected for empty state
+            self.sidebar.set_active_experiment(None)
+            self.editor.set_selection("", "")
+            self.properties_sidebar.set_active_experiment(None)
+            self.experiment_view.set_active_experiment(None)
+
         self.compare_view.catalog = self.catalog
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
 
-        # Update header with high-contrast active project title (Rule 7)
+        # Update header project title matching mockup 1 & 2
         self._project_title_pane.object = (
-            f"<span style='display: inline-flex; align-items: center; "
-            f"background: rgba(255, 255, 255, 0.15); border: 1px solid rgba(255, 255, 255, 0.35); "
-            f"border-radius: 4px; padding: 4px 12px; color: #ffffff; font-size: 13px; font-weight: 500;'>"
-            f"📁 Project:&nbsp;<b style='color: #ffffff; font-weight: 700;'>{self.active_project_path.name}</b>"
-            f"</span>"
+            f"<div style='font-size: 14px; color: #5b5e64; display: flex; align-items: center; gap: 4px;'>"
+            f"Project <span style=\"font-family: 'IBM Plex Mono', monospace; color: #1c1d1f; font-weight: 500;\">{self.active_project_path.name}</span>"
+            f"</div>"
         )
 
         if self._download_btn:
@@ -368,12 +374,9 @@ class KabalApp:
         if self.db.recovery_message:
             self.notify_warning(self.db.recovery_message)
 
-        # Auto-select the first experiment if available
-        experiments = self.catalog.search_experiments()
-        if experiments:
-            first_exp_id = experiments[0]["experiment_id"]
-            self.editor.set_selection(first_exp_id, "experiment")
-            merged_id = experiments[0].get("merged_dataset_id")
+        if target_eid:
+            target_exp = self.catalog.get_experiment(target_eid)
+            merged_id = target_exp.get("merged_dataset_id") if target_exp else None
             if merged_id:
                 self.sidebar.selected_dataset_ids = [merged_id]
                 self._update_data_tab(merged_id)
@@ -464,12 +467,9 @@ class KabalApp:
             self.notify_error(f"Error opening folder: {e}")
 
     def _on_sidebar_collapse_toggled(self, collapsed: bool) -> None:
-        """Handle library panel collapse/expand and trigger plot resize."""
+        """Handle library panel collapse/expand and let resize observer update plots."""
         logger.info("Library panel collapsed: %s", collapsed)
-        if getattr(self, "mode_switch", None) is not None and self.mode_switch.value == "Experiment":
-            self.experiment_view.refresh()
-        elif getattr(self, "compare_view", None) is not None:
-            self.compare_view.refresh()
+
 
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
@@ -495,6 +495,14 @@ class KabalApp:
                 self.sidebar.toggle_comparison(self.sidebar.active_experiment_id, True)
                 if self.sidebar.active_experiment_id in self.sidebar._checkbox_map:
                     self.sidebar._checkbox_map[self.sidebar.active_experiment_id].value = True
+            elif not comp_eids and self.catalog:
+                all_exps = self.catalog.search_experiments()
+                if all_exps:
+                    comp_eids = [e["experiment_id"] for e in all_exps[:2]]
+                    for eid in comp_eids:
+                        self.sidebar.toggle_comparison(eid, True)
+                        if eid in self.sidebar._checkbox_map:
+                            self.sidebar._checkbox_map[eid].value = True
             self.compare_view.set_selected_experiments(comp_eids)
             self.compare_view.refresh()
 
@@ -793,6 +801,8 @@ class KabalApp:
         try:
             self.editor.set_selection(item_id, item_type)
             if item_type == "experiment":
+                if self.db and item_id:
+                    self.db.set_meta("last_viewed_experiment_id", item_id)
                 self.properties_sidebar.set_active_experiment(item_id)
                 self.experiment_view.set_active_experiment(item_id)
                 comp_eids = self.sidebar.selected_comparison_experiment_ids
@@ -1502,6 +1512,7 @@ class KabalApp:
             value="Experiment",
             button_type="default",
             width=210,
+            css_classes=["kabal-mode-switcher"],
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
 
@@ -1535,22 +1546,22 @@ class KabalApp:
 
         # Single Import button
         import_btn = pn.widgets.Button(
-            name="Import",
+            name="Import data",
             button_type="primary",
-            width=90,
+            width=120,
+            css_classes=["kabal-btn-primary"],
         )
         import_btn.on_click(lambda _e: self._trigger_unified_import())
 
         header_row = pn.Row(
             self.mode_switch,
+            pn.Spacer(),
             self._project_title_pane,
             project_menu,
             import_btn,
-            pn.Spacer(),
-            self._download_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(5, 10, 5, 10),
+            styles={"align-items": "center", "gap": "16px"},
+            margin=(0, 0, 0, 0),
         )
 
         # Center canvas: holds ExperimentView in Experiment mode, or CompareView in Compare mode
@@ -1558,6 +1569,8 @@ class KabalApp:
             self._status_alert,
             self.experiment_view.panel(),
             sizing_mode="stretch_both",
+            css_classes=["kabal-canvas-container"],
+            styles={"min-width": "0", "flex": "1 1 auto", "overflow-x": "hidden"},
         )
 
         # Right slide-over side sheet for editing experiment info
@@ -1673,20 +1686,16 @@ class KabalApp:
         )
 
         # Template
-        self.template = pn.template.FastListTemplate(
+        self.template = KabalTemplate(
             title="Kabal — Straight to the insight",
-            sidebar=[],
-            main=[self.main_layout],
             header=[header_row],
-            header_background="#1f3a5f",
-            theme_toggle=False,
-            sidebar_width=0,
+            main=[self.main_layout],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
         )
 
 
-def create_app(initial_db_path: str | Path | None = None) -> pn.template.FastListTemplate:
+def create_app(initial_db_path: str | Path | None = None) -> KabalTemplate:
     """Build and return the complete Kabal Panel application."""
     app_instance = KabalApp(initial_db_path=initial_db_path)
     return app_instance.template

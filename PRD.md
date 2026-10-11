@@ -501,6 +501,54 @@ Philosophy: neutral, minimalist, light mode. Plots on screen look exactly like p
    - Multiple datasets: Okabe-Ito colorblind-safe palette (`#0072B2`, `#D55E00`, `#009E73`, `#E69F00`, `#56B4E9`, `#CC79A7`, `#F0E442`, `#000000`).
    - Export: SVG and PNG at 600 DPI, always white background.
 
+### 11.6 Figure Styles & Figure Studio (Phase 8d)
+
+#### 11.6.1 Figure Styles (Color and Look Themes)
+Figure styles define the visual look applied to all plots across the app:
+1. **Origin classic**:
+   - Palette: Standard Origin ordered colors (`#000000` black, `#FF0000` red, `#0000FF` blue, `#008000` green, `#FF00FF` magenta, `#808000` dark yellow/olive, `#00FFFF` cyan, `#800080` purple).
+   - Typography: Arial.
+   - Frame style: Full enclosing box (mirrored axes).
+   - Ticks: Inward ticks.
+   - Line width: ~1.8 pt, marker size: 6 pt.
+2. **Okabe-Ito** (default):
+   - Palette: Colorblind-safe palette (`#0072B2`, `#D55E00`, `#009E73`, `#E69F00`, `#56B4E9`, `#CC79A7`, `#F0E442`, `#000000`).
+   - Typography: Arial / Helvetica.
+   - Frame style: Full enclosing box (mirrored axes).
+   - Ticks: Inward ticks.
+   - Line width: ~1.8 pt, marker size: 6 pt.
+3. **Sequential (viridis, truncated)**:
+   - Palette: Truncated viridis ramp for sequential cycle shading.
+   - Frame style: Full box, inward ticks.
+4. **Group style**:
+   - Placeholder style (to be defined from figures provided by the user).
+   - Clean modern lab preset with placeholder colors.
+5. **Custom styles**:
+   - User-defined styles created and edited in the Style Editor.
+
+Each style configuration defines:
+- `ordered_colors`: list of hex color strings.
+- `line_width_pt`: float (default 1.8 pt).
+- `marker_size_pt`: float (default 6.0 pt).
+- `font_family`: string ("Arial", "Helvetica", "Times New Roman", "sans-serif").
+- `font_sizes`: axis labels (12 pt), tick labels (10 pt), legend (9 pt), title (13 pt).
+- `frame_style`: `"box"` (enclosed mirrored axes) or `"axes"` (left-bottom axes only).
+- `tick_direction`: `"inside"` (inward) or `"outside"` (outward).
+- `show_grid`: boolean (default false).
+
+#### 11.6.2 Style Storage and Active Style
+- Styles are stored in the project database (`.batdb`) in a dedicated `figure_styles` table.
+- One active style is selected for the entire project and applies to all views (Experiment mode, Compare mode, Figure Studio).
+- Style Editor allows modifying colors (hex text + color picker), line width, marker size, font, frame style, and saving as a new named custom style.
+
+#### 11.6.3 Generic Export Dimensions & Studio Layout
+- Based on `design/mockup_3_create_figure.html` (with "1 · Figure style"):
+  - **Sizes**: `1 column` (8.5 cm), `2 columns` (17.5 cm), `Custom` (user-specified width in cm).
+  - **Shapes**: `4:3` (default), `3:2`, `1:1`, `16:9`.
+  - **Export engine**: Browser-side export via `Plotly.downloadImage` for SVG and 600 DPI PNG (zero additional server dependencies).
+  - **Readout**: Real-time display of physical and pixel dimensions at 600 DPI (e.g. `8.5 × 6.4 cm · 2008 × 1512 px`).
+  - No journal-specific claims anywhere in the UI or codebase.
+
 ---
 
 ## 12. Non-functional requirements

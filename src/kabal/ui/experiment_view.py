@@ -96,6 +96,7 @@ class ExperimentView:
         self.active_experiment_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"         # "All", "One", "Pick..."
+        self.direction_mode: str = "Both"    # "Charge", "Discharge", "Both"
         self.current_single_cycle: int = 1
         self.pick_cycle_spec: str = ""
         self.max_available_cycle: int = 1
@@ -107,10 +108,28 @@ class ExperimentView:
         self.dqdv_banner = RequirementsBanner()
         self.efficiency_banner = RequirementsBanner()
 
-        # Plot panes
-        self._profiles_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=400)
-        self._dqdv_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=400)
-        self._efficiency_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=300)
+        # Plot panes (Panel native scale_width with 4:3 aspect ratio and max_width)
+        self._profiles_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=4.0 / 3.0,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
+        self._dqdv_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=4.0 / 3.0,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
+        self._efficiency_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=4.0 / 3.0,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
 
         # Loading skeleton panes
         self._profiles_loading = create_plot_skeleton("Computing voltage profiles…", height=400)
@@ -118,21 +137,43 @@ class ExperimentView:
         self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…", height=300)
 
         # Expanded view pane
-        self._expanded_plot_pane = pn.pane.Plotly(sizing_mode="stretch_width", min_height=580)
+        self._expanded_plot_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=4.0 / 3.0,
+            max_width=1000,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
         self._expanded_title_pane = pn.pane.HTML("<h3>Expanded Plot</h3>")
 
         # Container elements
         self._summary_card_pane = pn.Column(
             sizing_mode="stretch_width",
             visible=False,
-            margin=(0, 0, 10, 0),
-            css_classes=["kabal-exp-summary-card"],
+            margin=(0, 0, 16, 0),
+            css_classes=["kabal-exp-summary-card", "kabal-card"],
+            styles={
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "16px",
+                "padding": "20px 24px",
+                "box-sizing": "border-box",
+            },
         )
         self._control_bar_pane = pn.Row(
             sizing_mode="stretch_width",
             visible=False,
-            margin=(0, 0, 12, 0),
+            margin=(0, 0, 16, 0),
             css_classes=["kabal-exp-controls-bar"],
+            styles={
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "14px",
+                "padding": "12px 18px",
+                "align-items": "center",
+                "gap": "14px",
+                "box-sizing": "border-box",
+            },
         )
         self._grid_flex = pn.FlexBox(
             justify_content="space-between",
@@ -141,6 +182,12 @@ class ExperimentView:
             visible=False,
             margin=(0, 0, 0, 0),
         )
+        self._actions_bar_pane = pn.Row(
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=(16, 0, 0, 0),
+            styles={"gap": "12px", "align-items": "center"},
+        )
         self._expanded_container = pn.Column(
             sizing_mode="stretch_width",
             visible=False,
@@ -148,10 +195,11 @@ class ExperimentView:
         )
 
         # Empty state placeholder
-        self._placeholder_pane = pn.pane.Markdown(
-            "### No Experiment Selected\n"
-            "*Select an experiment from the Library on the left to view its summary, profiles, dQ/dV, and efficiency.*",
-            styles={"color": "#64748b", "padding": "40px 20px", "text-align": "center"},
+        self._placeholder_pane = pn.pane.HTML(
+            "<div style='display: flex; flex-direction: column; align-items: center; justify-content: center; height: 360px; color: #5b5e64; text-align: center; gap: 10px;'>"
+            "<div style='font-size: 20px; font-weight: 600; color: #1c1d1f;'>Select an experiment in the Library</div>"
+            "<div style='font-size: 14px;'>Choose an experiment from the sidebar to view voltage profiles, dQ/dV, and cycling metrics.</div>"
+            "</div>",
             visible=True,
         )
 
@@ -160,12 +208,14 @@ class ExperimentView:
             self._summary_card_pane,
             self._control_bar_pane,
             self._grid_flex,
+            self._actions_bar_pane,
             self._expanded_container,
             sizing_mode="stretch_width",
-            styles={"padding": "12px 16px"},
+            styles={"padding": "24px 28px", "gap": "16px"},
         )
 
         self._init_control_bar()
+        self._init_actions_bar()
         self._init_expanded_container()
 
     def panel(self) -> pn.Column:
@@ -190,6 +240,7 @@ class ExperimentView:
             self._summary_card_pane.visible = False
             self._control_bar_pane.visible = False
             self._grid_flex.visible = False
+            self._actions_bar_pane.visible = False
             self._expanded_container.visible = False
             return
 
@@ -199,6 +250,7 @@ class ExperimentView:
             self._summary_card_pane.visible = False
             self._control_bar_pane.visible = False
             self._grid_flex.visible = False
+            self._actions_bar_pane.visible = False
             self._expanded_container.visible = False
             return
 
@@ -224,9 +276,11 @@ class ExperimentView:
         # 6. Show either grid or expanded plot
         if self.expanded_plot_key:
             self._grid_flex.visible = False
+            self._actions_bar_pane.visible = False
             self._expanded_container.visible = True
         else:
             self._grid_flex.visible = True
+            self._actions_bar_pane.visible = True
             self._expanded_container.visible = False
 
     def _get_timeseries(self, exp_id: str) -> pd.DataFrame | None:
@@ -309,7 +363,7 @@ class ExperimentView:
         first_q_unit: str,
         computed_c_rate: str = "—",
     ) -> None:
-        """Render the top summary card."""
+        """Render the top summary card matching Clean Laboratory mockup."""
         self._summary_card_pane.clear()
 
         clean_label = format_experiment_row_label(exp)
@@ -324,47 +378,59 @@ class ExperimentView:
         area_str = f"{area_cm2:.3f} cm²" if (area_cm2 is not None and area_cm2 > 0) else "—"
 
         first_q_str = f"{format_sig_figs(first_q, 4)} {first_q_unit}" if first_q is not None else "—"
-        ref_elec = exp.get("reference_electrode") or "—"
+
+        batch = exp.get("batch")
+        header_top = f"{batch} · notebook {notebook_id}" if batch else f"notebook {notebook_id}"
+
+        details_parts = []
+        if exp.get("electrolyte"):
+            details_parts.append(str(exp["electrolyte"]))
+        elif exp.get("cell_id") and exp.get("cell_id") != exp.get("name"):
+            details_parts.append(str(exp["cell_id"]))
+        if start_date != "—":
+            details_parts.append(f"started {start_date}")
+        if c_rate != "—":
+            details_parts.append(f"{c_rate}")
+        ref_elec = exp.get("reference_electrode")
+        if ref_elec:
+            details_parts.append(str(ref_elec))
+        details_line = " · ".join(details_parts) if details_parts else "—"
 
         edit_btn = pn.widgets.Button(
             name="Edit experiment info",
             button_type="default",
             width=180,
-            styles={"font-size": "0.85rem"},
+            css_classes=["kabal-btn-secondary"],
+            styles={"font-weight": "600"},
         )
         if self.on_edit_experiment_requested:
             edit_btn.on_click(lambda _e: self.on_edit_experiment_requested())
 
-        # Header row: title and Edit button
-        header_row = pn.Row(
-            pn.pane.HTML(
-                f"<div style='display:flex; align-items:center; gap:8px;'>"
-                f"<h2 style='margin:0; font-size:1.25rem; color:#1f3a5f; font-weight:700;'>🔬 {clean_label}</h2>"
-                f"<span style='background:#e2e8f0; color:#334155; font-size:0.75rem; padding:2px 8px; border-radius:12px; font-weight:600; text-transform:uppercase;'>{exp.get('cell_role', 'active')}</span>"
-                f"</div>"
-            ),
-            pn.Spacer(),
-            edit_btn,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(0, 0, 8, 0),
+        left_col = pn.pane.HTML(
+            f"<div style='display: flex; flex-direction: column; gap: 4px; min-width: 220px;'>"
+            f"<div style='font-size: 13px; color: #5b5e64;'>{header_top}</div>"
+            f"<h1 style='margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: #1c1d1f;'>{clean_label}</h1>"
+            f"<div style='font-size: 14px; color: #5b5e64;'>{details_line}</div>"
+            f"</div>",
+            margin=0,
         )
 
-        # Metric chips grid
-        chips_html = f"""
-        <div style="display:flex; flex-wrap:wrap; gap:16px; font-size:0.85rem; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 16px;">
-            <div><span style="color:#64748b;">Notebook:</span> <b style="color:#0f172a;">{notebook_id}</b></div>
-            <div><span style="color:#64748b;">Start date:</span> <b style="color:#0f172a;">{start_date}</b></div>
-            <div><span style="color:#64748b;">C-rate:</span> <b style="color:#0f172a;">{c_rate}</b></div>
-            <div><span style="color:#64748b;">Active mass:</span> <b style="color:#0f172a;">{mass_str}</b></div>
-            <div><span style="color:#64748b;">Area:</span> <b style="color:#0f172a;">{area_str}</b></div>
-            <div><span style="color:#64748b;">1st Disch. Q:</span> <b style="color:#0f172a;">{first_q_str}</b></div>
-            <div><span style="color:#64748b;">Ref. electrode:</span> <b style="color:#0f172a;">{ref_elec}</b></div>
-        </div>
-        """
-        chips_pane = pn.pane.HTML(chips_html, sizing_mode="stretch_width")
+        metrics_col = pn.pane.HTML(
+            f"<div style='display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; min-width: 380px;'>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Active mass</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_str}</span></div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Area</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{area_str}</span></div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span></div>"
+            f"</div>",
+            margin=0,
+        )
 
-        self._summary_card_pane.extend([header_row, chips_pane])
+        self._summary_card_pane.extend([
+            left_col,
+            pn.Spacer(),
+            metrics_col,
+            pn.Spacer(),
+            edit_btn,
+        ])
 
     def _init_control_bar(self) -> None:
         """Initialize the shared control bar widgets."""
@@ -385,10 +451,23 @@ class ExperimentView:
 
         self._cycle_mode_btn.param.watch(on_cycle_mode_change, "value")
 
-        self._prev_cycle_btn = pn.widgets.Button(name="‹", width=36, button_type="default")
-        self._next_cycle_btn = pn.widgets.Button(name="›", width=36, button_type="default")
+        self._prev_cycle_btn = pn.widgets.Button(
+            name="‹",
+            width=44,
+            height=44,
+            button_type="default",
+            css_classes=["kabal-stepper-btn"],
+        )
+        self._next_cycle_btn = pn.widgets.Button(
+            name="›",
+            width=44,
+            height=44,
+            button_type="default",
+            css_classes=["kabal-stepper-btn"],
+        )
         self._cycle_stepper_label = pn.pane.HTML(
-            "<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>Cycle 1 of 1</span>"
+            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; padding: 0 8px; color: #1c1d1f;\">Cycle 1 of 1</span>",
+            margin=(8, 0, 0, 0),
         )
 
         def on_prev(_e: Any) -> None:
@@ -411,15 +490,15 @@ class ExperimentView:
             self._cycle_stepper_label,
             self._next_cycle_btn,
             visible=False,
-            styles={"align-items": "center"},
-            margin=(0, 0, 0, 8),
+            styles={"align-items": "center", "gap": "6px"},
+            margin=0,
         )
 
         self._pick_input = pn.widgets.TextInput(
             placeholder="e.g. 1, 2, 5 or 1-5",
             width=140,
             visible=False,
-            margin=(0, 0, 0, 8),
+            margin=0,
         )
 
         def on_pick_change(event: Any) -> None:
@@ -450,10 +529,55 @@ class ExperimentView:
 
         self._unit_mode_btn.param.watch(on_unit_change, "value")
 
-        # 3. Action buttons
-        create_fig_btn = pn.widgets.Button(name="Create figure", button_type="default", width=120)
-        view_table_btn = pn.widgets.Button(name="View cycle table", button_type="default", width=130)
-        add_comp_btn = pn.widgets.Button(name="Add to comparison", button_type="default", width=150)
+        # 3. Direction selector (Phase 8e)
+        self._direction_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Direction",
+            options=["Charge", "Discharge", "Both"],
+            value="Both",
+            button_type="default",
+            width=220,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def on_direction_change(event: Any) -> None:
+            self.direction_mode = event.new
+            self._rerender_active_plots()
+
+        self._direction_mode_btn.param.watch(on_direction_change, "value")
+
+        self._control_bar_pane.extend([
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Cycles</span>", margin=(6, 4, 0, 0)),
+            self._cycle_mode_btn,
+            self._stepper_box,
+            self._pick_input,
+            pn.pane.HTML("<span style='border-left:1px solid #e3e1dc; height:24px; margin:0 8px;'></span>", margin=(6, 0, 0, 0)),
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Direction</span>", margin=(6, 4, 0, 0)),
+            self._direction_mode_btn,
+            pn.pane.HTML("<span style='border-left:1px solid #e3e1dc; height:24px; margin:0 8px;'></span>", margin=(6, 0, 0, 0)),
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Units</span>", margin=(6, 4, 0, 0)),
+            self._unit_mode_btn,
+        ])
+
+    def _init_actions_bar(self) -> None:
+        """Initialize the bottom actions bar matching mockup 1."""
+        create_fig_btn = pn.widgets.Button(
+            name="Create figure",
+            button_type="primary",
+            width=140,
+            css_classes=["kabal-btn-primary"],
+        )
+        view_table_btn = pn.widgets.Button(
+            name="View cycle table",
+            button_type="default",
+            width=150,
+            css_classes=["kabal-btn-secondary"],
+        )
+        add_comp_btn = pn.widgets.Button(
+            name="Add to comparison",
+            button_type="default",
+            width=170,
+            css_classes=["kabal-btn-secondary"],
+        )
 
         if self.on_create_figure_requested:
             create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
@@ -466,15 +590,7 @@ class ExperimentView:
 
         add_comp_btn.on_click(on_add_comp)
 
-        self._control_bar_pane.extend([
-            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:6px;'>Cycles:</b>", margin=(6, 0, 0, 0)),
-            self._cycle_mode_btn,
-            self._stepper_box,
-            self._pick_input,
-            pn.pane.HTML("<span style='border-left:1px solid #cbd5e1; height:24px; margin:0 12px;'></span>", margin=(4, 0, 0, 0)),
-            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:6px;'>Units:</b>", margin=(6, 0, 0, 0)),
-            self._unit_mode_btn,
-            pn.Spacer(),
+        self._actions_bar_pane.extend([
             create_fig_btn,
             view_table_btn,
             add_comp_btn,
@@ -510,6 +626,7 @@ class ExperimentView:
         def on_collapse(_e: Any) -> None:
             self.expanded_plot_key = None
             self._grid_flex.visible = True
+            self._actions_bar_pane.visible = True
             self._expanded_container.visible = False
 
         collapse_btn.on_click(on_collapse)
@@ -531,7 +648,7 @@ class ExperimentView:
     def _expand_plot(self, plot_key: str, title: str) -> None:
         """Switch to expanded single-plot view for the chosen plot."""
         self.expanded_plot_key = plot_key
-        self._expanded_title_pane.object = f"<h3 style='margin:0; color:#1f3a5f;'>{title} (Expanded)</h3>"
+        self._expanded_title_pane.object = f"<h2 style='margin:0; font-size:18px; font-weight:700; color:#1c1d1f;'>{title} (Expanded)</h2>"
 
         # Copy the plotly figure object to the expanded pane
         if plot_key == "profiles":
@@ -542,10 +659,11 @@ class ExperimentView:
             fig = self._efficiency_pane.object
 
         if fig is not None:
-            fig.update_layout(height=620, autosize=True)
+            fig.update_layout(autosize=True)
             self._expanded_plot_pane.object = fig
 
         self._grid_flex.visible = False
+        self._actions_bar_pane.visible = False
         self._expanded_container.visible = True
 
     def _render_all_plots(self, df: pd.DataFrame | None, exp: dict[str, Any]) -> None:
@@ -554,7 +672,7 @@ class ExperimentView:
 
         # Build Card 1: Profiles
         profiles_card = self._build_plot_card(
-            title="📈 Voltage Profiles",
+            title="Voltage profile",
             plot_key="profiles",
             plot_pane=self._profiles_pane,
             banner_pane=self.profiles_banner.panel(),
@@ -564,7 +682,7 @@ class ExperimentView:
 
         # Build Card 2: dQ/dV
         dqdv_card = self._build_plot_card(
-            title="📊 Differential Capacity (dQ/dV)",
+            title="dQ/dV",
             plot_key="dqdv",
             plot_pane=self._dqdv_pane,
             banner_pane=self.dqdv_banner.panel(),
@@ -574,7 +692,7 @@ class ExperimentView:
 
         # Build Card 3: Capacity & CE
         efficiency_card = self._build_plot_card(
-            title="📉 Capacity & Coulombic Efficiency",
+            title="Capacity & efficiency",
             plot_key="efficiency",
             plot_pane=self._efficiency_pane,
             banner_pane=self.efficiency_banner.panel(),
@@ -595,22 +713,30 @@ class ExperimentView:
         loading_pane: pn.pane.HTML | None = None,
         is_row2: bool = False,
     ) -> pn.Column:
-        """Build a responsive card for one of the three plots."""
+        """Build a responsive card for one of the three plots matching Clean Laboratory mockup."""
         expand_btn = pn.widgets.Button(
             name="⤢ Expand",
             button_type="default",
             width=85,
-            styles={"font-size": "0.75rem"},
+            styles={
+                "font-size": "14px",
+                "font-weight": "500",
+                "color": "#1f3a5f",
+                "background": "transparent",
+                "border": "none",
+                "cursor": "pointer",
+                "padding": "4px 8px",
+            },
         )
         expand_btn.on_click(lambda _e, k=plot_key, t=title: self._expand_plot(k, t))
 
         card_header = pn.Row(
-            pn.pane.HTML(f"<b style='color:#1f3a5f; font-size:0.95rem;'>{title}</b>"),
+            pn.pane.HTML(f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f;'>{title}</h2>"),
             pn.Spacer(),
             expand_btn,
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
-            margin=(0, 0, 6, 0),
+            margin=(0, 0, 10, 0),
         )
 
         elements: list[pn.viewable.Viewable] = [card_header, banner_pane]
@@ -620,30 +746,31 @@ class ExperimentView:
 
         card_styles = {
             "background": "#ffffff",
-            "border": "1px solid #e2e8f0",
-            "border-radius": "8px",
-            "padding": "12px",
-            "box-shadow": "0 1px 3px rgba(0,0,0,0.05)",
-            "margin-bottom": "12px",
+            "border": "1px solid #e3e1dc",
+            "border-radius": "16px",
+            "padding": "18px",
+            "box-sizing": "border-box",
+            "margin-bottom": "16px",
         }
 
         if is_row2:
             card_styles.update({
                 "flex": "1 1 100%",
                 "width": "100%",
-                "height": "380px",
+                "min-height": "420px",
             })
         else:
             card_styles.update({
                 "flex": "1 1 560px",
                 "min-width": "340px",
                 "max-width": "100%",
-                "height": "480px",
+                "min-height": "440px",
             })
 
         return pn.Column(
             *elements,
             sizing_mode="stretch_width",
+            css_classes=["kabal-plot-card"],
             styles=card_styles,
         )
 
@@ -689,6 +816,14 @@ class ExperimentView:
 
         dataset_tuples = [(df, exp)] if df is not None else []
 
+        # Determine half-cycle step types from direction selector
+        if self.direction_mode == "Discharge":
+            step_types: tuple[str, ...] = ("discharge",)
+        elif self.direction_mode == "Charge":
+            step_types = ("charge",)
+        else:
+            step_types = ("charge", "discharge")
+
         # 1. Profiles plot
         p_check = self.profiles_banner.update_evaluation(
             req_mode, dataset_tuples, reference_mass_g=active_ref_mass
@@ -702,7 +837,7 @@ class ExperimentView:
                     exp_metadata=exp,
                     mode=self.capacity_mode,
                     cycle_filter=selected_cycles,
-                    step_types=("charge", "discharge"),
+                    step_types=step_types,
                     reference_mass_g=active_ref_mass,
                 )
                 fig_p = build_profile_figure(
@@ -712,7 +847,6 @@ class ExperimentView:
                     reference_electrode=ref_electrode,
                     is_export=False,
                 )
-                fig_p.update_layout(height=400, autosize=True, width=None)
                 self._profiles_pane.object = fig_p
                 self._profiles_pane.visible = True
             except ValueError:
@@ -737,6 +871,7 @@ class ExperimentView:
                     exp_metadata=exp,
                     mode=self.capacity_mode,
                     cycle_filter=selected_cycles,
+                    step_types=step_types,
                     reference_mass_g=active_ref_mass,
                 )
                 fig_dq = build_dqdv_figure(
@@ -746,7 +881,6 @@ class ExperimentView:
                     reference_electrode=ref_electrode,
                     is_export=False,
                 )
-                fig_dq.update_layout(height=400, autosize=True, width=None)
                 self._dqdv_pane.object = fig_dq
                 self._dqdv_pane.visible = True
             except ValueError:
@@ -781,12 +915,11 @@ class ExperimentView:
                     datasets_summary=[(exp_id, dname, eff_rows, [])],
                     view_type="capacity_ce",
                     mode=self.capacity_mode,
-                    capacity_direction="Discharge",
+                    capacity_direction=self.direction_mode,
                     show_ce=True,
                     show_incomplete_cycles=False,
                     is_export=False,
                 )
-                fig_eff.update_layout(height=300, autosize=True, width=None)
                 self._efficiency_pane.object = fig_eff
                 self._efficiency_pane.visible = True
             except ValueError:
@@ -802,7 +935,7 @@ class ExperimentView:
                 fig_exp = self._efficiency_pane.object
 
             if fig_exp is not None:
-                fig_exp.update_layout(height=620, autosize=True, width=None)
+                fig_exp.update_layout(autosize=True)
                 self._expanded_plot_pane.object = fig_exp
 
     def _trigger_view_cycle_table(self) -> None:

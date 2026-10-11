@@ -26,8 +26,11 @@ uv sync
 # Run the Kabal desktop application
 uv run kabal
 
-# Run test suite
+# Run test suite (unit and non-visual tests)
 uv run pytest
+
+# Run browser-based visual smoke tests (Playwright)
+uv run pytest -m visual
 
 # Run linter
 uv run ruff check

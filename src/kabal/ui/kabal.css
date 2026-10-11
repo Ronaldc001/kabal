@@ -1,0 +1,487 @@
+/* Kabal Design System — Clean Laboratory (Phase 8e) */
+:root {
+  --kabal-bg: #f6f5f2;
+  --kabal-surface: #ffffff;
+  --kabal-border: #e3e1dc;
+  --kabal-border-subtle: #d6d3cc;
+  --kabal-text-primary: #1c1d1f;
+  --kabal-text-secondary: #5b5e64;
+  --kabal-text-muted: #6b6e74;
+  --kabal-accent: #1f3a5f;
+  --kabal-accent-hover: #142840;
+  --kabal-accent-light: #edf1f6;
+  --kabal-track-bg: #efeee9;
+  --kabal-warning: #9a5b12;
+  --kabal-font-sans: 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --kabal-font-mono: 'IBM Plex Mono', 'SF Mono', Consolas, Menlo, monospace;
+}
+
+/* Global Reset & Typography */
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--kabal-bg) !important;
+  color: var(--kabal-text-primary) !important;
+  font-family: var(--kabal-font-sans) !important;
+  font-size: 15px !important;
+  line-height: 1.5 !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  height: 100%;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+a {
+  color: var(--kabal-accent);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--kabal-accent-hover);
+}
+
+.kabal-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  width: 100%;
+  background: var(--kabal-bg);
+}
+
+/* Header */
+.kabal-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  background: #ffffff !important;
+  border-bottom: 1px solid var(--kabal-border);
+  min-height: 64px;
+}
+
+.kabal-header-brand {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--kabal-accent);
+  user-select: none;
+  display: flex;
+  align-items: center;
+}
+
+.kabal-header-items {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1 1 auto;
+}
+
+/* Main Area */
+.kabal-main {
+  display: flex !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  width: 100% !important;
+  overflow-x: hidden !important;
+  min-height: calc(100vh - 65px) !important;
+  background: var(--kabal-bg) !important;
+}
+
+.kabal-main > .bk-root,
+.kabal-main > div {
+  width: 100% !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: calc(100vh - 65px) !important;
+}
+
+.kabal-main .bk-Row {
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: calc(100vh - 65px) !important;
+  flex: 1 1 auto !important;
+  display: flex !important;
+}
+
+.kabal-canvas-container {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: calc(100vh - 65px) !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* Touch Targets: minimum 44px */
+button,
+input[type="button"],
+input[type="submit"],
+input[type="search"],
+input[type="text"],
+input[type="number"],
+select,
+.bk-btn,
+.bk-input {
+  min-height: 44px !important;
+  font-family: var(--kabal-font-sans) !important;
+  font-size: 15px !important;
+}
+
+/* Primary Ink-Blue Buttons */
+.kabal-btn-primary,
+.bk-btn-primary {
+  background: var(--kabal-accent) !important;
+  background-color: var(--kabal-accent) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 10px !important;
+  font-weight: 600 !important;
+  padding: 10px 18px !important;
+  min-height: 44px !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.kabal-btn-primary:hover,
+.bk-btn-primary:hover {
+  background: var(--kabal-accent-hover) !important;
+  background-color: var(--kabal-accent-hover) !important;
+}
+
+/* Secondary Buttons */
+.kabal-btn-secondary,
+.bk-btn-default {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: var(--kabal-text-primary) !important;
+  border: 1px solid var(--kabal-border-subtle) !important;
+  border-radius: 10px !important;
+  font-weight: 500 !important;
+  padding: 10px 18px !important;
+  min-height: 44px !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.kabal-btn-secondary:hover,
+.bk-btn-default:hover {
+  background-color: #f8fafc !important;
+  border-color: #94a3b8 !important;
+}
+
+/* Segmented Control - Grey Track with Selected Pill */
+.kabal-segmented-track,
+.bk-btn-group {
+  display: inline-flex !important;
+  background: var(--kabal-track-bg) !important;
+  background-color: var(--kabal-track-bg) !important;
+  border-radius: 10px !important;
+  padding: 4px !important;
+  gap: 4px !important;
+  border: none !important;
+}
+
+.bk-btn-group > .bk-btn {
+  border: none !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  color: #45474c !important;
+  font-weight: 500 !important;
+  font-size: 14px !important;
+  min-height: 36px !important;
+  padding: 6px 14px !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.bk-btn-group > .bk-btn.bk-active {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: var(--kabal-text-primary) !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Mode Switcher Segmented Control in Header */
+.kabal-mode-switcher.bk-btn-group > .bk-btn.bk-active {
+  background: var(--kabal-accent) !important;
+  background-color: var(--kabal-accent) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+.kabal-mode-switcher.bk-btn-group .bk-btn.bk-active::before,
+.kabal-mode-switcher.bk-btn-group button.bk-active::before,
+.kabal-layout-mode-btn.bk-btn-group .bk-btn.bk-active::before,
+.kabal-layout-mode-btn.bk-btn-group button.bk-active::before {
+  content: none !important;
+  display: none !important;
+}
+
+/* Stepper Arrows (44x44px) */
+.kabal-stepper-btn {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+  border-radius: 10px !important;
+  border: 1px solid var(--kabal-border-subtle) !important;
+  background: #ffffff !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 18px !important;
+  color: var(--kabal-text-primary) !important;
+  cursor: pointer;
+  padding: 0 !important;
+}
+.kabal-stepper-btn:hover {
+  background: #f8fafc !important;
+}
+
+/* Card Styling: Rounded white cards with 1px border */
+.kabal-card {
+  background: #ffffff !important;
+  border: 1px solid var(--kabal-border) !important;
+  border-radius: 16px !important;
+  padding: 20px 24px !important;
+  box-sizing: border-box !important;
+}
+
+/* Search and Input Fields */
+input[type="search"],
+.kabal-search-input input {
+  background: #fbfaf8 !important;
+  border: 1px solid var(--kabal-border-subtle) !important;
+  border-radius: 10px !important;
+  padding: 10px 14px !important;
+  font-size: 15px !important;
+  color: var(--kabal-text-primary) !important;
+}
+input[type="search"]:focus,
+.kabal-search-input input:focus {
+  border-color: var(--kabal-accent) !important;
+  outline: none !important;
+}
+
+/* Monospace Values */
+.kabal-mono {
+  font-family: var(--kabal-font-mono) !important;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Side Sheet Slide-Over */
+.kabal-edit-side-sheet {
+  background: #ffffff !important;
+  border-left: 1px solid var(--kabal-border) !important;
+  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.05) !important;
+  z-index: 50 !important;
+}
+
+/* Modal Window */
+.pn-modal {
+  display: none;
+  position: fixed;
+  z-index: 1000;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background-color: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.pn-modal-content {
+  background-color: #ffffff;
+  margin: 5vh auto;
+  padding: 24px;
+  border: 1px solid var(--kabal-border);
+  border-radius: 16px;
+  width: 90%;
+  max-width: 900px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12);
+  position: relative;
+}
+
+.pn-modalclose {
+  color: #94a3b8;
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  font-size: 24px;
+  font-weight: bold;
+  cursor: pointer;
+  line-height: 1;
+}
+.pn-modalclose:hover {
+  color: #1e293b;
+}
+
+/* Remove Fast Design Overrides */
+fast-design-provider {
+  display: contents !important;
+}
+
+/* Library Panel & Experiment Rows (Phase 8e) */
+.kabal-data-panel {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  min-height: calc(100vh - 65px) !important;
+}
+
+
+/* Library Group Header (highlighted with light tint of accent color) */
+.kabal-group-header {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--kabal-accent) !important;
+  padding: 6px 10px !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  background: #e8edf3 !important;
+  border: none !important;
+  border-radius: 4px !important;
+  margin: 6px 0 2px 0 !important;
+}
+
+.kabal-group-header:hover {
+  background: #dce4ee !important;
+  color: #112338 !important;
+}
+
+.kabal-group-rows {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  margin-bottom: 8px !important;
+  width: 100% !important;
+  border-top: 1px solid #e3e1dc !important;
+}
+
+.kabal-exp-row {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  align-items: center !important;
+  padding: 10px 12px !important;
+  min-height: 48px !important;
+  border-radius: 0 !important;
+  border: none !important;
+  border-bottom: 1px solid #e3e1dc !important;
+  background: #ffffff !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  transition: background-color 0.15s ease !important;
+}
+
+.kabal-exp-row:hover {
+  background-color: #f8fafc !important;
+}
+
+.kabal-exp-row-active {
+  background: #edf1f6 !important;
+}
+
+.kabal-exp-row > div:first-child {
+  flex-shrink: 0 !important;
+  margin-right: 10px !important;
+  display: flex !important;
+  align-items: center !important;
+}
+
+.kabal-exp-row input[type="checkbox"] {
+  width: 18px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  cursor: pointer !important;
+  accent-color: var(--kabal-accent) !important;
+  margin: 0 !important;
+}
+
+.kabal-exp-row .bk-btn {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  text-align: left !important;
+  cursor: pointer !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  height: auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  white-space: pre-line !important;
+}
+
+.kabal-exp-row .bk-btn-label,
+.kabal-exp-row button {
+  white-space: pre-line !important;
+  text-align: left !important;
+  display: block !important;
+  width: 100% !important;
+  line-height: 1.35 !important;
+  font-size: 13px !important;
+  color: #5b5e64 !important;
+}
+
+.kabal-exp-row .bk-btn-label::first-line {
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  color: #1c1d1f !important;
+}
+
+.kabal-exp-line1 {
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  color: #1c1d1f !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  line-height: 1.3 !important;
+  display: block !important;
+}
+
+.kabal-exp-line2 {
+  font-size: 13px !important;
+  color: #5b5e64 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  line-height: 1.3 !important;
+  display: block !important;
+}
+
+/* Plot Card (Card owns container; Bokeh native sizing_mode='scale_width' determines plot height) */
+.kabal-plot-card {
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: visible !important;
+}
+
+/* Completely Suppress Panel Busy Indicator */
+.pn-busy-container,
+.pn-busy,
+.bk-busy-icon,
+.pn-loading {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}

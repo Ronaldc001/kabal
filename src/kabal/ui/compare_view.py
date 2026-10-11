@@ -72,6 +72,121 @@ from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
 
+SEGMENTED_LAYOUT_SWITCH_CSS = """
+:host {
+    background: #efeee9 !important;
+    border-radius: 10px !important;
+    padding: 3px !important;
+}
+.bk-btn-group {
+    display: inline-flex !important;
+    background: #efeee9 !important;
+    border-radius: 10px !important;
+    padding: 0 !important;
+    gap: 4px !important;
+    border: none !important;
+}
+.bk-btn-group .bk-btn,
+.bk-btn-group button {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 8px !important;
+    color: #45474c !important;
+    font-family: 'IBM Plex Sans', system-ui, sans-serif !important;
+    font-size: 15px !important;
+    font-weight: 500 !important;
+    min-height: 38px !important;
+    padding: 6px 16px !important;
+    box-shadow: none !important;
+    cursor: pointer !important;
+}
+.bk-btn-group .bk-btn:hover:not(.bk-active),
+.bk-btn-group button:hover:not(.bk-active) {
+    background: rgba(0, 0, 0, 0.04) !important;
+    color: #1c1d1f !important;
+}
+.bk-btn-group .bk-btn.bk-active,
+.bk-btn-group button.bk-active {
+    background: #ffffff !important;
+    color: #1c1d1f !important;
+    font-weight: 600 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+    border: none !important;
+}
+.bk-btn-group .bk-btn.bk-active::before,
+.bk-btn-group button.bk-active::before {
+    content: none !important;
+    display: none !important;
+}
+"""
+
+
+CHIP_REMOVE_BTN_CSS = """
+:host, .bk-btn, button {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 20px !important;
+    height: 20px !important;
+    min-width: 20px !important;
+    min-height: 20px !important;
+    border-radius: 50% !important;
+    color: #5b5e64 !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+    transition: background-color 0.15s ease, color 0.15s ease !important;
+}
+:host:hover, .bk-btn:hover, button:hover {
+    background-color: #e8edf3 !important;
+    color: #1f3a5f !important;
+}
+"""
+
+
+class CompareChip(pn.Row):
+    """Interactive chip badge containing experiment label, color dot, and nested remove button."""
+
+    def __init__(self, chip_html: str, on_remove: Any, **params: Any) -> None:
+        self.label_pane = pn.pane.HTML(chip_html, margin=0)
+        self.remove_btn = pn.widgets.Button(
+            name="✕",
+            button_type="default",
+            width=20,
+            height=20,
+            stylesheets=[CHIP_REMOVE_BTN_CSS],
+            margin=0,
+        )
+        self.remove_btn.on_click(on_remove)
+        super().__init__(
+            self.label_pane,
+            self.remove_btn,
+            styles={
+                "display": "inline-flex",
+                "align-items": "center",
+                "gap": "6px",
+                "padding": "4px 8px 4px 12px",
+                "border-radius": "999px",
+                "border": "1px solid #d6d3cc",
+                "background": "#ffffff",
+                "box-sizing": "border-box",
+            },
+            margin=(4, 0, 0, 0),
+            **params,
+        )
+
+    @property
+    def object(self) -> str:
+        return getattr(self.label_pane, "object", "")
+
 
 class CompareView:
     """Compare mode view coordinating experiment chips, shared controls, 4-plot dashboard, and One-plot mode."""
@@ -98,6 +213,8 @@ class CompareView:
         self.current_single_cycle: int = 1
         self.max_available_cycle: int = 1
         self.pick_cycle_spec: str = ""
+        self.figure_shape: str = "4:3"
+        self.aspect_ratio: float = 4.0 / 3.0
 
         # Advanced settings state (Savitzky-Golay smoothing only)
         self.smoothing_window_mv: float = 10.0
@@ -118,32 +235,63 @@ class CompareView:
         self._last_excluded_experiments: list[str] = []
 
         # UI Containers
+        self._layout_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Layout",
+            options=["One plot", "Dashboard"],
+            value="Dashboard",
+            button_type="default",
+            width=200,
+            stylesheets=[SEGMENTED_LAYOUT_SWITCH_CSS],
+            css_classes=["kabal-layout-mode-btn"],
+        )
+
+        def on_layout_change(event: Any) -> None:
+            self.set_layout_mode(event.new)
+
+        self._layout_mode_btn.param.watch(on_layout_change, "value")
+
+        # Chips Bar (contains individual chip badges and actions)
         self._chips_bar = pn.FlexBox(
             sizing_mode="stretch_width",
             styles={
                 "align-items": "center",
-                "gap": "8px",
-                "background": "#f8fafc",
-                "border": "1px solid #e2e8f0",
-                "border-radius": "8px",
-                "padding": "8px 14px",
-                "min-height": "48px",
+                "gap": "10px",
+                "flex": "1 1 auto",
             },
-            margin=(0, 0, 10, 0),
+            margin=0,
+        )
+
+        # Top bar card hosting chips and persistent layout switcher
+        self._top_bar = pn.Row(
+            self._chips_bar,
+            pn.Spacer(),
+            self._layout_mode_btn,
+            sizing_mode="stretch_width",
+            styles={
+                "align-items": "center",
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "14px",
+                "padding": "12px 20px",
+                "min-height": "52px",
+                "box-sizing": "border-box",
+            },
+            margin=(0, 0, 16, 0),
         )
 
         self._shared_controls_bar = pn.Row(
             sizing_mode="stretch_width",
             styles={
                 "background": "#ffffff",
-                "border": "1px solid #e2e8f0",
-                "border-radius": "8px",
-                "padding": "8px 14px",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "14px",
+                "padding": "12px 18px",
                 "align-items": "center",
                 "flex-wrap": "wrap",
-                "gap": "10px",
+                "gap": "14px",
+                "box-sizing": "border-box",
             },
-            margin=(0, 0, 12, 0),
+            margin=(16, 0, 0, 0),
         )
 
         # Warning banner for excluded experiments
@@ -158,40 +306,75 @@ class CompareView:
         self._dashboard_container = pn.FlexBox(
             sizing_mode="stretch_width",
             styles={"gap": "16px", "justify-content": "stretch", "flex-wrap": "wrap"},
+            css_classes=["kabal-dashboard-container"],
         )
 
         # One-plot container
         self._one_plot_container = pn.Column(
             sizing_mode="stretch_width",
+            styles={"min-width": "0", "width": "100%"},
+            css_classes=["kabal-one-plot"],
             visible=False,
         )
 
-        # Main view container
+        # Main view container matching mockup 2b (chips at top, plots in center, shared controls at bottom)
         self._main_column = pn.Column(
-            self._chips_bar,
-            self._shared_controls_bar,
+            self._top_bar,
             self._exclusion_banner,
             self._dashboard_container,
             self._one_plot_container,
+            self._shared_controls_bar,
             sizing_mode="stretch_both",
+            styles={"padding": "24px 28px", "gap": "16px", "min-width": "0", "width": "100%", "overflow-x": "hidden"},
         )
 
         # Plot Panes & Loading Skeletons
         # Dashboard:
-        self._dash_profile_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=330, config={"responsive": True})
+        self._dash_profile_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=self.aspect_ratio,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
         self._dash_profile_loading = create_plot_skeleton("Loading Voltage Profiles...", height=330)
 
-        self._dash_dqdv_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=330, config={"responsive": True})
+        self._dash_dqdv_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=self.aspect_ratio,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
         self._dash_dqdv_loading = create_plot_skeleton("Computing dQ/dV...", height=330)
 
-        self._dash_efficiency_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=330, config={"responsive": True})
+        self._dash_efficiency_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=self.aspect_ratio,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
         self._dash_efficiency_loading = create_plot_skeleton("Processing Capacity & CE...", height=330)
 
-        self._dash_retention_pane = pn.pane.Plotly(sizing_mode="stretch_width", height=330, config={"responsive": True})
+        self._dash_retention_pane = pn.pane.Plotly(
+            sizing_mode="scale_width",
+            aspect_ratio=self.aspect_ratio,
+            max_width=720,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
         self._dash_retention_loading = create_plot_skeleton("Computing Retention...", height=330)
 
         # One plot:
-        self._one_plot_pane = pn.pane.Plotly(css_classes=["kabal-one-plot"], sizing_mode="stretch_width", height=540, config={"responsive": True})
+        self._one_plot_pane = pn.pane.Plotly(
+            css_classes=["kabal-one-plot"],
+            sizing_mode="scale_width",
+            aspect_ratio=self.aspect_ratio,
+            max_width=1000,
+            styles={"margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
         self._one_plot_loading = create_plot_skeleton("Rendering Plot...", height=540)
 
         # Build subcomponents
@@ -252,17 +435,21 @@ class CompareView:
     def refresh(self) -> None:
         """Re-render active comparison view (Dashboard or One plot)."""
         self._update_chips_bar()
-        if not self.selected_experiment_ids:
-            self._clear_all_plots()
-            return
-
         if self.layout_mode == "Dashboard":
             self._dashboard_container.visible = True
             self._one_plot_container.visible = False
+            self._shared_controls_bar.visible = True
+            if not self.selected_experiment_ids:
+                self._clear_all_plots()
+                return
             self._render_dashboard()
         else:
             self._dashboard_container.visible = False
             self._one_plot_container.visible = True
+            self._shared_controls_bar.visible = False
+            if not self.selected_experiment_ids:
+                self._clear_all_plots()
+                return
             self._render_one_plot()
 
     # =========================================================================
@@ -270,24 +457,24 @@ class CompareView:
     # =========================================================================
 
     def _update_chips_bar(self) -> None:
-        """Rebuild top chips bar with Okabe-Ito colors and removal buttons."""
+        """Rebuild top chips bar with Okabe-Ito colors and removal buttons matching mockup 2b."""
         self._chips_bar.clear()
+
+        label_pane = pn.pane.HTML(
+            "<b style='font-size: 14px; font-weight: 600; color: #1c1d1f; margin-right: 6px;'>Comparing</b>",
+            margin=(8, 0, 0, 0),
+        )
+        self._chips_bar.append(label_pane)
 
         if not self.selected_experiment_ids:
             placeholder = pn.pane.HTML(
-                "<span style='color: #64748b; font-size: 0.88rem; font-style: italic;'>"
-                "No experiments selected for comparison. Select experiments using the checkboxes in the Library on the left."
+                "<span style='color: #64748b; font-size: 14px; font-style: italic;'>"
+                "No experiments selected. Select experiments in the Library to compare."
                 "</span>",
-                margin=(4, 0, 0, 0),
+                margin=(8, 0, 0, 0),
             )
             self._chips_bar.append(placeholder)
             return
-
-        label_pane = pn.pane.HTML(
-            f"<b style='font-size: 0.88rem; color: #1f3a5f; margin-right: 6px;'>Comparing ({len(self.selected_experiment_ids)}):</b>",
-            margin=(5, 0, 0, 0),
-        )
-        self._chips_bar.append(label_pane)
 
         for idx, exp_id in enumerate(self.selected_experiment_ids):
             color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
@@ -295,32 +482,10 @@ class CompareView:
             exp_label = self._format_experiment_name(exp, exp_id)
 
             chip_html = (
-                f"<div style='display:inline-flex; align-items:center; background:#ffffff; "
-                f"border:1px solid #cbd5e1; border-radius:16px; padding:3px 10px; font-size:0.82rem; "
-                f"box-shadow:0 1px 2px rgba(0,0,0,0.04);'>"
-                f"<span style='display:inline-block; width:10px; height:10px; border-radius:50%; "
-                f"background-color:{color}; margin-right:6px;'></span>"
-                f"<span style='font-weight:600; color:#1e293b; margin-right:6px;'>{exp_label}</span>"
-                f"</div>"
-            )
-            chip_pane = pn.pane.HTML(chip_html, margin=(2, 0, 0, 0))
-
-            remove_btn = pn.widgets.Button(
-                name="✕",
-                button_type="default",
-                width=26,
-                height=26,
-                styles={
-                    "font-size": "0.75rem",
-                    "padding": "0",
-                    "min-width": "26px",
-                    "border-radius": "13px",
-                    "border": "1px solid #cbd5e1",
-                    "background": "#ffffff",
-                    "color": "#64748b",
-                    "line-height": "1",
-                },
-                margin=(2, 8, 0, -4),
+                f"<span style='display:inline-flex; align-items:center; gap:8px; font-size:14px;'>"
+                f"<span style='width:10px; height:10px; border-radius:50%; background-color:{color};'></span>"
+                f"<span style='font-weight:500; color:#1c1d1f;'>{exp_label}</span>"
+                f"</span>"
             )
 
             def make_remove_cb(target_eid: str):
@@ -328,64 +493,253 @@ class CompareView:
                     self.remove_experiment(target_eid)
                 return _cb
 
-            remove_btn.on_click(make_remove_cb(exp_id))
-            self._chips_bar.extend([chip_pane, remove_btn])
+            chip = CompareChip(chip_html, make_remove_cb(exp_id))
+            self._chips_bar.append(chip)
 
         if len(self.selected_experiment_ids) > 1:
             clear_btn = pn.widgets.Button(
                 name="Clear all",
                 button_type="default",
                 width=80,
-                styles={"font-size": "0.78rem", "color": "#64748b"},
-                margin=(2, 0, 0, 6),
+                styles={"font-size": "13px", "color": "#5b5e64", "background": "transparent", "border": "none", "cursor": "pointer"},
+                margin=(4, 0, 0, 8),
             )
             clear_btn.on_click(lambda _e: self.clear_all())
             self._chips_bar.append(clear_btn)
 
     # =========================================================================
-    # Shared Controls Bar
+    # Shared Controls Bar & Synchronization
     # =========================================================================
 
     def _init_shared_controls(self) -> None:
-        """Initialize the shared controls bar."""
-        # 1. Layout Mode Switch
-        self._layout_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Layout",
-            options=["Dashboard", "One plot"],
-            value="Dashboard",
-            button_type="default",
-            width=180,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-
-        def on_layout_change(event: Any) -> None:
-            self.set_layout_mode(event.new)
-
-        self._layout_mode_btn.param.watch(on_layout_change, "value")
-
-        # 2. Cycles Selector
+        """Initialize the shared controls bar and synchronize with one-plot controls."""
+        # 1. Cycles Selector
         self._cycle_mode_btn = pn.widgets.RadioButtonGroup(
             name="Cycles",
             options=["All", "One", "Pick…"],
-            value="All",
+            value=self.cycle_mode,
             button_type="default",
             width=200,
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
 
-        def on_cycle_mode_change(event: Any) -> None:
-            self.cycle_mode = event.new
+        self._prev_cycle_btn = pn.widgets.Button(
+            name="‹",
+            button_type="default",
+            width=44,
+            height=44,
+            css_classes=["kabal-stepper-btn"],
+        )
+        self._next_cycle_btn = pn.widgets.Button(
+            name="›",
+            button_type="default",
+            width=44,
+            height=44,
+            css_classes=["kabal-stepper-btn"],
+        )
+        self._cycle_stepper_label = pn.pane.HTML(
+            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; color: #1c1d1f; padding: 0 8px;\">Cycle 1</span>",
+            margin=(8, 0, 0, 0),
+        )
+
+        self._stepper_box = pn.Row(
+            self._prev_cycle_btn,
+            self._cycle_stepper_label,
+            self._next_cycle_btn,
+            visible=False,
+            styles={"align-items": "center", "gap": "6px"},
+            margin=0,
+        )
+
+        self._pick_input = pn.widgets.TextInput(
+            placeholder="e.g. 1, 2, 5 or 1-5",
+            width=130,
+            visible=False,
+            margin=0,
+        )
+
+        # One-plot specific controls for synchronization
+        self._one_cycle_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Cycles",
+            options=["All", "One", "Pick…"],
+            value=self.cycle_mode,
+            button_type="default",
+            width=200,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._one_prev_cycle_btn = pn.widgets.Button(
+            name="‹",
+            button_type="default",
+            width=44,
+            height=44,
+            css_classes=["kabal-stepper-btn"],
+        )
+        self._one_next_cycle_btn = pn.widgets.Button(
+            name="›",
+            button_type="default",
+            width=44,
+            height=44,
+            css_classes=["kabal-stepper-btn"],
+        )
+        self._one_cycle_stepper_label = pn.pane.HTML(
+            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; color: #1c1d1f; padding: 0 8px;\">Cycle 1</span>",
+            margin=(8, 0, 0, 0),
+        )
+        self._one_stepper_box = pn.Row(
+            self._one_prev_cycle_btn,
+            self._one_cycle_stepper_label,
+            self._one_next_cycle_btn,
+            visible=False,
+            styles={"align-items": "center", "gap": "6px"},
+            margin=0,
+        )
+        self._one_pick_input = pn.widgets.TextInput(
+            placeholder="e.g. 1, 2, 5 or 1-5",
+            width=130,
+            visible=False,
+            margin=0,
+        )
+
+        # 2. Direction Selectors
+        self._direction_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Direction",
+            options=["Discharge", "Charge", "Both"],
+            value=self.direction_mode,
+            button_type="default",
+            width=220,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._one_direction_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Direction",
+            options=["Discharge", "Charge", "Both"],
+            value=self.direction_mode,
+            button_type="default",
+            width=220,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._one_cap_direction_btn = pn.widgets.RadioButtonGroup(
+            name="Direction",
+            options=["Discharge", "Charge", "Both"],
+            value=self.direction_mode,
+            button_type="default",
+            width=220,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        # 3. Units Selectors
+        self._unit_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Units",
+            options=["mAh", "mAh/g", "mAh/cm²"],
+            value="mAh",
+            button_type="default",
+            width=210,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._one_unit_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Units",
+            options=["mAh", "mAh/g", "mAh/cm²"],
+            value="mAh",
+            button_type="default",
+            width=210,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._one_cap_unit_btn = pn.widgets.RadioButtonGroup(
+            name="Units",
+            options=["mAh", "mAh/g", "mAh/cm²"],
+            value="mAh",
+            button_type="default",
+            width=210,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        # 4. Shape Selectors
+        self._dash_shape_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Shape",
+            options=["4:3", "1:1"],
+            value=self.figure_shape,
+            button_type="default",
+            width=110,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._shape_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Shape",
+            options=["4:3", "1:1"],
+            value=self.figure_shape,
+            button_type="default",
+            width=110,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        # Synchronize handlers
+        def on_sync_direction(event: Any) -> None:
+            val = str(event.new)
+            if self.direction_mode != val:
+                self.direction_mode = val
+            for b in [self._direction_mode_btn, self._one_direction_mode_btn, self._one_cap_direction_btn]:
+                if b.value != val:
+                    b.value = val
+            self.refresh()
+
+        def on_sync_unit(event: Any) -> None:
+            val = str(event.new)
+            new_mode = "nominal" if val == "mAh" else ("specific" if val == "mAh/g" else "areal")
+            if self.capacity_mode != new_mode:
+                self.capacity_mode = new_mode
+            for b in [self._unit_mode_btn, self._one_unit_mode_btn, self._one_cap_unit_btn]:
+                if b.value != val:
+                    b.value = val
+            self.refresh()
+
+        def on_sync_cycle_mode(event: Any) -> None:
+            val = str(event.new)
+            if self.cycle_mode != val:
+                self.cycle_mode = val
+            for b in [self._cycle_mode_btn, self._one_cycle_mode_btn]:
+                if b.value != val:
+                    b.value = val
             self._update_cycle_stepper_visibility()
             self.refresh()
 
-        self._cycle_mode_btn.param.watch(on_cycle_mode_change, "value")
+        def on_sync_pick(event: Any) -> None:
+            s = str(event.new).strip()
+            if self.pick_cycle_spec != s:
+                self.pick_cycle_spec = s
+            for inp in [self._pick_input, self._one_pick_input]:
+                if inp.value != s:
+                    inp.value = s
+            self.refresh()
 
-        self._prev_cycle_btn = pn.widgets.Button(name="‹", button_type="default", width=32, margin=(0, 2))
-        self._next_cycle_btn = pn.widgets.Button(name="›", button_type="default", width=32, margin=(0, 2))
-        self._cycle_stepper_label = pn.pane.HTML(
-            "<span style='font-size:0.85rem; font-weight:600; padding:4px 6px;'>Cycle 1</span>",
-            margin=(0, 2),
-        )
+        def on_sync_shape(event: Any) -> None:
+            val = str(event.new)
+            if self.figure_shape != val:
+                self.figure_shape = val
+                self.aspect_ratio = 1.0 if val == "1:1" else 4.0 / 3.0
+            for b in [self._shape_mode_btn, self._dash_shape_mode_btn]:
+                if b.value != val:
+                    b.value = val
+            self._dash_profile_pane.aspect_ratio = self.aspect_ratio
+            self._dash_dqdv_pane.aspect_ratio = self.aspect_ratio
+            self._dash_efficiency_pane.aspect_ratio = self.aspect_ratio
+            self._dash_retention_pane.aspect_ratio = self.aspect_ratio
+            self._one_plot_pane.aspect_ratio = self.aspect_ratio
+            self.refresh()
+
+        self._direction_mode_btn.param.watch(on_sync_direction, "value")
+        self._one_direction_mode_btn.param.watch(on_sync_direction, "value")
+        self._one_cap_direction_btn.param.watch(on_sync_direction, "value")
+
+        self._unit_mode_btn.param.watch(on_sync_unit, "value")
+        self._one_unit_mode_btn.param.watch(on_sync_unit, "value")
+        self._one_cap_unit_btn.param.watch(on_sync_unit, "value")
+
+        self._cycle_mode_btn.param.watch(on_sync_cycle_mode, "value")
+        self._one_cycle_mode_btn.param.watch(on_sync_cycle_mode, "value")
+
+        self._pick_input.param.watch(on_sync_pick, "value")
+        self._one_pick_input.param.watch(on_sync_pick, "value")
+
+        self._dash_shape_mode_btn.param.watch(on_sync_shape, "value")
+        self._shape_mode_btn.param.watch(on_sync_shape, "value")
 
         def on_prev(_e: Any) -> None:
             if self.current_single_cycle > 1:
@@ -401,108 +755,53 @@ class CompareView:
 
         self._prev_cycle_btn.on_click(on_prev)
         self._next_cycle_btn.on_click(on_next)
-
-        self._stepper_box = pn.Row(
-            self._prev_cycle_btn,
-            self._cycle_stepper_label,
-            self._next_cycle_btn,
-            visible=False,
-            styles={"align-items": "center"},
-            margin=(0, 0, 0, 4),
-        )
-
-        self._pick_input = pn.widgets.TextInput(
-            placeholder="e.g. 1, 2, 5 or 1-5",
-            width=130,
-            visible=False,
-            margin=(0, 0, 0, 4),
-        )
-
-        def on_pick_change(event: Any) -> None:
-            self.pick_cycle_spec = event.new.strip()
-            self.refresh()
-
-        self._pick_input.param.watch(on_pick_change, "value")
-
-        # 3. Direction Selector
-        self._direction_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Direction",
-            options=["Discharge", "Charge", "Both"],
-            value="Discharge",
-            button_type="default",
-            width=220,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-
-        def on_direction_change(event: Any) -> None:
-            self.direction_mode = event.new
-            self.refresh()
-
-        self._direction_mode_btn.param.watch(on_direction_change, "value")
-
-        # 4. Units Selector
-        self._unit_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Units",
-            options=["mAh", "mAh/g", "mAh/cm²"],
-            value="mAh",
-            button_type="default",
-            width=210,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-
-        def on_unit_change(event: Any) -> None:
-            val = event.new
-            if val == "mAh":
-                self.capacity_mode = "nominal"
-            elif val == "mAh/g":
-                self.capacity_mode = "specific"
-            elif val == "mAh/cm²":
-                self.capacity_mode = "areal"
-            self.refresh()
-
-        self._unit_mode_btn.param.watch(on_unit_change, "value")
+        self._one_prev_cycle_btn.on_click(on_prev)
+        self._one_next_cycle_btn.on_click(on_next)
 
         # 5. Action Buttons
-        create_fig_btn = pn.widgets.Button(name="Create figure", button_type="default", width=110)
+        create_fig_btn = pn.widgets.Button(
+            name="Export as multi-panel figure",
+            button_type="primary",
+            width=220,
+            css_classes=["kabal-btn-primary"],
+        )
         if self.on_create_figure_requested:
             create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
 
         self._shared_controls_bar.extend([
-            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:4px;'>Layout:</b>", margin=(6, 0, 0, 0)),
-            self._layout_mode_btn,
-            pn.pane.HTML("<span style='border-left:1px solid #cbd5e1; height:24px; margin:0 8px;'></span>", margin=(4, 0, 0, 0)),
-            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:4px;'>Cycles:</b>", margin=(6, 0, 0, 0)),
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Shared controls</span>", margin=(6, 4, 0, 0)),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
-            pn.pane.HTML("<span style='border-left:1px solid #cbd5e1; height:24px; margin:0 8px;'></span>", margin=(4, 0, 0, 0)),
-            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:4px;'>Direction:</b>", margin=(6, 0, 0, 0)),
             self._direction_mode_btn,
-            pn.pane.HTML("<span style='border-left:1px solid #cbd5e1; height:24px; margin:0 8px;'></span>", margin=(4, 0, 0, 0)),
-            pn.pane.HTML("<b style='color:#334155; font-size:0.85rem; margin-right:4px;'>Units:</b>", margin=(6, 0, 0, 0)),
             self._unit_mode_btn,
+            pn.pane.HTML("<span style='font-size: 13px; font-weight: 500; color: #5b5e64; margin-left: 6px;'>Shape:</span>", margin=(6, 2, 0, 0)),
+            self._dash_shape_mode_btn,
             pn.Spacer(),
             create_fig_btn,
         ])
 
     def _update_cycle_stepper_visibility(self) -> None:
-        """Toggle cycle stepper or picker input visibility."""
-        if self.cycle_mode == "One":
-            self._stepper_box.visible = True
-            self._pick_input.visible = False
-        elif self.cycle_mode == "Pick…":
-            self._stepper_box.visible = False
-            self._pick_input.visible = True
-        else:
-            self._stepper_box.visible = False
-            self._pick_input.visible = False
+        """Toggle cycle stepper or picker input visibility across dashboard and one-plot."""
+        is_one = (self.cycle_mode == "One")
+        is_pick = (self.cycle_mode == "Pick…")
+
+        self._stepper_box.visible = is_one
+        self._pick_input.visible = is_pick
+        if hasattr(self, "_one_stepper_box"):
+            self._one_stepper_box.visible = is_one
+        if hasattr(self, "_one_pick_input"):
+            self._one_pick_input.visible = is_pick
 
     def _update_cycle_stepper_label(self) -> None:
-        """Update cycle stepper text label."""
-        self._cycle_stepper_label.object = (
-            f"<span style='font-size:0.85rem; font-weight:600; padding:4px 6px;'>"
+        """Update cycle stepper text label across dashboard and one-plot."""
+        lbl_html = (
+            f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; color: #1c1d1f; padding: 0 8px;\">"
             f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
         )
+        self._cycle_stepper_label.object = lbl_html
+        if hasattr(self, "_one_cycle_stepper_label"):
+            self._one_cycle_stepper_label.object = lbl_html
 
     def _detect_max_available_cycle(self) -> None:
         """Detect highest cycle number among selected experiments."""
@@ -527,36 +826,32 @@ class CompareView:
     # =========================================================================
 
     def _init_dashboard_grid(self) -> None:
-        """Initialize the 4-plot responsive dashboard grid."""
+        """Initialize the 4-plot responsive dashboard grid matching mockup 2b."""
         self._dashboard_container.clear()
 
         card_profiles = self._build_dashboard_plot_card(
-            title="📈 Voltage Profiles",
-            subtitle="Voltage vs Capacity",
+            title="Voltage profile",
             plot_pane=self._dash_profile_pane,
             loading_pane=self._dash_profile_loading,
             focus_target="Profile",
         )
 
         card_dqdv = self._build_dashboard_plot_card(
-            title="📊 Differential Capacity",
-            subtitle="dQ/dV vs Voltage",
+            title="dQ/dV",
             plot_pane=self._dash_dqdv_pane,
             loading_pane=self._dash_dqdv_loading,
             focus_target="dQ/dV",
         )
 
         card_efficiency = self._build_dashboard_plot_card(
-            title="📉 Capacity & Coulombic Efficiency",
-            subtitle="Capacity & CE vs Cycle",
+            title="Discharge capacity & CE",
             plot_pane=self._dash_efficiency_pane,
             loading_pane=self._dash_efficiency_loading,
             focus_target="Capacity & CE",
         )
 
         card_retention = self._build_dashboard_plot_card(
-            title="🔄 Capacity Retention",
-            subtitle="Retention % vs Cycle",
+            title="Retention vs cycle 1",
             plot_pane=self._dash_retention_pane,
             loading_pane=self._dash_retention_loading,
             focus_target="Retention",
@@ -572,7 +867,6 @@ class CompareView:
     def _build_dashboard_plot_card(
         self,
         title: str,
-        subtitle: str,
         plot_pane: pn.pane.Plotly,
         loading_pane: pn.pane.HTML,
         focus_target: str,
@@ -582,7 +876,15 @@ class CompareView:
             name="⤢ Focus",
             button_type="default",
             width=80,
-            styles={"font-size": "0.8rem", "padding": "2px 8px"},
+            styles={
+                "font-size": "14px",
+                "font-weight": "500",
+                "color": "#1f3a5f",
+                "background": "transparent",
+                "border": "none",
+                "cursor": "pointer",
+                "padding": "4px 8px",
+            },
         )
 
         def on_focus_click(_e: Any) -> None:
@@ -593,34 +895,29 @@ class CompareView:
         focus_btn.on_click(on_focus_click)
 
         header_row = pn.Row(
-            pn.Column(
-                pn.pane.HTML(f"<b style='color:#1f3a5f; font-size:0.95rem;'>{title}</b>", margin=(0, 0, 0, 0)),
-                pn.pane.HTML(f"<span style='color:#64748b; font-size:0.78rem;'>{subtitle}</span>", margin=(0, 0, 0, 0)),
-                margin=(0, 0, 0, 0),
-            ),
+            pn.pane.HTML(f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f;'>{title}</h2>"),
             pn.Spacer(),
             focus_btn,
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
-            margin=(0, 0, 6, 0),
+            margin=(0, 0, 10, 0),
         )
 
         card = pn.Column(
             header_row,
             loading_pane,
             plot_pane,
-            height=420,
             sizing_mode="stretch_width",
+            css_classes=["kabal-plot-card"],
             styles={
                 "flex": "1 1 520px",
-                "min-width": "460px",
+                "min-width": "420px",
                 "box-sizing": "border-box",
                 "background": "#ffffff",
-                "border": "1px solid #e2e8f0",
-                "border-radius": "8px",
-                "padding": "12px",
-                "box-shadow": "0 1px 3px rgba(0,0,0,0.05)",
-                "overflow": "hidden",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "16px",
+                "padding": "18px",
+                "margin-bottom": "16px",
             },
             margin=(0, 0, 16, 0),
         )
@@ -631,7 +928,7 @@ class CompareView:
     # =========================================================================
 
     def _init_one_plot_view(self) -> None:
-        """Initialize the One-plot view with large plot and Advanced settings card."""
+        """Initialize the One-plot view with large plot, context-sensitive settings, and export section."""
         self._one_plot_container.clear()
 
         # Selector Bar
@@ -651,62 +948,48 @@ class CompareView:
 
         self._one_plot_selector.param.watch(on_one_plot_select, "value")
 
-        back_to_dash_btn = pn.widgets.Button(
-            name="⤡ Dashboard (4 plots)",
-            button_type="primary",
-            width=160,
-            styles={"font-size": "0.85rem"},
-        )
-
-        def on_back_to_dash(_e: Any) -> None:
-            self.set_layout_mode("Dashboard")
-
-        back_to_dash_btn.on_click(on_back_to_dash)
-
         top_row = pn.Row(
-            pn.pane.HTML("<b style='color:#1f3a5f; font-size:1.0rem; margin-right:8px;'>Plot Type:</b>", margin=(6, 0, 0, 0)),
+            pn.pane.HTML("<b style='color:#1c1d1f; font-size:15px; margin-right:8px;'>Plot Type:</b>", margin=(8, 0, 0, 0)),
             self._one_plot_selector,
-            pn.Spacer(),
-            back_to_dash_btn,
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
             margin=(0, 0, 10, 0),
         )
 
-        # Plot Card
         plot_card = pn.Column(
             self._one_plot_loading,
             self._one_plot_pane,
             sizing_mode="stretch_width",
+            css_classes=["kabal-plot-card"],
             styles={
                 "background": "#ffffff",
-                "border": "1px solid #e2e8f0",
-                "border-radius": "8px",
-                "padding": "12px",
-                "box-shadow": "0 1px 3px rgba(0,0,0,0.05)",
-                "overflow": "hidden",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "16px",
+                "padding": "18px",
+                "box-sizing": "border-box",
             },
             margin=(0, 0, 16, 0),
         )
 
-        # Advanced Settings Section
-        advanced_card = self._build_advanced_settings_card()
+        # Context-sensitive settings card and always-visible export card
+        settings_card, export_card = self._build_advanced_settings_card()
 
         self._one_plot_container.extend([
             top_row,
             plot_card,
-            advanced_card,
+            settings_card,
+            export_card,
         ])
 
-    def _build_advanced_settings_card(self) -> pn.Card:
-        """Build collapsible Advanced settings card for tuning parameters and exporting."""
-        # Profile & dQ/dV Settings (Savitzky-Golay only)
+    def _build_advanced_settings_card(self) -> tuple[pn.Column, pn.Row]:
+        """Build context-sensitive settings card and always-visible export card."""
+        # Advanced numerical inputs
         self._adv_window_input = pn.widgets.FloatInput(
-            name="Window length (mV)",
+            name="Smoothing window (mV)",
             value=self.smoothing_window_mv,
             start=1.0,
             step=1.0,
-            width=150,
+            width=160,
         )
         self._adv_order_input = pn.widgets.IntInput(
             name="Polynomial order",
@@ -730,16 +1013,17 @@ class CompareView:
             width=130,
         )
 
-        # Capacity & CE Settings
         self._adv_show_ce_check = pn.widgets.Checkbox(
-            name="Show Coulombic Efficiency (◆)",
+            name="Show CE (◆)",
             value=self.show_ce,
-            width=230,
+            width=120,
+            margin=(12, 8, 0, 0),
         )
         self._adv_ce_autoscale_check = pn.widgets.Checkbox(
-            name="Autoscale CE axis",
+            name="Autoscale CE",
             value=self.ce_autoscale,
-            width=150,
+            width=130,
+            margin=(12, 8, 0, 0),
         )
         self._adv_ce_min_input = pn.widgets.FloatInput(
             name="CE min (%)",
@@ -757,14 +1041,14 @@ class CompareView:
             name="Show incomplete cycles (✕)",
             value=self.show_incomplete_cycles,
             width=210,
+            margin=(12, 8, 0, 0),
         )
 
-        # Retention Settings
         self._adv_ret_ref_input = pn.widgets.IntInput(
-            name="Retention reference cycle",
+            name="Reference cycle",
             value=self.retention_ref_cycle,
             start=1,
-            width=160,
+            width=140,
         )
         self._adv_ret_basis_select = pn.widgets.Select(
             name="Retention basis",
@@ -772,45 +1056,133 @@ class CompareView:
             value=self.retention_basis,
             width=140,
         )
+        self._adv_ret_incomplete_check = pn.widgets.Checkbox(
+            name="Show incomplete cycles (✕)",
+            value=self.show_incomplete_cycles,
+            width=210,
+            margin=(24, 8, 0, 0),
+        )
 
-        # Common
         self._adv_show_grid_check = pn.widgets.Checkbox(
             name="Show gridlines",
             value=self.show_grid,
             width=130,
+            margin=(8, 8, 0, 0),
         )
 
-        # Watch for changes to trigger refresh
-        def on_param_change(_event: Any) -> None:
-            self.smoothing_window_mv = float(self._adv_window_input.value or 15.0)
-            self.savgol_order = int(self._adv_order_input.value or 2)
+        # Watch handlers for advanced inputs
+        def on_adv_param_change(_event: Any) -> None:
+            self.smoothing_window_mv = float(self._adv_window_input.value or 10.0)
+            self.savgol_order = int(self._adv_order_input.value or 3)
             self.delta_v_mv = float(self._adv_delta_v_input.value or 2.0)
             self.peak_prominence = float(self._adv_peak_prom_input.value or 0.05)
             self.show_ce = self._adv_show_ce_check.value
             self.ce_autoscale = self._adv_ce_autoscale_check.value
             self.ce_range_min = float(self._adv_ce_min_input.value or 80.0)
             self.ce_range_max = float(self._adv_ce_max_input.value or 102.0)
-            self.show_incomplete_cycles = self._adv_show_incomplete_check.value
             self.retention_ref_cycle = int(self._adv_ret_ref_input.value or 1)
             self.retention_basis = self._adv_ret_basis_select.value
             self.show_grid = self._adv_show_grid_check.value
-            self._update_advanced_settings_visibility()
             self.refresh()
 
-        self._adv_window_input.param.watch(on_param_change, "value")
-        self._adv_order_input.param.watch(on_param_change, "value")
-        self._adv_delta_v_input.param.watch(on_param_change, "value")
-        self._adv_peak_prom_input.param.watch(on_param_change, "value")
-        self._adv_show_ce_check.param.watch(on_param_change, "value")
-        self._adv_ce_autoscale_check.param.watch(on_param_change, "value")
-        self._adv_ce_min_input.param.watch(on_param_change, "value")
-        self._adv_ce_max_input.param.watch(on_param_change, "value")
-        self._adv_show_incomplete_check.param.watch(on_param_change, "value")
-        self._adv_ret_ref_input.param.watch(on_param_change, "value")
-        self._adv_ret_basis_select.param.watch(on_param_change, "value")
-        self._adv_show_grid_check.param.watch(on_param_change, "value")
+        for widget in [
+            self._adv_window_input,
+            self._adv_order_input,
+            self._adv_delta_v_input,
+            self._adv_peak_prom_input,
+            self._adv_show_ce_check,
+            self._adv_ce_autoscale_check,
+            self._adv_ce_min_input,
+            self._adv_ce_max_input,
+            self._adv_ret_ref_input,
+            self._adv_ret_basis_select,
+            self._adv_show_grid_check,
+        ]:
+            widget.param.watch(on_adv_param_change, "value")
 
-        # Export row
+        def on_incomplete_change(event: Any) -> None:
+            val = bool(event.new)
+            self.show_incomplete_cycles = val
+            for chk in [self._adv_show_incomplete_check, self._adv_ret_incomplete_check]:
+                if chk.value != val:
+                    chk.value = val
+            self.refresh()
+
+        self._adv_show_incomplete_check.param.watch(on_incomplete_change, "value")
+        self._adv_ret_incomplete_check.param.watch(on_incomplete_change, "value")
+
+        # 1. Profile controls row: cycles, direction, units
+        self._one_profile_row = pn.Row(
+            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569;'>Cycles:</span>", margin=(8, 4, 0, 0)),
+            self._one_cycle_mode_btn,
+            self._one_stepper_box,
+            self._one_pick_input,
+            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569; margin-left:12px;'>Direction:</span>", margin=(8, 4, 0, 0)),
+            self._one_direction_mode_btn,
+            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569; margin-left:12px;'>Units:</span>", margin=(8, 4, 0, 0)),
+            self._one_unit_mode_btn,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "10px"},
+            margin=(0, 0, 8, 0),
+        )
+
+        # 2. dQ/dV tuning parameters: smoothing window, polynomial order, ΔV, peak prominence
+        self._one_dqdv_params_row = pn.Row(
+            self._adv_window_input,
+            self._adv_order_input,
+            self._adv_delta_v_input,
+            self._adv_peak_prom_input,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "12px"},
+            margin=(0, 0, 8, 0),
+        )
+
+        # 3. Capacity & CE controls: direction, units, CE axis range, incomplete cycles
+        self._one_cap_ce_row = pn.Row(
+            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569;'>Direction:</span>", margin=(8, 4, 0, 0)),
+            self._one_cap_direction_btn,
+            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569; margin-left:12px;'>Units:</span>", margin=(8, 4, 0, 0)),
+            self._one_cap_unit_btn,
+            self._adv_show_ce_check,
+            self._adv_ce_autoscale_check,
+            self._adv_ce_min_input,
+            self._adv_ce_max_input,
+            self._adv_show_incomplete_check,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "10px"},
+            margin=(0, 0, 8, 0),
+        )
+
+        # 4. Retention controls: reference cycle and basis, incomplete cycles
+        self._one_ret_row = pn.Row(
+            self._adv_ret_ref_input,
+            self._adv_ret_basis_select,
+            self._adv_ret_incomplete_check,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "12px"},
+            margin=(0, 0, 8, 0),
+        )
+
+        self._update_advanced_settings_visibility()
+
+        settings_card = pn.Column(
+            pn.pane.HTML("<div style='font-size:14px; font-weight:600; color:#1c1d1f; margin-bottom:6px;'>Plot settings</div>"),
+            self._one_profile_row,
+            self._one_dqdv_params_row,
+            self._one_cap_ce_row,
+            self._one_ret_row,
+            sizing_mode="stretch_width",
+            styles={
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "16px",
+                "padding": "16px 20px",
+                "box-sizing": "border-box",
+            },
+            margin=(0, 0, 16, 0),
+        )
+
+        # Export section: always visible
         self._export_csv_download = pn.widgets.FileDownload(
             label="⬇️ Download CSV",
             button_type="default",
@@ -869,77 +1241,42 @@ class CompareView:
             """
         )
 
-        # Group rows
-        self._adv_profile_row = pn.Row(
-            self._adv_window_input,
-            self._adv_order_input,
-            self._adv_delta_v_input,
-            self._adv_peak_prom_input,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        self._adv_efficiency_row = pn.Row(
-            self._adv_show_ce_check,
-            self._adv_ce_autoscale_check,
-            self._adv_ce_min_input,
-            self._adv_ce_max_input,
-            self._adv_show_incomplete_check,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        self._adv_retention_row = pn.Row(
-            self._adv_ret_ref_input,
-            self._adv_ret_basis_select,
-            self._adv_show_incomplete_check,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        export_row = pn.Row(
-            pn.pane.HTML("<b style='color:#334155; font-size:0.88rem; margin-right:8px;'>Export:</b>", margin=(6, 0, 0, 0)),
+        export_card = pn.Row(
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Export</span>", margin=(6, 4, 0, 0)),
             export_svg_btn,
             export_png_btn,
             self._export_csv_download,
             self._adv_show_grid_check,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
-            margin=(8, 0, 0, 0),
-        )
-
-        self._update_advanced_settings_visibility()
-
-        advanced_card = pn.Card(
-            self._adv_profile_row,
-            self._adv_efficiency_row,
-            self._adv_retention_row,
-            export_row,
-            title="⚙️ Advanced Settings & Export",
-            collapsed=True,
-            header_background="#f8fafc",
-            header_color="#1f3a5f",
+            pn.Spacer(),
+            pn.pane.HTML("<span style='font-size: 13px; font-weight: 500; color: #5b5e64;'>Figure shape:</span>", margin=(6, 4, 0, 0)),
+            self._shape_mode_btn,
             sizing_mode="stretch_width",
             styles={
-                "border": "1px solid #e2e8f0",
-                "border-radius": "8px",
-                "margin-top": "8px",
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "16px",
+                "padding": "12px 20px",
+                "align-items": "center",
+                "flex-wrap": "wrap",
+                "gap": "12px",
+                "box-sizing": "border-box",
             },
+            margin=(0, 0, 16, 0),
         )
-        return advanced_card
+
+        return settings_card, export_card
 
     def _update_advanced_settings_visibility(self) -> None:
         """Show only relevant advanced settings for current active one-plot type."""
-        is_profile_or_dq = self.active_one_plot_type in ("Profile", "dQ/dV")
+        is_profile = self.active_one_plot_type == "Profile"
+        is_dqdv = self.active_one_plot_type == "dQ/dV"
         is_eff = self.active_one_plot_type == "Capacity & CE"
         is_ret = self.active_one_plot_type == "Retention"
 
-        self._adv_profile_row.visible = is_profile_or_dq
-        self._adv_efficiency_row.visible = is_eff
-        self._adv_retention_row.visible = is_ret
+        self._one_profile_row.visible = (is_profile or is_dqdv)
+        self._one_dqdv_params_row.visible = is_dqdv
+        self._one_cap_ce_row.visible = is_eff
+        self._one_ret_row.visible = is_ret
 
     def _generate_csv_download_data(self) -> io.BytesIO:
         """Produce CSV stream containing summary data of compared experiments."""
@@ -1152,7 +1489,7 @@ class CompareView:
         return next(iter(refs)) if len(refs) == 1 else ""
 
     def _render_dashboard(self) -> None:
-        """Render all four plots together in the dashboard."""
+        """Render all four plots together in the dashboard respecting figure shape and aspect ratio."""
         (
             comp_info,
             profile_traces,
@@ -1174,7 +1511,6 @@ class CompareView:
             reference_electrode=ref_el,
             is_export=False,
         )
-        fig_p.update_layout(height=330, autosize=True, width=None)
         self._dash_profile_pane.object = fig_p
 
         # 2. dQ/dV
@@ -1187,7 +1523,6 @@ class CompareView:
             reference_electrode=ref_el,
             is_export=False,
         )
-        fig_dq.update_layout(height=330, autosize=True, width=None)
         self._dash_dqdv_pane.object = fig_dq
 
         # 3. Capacity & CE
@@ -1203,7 +1538,6 @@ class CompareView:
             ce_range=(self.ce_range_min, self.ce_range_max),
             is_export=False,
         )
-        fig_eff.update_layout(height=330, autosize=True, width=None)
         self._dash_efficiency_pane.object = fig_eff
 
         # 4. Retention
@@ -1217,11 +1551,10 @@ class CompareView:
             show_grid=self.show_grid,
             is_export=False,
         )
-        fig_ret.update_layout(height=330, autosize=True, width=None)
         self._dash_retention_pane.object = fig_ret
 
     def _render_one_plot(self) -> None:
-        """Render selected plot in large full-width One-plot mode."""
+        """Render selected plot in large One-plot mode respecting figure shape and aspect ratio."""
         (
             comp_info,
             profile_traces,
@@ -1278,5 +1611,4 @@ class CompareView:
                 is_export=False,
             )
 
-        fig.update_layout(height=540, autosize=True, width=None)
         self._one_plot_pane.object = fig

@@ -6,6 +6,7 @@ All logging during test sessions is routed to a pytest temporary directory.
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -20,3 +21,23 @@ def configure_test_logging(tmp_path_factory: pytest.TempPathFactory) -> Path:
     set_active_log_dir(test_log_dir)
     setup_logging(test_log_dir)
     return test_log_dir
+
+
+@pytest.fixture(autouse=True, scope="session")
+def cleanup_panel_servers() -> Generator[None, None, None]:
+    """Session-level teardown that stops any remaining Panel/Bokeh servers."""
+    yield
+    import contextlib
+
+    with contextlib.suppress(Exception):
+        import panel as pn
+
+        if hasattr(pn.state, "_servers"):
+            for server_entry in list(pn.state._servers.values()):
+                with contextlib.suppress(Exception):
+                    server = server_entry[0] if isinstance(server_entry, tuple) else server_entry
+                    if hasattr(server, "stop"):
+                        server.stop()
+                    if hasattr(server, "join"):
+                        server.join(timeout=2.0)
+            pn.state._servers.clear()

@@ -75,7 +75,7 @@ class PropertiesSidebar(param.Parameterized):
     """Right-side collapsible properties and actions panel."""
 
     catalog = param.Parameter(default=None)
-    active_experiment_id = param.String(default="")
+    active_experiment_id = param.String(default="", allow_None=True)
     active_tab = param.String(default="Metadata")
     is_collapsed = param.Boolean(default=False)
 
@@ -498,9 +498,9 @@ class PropertiesSidebar(param.Parameterized):
         self.active_tab = tab_name
         self.build_ui()
 
-    def set_active_experiment(self, exp_id: str) -> None:
+    def set_active_experiment(self, exp_id: str | None) -> None:
         """Update active experiment and refresh properties."""
-        self.active_experiment_id = exp_id
+        self.active_experiment_id = exp_id or ""
         self._update_ref_mass_options()
         self.build_ui()
 
