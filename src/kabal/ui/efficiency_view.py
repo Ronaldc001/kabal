@@ -300,9 +300,13 @@ class EfficiencyView:
         table_dfs: list[tuple[str, pd.DataFrame]] = []
         max_seen_cycle = 1
 
+        all_exps = [exp for _, _, exp in experiment_entries]
+        from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+        label_map = disambiguate_experiment_labels(all_exps)
+
         for df, meta, exp in experiment_entries:
             exp_id = exp.get("experiment_id", "")
-            exp_name = exp.get("name") or exp_id
+            exp_name = label_map.get(exp_id) or format_base_experiment_label(exp)
             first_dir = str(meta.first_half_cycle or exp.get("first_half_cycle") or "discharge")
             active_m = exp.get("active_mass_g")
             area_cm2 = exp.get("area_cm2")
@@ -457,10 +461,14 @@ class EfficiencyView:
                 experiment_entries.append(item)
 
         plot_type = f"retention_{self.capacity_mode}" if self.view_type == "retention" else f"efficiency_{self.capacity_mode}"
+        all_exps = [exp for _, _, exp in experiment_entries]
+        from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+        label_map = disambiguate_experiment_labels(all_exps)
+
         summary_payloads = []
         for df, meta, exp in experiment_entries:
             exp_id = exp.get("experiment_id", "")
-            exp_name = exp.get("name") or exp_id
+            exp_name = label_map.get(exp_id) or format_base_experiment_label(exp)
             first_dir = str(meta.first_half_cycle or exp.get("first_half_cycle") or "discharge")
             active_m = exp.get("active_mass_g")
             area_cm2 = exp.get("area_cm2")

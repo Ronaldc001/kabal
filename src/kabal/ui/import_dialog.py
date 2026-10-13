@@ -75,6 +75,7 @@ class ImportDialog(param.Parameterized):
         self._progress_bar = pn.widgets.Progress(value=0, max=100, sizing_mode="stretch_width", visible=False)
         self._status_text = pn.pane.Markdown("", visible=False)
         self.template: Any | None = None
+        self.is_importing: bool = False
 
     @property
     def modal(self) -> pn.Column:
@@ -410,9 +411,10 @@ class ImportDialog(param.Parameterized):
         group_cards: list[pn.viewable.Viewable] = []
 
         for i, grp in enumerate(self._groups):
-            clean_display_name = format_experiment_display_name(
+            clean_display_name = grp.name or format_experiment_display_name(
                 batch=grp.batch,
                 cell_id=grp.cell_id,
+                description=grp.description,
                 notebook_id=grp.notebook_id,
                 fallback=grp.base_name,
             )
@@ -560,6 +562,7 @@ class ImportDialog(param.Parameterized):
 
     def _start_background_ingest(self, _event: Any) -> None:
         """Launch storage ingestion in a background thread to prevent UI freezing."""
+        self.is_importing = True
         self._progress_bar.visible = True
         self._progress_bar.value = 10
         self._status_text.visible = True
@@ -612,6 +615,7 @@ class ImportDialog(param.Parameterized):
             summary_toast = f"{n_imported} imported, {n_skipped} skipped as duplicates"
 
             def _finish_ui() -> None:
+                self.is_importing = False
                 if res.failed_files:
                     self._progress_bar.value = 100
                     self._status_text.object = f"*⚠️ {summary_toast}*"
@@ -630,6 +634,7 @@ class ImportDialog(param.Parameterized):
             logger.exception("Error in import worker thread: %s", err_msg)
 
             def _error_ui() -> None:
+                self.is_importing = False
                 self._progress_bar.value = 100
                 self._status_text.object = f"*⚠️ Import error: {err_msg}*"
                 if self.on_import_finished:

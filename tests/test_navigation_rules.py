@@ -45,18 +45,21 @@ def test_rule_1_display_names_never_contain_unwanted_filename_tokens(tmp_path: P
     assert len(exps) == 1
     exp = exps[0]
 
-    # Batch and cell_id correctly extracted
+    # Batch, cell_id, and description correctly extracted per Rule 18
     assert exp["batch"] == "B25"
     assert exp["cell_id"] == "ZQ3"
+    assert exp["description"] == "TiS2only_Cyc_0p05C"
 
     # Display name and row label
     exp_name = exp["name"]
     row_label = format_experiment_row_label(exp)
 
-    unwanted_tokens = ["TiS2", "TiS2only", "PRJ", "0p05C", "Cyc"]
-    for token in unwanted_tokens:
-        assert token not in exp_name, f"Unwanted token '{token}' found in experiment name: {exp_name}"
-        assert token not in row_label, f"Unwanted token '{token}' found in row label: {row_label}"
+    assert exp_name == "B25 · ZQ3 · 2026-09-23"
+    assert row_label == "B25 · ZQ3"
+
+    # Leading/prefix tokens outside batch and cell_id (such as PRJ) must never be included
+    assert "PRJ" not in exp_name
+    assert "PRJ" not in row_label
 
     assert "ZQ3" in row_label
     assert "B25" in row_label
@@ -64,7 +67,7 @@ def test_rule_1_display_names_never_contain_unwanted_filename_tokens(tmp_path: P
     # Test fallback format_experiment_display_name
     formatted = format_experiment_display_name(batch="B25", cell_id="ZQ3")
     assert formatted == "B25 · ZQ3"
-    for token in unwanted_tokens:
+    for token in ["TiS2", "TiS2only", "PRJ", "0p05C", "Cyc"]:
         assert token not in formatted
 
     db.close()

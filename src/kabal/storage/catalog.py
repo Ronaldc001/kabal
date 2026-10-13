@@ -320,6 +320,7 @@ class CatalogManager:
         cell_id: str | None = None,
         cell_id_source: str = "none",
         cell_id_confirmed: bool = False,
+        description: str = "",
         channel: int | str | None = None,
         start_date: str | None = None,
         start_date_source: str = "none",
@@ -362,6 +363,7 @@ class CatalogManager:
             display_name = format_experiment_display_name(
                 batch=batch,
                 cell_id=cell_id,
+                description=description,
                 notebook_id=notebook_id,
                 fallback=f"Experiment {exp_id}",
             )
@@ -375,7 +377,7 @@ class CatalogManager:
             INSERT INTO experiments (
                 experiment_id, notebook_id, name, base_name, batch,
                 batch_source, batch_confirmed, cell_id, cell_id_source, cell_id_confirmed,
-                channel, start_date, start_date_source, start_date_confirmed,
+                description, channel, start_date, start_date_source, start_date_confirmed,
                 merged_dataset_id, link_confidence, is_ambiguous, notes,
                 active_mass_g, active_mass_source, active_mass_confirmed,
                 composite_mass_g, composite_mass_source, composite_mass_confirmed,
@@ -386,7 +388,7 @@ class CatalogManager:
                 reference_electrode, reference_electrode_source, reference_electrode_confirmed,
                 conflict_warnings_json,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -399,6 +401,7 @@ class CatalogManager:
                 cell_id,
                 cell_id_source,
                 cell_id_confirmed,
+                description,
                 chan_str,
                 start_date,
                 start_date_source,
@@ -1202,11 +1205,12 @@ class CatalogManager:
                     OR base_name ILIKE ?
                     OR batch ILIKE ?
                     OR cell_id ILIKE ?
+                    OR description ILIKE ?
                     OR start_date ILIKE ?
                     OR notes ILIKE ?
                 )
             """
-            params.extend([q_like] * 8)
+            params.extend([q_like] * 9)
 
         sql += " ORDER BY experiment_id ASC"
         cursor = self.con.execute(sql, params)

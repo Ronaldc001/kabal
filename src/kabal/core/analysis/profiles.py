@@ -50,6 +50,48 @@ class ProfileTraceData:
     step_type: str = ""
 
 
+def min_max_decimate(
+    x: np.ndarray,
+    y: np.ndarray,
+    max_points: int = 2000,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Decimate (x, y) coordinates to ~max_points using min-max decimation.
+
+    Preserves first point, last point, and the global voltage (y) extremes of each half-cycle.
+    Local extrema in each bucket are preserved in their original chronological order.
+    If len(x) <= max_points or max_points <= 4, returns (x, y) untouched.
+    """
+    n = len(x)
+    if n <= max_points or max_points <= 4:
+        return x, y
+
+    # Number of buckets: each bucket yields up to 2 points (local min and local max)
+    n_buckets = max(1, max_points // 2)
+    bucket_size = n / n_buckets
+
+    selected_indices: set[int] = {0, n - 1}
+
+    # Always preserve global min and global max
+    global_min_idx = int(np.argmin(y))
+    global_max_idx = int(np.argmax(y))
+    selected_indices.add(global_min_idx)
+    selected_indices.add(global_max_idx)
+
+    for i in range(n_buckets):
+        start = int(i * bucket_size)
+        end = int((i + 1) * bucket_size) if i < n_buckets - 1 else n
+        if start >= end:
+            continue
+        sub_y = y[start:end]
+        min_in_bucket = start + int(np.argmin(sub_y))
+        max_in_bucket = start + int(np.argmax(sub_y))
+        selected_indices.add(min_in_bucket)
+        selected_indices.add(max_in_bucket)
+
+    sorted_idx = np.array(sorted(selected_indices), dtype=int)
+    return x[sorted_idx], y[sorted_idx]
+
+
 def lttb_downsample(
     x: np.ndarray,
     y: np.ndarray,
@@ -219,7 +261,7 @@ def prepare_profile_series(
     cycle_filter: list[int] | None = None,
     step_types: tuple[str, ...] = ("charge", "discharge"),
     reference_mass_g: float | None = None,
-    max_points_per_trace: int = 5000,
+    max_points_per_trace: int | None = 2000,
     rest_threshold_A: float = 1e-9,
 ) -> list[ProfileTraceData]:
     """Extract and rescale voltage vs capacity half-cycle profile traces.
@@ -327,9 +369,9 @@ def prepare_profile_series(
         raw_max_q = float(np.max(cap_display)) if len(cap_display) > 0 else 0.0
         n_raw = len(volts)
 
-        # Apply LTTB downsampling if above threshold
-        if n_raw > max_points_per_trace:
-            sampled_q, sampled_v = lttb_downsample(cap_display, volts, n_bins=max_points_per_trace)
+        # Apply min-max decimation if above threshold (display only; None for full export)
+        if max_points_per_trace is not None and n_raw > max_points_per_trace:
+            sampled_q, sampled_v = min_max_decimate(cap_display, volts, max_points=max_points_per_trace)
         else:
             sampled_q, sampled_v = cap_display, volts
 

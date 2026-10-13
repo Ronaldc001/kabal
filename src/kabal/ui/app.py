@@ -23,10 +23,12 @@ import panel as pn
 from kabal.core.analysis.efficiency import compute_cycle_summary
 from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
-from kabal.logging import get_log_dir, open_log_folder, setup_logging
+from kabal.logging import get_log_dir, open_log_folder, setup_logging, start_ioloop_heartbeat
+from kabal.platform import disable_windows_quick_edit
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
+from kabal.storage.session import load_session_state, save_session_state
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.catalog_sidebar import CatalogSidebar, format_experiment_row_label
 from kabal.ui.compare_view import CompareView
@@ -51,6 +53,8 @@ from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSideb
 from kabal.ui.template import KabalTemplate
 
 pn.extension("plotly", "tabulator", notifications=True)
+pn.config.disconnect_notification = "Kabal disconnected after inactivity. Your data is saved."
+pn.config.reconnect = False
 setup_logging()
 
 logger = logging.getLogger(__name__)
@@ -92,6 +96,7 @@ class KabalApp:
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
             on_add_to_comparison=self._on_add_experiment_to_comparison,
             on_create_figure_requested=self._open_create_figure_dialog,
+            on_view_settings_changed=self._save_current_session,
         )
         self.compare_view = CompareView(
             catalog=None,
@@ -151,8 +156,16 @@ class KabalApp:
             margin=(5, 5, 0, 0),
         )
 
-        if initial_db_path:
-            p_init = Path(initial_db_path)
+        session_data: dict[str, Any] = {}
+        target_db_path = initial_db_path
+        if target_db_path is None:
+            session_data = load_session_state()
+            last_proj = session_data.get("last_project_path")
+            if last_proj and Path(last_proj).is_file():
+                target_db_path = Path(last_proj)
+
+        if target_db_path:
+            p_init = Path(target_db_path)
             if p_init.is_file():
                 self.open_project(p_init)
             else:
@@ -161,6 +174,9 @@ class KabalApp:
         self._build_tabs()
         self._build_template()
         self.import_dialog.template = self.template
+
+        if self.db and session_data:
+            self._restore_session_state(session_data)
 
     def notify_info(self, message: str) -> None:
         """Show informational notification, log, and update on-screen message."""
@@ -383,6 +399,8 @@ class KabalApp:
         else:
             self.editor.set_selection("", "")
 
+        self._save_current_session()
+
     def open_import_dialog_for_files(self, files: list[Path]) -> None:
         """Open review dialog for files and ensure UI update runs on the Bokeh event loop."""
         def _show() -> None:
@@ -505,6 +523,70 @@ class KabalApp:
                             self.sidebar._checkbox_map[eid].value = True
             self.compare_view.set_selected_experiments(comp_eids)
             self.compare_view.refresh()
+        self._save_current_session()
+
+    def _save_current_session(self) -> None:
+        """Persist current UI session state."""
+        try:
+            db_path_str = (
+                str(self.active_project_path)
+                if self.active_project_path and self.active_project_path.exists()
+                else None
+            )
+            mode_val = getattr(getattr(self, "mode_switch", None), "value", "Experiment")
+            state = {
+                "last_project_path": db_path_str,
+                "active_experiment_id": self.sidebar.active_experiment_id or None,
+                "compared_experiment_ids": list(self.sidebar.compared_experiment_ids),
+                "mode": str(mode_val).lower(),
+                "view_settings": {
+                    "cycle_mode": getattr(self.experiment_view, "cycle_mode", "All"),
+                    "current_single_cycle": getattr(self.experiment_view, "current_single_cycle", 1),
+                    "pick_cycle_spec": getattr(self.experiment_view, "pick_cycle_spec", ""),
+                    "direction_mode": getattr(self.experiment_view, "direction_mode", "Both"),
+                    "capacity_mode": getattr(self.experiment_view, "capacity_mode", "nominal"),
+                },
+            }
+            save_session_state(state)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Could not save session state: %s", e)
+
+    def _restore_session_state(self, state: dict[str, Any]) -> None:
+        """Restore UI session state from persisted state."""
+        try:
+            # 1. Restore compared experiments
+            comp_ids = state.get("compared_experiment_ids", [])
+            if comp_ids and self.catalog:
+                all_exps = self.catalog.search_experiments()
+                valid_ids = {e["experiment_id"] for e in all_exps}
+                filtered_comp = [cid for cid in comp_ids if cid in valid_ids]
+                if filtered_comp:
+                    self.sidebar.compared_experiment_ids = list(filtered_comp)
+                    for cid in filtered_comp:
+                        if cid in self.sidebar._checkbox_map:
+                            self.sidebar._checkbox_map[cid].value = True
+                    self._update_comparison_bar()
+
+            # 2. Restore active experiment
+            act_id = state.get("active_experiment_id")
+            if act_id and self.catalog:
+                all_exps = self.catalog.search_experiments()
+                if any(e.get("experiment_id") == act_id for e in all_exps):
+                    self.sidebar.set_active_experiment(act_id)
+                    self._on_item_inspected(act_id, "experiment")
+
+            # 3. Restore view settings
+            if "view_settings" in state and isinstance(state["view_settings"], dict):
+                self.experiment_view.restore_view_settings(state["view_settings"])
+
+            # 4. Restore mode
+            mode = state.get("mode", "experiment")
+            if str(mode).lower() == "compare":
+                self.mode_switch.value = "Compare"
+            else:
+                self.mode_switch.value = "Experiment"
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not restore session state: %s", e)
 
     def _open_edit_side_sheet(self) -> None:
         """Open right slide-over side sheet with full metadata editor."""
@@ -629,6 +711,7 @@ class KabalApp:
             self.sidebar._checkbox_map[exp_id].value = True
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
         self._update_comparison_bar()
+        self._save_current_session()
         exp = self.catalog.get_experiment(exp_id) if self.catalog else None
         lbl = format_experiment_row_label(exp) if exp else exp_id
         self.notify_success(f"Added {lbl} to comparison")
@@ -722,14 +805,19 @@ class KabalApp:
                 f"<b style='font-size: 0.85rem; color: #1f3a5f; margin-right: 8px;'>Comparing ({len(compared)}):</b>"
             )
         ]
+        compared_exps = [self.catalog.get_experiment(eid) for eid in compared if self.catalog.get_experiment(eid)]
+        from kabal.core.linking import disambiguate_experiment_labels
+        label_map = disambiguate_experiment_labels(compared_exps)
+
         for exp_id in compared:
             exp = self.catalog.get_experiment(exp_id) if self.catalog else None
-            lbl = format_experiment_row_label(exp) if exp else exp_id
+            lbl = label_map.get(exp_id) or (format_experiment_row_label(exp) if exp else exp_id)
             chip_btn = pn.widgets.Button(
                 name=f"🔬 {lbl} ✕",
+                description=lbl,
                 button_type="default",
-                width=140,
-                styles={"font-size": "0.8rem", "border-radius": "12px", "border": "1px solid #cbd5e1"},
+                width=160,
+                styles={"font-size": "0.8rem", "border-radius": "12px", "border": "1px solid #cbd5e1", "overflow": "hidden", "text-overflow": "ellipsis", "white-space": "nowrap"},
             )
 
             def make_remove_cb(target_eid: str):
@@ -792,6 +880,7 @@ class KabalApp:
             self.dqdv_view.set_comparison_experiments(comp_eids)
             self.efficiency_view.set_comparison_experiments(comp_eids)
             self.compare_view.set_selected_experiments(comp_eids)
+            self._save_current_session()
         except Exception as e:
             logger.exception("Error updating dataset selection")
             self.notify_error(f"Selection update error: {e}")
@@ -819,6 +908,7 @@ class KabalApp:
                         self._update_data_tab(members[0]["dataset_id"])
             elif item_type == "dataset":
                 self._update_data_tab(item_id)
+            self._save_current_session()
         except Exception as e:
             logger.exception("Error inspecting item %s", item_id)
             self.notify_error(f"Inspection error: {e}")
@@ -1631,11 +1721,89 @@ class KabalApp:
         )
         self.properties_sidebar.panel().visible = False
 
-        # Modal container holding import dialog modal and action modal
+        # Modal container holding import dialog modal, action modal, and disconnect banner
         modal_helper = pn.pane.HTML(
             """
+            <div id="kabal-disconnect-banner" class="kabal-disconnect-banner" style="display: none; position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #ffffff; border-bottom: 1px solid #dcdad5; z-index: 9999999; box-shadow: 0 2px 8px rgba(0,0,0,0.06); padding: 0 24px; align-items: center; justify-content: space-between; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; box-sizing: border-box;">
+              <div style="display: flex; align-items: center; gap: 10px; font-size: 14px; color: #1c1d1f;">
+                <span style="font-size: 16px;">ℹ️</span>
+                <span><strong>Kabal disconnected after inactivity.</strong> Your data is saved.</span>
+              </div>
+              <button id="kabal-reconnect-btn" class="kabal-reconnect-btn" style="background: #1f3a5f; color: #ffffff; border: none; border-radius: 6px; padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s ease;">Reconnect</button>
+            </div>
             <script>
             (function() {
+                function showDisconnectBanner() {
+                    const banner = document.getElementById('kabal-disconnect-banner');
+                    if (banner) {
+                        banner.style.display = 'flex';
+                    }
+                }
+                function wireReconnect() {
+                    const btn = document.getElementById('kabal-reconnect-btn');
+                    if (btn && !btn._kabal_wired) {
+                        btn._kabal_wired = true;
+                        btn.addEventListener('click', function() {
+                            if (window.kabalImportRunning) {
+                                console.warn('Import currently running, cannot reload.');
+                                return;
+                            }
+                            window.location.reload();
+                        });
+                    }
+                }
+                wireReconnect();
+                setTimeout(wireReconnect, 500);
+
+                const origWS = window.WebSocket;
+                if (origWS && !origWS._kabal_hooked) {
+                    window.WebSocket = function(...args) {
+                        const ws = new origWS(...args);
+                        ws.addEventListener('close', function() {
+                            showDisconnectBanner();
+                        });
+                        return ws;
+                    };
+                    window.WebSocket.prototype = origWS.prototype;
+                    window.WebSocket._kabal_hooked = true;
+                }
+
+                function interceptDisconnectNotifications() {
+                    if (window.Notyf && window.Notyf.prototype && !window.Notyf._kabal_intercepted) {
+                        const origOpen = window.Notyf.prototype.open;
+                        window.Notyf.prototype.open = function(options) {
+                            if (options && (
+                                (typeof options.className === 'string' && options.className.includes('notyf__disconnect')) ||
+                                (options.type === 'error' && typeof options.message === 'string' && options.message.toLowerCase().includes('connection lost'))
+                            )) {
+                                showDisconnectBanner();
+                                return null;
+                            }
+                            return origOpen.call(this, options);
+                        };
+                        window.Notyf._kabal_intercepted = true;
+                    }
+                }
+                interceptDisconnectNotifications();
+                setTimeout(interceptDisconnectNotifications, 1000);
+                setTimeout(interceptDisconnectNotifications, 3000);
+
+                function hookBokehEvents() {
+                    if (window.Bokeh && window.Bokeh.documents) {
+                        window.Bokeh.documents.forEach(function(doc) {
+                            if (doc.config) {
+                                doc.config.notify_connection_status = false;
+                            }
+                            if (doc.on_event) {
+                                doc.on_event('connection_lost', showDisconnectBanner);
+                            }
+                        });
+                    }
+                }
+                hookBokehEvents();
+                setTimeout(hookBokehEvents, 1000);
+                setTimeout(hookBokehEvents, 3000);
+
                 function triggerPlotResize() {
                     window.dispatchEvent(new Event('resize'));
                     document.querySelectorAll('.js-plotly-plot').forEach(function(el) {
@@ -1717,6 +1885,8 @@ def serve_app(
     **kwargs: Any,
 ) -> None:
     """Serve the Kabal application."""
+    disable_windows_quick_edit()
+    start_ioloop_heartbeat()
     origins = allow_websocket_origin or []
     if is_codespaces():
         # Allow forwarded GitHub domain for Codespaces

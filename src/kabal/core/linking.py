@@ -104,9 +104,10 @@ def generate_experiment_id() -> str:
 def format_experiment_display_name(
     batch: str | None = None,
     cell_id: str | None = None,
-    start_dt: datetime | date | None = None,
+    start_dt: datetime | date | str | None = None,
     notebook_id: str | None = None,
     fallback: str = "Unnamed Experiment",
+    description: str | None = None,
 ) -> str:
     """Format default display name: '{notebook_id} · {batch} · {cell_id} · {start date YYYY-MM-DD}' (omitting missing parts)."""
     parts = []
@@ -116,11 +117,135 @@ def format_experiment_display_name(
         parts.append(batch)
     if cell_id:
         parts.append(cell_id)
+    if description:
+        clean_desc = str(description).strip("_-")
+        if clean_desc:
+            parts.append(clean_desc)
     if start_dt and isinstance(start_dt, (datetime, date)):
         parts.append(start_dt.strftime("%Y-%m-%d"))
+    elif start_dt and isinstance(start_dt, str) and start_dt.strip():
+        parts.append(start_dt.strip())
     if not parts:
         return fallback
     return " · ".join(parts)
+
+
+def format_base_experiment_label(
+    exp: dict[str, Any] | ExperimentGroup,
+    fallback: str | None = None,
+) -> str:
+    """Format base experiment label: '{notebook_id} · {batch} · {cell_id}' (omitting missing parts)."""
+    if isinstance(exp, ExperimentGroup):
+        nb = exp.notebook_id
+        batch = exp.batch
+        cell = exp.cell_id
+        eid = exp.experiment_id
+        name = exp.name
+    else:
+        nb = exp.get("notebook_id")
+        batch = exp.get("batch")
+        cell = exp.get("cell_id")
+        eid = exp.get("experiment_id", "")
+        name = exp.get("name", "")
+
+    parts = []
+    if nb:
+        parts.append(str(nb).strip())
+    if batch:
+        parts.append(str(batch).strip())
+    if cell:
+        parts.append(str(cell).strip())
+
+    if parts:
+        return " · ".join(parts)
+    if name and str(name).strip():
+        return str(name).strip()
+    return fallback or (f"Exp {eid}" if eid else "Unnamed Experiment")
+
+
+def disambiguate_experiment_labels(
+    experiments: list[dict[str, Any] | ExperimentGroup],
+) -> dict[str, str]:
+    """Compute disambiguated display labels for a collection of experiments.
+
+    Per Phase 8e.3:
+    - Base label: 'B24 · XCL08' only.
+    - Append description (truncated to ~24 chars with ellipsis) ONLY when two or more
+      experiments share batch + cell ID (same base label).
+    - If still identical, append start date.
+    - If still identical, append EXP id.
+
+    Returns a dict mapping experiment_id -> disambiguated label string.
+    """
+    if not experiments:
+        return {}
+
+    from collections import defaultdict
+
+    def _get_field(exp: dict[str, Any] | ExperimentGroup, field_name: str) -> Any:
+        if isinstance(exp, ExperimentGroup):
+            return getattr(exp, field_name, None)
+        return exp.get(field_name)
+
+    items: list[tuple[str, str, str, str]] = []
+    for exp in experiments:
+        eid = str(_get_field(exp, "experiment_id") or "")
+        base_label = format_base_experiment_label(exp)
+        desc = _get_field(exp, "description")
+        clean_d = str(desc).strip("_-") if desc else ""
+
+        start_date = _get_field(exp, "start_date")
+        if isinstance(start_date, (datetime, date)):
+            start_date_str = start_date.strftime("%Y-%m-%d")
+        elif start_date:
+            start_date_str = str(start_date).strip()
+        else:
+            start_date_str = ""
+
+        items.append((eid, base_label, clean_d, start_date_str))
+
+    by_base = defaultdict(list)
+    for eid, base_label, desc, sdate in items:
+        by_base[base_label].append((eid, desc, sdate))
+
+    result_labels: dict[str, str] = {}
+
+    for base_label, group in by_base.items():
+        if len(group) == 1:
+            eid, _, _ = group[0]
+            result_labels[eid] = base_label
+        else:
+            # Step 1: Disambiguate by appending description (truncated to ~24 chars with ellipsis)
+            by_desc = defaultdict(list)
+            for eid, desc, sdate in group:
+                if desc:
+                    desc_truncated = desc[:23] + "…" if len(desc) > 24 else desc
+                    desc_label = f"{base_label} · {desc_truncated}"
+                else:
+                    desc_label = base_label
+                by_desc[desc_label].append((eid, sdate))
+
+            for desc_label, desc_group in by_desc.items():
+                if len(desc_group) == 1:
+                    eid, _ = desc_group[0]
+                    result_labels[eid] = desc_label
+                else:
+                    # Step 2: Still identical -> append start date (if present)
+                    by_date = defaultdict(list)
+                    for eid, sdate in desc_group:
+                        date_label = f"{desc_label} · {sdate}" if sdate else desc_label
+                        by_date[date_label].append(eid)
+
+                    for date_label, date_group in by_date.items():
+                        if len(date_group) == 1:
+                            eid = date_group[0]
+                            result_labels[eid] = date_label
+                        else:
+                            # Step 3: Still identical -> append EXP id
+                            for eid in date_group:
+                                result_labels[eid] = f"{date_label} · {eid}"
+
+    return result_labels
 
 
 @dataclass
@@ -137,6 +262,7 @@ class ExperimentGroup:
     cell_id: str | None = None
     cell_id_source: str = "none"
     cell_id_confirmed: bool = False
+    description: str = ""
     channel: int | str | None = None
     start_date: str | None = None
     start_date_source: str = "none"
@@ -173,6 +299,8 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
     Allowed exceptions to the 'never interpret filenames' rule:
     1. Batch: ^B\\d+$ (e.g. B24, B25).
     2. Cell ID: last token of user stem matching ^[A-Z]{1,4}\\d+$ (e.g. XCL08, ZQ3).
+    3. Description: filename segment between batch token and cell ID verbatim,
+       stripping leading/trailing '_' or '-'.
     Channel: extracted from EC-Lab suffix __{NN}_{TECHNIQUE}_C{channel}.
     """
     stem = re.sub(r"\.[^.]+$", "", filename)
@@ -195,9 +323,11 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
 
     # Batch: token matching ^[Bb]\d+$, normalized to uppercase B...
     batch = None
-    for tok in tokens:
+    batch_token_idx = None
+    for idx, tok in enumerate(tokens):
         if re.match(r"^[Bb]\d+$", tok):
             batch = tok.upper()
+            batch_token_idx = idx
             break
 
     # Cell ID: last token of user stem matching 1-4 uppercase letters + digits
@@ -207,6 +337,17 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
         if re.match(r"^[A-Z]{1,4}\d+$", last_tok):
             cell_id = last_tok
 
+    # Description: filename segment between batch token and cell ID (excluding leading date and trailing __NN_TECH_Cxx)
+    # Strip only leading/trailing "_" or "-". Empty segment -> empty description.
+    description = ""
+    if batch_token_idx is not None and cell_id is not None and batch_token_idx < len(tokens) - 1:
+        prefix = "_".join(tokens[: batch_token_idx + 1])
+        start_pos = len(prefix)
+        end_pos = len(user_stem) - len(cell_id)
+        if start_pos < end_pos:
+            raw_segment = user_stem[start_pos:end_pos]
+            description = raw_segment.strip("_-")
+
     return {
         "base_name": user_stem,
         "batch": batch,
@@ -214,6 +355,7 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
         "channel": channel,
         "sequence_index": sequence_index,
         "technique": technique,
+        "description": description,
     }
 
 
@@ -598,6 +740,12 @@ def group_datasets_into_experiments(
             if chan_i is not None and chan_j is not None and str(chan_i) != str(chan_j):
                 continue
 
+            # Hard constraint: description must match (rule 18)
+            desc_i = fn_i.get("description", "")
+            desc_j = fn_j.get("description", "")
+            if desc_i != desc_j:
+                continue
+
             # Do not split members sharing base name by gap; union them into candidate group
             union(i, j)
 
@@ -620,6 +768,11 @@ def group_datasets_into_experiments(
             (extract_filename_metadata(m.metadata.source_filename).get("cell_id")
              for m in members if extract_filename_metadata(m.metadata.source_filename).get("cell_id")),
             None,
+        )
+        description = next(
+            (extract_filename_metadata(m.metadata.source_filename).get("description")
+             for m in members if extract_filename_metadata(m.metadata.source_filename).get("description")),
+            "",
         )
         channel = next(
             (m.metadata.header_extra.get("channel") or extract_filename_metadata(m.metadata.source_filename).get("channel")
@@ -760,6 +913,7 @@ def group_datasets_into_experiments(
             cell_id=cell,
             cell_id_source="filename" if cell else "none",
             cell_id_confirmed=False,
+            description=description,
             channel=channel,
             start_date=start_date_str,
             start_date_source="file" if start_date_str else "none",

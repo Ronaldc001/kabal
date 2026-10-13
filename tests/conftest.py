@@ -41,3 +41,11 @@ def cleanup_panel_servers() -> Generator[None, None, None]:
                     if hasattr(server, "join"):
                         server.join(timeout=2.0)
             pn.state._servers.clear()
+
+
+@pytest.fixture(autouse=True)
+def isolate_session_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Ensure tests never read from or write to the user's real session_state.json."""
+    sess_file = tmp_path / "kabal_session_state.json"
+    monkeypatch.setenv("KABAL_SESSION_FILE", str(sess_file))
+    return sess_file

@@ -132,7 +132,7 @@ def test_maccor_display_name_no_unwanted_filename_tokens(tmp_path: Path):
 
     # Must be "B25 · ZQ3 · 2026-09-23"
     assert exp["name"] == "B25 · ZQ3 · 2026-09-23"
-    assert "TiS2" not in exp["name"]
+    assert exp["description"] == "TiS2only_Cyc_0p05C"
     assert "PRJ" not in exp["name"]
 
     db.close()
@@ -1068,4 +1068,23 @@ def test_import_dialog_review_stage_cross_import_duplicate_check(tmp_path: Path)
     app.db.close()
 
 
+def test_normal_error_notification_is_shown():
+    """Verify normal error notifications are shown and not suppressed by CSS."""
+    from kabal.ui.metadata_editor import CSS_FIELD_STYLES
 
+    # 1. Verify CSS does NOT hide generic error toasts or .notyf
+    assert ".notyf__toast.notyf__error" not in CSS_FIELD_STYLES
+    assert "\n.notyf,\n" not in CSS_FIELD_STYLES
+    assert "div.entries > div.error" not in CSS_FIELD_STYLES
+
+    # 2. Verify ONLY .notyf__disconnect is suppressed in CSS
+    assert ".notyf__toast.notyf__disconnect" in CSS_FIELD_STYLES
+    assert ".notyf__disconnect" in CSS_FIELD_STYLES
+
+    # 3. Verify normal notify_error posts error to status alert and panel notifications
+    app = KabalApp(initial_db_path=None)
+    app.notify_error("Failed to import file: corrupt header")
+
+    assert app._status_alert.visible is True
+    assert app._status_alert.alert_type == "danger"
+    assert "Failed to import file: corrupt header" in app._status_alert.object

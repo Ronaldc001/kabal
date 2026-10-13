@@ -18,6 +18,7 @@ This document tracks visual, styling, and UX improvements identified during Phas
 ## 3. Data Panel & Navigation
 - [ ] **Data panel row structure**: Comparison checkbox is rendered outside the row container; integrate it directly inside the clickable experiment row card.
 - [ ] **Missing start date formatting**: Experiments without a detected start date currently render as `"— ·"`; format cleanly without trailing separator when date is missing.
+- [ ] **Manual merge of two experiments**: Manual merge of two experiments, for files whose descriptions differ only by a typo.
 
 ## 4. Header & Component Styling
 - [ ] **Header actions visual weight**: Header action buttons ("New Project", "Open Project", "Save Copy...", "Import Files...", "Import Folder...") currently look like plain text; style them with recognizable button borders, hover states, and clear clickable affordances.
@@ -26,3 +27,5 @@ This document tracks visual, styling, and UX improvements identified during Phas
 - [ ] **Plotly modebar overlap**: The "— Charge - - Discharge" style key overlaps the Plotly modebar in profile plots. Position or pad the style key annotation / modebar cleanly.
 - [ ] **Colorbar title clipping**: The cycle colorbar title is clipped on the right ("Cy…") due to right margin constraints; allocate sufficient right margin and title offset.
 
+## 6. Performance
+- [ ] **Performance: build Plotly figures as plain dicts (or skip validation)** — cProfile shows ~0.72 s of 1.38 s in Plotly property validation/deepcopy for B23 · T02. Re-profile a warm second call first (0.43 s of the first call was one-time imports).

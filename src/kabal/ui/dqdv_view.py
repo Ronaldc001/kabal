@@ -307,6 +307,10 @@ class DQDVView:
         is_single_exp = len(experiment_entries) == 1
         comparison_info: list[dict[str, Any]] = []
 
+        all_exps = [exp for _, _, exp in experiment_entries]
+        from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+        label_map = disambiguate_experiment_labels(all_exps)
+
         cycle_label = (
             self.cycle_spec
             if (self.cycle_spec.isdigit() or (self.cycle_spec not in ("all", "default") and "," not in self.cycle_spec and "-" not in self.cycle_spec))
@@ -315,7 +319,7 @@ class DQDVView:
 
         for df, _meta, exp in experiment_entries:
             exp_id = exp.get("experiment_id", "")
-            dname = exp.get("name") or exp_id
+            dname = label_map.get(exp_id) or format_base_experiment_label(exp)
             avail_cycles = [int(c) for c in df["cycle"].dropna().unique() if c > 0] if "cycle" in df.columns else [1]
             if not avail_cycles:
                 comparison_info.append({"experiment_id": exp_id, "display_name": dname, "has_traces": False})
@@ -473,6 +477,10 @@ class DQDVView:
         is_single_exp = len(experiment_entries) == 1
         comparison_info = []
 
+        all_exps = [exp for _, _, exp in experiment_entries]
+        from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+        label_map = disambiguate_experiment_labels(all_exps)
+
         cycle_label = (
             self.cycle_spec
             if (self.cycle_spec.isdigit() or (self.cycle_spec not in ("all", "default") and "," not in self.cycle_spec and "-" not in self.cycle_spec))
@@ -481,7 +489,7 @@ class DQDVView:
 
         for df, _meta, exp in experiment_entries:
             exp_id = exp.get("experiment_id", "")
-            dname = exp.get("name") or exp_id
+            dname = label_map.get(exp_id) or format_base_experiment_label(exp)
             avail_cycles = [int(c) for c in df["cycle"].dropna().unique() if c > 0] if "cycle" in df.columns else [1]
             if not avail_cycles:
                 comparison_info.append({"experiment_id": exp_id, "display_name": dname, "has_traces": False})

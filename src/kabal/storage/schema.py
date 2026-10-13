@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 class DatabaseVersionError(Exception):
@@ -79,6 +79,7 @@ SCHEMA_TABLE_STATEMENTS = [
         cell_id VARCHAR,
         cell_id_source VARCHAR DEFAULT 'none',
         cell_id_confirmed BOOLEAN DEFAULT FALSE,
+        description VARCHAR DEFAULT '',
         channel VARCHAR,
         start_date VARCHAR,
         start_date_source VARCHAR DEFAULT 'none',
@@ -419,6 +420,54 @@ def migrate_v1_to_v2(con: duckdb.DuckDBPyConnection) -> None:
                 con.execute(f"ALTER TABLE datasets DROP COLUMN IF EXISTS {c}")
             except duckdb.Error:
                 pass
+
+
+@register_migration(2)
+def migrate_v2_to_v3(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v2 to v3: add experiment description.
+
+    Per Phase 8e.3:
+    - Add description column to experiments table.
+    - Fill description from each experiment's stored source filenames.
+    - Update experiment name/label with description.
+    """
+    from kabal.core.linking import extract_filename_metadata
+
+    try:
+        con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS description VARCHAR DEFAULT ''")
+    except duckdb.Error:
+        pass
+
+    cursor = con.execute("SELECT experiment_id, batch, cell_id, notebook_id, name FROM experiments")
+    desc_cols = [c[0] for c in cursor.description]
+    experiments = [dict(zip(desc_cols, row, strict=False)) for row in cursor.fetchall()]
+
+    for exp in experiments:
+        exp_id = exp["experiment_id"]
+        fn_rows = con.execute(
+            """
+            SELECT d.source_filename
+            FROM datasets d
+            JOIN experiment_members em ON d.dataset_id = em.dataset_id
+            WHERE em.experiment_id = ?
+            ORDER BY em.sequence_order
+            """,
+            [exp_id],
+        ).fetchall()
+
+        found_desc = ""
+        for (src_fn,) in fn_rows:
+            if src_fn:
+                fn_meta = extract_filename_metadata(src_fn)
+                fn_desc = fn_meta.get("description", "")
+                if fn_desc:
+                    found_desc = fn_desc
+                    break
+
+        con.execute(
+            "UPDATE experiments SET description = ? WHERE experiment_id = ?",
+            [found_desc, exp_id],
+        )
 
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:

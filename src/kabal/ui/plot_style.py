@@ -320,6 +320,13 @@ def _format_half_cycle_style_key(traces: Sequence[Any]) -> str | None:
     return None
 
 
+def format_plot_legend_name(full_name: str, max_len: int = 32) -> str:
+    """Format plot legend name with ellipsis if exceeding max length."""
+    if len(full_name) <= max_len:
+        return full_name
+    return full_name[: max_len - 1] + "…"
+
+
 def build_profile_figure(
     traces: list[ProfileTraceData],
     is_single_exp: bool = True,
@@ -454,13 +461,20 @@ def build_profile_figure(
                         "cmin": min_c,
                         "cmax": max_c,
                         "colorbar": {
-                            "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px}},
+                            "title": {
+                                "text": "Cycle",
+                                "side": "top",
+                                "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px},
+                            },
                             "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px},
                             "thickness": 14,
-                            "len": 0.85,
+                            "len": 0.80,
+                            "y": 0.46,
+                            "yanchor": "middle",
                             "outlinewidth": 1,
                             "outlinecolor": "#000000",
-                            "xpad": 6,
+                            "xpad": 8,
+                            "ypad": 12,
                         },
                         "showscale": True,
                     },
@@ -525,7 +539,7 @@ def build_profile_figure(
                     y=t.voltage_V,
                     mode="lines",
                     line={"color": color, "width": line_w, "dash": dash_style},
-                    name=exp_display,
+                    name=format_plot_legend_name(exp_display),
                     legendgroup=t.experiment_id,
                     showlegend=show_leg,
                     customdata=custom_data,
@@ -552,7 +566,7 @@ def build_profile_figure(
                             y=[None],
                             mode="lines",
                             line={"color": color, "width": line_w, "dash": "solid"},
-                            name=missing_name,
+                            name=format_plot_legend_name(missing_name),
                             legendgroup=eid,
                             showlegend=True,
                             hoverinfo="none",
@@ -563,7 +577,9 @@ def build_profile_figure(
         multi_key = _format_half_cycle_style_key(traces)
 
     # Layout styling with Clean Laboratory publication standard
-    right_margin = 75 if is_single_exp and len(traces) > 1 else 25
+    has_colorbar = is_single_exp and (max_c > min_c)
+    right_margin = 75 if has_colorbar else 25
+    top_margin = 32 if has_colorbar else 15
     layout_kwargs: dict[str, Any] = {
         "template": "simple_white",
         "plot_bgcolor": "#ffffff",
@@ -573,7 +589,7 @@ def build_profile_figure(
             "text": title or "",
             "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
         } if title else None,
-        "margin": {"l": 65, "r": right_margin, "t": 15, "b": 55},
+        "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
         "showlegend": not is_single_exp,
         "legend": {
@@ -636,6 +652,9 @@ def build_profile_figure(
         gridcolor="#cbd5e1" if show_grid else None,
         griddash="dash",
     )
+
+    from kabal.logging import log_plotly_figure_metrics
+    log_plotly_figure_metrics(fig, f"Voltage profile ({'single' if is_single_exp else 'multi'})")
 
     return fig
 
@@ -835,13 +854,20 @@ def build_dqdv_figure(
                         "cmin": min_c,
                         "cmax": max_c,
                         "colorbar": {
-                            "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px}},
+                            "title": {
+                                "text": "Cycle",
+                                "side": "top",
+                                "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px},
+                            },
                             "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px},
                             "thickness": 14,
-                            "len": 0.85,
+                            "len": 0.80,
+                            "y": 0.46,
+                            "yanchor": "middle",
                             "outlinewidth": 1,
                             "outlinecolor": "#000000",
-                            "xpad": 6,
+                            "xpad": 8,
+                            "ypad": 12,
                         },
                         "showscale": True,
                     },
@@ -910,7 +936,7 @@ def build_dqdv_figure(
                     y=t.dq_dv,
                     mode="lines",
                     line={"color": color, "width": line_w, "dash": dash_style},
-                    name=exp_display,
+                    name=format_plot_legend_name(exp_display),
                     legendgroup=t.experiment_id,
                     showlegend=show_leg,
                     customdata=custom_data,
@@ -967,7 +993,7 @@ def build_dqdv_figure(
                             y=[None],
                             mode="lines",
                             line={"color": color, "width": line_w, "dash": "solid"},
-                            name=missing_name,
+                            name=format_plot_legend_name(missing_name),
                             legendgroup=eid,
                             showlegend=True,
                             hoverinfo="none",
@@ -978,7 +1004,9 @@ def build_dqdv_figure(
         multi_key = _format_half_cycle_style_key(traces)
 
     # Layout styling with Clean Laboratory publication standard
-    right_margin = 75 if is_single_exp and len(traces) > 1 else 25
+    has_colorbar = is_single_exp and (max_c > min_c)
+    right_margin = 75 if has_colorbar else 25
+    top_margin = 32 if has_colorbar else 15
     layout_kwargs: dict[str, Any] = {
         "template": "simple_white",
         "plot_bgcolor": "#ffffff",
@@ -988,7 +1016,7 @@ def build_dqdv_figure(
             "text": title or "",
             "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
         } if title else None,
-        "margin": {"l": 65, "r": right_margin, "t": 15, "b": 55},
+        "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
         "showlegend": not is_single_exp,
         "legend": {
@@ -1051,6 +1079,9 @@ def build_dqdv_figure(
         gridcolor="#cbd5e1" if show_grid else None,
         griddash="dash",
     )
+
+    from kabal.logging import log_plotly_figure_metrics
+    log_plotly_figure_metrics(fig, f"dQ/dV ({'single' if is_single_exp else 'multi'})")
 
     return fig
 
@@ -1192,7 +1223,7 @@ def build_efficiency_figure(
                         x=xs,
                         y=ys,
                         mode="lines+markers",
-                        name=exp_name,
+                        name=format_plot_legend_name(exp_name),
                         marker={"symbol": "circle", "size": 7, "color": col},
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
@@ -1330,7 +1361,7 @@ def build_efficiency_figure(
                         x=xs_dis,
                         y=ys_dis,
                         mode="lines+markers",
-                        name=exp_name,
+                        name=format_plot_legend_name(exp_name),
                         marker={"symbol": "circle", "size": 7, "color": col},
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
@@ -1356,7 +1387,7 @@ def build_efficiency_figure(
                         x=xs_ch,
                         y=ys_ch,
                         mode="lines+markers",
-                        name=exp_name,
+                        name=format_plot_legend_name(exp_name),
                         marker={"symbol": "circle-open", "size": 7, "color": col, "line": {"width": 1.5, "color": col}},
                         line={"color": col, "width": line_w, "dash": "dash"},
                         legendgroup=f"exp_{exp_id}",
@@ -1443,7 +1474,7 @@ def build_efficiency_figure(
                             y=in_range_y,
                             yaxis="y2",
                             mode="markers",
-                            name=exp_name,
+                            name=format_plot_legend_name(exp_name),
                             marker={"symbol": "diamond", "size": 7, "color": ce_col},
                             legendgroup=f"exp_{exp_id}",
                             showlegend=show_leg,
@@ -1464,7 +1495,7 @@ def build_efficiency_figure(
                             y=below_y_clamped,
                             yaxis="y2",
                             mode="markers",
-                            name=exp_name,
+                            name=format_plot_legend_name(exp_name),
                             marker={"symbol": "triangle-down", "size": 8, "color": ce_col},
                             cliponaxis=False,
                             legendgroup=f"exp_{exp_id}",
@@ -1483,7 +1514,7 @@ def build_efficiency_figure(
                             y=above_y_clamped,
                             yaxis="y2",
                             mode="markers",
-                            name=exp_name,
+                            name=format_plot_legend_name(exp_name),
                             marker={"symbol": "triangle-up", "size": 8, "color": ce_col},
                             cliponaxis=False,
                             legendgroup=f"exp_{exp_id}",
@@ -1651,6 +1682,9 @@ def build_efficiency_figure(
             xanchor="right",
             yanchor="bottom",
         )
+
+    from kabal.logging import log_plotly_figure_metrics
+    log_plotly_figure_metrics(fig, f"Efficiency/Retention ({view_type})")
 
     return fig
 

@@ -86,12 +86,14 @@ class ExperimentView:
         on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None] | Callable[[pd.DataFrame, str], None] | None = None,
         on_add_to_comparison: Callable[[str], None] | None = None,
         on_create_figure_requested: Callable[[], None] | None = None,
+        on_view_settings_changed: Callable[[], None] | None = None,
     ) -> None:
         self.catalog = catalog
         self.on_edit_experiment_requested = on_edit_experiment_requested
         self.on_view_cycle_table_requested = on_view_cycle_table_requested
         self.on_add_to_comparison = on_add_to_comparison
         self.on_create_figure_requested = on_create_figure_requested
+        self.on_view_settings_changed = on_view_settings_changed
 
         self.active_experiment_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
@@ -367,12 +369,14 @@ class ExperimentView:
         self._summary_card_pane.clear()
 
         clean_label = format_experiment_row_label(exp)
-        notebook_id = exp.get("notebook_id") or "—"
         start_date = exp.get("start_date") or "—"
         c_rate = exp.get("nominal_c_rate") or exp.get("c_rate") or (computed_c_rate if computed_c_rate != "—" else None) or "—"
 
         mass_g = exp.get("active_mass_g")
-        mass_str = f"{mass_g * 1000.0:.3f} mg" if (mass_g is not None and mass_g > 0) else "—"
+        if mass_g is not None and mass_g > 0:
+            mass_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_g * 1000.0:.3f} mg</span>"
+        else:
+            mass_html = "<span style=\"font-size: 14px; font-weight: 600; color: #d9383a; background: #fef2f2; padding: 2px 8px; border-radius: 4px; display: inline-block;\">Missing mass</span>"
 
         area_cm2 = exp.get("area_cm2")
         area_str = f"{area_cm2:.3f} cm²" if (area_cm2 is not None and area_cm2 > 0) else "—"
@@ -380,13 +384,25 @@ class ExperimentView:
         first_q_str = f"{format_sig_figs(first_q, 4)} {first_q_unit}" if first_q is not None else "—"
 
         batch = exp.get("batch")
-        header_top = f"{batch} · notebook {notebook_id}" if batch else f"notebook {notebook_id}"
+        nb_raw = exp.get("notebook_id")
+        nb = str(nb_raw).strip() if (nb_raw and str(nb_raw).strip() != "—") else ""
+
+        if nb:
+            header_top = f"{batch} · notebook {nb}" if batch else f"notebook {nb}"
+            eyebrow_html = f"<div style='font-size: 13px; color: #5b5e64;'>{header_top}</div>"
+        else:
+            add_nb_link = (
+                "<a href='#' onclick=\"document.querySelector('.kabal-edit-exp-btn button, .kabal-edit-exp-btn').click(); return false;\" "
+                "style='color: #2e68ff; text-decoration: underline; font-weight: 500; cursor: pointer;'>Add notebook ID</a>"
+            )
+            if batch:
+                eyebrow_html = f"<div style='font-size: 13px; color: #5b5e64;'>{batch} · {add_nb_link}</div>"
+            else:
+                eyebrow_html = f"<div style='font-size: 13px; color: #5b5e64;'>{add_nb_link}</div>"
 
         details_parts = []
         if exp.get("electrolyte"):
             details_parts.append(str(exp["electrolyte"]))
-        elif exp.get("cell_id") and exp.get("cell_id") != exp.get("name"):
-            details_parts.append(str(exp["cell_id"]))
         if start_date != "—":
             details_parts.append(f"started {start_date}")
         if c_rate != "—":
@@ -394,30 +410,37 @@ class ExperimentView:
         ref_elec = exp.get("reference_electrode")
         if ref_elec:
             details_parts.append(str(ref_elec))
-        details_line = " · ".join(details_parts) if details_parts else "—"
+        details_line = " · ".join(details_parts)
+        details_html = f"<div style='font-size: 14px; color: #5b5e64;'>{details_line}</div>" if details_line else ""
 
         edit_btn = pn.widgets.Button(
             name="Edit experiment info",
             button_type="default",
             width=180,
-            css_classes=["kabal-btn-secondary"],
+            css_classes=["kabal-btn-secondary", "kabal-edit-exp-btn"],
+            margin=(14, 0, 0, 0),
+            align="start",
             styles={"font-weight": "600"},
         )
         if self.on_edit_experiment_requested:
             edit_btn.on_click(lambda _e: self.on_edit_experiment_requested())
 
+        desc = (exp.get("description") or "").strip("_-")
+        desc_html = f"<div style='font-size: 14px; color: #6b6e74; font-weight: 500;' title='{desc}'>{desc}</div>" if desc else ""
+
         left_col = pn.pane.HTML(
             f"<div style='display: flex; flex-direction: column; gap: 4px; min-width: 220px;'>"
-            f"<div style='font-size: 13px; color: #5b5e64;'>{header_top}</div>"
+            f"{eyebrow_html}"
             f"<h1 style='margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: #1c1d1f;'>{clean_label}</h1>"
-            f"<div style='font-size: 14px; color: #5b5e64;'>{details_line}</div>"
+            f"{desc_html}"
+            f"{details_html}"
             f"</div>",
             margin=0,
         )
 
         metrics_col = pn.pane.HTML(
             f"<div style='display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; min-width: 380px;'>"
-            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Active mass</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_str}</span></div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Active mass</span>{mass_html}</div>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Area</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{area_str}</span></div>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span></div>"
             f"</div>",
@@ -426,9 +449,9 @@ class ExperimentView:
 
         self._summary_card_pane.extend([
             left_col,
-            pn.Spacer(),
+            pn.Spacer(height=12),
             metrics_col,
-            pn.Spacer(),
+            pn.Spacer(height=14),
             edit_btn,
         ])
 
@@ -448,6 +471,8 @@ class ExperimentView:
             self.cycle_mode = event.new
             self._update_cycle_stepper_visibility()
             self._rerender_active_plots()
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
 
         self._cycle_mode_btn.param.watch(on_cycle_mode_change, "value")
 
@@ -475,12 +500,16 @@ class ExperimentView:
                 self.current_single_cycle -= 1
                 self._update_cycle_stepper_label()
                 self._rerender_active_plots()
+                if self.on_view_settings_changed:
+                    self.on_view_settings_changed()
 
         def on_next(_e: Any) -> None:
             if self.current_single_cycle < self.max_available_cycle:
                 self.current_single_cycle += 1
                 self._update_cycle_stepper_label()
                 self._rerender_active_plots()
+                if self.on_view_settings_changed:
+                    self.on_view_settings_changed()
 
         self._prev_cycle_btn.on_click(on_prev)
         self._next_cycle_btn.on_click(on_next)
@@ -504,6 +533,8 @@ class ExperimentView:
         def on_pick_change(event: Any) -> None:
             self.pick_cycle_spec = event.new.strip()
             self._rerender_active_plots()
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
 
         self._pick_input.param.watch(on_pick_change, "value")
 
@@ -526,6 +557,8 @@ class ExperimentView:
             elif val == "mAh/cm²":
                 self.capacity_mode = "areal"
             self.refresh()
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
 
         self._unit_mode_btn.param.watch(on_unit_change, "value")
 
@@ -542,6 +575,8 @@ class ExperimentView:
         def on_direction_change(event: Any) -> None:
             self.direction_mode = event.new
             self._rerender_active_plots()
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
 
         self._direction_mode_btn.param.watch(on_direction_change, "value")
 
@@ -557,6 +592,41 @@ class ExperimentView:
             pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Units</span>", margin=(6, 4, 0, 0)),
             self._unit_mode_btn,
         ])
+
+    def restore_view_settings(self, settings: dict[str, Any]) -> None:
+        """Restore view settings (cycles, direction, units) from persisted session."""
+        if not settings:
+            return
+        if "capacity_mode" in settings:
+            cm = settings["capacity_mode"]
+            self.capacity_mode = cm
+            if cm == "nominal":
+                self._unit_mode_btn.value = "mAh"
+            elif cm == "specific":
+                self._unit_mode_btn.value = "mAh/g"
+            elif cm == "areal":
+                self._unit_mode_btn.value = "mAh/cm²"
+
+        if "direction_mode" in settings:
+            dm = settings["direction_mode"]
+            if dm in ["Both", "Charge", "Discharge"]:
+                self.direction_mode = dm
+                self._direction_mode_btn.value = dm
+
+        if "cycle_mode" in settings:
+            cy_m = settings["cycle_mode"]
+            if cy_m in ["All", "One", "Pick..."]:
+                self.cycle_mode = cy_m
+                self._cycle_mode_btn.value = cy_m
+                self._update_cycle_stepper_visibility()
+
+        if "current_single_cycle" in settings:
+            self.current_single_cycle = int(settings["current_single_cycle"])
+            self._update_cycle_stepper_label()
+
+        if "pick_cycle_spec" in settings:
+            self.pick_cycle_spec = str(settings["pick_cycle_spec"])
+            self._pick_input.value = self.pick_cycle_spec
 
     def _init_actions_bar(self) -> None:
         """Initialize the bottom actions bar matching mockup 1."""

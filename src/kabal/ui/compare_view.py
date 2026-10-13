@@ -60,7 +60,6 @@ from kabal.core.analysis.profiles import (
 )
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
-from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
@@ -417,13 +416,13 @@ class CompareView:
         self.refresh()
 
     def _format_experiment_name(self, exp: dict[str, Any] | None, exp_id: str) -> str:
-        """Format display label for an experiment, preferring name when label is generic."""
+        """Format display label for an experiment."""
         if not exp:
             return exp_id
-        lbl = format_experiment_row_label(exp)
-        if lbl.startswith("Exp ") and exp.get("name"):
-            return str(exp["name"])
-        return lbl
+        if hasattr(self, "_label_map") and exp_id in self._label_map:
+            return self._label_map[exp_id]
+        from kabal.core.linking import format_base_experiment_label
+        return format_base_experiment_label(exp, exp_id)
 
     def set_layout_mode(self, mode: str) -> None:
         """Set layout mode ('Dashboard' or 'One plot') and sync widget."""
@@ -476,15 +475,23 @@ class CompareView:
             self._chips_bar.append(placeholder)
             return
 
+        compared_exps = (
+            [self.catalog.get_experiment(eid) for eid in self.selected_experiment_ids if self.catalog.get_experiment(eid)]
+            if self.catalog
+            else []
+        )
+        from kabal.core.linking import disambiguate_experiment_labels
+        self._label_map = disambiguate_experiment_labels(compared_exps)
+
         for idx, exp_id in enumerate(self.selected_experiment_ids):
             color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
             exp = self.catalog.get_experiment(exp_id) if self.catalog else None
             exp_label = self._format_experiment_name(exp, exp_id)
 
             chip_html = (
-                f"<span style='display:inline-flex; align-items:center; gap:8px; font-size:14px;'>"
-                f"<span style='width:10px; height:10px; border-radius:50%; background-color:{color};'></span>"
-                f"<span style='font-weight:500; color:#1c1d1f;'>{exp_label}</span>"
+                f"<span style='display:inline-flex; align-items:center; gap:8px; font-size:14px; max-width:260px;' title='{exp_label}'>"
+                f"<span style='width:10px; height:10px; border-radius:50%; background-color:{color}; flex-shrink:0;'></span>"
+                f"<span style='font-weight:500; color:#1c1d1f; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;'>{exp_label}</span>"
                 f"</span>"
             )
 
@@ -1370,6 +1377,14 @@ class CompareView:
             step_types = ("charge",)
         else:
             step_types = ("charge", "discharge")
+
+        compared_exps = (
+            [self.catalog.get_experiment(eid) for eid in self.selected_experiment_ids if self.catalog.get_experiment(eid)]
+            if self.catalog
+            else []
+        )
+        from kabal.core.linking import disambiguate_experiment_labels
+        self._label_map = disambiguate_experiment_labels(compared_exps)
 
         for exp_id in self.selected_experiment_ids:
             exp = self.catalog.get_experiment(exp_id) if self.catalog else None

@@ -15,6 +15,7 @@ import os
 import sys
 
 from kabal.logging import setup_logging
+from kabal.platform import disable_windows_quick_edit
 from kabal.ui.app import serve_app
 
 
@@ -35,6 +36,7 @@ def main() -> None:
     args = parser.parse_args()
 
     setup_logging()
+    disable_windows_quick_edit()
 
     in_codespaces = os.environ.get("CODESPACES", "").lower() == "true"
     show_browser = not args.no_browser and not in_codespaces

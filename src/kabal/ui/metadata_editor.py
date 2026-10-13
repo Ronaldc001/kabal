@@ -58,6 +58,12 @@ body, html, .bk-root {
     font-family: var(--font-mono) !important;
 }
 
+/* Suppress ONLY the disconnect notification toast from Bokeh & Panel */
+.notyf__toast.notyf__disconnect,
+.notyf__disconnect {
+    display: none !important;
+}
+
 /* Typography Scale */
 .kabal-page-title {
     font-family: var(--font-ui);
@@ -673,7 +679,45 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
-        # 1.4 Potentiostat Channel
+        # 1.4 Description
+        desc_val = exp.get("description") or ""
+        desc_input = pn.widgets.TextInput(
+            name="Description",
+            value=desc_val,
+            placeholder="e.g. 1-1M, CTRL...",
+            sizing_mode="stretch_width",
+        )
+
+        def on_desc_change(event: Any) -> None:
+            new_val = event.new.strip() if event.new else ""
+            self.catalog.update_experiment(
+                exp_id,
+                description=new_val,
+            )
+            from kabal.core.linking import format_experiment_display_name
+            new_name = format_experiment_display_name(
+                batch=exp.get("batch"),
+                cell_id=exp.get("cell_id"),
+                description=new_val,
+                notebook_id=exp.get("notebook_id"),
+                fallback=f"Experiment {exp_id}",
+            )
+            self.catalog.update_experiment(exp_id, name=new_name)
+            self._show_toast()
+            self.refresh()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        desc_input.param.watch(on_desc_change, "value")
+        desc_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Filename experiment description (free-form)</div>")
+        desc_container = pn.Column(
+            desc_input,
+            desc_subtext,
+            css_classes=["kabal-field-container", "kabal-field-normal"],
+            sizing_mode="stretch_width",
+        )
+
+        # 1.5 Potentiostat Channel
         channel_input = pn.widgets.TextInput(
             name="Potentiostat Channel",
             value=str(exp.get("channel") or ""),
@@ -791,6 +835,7 @@ class MetadataEditor(param.Parameterized):
             nb_container,
             batch_container,
             cell_container,
+            desc_container,
             channel_container,
             start_date_container,
             ref_container,

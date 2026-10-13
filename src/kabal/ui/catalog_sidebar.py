@@ -27,15 +27,18 @@ from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
 
-EXP_ROW_BTN_CSS = """
+EXP_ROW_LABEL_CSS = """
 :host, .bk-btn, .bk-btn-label {
-    white-space: pre-line !important;
     text-align: left !important;
     display: block !important;
-    line-height: 1.35 !important;
+    line-height: 1.4 !important;
     width: 100% !important;
-    font-size: 13px !important;
-    color: #5b5e64 !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    color: #1c1d1f !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
 }
 .bk-btn {
     background: transparent !important;
@@ -43,11 +46,32 @@ EXP_ROW_BTN_CSS = """
     box-shadow: none !important;
     padding: 0 !important;
     margin: 0 !important;
+    min-height: unset !important;
+    height: auto !important;
 }
-.bk-btn-label::first-line {
-    font-size: 14.5px !important;
-    font-weight: 600 !important;
-    color: #1c1d1f !important;
+"""
+
+EXP_ROW_DESC_CSS = """
+:host, .bk-btn, .bk-btn-label {
+    text-align: left !important;
+    display: block !important;
+    line-height: 1.3 !important;
+    width: 100% !important;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    color: #6b6e74 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+}
+.bk-btn {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    min-height: unset !important;
+    height: auto !important;
 }
 """
 
@@ -87,28 +111,14 @@ BATCH_HEADER_BTN_CSS = """
 """
 
 
-def format_experiment_row_label(exp: dict[str, Any]) -> str:
-    """Format clean row label: strictly {notebook_id} · {cell} or {batch} · {cell}.
+def format_experiment_row_label(
+    exp: dict[str, Any],
+    all_experiments: list[dict[str, Any]] | None = None,
+) -> str:
+    """Format clean base row label: 'B22 · ZQ6' (or with notebook_id if present)."""
+    from kabal.core.linking import format_base_experiment_label
 
-    Data Rule 1: Display names and rows NEVER contain values from filenames
-    other than batch and cell_id.
-    """
-    nb = exp.get("notebook_id")
-    batch = exp.get("batch")
-    cell = exp.get("cell_id")
-    exp_id = exp.get("experiment_id", "")
-
-    if nb and cell:
-        return f"{nb} · {cell}"
-    if nb:
-        return nb
-    if batch and cell:
-        return f"{batch} · {cell}"
-    if cell:
-        return cell
-    if batch:
-        return batch
-    return f"Exp {exp_id}"
+    return format_base_experiment_label(exp)
 
 
 class CatalogSidebar(param.Parameterized):
@@ -413,6 +423,7 @@ class CatalogSidebar(param.Parameterized):
             role = (exp.get("cell_role") or "active").lower()
             role_ok = (self.cell_role_filter == "All") or (role == self.cell_role_filter.lower())
 
+            matches_filter = False
             for m in members:
                 ds = self.catalog.get_dataset(m["dataset_id"])
                 if not ds:
@@ -434,6 +445,10 @@ class CatalogSidebar(param.Parameterized):
                 )
             )
             return
+
+        from kabal.core.linking import disambiguate_experiment_labels
+
+        self._label_map = disambiguate_experiment_labels(filtered_experiments)
 
         # Grouping
         if self.group_by == "Batch":
@@ -540,26 +555,7 @@ class CatalogSidebar(param.Parameterized):
         is_compared = (exp_id in self.compared_experiment_ids)
 
         clean_label = format_experiment_row_label(exp)
-        start_date = exp.get("start_date") or "—"  # Rule 4: start date
-
-        members = self.catalog.get_experiment_members(exp_id) if self.catalog else []
-        file_count = len(members)
-
-        # Check for missing mass on the experiment (Part A)
-        is_control = (exp.get("cell_role") or "active") == "control"
-        active_mass = exp.get("active_mass_g")
-        has_missing_mass = (not is_control) and (active_mass is None or active_mass <= 0)
-
-        # Status text for line 2
-        status_parts = []
-        if start_date and start_date != "—":
-            status_parts.append(start_date)
-        if has_missing_mass:
-            status_parts.append("⚠ Missing mass")
-        status_parts.append(f"📄 {file_count}")
-        line2_str = " · ".join(status_parts) if status_parts else "—"
-
-        tooltip_text = f"{clean_label}\n{line2_str}"
+        desc = (exp.get("description") or "").strip("_-")
 
         # Comparison Checkbox inside row
         chk = pn.widgets.Checkbox(
@@ -574,35 +570,56 @@ class CatalogSidebar(param.Parameterized):
 
         chk.param.watch(on_chk_change, "value")
 
-        # Two-line clickable button covering the row
-        exp_btn = pn.widgets.Button(
-            name=f"{clean_label}\n{line2_str}",
-            description=tooltip_text,
-            button_type="default",
-            sizing_mode="stretch_width",
-            stylesheets=[EXP_ROW_BTN_CSS],
-            styles={
-                "text-align": "left",
-                "font-size": "14px",
-                "font-weight": "600" if is_active else "500",
-                "background": "transparent",
-                "border": "none",
-                "padding": "0",
-                "margin": "0",
-                "overflow": "hidden",
-                "text-overflow": "ellipsis",
-                "line-height": "1.35",
-                "min-height": "40px",
-                "color": "#1c1d1f",
-            },
-        )
-
         def on_exp_click(_event: Any, eid=exp_id) -> None:
             self.set_active_experiment(eid)
             if self.on_inspector_changed:
                 self.on_inspector_changed(eid, "experiment")
 
-        exp_btn.on_click(on_exp_click)
+        # Line 1: bold label (14 px, 600, #1c1d1f)
+        label_btn = pn.widgets.Button(
+            name=clean_label,
+            description=clean_label,
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[EXP_ROW_LABEL_CSS],
+            styles={
+                "text-align": "left",
+                "background": "transparent",
+                "border": "none",
+                "padding": "0",
+                "margin": "0",
+                "overflow": "hidden",
+            },
+        )
+        label_btn.on_click(on_exp_click)
+
+        content_items: list[Any] = [label_btn]
+        # Line 2: description in muted grey (13 px, 400, #6b6e74, ellipsis)
+        if desc:
+            desc_btn = pn.widgets.Button(
+                name=desc,
+                description=desc,
+                button_type="default",
+                sizing_mode="stretch_width",
+                stylesheets=[EXP_ROW_DESC_CSS],
+                styles={
+                    "text-align": "left",
+                    "background": "transparent",
+                    "border": "none",
+                    "padding": "0",
+                    "margin": "0",
+                    "overflow": "hidden",
+                },
+            )
+            desc_btn.on_click(on_exp_click)
+            content_items.append(desc_btn)
+
+        content_col = pn.Column(
+            *content_items,
+            sizing_mode="stretch_width",
+            margin=0,
+            styles={"gap": "1px", "overflow": "hidden"},
+        )
 
         row_classes = ["kabal-exp-row"]
         if is_active:
@@ -610,7 +627,7 @@ class CatalogSidebar(param.Parameterized):
 
         row = pn.Row(
             chk,
-            exp_btn,
+            content_col,
             sizing_mode="stretch_width",
             css_classes=row_classes,
             styles={

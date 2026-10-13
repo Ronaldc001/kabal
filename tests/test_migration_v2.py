@@ -175,9 +175,9 @@ def test_migration_v1_to_v2_backup_and_conflict_handling(tmp_path: Path):
     # 1. Assert backup file exists
     assert backup_file.exists(), "Pre-migration backup file '<name>.v1.bak.batdb' was not created!"
 
-    # 2. Assert schema version is 2
+    # 2. Assert schema version is updated
     assert db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
-    assert "Project migrated to schema v2" in (db.migration_message or "")
+    assert f"Project migrated to schema v{CURRENT_SCHEMA_VERSION}" in (db.migration_message or "")
 
     # 3. Assert single source of truth: cell metadata columns dropped from datasets
     cursor = db.connection.execute(

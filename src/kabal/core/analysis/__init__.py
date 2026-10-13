@@ -12,6 +12,7 @@ from kabal.core.analysis.profiles import (
     ProfileTraceData,
     get_default_cycle_selection,
     lttb_downsample,
+    min_max_decimate,
     parse_cycle_spec,
     prepare_profile_series,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "estimate_voltage_resolution",
     "get_default_cycle_selection",
     "lttb_downsample",
+    "min_max_decimate",
     "parse_cycle_spec",
     "prepare_dqdv_series",
     "prepare_profile_series",

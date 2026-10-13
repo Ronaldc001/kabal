@@ -515,6 +515,7 @@ class ImportService:
                     exp_name = format_experiment_display_name(
                         batch=grp.batch,
                         cell_id=grp.cell_id,
+                        description=grp.description,
                         notebook_id=grp.notebook_id,
                         fallback=f"Experiment {exp_id}",
                     )
@@ -533,6 +534,7 @@ class ImportService:
                     cell_id=grp.cell_id,
                     cell_id_source=grp.cell_id_source,
                     cell_id_confirmed=grp.cell_id_confirmed,
+                    description=grp.description,
                     channel=grp.channel,
                     start_date=grp.start_date,
                     start_date_source=grp.start_date_source,

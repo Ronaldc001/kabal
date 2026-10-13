@@ -227,6 +227,7 @@ def test_real_ses08_experiment_linking_and_merging(tmp_path: Path):
     assert exp.cell_id == "XCL08"
     assert exp.channel == 4
     assert exp.name == "B24 · XCL08 · 2026-09-22"
+    assert exp.description == "CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite"
     assert exp.experiment_id.startswith("EXP-")
     assert "Composite_XCL08" in exp.base_name
     assert not exp.is_ambiguous

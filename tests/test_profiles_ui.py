@@ -82,6 +82,12 @@ def test_build_profile_figure_single_experiment_colorbar():
     assert cb_traces[0].marker.cmin == 1
     assert cb_traces[0].marker.cmax == 3
 
+    cb_obj = cb_traces[0].marker.colorbar
+    assert cb_obj.title.text == "Cycle"
+    assert cb_obj.title.side == "top"
+    assert cb_obj.len == 0.80
+    assert fig.layout.margin.t >= 30
+
     # Viridis truncated: verify max color in palette is not pale yellow (e.g. not #fde725)
     last_col = VIRIDIS_TRUNCATED[-1].lower()
     assert last_col != "#fde725"
