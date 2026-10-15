@@ -27,11 +27,12 @@ from kabal.core.detect import detect_file_format
 from kabal.core.linking import (
     FORMAT_PRIORITY,
     check_is_duplicate,
+    check_is_extension,
     extract_filename_metadata,
     group_datasets_into_experiments,
     parse_datetime_flexible,
 )
-from kabal.core.model import TIME_COL, DatasetMetadata
+from kabal.core.model import CYCLE_COL, TIME_COL, DatasetMetadata
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
 from kabal.storage.catalog import CatalogManager
@@ -49,11 +50,13 @@ class ImportResult:
     duplicate_dataset_ids: list[str] = field(default_factory=list)
     skipped_file_hashes: list[str] = field(default_factory=list)
     imported_files: list[str] = field(default_factory=list)
+    updated_files: list[str] = field(default_factory=list)
     skipped_files: list[str] = field(default_factory=list)
     failed_files: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     rebuilt_merged_experiment_ids: list[str] = field(default_factory=list)
     duplicate_matches: list[dict[str, Any]] = field(default_factory=list)
+    update_matches: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def total_imported(self) -> int:
@@ -61,10 +64,13 @@ class ImportResult:
         return len(self.imported_dataset_ids) + len(self.duplicate_dataset_ids)
 
     def status_summary(self) -> str:
-        """Honest summary in standard format: 'Imported X files, Y skipped, Z failed'."""
+        """Honest summary in standard format: 'Imported X files, Y updated, Z skipped, W failed'."""
         x = len(self.imported_files)
+        u = len(self.updated_files)
         y = len(self.skipped_files)
         z = len(self.failed_files)
+        if u > 0:
+            return f"Imported {x} files, {u} updated, {y} skipped, {z} failed"
         return f"Imported {x} files, {y} skipped, {z} failed"
 
     def details_list(self) -> list[str]:
@@ -74,6 +80,13 @@ class ImportResult:
             details.append("Failures:")
             for fn, reason in self.failed_files:
                 details.append(f"  • {fn}: {reason}")
+        if self.updated_files:
+            details.append("Updated (extended files):")
+            for m in self.update_matches:
+                details.append(
+                    f"  • {m['new_filename']}: +{m['added_points']} points / +{m['added_cycles']} cycles "
+                    f"for '{m['matched_source_filename']}' in '{m['matched_experiment_name']}'"
+                )
         if self.skipped_files:
             details.append("Skipped (duplicates):")
             for fn in self.skipped_files:
@@ -119,6 +132,12 @@ class ImportService:
                 DELETE FROM raw_files
                 WHERE file_hash NOT IN (
                     SELECT DISTINCT file_hash FROM datasets WHERE file_hash IS NOT NULL
+                )
+                AND filename NOT IN (
+                    SELECT json_extract_string(header_extra_json, '$.loop_filename')
+                    FROM datasets
+                    WHERE header_extra_json IS NOT NULL
+                      AND json_extract_string(header_extra_json, '$.loop_filename') IS NOT NULL
                 )
                 """
             )
@@ -253,6 +272,103 @@ class ImportService:
 
         return None
 
+    def _find_existing_value_extension(
+        self, df: pd.DataFrame, meta: DatasetMetadata, path: Path
+    ) -> dict[str, Any] | None:
+        """Check if df is an extended continuation of an existing dataset in the database."""
+        if df is None or df.empty or TIME_COL not in df.columns:
+            return None
+
+        n_pts1 = len(df)
+        new_dt = parse_datetime_flexible(
+            (meta.header_extra.get("started") if meta.header_extra else None)
+            or (meta.header_extra.get("startdate") if meta.header_extra else None)
+            or (meta.header_extra.get("acquisition_started_on") if meta.header_extra else None)
+            or (meta.header_extra.get("timestamp") if meta.header_extra else None)
+        )
+
+        existing_datasets = self.catalog.list_datasets()
+        if not existing_datasets:
+            return None
+
+        for ex_ds in existing_datasets:
+            if ex_ds.get("is_merged"):
+                continue
+
+            ex_id = ex_ds["dataset_id"]
+
+            # 1. Technique compatibility
+            ex_tech = (ex_ds.get("technique") or "").lower()
+            new_tech = (meta.technique or "").lower()
+            if ex_tech and new_tech and ex_tech not in ("unknown", "") and new_tech not in ("unknown", ""):
+                cycling_set = {"cycling", "mb", "gcpl", "cyc"}
+                if (ex_tech in cycling_set) != (new_tech in cycling_set):
+                    continue
+
+            # 2. Absolute start datetime consistency (when known on both)
+            ex_meta = self.catalog.get_dataset_metadata(ex_id)
+            ex_dt = parse_datetime_flexible(
+                (ex_meta.header_extra.get("started") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("startdate") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("acquisition_started_on") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("timestamp") if ex_meta and ex_meta.header_extra else None)
+            )
+            if new_dt is not None and ex_dt is not None and new_dt.date() != ex_dt.date():
+                continue
+
+            # 3. Timeseries point count bound from DuckDB
+            bounds = self.db.connection.execute(
+                "SELECT count(*) FROM timeseries WHERE dataset_id = ?",
+                [ex_id],
+            ).fetchone()
+            if not bounds:
+                continue
+
+            n_pts2 = int(bounds[0])
+            if n_pts2 == 0 or n_pts1 <= n_pts2:
+                continue
+
+            # 4. First N points value comparison
+            ex_df = self.catalog.get_timeseries(ex_id)
+            if ex_df is None or ex_df.empty:
+                continue
+
+            if check_is_extension(df, ex_df):
+                exp_row = self.db.connection.execute(
+                    """
+                    SELECT e.experiment_id, e.name, e.start_date
+                    FROM experiment_members em
+                    JOIN experiments e ON em.experiment_id = e.experiment_id
+                    WHERE em.dataset_id = ?
+                    LIMIT 1
+                    """,
+                    [ex_id],
+                ).fetchone()
+                matched_exp_id = exp_row[0] if exp_row else "unknown"
+                matched_exp_name = exp_row[1] if exp_row else matched_exp_id
+
+                added_points = n_pts1 - n_pts2
+                new_cyc = int(df[CYCLE_COL].max()) if CYCLE_COL in df.columns else 0
+                ex_cyc = int(ex_df[CYCLE_COL].max()) if CYCLE_COL in ex_df.columns else 0
+                added_cycles = max(0, new_cyc - ex_cyc)
+
+                return {
+                    "type": "extension",
+                    "new_filename": path.name,
+                    "new_path": path,
+                    "new_metadata": meta,
+                    "matched_dataset_id": ex_id,
+                    "matched_source_filename": ex_ds.get("source_filename") or ex_ds.get("name") or ex_id,
+                    "matched_experiment_id": matched_exp_id,
+                    "matched_experiment_name": matched_exp_name,
+                    "added_points": added_points,
+                    "added_cycles": added_cycles,
+                    "stored_points": n_pts2,
+                    "new_points": n_pts1,
+                }
+
+        return None
+
     def use_file_as_source(self, duplicate_match: dict[str, Any]) -> dict[str, Any]:
         """Replace existing dataset with the higher-fidelity duplicate file and update experiment metadata."""
         dataset_id = duplicate_match["matched_dataset_id"]
@@ -284,6 +400,7 @@ class ImportService:
         sample_id: str | None = None,
         batch_id: str | None = None,
         skip_hash_duplicates: bool = True,
+        skip_format_duplicates: bool = False,
         gap_threshold_hours: float = 48.0,
     ) -> ImportResult:
         """Import a batch of files into the project database transactionally.
@@ -399,6 +516,22 @@ class ImportService:
             if sample_id and not meta.sample_id:
                 meta.sample_id = sample_id
 
+            # Check for extended continuation of an existing dataset in the project
+            matched_ext = self._find_existing_value_extension(df, meta, path)
+            if matched_ext is not None:
+                raw_blobs.pop(file_hash, None)
+                self.replace_dataset_file(matched_ext["matched_dataset_id"], path)
+                result.updated_files.append(path.name)
+                result.update_matches.append(matched_ext)
+                update_msg = (
+                    f"Updated file '{path.name}': +{matched_ext['added_points']} points / "
+                    f"+{matched_ext['added_cycles']} cycles for existing dataset '{matched_ext['matched_source_filename']}' "
+                    f"in Experiment '{matched_ext['matched_experiment_name']}'"
+                )
+                result.warnings.append(update_msg)
+                logger.info(update_msg)
+                continue
+
             # Check value-based duplicate against datasets ALREADY in the project
             matched_dup = self._find_existing_value_duplicate(df, meta, path)
             if matched_dup is not None:
@@ -463,7 +596,7 @@ class ImportService:
                             if loop_warns:
                                 d_meta.parser_warnings.extend(loop_warns)
                                 result.warnings.extend(loop_warns)
-                            self.catalog.update_dataset(
+                            self.catalog.update_dataset_metadata(
                                 d_id,
                                 header_extra_json=json.dumps(d_meta.header_extra),
                                 parser_warnings_json=json.dumps(d_meta.parser_warnings),
@@ -483,6 +616,13 @@ class ImportService:
         groups = group_datasets_into_experiments(
             parsed_items, gap_threshold_hours=gap_threshold_hours
         )
+
+        # Remove skipped format duplicates from raw_blobs so they are not inserted into raw_files
+        if skip_format_duplicates:
+            for grp in groups:
+                for mem in grp.members:
+                    if mem.is_duplicate and mem.metadata.file_hash:
+                        raw_blobs.pop(mem.metadata.file_hash, None)
 
         # 3. Transactional database commit: raw_files + experiments + datasets + timeseries
         self.db.connection.execute("BEGIN TRANSACTION")
@@ -545,6 +685,9 @@ class ImportService:
                     active_mass_g=grp.active_mass_g,
                     active_mass_source=grp.active_mass_source,
                     active_mass_confirmed=grp.active_mass_confirmed,
+                    characteristic_mass_g=grp.characteristic_mass_g,
+                    characteristic_mass_source=grp.characteristic_mass_source,
+                    characteristic_mass_confirmed=grp.characteristic_mass_confirmed,
                     composite_mass_g=grp.composite_mass_g,
                     composite_mass_source=grp.composite_mass_source,
                     composite_mass_confirmed=grp.composite_mass_confirmed,
@@ -563,8 +706,14 @@ class ImportService:
                     conflict_warnings=grp.conflict_warnings,
                 )
 
-                # Store members
+                # Store members (skip intra-batch duplicates if requested)
                 for mem in grp.members:
+                    if mem.is_duplicate and skip_format_duplicates:
+                        logger.info("Will skip duplicate format in batch: %s", mem.metadata.source_filename)
+                        if mem.metadata.source_filename:
+                            result.skipped_files.append(mem.metadata.source_filename)
+                        continue
+
                     ds_id = mem.dataset_id
                     if mem.metadata.notes is None:
                         mem.metadata.notes = ""
@@ -614,6 +763,7 @@ class ImportService:
             self.db.connection.execute("ROLLBACK")
             raise
 
+        self.cleanup_orphan_raw_files()
         self.db.checkpoint()
         return result
 
@@ -693,8 +843,23 @@ class ImportService:
                     active_mass_confirmed=mass_confirmed,
                 )
 
+        # 1b. Characteristic mass
+        if exp and (exp.get("characteristic_mass_confirmed") or exp.get("characteristic_mass_source") == "user"):
+            char_mass_g = exp.get("characteristic_mass_g")
+            user_preserved["characteristic_mass_g"] = char_mass_g
+        else:
+            char_mass_g = new_meta.characteristic_mass_g
+            char_mass_source = "file" if char_mass_g is not None else "none"
+            if exp_id and char_mass_g is not None:
+                self.catalog.update_experiment(
+                    exp_id,
+                    characteristic_mass_g=char_mass_g,
+                    characteristic_mass_source=char_mass_source,
+                    characteristic_mass_confirmed=False,
+                )
+
         # 2. Area
-        if exp and exp.get("area_cm2") is not None:
+        if exp and exp.get("area_cm2") is not None and (exp.get("area_confirmed") or exp.get("area_source") == "user"):
             area_cm2 = exp.get("area_cm2")
             user_preserved["area_cm2"] = area_cm2
         else:
@@ -703,13 +868,22 @@ class ImportService:
                 self.catalog.update_experiment(exp_id, area_cm2=area_cm2)
 
         # 3. Theoretical capacity
-        if exp and exp.get("theoretical_capacity_mAh_g") is not None:
+        if exp and exp.get("theoretical_capacity_mAh_g") is not None and (exp.get("theoretical_capacity_confirmed") or exp.get("theoretical_capacity_source") == "user"):
             theo_cap = exp.get("theoretical_capacity_mAh_g")
             user_preserved["theoretical_capacity_mAh_g"] = theo_cap
         else:
             theo_cap = new_meta.theoretical_capacity_mAh_g
             if exp_id and theo_cap is not None:
                 self.catalog.update_experiment(exp_id, theoretical_capacity_mAh_g=theo_cap)
+
+        # 3b. Nominal capacity
+        if exp and exp.get("nominal_capacity_mAh") is not None and (exp.get("nominal_capacity_confirmed") or exp.get("nominal_capacity_source") == "user"):
+            nom_cap = exp.get("nominal_capacity_mAh")
+            user_preserved["nominal_capacity_mAh"] = nom_cap
+        else:
+            nom_cap = new_meta.nominal_capacity_mAh
+            if exp_id and nom_cap is not None:
+                self.catalog.update_experiment(exp_id, nominal_capacity_mAh=nom_cap)
 
         # 4. Notes
         notes = (exp.get("notes") if exp else "") or old_ds.get("notes") or ""

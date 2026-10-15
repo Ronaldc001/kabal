@@ -27,6 +27,7 @@ from kabal.core.linking import (
 )
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
+from kabal.storage.schema import CURRENT_SCHEMA_VERSION
 from kabal.storage.service import ImportService
 from kabal.ui.plot_style import format_plot_legend_name
 
@@ -372,8 +373,8 @@ def test_migration_v2_to_v3_with_backup(tmp_path: Path):
     backup_file = tmp_path / "project_v2.v2.bak.batdb"
     assert backup_file.exists(), f"Backup file {backup_file} was not created!"
 
-    # 2. Assert schema version upgraded to 3
-    assert db.get_meta("schema_version") == "3"
+    # 2. Assert schema version upgraded to CURRENT_SCHEMA_VERSION
+    assert db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
 
     # 3. Assert description was backfilled from source_filename and name is NOT rewritten
     catalog = CatalogManager(db)

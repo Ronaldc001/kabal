@@ -297,12 +297,79 @@ class CatalogManager:
         return b
 
     def delete_batch(self, batch_id: str, confirm: bool = False) -> bool:
-        """Delete batch by batch_id. Requires confirm=True."""
+        """Permanently delete batch, all its experiments, member datasets, timeseries, and raw files. Requires confirm=True."""
         if not confirm:
             raise ValueError("Batch deletion requires explicit confirmation (confirm=True).")
-        self.con.execute("UPDATE datasets SET batch_id = NULL WHERE batch_id = ?", [batch_id])
-        self.con.execute("DELETE FROM batches WHERE batch_id = ?", [batch_id])
-        return True
+
+        b = self.get_batch(batch_id)
+        b_name = b["name"] if b else batch_id
+
+        in_tx = False
+        try:
+            self.con.execute("BEGIN TRANSACTION")
+            in_tx = True
+
+            # 1. Find all experiments for this batch (by batch name or batch_id)
+            exp_rows = self.con.execute(
+                "SELECT experiment_id, merged_dataset_id FROM experiments WHERE batch = ? OR batch = ?",
+                [batch_id, b_name],
+            ).fetchall()
+
+            for exp_id, merged_id in exp_rows:
+                # Get member datasets
+                mem_rows = self.con.execute(
+                    "SELECT dataset_id FROM experiment_members WHERE experiment_id = ?", [exp_id]
+                ).fetchall()
+                for (ds_id,) in mem_rows:
+                    other_count = self.con.execute(
+                        "SELECT count(*) FROM experiment_members WHERE dataset_id = ? AND experiment_id != ?",
+                        [ds_id, exp_id],
+                    ).fetchone()[0]
+                    if other_count == 0:
+                        self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
+                        self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
+
+                if merged_id:
+                    self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [merged_id])
+                    self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [merged_id])
+
+                self.con.execute("DELETE FROM experiment_members WHERE experiment_id = ?", [exp_id])
+                self.con.execute("DELETE FROM experiments WHERE experiment_id = ?", [exp_id])
+
+            # 2. Delete any remaining datasets assigned to this batch_id
+            ds_rows = self.con.execute(
+                "SELECT dataset_id FROM datasets WHERE batch_id = ?", [batch_id]
+            ).fetchall()
+            for (ds_id,) in ds_rows:
+                self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
+                self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [ds_id])
+                self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
+
+            # 3. Delete batch record
+            self.con.execute("DELETE FROM batches WHERE batch_id = ? OR name = ?", [batch_id, b_name])
+
+            # 4. Clean up orphan raw files
+            self.con.execute(
+                """
+                DELETE FROM raw_files
+                WHERE file_hash NOT IN (
+                    SELECT DISTINCT file_hash FROM datasets WHERE file_hash IS NOT NULL
+                )
+                AND filename NOT IN (
+                    SELECT json_extract_string(header_extra_json, '$.loop_filename')
+                    FROM datasets
+                    WHERE header_extra_json IS NOT NULL
+                      AND json_extract_string(header_extra_json, '$.loop_filename') IS NOT NULL
+                )
+                """
+            )
+
+            self.con.execute("COMMIT")
+            return True
+        except Exception:
+            if in_tx:
+                self.con.execute("ROLLBACK")
+            raise
 
     # =========================================================================
     # Experiments CRUD
@@ -332,6 +399,9 @@ class CatalogManager:
         active_mass_g: float | None = None,
         active_mass_source: str = "none",
         active_mass_confirmed: bool = False,
+        characteristic_mass_g: float | None = None,
+        characteristic_mass_source: str = "none",
+        characteristic_mass_confirmed: bool = False,
         composite_mass_g: float | None = None,
         composite_mass_source: str = "none",
         composite_mass_confirmed: bool = False,
@@ -380,6 +450,7 @@ class CatalogManager:
                 description, channel, start_date, start_date_source, start_date_confirmed,
                 merged_dataset_id, link_confidence, is_ambiguous, notes,
                 active_mass_g, active_mass_source, active_mass_confirmed,
+                characteristic_mass_g, characteristic_mass_source, characteristic_mass_confirmed,
                 composite_mass_g, composite_mass_source, composite_mass_confirmed,
                 active_fraction, area_cm2, area_source, area_confirmed,
                 theoretical_capacity_mAh_g, theoretical_capacity_source, theoretical_capacity_confirmed,
@@ -388,7 +459,7 @@ class CatalogManager:
                 reference_electrode, reference_electrode_source, reference_electrode_confirmed,
                 conflict_warnings_json,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -413,6 +484,9 @@ class CatalogManager:
                 active_mass_g,
                 active_mass_source,
                 active_mass_confirmed,
+                characteristic_mass_g,
+                characteristic_mass_source,
+                characteristic_mass_confirmed,
                 composite_mass_g,
                 composite_mass_source,
                 composite_mass_confirmed,
@@ -575,7 +649,7 @@ class CatalogManager:
         return exp
 
     def delete_experiment(self, experiment_id: str, confirm: bool = False) -> bool:
-        """Delete an experiment and its membership links. Requires confirm=True."""
+        """Permanently delete an experiment, member datasets, timeseries, and raw files. Requires confirm=True."""
         if not confirm:
             raise ValueError("Experiment deletion requires explicit confirmation (confirm=True).")
 
@@ -583,18 +657,63 @@ class CatalogManager:
         if not exp:
             return False
 
-        # If there is a merged dataset, delete it
-        merged_id = exp.get("merged_dataset_id")
-        if merged_id:
-            self.delete_dataset(merged_id, confirm=True)
+        in_tx = False
+        try:
+            self.con.execute("BEGIN TRANSACTION")
+            in_tx = True
 
-        self.con.execute(
-            "DELETE FROM experiment_members WHERE experiment_id = ?", [experiment_id]
-        )
-        self.con.execute(
-            "DELETE FROM experiments WHERE experiment_id = ?", [experiment_id]
-        )
-        return True
+            # 1. Get member datasets
+            mem_rows = self.con.execute(
+                "SELECT dataset_id FROM experiment_members WHERE experiment_id = ?", [experiment_id]
+            ).fetchall()
+            member_ds_ids = [r[0] for r in mem_rows]
+
+            # 2. For each member dataset, if not part of another experiment, delete timeseries & dataset
+            for ds_id in member_ds_ids:
+                other_count = self.con.execute(
+                    "SELECT count(*) FROM experiment_members WHERE dataset_id = ? AND experiment_id != ?",
+                    [ds_id, experiment_id],
+                ).fetchone()[0]
+                if other_count == 0:
+                    self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
+                    self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
+
+            # 3. If there is a merged dataset, delete it
+            merged_id = exp.get("merged_dataset_id")
+            if merged_id:
+                self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [merged_id])
+                self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [merged_id])
+
+            # 4. Delete membership links and experiment row
+            self.con.execute(
+                "DELETE FROM experiment_members WHERE experiment_id = ?", [experiment_id]
+            )
+            self.con.execute(
+                "DELETE FROM experiments WHERE experiment_id = ?", [experiment_id]
+            )
+
+            # 5. Clean up orphan raw files
+            self.con.execute(
+                """
+                DELETE FROM raw_files
+                WHERE file_hash NOT IN (
+                    SELECT DISTINCT file_hash FROM datasets WHERE file_hash IS NOT NULL
+                )
+                AND filename NOT IN (
+                    SELECT json_extract_string(header_extra_json, '$.loop_filename')
+                    FROM datasets
+                    WHERE header_extra_json IS NOT NULL
+                      AND json_extract_string(header_extra_json, '$.loop_filename') IS NOT NULL
+                )
+                """
+            )
+
+            self.con.execute("COMMIT")
+            return True
+        except Exception:
+            if in_tx:
+                self.con.execute("ROLLBACK")
+            raise
 
     # =========================================================================
     # Experiment Members
@@ -904,15 +1023,70 @@ class CatalogManager:
             raise ValueError(f"Dataset not found after update: {dataset_id}")
         return ds
 
+    # Alias for convenience and backwards compatibility
+    update_dataset = update_dataset_metadata
+
     def delete_dataset(self, dataset_id: str, confirm: bool = False) -> bool:
-        """Delete dataset and its timeseries. Requires confirm=True."""
+        """Permanently delete dataset, its timeseries, and orphan raw files. Requires confirm=True."""
         if not confirm:
             raise ValueError("Dataset deletion requires explicit confirmation (confirm=True).")
 
-        self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
-        self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [dataset_id])
-        self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [dataset_id])
-        return True
+        ds = self.get_dataset(dataset_id)
+        if not ds:
+            return False
+
+        in_tx = False
+        try:
+            self.con.execute("BEGIN TRANSACTION")
+            in_tx = True
+
+            # Find experiments this dataset belonged to
+            exp_rows = self.con.execute(
+                "SELECT DISTINCT experiment_id FROM experiment_members WHERE dataset_id = ?", [dataset_id]
+            ).fetchall()
+            exp_ids = [r[0] for r in exp_rows]
+
+            # Clear duplicate references pointing to this dataset
+            self.con.execute(
+                "UPDATE experiment_members SET is_duplicate = FALSE, duplicate_of_id = NULL WHERE duplicate_of_id = ?",
+                [dataset_id],
+            )
+
+            self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
+            self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [dataset_id])
+            self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [dataset_id])
+
+            # Clean up orphan raw files
+            self.con.execute(
+                """
+                DELETE FROM raw_files
+                WHERE file_hash NOT IN (
+                    SELECT DISTINCT file_hash FROM datasets WHERE file_hash IS NOT NULL
+                )
+                AND filename NOT IN (
+                    SELECT json_extract_string(header_extra_json, '$.loop_filename')
+                    FROM datasets
+                    WHERE header_extra_json IS NOT NULL
+                      AND json_extract_string(header_extra_json, '$.loop_filename') IS NOT NULL
+                )
+                """
+            )
+
+            self.con.execute("COMMIT")
+            in_tx = False
+
+            # Rebuild merged cycling dataset if any experiment was affected
+            for exp_id in exp_ids:
+                try:
+                    self.rebuild_experiment_merged_dataset(exp_id)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Could not rebuild merged dataset for %s after dataset deletion: %s", exp_id, e)
+
+            return True
+        except Exception:
+            if in_tx:
+                self.con.execute("ROLLBACK")
+            raise
 
     # =========================================================================
     # Timeseries Storage & Retrieval
@@ -1026,6 +1200,8 @@ class CatalogManager:
             if df.empty:
                 continue
             tech = m_info.get("technique") or meta.technique
+            if (tech or "").lower() not in ("cycling", "mb", "gcpl", "cyc"):
+                continue
             t_start = float(df[TIME_COL].iloc[0]) if len(df) > 0 else 0.0
             t_end = float(df[TIME_COL].iloc[-1]) if len(df) > 0 else 0.0
             exp_mem = ExperimentMember(
@@ -1033,7 +1209,7 @@ class CatalogManager:
                 metadata=meta,
                 df=df,
                 sequence_index=m_info.get("sequence_order"),
-                technique=tech,
+                technique="cycling",
                 t_start_s=t_start,
                 t_end_s=t_end,
             )
@@ -1047,7 +1223,11 @@ class CatalogManager:
             return None
 
         # Merge using core/linking
-        merged = merge_experiment_cycling(cycling_members)
+        try:
+            merged = merge_experiment_cycling(cycling_members)
+        except Exception:
+            logger.exception("Failed to merge cycling members for experiment %s", experiment_id)
+            raise
         if merged is not None:
 
             merged_df, merged_meta = merged

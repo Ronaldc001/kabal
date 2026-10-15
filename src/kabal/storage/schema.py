@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 5
 
 
 class DatabaseVersionError(Exception):
@@ -91,6 +91,9 @@ SCHEMA_TABLE_STATEMENTS = [
         active_mass_g DOUBLE,
         active_mass_source VARCHAR DEFAULT 'none',
         active_mass_confirmed BOOLEAN DEFAULT FALSE,
+        characteristic_mass_g DOUBLE,
+        characteristic_mass_source VARCHAR DEFAULT 'none',
+        characteristic_mass_confirmed BOOLEAN DEFAULT FALSE,
         composite_mass_g DOUBLE,
         composite_mass_source VARCHAR DEFAULT 'none',
         composite_mass_confirmed BOOLEAN DEFAULT FALSE,
@@ -196,13 +199,16 @@ def init_database_schema(con: duckdb.DuckDBPyConnection) -> None:
         con.execute(stmt)
     for stmt in SCHEMA_INDEX_STATEMENTS:
         con.execute(stmt)
-    # Ensure reference electrode and start date columns exist on existing databases
+    # Ensure reference electrode, start date, and characteristic mass columns exist on existing databases
     for col, dflt, col_type in [
         ("reference_electrode", "''", "VARCHAR"),
         ("reference_electrode_source", "'none'", "VARCHAR"),
         ("reference_electrode_confirmed", "FALSE", "BOOLEAN"),
         ("start_date_source", "'none'", "VARCHAR"),
         ("start_date_confirmed", "FALSE", "BOOLEAN"),
+        ("characteristic_mass_g", "NULL", "DOUBLE"),
+        ("characteristic_mass_source", "'none'", "VARCHAR"),
+        ("characteristic_mass_confirmed", "FALSE", "BOOLEAN"),
     ]:
         try:
             con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {dflt}")
@@ -468,6 +474,167 @@ def migrate_v2_to_v3(con: duckdb.DuckDBPyConnection) -> None:
             "UPDATE experiments SET description = ? WHERE experiment_id = ?",
             [found_desc, exp_id],
         )
+
+
+@register_migration(3)
+def migrate_v3_to_v4(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v3 to v4: add characteristic mass and backfill empty metadata from raw .mpr.
+
+    Per Phase 8e.2:
+    - Add characteristic_mass_g, characteristic_mass_source, characteristic_mass_confirmed columns to experiments.
+    - When stored raw .mpr is available in raw_files, backfill empty mass/area/capacity
+      (AMBER, source='file', confirmed=False) without overwriting user values.
+    """
+    import io
+
+    from kabal.core.parsers.biologic_mpr import extract_mpr_vmp_settings
+
+    # 1. Add characteristic mass columns if not present
+    for col, dflt, col_type in [
+        ("characteristic_mass_g", "NULL", "DOUBLE"),
+        ("characteristic_mass_source", "'none'", "VARCHAR"),
+        ("characteristic_mass_confirmed", "FALSE", "BOOLEAN"),
+    ]:
+        try:
+            con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {dflt}")
+        except duckdb.Error:
+            pass
+
+    # 2. Query experiments that have any empty metadata field
+    cursor = con.execute("""
+        SELECT experiment_id,
+               active_mass_g, active_mass_source, active_mass_confirmed,
+               characteristic_mass_g, characteristic_mass_source, characteristic_mass_confirmed,
+               area_cm2, area_source, area_confirmed,
+               nominal_capacity_mAh, nominal_capacity_source, nominal_capacity_confirmed,
+               theoretical_capacity_mAh_g, theoretical_capacity_source, theoretical_capacity_confirmed
+        FROM experiments
+    """)
+    desc_cols = [c[0] for c in cursor.description]
+    experiments = [dict(zip(desc_cols, row, strict=False)) for row in cursor.fetchall()]
+
+    for exp in experiments:
+        exp_id = exp["experiment_id"]
+
+        need_active_mass = (exp.get("active_mass_g") is None) and not bool(exp.get("active_mass_confirmed"))
+        need_char_mass = (exp.get("characteristic_mass_g") is None) and not bool(exp.get("characteristic_mass_confirmed"))
+        need_area = (exp.get("area_cm2") is None) and not bool(exp.get("area_confirmed"))
+        need_nom_cap = (exp.get("nominal_capacity_mAh") is None) and not bool(exp.get("nominal_capacity_confirmed"))
+        need_theo_cap = (exp.get("theoretical_capacity_mAh_g") is None) and not bool(exp.get("theoretical_capacity_confirmed"))
+
+        if not (need_active_mass or need_char_mass or need_area or need_nom_cap or need_theo_cap):
+            continue
+
+        raw_rows = con.execute(
+            """
+            SELECT rf.file_blob, rf.filename
+            FROM datasets d
+            JOIN experiment_members em ON d.dataset_id = em.dataset_id
+            JOIN raw_files rf ON d.file_hash = rf.file_hash
+            WHERE em.experiment_id = ?
+            ORDER BY em.sequence_order
+            """,
+            [exp_id],
+        ).fetchall()
+
+        for file_blob, filename in raw_rows:
+            if not filename or not filename.lower().endswith(".mpr") or not file_blob:
+                continue
+
+            extracted, _ = extract_mpr_vmp_settings(io.BytesIO(file_blob))
+            if not extracted:
+                continue
+
+            updates: dict[str, Any] = {}
+            if need_active_mass and extracted.get("active_mass_g") is not None:
+                updates["active_mass_g"] = extracted["active_mass_g"]
+                updates["active_mass_source"] = "file"
+                updates["active_mass_confirmed"] = False
+                need_active_mass = False
+
+            if need_char_mass and extracted.get("characteristic_mass_g") is not None:
+                updates["characteristic_mass_g"] = extracted["characteristic_mass_g"]
+                updates["characteristic_mass_source"] = "file"
+                updates["characteristic_mass_confirmed"] = False
+                need_char_mass = False
+
+            if need_area and extracted.get("area_cm2") is not None:
+                updates["area_cm2"] = extracted["area_cm2"]
+                updates["area_source"] = "file"
+                updates["area_confirmed"] = False
+                need_area = False
+
+            if need_nom_cap and extracted.get("battery_capacity_mAh") is not None:
+                updates["nominal_capacity_mAh"] = extracted["battery_capacity_mAh"]
+                updates["nominal_capacity_source"] = "file"
+                updates["nominal_capacity_confirmed"] = False
+                need_nom_cap = False
+
+            if need_theo_cap:
+                act_m = updates.get("active_mass_g", exp.get("active_mass_g"))
+                nom_c = updates.get("nominal_capacity_mAh", exp.get("nominal_capacity_mAh"))
+                if act_m and nom_c and act_m > 0:
+                    updates["theoretical_capacity_mAh_g"] = nom_c / act_m
+                    updates["theoretical_capacity_source"] = "file"
+                    updates["theoretical_capacity_confirmed"] = False
+                    need_theo_cap = False
+
+            if updates:
+                set_clauses = [f"{k} = ?" for k in updates]
+                vals = list(updates.values()) + [exp_id]
+                con.execute(f"UPDATE experiments SET {', '.join(set_clauses)} WHERE experiment_id = ?", vals)
+
+            if not (need_active_mass or need_char_mass or need_area or need_nom_cap or need_theo_cap):
+                break
+
+
+@register_migration(4)
+def migrate_v4_to_v5(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v4 to v5: recompute first_half_cycle and cycle segmentation from stored timeseries."""
+    import pandas as pd
+
+    from kabal.core.model import CURRENT_COL, STEP_INDEX_COL, TIME_COL, VOLTAGE_COL
+    from kabal.core.segmentation import segment_timeseries
+
+    datasets = con.execute("""
+        SELECT dataset_id, first_half_cycle
+        FROM datasets
+        WHERE technique = 'cycling'
+    """).fetchall()
+
+    for ds_id, stored_fhc in datasets:
+        rows = con.execute("""
+            SELECT row_index, time_s, voltage_V, current_A, step_index
+            FROM timeseries
+            WHERE dataset_id = ?
+            ORDER BY row_index ASC
+        """, [ds_id]).fetchall()
+
+        if not rows:
+            continue
+
+        df = pd.DataFrame(rows, columns=["row_index", TIME_COL, VOLTAGE_COL, CURRENT_COL, STEP_INDEX_COL])
+        active_pts = df[df[CURRENT_COL].abs() > 1e-9]
+        if active_pts.empty:
+            continue
+
+        first_active_dir = "charge" if active_pts[CURRENT_COL].iloc[0] > 0 else "discharge"
+        if first_active_dir != stored_fhc:
+            seg_df, _ = segment_timeseries(df, first_half_cycle=first_active_dir)
+            seg_df["step_type"] = seg_df["step_type"].astype(str)
+            con.execute("UPDATE datasets SET first_half_cycle = ? WHERE dataset_id = ?", [first_active_dir, ds_id])
+            con.register("temp_seg_df", seg_df[["row_index", "half_cycle", "cycle", "capacity_Ah", "energy_Wh", "step_type"]])
+            con.execute("""
+                UPDATE timeseries
+                SET half_cycle = t.half_cycle,
+                    cycle = t.cycle,
+                    capacity_Ah = t.capacity_Ah,
+                    energy_Wh = t.energy_Wh,
+                    step_type = t.step_type
+                FROM temp_seg_df t
+                WHERE timeseries.dataset_id = ? AND timeseries.row_index = t.row_index
+            """, [ds_id])
+            con.unregister("temp_seg_df")
 
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:

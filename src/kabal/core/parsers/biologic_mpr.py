@@ -11,6 +11,8 @@ Per PRD Section 7.3:
 from __future__ import annotations
 
 import logging
+import math
+import struct
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 EXTRA_VMP_COLUMN_TYPES: dict[int, tuple[str, str]] = {
     115: ("Energy ce charge/W.h", "<f8"),
     116: ("Energy ce discharge/W.h", "<f8"),
+    175: ("<Ece>/V", "<f4"),
     182: ("step time/s", "<f8"),
     185: ("unknown_185", "<f4"),
     215: ("<Ece>/V", "<f4"),
@@ -96,6 +99,156 @@ def _safe_mpr_init(self: Any, file_or_path: Any) -> None:
 bl.MPRfile.__init__ = _safe_mpr_init
 
 
+def _extract_vmp_settings_from_stream(
+    fileobj: Any,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Extract and validate VMP settings from an open binary file stream."""
+    warnings: list[str] = []
+
+    magic = fileobj.read(len(bl.MPR_MAGIC))
+    if magic != bl.MPR_MAGIC:
+        return None, [f"Invalid .mpr file magic: {magic!r}"]
+
+    vmp_set = None
+    for mod in bl.read_VMP_modules(fileobj):
+        sn = mod.get("shortname", b"").strip()
+        if sn == b"VMP Set":
+            vmp_set = mod
+            break
+
+    if not vmp_set:
+        return None, ["No VMP Set module found in .mpr"]
+
+    ver = vmp_set.get("version")
+    if ver != 0:
+        msg = f"Unsupported VMP Set module version {ver}. Extraction supported for version 0."
+        logger.warning(msg)
+        return None, [msg]
+
+    raw = vmp_set.get("data", b"")
+    if len(raw) < 650:
+        msg = f"VMP Set payload too short: {len(raw)} bytes (minimum 650 required)"
+        logger.warning(msg)
+        return None, [msg]
+
+    # Structural alignment checks
+    # 1. Comments length prefix at offset 7
+    comm_len = raw[7]
+    if comm_len > 500 or 8 + comm_len > len(raw):
+        msg = "Structural alignment failed: invalid comments length prefix at offset 7"
+        logger.warning(msg)
+        return None, [msg]
+    comm_str = raw[8:8 + comm_len].decode("latin-1", errors="replace").strip()
+
+    # 2. Electrode material length prefix at offset 286
+    mat_len = raw[286]
+    if mat_len > 128 or 287 + mat_len > len(raw):
+        msg = "Structural alignment failed: invalid material length prefix at offset 286"
+        logger.warning(msg)
+        return None, [msg]
+    mat_str = raw[287:287 + mat_len].decode("latin-1", errors="replace").strip()
+    if not all(c.isprintable() or c in "\r\n\t " for c in mat_str):
+        msg = "Structural alignment failed: non-printable material string at offset 287"
+        logger.warning(msg)
+        return None, [msg]
+
+    # 3. Reference electrode length prefix at offset 533
+    ref_len = raw[533]
+    if ref_len > 64 or 534 + ref_len > len(raw):
+        msg = "Structural alignment failed: invalid reference electrode length prefix at offset 533"
+        logger.warning(msg)
+        return None, [msg]
+    ref_str = raw[534:534 + ref_len].decode("latin-1", errors="replace").strip()
+    if not all(c.isprintable() or c in "\r\n\t " for c in ref_str):
+        msg = "Structural alignment failed: non-printable reference electrode string at offset 534"
+        logger.warning(msg)
+        return None, [msg]
+
+    # Unpack binary numeric values
+    act_mg = struct.unpack_from("<f", raw, 263)[0]
+    char_mg = struct.unpack_from("<f", raw, 588)[0]
+    area = struct.unpack_from("<f", raw, 529)[0]
+    cap = struct.unpack_from("<f", raw, 604)[0]
+
+    # Plausibility checks
+    # Mass: 0.01 - 5000 mg
+    act_g = None
+    if math.isnan(act_mg) or math.isinf(act_mg) or act_mg <= 0:
+        warnings.append("Active mass is non-positive or NaN")
+    elif not (0.01 <= act_mg <= 5000.0):
+        warnings.append(f"Active mass {act_mg} mg outside plausibility range [0.01, 5000] mg")
+    else:
+        act_g = act_mg * 1e-3
+
+    char_g = None
+    if math.isnan(char_mg) or math.isinf(char_mg) or char_mg <= 0:
+        warnings.append("Characteristic mass is non-positive or NaN")
+    elif not (0.01 <= char_mg <= 5000.0):
+        warnings.append(f"Characteristic mass {char_mg} mg outside plausibility range [0.01, 5000] mg")
+    else:
+        char_g = char_mg * 1e-3
+
+    area_val = None
+    if math.isnan(area) or math.isinf(area) or area <= 0:
+        warnings.append("Electrode area is non-positive or NaN")
+    elif not (0.01 <= area <= 100.0):
+        warnings.append(f"Electrode area {area} cm2 outside plausibility range [0.01, 100] cm2")
+    else:
+        area_val = float(area)
+
+    cap_val = None
+    if math.isnan(cap) or math.isinf(cap) or cap <= 0:
+        warnings.append("Battery capacity is non-positive or NaN")
+    elif not (0.0001 <= cap <= 10000.0):
+        warnings.append(f"Battery capacity {cap} mAh outside plausibility range [0.0001, 10000] mAh")
+    else:
+        cap_val = float(cap)
+
+    # Discrepancy check between active mass and characteristic mass
+    if act_g is not None and char_g is not None:
+        rel_diff = abs(act_mg - char_mg) / max(act_mg, char_mg)
+        if rel_diff > 0.001:
+            warnings.append(f"File masses differ: active {act_mg:.4g} mg vs characteristic {char_mg:.4g} mg")
+
+    res = {
+        "active_mass_g": act_g,
+        "active_mass_mg": float(act_mg) if act_g is not None else None,
+        "characteristic_mass_g": char_g,
+        "characteristic_mass_mg": float(char_mg) if char_g is not None else None,
+        "area_cm2": area_val,
+        "battery_capacity_mAh": cap_val,
+        "electrode_material": mat_str,
+        "reference_electrode": ref_str,
+        "comment": comm_str,
+    }
+    return res, warnings
+
+
+def extract_mpr_vmp_settings(
+    file_or_path: str | Path | Any,
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Extract metadata from the EC-Lab .mpr VMP settings module ('VMP Set   ').
+
+    Supported and verified for VMP Set module version 0 (observed in EC-Lab v11.71).
+    Validates structural alignment of text fields and applies plausibility bounds:
+    - Mass: 0.01 - 5000 mg
+    - Area: 0.01 - 100 cm²
+    - Battery capacity: 0.0001 - 10000 mAh
+    Rejects NaN/inf/<=0. Refuses unsupported versions cleanly without guessing.
+
+    Returns:
+        (extracted_dict, warnings)
+    """
+    if isinstance(file_or_path, (str, Path)):
+        p = Path(file_or_path)
+        if not p.is_file():
+            return None, [f"File not found: {file_or_path}"]
+        with open(p, "rb") as fileobj:
+            return _extract_vmp_settings_from_stream(fileobj)
+    else:
+        return _extract_vmp_settings_from_stream(file_or_path)
+
+
 def parse_biologic_mpr(
     file_path: str | Path,
     theoretical_capacity_mAh_g: float | None = None,
@@ -114,6 +267,10 @@ def parse_biologic_mpr(
         raise FileNotFoundError(f"File not found: {file_path}")
 
     warnings: list[str] = []
+
+    # 1. Extract metadata from VMP settings module
+    extracted, mpr_meta_warnings = extract_mpr_vmp_settings(path)
+    warnings.extend(mpr_meta_warnings)
 
     try:
         mpr = galvani.MPRfile(str(path))
@@ -172,25 +329,59 @@ def parse_biologic_mpr(
             instrument_capacity_Ah = np.abs(np.asarray(rec_data[cand], dtype=float)) * 1e-3
             break
 
-    # Metadata extraction (Simplification Rule: active mass only from dedicated fields, none here)
+    # Metadata extraction
     composite_mass_g = None
 
-    active_mass_g = active_mass_g_override
-    mass_source = "user" if active_mass_g is not None else "none"
-    mass_confirmed = active_mass_g is not None
-
-    if active_mass_g is None:
+    if active_mass_g_override is not None:
+        active_mass_g = active_mass_g_override
+        mass_source = "user"
+        mass_confirmed = True
+    elif extracted and extracted.get("active_mass_g") is not None:
+        active_mass_g = extracted["active_mass_g"]
+        mass_source = "file"
+        mass_confirmed = False
+    else:
+        active_mass_g = None
+        mass_source = "none"
+        mass_confirmed = False
         warnings.append("Binary .mpr does not contain active mass metadata.")
+
+    characteristic_mass_g = extracted.get("characteristic_mass_g") if extracted else None
+    characteristic_mass_source = "file" if characteristic_mass_g is not None else "none"
+
+    area_cm2 = extracted.get("area_cm2") if extracted else None
+
+    nominal_capacity_mAh = extracted.get("battery_capacity_mAh") if extracted else None
+    nominal_capacity_source = "file" if nominal_capacity_mAh is not None else "none"
+    nominal_capacity_confirmed = False
+
+    # Capacity basis & theoretical capacity per Phase 8e.2 spec
+    if theoretical_capacity_mAh_g is not None:
+        theo_cap = theoretical_capacity_mAh_g
+        theo_source = "user"
+        theo_confirmed = True
+    elif nominal_capacity_mAh is not None and active_mass_g is not None and active_mass_g > 0:
+        theo_cap = nominal_capacity_mAh / active_mass_g
+        theo_source = "file"
+        theo_confirmed = False
+    else:
+        theo_cap = None
+        theo_source = "none"
+        theo_confirmed = False
 
     # C-rate capacity basis
     capacity_basis_Ah: float | None = None
     c_rate_basis_mAh: float | None = None
     c_rate_basis_source = "none"
 
-    if theoretical_capacity_mAh_g is not None and active_mass_g is not None:
-        c_rate_basis_mAh = theoretical_capacity_mAh_g * active_mass_g
+    if theo_cap is not None and active_mass_g is not None:
+        c_rate_basis_mAh = theo_cap * active_mass_g
         capacity_basis_Ah = c_rate_basis_mAh * 1e-3
-        c_rate_basis_source = "theoretical_user"
+        c_rate_basis_source = "theoretical_user" if theo_source == "user" else "instrument"
+    elif nominal_capacity_mAh is not None:
+        c_rate_basis_mAh = nominal_capacity_mAh
+        capacity_basis_Ah = c_rate_basis_mAh * 1e-3
+        c_rate_basis_source = "instrument"
     else:
         warnings.append("No confirmed theoretical capacity or C-rate basis available; c_rate set to NaN.")
 
@@ -219,7 +410,7 @@ def parse_biologic_mpr(
         theo_warn = check_theoretical_capacity_warning(
             float(canonical_df[CAPACITY_COL].max()),
             active_mass_g,
-            theoretical_capacity_mAh_g,
+            theo_cap,
         )
         if theo_warn:
             warnings.append(theo_warn)
@@ -254,10 +445,40 @@ def parse_biologic_mpr(
         "c_rate_basis_source": c_rate_basis_source,
         "filename": path.name,
     }
+    if extracted:
+        header_extra["battery_capacity_mAh"] = extracted.get("battery_capacity_mAh")
+        header_extra["characteristic_mass_g"] = characteristic_mass_g
+        header_extra["characteristic_mass_mg"] = extracted.get("characteristic_mass_mg")
+        header_extra["active_mass_mg"] = extracted.get("active_mass_mg")
+        header_extra["electrode_material"] = extracted.get("electrode_material")
+        header_extra["reference_electrode"] = extracted.get("reference_electrode")
+        if extracted.get("comment"):
+            header_extra["comment"] = extracted.get("comment")
+
+    from kabal.core.linking import extract_filename_metadata
+
+    fn_meta = extract_filename_metadata(path.name)
+    fn_tech = fn_meta.get("technique")
+    if fn_tech:
+        fn_tech_up = fn_tech.upper()
+        if fn_tech_up in ["PEIS", "GEIS", "EIS"]:
+            detected_technique = "peis"
+        elif fn_tech_up in ["OCV", "WAIT"]:
+            detected_technique = "ocv"
+        elif fn_tech_up in ["MB", "GCPL", "CYC", "CYCLING", "CA", "CP"]:
+            detected_technique = "cycling"
+        else:
+            detected_technique = fn_tech.lower()
+    elif np.any(np.abs(current_A) > 1e-9):
+        detected_technique = "cycling"
+    elif len(current_A) > 0:
+        detected_technique = "ocv"
+    else:
+        detected_technique = "unknown"
 
     metadata = DatasetMetadata(
         name=path.stem,
-        technique="cycling" if np.any(np.abs(current_A) > 1e-9) else "ocv",
+        technique=detected_technique,
         instrument="biologic",
         source_filename=path.name,
         file_hash=compute_file_sha256(path),
@@ -266,12 +487,19 @@ def parse_biologic_mpr(
         active_mass_g=active_mass_g,
         mass_source=mass_source,
         mass_confirmed=mass_confirmed,
-        theoretical_capacity_mAh_g=theoretical_capacity_mAh_g,
-        theoretical_capacity_source="user" if theoretical_capacity_mAh_g is not None else "none",
-        theoretical_capacity_confirmed=theoretical_capacity_mAh_g is not None,
+        characteristic_mass_g=characteristic_mass_g,
+        characteristic_mass_source=characteristic_mass_source,
+        area_cm2=area_cm2,
+        nominal_capacity_mAh=nominal_capacity_mAh,
+        nominal_capacity_source=nominal_capacity_source,
+        nominal_capacity_confirmed=nominal_capacity_confirmed,
+        theoretical_capacity_mAh_g=theo_cap,
+        theoretical_capacity_source=theo_source,
+        theoretical_capacity_confirmed=theo_confirmed,
         header_extra=header_extra,
         first_half_cycle=detected_first_dir,
         parser_warnings=warnings,
     )
 
     return canonical_df, metadata, warnings
+

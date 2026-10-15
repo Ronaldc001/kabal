@@ -112,9 +112,9 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
     )
 
     # User confirms active mass on EXP-0001
-    canonical_mpt = next(
+    canonical_mpr = next(
         d for d in catalog.list_datasets()
-        if "03_MB" in d["source_filename"] and d["source_filename"].endswith(".mpt")
+        if "03_MB" in d["source_filename"] and d["source_filename"].endswith(".mpr")
     )
     catalog.update_experiment(
         "EXP-0001",
@@ -126,7 +126,7 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
     # Record snapshot before closing
     pre_experiments = catalog.list_experiments()
     pre_datasets = catalog.list_datasets()
-    pre_ts = catalog.get_timeseries(canonical_mpt["dataset_id"])
+    pre_ts = catalog.get_timeseries(canonical_mpr["dataset_id"])
 
     # Step 2: Clean close
     db.close()
@@ -160,12 +160,12 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
     assert exp1["active_mass_source"] == "user"
     assert exp1["active_mass_g"] == pytest.approx(0.00576)
 
-    reopened_meta = reopened_catalog.get_dataset_metadata(canonical_mpt["dataset_id"])
+    reopened_meta = reopened_catalog.get_dataset_metadata(canonical_mpr["dataset_id"])
     assert reopened_meta.active_mass_g == pytest.approx(0.00576)
     assert reopened_meta.mass_confirmed is True
 
     # Check timeseries identical point-by-point
-    post_ts = reopened_catalog.get_timeseries(canonical_mpt["dataset_id"])
+    post_ts = reopened_catalog.get_timeseries(canonical_mpr["dataset_id"])
     pd.testing.assert_frame_equal(pre_ts, post_ts)
 
     reopened_db.close()

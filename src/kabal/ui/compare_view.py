@@ -280,6 +280,7 @@ class CompareView:
 
         self._shared_controls_bar = pn.Row(
             sizing_mode="stretch_width",
+            css_classes=["kabal-compare-controls-bar", "kabal-sticky-controls"],
             styles={
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
@@ -289,8 +290,12 @@ class CompareView:
                 "flex-wrap": "wrap",
                 "gap": "14px",
                 "box-sizing": "border-box",
+                "position": "sticky",
+                "top": "0",
+                "z-index": "30",
+                "width": "100%",
             },
-            margin=(16, 0, 0, 0),
+            margin=(0, 0, 16, 0),
         )
 
         # Warning banner for excluded experiments
@@ -316,13 +321,13 @@ class CompareView:
             visible=False,
         )
 
-        # Main view container matching mockup 2b (chips at top, plots in center, shared controls at bottom)
+        # Main view container matching UX spec (chips at top, sticky shared controls directly below, plots in center)
         self._main_column = pn.Column(
             self._top_bar,
             self._exclusion_banner,
+            self._shared_controls_bar,
             self._dashboard_container,
             self._one_plot_container,
-            self._shared_controls_bar,
             sizing_mode="stretch_both",
             styles={"padding": "24px 28px", "gap": "16px", "min-width": "0", "width": "100%", "overflow-x": "hidden"},
         )
@@ -1205,7 +1210,8 @@ class CompareView:
                 if (!root) return null;
                 const plots = root.querySelectorAll ? Array.from(root.querySelectorAll('.kabal-one-plot .js-plotly-plot, .js-plotly-plot')) : [];
                 for (const p of plots) {
-                    if (p.offsetWidth > 0 && p.offsetHeight > 0) return p;
+                    const rect = p.getBoundingClientRect ? p.getBoundingClientRect() : { width: p.offsetWidth || 0 };
+                    if ((p.offsetWidth > 0 || rect.width > 0) && p.data) return p;
                 }
                 const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
                 for (const child of children) {
@@ -1230,7 +1236,8 @@ class CompareView:
                 if (!root) return null;
                 const plots = root.querySelectorAll ? Array.from(root.querySelectorAll('.kabal-one-plot .js-plotly-plot, .js-plotly-plot')) : [];
                 for (const p of plots) {
-                    if (p.offsetWidth > 0 && p.offsetHeight > 0) return p;
+                    const rect = p.getBoundingClientRect ? p.getBoundingClientRect() : { width: p.offsetWidth || 0 };
+                    if ((p.offsetWidth > 0 || rect.width > 0) && p.data) return p;
                 }
                 const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
                 for (const child of children) {

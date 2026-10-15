@@ -258,43 +258,66 @@ body, html, .bk-root {
 
 /* Template Modal styling */
 #pn-Modal, fast-dialog#pn-Modal, .pn-modal {
-    --dialog-width: 85vw !important;
-    --dialog-height: 85vh !important;
-    width: 85vw !important;
-    min-width: 650px !important;
-    max-width: 1200px !important;
-    height: 85vh !important;
-    min-height: 520px !important;
-    max-height: 88vh !important;
-    background: #ffffff !important;
-    border-radius: 8px !important;
-    border: 1px solid #e4e4e7 !important;
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25) !important;
+    --dialog-width: min(85vw, 1100px) !important;
+    --dialog-height: min(85vh, 900px) !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
     z-index: 1000 !important;
 }
 
-#pn-Modal[style*="display: block"] {
+/* Fast-dialog internal control is the single dialog surface */
+fast-dialog#pn-Modal::part(control) {
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25) !important;
+    width: min(85vw, 1100px) !important;
+    height: min(85vh, 900px) !important;
+    max-height: min(85vh, 900px) !important;
+    min-height: 520px !important;
     display: flex !important;
     flex-direction: column !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+}
+
+/* Non-webcomponent or fallback single dialog surface */
+div#pn-Modal > .pn-modal-content {
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25) !important;
 }
 
 .pn-modal-content {
     display: flex !important;
     flex-direction: column !important;
     width: 100% !important;
-    height: calc(85vh - 35px) !important;
-    min-height: 480px !important;
-    max-height: calc(85vh - 35px) !important;
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
-    padding: 15px 20px !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    flex: 1 1 auto !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    border: none !important;
     box-sizing: border-box !important;
 }
 
-.pn-modal-content > .bk-root {
+.pn-modal-content > .bk-root,
+.pn-modal-content > .bk-root > .bk-panel-models-layout-Column {
     width: 100% !important;
-    min-height: 450px !important;
-    height: auto !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
 }
 
 .pn-modal-close, #pn-closeModal {
@@ -392,10 +415,11 @@ class MetadataEditor(param.Parameterized):
                 self.selected_type = "experiment"
         self.refresh()
 
-    def set_selection(self, item_id: str, item_type: str) -> None:
+    def set_selection(self, item_id: str, item_type: str, focus: str | None = None) -> None:
         """Update the active inspector selection."""
         self.selected_id = item_id
         self.selected_type = item_type
+        self.focus_target = focus
         self.refresh()
 
     def set_active_plot_type(self, plot_type: str) -> None:
@@ -477,14 +501,35 @@ class MetadataEditor(param.Parameterized):
             margin=(0, 0, 8, 0),
         )
 
+        from kabal.core.linking import format_experiment_display_name
+        from kabal.ui.catalog_sidebar import format_experiment_row_label
+
+        computed_label = format_experiment_row_label(exp)
+        raw_name = (exp.get("name") or "").strip()
+        auto_name = format_experiment_display_name(
+            batch=exp.get("batch"),
+            cell_id=exp.get("cell_id"),
+            description=exp.get("description"),
+            notebook_id=exp.get("notebook_id"),
+            fallback=f"Experiment {exp_id}",
+        )
+        if (
+            raw_name in ("", auto_name, computed_label, exp_id, exp.get("base_name"))
+            or (" · " in raw_name and (exp.get("start_date") or "") in raw_name)
+        ):
+            current_override = ""
+        else:
+            current_override = raw_name
+
         name_input = pn.widgets.TextInput(
             name="Display Name",
-            value=exp.get("name") or "",
+            value=current_override,
+            placeholder=computed_label,
             sizing_mode="stretch_width",
         )
 
         def on_name_change(event: Any) -> None:
-            new_val = event.new.strip() if event.new else exp_id
+            new_val = event.new.strip() if event.new else ""
             self.catalog.update_experiment(exp_id, name=new_val)
             self._show_toast("Display Name updated ✓")
             if self.on_change_callback:
@@ -528,9 +573,30 @@ class MetadataEditor(param.Parameterized):
             name="Lab Notebook ID",
             value=notebook_id_val,
             placeholder="e.g. NB-2026-P42",
+            css_classes=["kabal-notebook-input"],
             sizing_mode="stretch_width",
         )
         nb_warn_pane = pn.pane.HTML("", visible=False)
+
+        focus_items = []
+        if getattr(self, "focus_target", None) == "notebook_id":
+            focus_items.append(
+                pn.pane.HTML(
+                    """
+                    <script>
+                    setTimeout(function() {
+                        var el = document.querySelector('.kabal-notebook-input input');
+                        if (el) {
+                            el.focus();
+                            el.scrollIntoView({behavior: 'smooth', block: 'center'});
+                        }
+                    }, 120);
+                    </script>
+                    """,
+                    margin=0,
+                )
+            )
+            self.focus_target = None
 
         def on_notebook_id_change(event: Any) -> None:
             new_val = event.new.strip() if event.new else None
@@ -563,6 +629,7 @@ class MetadataEditor(param.Parameterized):
         nb_container = pn.Column(
             notebook_input,
             nb_warn_pane,
+            *focus_items,
             css_classes=["kabal-field-container", "kabal-field-normal"],
             sizing_mode="stretch_width",
         )
@@ -900,9 +967,70 @@ class MetadataEditor(param.Parameterized):
 
         mass_confirm_btn.on_click(on_confirm_mass)
         mass_subtext = self._make_subtext(mass_status, mass_desc or "Required for specific capacity (mAh/g)")
+
+        char_mass_g = exp.get("characteristic_mass_g")
+        char_mass_mg = (char_mass_g * 1000.0) if char_mass_g is not None else None
+        mass_discrepancy_box = None
+        if (
+            mass_val_mg is not None
+            and char_mass_mg is not None
+            and not exp.get("active_mass_confirmed")
+        ):
+            rel_diff = abs(mass_val_mg - char_mass_mg) / max(mass_val_mg, char_mass_mg)
+            if rel_diff > 0.001:
+                btn_act = pn.widgets.Button(
+                    name=f"Use Active ({mass_val_mg:.3f} mg)",
+                    button_type="warning",
+                    sizing_mode="stretch_width",
+                )
+                btn_char = pn.widgets.Button(
+                    name=f"Use Characteristic ({char_mass_mg:.3f} mg)",
+                    button_type="default",
+                    sizing_mode="stretch_width",
+                )
+
+                def on_pick_active(_e: Any) -> None:
+                    self.catalog.update_experiment(
+                        exp_id,
+                        active_mass_g=mass_val_mg * 1e-3,
+                        active_mass_confirmed=True,
+                        active_mass_source="user",
+                    )
+                    self._show_toast("Active mass confirmed ✓")
+                    self.refresh()
+                    if self.on_change_callback:
+                        self.on_change_callback()
+
+                def on_pick_char(_e: Any) -> None:
+                    self.catalog.update_experiment(
+                        exp_id,
+                        active_mass_g=char_mass_mg * 1e-3,
+                        active_mass_confirmed=True,
+                        active_mass_source="user",
+                    )
+                    self._show_toast("Characteristic mass confirmed as active mass ✓")
+                    self.refresh()
+                    if self.on_change_callback:
+                        self.on_change_callback()
+
+                btn_act.on_click(on_pick_active)
+                btn_char.on_click(on_pick_char)
+
+                mass_discrepancy_box = pn.Column(
+                    pn.pane.HTML(
+                        f"<div style='color: #b45309; font-size: 12px; font-weight: 600; margin-top: 4px;'>"
+                        f"⚠️ File masses differ: active {mass_val_mg:.3f} mg vs characteristic {char_mass_mg:.3f} mg</div>"
+                    ),
+                    pn.Row(btn_act, btn_char, sizing_mode="stretch_width"),
+                    sizing_mode="stretch_width",
+                )
+
+        mass_elements = [pn.Row(mass_input, mass_confirm_btn, sizing_mode="stretch_width"), mass_subtext]
+        if mass_discrepancy_box is not None:
+            mass_elements.append(mass_discrepancy_box)
+
         mass_container = pn.Column(
-            pn.Row(mass_input, mass_confirm_btn, sizing_mode="stretch_width"),
-            mass_subtext,
+            *mass_elements,
             css_classes=["kabal-field-container", f"kabal-field-{mass_status.lower()}"],
             sizing_mode="stretch_width",
         )
@@ -1225,7 +1353,10 @@ class MetadataEditor(param.Parameterized):
             f_hash = (m_ds_record.get("file_hash") or "")[:12]
 
             if is_undecoded:
-                badge_html = "<span class='kabal-status-badge kabal-badge-red'>Undecoded (.mpr)</span>"
+                if tech_label == "PEIS" or "peis" in fn.lower():
+                    badge_html = "<span class='kabal-status-badge kabal-badge-amber' title='EIS/PEIS analysis not yet supported'>PEIS — not yet supported</span>"
+                else:
+                    badge_html = "<span class='kabal-status-badge kabal-badge-red'>Undecoded (.mpr)</span>"
             elif is_dup:
                 badge_html = "<span class='kabal-status-badge kabal-badge-amber' title='Duplicate representation'>Duplicate</span>"
             else:

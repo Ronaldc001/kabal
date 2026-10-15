@@ -54,8 +54,8 @@ AMBIGUOUS_THRESHOLD: float = 0.50
 
 # Format priority ranking for duplicate resolution (lower = higher priority)
 FORMAT_PRIORITY: dict[str, int] = {
-    "biologic_mpt": 1,
-    "biologic_mpr": 2,
+    "biologic_mpr": 1,
+    "biologic_mpt": 2,
     "biologic_txt": 3,
     "maccor_txt": 4,
     "generic": 5,
@@ -270,6 +270,9 @@ class ExperimentGroup:
     active_mass_g: float | None = None
     active_mass_source: str = "none"
     active_mass_confirmed: bool = False
+    characteristic_mass_g: float | None = None
+    characteristic_mass_source: str = "none"
+    characteristic_mass_confirmed: bool = False
     composite_mass_g: float | None = None
     composite_mass_source: str = "none"
     composite_mass_confirmed: bool = False
@@ -414,6 +417,31 @@ def check_is_duplicate(
     return bool(v_close and i_close)
 
 
+def check_is_extension(
+    new_df: pd.DataFrame,
+    stored_df: pd.DataFrame,
+    v_tol: float = 1e-3,
+    i_tol: float = 1e-6,
+) -> bool:
+    """Check if new_df is an extended continuation of stored_df.
+
+    Per Phase 8e.2 (Step 7):
+    Detect 'same measurement, extended' when new dataset has more points than stored dataset
+    and its first N points match the stored dataset (value-based), where N = len(stored_df).
+    """
+    n_stored = len(stored_df)
+    n_new = len(new_df)
+    if n_stored == 0 or n_new <= n_stored:
+        return False
+
+    sub_new = new_df.iloc[:n_stored]
+    if not np.allclose(sub_new[TIME_COL], stored_df[TIME_COL], atol=1e-4):
+        return False
+    v_match = np.allclose(sub_new[VOLTAGE_COL], stored_df[VOLTAGE_COL], atol=v_tol)
+    i_match = np.allclose(sub_new[CURRENT_COL], stored_df[CURRENT_COL], atol=i_tol)
+    return bool(v_match and i_match)
+
+
 def identify_and_flag_duplicates(members: list[ExperimentMember]) -> list[ExperimentMember]:
     """Identify duplicate representations and flag non-canonical members.
 
@@ -423,7 +451,7 @@ def identify_and_flag_duplicates(members: list[ExperimentMember]) -> list[Experi
     """
     n = len(members)
     adj: dict[int, list[int]] = {i: [] for i in range(n)}
-    ext_prio = {".mpt": 1, ".mpr": 2, ".txt": 3}
+    ext_prio = {".mpr": 1, ".mpt": 2, ".txt": 3}
 
     for i in range(n):
         for j in range(i + 1, n):
@@ -650,13 +678,41 @@ def _aggregate_member_field(
     ]
     if not non_null_entries:
         return default_val, "none", False
-    unique_vals = list({v for _, v in non_null_entries})
-    if len(unique_vals) == 1:
-        return unique_vals[0], "file", False
+
+    # Check if values are numeric
+    all_numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for _, v in non_null_entries)
+    if all_numeric:
+        vals = [float(v) for _, v in non_null_entries]
+        min_v, max_v = min(vals), max(vals)
+        denom = max(abs(min_v), abs(max_v))
+        # Relative tolerance 0.1% (P2: float32 precision)
+        is_close = denom == 0.0 or ((max_v - min_v) / denom <= 0.001)
+        if is_close:
+            return non_null_entries[0][1], "file", False
+        else:
+            def _fmt_unit(v_num: float) -> str:
+                lbl_lower = label.lower()
+                if "mass" in lbl_lower:
+                    return f"{v_num * 1000.0:.3f} mg"
+                elif "area" in lbl_lower:
+                    return f"{v_num:.3f} cm²"
+                elif "capacity" in lbl_lower:
+                    if "theor" in lbl_lower:
+                        return f"{v_num:.1f} mAh/g"
+                    return f"{v_num:.3f} mAh"
+                return f"{v_num:.4g}"
+
+            details = ", ".join(f"{fn}: {_fmt_unit(float(v))}" for fn, v in non_null_entries)
+            conflict_warnings.append(f"{label} conflict among member files: {details}")
+            return non_null_entries[0][1], "conflict", False
     else:
-        details = ", ".join(f"{fn}: {v}" for fn, v in non_null_entries)
-        conflict_warnings.append(f"{label} conflict among member files: {details}")
-        return unique_vals[0], "conflict", False
+        unique_vals = list({v for _, v in non_null_entries})
+        if len(unique_vals) == 1:
+            return unique_vals[0], "file", False
+        else:
+            details = ", ".join(f"{fn}: {v}" for fn, v in non_null_entries)
+            conflict_warnings.append(f"{label} conflict among member files: {details}")
+            return unique_vals[0], "conflict", False
 
 
 def group_datasets_into_experiments(
@@ -792,10 +848,13 @@ def group_datasets_into_experiments(
             for m in canonical_members
             if m.metadata.active_mass_g is not None
         ]
-        if len(set(masses)) > 1:
-            exp_warnings.append(
-                f"Members disagree on active mass: {set(masses)} g. Check source files."
-            )
+        if masses:
+            min_m, max_m = min(masses), max(masses)
+            if max_m > 0 and ((max_m - min_m) / max_m > 0.001):
+                formatted_masses = ", ".join(f"{m * 1000.0:.3f} mg" for m in set(masses))
+                exp_warnings.append(
+                    f"Members disagree on active mass: {formatted_masses}. Check source files."
+                )
 
         # Check gap threshold across member start datetimes
         member_dts: list[datetime] = []
@@ -821,9 +880,10 @@ def group_datasets_into_experiments(
                     f"same run; user confirmation required."
                 )
 
-        # Check for restart-at-zero without absolute start timestamps
-        for m in canonical_members:
-            if m.t_start_s < 1.0 and len(canonical_members) > 1:
+        # Check for restart-at-zero without absolute start timestamps (only for cycling canonical members)
+        cycling_canonical = [m for m in canonical_members if m.technique == "cycling"]
+        for m in cycling_canonical:
+            if m.t_start_s < 1.0 and len(cycling_canonical) > 1:
                 has_abs_ts = bool(
                     m.metadata.header_extra.get("started")
                     or m.metadata.header_extra.get("startdate")
@@ -885,6 +945,16 @@ def group_datasets_into_experiments(
         act_mass, act_src, act_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "active_mass_g", None), "Active mass"
         )
+        char_mass, char_src, char_conf = _aggregate_member_field(
+            members, conflict_warnings, lambda md: getattr(md, "characteristic_mass_g", None), "Characteristic mass"
+        )
+        if act_mass is not None and char_mass is not None:
+            rel_diff = abs(act_mass - char_mass) / max(act_mass, char_mass)
+            if rel_diff > 0.001:
+                warn_msg = f"File masses differ: active {act_mass*1000.0:.4g} mg vs characteristic {char_mass*1000.0:.4g} mg"
+                if warn_msg not in conflict_warnings:
+                    conflict_warnings.append(warn_msg)
+
         comp_mass, comp_src, comp_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "composite_mass_g", None), "Composite mass"
         )
@@ -921,6 +991,9 @@ def group_datasets_into_experiments(
             active_mass_g=act_mass,
             active_mass_source=act_src,
             active_mass_confirmed=act_conf,
+            characteristic_mass_g=char_mass,
+            characteristic_mass_source=char_src,
+            characteristic_mass_confirmed=char_conf,
             composite_mass_g=comp_mass,
             composite_mass_source=comp_src,
             composite_mass_confirmed=comp_conf,
@@ -944,7 +1017,7 @@ def group_datasets_into_experiments(
         )
 
         # Merge cycling data if non-ambiguous
-        if len(canonical_members) >= 2 and not is_ambiguous:
+        if len(cycling_canonical) >= 2 and not is_ambiguous:
             merged = merge_experiment_cycling(exp)
             exp.merged_dataset = merged
 
@@ -967,12 +1040,11 @@ def merge_experiment_cycling(
     raw_list = experiment if isinstance(experiment, list) else experiment.members
     cycling_members = [
         m for m in raw_list
-        if not m.is_duplicate and m.technique == "cycling"
+        if not m.is_duplicate and m.technique == "cycling" and m.df is not None and len(m.df) > 0
     ]
 
     if not cycling_members:
         return None
-
 
     if len(cycling_members) == 1:
         return cycling_members[0].df.copy(), cycling_members[0].metadata
@@ -1011,21 +1083,43 @@ def merge_experiment_cycling(
     first_mem = cycling_members[0]
     c_basis_mAh = first_mem.metadata.header_extra.get("c_rate_basis_mAh")
     c_basis_Ah = (c_basis_mAh * 1e-3) if c_basis_mAh else None
-    first_hc_dir = first_mem.metadata.first_half_cycle
+
+    # Derive first_direction from the first ACTIVE half-cycle of the merged, time-ordered data (ignore rest/OCV)
+    active_mask = merged_df[CURRENT_COL].abs() > 1e-9
+    if active_mask.any():
+        first_active_current = float(merged_df.loc[active_mask, CURRENT_COL].iloc[0])
+        derived_first_dir = "charge" if first_active_current > 0 else "discharge"
+    else:
+        derived_first_dir = "charge"
 
     segmented_df, detected_dir = segment_timeseries(
         merged_df,
         capacity_basis_Ah=c_basis_Ah,
-        first_half_cycle=first_hc_dir,
+        first_half_cycle=derived_first_dir,
     )
 
     # Build merged DatasetMetadata
     source_ids = [m.dataset_id for m in cycling_members]
     source_files = [m.metadata.source_filename for m in cycling_members]
 
+    if isinstance(experiment, ExperimentGroup):
+        exp_name = experiment.name
+        exp_id = experiment.experiment_id
+        base_name = experiment.base_name
+        batch = experiment.batch
+        cell_id = experiment.cell_id
+        channel = experiment.channel
+    else:
+        exp_name = first_mem.metadata.header_extra.get("experiment_name") or first_mem.metadata.name
+        exp_id = first_mem.metadata.header_extra.get("experiment_id", "")
+        base_name = first_mem.metadata.header_extra.get("base_name", "")
+        batch = first_mem.metadata.header_extra.get("batch")
+        cell_id = first_mem.metadata.header_extra.get("cell_id")
+        channel = first_mem.metadata.header_extra.get("channel")
+
     merged_metadata = DatasetMetadata(
         dataset_id=str(uuid.uuid4()),
-        name=f"{experiment.name}_merged",
+        name=f"{exp_name}_merged",
         technique="cycling",
         instrument=first_mem.metadata.instrument,
         source_filename="; ".join(source_files),
@@ -1035,15 +1129,15 @@ def merge_experiment_cycling(
         mass_confirmed=first_mem.metadata.mass_confirmed,
         area_cm2=first_mem.metadata.area_cm2,
         header_extra={
-            "experiment_id": experiment.experiment_id,
-            "experiment_name": experiment.name,
-            "base_name": experiment.base_name,
+            "experiment_id": exp_id,
+            "experiment_name": exp_name,
+            "base_name": base_name,
             "source_dataset_ids": source_ids,
             "c_rate_basis_mAh": c_basis_mAh,
             "c_rate_basis_source": first_mem.metadata.header_extra.get("c_rate_basis_source", "none"),
-            "batch": experiment.batch,
-            "cell_id": experiment.cell_id,
-            "channel": experiment.channel,
+            "batch": batch,
+            "cell_id": cell_id,
+            "channel": channel,
         },
     )
 

@@ -176,9 +176,9 @@ def test_identify_and_flag_duplicates_priority_ranking():
     result = identify_and_flag_duplicates(members)
 
     canonical = next(m for m in result if not m.is_duplicate)
-    assert canonical.dataset_id == meta_mpt.dataset_id
+    assert canonical.dataset_id == meta_mpr.dataset_id
 
-    # .mpr and .txt must be flagged duplicate and point to .mpt
+    # .mpt and .txt must be flagged duplicate and point to .mpr
     dups = [m for m in result if m.is_duplicate]
     assert len(dups) == 2
     for d in dups:

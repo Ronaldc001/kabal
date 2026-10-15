@@ -27,8 +27,8 @@ from kabal.core.detect import detect_file_format
 from kabal.core.linking import (
     LINKING_WEIGHTS,
     ExperimentGroup,
+    ExperimentMember,
     extract_filename_metadata,
-    format_experiment_display_name,
     group_datasets_into_experiments,
 )
 from kabal.core.model import DatasetMetadata
@@ -62,18 +62,27 @@ class ImportDialog(param.Parameterized):
         self._groups: list[ExperimentGroup] = []
         self._existing_duplicates: dict[str, dict[str, Any]] = {}
         self._duplicate_actions: dict[str, str] = {}
+        self._existing_extensions: dict[str, dict[str, Any]] = {}
+        self._extension_actions: dict[str, str] = {}
+        self._empty_file_actions: dict[str, str] = {}
         self._modal_content = pn.Column(
-            sizing_mode="stretch_width",
+            sizing_mode="stretch_both",
             min_height=520,
             styles={
-                "min-height": "520px",
-                "max-height": "82vh",
-                "overflow-y": "auto",
-                "padding": "10px",
+                "width": "100%",
+                "height": "100%",
+                "display": "flex",
+                "flex-direction": "column",
+                "flex": "1 1 auto",
+                "min-height": "0",
+                "overflow": "hidden",
+                "padding": "0px",
+                "box-sizing": "border-box",
             },
         )
         self._progress_bar = pn.widgets.Progress(value=0, max=100, sizing_mode="stretch_width", visible=False)
         self._status_text = pn.pane.Markdown("", visible=False)
+        self._dialog_body: pn.Column | None = None
         self.template: Any | None = None
         self.is_importing: bool = False
 
@@ -175,6 +184,9 @@ class ImportDialog(param.Parameterized):
         self._failed_items = []
         self._existing_duplicates = {}
         self._duplicate_actions = {}
+        self._existing_extensions = {}
+        self._extension_actions = {}
+        self._empty_file_actions = {}
         datasets_for_linking: list[tuple[Any, DatasetMetadata]] = []
 
         for p in self.candidate_paths:
@@ -190,13 +202,23 @@ class ImportDialog(param.Parameterized):
             try:
                 df, meta, warns = parse_file(p)
                 self._parsed_items.append((df, meta, warns, p))
+                is_undecoded = meta.header_extra and meta.header_extra.get("status") == "undecoded"
+                if len(df) == 0 and not is_undecoded:
+                    self._empty_file_actions[p.name] = "Skip"
 
-                # Check if this file is a duplicate of a dataset ALREADY in the project
+                # Check if this file is an extension or duplicate of a dataset ALREADY in the project
+                matched_ext = None
                 matched_dup = None
                 if self.import_service:
-                    matched_dup = self.import_service._find_existing_value_duplicate(df, meta, p)
+                    matched_ext = self.import_service._find_existing_value_extension(df, meta, p)
+                    if not matched_ext:
+                        matched_dup = self.import_service._find_existing_value_duplicate(df, meta, p)
 
-                if matched_dup:
+                if matched_ext:
+                    self._existing_extensions[p.name] = matched_ext
+                    self._extension_actions[p.name] = "Update existing"
+                    # Do NOT add to datasets_for_linking so it won't be listed as a new proposed experiment
+                elif matched_dup:
                     self._existing_duplicates[p.name] = matched_dup
                     self._duplicate_actions[p.name] = "Skip"
                     # Do NOT add to datasets_for_linking so it won't be listed as a new proposed experiment
@@ -232,205 +254,57 @@ class ImportDialog(param.Parameterized):
         """Render candidate files table, auto-linking review, and score breakdowns."""
         self._modal_content.clear()
 
+        # Match loop helper files to candidate data files by filename stem
+        matching_loops: dict[str, tuple[Path, list[int]]] = {}
+        matched_loop_names: set[str] = set()
+        for loop_p, loop_indices in self._loop_items:
+            loop_stem = loop_p.stem.removesuffix("_LOOP")
+            for _df, _meta, _warns, p in self._parsed_items:
+                if p.stem == loop_stem:
+                    matching_loops[p.name] = (loop_p, loop_indices)
+                    matched_loop_names.add(loop_p.name)
+                    break
+
+        # Region 1: Fixed Header
         header = pn.Row(
-            pn.pane.Markdown(f"### 📥 Import Review ({len(self.candidate_paths)} files detected)", margin=(0, 0, 10, 0)),
+            pn.pane.HTML(
+                "<h3 style='margin: 0; font-size: 1.15rem; font-weight: 700; color: #0f172a;'>"
+                "📥 Review & Confirm Import"
+                "</h3>"
+            ),
             pn.Spacer(),
             sizing_mode="stretch_width",
+            css_classes=["kabal-import-dialog-header"],
+            styles={
+                "flex": "0 0 auto",
+                "background": "#ffffff",
+                "padding": "14px 20px",
+                "border-bottom": "1px solid #e2e8f0",
+                "box-sizing": "border-box",
+            },
+            margin=0,
         )
 
-        # 1. Candidate Files Summary Table
-        file_rows: list[pn.viewable.Viewable] = []
-        header_row = pn.Row(
-            pn.pane.HTML("<b>Filename</b>", width=200),
-            pn.pane.HTML("<b>Instrument / Tech</b>", width=130),
-            pn.pane.HTML("<b>Batch / Cell</b>", width=110),
-            pn.pane.HTML("<b>Mass Status</b>", width=140),
-            pn.pane.HTML("<b>Status / Action</b>", width=280),
-            sizing_mode="stretch_width",
-            styles={"border-bottom": "2px solid #cbd5e1", "padding-bottom": "4px"},
-        )
-        file_rows.append(header_row)
+        # Region 2 Body Content 1: Proposed Experiment Card(s) FIRST (PRD Phase 8e.3 render-time rules)
+        from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
 
-        for _df, meta, warns, p in self._parsed_items:
-            tech_inst = f"{meta.instrument.capitalize()} · {meta.technique.upper()}"
-            is_undecoded = meta.header_extra and meta.header_extra.get("status") == "undecoded"
-
-            # Check if this file is a duplicate of a dataset already in the project
-            if p.name in self._existing_duplicates:
-                dup = self._existing_duplicates[p.name]
-                exp_label = dup.get("matched_experiment_id") or dup.get("matched_experiment_name") or "experiment"
-                matched_file = dup.get("matched_source_filename") or "existing file"
-                has_more_meta = dup.get("has_more_metadata", False)
-
-                status_badge = (
-                    f"<span class='kabal-status-badge kabal-badge-amber' "
-                    f"title='Duplicate of {exp_label} · {matched_file}'>"
-                    f"Duplicate of {exp_label} · {matched_file}</span>"
-                )
-
-                if has_more_meta:
-                    action_sel = pn.widgets.Select(
-                        options=["Skip", "Use this file as source"],
-                        value=self._duplicate_actions.get(p.name, "Skip"),
-                        width=180,
-                        styles={"font-size": "0.8rem", "margin-top": "3px"},
-                    )
-
-                    def _make_action_cb(fname=p.name):
-                        def _cb(ev: Any) -> None:
-                            self._duplicate_actions[fname] = ev.new
-                        return _cb
-
-                    action_sel.param.watch(_make_action_cb(), "value")
-                    action_widget = action_sel
-                else:
-                    action_sel = pn.widgets.Select(
-                        options=["Skip"],
-                        value="Skip",
-                        disabled=True,
-                        width=180,
-                        styles={"font-size": "0.8rem", "margin-top": "3px"},
-                    )
-                    action_widget = action_sel
-
-                status_content = pn.Column(
-                    pn.pane.HTML(status_badge),
-                    action_widget,
-                    width=280,
-                    margin=(0, 0, 0, 0),
-                )
-            elif is_undecoded:
-                status_html = "<span class='kabal-status-badge kabal-badge-amber' title='This .mpr version is not supported yet. Please export as .mpt from EC-Lab.'>⚠️ Undecoded (.mpr) — Export as .mpt</span>"
-                status_content = pn.pane.HTML(status_html, width=280)
-            else:
-                # Check if this dataset was marked duplicate within the current batch
-                dup_info = "Canonical"
-                is_batch_duplicate = False
-                for g in self._groups:
-                    for m in g.members:
-                        if m.dataset_id == meta.dataset_id and m.is_duplicate:
-                            is_batch_duplicate = True
-                            dup_info = "<span style='color: #94a3b8; font-size: 0.8rem;'>Duplicate in batch (0 rows in ts)</span>"
-                            break
-
-                if is_batch_duplicate:
-                    status_html = dup_info
-                elif warns:
-                    tooltip = html.escape("; ".join(warns))
-                    status_html = f"<span class='kabal-status-badge kabal-badge-amber' title='{tooltip}'>⚠️ {html.escape(warns[0])}</span>"
-                else:
-                    status_html = "<span class='kabal-status-badge kabal-badge-normal'>✓ Canonical</span>"
-                status_content = pn.pane.HTML(status_html, width=280)
-
-            # Mass status
-            if is_undecoded:
-                mass_label = "<span style='color: #94a3b8;'>-</span>"
-            elif meta.active_mass_g is not None and meta.active_mass_g > 0:
-                mass_mg = meta.active_mass_g * 1000.0
-                mass_label = f"<span class='kabal-status-badge kabal-badge-amber' title='Read from file header'>{mass_mg:.3f} mg (unconfirmed)</span>"
-            else:
-                mass_label = "<span class='kabal-status-badge kabal-badge-red' title='Missing active mass'>Missing (Required)</span>"
-
-            # Filename tokens (Batch and Cell ID)
-            fn_meta = extract_filename_metadata(p.name)
-            fn_tokens: list[str] = []
-            if fn_meta.get("batch"):
-                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['batch']}</span>")
-            if fn_meta.get("cell_id"):
-                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['cell_id']}</span>")
-            tokens_html = " ".join(fn_tokens) if fn_tokens else "<span style='color: #94a3b8;'>-</span>"
-
-            row = pn.Row(
-                pn.pane.HTML(f"<span style='font-size: 0.8rem; font-family: monospace;'>{p.name}</span>", width=200),
-                pn.pane.HTML(f"<span style='font-size: 0.85rem;'>{tech_inst}</span>", width=130),
-                pn.pane.HTML(tokens_html, width=110),
-                pn.pane.HTML(mass_label, width=140),
-                status_content,
-                sizing_mode="stretch_width",
-                styles={"border-bottom": "1px solid #f1f5f9", "padding": "4px 0"},
-            )
-            file_rows.append(row)
-
-        for p, loop_indices in self._loop_items:
-            fn_meta = extract_filename_metadata(p.name)
-            fn_tokens = []
-            if fn_meta.get("batch"):
-                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['batch']}</span>")
-            if fn_meta.get("cell_id"):
-                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['cell_id']}</span>")
-            tokens_html = " ".join(fn_tokens) if fn_tokens else "<span style='color: #94a3b8;'>-</span>"
-
-            status_html = f"<span class='kabal-status-badge kabal-badge-normal' title='Valid loop index file with {len(loop_indices)} loop starts'>✓ Loop Helper ({len(loop_indices)} loops)</span>"
-
-            row = pn.Row(
-                pn.pane.HTML(f"<span style='font-size: 0.8rem; font-family: monospace;'>{p.name}</span>", width=200),
-                pn.pane.HTML("<span style='font-size: 0.85rem;'>BioLogic · LOOP INDEX</span>", width=130),
-                pn.pane.HTML(tokens_html, width=110),
-                pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", width=140),
-                pn.pane.HTML(status_html, width=280),
-                sizing_mode="stretch_width",
-                styles={"border-bottom": "1px solid #f1f5f9", "padding": "4px 0"},
-            )
-            file_rows.append(row)
-
-        for p, err in self._failed_items:
-            fn_meta = extract_filename_metadata(p.name)
-            fn_tokens = []
-            if fn_meta.get("batch"):
-                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['batch']}</span>")
-            if fn_meta.get("cell_id"):
-                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['cell_id']}</span>")
-            tokens_html = " ".join(fn_tokens) if fn_tokens else "<span style='color: #94a3b8;'>-</span>"
-
-            status_html = f"<span class='kabal-status-badge kabal-badge-red' title='{html.escape(err)}'>⚠️ {html.escape(err[:35])}</span>"
-
-            row = pn.Row(
-                pn.pane.HTML(f"<span style='font-size: 0.8rem; font-family: monospace;'>{p.name}</span>", width=200),
-                pn.pane.HTML("<span style='font-size: 0.85rem; color: #ef4444;'>Parse Error</span>", width=130),
-                pn.pane.HTML(tokens_html, width=110),
-                pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", width=140),
-                pn.pane.HTML(status_html, width=280),
-                sizing_mode="stretch_width",
-                styles={"border-bottom": "1px solid #f1f5f9", "padding": "4px 0"},
-            )
-            file_rows.append(row)
-
-        table_card = pn.Card(
-            *file_rows,
-            title="Candidate Files Detection",
-            collapsed=False,
-            header_background="#f8fafc",
-            header_color="#1e293b",
-            sizing_mode="stretch_width",
-            min_height=140,
-            styles={"min-height": "140px"},
-            margin=(0, 0, 15, 0),
-        )
-
-        # 2. Proposed Experiment Grouping & 7-Cue Breakdown (Correction 4)
+        label_map = disambiguate_experiment_labels(self._groups)
         group_cards: list[pn.viewable.Viewable] = []
 
         for i, grp in enumerate(self._groups):
-            clean_display_name = grp.name or format_experiment_display_name(
-                batch=grp.batch,
-                cell_id=grp.cell_id,
-                description=grp.description,
-                notebook_id=grp.notebook_id,
-                fallback=grp.base_name,
-            )
-
+            clean_display_name = label_map.get(grp.experiment_id) or format_base_experiment_label(grp)
             is_single_file = len(grp.members) == 1
 
             if is_single_file:
                 confidence_badge = pn.pane.HTML(
                     "<span class='kabal-status-badge kabal-badge-normal' "
-                    "style='font-size: 0.9rem; padding: 4px 8px; background: #e2e8f0; color: #475569;'>"
+                    "style='font-size: 0.85rem; padding: 4px 8px; background: #e2e8f0; color: #475569;'>"
                     "Single file</span>"
                 )
                 cue_breakdown_card = None
             else:
                 confidence_badge = pn.pane.HTML(
-                    f"<span class='kabal-status-badge kabal-badge-normal' style='font-size: 0.9rem; padding: 4px 8px;'>"
+                    f"<span class='kabal-status-badge kabal-badge-normal' style='font-size: 0.85rem; padding: 4px 8px;'>"
                     f"Confidence: {grp.link_confidence * 100.0:.0f}%</span>"
                 )
 
@@ -488,7 +362,42 @@ class ImportDialog(param.Parameterized):
                 else:
                     cue_breakdown_card = None
 
-            # Notebook ID input for the experiment
+            # Mass status (AMBER if unconfirmed)
+            canonical_masses = [
+                m.metadata.active_mass_g for m in grp.members
+                if not m.is_duplicate and m.metadata.active_mass_g is not None and m.metadata.active_mass_g > 0
+            ]
+            if canonical_masses:
+                mass_mg = canonical_masses[0] * 1000.0
+                is_confirmed = any(bool(m.metadata.mass_confirmed) for m in grp.members if not m.is_duplicate)
+                if is_confirmed:
+                    mass_badge_html = f"<span class='kabal-status-badge kabal-badge-normal'>{mass_mg:.3f} mg</span>"
+                else:
+                    mass_badge_html = f"<span class='kabal-status-badge kabal-badge-amber' title='Read from file header (unconfirmed)'>{mass_mg:.3f} mg (unconfirmed)</span>"
+            else:
+                mass_badge_html = "<span class='kabal-status-badge kabal-badge-red' title='Missing active mass'>Missing (Required)</span>"
+
+            # Description below label
+            desc_html = f"<div style='font-size: 0.85rem; color: #64748b; margin-top: 2px;'>{html.escape(grp.description)}</div>" if grp.description else ""
+
+            # Card Header row: title/description on left, mass badge and confidence on right
+            card_title_pane = pn.pane.HTML(
+                f"<div>"
+                f"<div style='font-size: 1.1rem; font-weight: 700; color: #0f172a;'>{html.escape(clean_display_name)}</div>"
+                f"{desc_html}"
+                f"</div>",
+                sizing_mode="stretch_width",
+            )
+            card_top_row = pn.Row(
+                card_title_pane,
+                pn.Spacer(),
+                pn.pane.HTML(mass_badge_html),
+                confidence_badge,
+                sizing_mode="stretch_width",
+                styles={"align-items": "center", "gap": "10px"},
+            )
+
+            # Notebook ID input
             nb_input = pn.widgets.TextInput(
                 name="Lab Notebook ID",
                 value=grp.notebook_id or "",
@@ -501,21 +410,45 @@ class ImportDialog(param.Parameterized):
 
             nb_input.param.watch(on_nb_change, "value")
 
-            # Member file tags
-            member_names = [Path(m.metadata.source_filename).name for m in grp.members]
-            members_summary = pn.pane.Markdown(
-                f"**Members ({len(grp.members)}):** `{'`, `'.join(member_names)}`\n\n"
-                f"{'*(Merged cycling dataset D0..D3 will be automatically generated)*' if grp.merged_dataset else ''}",
-                styles={"font-size": "0.85rem", "color": "#475569"},
+            # Step chips (01 OCV, 03 MB, etc.) sorted by step number
+            def _member_sort_key(member: ExperimentMember) -> tuple[int, str]:
+                fn = Path(member.metadata.source_filename).name
+                seq = extract_filename_metadata(fn).get("sequence_index")
+                return (seq if seq is not None else 999999, fn)
+
+            sorted_members = sorted(grp.members, key=_member_sort_key)
+            step_chips: list[str] = []
+            for m in sorted_members:
+                fname = Path(m.metadata.source_filename).name
+                fn_meta = extract_filename_metadata(fname)
+                seq = fn_meta.get("sequence_index")
+                tech = fn_meta.get("technique")
+                if seq is not None and tech:
+                    chip_text = f"{seq:02d} {tech.upper()}"
+                elif m.technique:
+                    chip_text = m.technique.upper()
+                else:
+                    chip_text = fname[:14]
+
+                chip_style = (
+                    "background: #e2e8f0; color: #1e293b; padding: 2px 8px; border-radius: 4px; "
+                    "font-size: 0.8rem; font-weight: 600; display: inline-block; font-family: monospace;"
+                )
+                step_chips.append(f"<span style='{chip_style}' title='{html.escape(fname)}'>{html.escape(chip_text)}</span>")
+
+            chips_html = " ".join(step_chips)
+            merged_note = "<div style='font-size: 0.8rem; color: #64748b; margin-top: 4px;'>*(Merged cycling dataset will be automatically generated)*</div>" if grp.merged_dataset else ""
+            members_summary = pn.pane.HTML(
+                f"<div style='margin-top: 8px;'>"
+                f"<div style='font-size: 0.85rem; font-weight: 600; color: #334155; margin-bottom: 4px;'>Members ({len(grp.members)}):</div>"
+                f"<div style='display: flex; flex-wrap: wrap; gap: 6px;'>{chips_html}</div>"
+                f"{merged_note}"
+                f"</div>",
+                sizing_mode="stretch_width",
             )
 
             card_items = [
-                pn.Row(
-                    pn.pane.Markdown(f"#### Proposed Experiment: `{clean_display_name}`"),
-                    pn.Spacer(),
-                    confidence_badge,
-                    sizing_mode="stretch_width",
-                ),
+                card_top_row,
                 nb_input,
                 members_summary,
             ]
@@ -530,10 +463,336 @@ class ImportDialog(param.Parameterized):
                 header_color="#0f172a",
                 sizing_mode="stretch_width",
                 margin=(0, 0, 10, 0),
+                css_classes=["kabal-proposed-exp-card"],
             )
             group_cards.append(grp_card)
 
-        # 3. Action Buttons & Progress Bar
+        # Region 2 Body Content 2: Files (N) collapsed by default with truthful breakdown:
+        # "N will import · M raw only (PEIS not yet supported) · K skipped (duplicate / no data) · L loop helpers"
+        batch_dup_ds_ids = {
+            m.dataset_id
+            for g in self._groups
+            for m in g.members
+            if m.is_duplicate
+        }
+        batch_dup_filenames = {
+            p.name for _df, meta, _warns, p in self._parsed_items
+            if meta.dataset_id in batch_dup_ds_ids
+        }
+        failed_filenames = {p.name for p, _ in self._failed_items}
+        loop_filenames = {lp.name for lp, _ in self._loop_items}
+        undecoded_filenames = {
+            p.name for _df, meta, _warns, p in self._parsed_items
+            if meta.header_extra and meta.header_extra.get("status") == "undecoded"
+        }
+        empty_skipped_filenames = {
+            p.name for df, meta, _warns, p in self._parsed_items
+            if len(df) == 0
+            and not (meta.header_extra and meta.header_extra.get("status") == "undecoded")
+            and self._empty_file_actions.get(p.name, "Skip") == "Skip"
+        }
+        existing_dup_skipped = {
+            p.name for p in self.candidate_paths
+            if p.name in self._existing_duplicates and self._duplicate_actions.get(p.name, "Skip") != "Use this file as source"
+        }
+        existing_ext_skipped = {
+            p.name for p in self.candidate_paths
+            if p.name in self._existing_extensions and self._extension_actions.get(p.name, "Update existing") == "Skip"
+        }
+
+        skipped_filenames = batch_dup_filenames | empty_skipped_filenames | existing_dup_skipped | existing_ext_skipped
+
+        n_loop = len(loop_filenames)
+        n_raw_only = len(undecoded_filenames)
+        n_skipped = len(skipped_filenames)
+        n_failed = len(failed_filenames)
+        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed
+
+        summary_parts = [
+            f"{n_will_import} will import",
+            f"{n_raw_only} raw only (PEIS not yet supported)",
+            f"{n_skipped} skipped (duplicate / no data)",
+            f"{n_loop} loop helpers",
+        ]
+        if n_failed > 0:
+            summary_parts.append(f"{n_failed} failed")
+        summary_line = " · ".join(summary_parts)
+
+        file_rows: list[pn.viewable.Viewable] = []
+        header_row = pn.Row(
+            pn.pane.HTML("<b>Filename / Technique Step</b>", styles={"flex": "2.8", "min-width": "0"}),
+            pn.pane.HTML("<b>Instrument / Tech</b>", styles={"flex": "1.3", "min-width": "0"}),
+            pn.pane.HTML("<b>Batch / Cell</b>", styles={"flex": "1.1", "min-width": "0"}),
+            pn.pane.HTML("<b>Mass Status</b>", styles={"flex": "1.2", "min-width": "0"}),
+            pn.pane.HTML("<b>Status / Action</b>", styles={"flex": "2.0", "min-width": "0"}),
+            sizing_mode="stretch_width",
+            styles={"border-bottom": "2px solid #cbd5e1", "padding-bottom": "6px", "gap": "10px"},
+        )
+        file_rows.append(header_row)
+
+        for df, meta, warns, p in self._parsed_items:
+            fn_meta = extract_filename_metadata(p.name)
+            fn_tech = fn_meta.get("technique")
+            display_tech = fn_tech.upper() if fn_tech else meta.technique.upper()
+            tech_inst = f"{meta.instrument.capitalize()} · {display_tech}"
+            is_undecoded = meta.header_extra and meta.header_extra.get("status") == "undecoded"
+            is_empty = (len(df) == 0 and not is_undecoded)
+
+            if p.name in self._existing_extensions:
+                ext = self._existing_extensions[p.name]
+                exp_label = ext.get("matched_experiment_name") or ext.get("matched_experiment_id") or "experiment"
+                matched_file = ext.get("matched_source_filename") or "existing file"
+                add_pts = ext.get("added_points", 0)
+                add_cyc = ext.get("added_cycles", 0)
+
+                status_badge = (
+                    f"<span class='kabal-status-badge kabal-badge-normal' "
+                    f"title='Extended measurement of {exp_label} · {matched_file}: +{add_pts} points / +{add_cyc} cycles'>"
+                    f"Updated file: +{add_pts} pts / +{add_cyc} cyc</span>"
+                )
+
+                action_sel = pn.widgets.Select(
+                    options=["Update existing", "Skip"],
+                    value=self._extension_actions.get(p.name, "Update existing"),
+                    width=180,
+                    styles={"font-size": "0.8rem", "margin-top": "3px"},
+                )
+
+                def _make_ext_action_cb(fname=p.name):
+                    def _cb(ev: Any) -> None:
+                        self._extension_actions[fname] = ev.new
+                    return _cb
+
+                action_sel.param.watch(_make_ext_action_cb(), "value")
+
+                status_content = pn.Column(
+                    pn.pane.HTML(status_badge),
+                    action_sel,
+                    sizing_mode="stretch_width",
+                    margin=(0, 0, 0, 0),
+                )
+            elif p.name in self._existing_duplicates:
+                dup = self._existing_duplicates[p.name]
+                exp_label = dup.get("matched_experiment_id") or dup.get("matched_experiment_name") or "experiment"
+                matched_file = dup.get("matched_source_filename") or "existing file"
+                has_more_meta = dup.get("has_more_metadata", False)
+
+                status_badge = (
+                    f"<span class='kabal-status-badge kabal-badge-amber' "
+                    f"title='Duplicate of {exp_label} · {matched_file}'>"
+                    f"Duplicate of {exp_label} · {matched_file}</span>"
+                )
+
+                if has_more_meta:
+                    action_sel = pn.widgets.Select(
+                        options=["Skip", "Use this file as source"],
+                        value=self._duplicate_actions.get(p.name, "Skip"),
+                        width=180,
+                        styles={"font-size": "0.8rem", "margin-top": "3px"},
+                    )
+
+                    def _make_action_cb(fname=p.name):
+                        def _cb(ev: Any) -> None:
+                            self._duplicate_actions[fname] = ev.new
+                        return _cb
+
+                    action_sel.param.watch(_make_action_cb(), "value")
+                    action_widget = action_sel
+                else:
+                    action_sel = pn.widgets.Select(
+                        options=["Skip"],
+                        value="Skip",
+                        disabled=True,
+                        width=180,
+                        styles={"font-size": "0.8rem", "margin-top": "3px"},
+                    )
+                    action_widget = action_sel
+
+                status_content = pn.Column(
+                    pn.pane.HTML(status_badge),
+                    action_widget,
+                    sizing_mode="stretch_width",
+                    margin=(0, 0, 0, 0),
+                )
+            elif is_undecoded:
+                if (meta.technique or "").lower() == "peis" or "peis" in p.name.lower():
+                    status_html = "<span class='kabal-status-badge kabal-badge-amber' title='EIS/PEIS analysis not yet supported'>PEIS — not yet supported</span>"
+                else:
+                    status_html = "<span class='kabal-status-badge kabal-badge-amber' title='This .mpr version is not supported yet. Please export as .mpt from EC-Lab.'>⚠️ Undecoded (.mpr) — Export as .mpt</span>"
+                status_content = pn.pane.HTML(status_html, sizing_mode="stretch_width")
+            elif is_empty:
+                status_badge = (
+                    "<span class='kabal-status-badge kabal-badge-amber' "
+                    "title='File contains 0 data points'>Will skip: no data</span>"
+                )
+                action_sel = pn.widgets.Select(
+                    options=["Skip", "Import anyway"],
+                    value=self._empty_file_actions.get(p.name, "Skip"),
+                    width=150,
+                    styles={"font-size": "0.8rem", "margin-top": "3px"},
+                )
+
+                def _make_empty_cb(fname=p.name):
+                    def _cb(ev: Any) -> None:
+                        self._empty_file_actions[fname] = ev.new
+                        self._render_dialog_contents()
+                    return _cb
+
+                action_sel.param.watch(_make_empty_cb(), "value")
+                status_content = pn.Column(
+                    pn.pane.HTML(status_badge),
+                    action_sel,
+                    sizing_mode="stretch_width",
+                    margin=(0, 0, 0, 0),
+                )
+            else:
+                dup_info = "Canonical"
+                is_batch_duplicate = False
+                for g in self._groups:
+                    for m in g.members:
+                        if m.dataset_id == meta.dataset_id and m.is_duplicate:
+                            is_batch_duplicate = True
+                            dup_info = "<span class='kabal-status-badge kabal-badge-amber' title='Same measurement exists in higher-priority format (.mpr)'>Will skip: duplicate format</span>"
+                            break
+
+                if is_batch_duplicate:
+                    status_html = dup_info
+                elif warns:
+                    tooltip = html.escape("; ".join(warns))
+                    status_html = f"<span class='kabal-status-badge kabal-badge-amber' title='{tooltip}'>⚠️ {html.escape(warns[0])}</span>"
+                else:
+                    status_html = "<span class='kabal-status-badge kabal-badge-normal'>✓ Will import</span>"
+                status_content = pn.pane.HTML(status_html, sizing_mode="stretch_width")
+
+            # Mass status
+            if is_undecoded:
+                mass_label = "<span style='color: #94a3b8;'>-</span>"
+            elif meta.active_mass_g is not None and meta.active_mass_g > 0:
+                mass_mg = meta.active_mass_g * 1000.0
+                mass_label = f"<span class='kabal-status-badge kabal-badge-amber' title='Read from file header'>{mass_mg:.3f} mg (unconfirmed)</span>"
+            else:
+                mass_label = "<span class='kabal-status-badge kabal-badge-red' title='Missing active mass'>Missing (Required)</span>"
+
+            # Filename tokens (Batch and Cell ID)
+            fn_meta = extract_filename_metadata(p.name)
+            fn_tokens: list[str] = []
+            if fn_meta.get("batch"):
+                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['batch']}</span>")
+            if fn_meta.get("cell_id"):
+                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['cell_id']}</span>")
+            tokens_html = " ".join(fn_tokens) if fn_tokens else "<span style='color: #94a3b8;'>-</span>"
+
+            if p.name in matching_loops:
+                loop_p, loop_idx = matching_loops[p.name]
+                loop_note_html = (
+                    f"<div style='font-size: 0.75rem; color: #64748b; margin-top: 2px;' title='{loop_p.name}'>"
+                    f"↳ <span style='color: #0284c7; font-weight: 500;'>+ loop file:</span> {loop_p.name} ({len(loop_idx)} loops)"
+                    f"</div>"
+                )
+            else:
+                loop_note_html = ""
+
+            file_col = pn.pane.HTML(
+                f"<div style='min-width: 0;'>"
+                f"<div style='max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; font-family: monospace; color: #0f172a;' title='{html.escape(p.name)}'>{html.escape(p.name)}</div>"
+                f"{loop_note_html}"
+                f"</div>",
+                styles={"flex": "2.8", "min-width": "0"},
+            )
+
+            row = pn.Row(
+                file_col,
+                pn.pane.HTML(f"<span style='font-size: 0.85rem;'>{tech_inst}</span>", styles={"flex": "1.3", "min-width": "0"}),
+                pn.pane.HTML(tokens_html, styles={"flex": "1.1", "min-width": "0"}),
+                pn.pane.HTML(mass_label, styles={"flex": "1.2", "min-width": "0"}),
+                pn.Column(status_content, styles={"flex": "2.0", "min-width": "0"}),
+                sizing_mode="stretch_width",
+                styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+            )
+            file_rows.append(row)
+
+        for p, loop_indices in self._loop_items:
+            if p.name in matched_loop_names:
+                continue
+            fn_meta = extract_filename_metadata(p.name)
+            fn_tokens = []
+            if fn_meta.get("batch"):
+                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['batch']}</span>")
+            if fn_meta.get("cell_id"):
+                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['cell_id']}</span>")
+            tokens_html = " ".join(fn_tokens) if fn_tokens else "<span style='color: #94a3b8;'>-</span>"
+
+            status_html = f"<span class='kabal-status-badge kabal-badge-normal' title='Valid loop index file with {len(loop_indices)} loop starts'>✓ Loop Helper ({len(loop_indices)} loops)</span>"
+
+            file_col = pn.pane.HTML(
+                f"<div style='min-width: 0;'>"
+                f"<div style='max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; font-family: monospace; color: #0f172a;' title='{html.escape(p.name)}'>{html.escape(p.name)}</div>"
+                f"</div>",
+                styles={"flex": "2.8", "min-width": "0"},
+            )
+            row = pn.Row(
+                file_col,
+                pn.pane.HTML("<span style='font-size: 0.85rem;'>BioLogic · LOOP INDEX</span>", styles={"flex": "1.3", "min-width": "0"}),
+                pn.pane.HTML(tokens_html, styles={"flex": "1.1", "min-width": "0"}),
+                pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", styles={"flex": "1.2", "min-width": "0"}),
+                pn.Column(pn.pane.HTML(status_html), styles={"flex": "2.0", "min-width": "0"}),
+                sizing_mode="stretch_width",
+                styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+            )
+            file_rows.append(row)
+
+        for p, err in self._failed_items:
+            fn_meta = extract_filename_metadata(p.name)
+            fn_tokens = []
+            if fn_meta.get("batch"):
+                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['batch']}</span>")
+            if fn_meta.get("cell_id"):
+                fn_tokens.append(f"<span class='kabal-status-badge kabal-badge-amber'>{fn_meta['cell_id']}</span>")
+            tokens_html = " ".join(fn_tokens) if fn_tokens else "<span style='color: #94a3b8;'>-</span>"
+
+            status_html = f"<span class='kabal-status-badge kabal-badge-red' title='{html.escape(err)}'>⚠️ {html.escape(err[:35])}</span>"
+
+            file_col = pn.pane.HTML(
+                f"<div style='min-width: 0;'>"
+                f"<div style='max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; font-family: monospace; color: #ef4444;' title='{html.escape(p.name)}'>{html.escape(p.name)}</div>"
+                f"</div>",
+                styles={"flex": "2.8", "min-width": "0"},
+            )
+            row = pn.Row(
+                file_col,
+                pn.pane.HTML("<span style='font-size: 0.85rem; color: #ef4444;'>Parse Error</span>", styles={"flex": "1.3", "min-width": "0"}),
+                pn.pane.HTML(tokens_html, styles={"flex": "1.1", "min-width": "0"}),
+                pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", styles={"flex": "1.2", "min-width": "0"}),
+                pn.Column(pn.pane.HTML(status_html), styles={"flex": "2.0", "min-width": "0"}),
+                sizing_mode="stretch_width",
+                styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+            )
+            file_rows.append(row)
+
+        files_table_container = pn.Column(
+            *file_rows,
+            sizing_mode="stretch_width",
+            styles={
+                "padding": "4px 8px 16px 8px",
+                "box-sizing": "border-box",
+            },
+            margin=0,
+        )
+
+        files_card = pn.Card(
+            files_table_container,
+            title=f"Files ({len(self.candidate_paths)}) — {summary_line}",
+            collapsed=True,
+            header_background="#f8fafc",
+            header_color="#1e293b",
+            sizing_mode="stretch_width",
+            margin=(0, 0, 16, 0),
+            styles={"box-sizing": "border-box"},
+        )
+        self._files_card = files_card
+        self._summary_line = summary_line
+
+        # Region 3: Action Buttons & Progress Bar (Footer fixed at modal bottom)
         confirm_btn = pn.widgets.Button(
             name="✓ Confirm & Ingest to Project",
             button_type="success",
@@ -550,15 +809,55 @@ class ImportDialog(param.Parameterized):
 
         cancel_btn.on_click(on_cancel_click)
 
-        actions_row = pn.Row(
+        self._footer_buttons = pn.Row(
             cancel_btn,
             pn.Spacer(),
             confirm_btn,
             sizing_mode="stretch_width",
-            margin=(15, 0, 0, 0),
+            margin=0,
+        )
+        self._footer_progress = pn.Column(
+            self._progress_bar,
+            self._status_text,
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self._progress_bar.visible = False
+        self._status_text.visible = False
+
+        self._footer_row = pn.Row(
+            self._footer_buttons,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-import-dialog-footer"],
+            styles={
+                "flex": "0 0 auto",
+                "background": "#f8fafc",
+                "padding": "12px 20px",
+                "border-top": "1px solid #e2e8f0",
+                "box-sizing": "border-box",
+            },
+            margin=0,
         )
 
-        self._modal_content.extend([header, table_card, *group_cards, self._progress_bar, self._status_text, actions_row])
+        # Region 2 Body: The ONLY scroll container in the modal
+        dialog_body = pn.Column(
+            *group_cards,
+            files_card,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-import-dialog-body"],
+            styles={
+                "flex": "1 1 auto",
+                "min-height": "0",
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "padding": "16px 20px",
+                "gap": "14px",
+                "box-sizing": "border-box",
+            },
+            margin=0,
+        )
+        self._dialog_body = dialog_body
+        self._modal_content.extend([header, dialog_body, self._footer_row])
 
     def _start_background_ingest(self, _event: Any) -> None:
         """Launch storage ingestion in a background thread to prevent UI freezing."""
@@ -567,6 +866,8 @@ class ImportDialog(param.Parameterized):
         self._progress_bar.value = 10
         self._status_text.visible = True
         self._status_text.object = "*Starting data ingestion...*"
+        if hasattr(self, "_footer_row") and hasattr(self, "_footer_progress"):
+            self._footer_row.objects = [self._footer_progress]
 
         thread = threading.Thread(target=self._ingest_worker, daemon=True)
         thread.start()
@@ -581,8 +882,36 @@ class ImportDialog(param.Parameterized):
 
             paths_to_import: list[Path] = []
             upgraded_count = 0
+            empty_skipped_filenames = {
+                p.name for df, meta, warns, p in self._parsed_items
+                if len(df) == 0
+                and not (meta.header_extra and meta.header_extra.get("status") == "undecoded")
+                and self._empty_file_actions.get(p.name, "Skip") == "Skip"
+            }
+            batch_dup_ds_ids = {
+                m.dataset_id
+                for g in self._groups
+                for m in g.members
+                if m.is_duplicate
+            }
+            batch_dup_filenames = {
+                p.name for df, meta, warns, p in self._parsed_items
+                if meta.dataset_id in batch_dup_ds_ids
+            }
             for p in self.candidate_paths:
-                if p.name in self._existing_duplicates:
+                if p.name in empty_skipped_filenames:
+                    logger.info("ImportDialog: skipping empty file with no data %s", p.name)
+                    continue
+                elif p.name in batch_dup_filenames:
+                    logger.info("ImportDialog: skipping intra-batch duplicate file %s", p.name)
+                    continue
+                elif p.name in self._existing_extensions:
+                    choice = self._extension_actions.get(p.name, "Update existing")
+                    if choice == "Update existing":
+                        matched_ext = self._existing_extensions[p.name]
+                        self.import_service.replace_dataset_file(matched_ext["matched_dataset_id"], p)
+                        upgraded_count += 1
+                elif p.name in self._existing_duplicates:
                     choice = self._duplicate_actions.get(p.name, "Skip")
                     if choice == "Use this file as source":
                         matched_dup = self._existing_duplicates[p.name]
@@ -595,6 +924,7 @@ class ImportDialog(param.Parameterized):
                 res = self.import_service.import_files(
                     paths_to_import,
                     skip_hash_duplicates=True,
+                    skip_format_duplicates=True,
                 )
             else:
                 from kabal.storage.service import ImportResult
@@ -605,14 +935,22 @@ class ImportDialog(param.Parameterized):
                 for exp_id in res.imported_experiment_ids:
                     self.catalog.rebuild_experiment_merged_dataset(exp_id)
 
-            n_imported = len(res.imported_files) + upgraded_count
+            n_imported = len(res.imported_files)
+            n_updated = len(res.updated_files) + upgraded_count
             n_skipped = len([
                 p for p in self.candidate_paths
                 if p.name in self._existing_duplicates
                 and self._duplicate_actions.get(p.name, "Skip") != "Use this file as source"
+            ]) + len([
+                p for p in self.candidate_paths
+                if p.name in self._existing_extensions
+                and self._extension_actions.get(p.name, "Update existing") == "Skip"
             ]) + len(res.skipped_files)
 
-            summary_toast = f"{n_imported} imported, {n_skipped} skipped as duplicates"
+            if n_updated > 0:
+                summary_toast = f"{n_imported} imported, {n_updated} updated, {n_skipped} skipped as duplicates"
+            else:
+                summary_toast = f"{n_imported} imported, {n_skipped} skipped as duplicates"
 
             def _finish_ui() -> None:
                 self.is_importing = False
@@ -642,6 +980,7 @@ class ImportDialog(param.Parameterized):
 
                     err_res = ImportResult(failed_files=[("import_worker", err_msg)])
                     self.on_import_finished(err_res, f"Import error: {err_msg}")
+                self._finish_modal()
 
             pn.state.execute(_error_ui)
 
@@ -659,3 +998,5 @@ class ImportDialog(param.Parameterized):
             self.template.close_modal()
         self._progress_bar.visible = False
         self._status_text.visible = False
+        if hasattr(self, "_footer_row") and hasattr(self, "_footer_buttons"):
+            self._footer_row.objects = [self._footer_buttons]

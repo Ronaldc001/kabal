@@ -996,15 +996,16 @@ def test_modal_container_and_import_dialog_dimensions(tmp_path: Path):
     assert app._modal_container.min_height >= 500
     assert app.import_dialog.modal.min_height >= 500
 
-    # 2. Styles enforce min-height and max-height with internal scroll
+    # 2. Styles enforce min-height and overflow constraints
     assert "min-height" in str(app._modal_container.styles)
-    assert "overflow-y" in str(app._modal_container.styles)
+    assert "overflow" in str(app._modal_container.styles)
 
-    # 3. Opening files marks modal visible
+    # 3. Opening files marks modal visible and dialog body has internal scroll
     f = tmp_path / "dummy_C02.mpt"
     _create_synthetic_mpt(f, n_points=10, channel=2)
     app.import_dialog.open_for_files([f])
     assert app.import_dialog.modal.visible is True
+    assert app.import_dialog._dialog_body.styles.get("overflow-y") == "auto"
 
 def test_import_dialog_review_stage_cross_import_duplicate_check(tmp_path: Path):
     """Verify cross-import duplicate check in the Import Review dialog."""

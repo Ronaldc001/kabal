@@ -141,6 +141,7 @@ class CatalogSidebar(param.Parameterized):
     on_inspector_changed = param.Parameter(default=None)
     on_import_requested = param.Parameter(default=None)
     on_delete_experiment_requested = param.Parameter(default=None)
+    on_delete_batch_requested = param.Parameter(default=None)
     on_dataset_action_requested = param.Parameter(default=None)
     on_collapse_toggled = param.Parameter(default=None)
 
@@ -525,8 +526,37 @@ class CatalogSidebar(param.Parameterized):
 
         header_btn.on_click(toggle_group)
 
+        if label.startswith("Batch: "):
+            batch_name = label[len("Batch: "):].strip()
+            if batch_name != "No batch" and self.on_delete_batch_requested:
+                del_btn = pn.widgets.Button(
+                    name="🗑",
+                    width=32,
+                    button_type="default",
+                    styles={
+                        "background": "transparent",
+                        "border": "none",
+                        "cursor": "pointer",
+                        "padding": "0 6px",
+                        "font-size": "13px",
+                    },
+                    margin=(0, 4, 0, 0),
+                )
+                del_btn.on_click(lambda _e, b=batch_name: self.on_delete_batch_requested(b))
+                header_row = pn.Row(
+                    header_btn,
+                    del_btn,
+                    sizing_mode="stretch_width",
+                    styles={"background": "#e8edf3", "align-items": "center"},
+                    margin=0,
+                )
+            else:
+                header_row = header_btn
+        else:
+            header_row = header_btn
+
         col = pn.Column(
-            header_btn,
+            header_row,
             rows_box,
             sizing_mode="stretch_width",
             styles={

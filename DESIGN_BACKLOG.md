@@ -29,3 +29,7 @@ This document tracks visual, styling, and UX improvements identified during Phas
 
 ## 6. Performance
 - [ ] **Performance: build Plotly figures as plain dicts (or skip validation)** — cProfile shows ~0.72 s of 1.38 s in Plotly property validation/deepcopy for B23 · T02. Re-profile a warm second call first (0.43 s of the first call was one-time imports).
+
+## 7. EIS / Spectroscopy
+- [ ] **EIS/PEIS import: Nyquist/Bode plots, later DRT**
+

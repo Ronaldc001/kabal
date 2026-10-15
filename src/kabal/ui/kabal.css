@@ -473,6 +473,16 @@ fast-design-provider {
   overflow: visible !important;
 }
 
+/* Sticky Controls Bar (Shared Controls in Experiment and Compare Views) */
+.kabal-sticky-controls {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 30 !important;
+  background: #ffffff !important;
+  width: 100% !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+}
+
 /* Completely Suppress Panel Busy Indicator */
 .pn-busy-container,
 .pn-busy,

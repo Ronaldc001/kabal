@@ -17,7 +17,10 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 12. Never amend, rebase or rewrite commits that have already been pushed. Always create a new commit.
 14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
 15. Never cite a file, header line or value you did not actually read in this session. If you did not verify it, say so.
-16. Tests are protected by pytest-timeout; run uv run pytest directly; never wrap it in Start-Job.
+16. Tests are protected by pytest-timeout; run uv run pytest directly; never wrap it in Start-Job. Rule 16 applies to ALL scripts, not only pytest:
+   - Never run an ad-hoc Playwright/browser script without a hard timeout. Wrap every such run as: `uv run python -X faulthandler scratch/<script>.py` with an internal timeout (`page.set_default_timeout(15000)` and a global 60 s watchdog that closes the browser and exits), or put it in a pytest test marked `visual` (pytest-timeout 60 s applies).
+   - Always close browser, context and Panel server in `finally` blocks.
+   - If a run exceeds 90 s, stop it and report instead of waiting.
 17. Domain rule: the user does not always import every technique of a sequence. Gaps in step numbering (e.g. 07 → 09) are normal. Linking must never require contiguous step numbers and must never warn about missing steps.
 18. Domain rule: Experiments in the same batch may share the same cell ID and even date and channel, yet be different experiments (e.g. B22 · ZQ6 with 1 M vs 1-3 M electrolyte). The varying part of the filename (concentration, composition, C-rate, ...) is free-form, may be absent, and must NEVER be interpreted or parsed into fields.
 

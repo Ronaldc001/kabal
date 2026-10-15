@@ -84,6 +84,8 @@ class DatasetMetadata:
     active_mass_g: float | None = None
     mass_source: str = "none"  # file, user, inherited_from_sample, none
     mass_confirmed: bool = False
+    characteristic_mass_g: float | None = None
+    characteristic_mass_source: str = "none"
 
     # Capacity & C-rate metadata
     theoretical_capacity_mAh_g: float | None = None

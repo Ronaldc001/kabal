@@ -166,7 +166,7 @@ class ExperimentView:
             sizing_mode="stretch_width",
             visible=False,
             margin=(0, 0, 16, 0),
-            css_classes=["kabal-exp-controls-bar"],
+            css_classes=["kabal-exp-controls-bar", "kabal-sticky-controls"],
             styles={
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
@@ -175,6 +175,10 @@ class ExperimentView:
                 "align-items": "center",
                 "gap": "14px",
                 "box-sizing": "border-box",
+                "position": "sticky",
+                "top": "0",
+                "z-index": "30",
+                "width": "100%",
             },
         )
         self._grid_flex = pn.FlexBox(
@@ -267,10 +271,10 @@ class ExperimentView:
         self._update_cycle_bounds(df)
 
         # 3. Compute first discharge capacity dynamically
-        first_q_disp, first_q_unit, computed_c_rate = self._compute_first_discharge_capacity(df, exp)
+        first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
 
         # 4. Render Summary Card
-        self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate)
+        self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate, first_q_nom)
 
         # 5. Render Plots
         self._render_all_plots(df, exp)
@@ -296,11 +300,19 @@ class ExperimentView:
         target_ds_id = exp.get("merged_dataset_id")
         if not target_ds_id:
             members = self.catalog.get_experiment_members(exp_id)
-            canonical = [m for m in members if not m.get("is_duplicate")]
-            if canonical:
-                target_ds_id = canonical[0]["dataset_id"]
-            elif members:
-                target_ds_id = members[0]["dataset_id"]
+            # Prioritize canonical cycling members first
+            cycling_canonical = [
+                m for m in members
+                if not m.get("is_duplicate") and (m.get("technique") or "").lower() in ("cycling", "mb", "gcpl", "cyc")
+            ]
+            if cycling_canonical:
+                target_ds_id = cycling_canonical[0]["dataset_id"]
+            else:
+                canonical = [m for m in members if not m.get("is_duplicate")]
+                if canonical:
+                    target_ds_id = canonical[0]["dataset_id"]
+                elif members:
+                    target_ds_id = members[0]["dataset_id"]
 
         if not target_ds_id:
             return None
@@ -329,11 +341,11 @@ class ExperimentView:
 
     def _compute_first_discharge_capacity(
         self, df: pd.DataFrame | None, exp: dict[str, Any]
-    ) -> tuple[float | None, str, str]:
+    ) -> tuple[float | None, str, str, float | None]:
         """Dynamically compute first discharge capacity and C-rate for the summary card per Rule 14."""
         unit_str = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
         if df is None or df.empty or "voltage_V" not in df.columns:
-            return None, unit_str, "—"
+            return None, unit_str, "—", None
 
         cell_role = exp.get("cell_role", "active")
         ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
@@ -351,12 +363,13 @@ class ExperimentView:
             c_rate = rows[0].c_rate_label if rows and rows[0].c_rate_label else "—"
             for r in rows:
                 if r.cycle == 1 and r.q_discharge_disp is not None and not np.isnan(r.q_discharge_disp):
-                    return float(r.q_discharge_disp), unit_str, c_rate
-            return None, unit_str, c_rate
+                    nom_mAh = float(r.q_discharge_Ah * 1000.0) if r.q_discharge_Ah is not None and not np.isnan(r.q_discharge_Ah) else None
+                    return float(r.q_discharge_disp), unit_str, c_rate, nom_mAh
+            return None, unit_str, c_rate, None
         except (ValueError, KeyError, TypeError, IndexError):
             logger.debug("Failed to dynamically compute first discharge capacity for summary card")
 
-        return None, unit_str, "—"
+        return None, unit_str, "—", None
 
     def _render_summary_card(
         self,
@@ -364,6 +377,7 @@ class ExperimentView:
         first_q: float | None,
         first_q_unit: str,
         computed_c_rate: str = "—",
+        first_q_nom_mAh: float | None = None,
     ) -> None:
         """Render the top summary card matching Clean Laboratory mockup."""
         self._summary_card_pane.clear()
@@ -373,13 +387,34 @@ class ExperimentView:
         c_rate = exp.get("nominal_c_rate") or exp.get("c_rate") or (computed_c_rate if computed_c_rate != "—" else None) or "—"
 
         mass_g = exp.get("active_mass_g")
+        mass_conf = bool(exp.get("active_mass_confirmed"))
         if mass_g is not None and mass_g > 0:
-            mass_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_g * 1000.0:.3f} mg</span>"
+            if not mass_conf:
+                mass_html = f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 15px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 2px 6px; border-radius: 4px; display: inline-block;' title='Read from file header (unconfirmed)'>{mass_g * 1000.0:.3f} mg</span>"
+            else:
+                mass_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_g * 1000.0:.3f} mg</span>"
         else:
             mass_html = "<span style=\"font-size: 14px; font-weight: 600; color: #d9383a; background: #fef2f2; padding: 2px 8px; border-radius: 4px; display: inline-block;\">Missing mass</span>"
 
         area_cm2 = exp.get("area_cm2")
-        area_str = f"{area_cm2:.3f} cm²" if (area_cm2 is not None and area_cm2 > 0) else "—"
+        area_conf = bool(exp.get("area_confirmed"))
+        if area_cm2 is not None and area_cm2 > 0:
+            if not area_conf:
+                area_html = f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 15px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 2px 6px; border-radius: 4px; display: inline-block;' title='Read from file header (unconfirmed)'>{area_cm2:.3f} cm²</span>"
+            else:
+                area_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{area_cm2:.3f} cm²</span>"
+        else:
+            area_html = "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #5b5e64;\">—</span>"
+
+        theo_cap = exp.get("theoretical_capacity_mAh_g")
+        theo_conf = bool(exp.get("theoretical_capacity_confirmed"))
+        if theo_cap is not None and theo_cap > 0:
+            if not theo_conf:
+                theo_html = f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 15px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 2px 6px; border-radius: 4px; display: inline-block;' title='Read from file header (unconfirmed)'>{theo_cap:.1f} mAh/g</span>"
+            else:
+                theo_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{theo_cap:.1f} mAh/g</span>"
+        else:
+            theo_html = "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #5b5e64;\">—</span>"
 
         first_q_str = f"{format_sig_figs(first_q, 4)} {first_q_unit}" if first_q is not None else "—"
 
@@ -390,15 +425,40 @@ class ExperimentView:
         if nb:
             header_top = f"{batch} · notebook {nb}" if batch else f"notebook {nb}"
             eyebrow_html = f"<div style='font-size: 13px; color: #5b5e64;'>{header_top}</div>"
+            eyebrow_pane = None
         else:
-            add_nb_link = (
-                "<a href='#' onclick=\"document.querySelector('.kabal-edit-exp-btn button, .kabal-edit-exp-btn').click(); return false;\" "
-                "style='color: #2e68ff; text-decoration: underline; font-weight: 500; cursor: pointer;'>Add notebook ID</a>"
+            add_nb_btn = pn.widgets.Button(
+                name="Add notebook ID",
+                button_type="default",
+                styles={
+                    "background": "transparent",
+                    "border": "none",
+                    "color": "#2e68ff",
+                    "text-decoration": "underline",
+                    "font-size": "13px",
+                    "font-weight": "500",
+                    "cursor": "pointer",
+                    "padding": "0",
+                    "margin": "0",
+                    "height": "auto",
+                },
+                margin=(0, 0, 0, 0),
             )
+            def _on_add_nb(_e: Any) -> None:
+                if self.on_edit_experiment_requested:
+                    self.on_edit_experiment_requested("notebook_id")
+
+            add_nb_btn.on_click(_on_add_nb)
             if batch:
-                eyebrow_html = f"<div style='font-size: 13px; color: #5b5e64;'>{batch} · {add_nb_link}</div>"
+                eyebrow_pane = pn.Row(
+                    pn.pane.HTML(f"<span style='font-size: 13px; color: #5b5e64;'>{batch} · </span>", margin=0),
+                    add_nb_btn,
+                    align="center",
+                    margin=0,
+                )
             else:
-                eyebrow_html = f"<div style='font-size: 13px; color: #5b5e64;'>{add_nb_link}</div>"
+                eyebrow_pane = add_nb_btn
+            eyebrow_html = None
 
         details_parts = []
         if exp.get("electrolyte"):
@@ -428,21 +488,85 @@ class ExperimentView:
         desc = (exp.get("description") or "").strip("_-")
         desc_html = f"<div style='font-size: 14px; color: #6b6e74; font-weight: 500;' title='{desc}'>{desc}</div>" if desc else ""
 
-        left_col = pn.pane.HTML(
-            f"<div style='display: flex; flex-direction: column; gap: 4px; min-width: 220px;'>"
-            f"{eyebrow_html}"
-            f"<h1 style='margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: #1c1d1f;'>{clean_label}</h1>"
-            f"{desc_html}"
-            f"{details_html}"
-            f"</div>",
-            margin=0,
-        )
+        if eyebrow_pane is not None:
+            left_col = pn.Column(
+                eyebrow_pane,
+                pn.pane.HTML(
+                    f"<div style='display: flex; flex-direction: column; gap: 4px; min-width: 220px;'>"
+                    f"<h1 style='margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: #1c1d1f;'>{clean_label}</h1>"
+                    f"{desc_html}"
+                    f"{details_html}"
+                    f"</div>",
+                    margin=0,
+                ),
+                margin=0,
+            )
+        else:
+            left_col = pn.pane.HTML(
+                f"<div style='display: flex; flex-direction: column; gap: 4px; min-width: 220px;'>"
+                f"{eyebrow_html}"
+                f"<h1 style='margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; color: #1c1d1f;'>{clean_label}</h1>"
+                f"{desc_html}"
+                f"{details_html}"
+                f"</div>",
+                margin=0,
+            )
+
+        if first_q_nom_mAh is None and first_q is not None:
+            if first_q_unit == "mAh":
+                first_q_nom_mAh = first_q
+            elif first_q_unit == "mAh/g" and exp.get("active_mass_g"):
+                first_q_nom_mAh = first_q * exp["active_mass_g"]
+            elif first_q_unit == "mAh/cm²" and exp.get("area_cm2"):
+                first_q_nom_mAh = first_q * exp["area_cm2"]
+
+        derived_chips: list[str] = []
+        if first_q_nom_mAh is not None and first_q_nom_mAh > 0:
+            # 1. Specific capacity (needs mass)
+            if mass_g is not None and mass_g > 0:
+                spec_val = first_q_nom_mAh / mass_g
+                if not mass_conf:
+                    derived_chips.append(
+                        f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px; display: inline-block;' title='Specific capacity (unconfirmed mass)'>{spec_val:.1f} mAh/g</span>"
+                    )
+                else:
+                    derived_chips.append(
+                        f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 500; color: #5b5e64; display: inline-block;'>{spec_val:.1f} mAh/g</span>"
+                    )
+
+            # 2. Areal capacity (needs area)
+            if area_cm2 is not None and area_cm2 > 0:
+                areal_val = first_q_nom_mAh / area_cm2
+                if not area_conf:
+                    derived_chips.append(
+                        f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px; display: inline-block;' title='Areal capacity (unconfirmed area)'>{areal_val:.3f} mAh/cm²</span>"
+                    )
+                else:
+                    derived_chips.append(
+                        f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 500; color: #5b5e64; display: inline-block;'>{areal_val:.3f} mAh/cm²</span>"
+                    )
+
+            # 3. Utilization % (needs both mass and theoretical capacity)
+            if mass_g is not None and mass_g > 0 and theo_cap is not None and theo_cap > 0:
+                spec_val = first_q_nom_mAh / mass_g
+                util_val = (spec_val / theo_cap) * 100.0
+                if (not mass_conf) or (not theo_conf):
+                    derived_chips.append(
+                        f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px; display: inline-block;' title='Utilization (unconfirmed inputs)'>{util_val:.1f}%</span>"
+                    )
+                else:
+                    derived_chips.append(
+                        f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 500; color: #5b5e64; display: inline-block;'>{util_val:.1f}%</span>"
+                    )
+
+        derived_html = f"<div style='display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px;'>{''.join(derived_chips)}</div>" if derived_chips else ""
 
         metrics_col = pn.pane.HTML(
-            f"<div style='display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; min-width: 380px;'>"
+            f"<div style='display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; min-width: 480px;'>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Active mass</span>{mass_html}</div>"
-            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Area</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{area_str}</span></div>"
-            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span></div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Area</span>{area_html}</div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Theor. capacity</span>{theo_html}</div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span>{derived_html}</div>"
             f"</div>",
             margin=0,
         )

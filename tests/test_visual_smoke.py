@@ -360,19 +360,25 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
+    # Ensure experiment with data is selected
+    ses_chk = page.locator(".kabal-exp-row:has-text('XCL08') input[type='checkbox']").first
+    if not ses_chk.is_checked():
+        ses_chk.check()
+        page.wait_for_timeout(300)
+
     # Switch to One plot mode and select dQ/dV
     page.locator("button:has-text('One plot')").first.click()
     page.wait_for_timeout(500)
     page.locator("button:has-text('dQ/dV')").first.click()
     page.wait_for_timeout(1000)
 
-    # Verify dQ/dV Plotly graph is rendered on screen
-    expect(page.locator(".kabal-one-plot .js-plotly-plot").first).to_be_visible(timeout=10000)
+    # Verify dQ/dV Plotly graph is rendered on screen with dQ/dV axis
+    expect(page.locator(".kabal-one-plot svg.main-svg text").filter(has_text="dQ/dV").first).to_be_visible(timeout=10000)
+    page.wait_for_timeout(500)
 
     # Verify Download SVG button is visible in always-visible Export section
     svg_btn = page.locator("button:has-text('Download SVG')").first
     expect(svg_btn).to_be_visible(timeout=10000)
-
     # Trigger SVG download in the browser and intercept via Playwright
     with page.expect_download(timeout=10000) as download_info:
         svg_btn.click()
@@ -397,6 +403,12 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
+    # Ensure experiment with data is selected
+    ses_chk = page.locator(".kabal-exp-row:has-text('XCL08') input[type='checkbox']").first
+    if not ses_chk.is_checked():
+        ses_chk.check()
+        page.wait_for_timeout(300)
+
     # Switch to One plot mode and select Capacity & CE
     page.locator("button:has-text('One plot')").first.click()
     page.wait_for_timeout(500)
@@ -404,7 +416,7 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     page.wait_for_timeout(1000)
 
     # Verify Efficiency Plotly graph is rendered on screen
-    expect(page.locator(".kabal-one-plot .js-plotly-plot").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-one-plot svg.main-svg").first).to_be_visible(timeout=10000)
 
     # Verify Download CSV button is visible in always-visible Export section
     csv_btn = page.locator("button:has-text('Download CSV'), a:has-text('Download CSV')").first
@@ -445,6 +457,12 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
     """Verify collapsing library keeps plot card height > 400px and canvas width expands."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_row.is_visible():
+        ses_row.click()
+        page.wait_for_timeout(500)
     page.wait_for_selector(".kabal-plot-card", timeout=10000)
 
     plot_card = page.locator(".kabal-plot-card").first
@@ -502,6 +520,12 @@ def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(
 ) -> None:
     """Verify Experiment mode renders summary card, shared controls, and all 3 plots together."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_row.is_visible():
+        ses_row.click()
+        page.wait_for_timeout(500)
     page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
 
     # Summary card elements
@@ -544,6 +568,12 @@ def test_visual_smoke_cycle_table_modal_shows_visible_rows(
 ) -> None:
     """Verify 'View cycle table' button opens modal with visible Tabulator rows."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_row.is_visible():
+        ses_row.click()
+        page.wait_for_timeout(500)
     page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
 
     # Click 'View cycle table' button
@@ -763,6 +793,148 @@ def test_visual_smoke_direction_mode_selector_in_experiment_bar(
     page.wait_for_timeout(300)
     both_btn.click()
     page.wait_for_timeout(300)
+
+
+LOCAL_MPR_DIR = DATA_DIR / "local_mpr"
+
+
+def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
+    """Verify Import Dialog layout via real 'Import data' UI path."""
+    # Collect files to import (prefer local_mpr if present, else mpr_settings)
+    if LOCAL_MPR_DIR.exists():
+        files = [
+            f for f in LOCAL_MPR_DIR.rglob("*.*")
+            if f.is_file() and f.suffix.lower() in (".mpr", ".mpt", ".txt", ".csv")
+        ]
+    else:
+        mpr_dir = DATA_DIR / "mpr_settings"
+        files = [f for f in mpr_dir.glob("*.mpr")] if mpr_dir.exists() else []
+
+    if not files:
+        pytest.skip("No data files available for import dialog test")
+
+    # Limit to first experiment's files to keep review dialog focused
+    exp_files = [f for f in files if "b23" in f.name.lower() or "r02" in f.name.lower()]
+    if not exp_files:
+        exp_files = files[:6]
+
+    db_file = tmp_path / "test_import_dialog.batdb"
+    app_instance = KabalApp(initial_db_path=db_file)
+    port = find_free_port()
+
+    server = pn.serve(
+        app_instance.template,
+        port=port,
+        show=False,
+        threaded=True,
+        allow_websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"],
+    )
+    time.sleep(1.0)
+
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+    page.on("console", lambda msg: console_errors.append(f"[{msg.type}] {msg.text}") if msg.type in ("error", "warning") else None)
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    try:
+        url = f"http://127.0.0.1:{port}"
+        page.goto(url, wait_until="domcontentloaded", timeout=10000)
+        page.wait_for_timeout(500)
+
+        # Real UI path: Click "Import data" in header
+        import_btn = page.locator("button:has-text('Import data')").first
+        expect(import_btn).to_be_visible(timeout=10000)
+        import_btn.click()
+
+        # Action modal opens with "Import Files..."
+        page.wait_for_selector("button:has-text('Import Files...')", timeout=10000)
+        files_btn = page.locator("button:has-text('Import Files...')").first
+
+        with patch("kabal.ui.app.ask_import_files", return_value=exp_files), \
+             patch("kabal.ui.dialogs.ask_import_files", return_value=exp_files):
+            files_btn.click()
+
+        # Wait for review modal to render
+        page.wait_for_selector("button:has-text('Confirm & Ingest')", timeout=15000)
+        page.wait_for_timeout(800)
+
+        # Save screenshot
+        screenshots_dir = Path(".screenshots")
+        screenshots_dir.mkdir(exist_ok=True)
+        screenshot_path = screenshots_dir / "import_dialog.png"
+        page.screenshot(path=str(screenshot_path))
+
+        # Measure DOM heights using shadow-DOM piercing Playwright locators
+        modal_box = page.locator(".pn-modal-content").bounding_box() or page.locator("#pn-Modal").bounding_box()
+        header_box = page.locator(".kabal-import-dialog-header").first.bounding_box()
+        body_box = page.locator(".kabal-import-dialog-body").first.bounding_box()
+        footer_box = page.locator(".kabal-import-dialog-footer").first.bounding_box()
+
+        assert modal_box is not None, "Modal box not found"
+        assert header_box is not None, "Header box not found"
+        assert body_box is not None, "Body box not found"
+        assert footer_box is not None, "Footer box not found"
+
+        # First child of body (the proposed experiment card)
+        card_box = page.locator(".kabal-proposed-exp-card").first.bounding_box()
+        first_child_height = round(card_box["height"], 1) if card_box else 0
+
+        diag = {
+            "modalHeight": round(modal_box["height"], 1),
+            "headerHeight": round(header_box["height"], 1),
+            "bodyHeight": round(body_box["height"], 1),
+            "footerHeight": round(footer_box["height"], 1),
+            "firstChildHeight": first_child_height,
+        }
+
+        print(f"\nDIAGNOSTIC MEASUREMENTS: {diag}")
+        print(f"CONSOLE ERRORS: {console_errors}")
+        print(f"PAGE ERRORS: {page_errors}")
+
+        # Assertions per requirements:
+        # 1. Body height > 200 px
+        assert diag["bodyHeight"] > 200, f"Body collapsed! Computed body height: {diag['bodyHeight']} px"
+
+        # 2. Text "Proposed experiment" or experiment label is visible with non-zero bounding box
+        exp_label_loc = page.locator("text=Proposed Experiment").or_(page.locator("text=Proposed experiment")).or_(page.locator(".bk-Card")).first
+        expect(exp_label_loc).to_be_visible(timeout=5000)
+        label_box = exp_label_loc.bounding_box()
+        assert label_box is not None and label_box["width"] > 0 and label_box["height"] > 0
+
+        # 3. Exactly one dialog surface
+        # Check that fast-dialog has no white background or border (only fast-dialog::part(control) has white surface)
+        has_outer_sheet = page.evaluate("""() => {
+            const fd = document.querySelector('fast-dialog#pn-Modal') || document.querySelector('#pn-Modal');
+            if (!fd) return false;
+            const cs = window.getComputedStyle(fd);
+            return cs.backgroundColor === 'rgb(255, 255, 255)' || (cs.boxShadow && cs.boxShadow !== 'none');
+        }""")
+        assert not has_outer_sheet, "Outer fast-dialog must not be styled as a white sheet (exactly one dialog surface)"
+
+        # 4. Exactly one scroll container in dialog
+        # Check that the body is scrollable (overflow-y: auto)
+        body_overflow = page.locator(".kabal-import-dialog-body").first.evaluate("el => window.getComputedStyle(el).overflowY")
+        assert body_overflow in ("auto", "scroll"), f"Body must be scrollable, got {body_overflow}"
+
+        # 5. Footer at bottom of modal
+        confirm_btn = page.locator("button:has-text('Confirm & Ingest')").first
+        confirm_box = confirm_btn.bounding_box()
+        assert confirm_box is not None, "Confirm button bounding box not found"
+
+        modal_bottom = modal_box["y"] + modal_box["height"]
+        confirm_bottom = confirm_box["y"] + confirm_box["height"]
+        assert abs(modal_bottom - confirm_bottom) < 40, (
+            f"Footer is not at modal bottom: modal_bottom={modal_bottom}, confirm_bottom={confirm_bottom}"
+        )
+        assert confirm_box["y"] > modal_box["y"] + 0.6 * modal_box["height"], (
+            f"Footer rendered in middle of modal: confirm_y={confirm_box['y']}, modal_y={modal_box['y']}"
+        )
+
+        # Assert 0 JavaScript runtime errors
+        assert len(page_errors) == 0, f"Page JavaScript errors detected: {page_errors}"
+
+    finally:
+        server.stop()
 
 
 

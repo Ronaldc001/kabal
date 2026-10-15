@@ -33,6 +33,7 @@ build-backend = "uv_build"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+exclude = ["tests/scratch_*.py", "tests/verify_*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -109,6 +109,7 @@ class KabalApp:
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
+        self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
         self.editor.on_change_callback = self._on_metadata_edited
@@ -405,8 +406,10 @@ class KabalApp:
         """Open review dialog for files and ensure UI update runs on the Bokeh event loop."""
         def _show() -> None:
             logger.info("Opening review dialog for %d file(s)", len(files))
-            self.import_dialog.modal.visible = True
+            self._action_modal.clear()
             self._action_modal.visible = False
+            self.import_dialog.modal.visible = True
+            self._modal_container.objects = [self._modal_helper, self.import_dialog.modal]
             self.import_dialog.open_for_files(files)
             if self.template is not None and hasattr(self.template, "open_modal"):
                 self.template.open_modal()
@@ -430,21 +433,27 @@ class KabalApp:
                 files = ask_import_files()
                 if files is None:
                     # Cancelled by user
+                    self._close_action_modal()
                     return
                 if len(files) == 0:
+                    self._close_action_modal()
                     self.notify_warning("No files selected.")
                     return
                 self.open_import_dialog_for_files(files)
             else:
-                self.import_dialog.modal.visible = True
+                self._action_modal.clear()
                 self._action_modal.visible = False
+                self.import_dialog.modal.visible = True
+                self._modal_container.objects = [self._modal_helper, self.import_dialog.modal]
                 self.import_dialog.open_browser_upload()
                 if self.template is not None and hasattr(self.template, "open_modal"):
                     self.template.open_modal()
         except DialogError as e:
+            self._close_action_modal()
             logger.exception("Dialog error during file selection")
             self.notify_error(f"Failed to select files: {e}")
         except Exception as e:
+            self._close_action_modal()
             logger.exception("Error triggering file import")
             self.notify_error(f"Error opening files: {e}")
 
@@ -464,16 +473,20 @@ class KabalApp:
                 files = ask_import_folder()
                 if files is None:
                     # Cancelled by user
+                    self._close_action_modal()
                     return
                 if len(files) == 0:
+                    self._close_action_modal()
                     self.notify_warning(
                         "No supported battery data files (.mpt, .mpr, .txt, .csv) found in selected folder."
                     )
                     return
                 self.open_import_dialog_for_files(files)
             else:
-                self.import_dialog.modal.visible = True
+                self._action_modal.clear()
                 self._action_modal.visible = False
+                self.import_dialog.modal.visible = True
+                self._modal_container.objects = [self._modal_helper, self.import_dialog.modal]
                 self.import_dialog.open_browser_upload()
                 if self.template is not None and hasattr(self.template, "open_modal"):
                     self.template.open_modal()
@@ -588,11 +601,11 @@ class KabalApp:
         except Exception as e:  # noqa: BLE001
             logger.warning("Could not restore session state: %s", e)
 
-    def _open_edit_side_sheet(self) -> None:
+    def _open_edit_side_sheet(self, focus: str | None = None) -> None:
         """Open right slide-over side sheet with full metadata editor."""
-        logger.info("Opening Edit experiment info side sheet")
+        logger.info("Opening Edit experiment info side sheet (focus=%s)", focus)
         if self.sidebar.active_experiment_id:
-            self.editor.set_selection(self.sidebar.active_experiment_id, "experiment")
+            self.editor.set_selection(self.sidebar.active_experiment_id, "experiment", focus=focus)
         self.properties_sidebar.panel().visible = False
         self._side_sheet.visible = True
 
@@ -754,8 +767,10 @@ class KabalApp:
             return
 
         if not can_use_native_dialogs():
-            self.import_dialog.modal.visible = True
+            self._action_modal.clear()
             self._action_modal.visible = False
+            self.import_dialog.modal.visible = True
+            self._modal_container.objects = [self._modal_helper, self.import_dialog.modal]
             self.import_dialog.open_browser_upload()
             if self.template is not None and hasattr(self.template, "open_modal"):
                 self.template.open_modal()
@@ -766,11 +781,9 @@ class KabalApp:
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
 
         def on_files(_e: Any) -> None:
-            self._close_action_modal()
             self._trigger_import_files()
 
         def on_folder(_e: Any) -> None:
-            self._close_action_modal()
             self._trigger_import_folder()
 
         files_btn.on_click(on_files)
@@ -1141,12 +1154,15 @@ class KabalApp:
         """Display the action dialog modal."""
         self.import_dialog.modal.visible = False
         self._action_modal.visible = True
+        self._modal_container.objects = [self._modal_helper, self._action_modal]
         if self.template is not None and hasattr(self.template, "open_modal"):
             self.template.open_modal()
 
     def _close_action_modal(self) -> None:
         """Dismiss the action dialog modal."""
+        self._action_modal.clear()
         self._action_modal.visible = False
+        self._modal_container.objects = [self._modal_helper]
         if self.template is not None and hasattr(self.template, "close_modal"):
             self.template.close_modal()
 
@@ -1154,6 +1170,9 @@ class KabalApp:
         """Show confirmation dialog to delete an experiment."""
         exp = self.catalog.get_experiment(experiment_id) if self.catalog else None
         exp_name = exp.get("name") if exp else experiment_id
+        members = self.catalog.get_experiment_members(experiment_id) if self.catalog else []
+        member_files = [m.get("source_filename") or m.get("name") or m.get("dataset_id") for m in members]
+        member_list_md = "\n".join(f"- `{fn}`" for fn in member_files) if member_files else "- *(No member files)*"
 
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
         delete_btn = pn.widgets.Button(name="Delete Experiment", button_type="danger", width=160)
@@ -1165,6 +1184,7 @@ class KabalApp:
                 self._close_action_modal()
                 self.sidebar.rebuild_tree()
                 self.editor.set_selection("", "")
+                self._update_data_tab(None)
                 self.notify_success(f"Deleted experiment: {exp_name}")
             except Exception as e:
                 logger.exception("Error deleting experiment %s", experiment_id)
@@ -1178,7 +1198,11 @@ class KabalApp:
             pn.pane.Markdown(f"### Confirm Deletion: `{exp_name}`"),
             pn.pane.Markdown(
                 f"Are you sure you want to delete experiment **{exp_name}** (`{experiment_id}`)?\n\n"
-                "This will permanently delete the experiment and its membership links."
+                f"**This will permanently delete:**\n"
+                f"- Experiment: **{exp_name}** (`{experiment_id}`)\n"
+                f"- {len(members)} member dataset(s):\n{member_list_md}\n"
+                f"- All associated timeseries data and stored raw files.\n\n"
+                f"*Files will be eligible for re-import.*"
             ),
             pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
         ])
@@ -1188,6 +1212,7 @@ class KabalApp:
         """Show confirmation dialog to delete a dataset."""
         ds = self.catalog.get_dataset(dataset_id) if self.catalog else None
         ds_name = ds.get("name") if ds else dataset_id
+        src_file = ds.get("source_filename") if ds else "Unknown"
 
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
         delete_btn = pn.widgets.Button(name="Delete Dataset", button_type="danger", width=140)
@@ -1213,7 +1238,51 @@ class KabalApp:
             pn.pane.Markdown(f"### Confirm Deletion: `{ds_name}`"),
             pn.pane.Markdown(
                 f"Are you sure you want to delete dataset **{ds_name}** (`{dataset_id}`)?\n\n"
-                "This will permanently delete the dataset and its timeseries data."
+                f"**This will permanently delete:**\n"
+                f"- Dataset: **{ds_name}** (`{dataset_id}`)\n"
+                f"- Source file: `{src_file}`\n"
+                f"- All associated timeseries data and stored raw files.\n\n"
+                f"*The file will be eligible for re-import.*"
+            ),
+            pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
+
+    def _confirm_delete_batch(self, batch_name: str) -> None:
+        """Show confirmation dialog to delete an entire batch."""
+        exps = [e for e in self.catalog.list_experiments() if e.get("batch") == batch_name] if self.catalog else []
+        exp_names = [e.get("name") or e.get("experiment_id") for e in exps]
+        exp_list_md = "\n".join(f"- **{name}**" for name in exp_names) if exp_names else "- *(No experiments)*"
+
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+        delete_btn = pn.widgets.Button(name="Delete Batch", button_type="danger", width=140)
+
+        def on_confirm_delete(_e: Any) -> None:
+            try:
+                if self.catalog:
+                    self.catalog.delete_batch(batch_name, confirm=True)
+                self._close_action_modal()
+                self.sidebar.rebuild_tree()
+                self.editor.set_selection("", "")
+                self._update_data_tab(None)
+                self.notify_success(f"Deleted batch: {batch_name}")
+            except Exception as e:
+                logger.exception("Error deleting batch %s", batch_name)
+                self.notify_error(f"Could not delete batch: {e}")
+
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+        delete_btn.on_click(on_confirm_delete)
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown(f"### Confirm Deletion: Batch `{batch_name}`"),
+            pn.pane.Markdown(
+                f"Are you sure you want to delete batch **{batch_name}**?\n\n"
+                f"**This will permanently delete:**\n"
+                f"- Batch: **{batch_name}**\n"
+                f"- {len(exps)} experiment(s):\n{exp_list_md}\n"
+                f"- All member datasets, timeseries data, and stored raw files.\n\n"
+                f"*Files will be eligible for re-import.*"
             ),
             pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
         ])
@@ -1805,7 +1874,6 @@ class KabalApp:
                 setTimeout(hookBokehEvents, 3000);
 
                 function triggerPlotResize() {
-                    window.dispatchEvent(new Event('resize'));
                     document.querySelectorAll('.js-plotly-plot').forEach(function(el) {
                         if (window.Plotly && window.Plotly.Plots) {
                             window.Plotly.Plots.resize(el);
@@ -1815,12 +1883,14 @@ class KabalApp:
                 function setupModalObserver() {
                     const modal = document.getElementById('pn-Modal');
                     if (!modal) return;
+                    let wasVisible = false;
                     const observer = new MutationObserver(function() {
-                        if (modal.style.display === 'block' || modal.style.display === 'flex' || !modal.hasAttribute('hidden')) {
-                            if (modal.hasAttribute('hidden')) {
-                                modal.removeAttribute('hidden');
-                            }
-                            triggerPlotResize();
+                        const isVisible = (modal.style.display === 'block' || modal.style.display === 'flex') && !modal.hasAttribute('hidden');
+                        if (isVisible && !wasVisible) {
+                            wasVisible = true;
+                            setTimeout(triggerPlotResize, 100);
+                        } else if (!isVisible && wasVisible) {
+                            wasVisible = false;
                         }
                     });
                     observer.observe(modal, { attributes: true, attributeFilter: ['style', 'hidden'] });
@@ -1832,9 +1902,7 @@ class KabalApp:
                         setTimeout(triggerPlotResize, 400);
                     }
                 });
-                window.addEventListener('resize', function() {
-                    triggerPlotResize();
-                });
+                window.addEventListener('resize', triggerPlotResize);
                 if (document.readyState === 'loading') {
                     document.addEventListener('DOMContentLoaded', setupModalObserver);
                 } else {
@@ -1845,20 +1913,21 @@ class KabalApp:
             """,
             width=0,
             height=0,
-            margin=0,
         )
-
+        self._modal_helper = modal_helper
         self._modal_container = pn.Column(
-            modal_helper,
-            self.import_dialog.modal,
-            self._action_modal,
-            sizing_mode="stretch_width",
+            self._modal_helper,
+            sizing_mode="stretch_both",
             min_height=520,
             styles={
-                "min-height": "520px",
-                "max-height": "82vh",
-                "overflow-y": "auto",
                 "width": "100%",
+                "height": "100%",
+                "min-height": "520px",
+                "display": "flex",
+                "flex-direction": "column",
+                "flex": "1 1 auto",
+                "overflow": "hidden",
+                "padding": "0px",
             },
         )
 

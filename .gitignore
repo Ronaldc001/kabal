@@ -33,4 +33,6 @@ screenshots/
 scratch/
 header_sample.png
 tests/test_debug_click.py
-
+tests/scratch_*.py
+tests/verify_*.py
+tests/data/local_mpr/
