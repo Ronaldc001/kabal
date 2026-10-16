@@ -27,7 +27,9 @@ html, body {
   line-height: 1.5 !important;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  height: 100%;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  overflow: hidden !important;
 }
 
 *, *::before, *::after {
@@ -45,9 +47,11 @@ a:hover {
 .kabal-root {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh !important;
+  max-height: 100vh !important;
   width: 100%;
   background: var(--kabal-bg);
+  overflow: hidden !important;
 }
 
 /* Header */
@@ -85,8 +89,9 @@ a:hover {
   flex: 1 1 auto !important;
   min-width: 0 !important;
   width: 100% !important;
-  overflow-x: hidden !important;
-  min-height: calc(100vh - 65px) !important;
+  height: calc(100vh - 65px) !important;
+  max-height: calc(100vh - 65px) !important;
+  overflow: hidden !important;
   background: var(--kabal-bg) !important;
 }
 
@@ -97,25 +102,41 @@ a:hover {
   flex: 1 1 auto !important;
   display: flex !important;
   flex-direction: column !important;
-  min-height: calc(100vh - 65px) !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
 }
 
 .kabal-main .bk-Row {
   width: 100% !important;
   min-width: 0 !important;
-  min-height: calc(100vh - 65px) !important;
+  height: 100% !important;
+  max-height: 100% !important;
   flex: 1 1 auto !important;
   display: flex !important;
+  overflow: hidden !important;
 }
 
 .kabal-canvas-container {
   flex: 1 1 auto !important;
   min-width: 0 !important;
-  min-height: calc(100vh - 65px) !important;
-  overflow-x: hidden !important;
-  overflow-y: auto !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
   display: flex !important;
   flex-direction: column !important;
+  position: relative !important;
+}
+
+/* Plots Region: The ONLY scroll container of the main area */
+.kabal-plots-region,
+.kabal-plots-scroll-container {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
 }
 
 /* Touch Targets: minimum 44px */
@@ -473,14 +494,65 @@ fast-design-provider {
   overflow: visible !important;
 }
 
-/* Sticky Controls Bar (Shared Controls in Experiment and Compare Views) */
-.kabal-sticky-controls {
-  position: sticky !important;
-  top: 0 !important;
-  z-index: 30 !important;
-  background: #ffffff !important;
-  width: 100% !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+/* Global Busy Overlay in Light DOM */
+#kabal-busy {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  place-items: center;
+  background: rgba(246, 245, 242, 0.65);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  pointer-events: all;
+  cursor: progress;
+}
+
+body.kabal-busy #kabal-busy {
+  display: grid;
+}
+
+.kabal-busy-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.kabal-busy-spinner {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 4px solid rgba(31, 58, 95, 0.18);
+  border-top-color: #1f3a5f;
+  box-sizing: border-box;
+  animation: kabal-busy-spin 0.8s linear infinite;
+}
+
+@keyframes kabal-busy-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kabal-busy-spinner {
+    animation: kabal-busy-pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes kabal-busy-pulse {
+  0%, 100% { opacity: 0.3; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+.kabal-busy-label {
+  margin-top: 16px;
+  font-family: var(--kabal-font-sans, 'IBM Plex Sans', sans-serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: #1c1d1f;
+  text-align: center;
+  user-select: none;
 }
 
 /* Completely Suppress Panel Busy Indicator */

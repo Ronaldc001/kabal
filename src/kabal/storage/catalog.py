@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import tempfile
+import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,17 +69,41 @@ class CatalogManager:
     def __init__(self, db: ProjectDatabase | duckdb.DuckDBPyConnection) -> None:
         if isinstance(db, ProjectDatabase):
             self._db: ProjectDatabase | None = db
-            self._con = db.connection
+            self._con: duckdb.DuckDBPyConnection | None = None
+            self._local = None
+            self._lock = None
+            self._main_thread = None
         else:
             self._db = None
             self._con = db
+            self._local = threading.local()
+            self._lock = threading.RLock()
+            self._main_thread = threading.current_thread()
 
     @property
     def con(self) -> duckdb.DuckDBPyConnection:
-        """DuckDB connection."""
+        """DuckDB connection or thread-local cursor."""
         if self._db is not None:
             return self._db.connection
-        return self._con
+        if self._con is None:
+            raise RuntimeError("Database connection is closed.")
+        if threading.current_thread() is self._main_thread:
+            return self._con
+        cur = getattr(self._local, "cursor", None)
+        if cur is None:
+            with self._lock:
+                cur = self._con.cursor()
+            self._local.cursor = cur
+        return cur
+
+    @property
+    def lock(self) -> threading.RLock:
+        """Lock for serializing write transactions if needed."""
+        if self._db is not None:
+            return self._db.lock
+        if self._lock is None:
+            self._lock = threading.RLock()
+        return self._lock
 
     # =========================================================================
     # Experiment ID & Notebook ID Validation
@@ -86,33 +111,34 @@ class CatalogManager:
 
     def get_next_experiment_id(self) -> str:
         """Assign sequential, project-unique ID (EXP-0001, EXP-0002, ...) at storage time."""
-        row = self.con.execute(
-            "SELECT value FROM app_meta WHERE key = 'next_experiment_seq'"
-        ).fetchone()
-        seq = 1
-        if row and row[0]:
-            try:
-                seq = int(row[0])
-            except ValueError:
-                seq = 1
+        with self.lock:
+            row = self.con.execute(
+                "SELECT value FROM app_meta WHERE key = 'next_experiment_seq'"
+            ).fetchone()
+            seq = 1
+            if row and row[0]:
+                try:
+                    seq = int(row[0])
+                except ValueError:
+                    seq = 1
 
-        # Check existing experiment IDs to prevent collision
-        max_row = self.con.execute(
-            "SELECT experiment_id FROM experiments WHERE experiment_id LIKE 'EXP-%' ORDER BY experiment_id DESC LIMIT 1"
-        ).fetchone()
-        if max_row and max_row[0]:
-            m = re.match(r"^EXP-(\d+)$", str(max_row[0]))
-            if m:
-                max_num = int(m.group(1))
-                if max_num >= seq:
-                    seq = max_num + 1
+            # Check existing experiment IDs to prevent collision
+            max_row = self.con.execute(
+                "SELECT experiment_id FROM experiments WHERE experiment_id LIKE 'EXP-%' ORDER BY experiment_id DESC LIMIT 1"
+            ).fetchone()
+            if max_row and max_row[0]:
+                m = re.match(r"^EXP-(\d+)$", str(max_row[0]))
+                if m:
+                    max_num = int(m.group(1))
+                    if max_num >= seq:
+                        seq = max_num + 1
 
-        exp_id = f"EXP-{seq:04d}"
-        self.con.execute(
-            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('next_experiment_seq', ?)",
-            [str(seq + 1)],
-        )
-        return exp_id
+            exp_id = f"EXP-{seq:04d}"
+            self.con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('next_experiment_seq', ?)",
+                [str(seq + 1)],
+            )
+            return exp_id
 
     def check_notebook_id_duplicate(
         self, notebook_id: str | None, current_experiment_id: str | None = None

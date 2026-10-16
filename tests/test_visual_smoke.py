@@ -35,6 +35,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
 from kabal.ui.app import KabalApp
+from kabal.ui.busy import get_busy_controller, run_busy
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -118,8 +119,8 @@ def app_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None,
         files_to_import.append(f_jj3)
     service.import_files(files_to_import)
 
-    # Add experiment without metadata
     catalog = CatalogManager(db)
+    # Add experiment without metadata
     catalog.create_experiment(
         experiment_id="EXP-EMPTY-01",
         name="Empty Exp",
@@ -935,6 +936,338 @@ def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
 
     finally:
         server.stop()
+
+
+def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: str) -> None:
+    """Verify controls bar never scrolls away (2-row flex layout) and busy overlay exists in DOM."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+
+    # 1. Verify global page body does not scroll
+    body_overflow = page.evaluate("() => window.getComputedStyle(document.body).overflow")
+    assert body_overflow == "hidden", f"Document body must not scroll, got overflow: {body_overflow}"
+
+    # 2. Select an experiment to activate Experiment view
+    page.locator(".kabal-exp-row button").first.click()
+    page.wait_for_timeout(500)
+
+    # 3. Check Experiment mode controls bar is visible and does not scroll away
+    controls_bar = page.locator(".kabal-exp-controls-bar").first
+    expect(controls_bar).to_be_visible(timeout=10000)
+    bar_box_before = controls_bar.bounding_box()
+    assert bar_box_before is not None
+
+    # Check plots region is the scroll container
+    plots_region = page.locator(".kabal-plots-region").first
+    expect(plots_region).to_be_visible(timeout=10000)
+    overflow_y = plots_region.evaluate("el => window.getComputedStyle(el).overflowY")
+    assert overflow_y in ("auto", "scroll"), f"Plots region must be scrollable, got {overflow_y}"
+
+    # Scroll plots region and verify controls bar does NOT scroll away
+    plots_region.evaluate("el => { el.scrollTop = 250; }")
+    page.wait_for_timeout(200)
+    bar_box_after = controls_bar.bounding_box()
+    assert bar_box_after is not None
+    assert abs(bar_box_after["y"] - bar_box_before["y"]) < 2.0, (
+        f"Controls bar scrolled! Before y={bar_box_before['y']}, after y={bar_box_after['y']}"
+    )
+
+    # 4. Switch to Compare mode
+    page.locator("button:has-text('Compare')").first.click()
+    page.wait_for_timeout(500)
+
+    compare_card = page.locator(".kabal-compare-controls-card").first
+    expect(compare_card).to_be_visible(timeout=10000)
+    comp_box_before = compare_card.bounding_box()
+    assert comp_box_before is not None
+
+    # Scroll compare plots region
+    comp_plots = page.locator(".kabal-compare-main-container .kabal-plots-region").first
+    expect(comp_plots).to_be_visible(timeout=10000)
+    comp_plots.evaluate("el => { el.scrollTop = 250; }")
+    page.wait_for_timeout(200)
+    comp_box_after = compare_card.bounding_box()
+    assert comp_box_after is not None
+    assert abs(comp_box_after["y"] - comp_box_before["y"]) < 2.0, (
+        f"Compare controls card scrolled! Before y={comp_box_before['y']}, after y={comp_box_after['y']}"
+    )
+
+    # 5. Trigger a slow task and assert while busy
+    task_started = threading.Event()
+    task_finish = threading.Event()
+
+    def slow_task() -> None:
+        task_started.set()
+        task_finish.wait(timeout=10.0)
+
+    try:
+        run_busy(slow_task, label="Computing dQ/dV…", delay_ms=0)
+        assert task_started.wait(timeout=5.0) is True
+
+        # Wait for the client-side bridge to add 'kabal-busy' class to body
+        page.wait_for_selector("body.kabal-busy", timeout=5000)
+        page.wait_for_selector("#kabal-busy", state="visible", timeout=5000)
+
+        # Assert #kabal-busy computed style is position: fixed and covers the viewport
+        overlay_info = page.evaluate("""() => {
+            const el = document.getElementById('kabal-busy');
+            const style = window.getComputedStyle(el);
+            const rect = el.getBoundingClientRect();
+            return {
+                position: style.position,
+                display: style.display,
+                width: rect.width,
+                height: rect.height,
+                windowWidth: window.innerWidth,
+                windowHeight: window.innerHeight,
+            };
+        }""")
+        assert overlay_info["position"] == "fixed"
+        assert overlay_info["display"] == "grid"
+        assert overlay_info["width"] >= overlay_info["windowWidth"] - 2
+        assert overlay_info["height"] >= overlay_info["windowHeight"] - 2
+
+        # Assert spinner has running animation
+        spinner_anim = page.evaluate("""() => {
+            const spinner = document.querySelector('.kabal-busy-spinner');
+            const style = window.getComputedStyle(spinner);
+            return {
+                name: style.animationName,
+                playState: style.animationPlayState,
+            };
+        }""")
+        assert spinner_anim["name"] in ("kabal-busy-spin", "kabal-busy-pulse")
+        assert spinner_anim["playState"] == "running"
+
+        # Assert document.elementFromPoint at center of header button returns #kabal-busy or descendant
+        header_btn = page.locator("button:has-text('Import data')").first
+        h_box = header_btn.bounding_box()
+        assert h_box is not None
+        h_cx = h_box["x"] + h_box["width"] / 2
+        h_cy = h_box["y"] + h_box["height"] / 2
+
+        blocked_header = page.evaluate(
+            "([x, y]) => { const el = document.elementFromPoint(x, y); return el ? (el.id === 'kabal-busy' || el.closest('#kabal-busy') !== null) : false; }",
+            [h_cx, h_cy],
+        )
+        assert blocked_header is True, "Clicks to header button must be blocked by #kabal-busy"
+
+        # Assert document.elementFromPoint at center of control button returns #kabal-busy or descendant
+        ctrl_btn = page.locator(".kabal-compare-controls-card button").first
+        c_box = ctrl_btn.bounding_box()
+        assert c_box is not None
+        c_cx = c_box["x"] + c_box["width"] / 2
+        c_cy = c_box["y"] + c_box["height"] / 2
+
+        blocked_ctrl = page.evaluate(
+            "([x, y]) => { const el = document.elementFromPoint(x, y); return el ? (el.id === 'kabal-busy' || el.closest('#kabal-busy') !== null) : false; }",
+            [c_cx, c_cy],
+        )
+        assert blocked_ctrl is True, "Clicks to control button must be blocked by #kabal-busy"
+
+    finally:
+        # Finish the slow task
+        task_finish.set()
+
+    # Wait for overlay to disappear
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=5000)
+
+    # Assert after task: overlay is hidden and buttons are clickable again
+    is_hidden = page.evaluate("""() => {
+        const el = document.getElementById('kabal-busy');
+        return window.getComputedStyle(el).display === 'none';
+    }""")
+    assert is_hidden is True, "#kabal-busy must be hidden (display: none) when not busy"
+
+    clickable_header = page.evaluate(
+        "([x, y]) => { const el = document.elementFromPoint(x, y); return el ? el.closest('#kabal-busy') === null : true; }",
+        [h_cx, h_cy],
+    )
+    assert clickable_header is True, "Header button must be unblocked and clickable after task finishes"
+
+    clickable_ctrl = page.evaluate(
+        "([x, y]) => { const el = document.elementFromPoint(x, y); return el ? el.closest('#kabal-busy') === null : true; }",
+        [c_cx, c_cy],
+    )
+    assert clickable_ctrl is True, "Control button must be unblocked and clickable after task finishes"
+
+
+def test_visual_smoke_busy_sequence_select_units_compare(
+    page: Page, app_server: str
+) -> None:
+    """Verify busy overlay lifecycle, non-blocking completion, and plot data updates across:
+    sequence: select A -> units mAh/g -> select B -> select A -> add B to Compare -> remove B.
+    After EACH step assert:
+    - overlay shown then hidden
+    - busy flag False
+    - plot data changed to expected experiment / unit / comparison state.
+    """
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+
+    busy = get_busy_controller()
+
+    def run_and_assert_busy_step(action_fn, verify_fn, step_name: str) -> None:
+        """Run an action, assert overlay was shown then hidden, busy is False, and verify UI/plot state."""
+        shown_before = page.evaluate("() => window.__kabal_overlay_shown_count || 0")
+        hidden_before = page.evaluate("() => window.__kabal_overlay_hidden_count || 0")
+
+        # Perform user trigger
+        action_fn()
+
+        # Assert overlay was shown
+        page.wait_for_function(
+            f"() => (window.__kabal_overlay_shown_count || 0) > {shown_before}",
+            timeout=8000,
+        )
+
+        # Assert overlay is hidden
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        page.wait_for_function(
+            f"() => (window.__kabal_overlay_hidden_count || 0) > {hidden_before}",
+            timeout=8000,
+        )
+
+        # Assert busy flag is False
+        assert busy.is_busy is False, f"Busy controller remained busy after step: {step_name}"
+        is_hidden = page.evaluate(
+            "() => window.getComputedStyle(document.getElementById('kabal-busy')).display === 'none'"
+        )
+        assert is_hidden is True, f"#kabal-busy overlay still visible after step: {step_name}"
+
+        # Verify plot/state change
+        verify_fn()
+
+    # --- STEP 1: Select Exp A (XCL08) ---
+    def _step1_action() -> None:
+        ses_btn = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+        ses_btn.click()
+
+    def _step1_verify() -> None:
+        page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+        expect(page.locator(".kabal-exp-summary-card").first).to_contain_text("XCL08")
+        page.wait_for_selector(".kabal-exp-main-container .js-plotly-plot", timeout=10000)
+        plot_loc = page.locator(".kabal-exp-main-container .js-plotly-plot").first
+        info = plot_loc.evaluate("""(el) => {
+            const titleObj = el && el.layout && el.layout.xaxis && el.layout.xaxis.title;
+            const titleStr = typeof titleObj === 'string' ? titleObj : (titleObj && titleObj.text ? titleObj.text : '');
+            return {
+                numTraces: el && el.data ? el.data.length : 0,
+                xAxisTitle: titleStr,
+            };
+        }""")
+        assert info["numTraces"] == 5, f"Expected 5 traces for XCL08, got {info['numTraces']}"
+        assert "Capacity" in info["xAxisTitle"]
+
+    run_and_assert_busy_step(_step1_action, _step1_verify, "1. Select Exp A (XCL08)")
+
+    # --- STEP 2: Change units to mAh/g ---
+    def _step2_action() -> None:
+        unit_btn = page.locator(".kabal-exp-controls-bar button:has-text('mAh/g')").first
+        unit_btn.click()
+
+    def _step2_verify() -> None:
+        page.wait_for_selector(".kabal-exp-main-container .js-plotly-plot", timeout=10000)
+        plot_loc = page.locator(".kabal-exp-main-container .js-plotly-plot").first
+        info = plot_loc.evaluate("""(el) => {
+            const titleObj = el && el.layout && el.layout.xaxis && el.layout.xaxis.title;
+            const titleStr = typeof titleObj === 'string' ? titleObj : (titleObj && titleObj.text ? titleObj.text : '');
+            return {
+                numTraces: el && el.data ? el.data.length : 0,
+                xAxisTitle: titleStr,
+            };
+        }""")
+        assert "mAh/g" in info["xAxisTitle"], f"Expected 'mAh/g' in x-axis title, got {info['xAxisTitle']}"
+
+    run_and_assert_busy_step(_step2_action, _step2_verify, "2. Change units to mAh/g")
+
+    # --- STEP 3: Select Exp B (ZQ3) ---
+    def _step3_action() -> None:
+        jj3_btn = page.locator(".kabal-exp-row:has-text('ZQ3') button").first
+        jj3_btn.click()
+
+    def _step3_verify() -> None:
+        page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+        expect(page.locator(".kabal-exp-summary-card").first).to_contain_text("ZQ3")
+        # With no active mass in mAh/g mode, summary card shows "Missing mass"
+        expect(page.locator(".kabal-exp-summary-card").first).to_contain_text("Missing mass")
+        # The requirements banner indicates active mass is missing
+        expect(page.locator(".kabal-exp-main-container").first).to_contain_text("Active mass")
+        # Plots are blocked (no plotly plot is visible for ZQ3 in specific capacity mode)
+        expect(page.locator(".kabal-exp-main-container .js-plotly-plot").first).not_to_be_visible()
+
+    run_and_assert_busy_step(_step3_action, _step3_verify, "3. Select Exp B (ZQ3)")
+
+    # --- STEP 4: Select Exp A (XCL08) again ---
+    def _step4_action() -> None:
+        ses_btn = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+        ses_btn.click()
+
+    def _step4_verify() -> None:
+        page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+        expect(page.locator(".kabal-exp-summary-card").first).to_contain_text("XCL08")
+        expect(page.locator(".kabal-exp-summary-card").first).to_contain_text("4.928 mg")
+        page.wait_for_selector(".kabal-exp-main-container .js-plotly-plot", timeout=10000)
+        plot_loc = page.locator(".kabal-exp-main-container .js-plotly-plot").first
+        info = plot_loc.evaluate("""(el) => ({
+            numTraces: el && el.data ? el.data.length : 0,
+        })""")
+        assert info["numTraces"] == 5, f"Expected 5 traces for XCL08, got {info['numTraces']}"
+
+    run_and_assert_busy_step(_step4_action, _step4_verify, "4. Select Exp A (XCL08) again")
+
+    # --- STEP 4b: Switch to Compare mode ---
+    def _switch_comp_action() -> None:
+        page.locator("button:has-text('Compare')").first.click()
+
+    def _switch_comp_verify() -> None:
+        page.wait_for_selector(".kabal-compare-top-bar", timeout=10000)
+        expect(page.locator(".kabal-compare-top-bar").first).to_be_visible(timeout=10000)
+
+    run_and_assert_busy_step(_switch_comp_action, _switch_comp_verify, "4b. Switch to Compare mode")
+
+    # --- STEP 5: Add Exp B (ZQ3) to Compare ---
+    jj3_chk = page.locator(".kabal-exp-row:has-text('ZQ3') input[type='checkbox']").first
+
+    def _step5_action() -> None:
+        jj3_chk.click()
+
+    def _step5_verify() -> None:
+        chip = page.locator(".kabal-compare-chip").filter(has_text="ZQ3").first
+        expect(chip).to_be_visible(timeout=5000)
+        assert jj3_chk.is_checked() is True
+        page.wait_for_selector(".kabal-plots-region .js-plotly-plot", timeout=10000)
+        plot_loc = page.locator(".kabal-plots-region .js-plotly-plot").first
+        info = plot_loc.evaluate("""(el) => ({
+            numTraces: el && el.data ? el.data.length : 0,
+        })""")
+        assert info["numTraces"] == 8, f"Expected comparison traces 8, got {info['numTraces']}"
+
+    run_and_assert_busy_step(_step5_action, _step5_verify, "5. Add Exp B (ZQ3) to Compare")
+
+    # --- STEP 6: Remove Exp B (ZQ3) from Compare ---
+    def _step6_action() -> None:
+        chip = page.locator(".kabal-compare-chip").filter(has_text="ZQ3").first
+        chip.locator("button:has-text('✕')").click()
+
+    def _step6_verify() -> None:
+        chip = page.locator(".kabal-compare-chip").filter(has_text="ZQ3")
+        expect(chip).not_to_be_visible(timeout=5000)
+        assert jj3_chk.is_checked() is False
+        page.wait_for_selector(".kabal-plots-region .js-plotly-plot", timeout=10000)
+        plot_loc = page.locator(".kabal-plots-region .js-plotly-plot").first
+        info = plot_loc.evaluate("""(el) => ({
+            numTraces: el && el.data ? el.data.length : 0,
+        })""")
+        assert info["numTraces"] == 4, f"Expected remaining traces 4, got {info['numTraces']}"
+
+    run_and_assert_busy_step(_step6_action, _step6_verify, "6. Remove Exp B (ZQ3) from Compare")
+
+
 
 
 

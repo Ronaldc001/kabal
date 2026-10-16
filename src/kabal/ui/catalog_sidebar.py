@@ -24,6 +24,7 @@ import panel as pn
 import param
 
 from kabal.storage.catalog import CatalogManager
+from kabal.ui.busy import get_busy_controller, run_busy
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,8 @@ class CatalogSidebar(param.Parameterized):
 
     def toggle_collapsed(self) -> None:
         """Toggle collapsed state between thin 44px strip and full library width."""
+        if get_busy_controller().is_busy:
+            return
         self.is_collapsed = not self.is_collapsed
         self.build_ui()
         if self.on_collapse_toggled:
@@ -256,6 +259,8 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def on_search(event: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
             self.search_query = event.new.strip()
             self.rebuild_tree()
 
@@ -271,6 +276,8 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def on_group_by_change(event: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
             self.group_by = event.new
             self.rebuild_tree()
 
@@ -291,6 +298,8 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def on_tech_filter(event: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
             self.technique_filter = event.new
             self.rebuild_tree()
 
@@ -304,6 +313,8 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def on_role_filter(event: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
             self.cell_role_filter = event.new
             self.rebuild_tree()
 
@@ -316,6 +327,8 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def on_dup_toggle(event: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
             self.show_duplicates = event.new
             self.rebuild_tree()
 
@@ -361,6 +374,9 @@ class CatalogSidebar(param.Parameterized):
         elif not is_compared and exp_id in curr:
             curr.remove(exp_id)
         self.compared_experiment_ids = curr
+        chk = self._checkbox_map.get(exp_id)
+        if chk is not None and chk.value != is_compared:
+            chk.value = is_compared
         self._update_selected_dataset_ids()
 
     @property
@@ -520,6 +536,8 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def toggle_group(_e: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
             rows_box.visible = not rows_box.visible
             arrow = "▾" if rows_box.visible else "▸"
             header_btn.name = f"{arrow}  {label}  {count_str}"
@@ -542,7 +560,13 @@ class CatalogSidebar(param.Parameterized):
                     },
                     margin=(0, 4, 0, 0),
                 )
-                del_btn.on_click(lambda _e, b=batch_name: self.on_delete_batch_requested(b))
+                def _on_del_batch(_e: Any, b=batch_name) -> None:
+                    if get_busy_controller().is_busy:
+                        return
+                    if self.on_delete_batch_requested:
+                        self.on_delete_batch_requested(b)
+
+                del_btn.on_click(_on_del_batch)
                 header_row = pn.Row(
                     header_btn,
                     del_btn,
@@ -596,14 +620,20 @@ class CatalogSidebar(param.Parameterized):
         self._checkbox_map[exp_id] = chk
 
         def on_chk_change(event: Any, eid=exp_id) -> None:
-            self.toggle_comparison(eid, event.new)
+            val = event.new
+            if (eid in self.compared_experiment_ids) == val:
+                return
+            lbl = "Adding to comparison…" if val else "Removing from comparison…"
+            run_busy(lambda: self.toggle_comparison(eid, val), label=lbl)
 
         chk.param.watch(on_chk_change, "value")
 
         def on_exp_click(_event: Any, eid=exp_id) -> None:
-            self.set_active_experiment(eid)
-            if self.on_inspector_changed:
-                self.on_inspector_changed(eid, "experiment")
+            def _open() -> None:
+                self.set_active_experiment(eid)
+                if self.on_inspector_changed:
+                    self.on_inspector_changed(eid, "experiment")
+            run_busy(_open, label="Opening experiment…")
 
         # Line 1: bold label (14 px, 600, #1c1d1f)
         label_btn = pn.widgets.Button(

@@ -1,0 +1,403 @@
+"""Busy indicator and input blocking controller for Kabal UI.
+
+Per specifications:
+- Full viewport overlay in light DOM (<div id="kabal-busy">) controlled via body.kabal-busy.
+- JS bridge (BusyBridge) drives body.kabal-busy and sets label text in light DOM.
+- Heavy work runs off the event loop (thread), UI updates applied on main thread (_safe_execute).
+- Overlay hidden in finally (even on exception).
+- Actions faster than ~150 ms do not show the overlay (avoids flicker).
+- Watchdog timer: if busy > 60 s, clears busy state, logs error, and notifies user.
+- Latest wins: if a trigger arrives while busy, the latest request is queued and executed once the current task ends.
+- Detailed logging of start, end, and rejections/queueing with elapsed durations.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from typing import Any, ClassVar
+
+import panel as pn
+import param
+
+logger = logging.getLogger(__name__)
+
+_GLOBAL_CONTROLLER: BusyController | None = None
+
+
+def _safe_execute(
+    callback: Callable[[], None],
+    doc: Any = None,
+    loop: Any = None,
+) -> None:
+    """Execute callback on Bokeh/Panel event loop if called from worker thread, else synchronously."""
+    try:
+        # Determine target doc and loop
+        target_doc = doc
+        if target_doc is None:
+            target_doc = getattr(pn.state, "curdoc", None)
+        if target_doc is None and _GLOBAL_CONTROLLER is not None:
+            target_doc = _GLOBAL_CONTROLLER.active_doc
+
+        target_loop = loop
+        if target_loop is None and _GLOBAL_CONTROLLER is not None:
+            target_loop = _GLOBAL_CONTROLLER.active_loop
+
+        # If current thread is the session loop thread, execute directly
+        current_async_loop = None
+        try:
+            import asyncio
+            current_async_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_async_loop = None
+
+        if target_loop is not None:
+            loop_async = getattr(target_loop, "asyncio_loop", None)
+            if loop_async is not None and loop_async is current_async_loop:
+                callback()
+                return
+
+        # If explicit doc with active session context is provided or found
+        if target_doc is not None and getattr(target_doc, "session_context", None) is not None:
+            target_doc.add_next_tick_callback(callback)
+            return
+
+        # Try pn.state.execute
+        if hasattr(pn.state, "execute"):
+            curdoc = getattr(pn.state, "curdoc", None)
+            if curdoc is not None and getattr(curdoc, "session_context", None) is not None:
+                pn.state.execute(callback)
+                return
+
+        # Try tornado IOLoop ONLY if the loop is currently running
+        if target_loop is not None:
+            async_loop = getattr(target_loop, "asyncio_loop", None)
+            if async_loop is not None and async_loop.is_running():
+                target_loop.add_callback(callback)
+                return
+
+        # Fallback to direct execution
+        callback()
+    except Exception:
+        logger.exception("Error executing callback on event loop, falling back to direct execution")
+        try:
+            callback()
+        except Exception:
+            logger.exception("Fallback callback execution failed")
+
+
+class BusyBridge(pn.reactive.ReactiveHTML):
+    """Client-side JS bridge to toggle light DOM #kabal-busy overlay."""
+
+    busy = param.Boolean(default=False)
+    label = param.String(default="")
+
+    _template = """<div id="kabal-busy-bridge" style="display:none;"></div>"""
+
+    _scripts: ClassVar[dict[str, str]] = {
+        "busy": """
+            if (data.busy) {
+                document.body.classList.add('kabal-busy');
+                window.__kabal_overlay_shown_count = (window.__kabal_overlay_shown_count || 0) + 1;
+                window.__kabal_last_busy_label = data.label;
+                const el = document.getElementById('kabal-busy-label');
+                if (el && data.label) {
+                    el.textContent = data.label;
+                }
+            } else {
+                document.body.classList.remove('kabal-busy');
+                window.__kabal_overlay_hidden_count = (window.__kabal_overlay_hidden_count || 0) + 1;
+            }
+        """,
+        "label": """
+            const el = document.getElementById('kabal-busy-label');
+            if (el) {
+                el.textContent = data.label || 'Loading…';
+            }
+        """,
+        "render": """
+            if (data.busy) {
+                document.body.classList.add('kabal-busy');
+                window.__kabal_overlay_shown_count = (window.__kabal_overlay_shown_count || 0) + 1;
+                window.__kabal_last_busy_label = data.label;
+                const el = document.getElementById('kabal-busy-label');
+                if (el && data.label) {
+                    el.textContent = data.label;
+                }
+            } else {
+                document.body.classList.remove('kabal-busy');
+                window.__kabal_overlay_hidden_count = (window.__kabal_overlay_hidden_count || 0) + 1;
+            }
+        """,
+    }
+
+
+class BusyController:
+    """Coordinates heavy task execution off the event loop with input blocking and busy overlay."""
+
+    def __init__(self, force_async: bool = False) -> None:
+        self.force_async: bool = force_async
+        self._is_busy: bool = False
+        self._busy_since: float | None = None
+        self._current_label: str = ""
+        self._lock = threading.RLock()
+        self._timer: threading.Timer | None = None
+        self._watchdog_timer: threading.Timer | None = None
+        self._pending_task: tuple[Callable[[], Any], Callable[[Any], None] | None, str, int] | None = None
+        self.bridge = BusyBridge()
+        self.on_error_notification: Callable[[str], None] | None = None
+        self.active_doc: Any = None
+        self.active_loop: Any = None
+
+    @property
+    def overlay_pane(self) -> BusyBridge:
+        """Alias for bridge to maintain backward compatibility."""
+        return self.bridge
+
+    @property
+    def is_busy(self) -> bool:
+        """True if a task is currently executing."""
+        with self._lock:
+            return self._is_busy
+
+    @property
+    def current_label(self) -> str:
+        """Current label displayed on the overlay, or empty string."""
+        with self._lock:
+            return self._current_label
+
+    def show_overlay(self, label: str) -> None:
+        """Display the busy overlay with label via the client-side bridge."""
+        with self._lock:
+            self._current_label = label
+        self.bridge.label = label
+        self.bridge.busy = True
+
+    def hide_overlay(self) -> None:
+        """Hide the busy overlay via the client-side bridge."""
+        self.bridge.busy = False
+        self.bridge.label = ""
+        with self._lock:
+            self._current_label = ""
+
+    def _start_watchdog(self) -> None:
+        """Start 60-second watchdog timer to recover from hung tasks."""
+        if self._watchdog_timer is not None:
+            self._watchdog_timer.cancel()
+        self._watchdog_timer = threading.Timer(60.0, self._on_watchdog_timeout)
+        self._watchdog_timer.daemon = True
+        self._watchdog_timer.start()
+
+    def _cancel_watchdog(self) -> None:
+        """Cancel running watchdog timer."""
+        if self._watchdog_timer is not None:
+            self._watchdog_timer.cancel()
+            self._watchdog_timer = None
+
+    def _on_watchdog_timeout(self) -> None:
+        """Watchdog callback triggered when a busy task exceeds 60 seconds."""
+        label = ""
+        elapsed = 60.0
+        with self._lock:
+            if not self._is_busy:
+                return
+            label = self._current_label
+            if self._busy_since:
+                elapsed = time.time() - self._busy_since
+            logger.error(
+                "run_busy WATCHDOG TIMEOUT: '%s' ran for %.3fs (exceeded 60s limit). Force clearing busy state.",
+                label,
+                elapsed,
+            )
+            self._is_busy = False
+            self._busy_since = None
+            self._current_label = ""
+            self._pending_task = None
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+        def _clear_ui() -> None:
+            self.hide_overlay()
+            if self.on_error_notification:
+                self.on_error_notification(f"Task '{label}' timed out after 60 seconds and was cancelled.")
+
+        _safe_execute(_clear_ui)
+
+    def run_busy(
+        self,
+        task: Callable[[], Any],
+        on_done: Callable[[Any], None] | None = None,
+        label: str = "Loading…",
+        delay_ms: int = 150,
+    ) -> bool:
+        """Run heavy task off the event loop, showing overlay if it exceeds delay_ms.
+
+        Args:
+            task: Heavy callable executed in a background worker thread. May return
+                a value to pass to on_done, or a callable to execute on the main thread.
+            on_done: Optional callback run on the main thread with task's return value.
+            label: Text to display in the spinner overlay (e.g. 'Computing dQ/dV…').
+            delay_ms: Milliseconds to wait before showing visual overlay (default 150 ms).
+
+        Returns:
+            True if task was accepted and started immediately, False if queued under latest wins.
+        """
+        now = time.time()
+        with self._lock:
+            if self._is_busy:
+                elapsed = (now - self._busy_since) if self._busy_since else 0.0
+                logger.info(
+                    "run_busy REJECTION/QUEUED: '%s' arriving while busy with '%s' (flag set for %.3fs) -> applying latest wins",
+                    label,
+                    self._current_label,
+                    elapsed,
+                )
+                self._pending_task = (task, on_done, label, delay_ms)
+                return False
+
+            self._is_busy = True
+            self._busy_since = now
+            self._current_label = label
+            self._start_watchdog()
+
+        logger.info("run_busy START: '%s' (thread=%s)", label, threading.current_thread().name)
+
+        # Capture curdoc and tornado loop from current calling thread
+        doc = getattr(pn.state, "curdoc", None)
+        loop = None
+        try:
+            import tornado.ioloop
+            loop = tornado.ioloop.IOLoop.current()
+        except (ImportError, RuntimeError, AttributeError):
+            loop = None
+
+        with self._lock:
+            self.active_doc = doc
+            self.active_loop = loop
+
+        # In synchronous unit tests (no server doc attached and force_async=False),
+        # execute synchronously to prevent test race conditions.
+        if doc is None and not self.force_async:
+            self._cancel_watchdog()
+            logger.info("run_busy START (sync): '%s' (thread=%s)", label, threading.current_thread().name)
+            result = None
+            exc: Exception | None = None
+            task_start = time.time()
+            try:
+                result = task()
+            except Exception as e:
+                logger.exception("Error during sync busy task '%s'", label)
+                exc = e
+            finally:
+                with self._lock:
+                    self._is_busy = False
+                    self._busy_since = None
+                    self._current_label = ""
+                    self._cancel_watchdog()
+                    next_task = self._pending_task
+                    self._pending_task = None
+                duration = time.time() - task_start
+                logger.info("run_busy END (sync): '%s' (duration=%.3fs)", label, duration)
+
+                if exc is None:
+                    if on_done is not None:
+                        on_done(result)
+                    elif callable(result):
+                        result()
+                elif exc is not None:
+                    raise exc
+
+                if next_task is not None:
+                    p_task, p_on_done, p_label, p_delay = next_task
+                    self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay)
+            return True
+
+        def _delayed_show() -> None:
+            with self._lock:
+                if not self._is_busy:
+                    return
+            _safe_execute(lambda: self.show_overlay(label), doc=doc, loop=loop)
+
+        if delay_ms > 0:
+            self._timer = threading.Timer(delay_ms / 1000.0, _delayed_show)
+            self._timer.daemon = True
+            self._timer.start()
+        else:
+            _delayed_show()
+
+        def _worker() -> None:
+            result = None
+            exc: Exception | None = None
+            task_start = time.time()
+            try:
+                result = task()
+            except Exception as e:
+                logger.exception("Error during busy task '%s'", label)
+                exc = e
+            finally:
+                with self._lock:
+                    if self._timer is not None:
+                        self._timer.cancel()
+                        self._timer = None
+
+                def _finalize() -> None:
+                    next_task = None
+                    try:
+                        if exc is None:
+                            if on_done is not None:
+                                on_done(result)
+                            elif callable(result):
+                                result()
+                    except Exception:
+                        logger.exception("Error executing on_done for '%s'", label)
+                    finally:
+                        self.hide_overlay()
+                        duration = time.time() - task_start
+                        with self._lock:
+                            self._is_busy = False
+                            self._busy_since = None
+                            self._current_label = ""
+                            self.active_doc = None
+                            self.active_loop = None
+                            self._cancel_watchdog()
+                            next_task = self._pending_task
+                            self._pending_task = None
+                        logger.info("run_busy END: '%s' (duration=%.3fs)", label, duration)
+
+                        if next_task is not None:
+                            p_task, p_on_done, p_label, p_delay = next_task
+                            logger.info("run_busy executing queued task (latest wins): '%s'", p_label)
+                            self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay)
+
+                _safe_execute(_finalize, doc=doc, loop=loop)
+
+        thread = threading.Thread(target=_worker, daemon=True, name=f"kabal-busy-{label}")
+        thread.start()
+        return True
+
+
+def get_busy_controller() -> BusyController:
+    """Get the active global BusyController instance."""
+    global _GLOBAL_CONTROLLER
+    if _GLOBAL_CONTROLLER is None:
+        _GLOBAL_CONTROLLER = BusyController()
+    return _GLOBAL_CONTROLLER
+
+
+def set_busy_controller(controller: BusyController) -> None:
+    """Set the active global BusyController instance."""
+    global _GLOBAL_CONTROLLER
+    _GLOBAL_CONTROLLER = controller
+
+
+def run_busy(
+    task: Callable[[], Any],
+    on_done: Callable[[Any], None] | None = None,
+    label: str = "Loading…",
+    delay_ms: int = 150,
+) -> bool:
+    """Convenience helper delegating to the active BusyController."""
+    return get_busy_controller().run_busy(task, on_done=on_done, label=label, delay_ms=delay_ms)

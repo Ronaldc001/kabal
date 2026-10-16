@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import shutil
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -58,6 +59,9 @@ class ProjectDatabase:
         self._wal_recovered = wal_recovered
         self._recovery_message = recovery_message
         self._migration_message = migration_message
+        self._local = threading.local()
+        self._lock = threading.RLock()
+        self._main_thread = threading.current_thread()
 
     @property
     def path(self) -> Path:
@@ -66,10 +70,29 @@ class ProjectDatabase:
 
     @property
     def connection(self) -> duckdb.DuckDBPyConnection:
-        """Active DuckDB connection handle."""
+        """Active DuckDB connection handle or thread-local cursor."""
         if self._con is None:
             raise StorageError("Database connection is closed.")
-        return self._con
+        if threading.current_thread() is self._main_thread:
+            return self._con
+        cur = getattr(self._local, "cursor", None)
+        if cur is None:
+            with self._lock:
+                cur = self._con.cursor()
+            self._local.cursor = cur
+        return cur
+
+    @property
+    def lock(self) -> threading.RLock:
+        """Lock for serializing operations across threads if needed."""
+        return self._lock
+
+    def cursor(self) -> duckdb.DuckDBPyConnection:
+        """Create a new independent cursor for concurrent execution."""
+        if self._con is None:
+            raise StorageError("Database connection is closed.")
+        with self._lock:
+            return self._con.cursor()
 
     @property
     def wal_recovered(self) -> bool:
@@ -225,46 +248,49 @@ class ProjectDatabase:
 
         Uses native DuckDB COPY FROM DATABASE to guarantee zero file-locking collisions on Windows.
         """
-        if self._con is None:
-            raise StorageError("Cannot copy a closed database.")
+        with self._lock:
+            if self._con is None:
+                raise StorageError("Cannot copy a closed database.")
 
-        new_path = Path(new_filepath).resolve()
-        new_path.parent.mkdir(parents=True, exist_ok=True)
-        if new_path.exists():
-            new_path.unlink()
-            wal = new_path.with_name(new_path.name + ".wal")
-            if wal.exists():
-                wal.unlink()
+            new_path = Path(new_filepath).resolve()
+            new_path.parent.mkdir(parents=True, exist_ok=True)
+            if new_path.exists():
+                new_path.unlink()
+                wal = new_path.with_name(new_path.name + ".wal")
+                if wal.exists():
+                    wal.unlink()
 
-        self.checkpoint()
+            self.checkpoint()
 
-        db_name = self._con.execute("SELECT current_database()").fetchone()[0]
-        posix_path = new_path.as_posix()
-        self._con.execute(f"ATTACH '{posix_path}' AS copy_db")
-        try:
-            self._con.execute(f'COPY FROM DATABASE "{db_name}" TO copy_db')
-        finally:
-            self._con.execute("DETACH copy_db")
+            db_name = self._con.execute("SELECT current_database()").fetchone()[0]
+            posix_path = new_path.as_posix()
+            self._con.execute(f"ATTACH '{posix_path}' AS copy_db")
+            try:
+                self._con.execute(f'COPY FROM DATABASE "{db_name}" TO copy_db')
+            finally:
+                self._con.execute("DETACH copy_db")
 
         return ProjectDatabase.open(new_path)
 
     def checkpoint(self) -> None:
         """Force a DuckDB CHECKPOINT to flush WAL to the primary database file."""
-        if self._con is not None:
-            self._con.execute("CHECKPOINT")
+        with self._lock:
+            if self._con is not None:
+                self._con.execute("CHECKPOINT")
 
     def close(self) -> None:
         """Checkpoint and safely close the DuckDB connection."""
-        if self._con is not None:
-            try:
-                self._con.execute("CHECKPOINT")
-            except duckdb.Error as e:
-                logger.debug("Error during close checkpoint: %s", e)
-            try:
-                self._con.close()
-            except duckdb.Error as e:
-                logger.debug("Error during close: %s", e)
-            self._con = None
+        with self._lock:
+            if self._con is not None:
+                try:
+                    self._con.execute("CHECKPOINT")
+                except duckdb.Error as e:
+                    logger.debug("Error during close checkpoint: %s", e)
+                try:
+                    self._con.close()
+                except duckdb.Error as e:
+                    logger.debug("Error during close: %s", e)
+                self._con = None
 
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         """Retrieve a string metadata value from app_meta."""
@@ -276,12 +302,13 @@ class ProjectDatabase:
     def set_meta(self, key: str, value: str) -> None:
         """Set a metadata key-value pair in app_meta and bump updated_at."""
         now_iso = datetime.now(UTC).isoformat()
-        self.connection.execute(
-            "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value]
-        )
-        self.connection.execute(
-            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('updated_at', ?)", [now_iso]
-        )
+        with self._lock:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value]
+            )
+            self.connection.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('updated_at', ?)", [now_iso]
+            )
 
     def __enter__(self) -> Self:
         return self

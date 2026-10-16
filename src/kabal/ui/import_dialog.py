@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import html
 import logging
-import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -36,6 +35,7 @@ from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.service import ImportService
+from kabal.ui.busy import get_busy_controller, run_busy
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,8 @@ class ImportDialog(param.Parameterized):
 
     def open_for_files(self, file_paths: list[Path]) -> None:
         """Parse files, run deduplication & linking, and open the dialog."""
+        if get_busy_controller().is_busy:
+            return
         logger.info("ImportDialog: received %d file path(s)", len(file_paths))
         self.candidate_paths = [Path(p) for p in file_paths if Path(p).is_file()]
         if not self.candidate_paths:
@@ -860,7 +862,7 @@ class ImportDialog(param.Parameterized):
         self._modal_content.extend([header, dialog_body, self._footer_row])
 
     def _start_background_ingest(self, _event: Any) -> None:
-        """Launch storage ingestion in a background thread to prevent UI freezing."""
+        """Launch storage ingestion in a background thread with busy overlay."""
         self.is_importing = True
         self._progress_bar.visible = True
         self._progress_bar.value = 10
@@ -869,8 +871,7 @@ class ImportDialog(param.Parameterized):
         if hasattr(self, "_footer_row") and hasattr(self, "_footer_progress"):
             self._footer_row.objects = [self._footer_progress]
 
-        thread = threading.Thread(target=self._ingest_worker, daemon=True)
-        thread.start()
+        run_busy(self._ingest_worker, label="Importing battery data…")
 
     def _ingest_worker(self) -> None:
         """Worker thread executing import via ImportService."""

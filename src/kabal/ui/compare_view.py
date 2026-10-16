@@ -60,6 +60,7 @@ from kabal.core.analysis.profiles import (
 )
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
+from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
@@ -178,6 +179,7 @@ class CompareChip(pn.Row):
                 "background": "#ffffff",
                 "box-sizing": "border-box",
             },
+            css_classes=["kabal-compare-chip"],
             margin=(4, 0, 0, 0),
             **params,
         )
@@ -245,7 +247,7 @@ class CompareView:
         )
 
         def on_layout_change(event: Any) -> None:
-            self.set_layout_mode(event.new)
+            run_busy(lambda: self.set_layout_mode(event.new), label=f"Switching to {event.new}…")
 
         self._layout_mode_btn.param.watch(on_layout_change, "value")
 
@@ -266,36 +268,53 @@ class CompareView:
             pn.Spacer(),
             self._layout_mode_btn,
             sizing_mode="stretch_width",
+            css_classes=["kabal-compare-top-bar"],
             styles={
                 "align-items": "center",
-                "background": "#ffffff",
-                "border": "1px solid #e3e1dc",
-                "border-radius": "14px",
-                "padding": "12px 20px",
-                "min-height": "52px",
+                "background": "transparent",
+                "border": "none",
+                "padding": "0",
+                "min-height": "40px",
                 "box-sizing": "border-box",
+                "width": "100%",
             },
-            margin=(0, 0, 16, 0),
+            margin=(0, 0, 8, 0),
         )
 
         self._shared_controls_bar = pn.Row(
             sizing_mode="stretch_width",
-            css_classes=["kabal-compare-controls-bar", "kabal-sticky-controls"],
+            css_classes=["kabal-compare-controls-bar"],
             styles={
-                "background": "#ffffff",
-                "border": "1px solid #e3e1dc",
-                "border-radius": "14px",
-                "padding": "12px 18px",
+                "background": "transparent",
+                "border": "none",
+                "border-top": "1px solid #f1f0eb",
+                "padding-top": "10px",
                 "align-items": "center",
                 "flex-wrap": "wrap",
                 "gap": "14px",
                 "box-sizing": "border-box",
-                "position": "sticky",
-                "top": "0",
-                "z-index": "30",
                 "width": "100%",
             },
-            margin=(0, 0, 16, 0),
+            margin=0,
+        )
+
+        # Row (a): Single card surface containing chips + shared controls (never scrolls)
+        self._controls_card = pn.Column(
+            self._top_bar,
+            self._shared_controls_bar,
+            sizing_mode="stretch_width",
+            margin=(0, 28, 0, 28),
+            css_classes=["kabal-compare-controls-card"],
+            styles={
+                "flex": "0 0 auto",
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "14px",
+                "padding": "12px 18px",
+                "box-sizing": "border-box",
+                "width": "calc(100% - 56px)",
+                "gap": "0px",
+            },
         )
 
         # Warning banner for excluded experiments
@@ -321,15 +340,46 @@ class CompareView:
             visible=False,
         )
 
-        # Main view container matching UX spec (chips at top, sticky shared controls directly below, plots in center)
-        self._main_column = pn.Column(
-            self._top_bar,
+        # Row (b): plots region (the ONLY scroll container of the main area)
+        self._plots_region = pn.Column(
             self._exclusion_banner,
-            self._shared_controls_bar,
             self._dashboard_container,
             self._one_plot_container,
             sizing_mode="stretch_both",
-            styles={"padding": "24px 28px", "gap": "16px", "min-width": "0", "width": "100%", "overflow-x": "hidden"},
+            css_classes=["kabal-plots-region", "kabal-plots-scroll-container"],
+            styles={
+                "flex": "1 1 auto",
+                "min-height": "0",
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "width": "100%",
+                "display": "flex",
+                "flex-direction": "column",
+                "gap": "16px",
+                "padding": "0 28px 24px 28px",
+                "box-sizing": "border-box",
+            },
+        )
+
+        # Main view: flex column with two rows:
+        # (a) controls card (flex: 0 0 auto, never scrolls)
+        # (b) plots region (flex: 1 1 auto, min-height: 0, overflow-y: auto)
+        self._main_column = pn.Column(
+            self._controls_card,
+            self._plots_region,
+            sizing_mode="stretch_both",
+            css_classes=["kabal-compare-main-container"],
+            styles={
+                "display": "flex",
+                "flex-direction": "column",
+                "height": "100%",
+                "min-height": "0",
+                "overflow": "hidden",
+                "width": "100%",
+                "box-sizing": "border-box",
+                "padding": "20px 0 0 0",
+                "gap": "16px",
+            },
         )
 
         # Plot Panes & Loading Skeletons
@@ -502,7 +552,7 @@ class CompareView:
 
             def make_remove_cb(target_eid: str):
                 def _cb(_e: Any) -> None:
-                    self.remove_experiment(target_eid)
+                    run_busy(lambda: self.remove_experiment(target_eid), label="Removing from comparison…")
                 return _cb
 
             chip = CompareChip(chip_html, make_remove_cb(exp_id))
@@ -516,7 +566,10 @@ class CompareView:
                 styles={"font-size": "13px", "color": "#5b5e64", "background": "transparent", "border": "none", "cursor": "pointer"},
                 margin=(4, 0, 0, 8),
             )
-            clear_btn.on_click(lambda _e: self.clear_all())
+            def on_clear_click(_e: Any) -> None:
+                run_busy(self.clear_all, label="Clearing comparison…")
+
+            clear_btn.on_click(on_clear_click)
             self._chips_bar.append(clear_btn)
 
     # =========================================================================
@@ -690,7 +743,7 @@ class CompareView:
             for b in [self._direction_mode_btn, self._one_direction_mode_btn, self._one_cap_direction_btn]:
                 if b.value != val:
                     b.value = val
-            self.refresh()
+            run_busy(lambda: self.refresh(), label="Updating direction…")
 
         def on_sync_unit(event: Any) -> None:
             val = str(event.new)
@@ -700,7 +753,7 @@ class CompareView:
             for b in [self._unit_mode_btn, self._one_unit_mode_btn, self._one_cap_unit_btn]:
                 if b.value != val:
                     b.value = val
-            self.refresh()
+            run_busy(lambda: self.refresh(), label="Computing capacity…")
 
         def on_sync_cycle_mode(event: Any) -> None:
             val = str(event.new)
@@ -710,7 +763,7 @@ class CompareView:
                 if b.value != val:
                     b.value = val
             self._update_cycle_stepper_visibility()
-            self.refresh()
+            run_busy(lambda: self.refresh(), label="Updating cycles…")
 
         def on_sync_pick(event: Any) -> None:
             s = str(event.new).strip()
@@ -719,7 +772,7 @@ class CompareView:
             for inp in [self._pick_input, self._one_pick_input]:
                 if inp.value != s:
                     inp.value = s
-            self.refresh()
+            run_busy(lambda: self.refresh(), label="Updating cycles…")
 
         def on_sync_shape(event: Any) -> None:
             val = str(event.new)
@@ -734,7 +787,7 @@ class CompareView:
             self._dash_efficiency_pane.aspect_ratio = self.aspect_ratio
             self._dash_retention_pane.aspect_ratio = self.aspect_ratio
             self._one_plot_pane.aspect_ratio = self.aspect_ratio
-            self.refresh()
+            run_busy(lambda: self.refresh(), label="Updating shape…")
 
         self._direction_mode_btn.param.watch(on_sync_direction, "value")
         self._one_direction_mode_btn.param.watch(on_sync_direction, "value")
@@ -757,13 +810,13 @@ class CompareView:
             if self.current_single_cycle > 1:
                 self.current_single_cycle -= 1
                 self._update_cycle_stepper_label()
-                self.refresh()
+                run_busy(lambda: self.refresh(), label="Updating cycle…")
 
         def on_next(_e: Any) -> None:
             if self.current_single_cycle < self.max_available_cycle:
                 self.current_single_cycle += 1
                 self._update_cycle_stepper_label()
-                self.refresh()
+                run_busy(lambda: self.refresh(), label="Updating cycle…")
 
         self._prev_cycle_btn.on_click(on_prev)
         self._next_cycle_btn.on_click(on_next)
@@ -778,7 +831,7 @@ class CompareView:
             css_classes=["kabal-btn-primary"],
         )
         if self.on_create_figure_requested:
-            create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
+            create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
 
         self._shared_controls_bar.extend([
             pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Shared controls</span>", margin=(6, 4, 0, 0)),
@@ -900,9 +953,11 @@ class CompareView:
         )
 
         def on_focus_click(_e: Any) -> None:
-            self.active_one_plot_type = focus_target
-            self._one_plot_selector.value = focus_target
-            self.set_layout_mode("One plot")
+            def _do_focus():
+                self.active_one_plot_type = focus_target
+                self._one_plot_selector.value = focus_target
+                self.set_layout_mode("One plot")
+            run_busy(_do_focus, label="Focusing plot…")
 
         focus_btn.on_click(on_focus_click)
 
@@ -954,9 +1009,11 @@ class CompareView:
         )
 
         def on_one_plot_select(event: Any) -> None:
-            self.active_one_plot_type = event.new
-            self._update_advanced_settings_visibility()
-            self._render_one_plot()
+            def _do_select():
+                self.active_one_plot_type = event.new
+                self._update_advanced_settings_visibility()
+                self._render_one_plot()
+            run_busy(_do_select, label=f"Rendering {event.new} plot…")
 
         self._one_plot_selector.param.watch(on_one_plot_select, "value")
 
@@ -1533,7 +1590,6 @@ class CompareView:
             reference_electrode=ref_el,
             is_export=False,
         )
-        self._dash_profile_pane.object = fig_p
 
         # 2. dQ/dV
         fig_dq = build_dqdv_figure(
@@ -1545,7 +1601,6 @@ class CompareView:
             reference_electrode=ref_el,
             is_export=False,
         )
-        self._dash_dqdv_pane.object = fig_dq
 
         # 3. Capacity & CE
         fig_eff = build_efficiency_figure(
@@ -1560,7 +1615,6 @@ class CompareView:
             ce_range=(self.ce_range_min, self.ce_range_max),
             is_export=False,
         )
-        self._dash_efficiency_pane.object = fig_eff
 
         # 4. Retention
         fig_ret = build_efficiency_figure(
@@ -1573,7 +1627,14 @@ class CompareView:
             show_grid=self.show_grid,
             is_export=False,
         )
-        self._dash_retention_pane.object = fig_ret
+
+        def _apply_dash_panes() -> None:
+            self._dash_profile_pane.object = fig_p
+            self._dash_dqdv_pane.object = fig_dq
+            self._dash_efficiency_pane.object = fig_eff
+            self._dash_retention_pane.object = fig_ret
+
+        _safe_execute(_apply_dash_panes)
 
     def _render_one_plot(self) -> None:
         """Render selected plot in large One-plot mode respecting figure shape and aspect ratio."""
@@ -1633,4 +1694,7 @@ class CompareView:
                 is_export=False,
             )
 
-        self._one_plot_pane.object = fig
+        def _apply_one_pane() -> None:
+            self._one_plot_pane.object = fig
+
+        _safe_execute(_apply_one_pane)

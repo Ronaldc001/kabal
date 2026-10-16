@@ -39,6 +39,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.formatting import format_sig_figs
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.banners import RequirementsBanner
+from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.plot_style import (
     build_dqdv_figure,
@@ -115,6 +116,7 @@ class ExperimentView:
             sizing_mode="scale_width",
             aspect_ratio=4.0 / 3.0,
             max_width=720,
+            min_height=300,
             styles={"margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
@@ -122,6 +124,7 @@ class ExperimentView:
             sizing_mode="scale_width",
             aspect_ratio=4.0 / 3.0,
             max_width=720,
+            min_height=300,
             styles={"margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
@@ -129,6 +132,7 @@ class ExperimentView:
             sizing_mode="scale_width",
             aspect_ratio=4.0 / 3.0,
             max_width=720,
+            min_height=300,
             styles={"margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
@@ -143,6 +147,7 @@ class ExperimentView:
             sizing_mode="scale_width",
             aspect_ratio=4.0 / 3.0,
             max_width=1000,
+            min_height=400,
             styles={"margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
@@ -165,9 +170,10 @@ class ExperimentView:
         self._control_bar_pane = pn.Row(
             sizing_mode="stretch_width",
             visible=False,
-            margin=(0, 0, 16, 0),
-            css_classes=["kabal-exp-controls-bar", "kabal-sticky-controls"],
+            margin=(0, 28, 0, 28),
+            css_classes=["kabal-exp-controls-bar"],
             styles={
+                "flex": "0 0 auto",
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
                 "border-radius": "14px",
@@ -175,13 +181,37 @@ class ExperimentView:
                 "align-items": "center",
                 "gap": "14px",
                 "box-sizing": "border-box",
-                "position": "sticky",
-                "top": "0",
-                "z-index": "30",
-                "width": "100%",
+                "width": "calc(100% - 56px)",
             },
         )
+        profiles_card = self._build_plot_card(
+            title="Voltage profile",
+            plot_key="profiles",
+            plot_pane=self._profiles_pane,
+            banner_pane=self.profiles_banner.panel(),
+            loading_pane=self._profiles_loading,
+            is_row2=False,
+        )
+        dqdv_card = self._build_plot_card(
+            title="dQ/dV",
+            plot_key="dqdv",
+            plot_pane=self._dqdv_pane,
+            banner_pane=self.dqdv_banner.panel(),
+            loading_pane=self._dqdv_loading,
+            is_row2=False,
+        )
+        efficiency_card = self._build_plot_card(
+            title="Capacity & efficiency",
+            plot_key="efficiency",
+            plot_pane=self._efficiency_pane,
+            banner_pane=self.efficiency_banner.panel(),
+            loading_pane=self._efficiency_loading,
+            is_row2=True,
+        )
         self._grid_flex = pn.FlexBox(
+            profiles_card,
+            dqdv_card,
+            efficiency_card,
             justify_content="space-between",
             align_items="stretch",
             sizing_mode="stretch_width",
@@ -209,15 +239,48 @@ class ExperimentView:
             visible=True,
         )
 
-        self._main_container = pn.Column(
+        # Row (b): plots region (the ONLY scroll container of the main area)
+        self._plots_region = pn.Column(
             self._placeholder_pane,
             self._summary_card_pane,
-            self._control_bar_pane,
             self._grid_flex,
             self._actions_bar_pane,
             self._expanded_container,
-            sizing_mode="stretch_width",
-            styles={"padding": "24px 28px", "gap": "16px"},
+            sizing_mode="stretch_both",
+            css_classes=["kabal-plots-region", "kabal-plots-scroll-container"],
+            styles={
+                "flex": "1 1 auto",
+                "min-height": "0",
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "width": "100%",
+                "display": "flex",
+                "flex-direction": "column",
+                "gap": "16px",
+                "padding": "0 28px 24px 28px",
+                "box-sizing": "border-box",
+            },
+        )
+
+        # Main area: flex column with two rows:
+        # (a) controls bar (flex: 0 0 auto, never scrolls)
+        # (b) plots region (flex: 1 1 auto, min-height: 0, overflow-y: auto)
+        self._main_container = pn.Column(
+            self._control_bar_pane,
+            self._plots_region,
+            sizing_mode="stretch_both",
+            css_classes=["kabal-exp-main-container"],
+            styles={
+                "display": "flex",
+                "flex-direction": "column",
+                "height": "100%",
+                "min-height": "0",
+                "overflow": "hidden",
+                "width": "100%",
+                "box-sizing": "border-box",
+                "padding": "20px 0 0 0",
+                "gap": "16px",
+            },
         )
 
         self._init_control_bar()
@@ -242,27 +305,33 @@ class ExperimentView:
     def refresh(self) -> None:
         """Recompute metrics and re-render summary card, controls, and plots."""
         if not self.catalog or not self.active_experiment_id:
-            self._placeholder_pane.visible = True
-            self._summary_card_pane.visible = False
-            self._control_bar_pane.visible = False
-            self._grid_flex.visible = False
-            self._actions_bar_pane.visible = False
-            self._expanded_container.visible = False
+            def _hide_empty() -> None:
+                self._placeholder_pane.visible = True
+                self._summary_card_pane.visible = False
+                self._control_bar_pane.visible = False
+                self._grid_flex.visible = False
+                self._actions_bar_pane.visible = False
+                self._expanded_container.visible = False
+            _safe_execute(_hide_empty)
             return
 
         exp = self.catalog.get_experiment(self.active_experiment_id)
         if not exp:
-            self._placeholder_pane.visible = True
-            self._summary_card_pane.visible = False
-            self._control_bar_pane.visible = False
-            self._grid_flex.visible = False
-            self._actions_bar_pane.visible = False
-            self._expanded_container.visible = False
+            def _hide_not_found() -> None:
+                self._placeholder_pane.visible = True
+                self._summary_card_pane.visible = False
+                self._control_bar_pane.visible = False
+                self._grid_flex.visible = False
+                self._actions_bar_pane.visible = False
+                self._expanded_container.visible = False
+            _safe_execute(_hide_not_found)
             return
 
-        self._placeholder_pane.visible = False
-        self._summary_card_pane.visible = True
-        self._control_bar_pane.visible = True
+        def _show_initial() -> None:
+            self._placeholder_pane.visible = False
+            self._summary_card_pane.visible = True
+            self._control_bar_pane.visible = True
+        _safe_execute(_show_initial)
 
         # 1. Fetch timeseries data
         df = self._get_timeseries(self.active_experiment_id)
@@ -280,14 +349,16 @@ class ExperimentView:
         self._render_all_plots(df, exp)
 
         # 6. Show either grid or expanded plot
-        if self.expanded_plot_key:
-            self._grid_flex.visible = False
-            self._actions_bar_pane.visible = False
-            self._expanded_container.visible = True
-        else:
-            self._grid_flex.visible = True
-            self._actions_bar_pane.visible = True
-            self._expanded_container.visible = False
+        def _toggle_view() -> None:
+            if self.expanded_plot_key:
+                self._grid_flex.visible = False
+                self._actions_bar_pane.visible = False
+                self._expanded_container.visible = True
+            else:
+                self._grid_flex.visible = True
+                self._actions_bar_pane.visible = True
+                self._expanded_container.visible = False
+        _safe_execute(_toggle_view)
 
     def _get_timeseries(self, exp_id: str) -> pd.DataFrame | None:
         """Fetch timeseries dataframe for an experiment."""
@@ -380,8 +451,6 @@ class ExperimentView:
         first_q_nom_mAh: float | None = None,
     ) -> None:
         """Render the top summary card matching Clean Laboratory mockup."""
-        self._summary_card_pane.clear()
-
         clean_label = format_experiment_row_label(exp)
         start_date = exp.get("start_date") or "—"
         c_rate = exp.get("nominal_c_rate") or exp.get("c_rate") or (computed_c_rate if computed_c_rate != "—" else None) or "—"
@@ -445,6 +514,8 @@ class ExperimentView:
                 margin=(0, 0, 0, 0),
             )
             def _on_add_nb(_e: Any) -> None:
+                if get_busy_controller().is_busy:
+                    return
                 if self.on_edit_experiment_requested:
                     self.on_edit_experiment_requested("notebook_id")
 
@@ -483,7 +554,7 @@ class ExperimentView:
             styles={"font-weight": "600"},
         )
         if self.on_edit_experiment_requested:
-            edit_btn.on_click(lambda _e: self.on_edit_experiment_requested())
+            edit_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_edit_experiment_requested())
 
         desc = (exp.get("description") or "").strip("_-")
         desc_html = f"<div style='font-size: 14px; color: #6b6e74; font-weight: 500;' title='{desc}'>{desc}</div>" if desc else ""
@@ -571,13 +642,17 @@ class ExperimentView:
             margin=0,
         )
 
-        self._summary_card_pane.extend([
-            left_col,
-            pn.Spacer(height=12),
-            metrics_col,
-            pn.Spacer(height=14),
-            edit_btn,
-        ])
+        def _apply_summary() -> None:
+            self._summary_card_pane.clear()
+            self._summary_card_pane.extend([
+                left_col,
+                pn.Spacer(height=12),
+                metrics_col,
+                pn.Spacer(height=14),
+                edit_btn,
+            ])
+
+        _safe_execute(_apply_summary)
 
     def _init_control_bar(self) -> None:
         """Initialize the shared control bar widgets."""
@@ -594,9 +669,9 @@ class ExperimentView:
         def on_cycle_mode_change(event: Any) -> None:
             self.cycle_mode = event.new
             self._update_cycle_stepper_visibility()
-            self._rerender_active_plots()
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
+            run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
 
         self._cycle_mode_btn.param.watch(on_cycle_mode_change, "value")
 
@@ -623,17 +698,17 @@ class ExperimentView:
             if self.current_single_cycle > 1:
                 self.current_single_cycle -= 1
                 self._update_cycle_stepper_label()
-                self._rerender_active_plots()
                 if self.on_view_settings_changed:
                     self.on_view_settings_changed()
+                run_busy(lambda: self._rerender_active_plots(), label="Updating cycle…")
 
         def on_next(_e: Any) -> None:
             if self.current_single_cycle < self.max_available_cycle:
                 self.current_single_cycle += 1
                 self._update_cycle_stepper_label()
-                self._rerender_active_plots()
                 if self.on_view_settings_changed:
                     self.on_view_settings_changed()
+                run_busy(lambda: self._rerender_active_plots(), label="Updating cycle…")
 
         self._prev_cycle_btn.on_click(on_prev)
         self._next_cycle_btn.on_click(on_next)
@@ -656,9 +731,9 @@ class ExperimentView:
 
         def on_pick_change(event: Any) -> None:
             self.pick_cycle_spec = event.new.strip()
-            self._rerender_active_plots()
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
+            run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
 
         self._pick_input.param.watch(on_pick_change, "value")
 
@@ -680,9 +755,9 @@ class ExperimentView:
                 self.capacity_mode = "specific"
             elif val == "mAh/cm²":
                 self.capacity_mode = "areal"
-            self.refresh()
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
+            run_busy(lambda: self.refresh(), label="Computing capacity…")
 
         self._unit_mode_btn.param.watch(on_unit_change, "value")
 
@@ -698,9 +773,9 @@ class ExperimentView:
 
         def on_direction_change(event: Any) -> None:
             self.direction_mode = event.new
-            self._rerender_active_plots()
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
+            run_busy(lambda: self._rerender_active_plots(), label="Computing dQ/dV…")
 
         self._direction_mode_btn.param.watch(on_direction_change, "value")
 
@@ -776,7 +851,7 @@ class ExperimentView:
         if self.on_create_figure_requested:
             create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
 
-        view_table_btn.on_click(lambda _e: self._trigger_view_cycle_table())
+        view_table_btn.on_click(lambda _e: run_busy(self._trigger_view_cycle_table, label="Loading cycle table…"))
 
         def on_add_comp(_e: Any) -> None:
             if self.active_experiment_id and self.on_add_to_comparison:
@@ -818,10 +893,14 @@ class ExperimentView:
         )
 
         def on_collapse(_e: Any) -> None:
-            self.expanded_plot_key = None
-            self._grid_flex.visible = True
-            self._actions_bar_pane.visible = True
-            self._expanded_container.visible = False
+            def _do_collapse() -> None:
+                self.expanded_plot_key = None
+                def _apply():
+                    self._grid_flex.visible = True
+                    self._actions_bar_pane.visible = True
+                    self._expanded_container.visible = False
+                _safe_execute(_apply)
+            run_busy(_do_collapse, label="Restoring 3 plots…")
 
         collapse_btn.on_click(on_collapse)
 
@@ -841,61 +920,32 @@ class ExperimentView:
 
     def _expand_plot(self, plot_key: str, title: str) -> None:
         """Switch to expanded single-plot view for the chosen plot."""
-        self.expanded_plot_key = plot_key
-        self._expanded_title_pane.object = f"<h2 style='margin:0; font-size:18px; font-weight:700; color:#1c1d1f;'>{title} (Expanded)</h2>"
+        def _do_expand() -> None:
+            self.expanded_plot_key = plot_key
+            def _apply():
+                self._expanded_title_pane.object = f"<h2 style='margin:0; font-size:18px; font-weight:700; color:#1c1d1f;'>{title} (Expanded)</h2>"
 
-        # Copy the plotly figure object to the expanded pane
-        if plot_key == "profiles":
-            fig = self._profiles_pane.object
-        elif plot_key == "dqdv":
-            fig = self._dqdv_pane.object
-        else:
-            fig = self._efficiency_pane.object
+                # Copy the plotly figure object to the expanded pane
+                if plot_key == "profiles":
+                    fig = self._profiles_pane.object
+                elif plot_key == "dqdv":
+                    fig = self._dqdv_pane.object
+                else:
+                    fig = self._efficiency_pane.object
 
-        if fig is not None:
-            fig.update_layout(autosize=True)
-            self._expanded_plot_pane.object = fig
+                if fig is not None:
+                    fig.update_layout(autosize=True)
+                    self._expanded_plot_pane.object = fig
 
-        self._grid_flex.visible = False
-        self._actions_bar_pane.visible = False
-        self._expanded_container.visible = True
+                self._grid_flex.visible = False
+                self._actions_bar_pane.visible = False
+                self._expanded_container.visible = True
+            _safe_execute(_apply)
+
+        run_busy(_do_expand, label="Expanding plot…")
 
     def _render_all_plots(self, df: pd.DataFrame | None, exp: dict[str, Any]) -> None:
         """Compute and render all three plots."""
-        self._grid_flex.clear()
-
-        # Build Card 1: Profiles
-        profiles_card = self._build_plot_card(
-            title="Voltage profile",
-            plot_key="profiles",
-            plot_pane=self._profiles_pane,
-            banner_pane=self.profiles_banner.panel(),
-            loading_pane=self._profiles_loading,
-            is_row2=False,
-        )
-
-        # Build Card 2: dQ/dV
-        dqdv_card = self._build_plot_card(
-            title="dQ/dV",
-            plot_key="dqdv",
-            plot_pane=self._dqdv_pane,
-            banner_pane=self.dqdv_banner.panel(),
-            loading_pane=self._dqdv_loading,
-            is_row2=False,
-        )
-
-        # Build Card 3: Capacity & CE
-        efficiency_card = self._build_plot_card(
-            title="Capacity & efficiency",
-            plot_key="efficiency",
-            plot_pane=self._efficiency_pane,
-            banner_pane=self.efficiency_banner.panel(),
-            loading_pane=self._efficiency_loading,
-            is_row2=True,
-        )
-
-        self._grid_flex.extend([profiles_card, dqdv_card, efficiency_card])
-
         self._rerender_active_plots(df=df, exp=exp)
 
     def _build_plot_card(
@@ -1022,9 +1072,8 @@ class ExperimentView:
         p_check = self.profiles_banner.update_evaluation(
             req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
-        if p_check.status == "BLOCKED" or df is None or df.empty:
-            self._profiles_pane.visible = False
-        else:
+        fig_p = None
+        if not (p_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 traces = prepare_profile_series(
                     df=df,
@@ -1041,10 +1090,8 @@ class ExperimentView:
                     reference_electrode=ref_electrode,
                     is_export=False,
                 )
-                self._profiles_pane.object = fig_p
-                self._profiles_pane.visible = True
             except ValueError:
-                self._profiles_pane.visible = False
+                fig_p = None
 
         # 2. dQ/dV plot
         dq_req_mode = "nominal_dqdv"
@@ -1056,9 +1103,8 @@ class ExperimentView:
         dq_check = self.dqdv_banner.update_evaluation(
             dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
-        if dq_check.status == "BLOCKED" or df is None or df.empty:
-            self._dqdv_pane.visible = False
-        else:
+        fig_dq = None
+        if not (dq_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 dq_traces = prepare_dqdv_series(
                     df=df,
@@ -1075,10 +1121,8 @@ class ExperimentView:
                     reference_electrode=ref_electrode,
                     is_export=False,
                 )
-                self._dqdv_pane.object = fig_dq
-                self._dqdv_pane.visible = True
             except ValueError:
-                self._dqdv_pane.visible = False
+                fig_dq = None
 
         # 3. Efficiency plot
         eff_req_mode = "nominal_efficiency"
@@ -1090,9 +1134,8 @@ class ExperimentView:
         eff_check = self.efficiency_banner.update_evaluation(
             eff_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
-        if eff_check.status == "BLOCKED" or df is None or df.empty:
-            self._efficiency_pane.visible = False
-        else:
+        fig_eff = None
+        if not (eff_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 first_hc = exp.get("first_half_cycle") or "discharge"
                 _sum_df, eff_rows = compute_cycle_summary(
@@ -1114,23 +1157,32 @@ class ExperimentView:
                     show_incomplete_cycles=False,
                     is_export=False,
                 )
-                self._efficiency_pane.object = fig_eff
-                self._efficiency_pane.visible = True
             except ValueError:
-                self._efficiency_pane.visible = False
+                fig_eff = None
 
-        # Also update expanded plot if currently expanded
-        if self.expanded_plot_key:
-            if self.expanded_plot_key == "profiles":
-                fig_exp = self._profiles_pane.object
-            elif self.expanded_plot_key == "dqdv":
-                fig_exp = self._dqdv_pane.object
-            else:
-                fig_exp = self._efficiency_pane.object
+        # Safely assign objects on the event loop
+        def _apply_panes() -> None:
+            self._profiles_pane.object = fig_p
+            self._profiles_pane.visible = (fig_p is not None)
+            self._dqdv_pane.object = fig_dq
+            self._dqdv_pane.visible = (fig_dq is not None)
+            self._efficiency_pane.object = fig_eff
+            self._efficiency_pane.visible = (fig_eff is not None)
 
-            if fig_exp is not None:
-                fig_exp.update_layout(autosize=True)
-                self._expanded_plot_pane.object = fig_exp
+            # Also update expanded plot if currently expanded
+            if self.expanded_plot_key:
+                if self.expanded_plot_key == "profiles":
+                    fig_exp = fig_p
+                elif self.expanded_plot_key == "dqdv":
+                    fig_exp = fig_dq
+                else:
+                    fig_exp = fig_eff
+
+                if fig_exp is not None:
+                    fig_exp.update_layout(autosize=True)
+                    self._expanded_plot_pane.object = fig_exp
+
+        _safe_execute(_apply_panes)
 
     def _trigger_view_cycle_table(self) -> None:
         """Compute cycle summary table and trigger callback for modal display."""
