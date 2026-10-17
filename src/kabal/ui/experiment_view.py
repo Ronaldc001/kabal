@@ -256,38 +256,36 @@ class ExperimentView:
         self._profiles_missing_mass = self._create_missing_mass_placeholder()
         self._dqdv_missing_mass = self._create_missing_mass_placeholder()
         self._efficiency_missing_mass = self._create_missing_mass_placeholder()
+        self._retention_missing_mass = self._create_missing_mass_placeholder()
         self._expanded_missing_mass = self._create_missing_mass_placeholder()
 
-        # Plot panes (Panel native scale_width with 4:3 aspect ratio and max_width)
+        # Plot panes (Stretch both to fill 4:3 card wrapper without max-width restriction)
         self._profiles_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=4.0 / 3.0,
-            max_width=720,
-            min_height=300,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
         self._dqdv_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=4.0 / 3.0,
-            max_width=720,
-            min_height=300,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
         self._efficiency_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=4.0 / 3.0,
-            max_width=720,
-            min_height=300,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
+            config={"responsive": True, "displayModeBar": "hover"},
+        )
+        self._retention_pane = pn.pane.Plotly(
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
 
         # Loading skeleton panes
-        self._profiles_loading = create_plot_skeleton("Computing voltage profiles…", height=400)
-        self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…", height=400)
+        self._profiles_loading = create_plot_skeleton("Computing voltage profiles…", height=300)
+        self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…", height=300)
         self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…", height=300)
+        self._retention_loading = create_plot_skeleton("Computing retention…", height=300)
 
         # Expanded view pane and title
         self._expanded_plot_pane = pn.pane.Plotly(
@@ -314,18 +312,21 @@ class ExperimentView:
         self._control_bar_pane = pn.Row(
             sizing_mode="stretch_width",
             visible=False,
-            margin=(0, 28, 0, 28),
+            margin=(0, 28, 8, 28),
             css_classes=["kabal-exp-controls-bar"],
             styles={
                 "flex": "0 0 auto",
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
                 "border-radius": "14px",
-                "padding": "12px 18px",
+                "padding": "10px 18px",
                 "align-items": "center",
-                "gap": "14px",
+                "flex-wrap": "wrap",
+                "row-gap": "8px",
+                "column-gap": "14px",
                 "box-sizing": "border-box",
                 "width": "calc(100% - 56px)",
+                "z-index": "10",
             },
         )
         profiles_card = self._build_plot_card(
@@ -334,7 +335,6 @@ class ExperimentView:
             plot_pane=self._profiles_pane,
             missing_mass_pane=self._profiles_missing_mass,
             loading_pane=self._profiles_loading,
-            is_row2=False,
         )
         dqdv_card = self._build_plot_card(
             title="dQ/dV",
@@ -342,7 +342,6 @@ class ExperimentView:
             plot_pane=self._dqdv_pane,
             missing_mass_pane=self._dqdv_missing_mass,
             loading_pane=self._dqdv_loading,
-            is_row2=False,
         )
         efficiency_card = self._build_plot_card(
             title="Capacity & efficiency",
@@ -350,17 +349,38 @@ class ExperimentView:
             plot_pane=self._efficiency_pane,
             missing_mass_pane=self._efficiency_missing_mass,
             loading_pane=self._efficiency_loading,
-            is_row2=True,
         )
-        self._grid_flex = pn.FlexBox(
+        retention_card = self._build_plot_card(
+            title="Retention vs cycle 1",
+            plot_key="retention",
+            plot_pane=self._retention_pane,
+            missing_mass_pane=self._retention_missing_mass,
+            loading_pane=self._retention_loading,
+        )
+        self._grid_row_top = pn.Row(
             profiles_card,
             dqdv_card,
-            efficiency_card,
-            justify_content="space-between",
-            align_items="stretch",
             sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-row"],
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box"},
+            margin=0,
+        )
+        self._grid_row_bottom = pn.Row(
+            efficiency_card,
+            retention_card,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-row"],
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box"},
+            margin=0,
+        )
+        self._grid_flex = pn.Column(
+            self._grid_row_top,
+            self._grid_row_bottom,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-exp-grid"],
+            styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "box-sizing": "border-box"},
             visible=False,
-            margin=(0, 0, 0, 0),
+            margin=0,
         )
         self._actions_bar_pane = pn.Row(
             sizing_mode="stretch_width",
@@ -754,53 +774,54 @@ class ExperimentView:
             elif first_q_unit == "mAh/cm²" and exp.get("area_cm2"):
                 first_q_nom_mAh = first_q * exp["area_cm2"]
 
-        derived_chips: list[str] = []
+        derived_parts: list[str] = []
         if first_q_nom_mAh is not None and first_q_nom_mAh > 0:
             # 1. Specific capacity (needs mass)
             if mass_g is not None and mass_g > 0:
                 spec_val = first_q_nom_mAh / mass_g
-                if not mass_conf:
-                    derived_chips.append(
-                        f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px; display: inline-block;' title='Specific capacity (unconfirmed mass)'>{spec_val:.1f} mAh/g</span>"
-                    )
-                else:
-                    derived_chips.append(
-                        f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 500; color: #5b5e64; display: inline-block;'>{spec_val:.1f} mAh/g</span>"
-                    )
+                badge_class = "kabal-status-badge kabal-badge-amber" if not mass_conf else ""
+                badge_style = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;" if not mass_conf else "color: #1c1d1f;"
+                derived_parts.append(
+                    f"<span>Specific <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{spec_val:.1f} mAh/g</span></span>"
+                )
 
             # 2. Areal capacity (needs area)
             if area_cm2 is not None and area_cm2 > 0:
                 areal_val = first_q_nom_mAh / area_cm2
-                if not area_conf:
-                    derived_chips.append(
-                        f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px; display: inline-block;' title='Areal capacity (unconfirmed area)'>{areal_val:.3f} mAh/cm²</span>"
-                    )
-                else:
-                    derived_chips.append(
-                        f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 500; color: #5b5e64; display: inline-block;'>{areal_val:.3f} mAh/cm²</span>"
-                    )
+                badge_class = "kabal-status-badge kabal-badge-amber" if not area_conf else ""
+                badge_style = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;" if not area_conf else "color: #1c1d1f;"
+                derived_parts.append(
+                    f"<span>Areal <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{areal_val:.3f} mAh/cm²</span></span>"
+                )
 
             # 3. Utilization % (needs both mass and theoretical capacity)
             if mass_g is not None and mass_g > 0 and theo_cap is not None and theo_cap > 0:
                 spec_val = first_q_nom_mAh / mass_g
                 util_val = (spec_val / theo_cap) * 100.0
-                if (not mass_conf) or (not theo_conf):
-                    derived_chips.append(
-                        f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px; display: inline-block;' title='Utilization (unconfirmed inputs)'>{util_val:.1f}%</span>"
-                    )
-                else:
-                    derived_chips.append(
-                        f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 11px; font-weight: 500; color: #5b5e64; display: inline-block;'>{util_val:.1f}%</span>"
-                    )
+                unconf = (not mass_conf) or (not theo_conf)
+                badge_class = "kabal-status-badge kabal-badge-amber" if unconf else ""
+                badge_style = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;" if unconf else "color: #1c1d1f;"
+                derived_parts.append(
+                    f"<span>Utilization <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{util_val:.1f}%</span></span>"
+                )
 
-        derived_html = f"<div style='display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px;'>{''.join(derived_chips)}</div>" if derived_chips else ""
+        derived_html = (
+            f"<div class='kabal-derived-capacities-row' style='display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: #5b5e64; margin-top: 8px;'>"
+            f"{' <span style=\"color:#94a3b8; font-weight:600;\">·</span> '.join(derived_parts)}"
+            f"</div>"
+            if derived_parts
+            else ""
+        )
 
         metrics_col = pn.pane.HTML(
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'>"
             f"<div style='display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; min-width: 480px;'>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Active mass</span>{mass_html}</div>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Area</span>{area_html}</div>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Theor. capacity</span>{theo_html}</div>"
-            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span>{derived_html}</div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span></div>"
+            f"</div>"
+            f"{derived_html}"
             f"</div>",
             margin=0,
         )
@@ -1598,6 +1619,8 @@ class ExperimentView:
                     fig = self._profiles_pane.object
                 elif plot_key == "dqdv":
                     fig = self._dqdv_pane.object
+                elif plot_key == "retention":
+                    fig = self._retention_pane.object
                 else:
                     fig = self._efficiency_pane.object
 
@@ -1706,7 +1729,7 @@ class ExperimentView:
 
         if plot_key == "dqdv":
             self._card_dqdv_peaks_toggle = pn.widgets.Switch(
-                name="Peaks",
+                name="",
                 value=self.show_dqdv_peaks,
                 width=40,
                 align="center",
@@ -1835,38 +1858,45 @@ class ExperimentView:
             )
             elements.append(self._card_dqdv_params_row)
 
-        if loading_pane is not None:
-            elements.append(loading_pane)
-        elements.append(missing_mass_pane)
-        elements.append(plot_pane)
+        plot_wrapper = pn.Column(
+            loading_pane,
+            missing_mass_pane,
+            plot_pane,
+            sizing_mode="stretch_both",
+            css_classes=["kabal-plot-wrapper", "kabal-dashboard-plot-wrapper"],
+            styles={
+                "aspect-ratio": "4 / 3",
+                "width": "100%",
+                "max-width": "100%",
+                "margin": "0 auto",
+                "display": "flex",
+                "flex-direction": "column",
+                "align-items": "center",
+                "justify-content": "center",
+                "overflow": "hidden",
+                "box-sizing": "border-box",
+            },
+        )
+        elements.append(plot_wrapper)
 
         card_styles = {
+            "flex": "1 1 0",
+            "width": "calc(50% - 7px)",
+            "min-width": "0",
+            "display": "flex",
+            "flex-direction": "column",
             "background": "#ffffff",
             "border": "1px solid #e3e1dc",
-            "border-radius": "16px",
-            "padding": "18px",
+            "border-radius": "12px",
+            "padding": "6px 12px 10px 12px",
             "box-sizing": "border-box",
-            "margin-bottom": "16px",
+            "margin-bottom": "0px",
         }
-
-        if is_row2:
-            card_styles.update({
-                "flex": "1 1 100%",
-                "width": "100%",
-                "min-height": "420px",
-            })
-        else:
-            card_styles.update({
-                "flex": "1 1 560px",
-                "min-width": "340px",
-                "max-width": "100%",
-                "min-height": "440px",
-            })
 
         return pn.Column(
             *elements,
             sizing_mode="stretch_width",
-            css_classes=["kabal-plot-card"],
+            css_classes=["kabal-plot-card", "kabal-dashboard-card"],
             styles=card_styles,
         )
 
@@ -1919,7 +1949,13 @@ class ExperimentView:
         elif self.capacity_mode == "areal":
             req_mode = "areal_profile"
 
-        dataset_tuples = [(df, exp)] if df is not None else []
+        exp_id = exp.get("experiment_id", "")
+        from kabal.core.linking import format_base_experiment_label
+        dname = format_base_experiment_label(exp, exp_id)
+        clean_exp_meta = dict(exp)
+        clean_exp_meta["name"] = dname
+
+        dataset_tuples = [(df, clean_exp_meta)] if df is not None else []
 
         # Determine half-cycle step types from direction selector
         if self.direction_mode == "Discharge":
@@ -1938,7 +1974,7 @@ class ExperimentView:
             try:
                 traces = prepare_profile_series(
                     df=df,
-                    exp_metadata=exp,
+                    exp_metadata=clean_exp_meta,
                     mode=self.capacity_mode,
                     cycle_filter=selected_cycles,
                     step_types=step_types,
@@ -1971,7 +2007,7 @@ class ExperimentView:
             try:
                 dq_traces = prepare_dqdv_series(
                     df=df,
-                    exp_metadata=exp,
+                    exp_metadata=clean_exp_meta,
                     mode=self.capacity_mode,
                     cycle_filter=selected_cycles,
                     step_types=step_types,
@@ -1993,7 +2029,7 @@ class ExperimentView:
             except ValueError:
                 fig_dq = None
 
-        # 3. Efficiency plot
+        # 3. Efficiency & Retention plots
         eff_req_mode = "nominal_efficiency"
         if self.capacity_mode == "specific":
             eff_req_mode = "specific_efficiency"
@@ -2004,6 +2040,7 @@ class ExperimentView:
             eff_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_eff = None
+        fig_ret = None
         if not (needs_mass or eff_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 first_hc = exp.get("first_half_cycle") or "discharge"
@@ -2015,8 +2052,6 @@ class ExperimentView:
                     area_cm2=exp.get("area_cm2"),
                     reference_mass_g=active_ref_mass,
                 )
-                exp_id = exp.get("experiment_id", "")
-                dname = exp.get("name") or exp_id
                 fig_eff = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, [])],
                     view_type="capacity_ce",
@@ -2028,8 +2063,21 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
+                fig_ret = build_efficiency_figure(
+                    datasets_summary=[(exp_id, dname, eff_rows, [])],
+                    view_type="retention",
+                    mode=self.capacity_mode,
+                    capacity_direction=self.direction_mode,
+                    reference_cycle=1,
+                    retention_basis="discharge",
+                    show_incomplete_cycles=False,
+                    show_grid=self.show_grid,
+                    is_export=False,
+                    uirevision=uirevision,
+                )
             except ValueError:
                 fig_eff = None
+                fig_ret = None
 
         # Safely assign objects on the event loop
         def _apply_panes() -> None:
@@ -2040,6 +2088,8 @@ class ExperimentView:
                 self._dqdv_pane.visible = False
                 self._efficiency_missing_mass.visible = True
                 self._efficiency_pane.visible = False
+                self._retention_missing_mass.visible = True
+                self._retention_pane.visible = False
                 self._expanded_missing_mass.visible = True
                 self._expanded_plot_pane.visible = False
             else:
@@ -2049,12 +2099,15 @@ class ExperimentView:
                 self._dqdv_pane.visible = (fig_dq is not None)
                 self._efficiency_missing_mass.visible = False
                 self._efficiency_pane.visible = (fig_eff is not None)
+                self._retention_missing_mass.visible = False
+                self._retention_pane.visible = (fig_ret is not None)
                 self._expanded_missing_mass.visible = False
                 self._expanded_plot_pane.visible = True
 
             self._profiles_pane.object = fig_p
             self._dqdv_pane.object = fig_dq
             self._efficiency_pane.object = fig_eff
+            self._retention_pane.object = fig_ret
 
             # Also update expanded plot if currently expanded
             if self.expanded_plot_key:
@@ -2062,6 +2115,8 @@ class ExperimentView:
                     fig_exp = fig_p
                 elif self.expanded_plot_key == "dqdv":
                     fig_exp = fig_dq
+                elif self.expanded_plot_key == "retention":
+                    fig_exp = fig_ret
                 else:
                     fig_exp = fig_eff
 

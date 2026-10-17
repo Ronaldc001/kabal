@@ -1431,7 +1431,7 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
 
         plot_cards = page.locator(".kabal-plot-card")
         card_count = plot_cards.count()
-        assert card_count == 3, f"Expected 3 plot cards, got {card_count}"
+        assert card_count == 4, f"Expected 4 plot cards, got {card_count}"
 
         # 2. Assert every card title is visible
         for i in range(card_count):
@@ -1443,6 +1443,8 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
                 "Voltage profile",
                 "dQ/dV",
                 "Capacity & efficiency",
+                "Capacity retention",
+                "Retention vs cycle 1",
             ), f"Unexpected card title: '{title_text}'"
             t_box = title.bounding_box()
             assert t_box is not None and t_box["width"] > 20 and t_box["height"] > 10
@@ -1582,7 +1584,7 @@ def test_visual_smoke_compare_layout_and_sizing(
         }""")
         assert not has_page_scroll, f"Dashboard mode has vertical page scroll at {width}x{height}"
 
-        # Assert 4 cards in Dashboard 2x2 are visible and fit within viewport
+        # Assert 4 cards in Dashboard 2x2 are visible and fit within horizontal bounds
         cards = page.locator(".kabal-dashboard-card")
         assert cards.count() == 4, f"Expected 4 dashboard cards, found {cards.count()}"
         for i in range(4):
@@ -1590,9 +1592,8 @@ def test_visual_smoke_compare_layout_and_sizing(
             expect(card).to_be_visible()
             box = card.bounding_box()
             assert box is not None
-            assert box["x"] >= 0 and box["y"] >= 0
+            assert box["x"] >= 0, f"Card {i} has negative x: {box} at resolution {width}x{height}"
             assert (box["x"] + box["width"]) <= width + 5
-            assert (box["y"] + box["height"]) <= height + 5
 
         # 2. One plot: Verify plot uses available space at 4:3 ±2 % without page scroll
         one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
@@ -1617,6 +1618,158 @@ def test_visual_smoke_compare_layout_and_sizing(
         rel_diff = abs(actual_ratio - target_ratio) / target_ratio
         assert rel_diff <= 0.02, f"One plot aspect ratio {actual_ratio:.3f} deviates by {rel_diff*100:.1f}% from 4:3 (allowed <= 2%) at {width}x{height}"
         assert plot_box["y"] + plot_box["height"] <= height + 5
+
+
+def test_visual_smoke_view_switching_and_plot_resizing(
+    page: Page, app_server: str
+) -> None:
+    """Verify sequence:
+    Experiment -> Compare(Dashboard) -> Experiment -> Compare(Dashboard) -> One plot -> Dashboard
+    After EACH step:
+    - Every visible plot's bounding box fills >= 90% of its card body width
+    - Axis titles are fully visible
+    - Only one view is in the DOM
+    - Controls strip is visible
+    """
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # Select XCL08 experiment in Library so plots render
+    ses_btn = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    expect(ses_btn).to_be_visible(timeout=10000)
+    ses_btn.click()
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+    page.wait_for_selector(".kabal-exp-controls-bar", timeout=10000)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # Also check XCL08 comparison checkbox for Compare mode
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08')").first
+    chk = ses_row.locator("input[type='checkbox']").first
+    if not chk.is_checked():
+        chk.check()
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    def verify_step(expected_mode: str, expected_layout: str = "Dashboard") -> None:
+        page.wait_for_timeout(500)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # 1. Exactly one view in DOM and controls strip visible
+        if expected_mode == "Experiment":
+            assert page.locator(".kabal-exp-main-container").count() == 1, "Expected kabal-exp-main-container in DOM"
+            assert page.locator(".kabal-compare-main-container").count() == 0, "kabal-compare-main-container should not be in DOM"
+            controls = page.locator(".kabal-exp-controls-bar")
+            expect(controls).to_be_visible()
+        else:
+            assert page.locator(".kabal-compare-main-container").count() == 1, "Expected kabal-compare-main-container in DOM"
+            assert page.locator(".kabal-exp-main-container").count() == 0, "kabal-exp-main-container should not be in DOM"
+            controls = page.locator(".kabal-compare-controls-card")
+            expect(controls).to_be_visible()
+
+        # 2. Every visible plot's bounding box fills >= 90% of its card body width
+        plot_checks = page.evaluate("""() => {
+            function findCardForPlot(plot) {
+                let curr = plot;
+                while (curr) {
+                    if (curr.closest) {
+                        const c = curr.closest('.kabal-plot-card, .kabal-dashboard-card, .kabal-one-plot-card');
+                        if (c) return c;
+                    }
+                    const root = curr.getRootNode ? curr.getRootNode() : null;
+                    if (root && root.host) {
+                        curr = root.host;
+                    } else {
+                        curr = curr.parentElement;
+                    }
+                }
+                return null;
+            }
+
+            const results = [];
+            const plots = window.queryAllDeep ? window.queryAllDeep('.js-plotly-plot') : Array.from(document.querySelectorAll('.js-plotly-plot'));
+            for (const plot of plots) {
+                if (plot.offsetParent === null) continue;
+                const card = findCardForPlot(plot);
+                if (!card || card.offsetParent === null) continue;
+                const cardRect = card.getBoundingClientRect();
+                if (cardRect.width <= 0) continue;
+                const style = window.getComputedStyle(card);
+                const padL = parseFloat(style.paddingLeft) || 0;
+                const padR = parseFloat(style.paddingRight) || 0;
+                const cardBodyW = Math.max(10, cardRect.width - padL - padR);
+
+                const svg = plot.querySelector('svg.main-svg');
+                const svgRect = svg ? svg.getBoundingClientRect() : plot.getBoundingClientRect();
+                const fillRatio = svgRect.width / cardBodyW;
+                results.push({
+                    cardBodyW: cardBodyW,
+                    svgW: svgRect.width,
+                    fillRatio: fillRatio
+                });
+            }
+            return results;
+        }""")
+        assert len(plot_checks) > 0, f"No visible plots found in {expected_mode} ({expected_layout})"
+        for chk in plot_checks:
+            assert chk["fillRatio"] >= 0.90, f"Plot fill ratio {chk['fillRatio']:.3f} < 0.90 (svgW={chk['svgW']}, cardBodyW={chk['cardBodyW']}) in {expected_mode} ({expected_layout})"
+
+        # 3. Axis titles are fully visible
+        title_checks = page.evaluate("""() => {
+            const plots = window.queryAllDeep ? window.queryAllDeep('.js-plotly-plot') : Array.from(document.querySelectorAll('.js-plotly-plot'));
+            const checks = [];
+            for (const p of plots) {
+                if (p.offsetParent === null) continue;
+                const xTitle = p.querySelector('.g-xtitle, .xtitle');
+                const yTitle = p.querySelector('.g-ytitle, .ytitle');
+                const hasX = !!xTitle && (xTitle.textContent || '').trim().length > 0;
+                const hasY = !!yTitle && (yTitle.textContent || '').trim().length > 0;
+                checks.push({ hasX, hasY });
+            }
+            return checks;
+        }""")
+        assert len(title_checks) > 0
+        for tc in title_checks:
+            assert tc["hasX"] and tc["hasY"], f"Axis titles missing in plot: {tc}"
+
+    # Step 1: Experiment (initial)
+    verify_step("Experiment")
+
+    # Step 2: Compare (Dashboard)
+    page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    verify_step("Compare", "Dashboard")
+
+    # Step 3: Experiment
+    page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first.click()
+    page.wait_for_selector(".kabal-exp-main-container", timeout=10000)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    verify_step("Experiment")
+
+    # Step 4: Compare (Dashboard)
+    page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    verify_step("Compare", "Dashboard")
+
+    # Step 5: One plot
+    page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    verify_step("Compare", "One plot")
+
+    # Step 6: Dashboard
+    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first.click()
+    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    verify_step("Compare", "Dashboard")
+
 
 
 

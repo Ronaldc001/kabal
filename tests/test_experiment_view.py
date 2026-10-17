@@ -112,16 +112,19 @@ def test_experiment_view_renders_summary_card_and_plots(populated_db: tuple[Path
     assert "1st Disch. Q:" in summary_html
     assert "mAh" in summary_html
 
-    # 2. 3-Plot Grid contains 3 cards
-    assert len(view._grid_flex) == 3
+    # 2. 2x2 Grid contains 4 cards across 2 rows
+    assert len(view._grid_row_top) == 2
+    assert len(view._grid_row_bottom) == 2
     assert view._profiles_pane.visible is True
     assert view._dqdv_pane.visible is True
     assert view._efficiency_pane.visible is True
+    assert view._retention_pane.visible is True
 
     # Check that Plotly figures were rendered
     assert view._profiles_pane.object is not None
     assert view._dqdv_pane.object is not None
     assert view._efficiency_pane.object is not None
+    assert view._retention_pane.object is not None
 
     db.close()
 

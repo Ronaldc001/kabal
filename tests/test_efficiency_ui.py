@@ -417,10 +417,10 @@ def test_no_duplicate_banner_in_canvas_layout():
     canvas = app.main_layout[1] if len(app.main_layout) > 1 else app.main_layout[0]
     # Check that no RequirementsBanner panel is in canvas
     assert not any(isinstance(c, RequirementsBanner) for c in canvas)
-    # Check canvas has status alert and active view panel (no duplicate banner)
+    # Check canvas has active view panel (no duplicate banner)
     content_children = [
         c for c in canvas
         if not (getattr(c, "css_classes", None) and "kabal-busy-overlay-pane" in c.css_classes)
     ]
-    assert len(content_children) == 2
+    assert len(content_children) == 1
 

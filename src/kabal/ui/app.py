@@ -581,42 +581,31 @@ class KabalApp:
 
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
-        def _do_switch() -> None:
-            logger.info("Switched to mode: %s", new_mode)
-            if new_mode == "Experiment":
-                self.properties_sidebar.panel().visible = False
-                self._canvas_container.clear()
-                self._canvas_container.extend([
-                    self._status_alert,
-                    self.experiment_view.panel(),
-                ])
-                self.experiment_view.refresh()
-            elif new_mode == "Compare":
-                self.properties_sidebar.panel().visible = False
-                self._canvas_container.clear()
-                self._canvas_container.extend([
-                    self._status_alert,
-                    self.compare_view.panel(),
-                ])
-                comp_eids = self.sidebar.selected_comparison_experiment_ids
-                if not comp_eids and self.sidebar.active_experiment_id:
-                    comp_eids = [self.sidebar.active_experiment_id]
-                    self.sidebar.toggle_comparison(self.sidebar.active_experiment_id, True)
-                    if self.sidebar.active_experiment_id in self.sidebar._checkbox_map:
-                        self.sidebar._checkbox_map[self.sidebar.active_experiment_id].value = True
-                elif not comp_eids and self.catalog:
-                    all_exps = self.catalog.search_experiments()
-                    if all_exps:
-                        comp_eids = [e["experiment_id"] for e in all_exps[:2]]
-                        for eid in comp_eids:
-                            self.sidebar.toggle_comparison(eid, True)
-                            if eid in self.sidebar._checkbox_map:
-                                self.sidebar._checkbox_map[eid].value = True
-                self.compare_view.set_selected_experiments(comp_eids)
-                self.compare_view.refresh()
-            self._save_current_session()
-
-        run_busy(_do_switch, label=f"Switching to {new_mode} mode…")
+        logger.info("Switched to mode: %s", new_mode)
+        if new_mode == "Experiment":
+            self.properties_sidebar.panel().visible = False
+            self._canvas_container.objects = [self.experiment_view.panel()]
+            self.experiment_view.refresh()
+        elif new_mode == "Compare":
+            self.properties_sidebar.panel().visible = False
+            self._canvas_container.objects = [self.compare_view.panel()]
+            comp_eids = self.sidebar.selected_comparison_experiment_ids
+            if not comp_eids and self.sidebar.active_experiment_id:
+                comp_eids = [self.sidebar.active_experiment_id]
+                self.sidebar.toggle_comparison(self.sidebar.active_experiment_id, True)
+                if self.sidebar.active_experiment_id in self.sidebar._checkbox_map:
+                    self.sidebar._checkbox_map[self.sidebar.active_experiment_id].value = True
+            elif not comp_eids and self.catalog:
+                all_exps = self.catalog.search_experiments()
+                if all_exps:
+                    comp_eids = [e["experiment_id"] for e in all_exps[:2]]
+                    for eid in comp_eids:
+                        self.sidebar.toggle_comparison(eid, True)
+                        if eid in self.sidebar._checkbox_map:
+                            self.sidebar._checkbox_map[eid].value = True
+            self.compare_view.set_selected_experiments(comp_eids)
+            self.compare_view.refresh()
+        self._save_current_session()
 
     def _save_current_session(self) -> None:
         """Persist current UI session state."""
@@ -1862,7 +1851,7 @@ class KabalApp:
         )
 
         def on_mode_change(event: Any) -> None:
-            self._on_mode_switched(event.new)
+            run_busy(lambda: self._on_mode_switched(event.new), label=f"Switching to {event.new}…")
 
         self.mode_switch.param.watch(on_mode_change, "value")
 
@@ -1913,7 +1902,6 @@ class KabalApp:
 
         # Center canvas: holds ExperimentView in Experiment mode, or CompareView in Compare mode
         self._canvas_container = pn.Column(
-            self._status_alert,
             self.experiment_view.panel(),
             sizing_mode="stretch_both",
             css_classes=["kabal-canvas-container"],
@@ -1966,6 +1954,7 @@ class KabalApp:
             self.properties_sidebar.panel(),
             self._side_sheet,
             sizing_mode="stretch_both",
+            css_classes=["kabal-main-row"],
         )
         self.properties_sidebar.panel().visible = False
 
@@ -2071,46 +2060,122 @@ class KabalApp:
                     return null;
                 }
 
-                function recomputeCompareLayout() {
-                    const dash = queryDeep('.kabal-dashboard-container');
-                    const onePlot = queryDeep('.kabal-one-plot-container');
-                    let target = null;
-                    if (dash && dash.offsetParent !== null) {
-                        target = dash;
-                    } else if (onePlot && onePlot.offsetParent !== null) {
-                        target = onePlot;
+                function queryAllDeep(sel, root = document) {
+                    if (!root) return [];
+                    let results = [];
+                    if (root.querySelectorAll) {
+                        try {
+                            results.push(...root.querySelectorAll(sel));
+                        } catch (e) {}
                     }
-                    if (!target) return;
-                    const rect = target.getBoundingClientRect();
-                    if (!rect || rect.top <= 0) return;
-                    const availH = Math.max(200, Math.floor(window.innerHeight - rect.top - 16));
-                    const dashRowH = Math.max(100, Math.floor((availH - 10) / 2));
-                    const onePlotH = Math.max(100, availH - 24);
-                    const onePlotW = Math.floor(onePlotH * 4 / 3);
-                    const dashPlotH = Math.max(80, dashRowH - 46);
-                    const dashPlotW = Math.floor(dashPlotH * 4 / 3);
+                    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, null, false);
+                    while (walker.nextNode()) {
+                        const node = walker.currentNode;
+                        if (node.shadowRoot) {
+                            results.push(...queryAllDeep(sel, node.shadowRoot));
+                        }
+                    }
+                    return results;
+                }
+
+                function recomputeCompareLayout() {
+                    const plotCard = queryDeep('.kabal-one-plot-card');
+                    const mainArea = queryDeep('.kabal-plots-region') || queryDeep('.kabal-canvas-container');
+                    if (!mainArea) return;
+
+                    let topY = 0;
+                    if (plotCard && plotCard.offsetParent !== null) {
+                        const cardRect = plotCard.getBoundingClientRect();
+                        if (cardRect && cardRect.top > 0) {
+                            topY = cardRect.top;
+                        }
+                    }
+                    if (topY <= 0) {
+                        const areaRect = mainArea.getBoundingClientRect();
+                        if (areaRect && areaRect.top > 0) {
+                            topY = areaRect.top;
+                        }
+                    }
+                    if (topY <= 0) return;
+
+                    const availW = Math.max(300, Math.floor(mainArea.getBoundingClientRect().width - 20));
+                    const availH = Math.max(200, Math.floor(window.innerHeight - topY - 25));
+
+                    let onePlotPlotH = Math.max(150, availH - 16);
+                    let onePlotPlotW = Math.floor(onePlotPlotH * 4 / 3);
+                    if (onePlotPlotW > availW - 24) {
+                        onePlotPlotW = availW - 24;
+                        onePlotPlotH = Math.floor(onePlotPlotW * 3 / 4);
+                    }
+                    const onePlotCardH = onePlotPlotH + 16;
+                    const onePlotCardW = onePlotPlotW + 24;
 
                     const docEl = document.documentElement;
                     docEl.style.setProperty('--kabal-compare-avail-height', availH + 'px');
-                    docEl.style.setProperty('--kabal-dash-row-height', dashRowH + 'px');
-                    docEl.style.setProperty('--kabal-one-plot-h', onePlotH + 'px');
-                    docEl.style.setProperty('--kabal-one-plot-w', onePlotW + 'px');
-                    docEl.style.setProperty('--kabal-dash-plot-h', dashPlotH + 'px');
-                    docEl.style.setProperty('--kabal-dash-plot-w', dashPlotW + 'px');
+                    docEl.style.setProperty('--kabal-one-plot-card-h', onePlotCardH + 'px');
+                    docEl.style.setProperty('--kabal-one-plot-card-w', onePlotCardW + 'px');
+                    docEl.style.setProperty('--kabal-one-plot-h', onePlotPlotH + 'px');
+                    docEl.style.setProperty('--kabal-one-plot-w', onePlotPlotW + 'px');
                 }
 
                 let resizeTimeout = null;
                 function triggerPlotResize() {
                     if (resizeTimeout) clearTimeout(resizeTimeout);
                     resizeTimeout = setTimeout(function() {
-                        recomputeCompareLayout();
-                        document.querySelectorAll('.js-plotly-plot').forEach(function(el) {
-                            if (window.Plotly && window.Plotly.Plots) {
-                                window.Plotly.Plots.resize(el);
-                            }
+                        requestAnimationFrame(function() {
+                            recomputeCompareLayout();
+                            requestAnimationFrame(function() {
+                                const plots = queryAllDeep('.js-plotly-plot');
+                                plots.forEach(function(el) {
+                                    if (el.offsetParent !== null && window.Plotly && window.Plotly.Plots) {
+                                        try {
+                                            window.Plotly.Plots.resize(el);
+                                        } catch (err) {}
+                                    }
+                                });
+                            });
                         });
                     }, 50);
                 }
+
+                function setupCanvasObserver() {
+                    const observer = new MutationObserver(function(mutations) {
+                        let shouldResize = false;
+                        for (const m of mutations) {
+                            const target = m.target;
+                            const el = (target && target.nodeType === 1) ? target : (target ? target.parentElement : null);
+                            if (!el) continue;
+                            if (el.closest && el.closest('.js-plotly-plot')) {
+                                continue;
+                            }
+                            shouldResize = true;
+                            break;
+                        }
+                        if (shouldResize) {
+                            triggerPlotResize();
+                        }
+                    });
+                    observer.observe(document.body, {
+                        childList: true,
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ['style', 'hidden', 'class']
+                    });
+                }
+
+                let resizeObs = null;
+                function setupResizeObserver() {
+                    if (window.ResizeObserver) {
+                        resizeObs = new ResizeObserver(function() {
+                            triggerPlotResize();
+                        });
+                        const target = document.querySelector('.kabal-main-row') || document.querySelector('.kabal-main') || document.body;
+                        if (target) {
+                            resizeObs.observe(target);
+                        }
+                    }
+                }
+
                 function setupModalObserver() {
                     const modal = document.getElementById('pn-Modal');
                     if (!modal) return;
@@ -2128,19 +2193,26 @@ class KabalApp:
                 }
                 window.recomputeCompareLayout = recomputeCompareLayout;
                 window.triggerPlotResize = triggerPlotResize;
+                window.queryAllDeep = queryAllDeep;
 
                 document.addEventListener('click', function(e) {
                     if (e.target.closest('.kabal-library-collapse-btn') || e.target.closest('.kabal-library-expand-btn') || e.target.closest('.kabal-mode-switcher') || e.target.closest('.kabal-layout-mode-btn') || e.target.closest('.kabal-compare-controls-card')) {
-                        [50, 150, 300, 500, 800, 1200].forEach(function(d) {
+                        [50, 150, 300, 500, 800].forEach(function(d) {
                             setTimeout(triggerPlotResize, d);
                         });
                     }
                 });
                 window.addEventListener('resize', triggerPlotResize);
                 if (document.readyState === 'loading') {
-                    document.addEventListener('DOMContentLoaded', setupModalObserver);
+                    document.addEventListener('DOMContentLoaded', function() {
+                        setupModalObserver();
+                        setupCanvasObserver();
+                        setupResizeObserver();
+                    });
                 } else {
                     setupModalObserver();
+                    setupCanvasObserver();
+                    setupResizeObserver();
                 }
             })();
             </script>
@@ -2168,7 +2240,7 @@ class KabalApp:
         # Template
         self.template = KabalTemplate(
             title="Kabal — Straight to the insight",
-            header=[header_row],
+            header=[header_row, self._status_alert],
             main=[self.main_layout],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],

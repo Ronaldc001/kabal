@@ -107,13 +107,16 @@ a:hover {
   overflow: hidden !important;
 }
 
-.kabal-main .bk-Row {
+.kabal-main .kabal-main-row,
+.kabal-main > .bk-root > .bk-Row,
+.kabal-main > div > .bk-Row {
   width: 100% !important;
   min-width: 0 !important;
   height: 100% !important;
   max-height: 100% !important;
   flex: 1 1 auto !important;
   display: flex !important;
+  flex-direction: row !important;
   overflow: hidden !important;
 }
 

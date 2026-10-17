@@ -109,6 +109,11 @@ class BusyBridge(pn.reactive.ReactiveHTML):
             } else {
                 document.body.classList.remove('kabal-busy');
                 window.__kabal_overlay_hidden_count = (window.__kabal_overlay_hidden_count || 0) + 1;
+                if (window.triggerPlotResize) {
+                    [50, 150, 300, 500].forEach(function(d) {
+                        setTimeout(window.triggerPlotResize, d);
+                    });
+                }
             }
         """,
         "label": """
@@ -129,6 +134,11 @@ class BusyBridge(pn.reactive.ReactiveHTML):
             } else {
                 document.body.classList.remove('kabal-busy');
                 window.__kabal_overlay_hidden_count = (window.__kabal_overlay_hidden_count || 0) + 1;
+                if (window.triggerPlotResize) {
+                    [50, 150, 300, 500].forEach(function(d) {
+                        setTimeout(window.triggerPlotResize, d);
+                    });
+                }
             }
         """,
     }
