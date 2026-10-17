@@ -93,7 +93,7 @@ class DQDVView:
             margin=10,
             styles={"margin": "10px auto"},
             css_classes=["kabal-dqdv-plot"],
-            config={"displayModeBar": True, "responsive": False},
+            config={"displayModeBar": True, "responsive": False, "scrollZoom": False},
         )
         self._plot_pane.visible = False
 

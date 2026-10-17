@@ -65,16 +65,23 @@ SKELETON_CSS = """
 """
 
 
-def create_plot_skeleton(label: str, height: int = 380) -> pn.pane.HTML:
+def create_plot_skeleton(label: str, height: int | None = None) -> pn.pane.HTML:
     """Build a pulsing skeleton loading placeholder with progressive message."""
+    h_style = f"height:{height}px;" if height else "height:100%; min-height:160px;"
     html_content = f"""
-    <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:{height}px; width:100%; background:#f8fafc; border-radius:6px; border:1px dashed #cbd5e1; padding:20px; box-sizing:border-box;">
+    <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; {h_style} width:100%; background:#f8fafc; border-radius:6px; border:1px dashed #cbd5e1; padding:20px; box-sizing:border-box;">
         <div style="width:44px; height:44px; border-radius:50%; background:linear-gradient(135deg, #cbd5e1, #e2e8f0, #94a3b8); animation:kabalPulse 1.4s infinite ease-in-out; margin-bottom:12px;"></div>
         <div style="font-weight:600; color:#1f3a5f; font-size:0.9rem; margin-bottom:6px;">{label}</div>
         <div style="font-size:0.8rem; color:#64748b; animation:kabalProgressiveMsg 2s forwards;">Processing timeseries...</div>
     </div>
     """
-    return pn.pane.HTML(html_content, sizing_mode="stretch_width", height=height, visible=False, stylesheets=[SKELETON_CSS])
+    return pn.pane.HTML(
+        html_content,
+        sizing_mode="stretch_both",
+        styles={"width": "100%", "height": "100%"},
+        visible=False,
+        stylesheets=[SKELETON_CSS],
+    )
 
 
 FULLSCREEN_OVERLAY_CSS = """
@@ -148,6 +155,99 @@ EXPANDED_PLOT_WRAPPER_CSS = """
   justify-content: center !important;
   box-sizing: border-box !important;
   margin: auto !important;
+}
+"""
+
+EXP_PLOTS_REGION_CSS = """
+:host, :host(.kabal-plots-region), .kabal-plots-region {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  box-sizing: border-box !important;
+}
+"""
+
+EXP_MAIN_CONTAINER_CSS = """
+:host, :host(.kabal-exp-main-container), .kabal-exp-main-container {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  box-sizing: border-box !important;
+}
+"""
+
+EXP_GRID_ROW_CSS = """
+:host, :host(.kabal-exp-grid-row), .kabal-exp-grid-row {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-shrink: 0 !important;
+  gap: 14px !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+}
+"""
+
+EXP_PLOT_CARD_CSS = """
+:host, :host(.kabal-plot-card), .kabal-plot-card {
+  flex: 1 1 0 !important;
+  flex-shrink: 0 !important;
+  width: calc(50% - 7px) !important;
+  min-width: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  padding: 8px 12px 10px 12px !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+}
+"""
+
+EXP_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-plot-wrapper), .kabal-plot-wrapper {
+  position: relative !important;
+  aspect-ratio: 4 / 3 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  flex-shrink: 0 !important;
+  margin: 0 auto !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+:host > *, .kabal-plot-wrapper > * {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+:host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
+.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  overflow: visible !important;
 }
 """
 
@@ -263,35 +363,35 @@ class ExperimentView:
         self._profiles_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._dqdv_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._efficiency_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._retention_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
 
         # Loading skeleton panes
-        self._profiles_loading = create_plot_skeleton("Computing voltage profiles…", height=300)
-        self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…", height=300)
-        self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…", height=300)
-        self._retention_loading = create_plot_skeleton("Computing retention…", height=300)
+        self._profiles_loading = create_plot_skeleton("Computing voltage profiles…")
+        self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…")
+        self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…")
+        self._retention_loading = create_plot_skeleton("Computing retention…")
 
         # Expanded view pane and title
         self._expanded_plot_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._expanded_title_pane = pn.pane.HTML("<h3>Expanded Plot</h3>")
 
@@ -307,6 +407,11 @@ class ExperimentView:
                 "border-radius": "16px",
                 "padding": "20px 24px",
                 "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "min-height": "160px",
+                "height": "auto",
+                "overflow": "visible",
             },
         )
         self._control_bar_pane = pn.Row(
@@ -361,16 +466,18 @@ class ExperimentView:
             profiles_card,
             dqdv_card,
             sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-row"],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box"},
+            css_classes=["kabal-exp-grid-row"],
+            stylesheets=[EXP_GRID_ROW_CSS],
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
         )
         self._grid_row_bottom = pn.Row(
             efficiency_card,
             retention_card,
             sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-row"],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box"},
+            css_classes=["kabal-exp-grid-row"],
+            stylesheets=[EXP_GRID_ROW_CSS],
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
         )
         self._grid_flex = pn.Column(
@@ -378,7 +485,7 @@ class ExperimentView:
             self._grid_row_bottom,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
-            styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "box-sizing": "border-box"},
+            styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             visible=False,
             margin=0,
         )
@@ -420,6 +527,7 @@ class ExperimentView:
             self._expanded_container,
             sizing_mode="stretch_both",
             css_classes=["kabal-plots-region", "kabal-plots-scroll-container"],
+            stylesheets=[EXP_PLOTS_REGION_CSS],
             styles={
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -442,6 +550,7 @@ class ExperimentView:
             self._plots_region,
             sizing_mode="stretch_both",
             css_classes=["kabal-exp-main-container"],
+            stylesheets=[EXP_MAIN_CONTAINER_CSS],
             styles={
                 "display": "flex",
                 "flex-direction": "column",
@@ -1060,17 +1169,30 @@ class ExperimentView:
 
         self._direction_mode_btn.param.watch(on_direction_change, "value")
 
-        self._control_bar_pane.extend([
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Cycles</span>", margin=(6, 4, 0, 0)),
+        cycles_group = pn.Row(
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Cycles</span>", margin=(6, 4, 0, 0)),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
-            pn.pane.HTML("<span style='border-left:1px solid #e3e1dc; height:24px; margin:0 8px;'></span>", margin=(6, 0, 0, 0)),
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Direction</span>", margin=(6, 4, 0, 0)),
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
+            margin=0,
+        )
+        direction_group = pn.Row(
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Direction</span>", margin=(6, 4, 0, 0)),
             self._direction_mode_btn,
-            pn.pane.HTML("<span style='border-left:1px solid #e3e1dc; height:24px; margin:0 8px;'></span>", margin=(6, 0, 0, 0)),
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Units</span>", margin=(6, 4, 0, 0)),
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
+            margin=0,
+        )
+        units_group = pn.Row(
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Units</span>", margin=(6, 4, 0, 0)),
             self._unit_mode_btn,
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
+            margin=0,
+        )
+        self._control_bar_pane.extend([
+            cycles_group,
+            direction_group,
+            units_group,
         ])
 
     def restore_view_settings(self, settings: dict[str, Any]) -> None:
@@ -1203,14 +1325,12 @@ class ExperimentView:
         return pn.Column(
             pn.pane.HTML(msg_html, margin=0),
             add_mass_btn,
-            sizing_mode="scale_width",
-            aspect_ratio=4.0 / 3.0,
-            max_width=720,
-            min_height=300,
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "align-items": "center", "justify-content": "center"},
             align="center",
             css_classes=["kabal-missing-mass-placeholder"],
             visible=False,
-            margin=(0, 0, 0, 0),
+            margin=0,
         )
 
     def _init_expanded_container(self) -> None:
@@ -1752,7 +1872,7 @@ class ExperimentView:
             right_controls = pn.Row(
                 peaks_toggle_box,
                 expand_btn,
-                styles={"align-items": "center", "gap": "12px"},
+                styles={"align-items": "center", "gap": "14px"},
                 align="center",
                 margin=0,
             )
@@ -1766,10 +1886,16 @@ class ExperimentView:
 
         card_header = pn.Row(
             title_pane,
-            pn.Spacer(),
+            pn.Spacer(sizing_mode="stretch_width"),
             right_controls,
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
+            styles={
+                "align-items": "center",
+                "justify-content": "space-between",
+                "gap": "16px",
+                "width": "100%",
+                "min-height": "36px",
+            },
             margin=(0, 0, 8, 0),
             css_classes=["kabal-plot-card-header"],
         )
@@ -1862,25 +1988,25 @@ class ExperimentView:
             loading_pane,
             missing_mass_pane,
             plot_pane,
-            sizing_mode="stretch_both",
-            css_classes=["kabal-plot-wrapper", "kabal-dashboard-plot-wrapper"],
+            sizing_mode="stretch_width",
+            css_classes=["kabal-plot-wrapper"],
+            stylesheets=[EXP_PLOT_WRAPPER_CSS],
             styles={
                 "aspect-ratio": "4 / 3",
                 "width": "100%",
                 "max-width": "100%",
                 "margin": "0 auto",
-                "display": "flex",
-                "flex-direction": "column",
-                "align-items": "center",
-                "justify-content": "center",
+                "position": "relative",
                 "overflow": "hidden",
                 "box-sizing": "border-box",
+                "flex-shrink": "0",
             },
         )
         elements.append(plot_wrapper)
 
         card_styles = {
             "flex": "1 1 0",
+            "flex-shrink": "0",
             "width": "calc(50% - 7px)",
             "min-width": "0",
             "display": "flex",
@@ -1888,15 +2014,18 @@ class ExperimentView:
             "background": "#ffffff",
             "border": "1px solid #e3e1dc",
             "border-radius": "12px",
-            "padding": "6px 12px 10px 12px",
+            "padding": "8px 12px 10px 12px",
             "box-sizing": "border-box",
             "margin-bottom": "0px",
+            "overflow": "visible",
+            "height": "auto",
         }
 
         return pn.Column(
             *elements,
             sizing_mode="stretch_width",
-            css_classes=["kabal-plot-card", "kabal-dashboard-card"],
+            css_classes=["kabal-plot-card"],
+            stylesheets=[EXP_PLOT_CARD_CSS],
             styles=card_styles,
         )
 

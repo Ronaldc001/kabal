@@ -67,9 +67,37 @@ from kabal.ui.template import KabalTemplate
 pn.extension("plotly", "tabulator", notifications=True)
 pn.config.disconnect_notification = "Kabal disconnected after inactivity. Your data is saved."
 pn.config.reconnect = False
+pn.config.respect_explicit_sizing = True
 setup_logging()
-
 logger = logging.getLogger(__name__)
+
+CANVAS_CONTAINER_CSS = """
+:host, :host(.kabal-canvas-container), .kabal-canvas-container {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  box-sizing: border-box !important;
+}
+"""
+
+MAIN_ROW_CSS = """
+:host, :host(.kabal-main-row), .kabal-main-row {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: row !important;
+  box-sizing: border-box !important;
+}
+"""
 
 
 class KabalApp:
@@ -1905,6 +1933,7 @@ class KabalApp:
             self.experiment_view.panel(),
             sizing_mode="stretch_both",
             css_classes=["kabal-canvas-container"],
+            stylesheets=[CANVAS_CONTAINER_CSS],
             styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )
 
@@ -1955,6 +1984,7 @@ class KabalApp:
             self._side_sheet,
             sizing_mode="stretch_both",
             css_classes=["kabal-main-row"],
+            stylesheets=[MAIN_ROW_CSS],
         )
         self.properties_sidebar.panel().visible = False
 
@@ -2096,26 +2126,25 @@ class KabalApp:
                             topY = areaRect.top;
                         }
                     }
-                    if (topY <= 0) return;
+                    if (topY <= 0) topY = 120;
 
-                    const availW = Math.max(300, Math.floor(mainArea.getBoundingClientRect().width - 20));
-                    const availH = Math.max(200, Math.floor(window.innerHeight - topY - 25));
+                    const availW = Math.max(300, Math.floor(mainArea.getBoundingClientRect().width - 56));
+                    const availH = Math.max(200, Math.floor(window.innerHeight - topY - 20));
 
-                    let onePlotPlotH = Math.max(150, availH - 16);
-                    let onePlotPlotW = Math.floor(onePlotPlotH * 4 / 3);
-                    if (onePlotPlotW > availW - 24) {
-                        onePlotPlotW = availW - 24;
-                        onePlotPlotH = Math.floor(onePlotPlotW * 3 / 4);
+                    const isOneOne = !!queryDeep('.kabal-one-plot-wrapper.kabal-shape-1-1');
+                    const shapeRatio = isOneOne ? 1.0 : (4.0 / 3.0);
+
+                    // One plot target plot height fits viewport if possible, with minimum 360px
+                    let targetPlotH = Math.max(360, availH - 90);
+                    let targetPlotW = Math.floor(targetPlotH * shapeRatio);
+                    if (targetPlotW > availW - 30) {
+                        targetPlotW = availW - 30;
+                        targetPlotH = Math.floor(targetPlotW / shapeRatio);
                     }
-                    const onePlotCardH = onePlotPlotH + 16;
-                    const onePlotCardW = onePlotPlotW + 24;
+                    const onePlotCardW = targetPlotW + 28;
 
                     const docEl = document.documentElement;
-                    docEl.style.setProperty('--kabal-compare-avail-height', availH + 'px');
-                    docEl.style.setProperty('--kabal-one-plot-card-h', onePlotCardH + 'px');
                     docEl.style.setProperty('--kabal-one-plot-card-w', onePlotCardW + 'px');
-                    docEl.style.setProperty('--kabal-one-plot-h', onePlotPlotH + 'px');
-                    docEl.style.setProperty('--kabal-one-plot-w', onePlotPlotW + 'px');
                 }
 
                 let resizeTimeout = null;
@@ -2152,6 +2181,7 @@ class KabalApp:
                             break;
                         }
                         if (shouldResize) {
+                            if (window._observeResizeTargets) window._observeResizeTargets();
                             triggerPlotResize();
                         }
                     });
@@ -2166,13 +2196,19 @@ class KabalApp:
                 let resizeObs = null;
                 function setupResizeObserver() {
                     if (window.ResizeObserver) {
-                        resizeObs = new ResizeObserver(function() {
+                        resizeObs = new ResizeObserver(function(entries) {
                             triggerPlotResize();
                         });
-                        const target = document.querySelector('.kabal-main-row') || document.querySelector('.kabal-main') || document.body;
-                        if (target) {
-                            resizeObs.observe(target);
+                        function observeTargets() {
+                            const targets = queryAllDeep('.kabal-canvas-container, .kabal-plots-region, .kabal-exp-main-container, .kabal-compare-main-container, .kabal-plot-card, .kabal-dashboard-card, .kabal-one-plot-card');
+                            targets.forEach(function(t) {
+                                try { resizeObs.observe(t); } catch (e) {}
+                            });
                         }
+                        observeTargets();
+                        const mainRow = document.querySelector('.kabal-main-row') || document.body;
+                        if (mainRow) resizeObs.observe(mainRow);
+                        window._observeResizeTargets = observeTargets;
                     }
                 }
 
@@ -2196,13 +2232,45 @@ class KabalApp:
                 window.queryAllDeep = queryAllDeep;
 
                 document.addEventListener('click', function(e) {
-                    if (e.target.closest('.kabal-library-collapse-btn') || e.target.closest('.kabal-library-expand-btn') || e.target.closest('.kabal-mode-switcher') || e.target.closest('.kabal-layout-mode-btn') || e.target.closest('.kabal-compare-controls-card')) {
+                    const target = e.target;
+                    if (target && target.closest && (
+                        target.closest('.kabal-library-panel') ||
+                        target.closest('.kabal-exp-row') ||
+                        target.closest('.kabal-library-collapse-btn') ||
+                        target.closest('.kabal-library-expand-btn') ||
+                        target.closest('.kabal-mode-switcher') ||
+                        target.closest('.kabal-layout-mode-btn') ||
+                        target.closest('.kabal-compare-controls-card')
+                    )) {
                         [50, 150, 300, 500, 800].forEach(function(d) {
                             setTimeout(triggerPlotResize, d);
                         });
                     }
                 });
+
                 window.addEventListener('resize', triggerPlotResize);
+
+                document.addEventListener('wheel', function(e) {
+                    const path = e.composedPath ? e.composedPath() : [e.target];
+                    let insidePlot = false;
+                    for (const el of path) {
+                        if (el && el.classList && (
+                            el.classList.contains('js-plotly-plot') ||
+                            el.classList.contains('kabal-plot-wrapper') ||
+                            el.classList.contains('kabal-dashboard-plot-wrapper') ||
+                            el.classList.contains('kabal-one-plot-wrapper')
+                        )) {
+                            insidePlot = true;
+                            break;
+                        }
+                    }
+                    if (insidePlot) {
+                        const scrollContainer = queryDeep('.kabal-plots-region') || document.querySelector('.kabal-plots-region');
+                        if (scrollContainer && e.deltaY) {
+                            scrollContainer.scrollTop += e.deltaY;
+                        }
+                    }
+                }, { capture: true, passive: true });
                 if (document.readyState === 'loading') {
                     document.addEventListener('DOMContentLoaded', function() {
                         setupModalObserver();

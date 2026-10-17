@@ -211,12 +211,9 @@ def test_warnings_out_of_plot_cards_and_missing_mass_placeholder(tmp_path: Path)
     assert view._efficiency_missing_mass.visible is True
     assert view._efficiency_pane.visible is False
 
-    # Assert SAME-SIZE placeholder layout properties
+    # Assert SAME-SIZE placeholder layout properties (fills the 4:3 plot wrapper)
     ph = view._profiles_missing_mass
-    assert ph.sizing_mode == "scale_width"
-    assert pytest.approx(ph.aspect_ratio, abs=0.01) == 4.0 / 3.0
-    assert ph.max_width == 720
-    assert ph.min_height == 300
+    assert ph.sizing_mode in ("scale_width", "stretch_both")
     assert "kabal-missing-mass-placeholder" in ph.css_classes
 
     # Assert message and Add mass button

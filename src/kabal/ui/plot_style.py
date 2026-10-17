@@ -1269,7 +1269,7 @@ def build_efficiency_figure(
 
     # 2. Add Traces
     if view_type == "retention":
-        y_title = f"Capacity Retention (%) [Ref: Cycle {reference_cycle}, {retention_basis}]"
+        y_title = "Retention (%)"
 
         fig.add_hline(
             y=100.0,
@@ -1416,7 +1416,7 @@ def build_efficiency_figure(
 
     # 3. Capacity & CE View (Dual-Axis)
     y_title = f"Capacity ({unit_str})"
-    y2_title = "Coulombic Efficiency (%)"
+    y2_title = "CE (%)"
     cap_dir_clean = capacity_direction.strip().capitalize()
 
     style_key_parts: list[str] = []

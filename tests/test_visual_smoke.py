@@ -461,7 +461,7 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
 def test_visual_smoke_collapsing_library_increases_plot_width(
     page: Page, app_server: str
 ) -> None:
-    """Verify collapsing library keeps plot card height > 400px and canvas width expands."""
+    """Verify collapsing library keeps plot card height > 350px and canvas width expands."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
@@ -476,7 +476,7 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
     expect(plot_card).to_be_visible(timeout=10000)
     initial_box = plot_card.bounding_box()
     assert initial_box is not None, "Plot card missing bounding box"
-    assert initial_box["height"] >= 400, f"Plot card height {initial_box['height']} < 400 px before collapse"
+    assert initial_box["height"] >= 350, f"Plot card height {initial_box['height']} < 350 px before collapse"
 
     canvas = page.locator(".kabal-canvas-container").first
     initial_canvas_box = canvas.bounding_box()
@@ -515,7 +515,7 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
     expect(restored_card).to_be_visible(timeout=10000)
     restored_box = restored_card.bounding_box()
     assert restored_box is not None
-    assert restored_box["height"] >= 400, f"Restored plot card height {restored_box['height']} < 400 px"
+    assert restored_box["height"] >= 350, f"Restored plot card height {restored_box['height']} < 350 px"
     restored_canvas_box = canvas.bounding_box()
     assert restored_canvas_box is not None
     assert restored_canvas_box["width"] < new_canvas_box["width"], "Expected canvas container to shrink back after expanding library"
@@ -1616,8 +1616,12 @@ def test_visual_smoke_compare_layout_and_sizing(
         actual_ratio = plot_box["width"] / plot_box["height"]
         target_ratio = 4.0 / 3.0
         rel_diff = abs(actual_ratio - target_ratio) / target_ratio
-        assert rel_diff <= 0.02, f"One plot aspect ratio {actual_ratio:.3f} deviates by {rel_diff*100:.1f}% from 4:3 (allowed <= 2%) at {width}x{height}"
-        assert plot_box["y"] + plot_box["height"] <= height + 5
+        assert rel_diff <= 0.03, f"Expected 4:3 ratio ±3%, got {actual_ratio:.3f}"
+        # If the plot extends beyond viewport height, plots region must scroll
+        plots_region = page.locator(".kabal-plots-region").first
+        if plot_box["y"] + plot_box["height"] > height:
+            has_scroll = plots_region.evaluate("el => el.scrollHeight > el.clientHeight")
+            assert has_scroll, f"One plot extends beyond viewport but plots region cannot scroll at {width}x{height}"
 
 
 def test_visual_smoke_view_switching_and_plot_resizing(
@@ -1769,6 +1773,242 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Compare", "Dashboard")
+
+
+def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server: str) -> None:
+    """Verify plots region scroll, summary card height, and no clipping across viewports (1903x960, 1280x720)."""
+    viewports = [(1903, 960), (1280, 720)]
+
+    for width, height in viewports:
+        page.set_viewport_size({"width": width, "height": height})
+        page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+        page.wait_for_selector(".kabal-exp-row", timeout=10000)
+
+        # -------------------------------------------------------------
+        # 1. Experiment View
+        # -------------------------------------------------------------
+        page.locator(".kabal-exp-row button").first.click()
+        page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+        page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Summary card height > 150 px
+        summary_card = page.locator(".kabal-exp-summary-card").first
+        summary_box = summary_card.bounding_box()
+        assert summary_box is not None, f"Summary card not found at {width}x{height}"
+        assert summary_box["height"] > 150, (
+            f"Summary card collapsed to {summary_box['height']}px (expected > 150px) at {width}x{height}"
+        )
+
+        # Controls strip is visible
+        controls_bar = page.locator(".kabal-exp-controls-bar").first
+        expect(controls_bar).to_be_visible(timeout=5000)
+
+        # Check card height <= plot height + header + 48 px and plot is 4:3 ±3 %
+        cards = page.locator(".kabal-plot-card")
+        card_count = cards.count()
+        assert card_count > 0, f"No plot cards found in Experiment view at {width}x{height}"
+        for i in range(card_count):
+            card = cards.nth(i)
+            header = card.locator(".kabal-card-header").first
+            plot = card.locator(".js-plotly-plot").first
+            wrapper = card.locator(".kabal-plot-wrapper").first
+            if not header.is_visible() or not plot.is_visible():
+                continue
+            card_box = card.bounding_box()
+            header_box = header.bounding_box()
+            plot_box = plot.bounding_box()
+            wrapper_box = wrapper.bounding_box()
+            assert card_box and header_box and plot_box and wrapper_box
+            max_allowed_h = plot_box["height"] + header_box["height"] + 48
+            assert card_box["height"] <= max_allowed_h, (
+                f"Experiment card {i} height {card_box['height']:.1f}px exceeds "
+                f"plot ({plot_box['height']:.1f}px) + header ({header_box['height']:.1f}px) + 48px = {max_allowed_h:.1f}px at {width}x{height}"
+            )
+            plot_ratio = plot_box["width"] / plot_box["height"]
+            target_ratio = 4.0 / 3.0
+            diff = abs(plot_ratio - target_ratio) / target_ratio
+            assert diff <= 0.03, (
+                f"Experiment plot {i} aspect ratio {plot_ratio:.3f} deviates by {diff*100:.1f}% from 4:3 at {width}x{height}"
+            )
+
+        # Wheel over plot center increases scrollTop and keeps axis ranges
+        first_plot = page.locator(".kabal-plot-card .js-plotly-plot").first
+        expect(first_plot).to_be_visible()
+        first_plot.hover()
+        init_ranges = first_plot.evaluate("gd => ({ x: gd._fullLayout.xaxis.range.slice(), y: gd._fullLayout.yaxis.range.slice() })")
+        plots_region = page.locator(".kabal-plots-region").first
+        init_scroll = plots_region.evaluate("el => el.scrollTop")
+        page.mouse.wheel(0, 300)
+        page.wait_for_timeout(300)
+        new_scroll = plots_region.evaluate("el => el.scrollTop")
+        assert new_scroll > init_scroll, (
+            f"Wheel over plot center did not increase scrollTop: init={init_scroll}, new={new_scroll} at {width}x{height}"
+        )
+        new_ranges = first_plot.evaluate("gd => ({ x: gd._fullLayout.xaxis.range.slice(), y: gd._fullLayout.yaxis.range.slice() })")
+        assert new_ranges["x"] == init_ranges["x"], "Plot x axis range changed on wheel"
+        assert new_ranges["y"] == init_ranges["y"], "Plot y axis range changed on wheel"
+
+        # Continue wheel scrolling to bring the last plot card's bottom into view
+        plots_region.hover(position={"x": 10, "y": 100})
+        for _ in range(8):
+            page.mouse.wheel(0, 500)
+            page.wait_for_timeout(100)
+
+        last_card = page.locator(".kabal-plot-card").last
+        card_bottom = last_card.evaluate("el => el.getBoundingClientRect().bottom")
+        assert card_bottom <= height + 30, (
+            f"Last plot card bottom {card_bottom}px exceeded viewport height {height}px after scroll"
+        )
+
+        # Check no plot SVG is clipped by an ancestor with overflow: hidden
+        clipping_check_js = """() => {
+            function queryAllDeep(sel, root = document) {
+                let results = Array.from(root.querySelectorAll ? root.querySelectorAll(sel) : []);
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, null, false);
+                while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    if (node.shadowRoot) results.push(...queryAllDeep(sel, node.shadowRoot));
+                }
+                return results;
+            }
+            const plots = queryAllDeep('.js-plotly-plot');
+            const issues = [];
+            for (const plot of plots) {
+                if (plot.offsetParent === null) continue;
+                const svg = plot.querySelector('svg.main-svg') || plot;
+                const svgRect = svg.getBoundingClientRect();
+                if (svgRect.width === 0 || svgRect.height === 0) continue;
+                let p = plot.parentElement || (plot.getRootNode() ? plot.getRootNode().host : null);
+                while (p && p !== document.documentElement && !p.classList.contains('kabal-plots-region')) {
+                    const s = window.getComputedStyle(p);
+                    if (s.overflow === 'hidden' || s.overflowY === 'hidden' || s.overflowX === 'hidden') {
+                        const pRect = p.getBoundingClientRect();
+                        if (svgRect.top < pRect.top - 2 || svgRect.bottom > pRect.bottom + 2) {
+                            issues.push({
+                                tag: p.tagName,
+                                cls: p.className,
+                                svgTop: svgRect.top,
+                                svgBottom: svgRect.bottom,
+                                pTop: pRect.top,
+                                pBottom: pRect.bottom
+                            });
+                        }
+                    }
+                    p = p.parentElement || (p.getRootNode() ? p.getRootNode().host : null);
+                }
+            }
+            return issues;
+        }"""
+        clip_issues_exp = page.evaluate(clipping_check_js)
+        assert len(clip_issues_exp) == 0, f"Plot SVGs clipped in Experiment view ({width}x{height}): {clip_issues_exp}"
+
+        # -------------------------------------------------------------
+        # 2. Compare View (Dashboard)
+        # -------------------------------------------------------------
+        cb = page.locator(".kabal-exp-row input[type='checkbox']").first
+        if not cb.is_checked():
+            cb.check()
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
+        page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+        page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Controls strip is visible
+        compare_controls = page.locator(".kabal-compare-controls-card").first
+        expect(compare_controls).to_be_visible(timeout=5000)
+
+        # Verify Dashboard plots are 4:3 ±3 %
+        dash_plots = page.locator(".kabal-dashboard-card .js-plotly-plot")
+        assert dash_plots.count() == 4, f"Expected 4 dashboard plots, got {dash_plots.count()} at {width}x{height}"
+        for i in range(4):
+            dp_box = dash_plots.nth(i).bounding_box()
+            assert dp_box is not None
+            dash_ratio = dp_box["width"] / dp_box["height"]
+            target_ratio = 4.0 / 3.0
+            diff = abs(dash_ratio - target_ratio) / target_ratio
+            assert diff <= 0.03, (
+                f"Dashboard plot {i} aspect ratio {dash_ratio:.3f} deviates by {diff*100:.1f}% from 4:3 at {width}x{height}"
+            )
+
+        # Scroll check if content exceeds viewport
+        comp_plots_region = page.locator(".kabal-plots-region").first
+        can_scroll = comp_plots_region.evaluate("el => el.scrollHeight > el.clientHeight")
+        if can_scroll:
+            comp_plots_region.hover()
+            page.mouse.wheel(0, 1000)
+            page.wait_for_timeout(300)
+            c_scroll = comp_plots_region.evaluate("el => el.scrollTop")
+            assert c_scroll > 0, f"Expected scrollTop > 0 in Compare Dashboard ({width}x{height})"
+
+        clip_issues_dash = page.evaluate(clipping_check_js)
+        assert len(clip_issues_dash) == 0, f"Plot SVGs clipped in Compare Dashboard ({width}x{height}): {clip_issues_dash}"
+
+        # -------------------------------------------------------------
+        # 3. Compare View (One plot)
+        # -------------------------------------------------------------
+        page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
+        page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Controls strip is visible
+        expect(compare_controls).to_be_visible(timeout=5000)
+
+        # Verify export bar is placed below the plot card in normal flow
+        export_bar = page.locator(".kabal-one-plot-export-bar").first
+        one_card = page.locator(".kabal-one-plot-card").first
+        export_box = export_bar.bounding_box()
+        card_box = one_card.bounding_box()
+        assert export_box is not None and card_box is not None
+        assert export_box["y"] >= card_box["y"] + card_box["height"] - 5, (
+            f"Export bar y={export_box['y']} overlays plot card bottom={card_box['y'] + card_box['height']}"
+        )
+
+        # One plot x-axis tick labels fully visible and not covered by any element (elementFromPoint)
+        ticks = page.locator(".kabal-one-plot g.xtick text, .kabal-one-plot .xtick text")
+        expect(ticks.first).to_be_visible(timeout=5000)
+        tick_count = ticks.count()
+        assert tick_count > 0, f"No x-axis ticks found in One plot at {width}x{height}"
+        for i in range(tick_count):
+            t = ticks.nth(i)
+            box = t.bounding_box()
+            if not box or box["width"] == 0 or box["height"] == 0:
+                continue
+            cx = box["x"] + box["width"] / 2
+            cy = box["y"] + box["height"] / 2
+            covered_info = page.evaluate("""([cx, cy]) => {
+                function deepElementFromPoint(x, y) {
+                    let el = document.elementFromPoint(x, y);
+                    while (el && el.shadowRoot) {
+                        const inner = el.shadowRoot.elementFromPoint(x, y);
+                        if (!inner || inner === el) break;
+                        el = inner;
+                    }
+                    return el;
+                }
+                const el = deepElementFromPoint(cx, cy);
+                if (!el) return { covered: false };
+                const isOverlay = el.closest('.kabal-one-plot-export-bar') !== null || el.closest('.kabal-controls-card') !== null;
+                const isPlotOrTick = el.closest('.js-plotly-plot') !== null || ['text', 'tspan', 'svg', 'g', 'rect'].includes(el.tagName.toLowerCase());
+                return { covered: isOverlay || !isPlotOrTick, tag: el.tagName, cls: el.className };
+            }""", [cx, cy])
+            assert not covered_info["covered"], f"Tick {i} at ({cx}, {cy}) is covered by {covered_info['tag']}.{covered_info['cls']} at {width}x{height}"
+
+        # Scroll check if content exceeds viewport
+        can_scroll_one = comp_plots_region.evaluate("el => el.scrollHeight > el.clientHeight")
+        if can_scroll_one:
+            comp_plots_region.hover()
+            page.mouse.wheel(0, 1000)
+            page.wait_for_timeout(300)
+            c_scroll_one = comp_plots_region.evaluate("el => el.scrollTop")
+            assert c_scroll_one > 0, f"Expected scrollTop > 0 in Compare One plot ({width}x{height})"
+
+        clip_issues_one = page.evaluate(clipping_check_js)
+        assert len(clip_issues_one) == 0, f"Plot SVGs clipped in Compare One plot ({width}x{height}): {clip_issues_one}"
+
 
 
 

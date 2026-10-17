@@ -200,8 +200,13 @@ DASHBOARD_CONTAINER_CSS = """
 .kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
   display: flex !important;
   flex-direction: column !important;
+  flex-shrink: 0 !important;
   gap: 14px !important;
   width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
   box-sizing: border-box !important;
 }
 """
@@ -210,8 +215,13 @@ DASHBOARD_ROW_CSS = """
 :host, :host(.kabal-dashboard-row), .kabal-dashboard-row {
   display: flex !important;
   flex-direction: row !important;
+  flex-shrink: 0 !important;
   gap: 14px !important;
   width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
   box-sizing: border-box !important;
 }
 """
@@ -219,37 +229,50 @@ DASHBOARD_ROW_CSS = """
 DASHBOARD_CARD_CSS = """
 :host, :host(.kabal-dashboard-card), .kabal-dashboard-card {
   flex: 1 1 0 !important;
+  flex-shrink: 0 !important;
   width: calc(50% - 7px) !important;
   min-width: 0 !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
   display: flex !important;
   flex-direction: column !important;
   background: #ffffff !important;
   border: 1px solid #e3e1dc !important;
   border-radius: 12px !important;
-  padding: 6px 12px 10px 12px !important;
+  padding: 8px 12px 10px 12px !important;
+  overflow: visible !important;
   box-sizing: border-box !important;
 }
 """
 
 DASHBOARD_PLOT_WRAPPER_CSS = """
 :host, :host(.kabal-dashboard-plot-wrapper), .kabal-dashboard-plot-wrapper {
+  position: relative !important;
   aspect-ratio: 4 / 3 !important;
   width: 100% !important;
   max-width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  flex-shrink: 0 !important;
   margin: 0 auto !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
 }
-:host > div, :host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
+:host > *, .kabal-dashboard-plot-wrapper > * {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+:host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
 .bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
   width: 100% !important;
   height: 100% !important;
-  min-height: 100% !important;
-  flex: 1 1 100% !important;
+  overflow: visible !important;
 }
 """
 
@@ -262,48 +285,52 @@ ONE_PLOT_CONTAINER_CSS = """
 :host(.kabal-one-plot-container:not([hidden]):not([style*="display: none"])),
 .kabal-one-plot-container:not([hidden]):not([style*="display: none"]) {
   width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
   justify-content: flex-start !important;
+  gap: 14px !important;
+  overflow: visible !important;
   box-sizing: border-box !important;
+  flex-shrink: 0 !important;
 }
 """
 
 ONE_PLOT_CARD_CSS = """
 :host, :host(.kabal-one-plot-card), .kabal-one-plot-card {
-  height: var(--kabal-one-plot-card-h, calc(100vh - 300px)) !important;
-  max-height: var(--kabal-one-plot-card-h, calc(100vh - 300px)) !important;
-  width: var(--kabal-one-plot-card-w, min(calc((100vh - 300px) * 4 / 3), 100%)) !important;
+  width: var(--kabal-one-plot-card-w, min(calc((100vh - 280px) * 4 / 3 + 28px), 100%)) !important;
   max-width: 100% !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  display: block !important;
+  position: relative !important;
   background: #ffffff !important;
   border: 1px solid #e3e1dc !important;
   border-radius: 12px !important;
-  padding: 8px 12px !important;
-  overflow: hidden !important;
+  padding: 10px 14px !important;
+  overflow: visible !important;
   box-sizing: border-box !important;
+  flex-shrink: 0 !important;
   margin: 0 auto !important;
 }
 """
 
 ONE_PLOT_WRAPPER_CSS = """
 :host, :host(.kabal-one-plot-wrapper), .kabal-one-plot-wrapper {
+  position: relative !important;
   aspect-ratio: 4 / 3 !important;
-  height: 100% !important;
-  max-height: 100% !important;
+  width: 100% !important;
   max-width: 100% !important;
-  width: auto !important;
+  height: auto !important;
+  max-height: none !important;
   margin: 0 auto !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
+  flex-shrink: 0 !important;
 }
 :host(.kabal-shape-1-1), .kabal-one-plot-wrapper.kabal-shape-1-1 {
   aspect-ratio: 1 / 1 !important;
@@ -311,12 +338,27 @@ ONE_PLOT_WRAPPER_CSS = """
 :host(.kabal-shape-4-3), .kabal-one-plot-wrapper.kabal-shape-4-3 {
   aspect-ratio: 4 / 3 !important;
 }
-:host > div, :host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
-.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
+:host > .scroll-button, .scroll-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+:host > *, .kabal-one-plot-wrapper > * {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
   width: 100% !important;
   height: 100% !important;
-  min-height: 100% !important;
-  flex: 1 1 100% !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+:host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot,
+:host .js-plotly-plot, :host .plot-container,
+.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot,
+.js-plotly-plot, .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  overflow: visible !important;
 }
 """
 
@@ -324,13 +366,29 @@ PLOTS_REGION_CSS = """
 :host, :host(.kabal-plots-region), .kabal-plots-region {
   flex: 1 1 auto !important;
   min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   width: 100% !important;
   display: flex !important;
   flex-direction: column !important;
-  gap: 10px !important;
+  gap: 14px !important;
   padding: 0 28px 16px 28px !important;
+  box-sizing: border-box !important;
+}
+"""
+
+COMPARE_MAIN_CONTAINER_CSS = """
+:host, :host(.kabal-compare-main-container), .kabal-compare-main-container {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
   box-sizing: border-box !important;
 }
 """
@@ -586,6 +644,7 @@ class CompareView:
             self._plots_region,
             sizing_mode="stretch_both",
             css_classes=["kabal-compare-main-container"],
+            stylesheets=[COMPARE_MAIN_CONTAINER_CSS],
             styles={
                 "display": "flex",
                 "flex-direction": "column",
@@ -604,39 +663,39 @@ class CompareView:
         self._dash_profile_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._dash_profile_loading = create_plot_skeleton("Loading Voltage Profiles...", height=300)
+        self._dash_profile_loading = create_plot_skeleton("Loading Voltage Profiles...")
 
         self._dash_dqdv_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._dash_dqdv_loading = create_plot_skeleton("Computing dQ/dV...", height=300)
+        self._dash_dqdv_loading = create_plot_skeleton("Computing dQ/dV...")
 
         self._dash_efficiency_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._dash_efficiency_loading = create_plot_skeleton("Processing Capacity & CE...", height=300)
+        self._dash_efficiency_loading = create_plot_skeleton("Processing Capacity & CE...")
 
         self._dash_retention_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._dash_retention_loading = create_plot_skeleton("Computing Retention...", height=300)
+        self._dash_retention_loading = create_plot_skeleton("Computing Retention...")
 
         # One plot:
         self._one_plot_pane = pn.pane.Plotly(
             css_classes=["kabal-one-plot"],
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._one_plot_loading = create_plot_skeleton("Rendering Plot...", height=500)
+        self._one_plot_loading = create_plot_skeleton("Rendering Plot...")
 
         # Build subcomponents
         self._init_shared_controls()
@@ -1350,42 +1409,39 @@ class CompareView:
         shape_cls = "kabal-shape-1-1" if self.figure_shape == "1:1" else "kabal-shape-4-3"
         self._one_plot_wrapper = pn.Column(
             self._one_plot_pane,
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_width",
             css_classes=["kabal-one-plot-wrapper", shape_cls],
             stylesheets=[ONE_PLOT_WRAPPER_CSS],
             styles={
                 "aspect-ratio": "1 / 1" if self.figure_shape == "1:1" else "4 / 3",
-                "height": "100%",
-                "max-height": "100%",
+                "width": "100%",
+                "height": "auto",
                 "max-width": "100%",
-                "width": "auto",
                 "margin": "0 auto",
-                "display": "flex",
-                "align-items": "center",
-                "justify-content": "center",
-                "overflow": "hidden",
+                "display": "block",
+                "overflow": "visible",
+                "flex-shrink": "0",
             },
             margin=0,
         )
 
         self._one_plot_card = pn.Column(
             self._one_plot_wrapper,
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_width",
             css_classes=["kabal-plot-card", "kabal-one-plot-card"],
             stylesheets=[ONE_PLOT_CARD_CSS],
             styles={
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
                 "border-radius": "12px",
-                "padding": "10px",
+                "padding": "10px 14px",
                 "box-sizing": "border-box",
                 "width": "100%",
-                "height": "100%",
+                "height": "auto",
                 "min-height": "0",
-                "display": "flex",
-                "align-items": "center",
-                "justify-content": "center",
-                "overflow": "hidden",
+                "display": "block",
+                "overflow": "visible",
+                "flex-shrink": "0",
             },
             margin=0,
         )
@@ -1697,15 +1753,13 @@ class CompareView:
         )
 
         export_card = pn.Row(
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Export</span>", margin=(6, 4, 0, 0)),
+            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Export</span>", margin=(6, 4, 0, 0)),
             export_svg_btn,
             export_png_btn,
             self._export_csv_download,
             self._adv_show_grid_check,
-            pn.Spacer(),
-            pn.pane.HTML("<span style='font-size: 13px; font-weight: 500; color: #5b5e64;'>Figure shape:</span>", margin=(6, 4, 0, 0)),
-            self._shape_mode_btn,
             sizing_mode="stretch_width",
+            css_classes=["kabal-one-plot-export-bar"],
             styles={
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
@@ -1715,8 +1769,10 @@ class CompareView:
                 "flex-wrap": "wrap",
                 "gap": "12px",
                 "box-sizing": "border-box",
+                "width": "100%",
+                "position": "relative",
             },
-            margin=(0, 0, 16, 0),
+            margin=(14, 0, 16, 0),
         )
 
         return settings_card, export_card
