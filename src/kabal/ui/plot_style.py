@@ -342,6 +342,7 @@ def build_profile_figure(
     comparison_info: list[dict[str, Any]] | None = None,
     cycle_label: str | None = None,
     uirevision: Any = None,
+    is_dashboard: bool = False,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for charge/discharge profiles.
 
@@ -534,6 +535,9 @@ def build_profile_figure(
                 np.full(len(t.voltage_V), unit_str),
             ]) if len(t.voltage_V) > 0 else None
 
+            if is_dashboard:
+                show_leg = False
+
             fig.add_trace(
                 scatter_cls(
                     x=t.capacity_display,
@@ -554,7 +558,7 @@ def build_profile_figure(
             )
 
         # For comparison experiments that lack traces for this cycle/filter, show '(no cycle N)' in legend
-        if comparison_info:
+        if comparison_info and not is_dashboard:
             for idx, info in enumerate(comparison_info):
                 eid = str(info.get("experiment_id", ""))
                 dname = info.get("display_name") or eid
@@ -574,8 +578,24 @@ def build_profile_figure(
                         )
                     )
 
-        # Style key merged into legend title
+        # Style key merged into legend title (or thin annotation in dashboard mode)
         multi_key = _format_half_cycle_style_key(traces)
+        if is_dashboard and multi_key:
+            annotations.append({
+                "x": 0.02,
+                "y": 0.98,
+                "xref": "paper",
+                "yref": "paper",
+                "xanchor": "left",
+                "yanchor": "top",
+                "text": multi_key,
+                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
+                "showarrow": False,
+                "bgcolor": "rgba(255, 255, 255, 0.8)",
+                "bordercolor": "#e3e1dc",
+                "borderwidth": 1,
+                "borderpad": 3,
+            })
 
     # Layout styling with Clean Laboratory publication standard
     has_colorbar = is_single_exp and (max_c > min_c)
@@ -592,14 +612,14 @@ def build_profile_figure(
         } if title else None,
         "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
-        "showlegend": not is_single_exp,
+        "showlegend": (not is_single_exp and not is_dashboard),
         "legend": {
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
             "title": {
                 "text": multi_key,
                 "side": "left",
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-            } if (not is_single_exp and multi_key) else None,
+            } if (not is_single_exp and not is_dashboard and multi_key) else None,
             "bgcolor": "rgba(255, 255, 255, 0.8)",
             "bordercolor": "#e3e1dc",
             "borderwidth": 1,
@@ -681,6 +701,7 @@ def build_dqdv_figure(
     comparison_info: list[dict[str, Any]] | None = None,
     cycle_label: str | None = None,
     uirevision: Any = None,
+    is_dashboard: bool = False,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for differential capacity (dQ/dV).
 
@@ -957,6 +978,9 @@ def build_dqdv_figure(
                 np.full(len(t.voltage_V), unit_str),
             ])
 
+            if is_dashboard:
+                show_leg = False
+
             fig.add_trace(
                 scatter_cls(
                     x=t.voltage_V,
@@ -1007,7 +1031,7 @@ def build_dqdv_figure(
                     )
                 )
 
-        if comparison_info:
+        if comparison_info and not is_dashboard:
             for idx, info in enumerate(comparison_info):
                 eid = str(info.get("experiment_id", ""))
                 dname = info.get("display_name") or eid
@@ -1027,8 +1051,24 @@ def build_dqdv_figure(
                         )
                     )
 
-        # Style key merged into legend title
+        # Style key merged into legend title (or thin annotation in dashboard mode)
         multi_key = _format_half_cycle_style_key(traces)
+        if is_dashboard and multi_key:
+            annotations.append({
+                "x": 0.02,
+                "y": 0.98,
+                "xref": "paper",
+                "yref": "paper",
+                "xanchor": "left",
+                "yanchor": "top",
+                "text": multi_key,
+                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
+                "showarrow": False,
+                "bgcolor": "rgba(255, 255, 255, 0.8)",
+                "bordercolor": "#e3e1dc",
+                "borderwidth": 1,
+                "borderpad": 3,
+            })
 
     # Layout styling with Clean Laboratory publication standard
     has_colorbar = is_single_exp and (max_c > min_c)
@@ -1045,14 +1085,14 @@ def build_dqdv_figure(
         } if title else None,
         "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
-        "showlegend": not is_single_exp,
+        "showlegend": (not is_single_exp and not is_dashboard),
         "legend": {
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
             "title": {
                 "text": multi_key,
                 "side": "left",
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-            } if (not is_single_exp and multi_key) else None,
+            } if (not is_single_exp and not is_dashboard and multi_key) else None,
             "bgcolor": "rgba(255, 255, 255, 0.8)",
             "bordercolor": "#e3e1dc",
             "borderwidth": 1,
@@ -1134,6 +1174,7 @@ def build_efficiency_figure(
     aspect_ratio: float = 1.33,
     is_export: bool = False,
     uirevision: Any = None,
+    is_dashboard: bool = False,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Efficiency and Cycle Summary.
 
@@ -1154,6 +1195,7 @@ def build_efficiency_figure(
     4. 100% vector SVG output and publication typography at 600 DPI scale.
     """
     fig = go.Figure()
+    annotations: list[dict[str, Any]] = []
 
     # Dimension calculation
     if is_export:
@@ -1258,7 +1300,7 @@ def build_efficiency_figure(
                         marker={"symbol": "circle", "size": 7, "color": col},
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
-                        showlegend=True,
+                        showlegend=(not is_dashboard),
                         hovertemplate=(
                             f"<b>{exp_name}</b><br>"
                             "Cycle %{x}<br>"
@@ -1270,7 +1312,7 @@ def build_efficiency_figure(
             if show_incomplete_cycles and incomplete_rows:
                 inc_ret = [r for r in incomplete_rows if r.retention_pct is not None and not math.isnan(r.retention_pct)]
                 if inc_ret:
-                    show_inc_leg = not seen_incomplete_legend
+                    show_inc_leg = (not seen_incomplete_legend) and (not is_dashboard)
                     seen_incomplete_legend = True
                     fig.add_trace(
                         go.Scatter(
@@ -1289,10 +1331,30 @@ def build_efficiency_figure(
                         )
                     )
 
+        ret_annotations = list(annotations)
+        if is_dashboard and style_key_text:
+            ret_annotations.append({
+                "x": 0.02,
+                "y": 0.98,
+                "xref": "paper",
+                "yref": "paper",
+                "xanchor": "left",
+                "yanchor": "top",
+                "text": style_key_text,
+                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
+                "showarrow": False,
+                "bgcolor": "rgba(255, 255, 255, 0.8)",
+                "bordercolor": "#e3e1dc",
+                "borderwidth": 1,
+                "borderpad": 3,
+            })
+
         ret_layout_kwargs: dict[str, Any] = {
             "margin": {"l": 75, "r": 25, "t": 15, "b": 55},
             "plot_bgcolor": "#ffffff",
             "paper_bgcolor": "#ffffff",
+            "annotations": ret_annotations,
+            "showlegend": not is_dashboard,
             "legend": {
                 "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
                 "title": {
@@ -1308,7 +1370,7 @@ def build_efficiency_figure(
                 "y": 0.99,
                 "xanchor": "left",
                 "yanchor": "top",
-            },
+            } if not is_dashboard else None,
         }
         if is_export:
             plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
@@ -1383,7 +1445,7 @@ def build_efficiency_figure(
         if cap_dir_clean in ("Discharge", "Both"):
             dis_rows = [r for r in complete_rows if r.q_discharge_Ah > 1e-9]
             if dis_rows:
-                show_leg = first_trace_of_exp
+                show_leg = first_trace_of_exp and not is_dashboard
                 first_trace_of_exp = False
                 xs_dis = [r.cycle for r in dis_rows]
                 ys_dis = [r.q_discharge_disp for r in dis_rows]
@@ -1409,7 +1471,7 @@ def build_efficiency_figure(
         if cap_dir_clean in ("Charge", "Both"):
             ch_rows = [r for r in complete_rows if r.q_charge_Ah > 1e-9]
             if ch_rows:
-                show_leg = first_trace_of_exp
+                show_leg = first_trace_of_exp and not is_dashboard
                 first_trace_of_exp = False
                 xs_ch = [r.cycle for r in ch_rows]
                 ys_ch = [r.q_charge_disp for r in ch_rows]
@@ -1435,7 +1497,7 @@ def build_efficiency_figure(
         if show_ce:
             ce_rows = [r for r in complete_rows if r.coulombic_efficiency_pct is not None and not math.isnan(r.coulombic_efficiency_pct)]
             if ce_rows:
-                show_leg = first_trace_of_exp
+                show_leg = first_trace_of_exp and not is_dashboard
                 first_trace_of_exp = False
                 ce_col = col
 
@@ -1566,7 +1628,7 @@ def build_efficiency_figure(
             if inc_cap_rows:
                 inc_x = [pt[0] for pt in inc_cap_rows]
                 inc_y = [pt[1] for pt in inc_cap_rows]
-                show_inc_leg = not seen_incomplete_legend
+                show_inc_leg = (not seen_incomplete_legend) and (not is_dashboard)
                 seen_incomplete_legend = True
                 fig.add_trace(
                     go.Scatter(
@@ -1617,10 +1679,30 @@ def build_efficiency_figure(
     # Layout with mirrored spines and secondary y-axis if show_ce
     right_margin = 85 if show_ce else 25
 
+    ce_annotations = list(annotations)
+    if is_dashboard and style_key_text:
+        ce_annotations.append({
+            "x": 0.02,
+            "y": 0.98,
+            "xref": "paper",
+            "yref": "paper",
+            "xanchor": "left",
+            "yanchor": "top",
+            "text": style_key_text,
+            "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
+            "showarrow": False,
+            "bgcolor": "rgba(255, 255, 255, 0.8)",
+            "bordercolor": "#e3e1dc",
+            "borderwidth": 1,
+            "borderpad": 3,
+        })
+
     layout_config: dict[str, Any] = {
         "margin": {"l": 75, "r": right_margin, "t": 15, "b": 55},
         "plot_bgcolor": "#ffffff",
         "paper_bgcolor": "#ffffff",
+        "annotations": ce_annotations,
+        "showlegend": not is_dashboard,
         "legend": {
             "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
             "title": {
@@ -1636,7 +1718,7 @@ def build_efficiency_figure(
             "y": 0.99,
             "xanchor": "left",
             "yanchor": "top",
-        },
+        } if not is_dashboard else None,
         "xaxis": {
             "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
             "range": x_range,

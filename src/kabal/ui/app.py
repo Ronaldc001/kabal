@@ -14,6 +14,11 @@ from __future__ import annotations
 
 import html
 import logging
+import os
+import subprocess
+import sys
+import threading
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +113,7 @@ class KabalApp:
         self.compare_view = CompareView(
             catalog=None,
             on_comparison_changed=self._on_comparison_changed_from_chips,
+            on_add_requested=self._open_add_to_comparison_modal,
             on_create_figure_requested=self._open_create_figure_dialog,
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
         )
@@ -136,7 +142,22 @@ class KabalApp:
 
         # UI state
         self._action_modal = pn.Column(sizing_mode="stretch_width", visible=False)
-        self._status_alert = pn.pane.Alert("", alert_type="info", visible=False, sizing_mode="stretch_width")
+        self._status_alert = pn.pane.Alert(
+            "",
+            alert_type="info",
+            visible=False,
+            css_classes=["kabal-status-toast"],
+            styles={
+                "position": "fixed",
+                "top": "75px",
+                "right": "24px",
+                "z-index": "99999",
+                "width": "360px",
+                "max-width": "calc(100vw - 48px)",
+                "box-shadow": "0 4px 16px rgba(0, 0, 0, 0.15)",
+            },
+        )
+        self._status_timer = None
         self._project_title_pane = pn.pane.HTML(
             "<div style='font-size: 14px; color: #5b5e64; display: flex; align-items: center; gap: 4px;'>"
             "Project <span style=\"font-family: 'IBM Plex Mono', monospace; color: #1c1d1f;\">—</span>"
@@ -223,7 +244,7 @@ class KabalApp:
         self._status_alert.visible = False
 
     def _set_on_screen_message(self, level: str, message: str) -> None:
-        """Render on-screen notification alert even if notifications widget is unavailable."""
+        """Render on-screen notification alert as a corner toast (auto-dismiss)."""
         alert_map = {
             "INFO": "info",
             "WARNING": "warning",
@@ -233,6 +254,17 @@ class KabalApp:
         self._status_alert.alert_type = alert_map.get(level, "info")
         self._status_alert.object = f"**{level}**: {message}"
         self._status_alert.visible = True
+
+        if hasattr(self, "_status_timer") and self._status_timer:
+            try:
+                self._status_timer.cancel()
+            except (AttributeError, RuntimeError):
+                pass
+        def _dismiss() -> None:
+            self._status_alert.visible = False
+        self._status_timer = threading.Timer(4.5, _dismiss)
+        self._status_timer.daemon = True
+        self._status_timer.start()
 
     def create_new_project(self, target_path: str | Path | None = None, sync: bool = False) -> None:
         """Create and open a new .batdb project."""
@@ -789,6 +821,57 @@ class KabalApp:
             _safe_execute(_apply)
 
         run_busy(_do_add, label="Adding to comparison…")
+
+    def _open_add_to_comparison_modal(self) -> None:
+        """Show dialog to pick experiments to add to comparison."""
+        if not self.catalog:
+            self.notify_info("No experiments available to compare.")
+            return
+        all_exps = self.catalog.get_all_experiments()
+        current_set = set(self.sidebar.selected_comparison_experiment_ids)
+        available = [e for e in all_exps if e["experiment_id"] not in current_set]
+        if not available:
+            self.notify_info("All experiments in the library are already in the comparison.")
+            return
+
+        options = {format_experiment_row_label(e): e["experiment_id"] for e in available}
+        picker = pn.widgets.CheckBoxGroup(
+            name="Available experiments",
+            options=options,
+            value=[next(iter(options.values()))],
+        )
+        add_btn = pn.widgets.Button(name="Add Selected", button_type="primary", width=120)
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+
+        def on_add(_e: Any) -> None:
+            chosen = list(picker.value)
+            self._close_action_modal()
+            if not chosen:
+                return
+            def _apply() -> None:
+                for eid in chosen:
+                    self.sidebar.toggle_comparison(eid, True)
+                    if eid in self.sidebar._checkbox_map:
+                        self.sidebar._checkbox_map[eid].value = True
+                self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
+                self._update_comparison_bar()
+                self._save_current_session()
+            run_busy(_apply, label="Adding experiments…")
+
+        def on_cancel(_e: Any) -> None:
+            self._close_action_modal()
+
+        add_btn.on_click(on_add)
+        cancel_btn.on_click(on_cancel)
+
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.Markdown("### Add Experiments to Comparison"),
+            pn.pane.Markdown("Select experiments to compare:"),
+            picker,
+            pn.Row(pn.Spacer(), cancel_btn, add_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+        ])
+        self._open_action_modal()
 
     def _open_create_figure_dialog(self) -> None:
         """Open figure export notification or dialog."""
@@ -1969,12 +2052,64 @@ class KabalApp:
                 setTimeout(hookBokehEvents, 1000);
                 setTimeout(hookBokehEvents, 3000);
 
-                function triggerPlotResize() {
-                    document.querySelectorAll('.js-plotly-plot').forEach(function(el) {
-                        if (window.Plotly && window.Plotly.Plots) {
-                            window.Plotly.Plots.resize(el);
+                function queryDeep(sel, root = document) {
+                    if (!root) return null;
+                    if (root.querySelector) {
+                        try {
+                            const el = root.querySelector(sel);
+                            if (el) return el;
+                        } catch (e) {}
+                    }
+                    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, null, false);
+                    while (walker.nextNode()) {
+                        const node = walker.currentNode;
+                        if (node.shadowRoot) {
+                            const el = queryDeep(sel, node.shadowRoot);
+                            if (el) return el;
                         }
-                    });
+                    }
+                    return null;
+                }
+
+                function recomputeCompareLayout() {
+                    const dash = queryDeep('.kabal-dashboard-container');
+                    const onePlot = queryDeep('.kabal-one-plot-container');
+                    let target = null;
+                    if (dash && dash.offsetParent !== null) {
+                        target = dash;
+                    } else if (onePlot && onePlot.offsetParent !== null) {
+                        target = onePlot;
+                    }
+                    if (!target) return;
+                    const rect = target.getBoundingClientRect();
+                    if (!rect || rect.top <= 0) return;
+                    const availH = Math.max(200, Math.floor(window.innerHeight - rect.top - 16));
+                    const dashRowH = Math.max(100, Math.floor((availH - 10) / 2));
+                    const onePlotH = Math.max(100, availH - 24);
+                    const onePlotW = Math.floor(onePlotH * 4 / 3);
+                    const dashPlotH = Math.max(80, dashRowH - 46);
+                    const dashPlotW = Math.floor(dashPlotH * 4 / 3);
+
+                    const docEl = document.documentElement;
+                    docEl.style.setProperty('--kabal-compare-avail-height', availH + 'px');
+                    docEl.style.setProperty('--kabal-dash-row-height', dashRowH + 'px');
+                    docEl.style.setProperty('--kabal-one-plot-h', onePlotH + 'px');
+                    docEl.style.setProperty('--kabal-one-plot-w', onePlotW + 'px');
+                    docEl.style.setProperty('--kabal-dash-plot-h', dashPlotH + 'px');
+                    docEl.style.setProperty('--kabal-dash-plot-w', dashPlotW + 'px');
+                }
+
+                let resizeTimeout = null;
+                function triggerPlotResize() {
+                    if (resizeTimeout) clearTimeout(resizeTimeout);
+                    resizeTimeout = setTimeout(function() {
+                        recomputeCompareLayout();
+                        document.querySelectorAll('.js-plotly-plot').forEach(function(el) {
+                            if (window.Plotly && window.Plotly.Plots) {
+                                window.Plotly.Plots.resize(el);
+                            }
+                        });
+                    }, 50);
                 }
                 function setupModalObserver() {
                     const modal = document.getElementById('pn-Modal');
@@ -1991,11 +2126,14 @@ class KabalApp:
                     });
                     observer.observe(modal, { attributes: true, attributeFilter: ['style', 'hidden'] });
                 }
+                window.recomputeCompareLayout = recomputeCompareLayout;
+                window.triggerPlotResize = triggerPlotResize;
+
                 document.addEventListener('click', function(e) {
-                    if (e.target.closest('.kabal-library-collapse-btn') || e.target.closest('.kabal-library-expand-btn')) {
-                        setTimeout(triggerPlotResize, 50);
-                        setTimeout(triggerPlotResize, 200);
-                        setTimeout(triggerPlotResize, 400);
+                    if (e.target.closest('.kabal-library-collapse-btn') || e.target.closest('.kabal-library-expand-btn') || e.target.closest('.kabal-mode-switcher') || e.target.closest('.kabal-layout-mode-btn') || e.target.closest('.kabal-compare-controls-card')) {
+                        [50, 150, 300, 500, 800, 1200].forEach(function(d) {
+                            setTimeout(triggerPlotResize, d);
+                        });
                     }
                 });
                 window.addEventListener('resize', triggerPlotResize);
@@ -2044,9 +2182,45 @@ def create_app(initial_db_path: str | Path | None = None) -> KabalTemplate:
     return app_instance.template
 
 
+def find_app_browser() -> str | None:
+    """Find Microsoft Edge or Google Chrome binary on Windows."""
+    if sys.platform != "win32":
+        return None
+    candidates = [
+        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%LocalAppData%\Microsoft\Edge\Application\msedge.exe"),
+    ]
+    for p in candidates:
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def open_browser_window(url: str, use_app_window: bool = True) -> None:
+    """Open Kabal in a browser app window or fallback to default browser."""
+    if is_codespaces() or not can_use_native_dialogs():
+        return
+
+    if use_app_window and sys.platform == "win32":
+        browser_exe = find_app_browser()
+        if browser_exe:
+            try:
+                subprocess.Popen([browser_exe, f"--app={url}"])
+                return
+            except (OSError, subprocess.SubprocessError) as e:
+                logger.warning("Failed to launch app window via %s: %s", browser_exe, e)
+
+    webbrowser.open(url)
+
+
 def serve_app(
     port: int = 5006,
     show: bool = True,
+    use_app_window: bool = True,
     allow_websocket_origin: list[str] | None = None,
     **kwargs: Any,
 ) -> None:
@@ -2059,10 +2233,17 @@ def serve_app(
         origins.extend(["*.app.github.dev", f"localhost:{port}", f"127.0.0.1:{port}"])
         show = False
 
+    if show and not is_codespaces():
+        url = f"http://localhost:{port}"
+        import threading
+        timer = threading.Timer(0.8, open_browser_window, args=(url, use_app_window))
+        timer.daemon = True
+        timer.start()
+
     pn.serve(
         create_app,
         port=port,
-        show=show,
+        show=False,
         allow_websocket_origin=origins if origins else None,
         websocket_max_message_size=100 * 1024 * 1024,  # 100 MB max message size for browser upload
         **kwargs,

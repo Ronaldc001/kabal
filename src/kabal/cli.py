@@ -33,6 +33,11 @@ def main() -> None:
         action="store_true",
         help="Do not open default browser automatically",
     )
+    parser.add_argument(
+        "--no-app-window",
+        action="store_true",
+        help="Open in a normal browser tab rather than an app window",
+    )
     args = parser.parse_args()
 
     setup_logging()
@@ -40,9 +45,10 @@ def main() -> None:
 
     in_codespaces = os.environ.get("CODESPACES", "").lower() == "true"
     show_browser = not args.no_browser and not in_codespaces
+    use_app_window = not args.no_app_window
 
     try:
-        serve_app(port=args.port, show=show_browser)
+        serve_app(port=args.port, show=show_browser, use_app_window=use_app_window)
     except KeyboardInterrupt:
         sys.exit(0)
 

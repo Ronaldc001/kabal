@@ -1540,6 +1540,86 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
         assert len(overlaps) == 0, f"Found overlapping buttons/toggles at {width}x{height}: {overlaps}"
 
 
+def test_visual_smoke_compare_layout_and_sizing(
+    page: Page, app_server: str
+) -> None:
+    """Verify Compare view sizing and layout at 1920x1080 and 1280x800:
+    - One plot 4:3 ±2 % fits without page scroll.
+    - Dashboard 2x2 fits the viewport without page scroll.
+    """
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # Check comparison checkbox on the experiment row
+    checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
+    assert checkboxes.count() >= 1
+    checkboxes.first.check()
+    page.wait_for_timeout(300)
+
+    # Switch to Compare mode
+    compare_mode_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+    compare_mode_btn.click()
+    page.wait_for_timeout(600)
+    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+
+    resolutions = [(1920, 1080), (1280, 800)]
+    for width, height in resolutions:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(600)
+
+        # 1. Dashboard 2x2: Verify fits the viewport without page scroll
+        dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
+        dash_btn.click()
+        page.wait_for_timeout(500)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+
+        # Assert no vertical page scroll
+        has_page_scroll = page.evaluate("""() => {
+            return document.documentElement.scrollHeight > (document.documentElement.clientHeight + 5);
+        }""")
+        assert not has_page_scroll, f"Dashboard mode has vertical page scroll at {width}x{height}"
+
+        # Assert 4 cards in Dashboard 2x2 are visible and fit within viewport
+        cards = page.locator(".kabal-dashboard-card")
+        assert cards.count() == 4, f"Expected 4 dashboard cards, found {cards.count()}"
+        for i in range(4):
+            card = cards.nth(i)
+            expect(card).to_be_visible()
+            box = card.bounding_box()
+            assert box is not None
+            assert box["x"] >= 0 and box["y"] >= 0
+            assert (box["x"] + box["width"]) <= width + 5
+            assert (box["y"] + box["height"]) <= height + 5
+
+        # 2. One plot: Verify plot uses available space at 4:3 ±2 % without page scroll
+        one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
+        one_plot_btn.click()
+        page.wait_for_timeout(500)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+        page.wait_for_timeout(300)
+
+        has_page_scroll_one = page.evaluate("""() => {
+            return document.documentElement.scrollHeight > (document.documentElement.clientHeight + 5);
+        }""")
+        assert not has_page_scroll_one, f"One plot mode has vertical page scroll at {width}x{height}"
+
+        # Assert 4:3 ratio ±2 %
+        plot_wrapper = page.locator(".kabal-one-plot-wrapper").first
+        expect(plot_wrapper).to_be_visible()
+        plot_box = plot_wrapper.bounding_box()
+        assert plot_box is not None
+        actual_ratio = plot_box["width"] / plot_box["height"]
+        target_ratio = 4.0 / 3.0
+        rel_diff = abs(actual_ratio - target_ratio) / target_ratio
+        assert rel_diff <= 0.02, f"One plot aspect ratio {actual_ratio:.3f} deviates by {rel_diff*100:.1f}% from 4:3 (allowed <= 2%) at {width}x{height}"
+        assert plot_box["y"] + plot_box["height"] <= height + 5
+
+
+
 
 
 

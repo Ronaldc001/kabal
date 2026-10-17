@@ -685,3 +685,196 @@ body.kabal-busy #kabal-busy {
   box-sizing: border-box !important;
 }
 
+/* Phase 8g.4: Compare Layout & App Window */
+.kabal-status-toast {
+  position: fixed !important;
+  top: 75px !important;
+  right: 24px !important;
+  z-index: 99999 !important;
+  width: 360px !important;
+  max-width: calc(100vw - 48px) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15) !important;
+}
+
+.kabal-dashboard-container {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: none !important;
+  gap: 10px !important;
+  height: calc(100vh - 180px) !important;
+  max-height: calc(100vh - 180px) !important;
+  min-height: calc(100vh - 180px) !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.kabal-dashboard-row {
+  display: flex !important;
+  flex-direction: row !important;
+  flex: none !important;
+  gap: 10px !important;
+  width: 100% !important;
+  height: calc((100vh - 190px) / 2) !important;
+  max-height: calc((100vh - 190px) / 2) !important;
+  min-height: calc((100vh - 190px) / 2) !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.kabal-dashboard-card {
+  flex: 1 1 0 !important;
+  width: calc(50% - 5px) !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 100% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  padding: 6px 10px !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-dashboard-container[style*="display: none"],
+.kabal-dashboard-container[hidden] {
+  display: none !important;
+}
+
+.kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  gap: 10px !important;
+  height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  max-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  min-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.kabal-dashboard-row {
+  display: flex !important;
+  flex-direction: row !important;
+  flex: 1 1 0 !important;
+  gap: 10px !important;
+  width: 100% !important;
+  height: var(--kabal-dash-row-height, calc((100vh - 290px) / 2)) !important;
+  max-height: var(--kabal-dash-row-height, calc((100vh - 290px) / 2)) !important;
+  min-height: var(--kabal-dash-row-height, calc((100vh - 290px) / 2)) !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+
+.kabal-dashboard-plot-wrapper {
+  aspect-ratio: 4 / 3 !important;
+  width: min(calc((100vw - 320px) / 2), var(--kabal-dash-plot-w, 280px)) !important;
+  height: min(var(--kabal-dash-plot-h, 210px), calc(((100vw - 320px) / 2) * 3 / 4)) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-dashboard-plot-wrapper > div,
+.kabal-dashboard-plot-wrapper .bk-panel-models-plotly-Plotly,
+.kabal-dashboard-plot-wrapper .bk-panel-models-plotly-PlotlyPlot,
+.kabal-dashboard-plot-wrapper .js-plotly-plot,
+.kabal-dashboard-plot-wrapper .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  flex: 1 1 100% !important;
+}
+
+.kabal-one-plot-container[style*="display: none"],
+.kabal-one-plot-container[hidden] {
+  display: none !important;
+}
+
+.kabal-one-plot-container:not([hidden]):not([style*="display: none"]) {
+  height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  max-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  min-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-one-plot-card {
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 100% !important;
+  width: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  padding: 10px !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-one-plot-wrapper {
+  aspect-ratio: 4 / 3 !important;
+  width: min(calc(100vw - 320px), var(--kabal-one-plot-w, 667px)) !important;
+  height: min(var(--kabal-one-plot-h, 500px), calc((100vw - 320px) * 3 / 4)) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-one-plot-wrapper > div,
+.kabal-one-plot-wrapper .bk-panel-models-plotly-Plotly,
+.kabal-one-plot-wrapper .bk-panel-models-plotly-PlotlyPlot,
+.kabal-one-plot-wrapper .js-plotly-plot,
+.kabal-one-plot-wrapper .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  flex: 1 1 100% !important;
+}
+
+.kabal-plots-region {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: hidden !important;
+  overflow-x: hidden !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  padding: 0 28px 16px 28px !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-library-filters-card {
+  margin-top: 16px !important;
+  margin-bottom: 24px !important;
+}
+
+

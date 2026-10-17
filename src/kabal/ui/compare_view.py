@@ -68,35 +68,38 @@ from kabal.ui.plot_style import (
     build_efficiency_figure,
     build_profile_figure,
 )
-from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
 
 SEGMENTED_LAYOUT_SWITCH_CSS = """
 :host {
     background: #efeee9 !important;
-    border-radius: 10px !important;
-    padding: 3px !important;
+    border-radius: 8px !important;
+    padding: 2px !important;
+    height: 32px !important;
 }
 .bk-btn-group {
     display: inline-flex !important;
     background: #efeee9 !important;
-    border-radius: 10px !important;
+    border-radius: 8px !important;
     padding: 0 !important;
-    gap: 4px !important;
+    gap: 2px !important;
     border: none !important;
+    height: 32px !important;
+    min-height: 32px !important;
 }
 .bk-btn-group .bk-btn,
 .bk-btn-group button {
     background: transparent !important;
     border: none !important;
-    border-radius: 8px !important;
+    border-radius: 6px !important;
     color: #45474c !important;
     font-family: 'IBM Plex Sans', system-ui, sans-serif !important;
-    font-size: 15px !important;
+    font-size: 13px !important;
     font-weight: 500 !important;
-    min-height: 38px !important;
-    padding: 6px 16px !important;
+    min-height: 28px !important;
+    height: 28px !important;
+    padding: 2px 12px !important;
     box-shadow: none !important;
     cursor: pointer !important;
 }
@@ -117,6 +120,42 @@ SEGMENTED_LAYOUT_SWITCH_CSS = """
 .bk-btn-group button.bk-active::before {
     content: none !important;
     display: none !important;
+}
+"""
+
+COMPACT_TOGGLE_GROUP_CSS = """
+.bk-btn-group {
+    display: inline-flex !important;
+    border-radius: 6px !important;
+    overflow: hidden !important;
+    height: 32px !important;
+    min-height: 32px !important;
+}
+.bk-btn-group .bk-btn,
+.bk-btn-group button {
+    background-color: #ffffff !important;
+    color: #475569 !important;
+    border: 1px solid #d1d5db !important;
+    font-weight: 500 !important;
+    font-size: 13px !important;
+    min-height: 32px !important;
+    height: 32px !important;
+    padding: 2px 10px !important;
+    box-shadow: none !important;
+    line-height: 26px !important;
+    cursor: pointer !important;
+}
+.bk-btn-group .bk-btn:hover:not(.bk-active),
+.bk-btn-group button:hover:not(.bk-active) {
+    background-color: #f1f5f9 !important;
+    color: #1e293b !important;
+}
+.bk-btn-group .bk-btn.bk-active,
+.bk-btn-group button.bk-active {
+    background-color: #1f3a5f !important;
+    border-color: #1f3a5f !important;
+    color: #ffffff !important;
+    font-weight: 600 !important;
 }
 """
 
@@ -151,6 +190,172 @@ CHIP_REMOVE_BTN_CSS = """
 }
 """
 
+DASHBOARD_CONTAINER_CSS = """
+:host([style*="display: none"]), :host([hidden]),
+.kabal-dashboard-container[style*="display: none"], .kabal-dashboard-container[hidden] {
+  display: none !important;
+}
+:host(:not([hidden]):not([style*="display: none"])),
+:host(.kabal-dashboard-container:not([hidden]):not([style*="display: none"])),
+.kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  gap: 10px !important;
+  height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  max-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  min-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+"""
+
+DASHBOARD_ROW_CSS = """
+:host, :host(.kabal-dashboard-row), .kabal-dashboard-row {
+  display: flex !important;
+  flex-direction: row !important;
+  flex: 1 1 0 !important;
+  gap: 10px !important;
+  width: 100% !important;
+  height: var(--kabal-dash-row-height, calc((100vh - 290px) / 2)) !important;
+  max-height: var(--kabal-dash-row-height, calc((100vh - 290px) / 2)) !important;
+  min-height: var(--kabal-dash-row-height, calc((100vh - 290px) / 2)) !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+"""
+
+DASHBOARD_CARD_CSS = """
+:host, :host(.kabal-dashboard-card), .kabal-dashboard-card {
+  flex: 1 1 0 !important;
+  width: calc(50% - 5px) !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 100% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  padding: 6px 10px !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+"""
+
+DASHBOARD_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-dashboard-plot-wrapper), .kabal-dashboard-plot-wrapper {
+  aspect-ratio: 4 / 3 !important;
+  width: min(calc((100vw - 320px) / 2), var(--kabal-dash-plot-w, 280px)) !important;
+  height: min(var(--kabal-dash-plot-h, 210px), calc(((100vw - 320px) / 2) * 3 / 4)) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+:host > div, :host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
+.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  flex: 1 1 100% !important;
+}
+"""
+
+ONE_PLOT_CONTAINER_CSS = """
+:host([style*="display: none"]), :host([hidden]),
+.kabal-one-plot-container[style*="display: none"], .kabal-one-plot-container[hidden] {
+  display: none !important;
+}
+:host(:not([hidden]):not([style*="display: none"])),
+:host(.kabal-one-plot-container:not([hidden]):not([style*="display: none"])),
+.kabal-one-plot-container:not([hidden]):not([style*="display: none"]) {
+  height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  max-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  min-height: var(--kabal-compare-avail-height, calc(100vh - 280px)) !important;
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+"""
+
+ONE_PLOT_CARD_CSS = """
+:host, :host(.kabal-one-plot-card), .kabal-one-plot-card {
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 100% !important;
+  width: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  padding: 10px !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+"""
+
+ONE_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-one-plot-wrapper), .kabal-one-plot-wrapper {
+  aspect-ratio: 4 / 3 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  max-width: 100% !important;
+  width: auto !important;
+  margin: 0 auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+:host(.kabal-shape-1-1), .kabal-one-plot-wrapper.kabal-shape-1-1 {
+  aspect-ratio: 1 / 1 !important;
+}
+:host(.kabal-shape-4-3), .kabal-one-plot-wrapper.kabal-shape-4-3 {
+  aspect-ratio: 4 / 3 !important;
+}
+:host > div, :host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
+.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  flex: 1 1 100% !important;
+}
+"""
+
+PLOTS_REGION_CSS = """
+:host, :host(.kabal-plots-region), .kabal-plots-region {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: hidden !important;
+  overflow-x: hidden !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  padding: 0 28px 16px 28px !important;
+  box-sizing: border-box !important;
+}
+"""
+
 
 class CompareChip(pn.Row):
     """Interactive chip badge containing experiment label, color dot, and nested remove button."""
@@ -173,14 +378,14 @@ class CompareChip(pn.Row):
                 "display": "inline-flex",
                 "align-items": "center",
                 "gap": "6px",
-                "padding": "4px 8px 4px 12px",
+                "padding": "2px 8px 2px 10px",
                 "border-radius": "999px",
                 "border": "1px solid #d6d3cc",
                 "background": "#ffffff",
                 "box-sizing": "border-box",
             },
             css_classes=["kabal-compare-chip"],
-            margin=(4, 0, 0, 0),
+            margin=(2, 0, 0, 0),
             **params,
         )
 
@@ -196,11 +401,13 @@ class CompareView:
         self,
         catalog: CatalogManager | None = None,
         on_comparison_changed: Callable[[list[str]], None] | None = None,
+        on_add_requested: Callable[[], None] | None = None,
         on_create_figure_requested: Callable[[], None] | None = None,
         on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None] | Callable[[pd.DataFrame, str], None] | None = None,
     ) -> None:
         self.catalog = catalog
         self.on_comparison_changed = on_comparison_changed
+        self.on_add_requested = on_add_requested
         self.on_create_figure_requested = on_create_figure_requested
         self.on_view_cycle_table_requested = on_view_cycle_table_requested
 
@@ -243,7 +450,7 @@ class CompareView:
             options=["One plot", "Dashboard"],
             value="Dashboard",
             button_type="default",
-            width=200,
+            width=180,
             stylesheets=[SEGMENTED_LAYOUT_SWITCH_CSS],
             css_classes=["kabal-layout-mode-btn"],
         )
@@ -258,13 +465,13 @@ class CompareView:
             sizing_mode="stretch_width",
             styles={
                 "align-items": "center",
-                "gap": "10px",
+                "gap": "8px",
                 "flex": "1 1 auto",
             },
             margin=0,
         )
 
-        # Top bar card hosting chips and persistent layout switcher
+        # Top bar card hosting chips and persistent layout switcher (Row 1)
         self._top_bar = pn.Row(
             self._chips_bar,
             pn.Spacer(),
@@ -276,13 +483,14 @@ class CompareView:
                 "background": "transparent",
                 "border": "none",
                 "padding": "0",
-                "min-height": "40px",
+                "min-height": "32px",
                 "box-sizing": "border-box",
                 "width": "100%",
             },
-            margin=(0, 0, 8, 0),
+            margin=(0, 0, 4, 0),
         )
 
+        # Shared controls bar (Row 2: cycles | direction | units | plot type | shape | export icon)
         self._shared_controls_bar = pn.Row(
             sizing_mode="stretch_width",
             css_classes=["kabal-compare-controls-bar"],
@@ -290,17 +498,18 @@ class CompareView:
                 "background": "transparent",
                 "border": "none",
                 "border-top": "1px solid #f1f0eb",
-                "padding-top": "10px",
+                "padding-top": "6px",
                 "align-items": "center",
                 "flex-wrap": "wrap",
-                "gap": "14px",
+                "gap": "10px",
                 "box-sizing": "border-box",
                 "width": "100%",
+                "min-height": "32px",
             },
             margin=0,
         )
 
-        # Row (a): Single card surface containing chips + shared controls (never scrolls)
+        # Single card surface containing chips + shared controls (never scrolls, max 2 low rows ~32px)
         self._controls_card = pn.Column(
             self._top_bar,
             self._shared_controls_bar,
@@ -311,11 +520,11 @@ class CompareView:
                 "flex": "0 0 auto",
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
-                "border-radius": "14px",
-                "padding": "12px 18px",
+                "border-radius": "12px",
+                "padding": "6px 14px",
                 "box-sizing": "border-box",
                 "width": "calc(100% - 56px)",
-                "gap": "0px",
+                "gap": "4px",
             },
         )
 
@@ -335,46 +544,74 @@ class CompareView:
         )
         self.unconfirmed_mass_experiments: list[tuple[str, str, float]] = []
 
-        # Dashboard 4-plot grid
-        self._dashboard_container = pn.FlexBox(
-            sizing_mode="stretch_width",
-            styles={"gap": "16px", "justify-content": "stretch", "flex-wrap": "wrap"},
+        # Dashboard 4-plot 2x2 grid container
+        self._dashboard_container = pn.Column(
+            sizing_mode="stretch_both",
             css_classes=["kabal-dashboard-container"],
+            stylesheets=[DASHBOARD_CONTAINER_CSS],
+            styles={
+                "display": "flex",
+                "flex-direction": "column",
+                "flex": "1 1 auto",
+                "gap": "10px",
+                "height": "var(--kabal-compare-avail-height, calc(100vh - 280px))",
+                "max-height": "var(--kabal-compare-avail-height, calc(100vh - 280px))",
+                "min-height": "var(--kabal-compare-avail-height, calc(100vh - 280px))",
+                "width": "100%",
+                "overflow": "hidden",
+                "box-sizing": "border-box",
+            },
         )
 
         # One-plot container
         self._one_plot_container = pn.Column(
-            sizing_mode="stretch_width",
-            styles={"min-width": "0", "width": "100%"},
-            css_classes=["kabal-one-plot"],
+            sizing_mode="stretch_both",
+            stylesheets=[ONE_PLOT_CONTAINER_CSS],
+            styles={
+                "flex": "1 1 auto",
+                "min-width": "0",
+                "width": "100%",
+                "height": "var(--kabal-compare-avail-height, calc(100vh - 280px))",
+                "max-height": "var(--kabal-compare-avail-height, calc(100vh - 280px))",
+                "min-height": "var(--kabal-compare-avail-height, calc(100vh - 280px))",
+                "display": "flex",
+                "flex-direction": "column",
+                "align-items": "center",
+                "justify-content": "center",
+                "overflow": "hidden",
+                "box-sizing": "border-box",
+            },
+            css_classes=["kabal-one-plot", "kabal-one-plot-container"],
             visible=False,
         )
 
-        # Row (b): plots region (the ONLY scroll container of the main area)
+        # Row (b): plots region (fits remaining height without page scroll)
         self._plots_region = pn.Column(
             self._exclusion_banner,
             self._unconfirmed_mass_summary,
             self._dashboard_container,
-            self._one_plot_container,
             sizing_mode="stretch_both",
             css_classes=["kabal-plots-region", "kabal-plots-scroll-container"],
+            stylesheets=[PLOTS_REGION_CSS],
             styles={
                 "flex": "1 1 auto",
                 "min-height": "0",
-                "overflow-y": "auto",
+                "overflow-y": "hidden",
                 "overflow-x": "hidden",
                 "width": "100%",
+                "height": "100%",
+                "max-height": "100%",
                 "display": "flex",
                 "flex-direction": "column",
-                "gap": "16px",
-                "padding": "0 28px 24px 28px",
+                "gap": "10px",
+                "padding": "0 28px 16px 28px",
                 "box-sizing": "border-box",
             },
         )
 
         # Main view: flex column with two rows:
         # (a) controls card (flex: 0 0 auto, never scrolls)
-        # (b) plots region (flex: 1 1 auto, min-height: 0, overflow-y: auto)
+        # (b) plots region (flex: 1 1 auto, min-height: 0, fits remaining viewport)
         self._main_column = pn.Column(
             self._controls_card,
             self._plots_region,
@@ -388,59 +625,49 @@ class CompareView:
                 "overflow": "hidden",
                 "width": "100%",
                 "box-sizing": "border-box",
-                "padding": "20px 0 0 0",
-                "gap": "16px",
+                "padding": "12px 0 0 0",
+                "gap": "10px",
             },
         )
 
         # Plot Panes & Loading Skeletons
         # Dashboard:
         self._dash_profile_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=self.aspect_ratio,
-            max_width=720,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
-        self._dash_profile_loading = create_plot_skeleton("Loading Voltage Profiles...", height=330)
+        self._dash_profile_loading = create_plot_skeleton("Loading Voltage Profiles...", height=300)
 
         self._dash_dqdv_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=self.aspect_ratio,
-            max_width=720,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
-        self._dash_dqdv_loading = create_plot_skeleton("Computing dQ/dV...", height=330)
+        self._dash_dqdv_loading = create_plot_skeleton("Computing dQ/dV...", height=300)
 
         self._dash_efficiency_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=self.aspect_ratio,
-            max_width=720,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
-        self._dash_efficiency_loading = create_plot_skeleton("Processing Capacity & CE...", height=330)
+        self._dash_efficiency_loading = create_plot_skeleton("Processing Capacity & CE...", height=300)
 
         self._dash_retention_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=self.aspect_ratio,
-            max_width=720,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
-        self._dash_retention_loading = create_plot_skeleton("Computing Retention...", height=330)
+        self._dash_retention_loading = create_plot_skeleton("Computing Retention...", height=300)
 
         # One plot:
         self._one_plot_pane = pn.pane.Plotly(
             css_classes=["kabal-one-plot"],
-            sizing_mode="scale_width",
-            aspect_ratio=self.aspect_ratio,
-            max_width=1000,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
-        self._one_plot_loading = create_plot_skeleton("Rendering Plot...", height=540)
+        self._one_plot_loading = create_plot_skeleton("Rendering Plot...", height=500)
 
         # Build subcomponents
         self._init_shared_controls()
@@ -495,15 +722,25 @@ class CompareView:
         self.layout_mode = mode
         if hasattr(self, "_layout_mode_btn") and self._layout_mode_btn.value != mode:
             self._layout_mode_btn.value = mode
+        if hasattr(self, "_one_plot_selector"):
+            self._one_plot_selector.visible = (mode == "One plot")
         self.refresh()
 
     def refresh(self) -> None:
         """Re-render active comparison view (Dashboard or One plot)."""
         self._update_chips_bar()
+        self._shared_controls_bar.visible = True
+        if hasattr(self, "_one_plot_selector"):
+            self._one_plot_selector.visible = (self.layout_mode == "One plot")
+
         if self.layout_mode == "Dashboard":
             self._dashboard_container.visible = True
             self._one_plot_container.visible = False
-            self._shared_controls_bar.visible = True
+            self._plots_region.objects = [
+                self._exclusion_banner,
+                self._unconfirmed_mass_summary,
+                self._dashboard_container,
+            ]
             if not self.selected_experiment_ids:
                 self._clear_all_plots()
                 return
@@ -511,7 +748,11 @@ class CompareView:
         else:
             self._dashboard_container.visible = False
             self._one_plot_container.visible = True
-            self._shared_controls_bar.visible = False
+            self._plots_region.objects = [
+                self._exclusion_banner,
+                self._unconfirmed_mass_summary,
+                self._one_plot_container,
+            ]
             if not self.selected_experiment_ids:
                 self._clear_all_plots()
                 return
@@ -526,19 +767,41 @@ class CompareView:
         self._chips_bar.clear()
 
         label_pane = pn.pane.HTML(
-            "<b style='font-size: 14px; font-weight: 600; color: #1c1d1f; margin-right: 6px;'>Comparing</b>",
-            margin=(8, 0, 0, 0),
+            "<b style='font-size: 14px; font-weight: 600; color: #1c1d1f; margin-right: 6px;'>Comparing:</b>",
+            margin=(6, 0, 0, 0),
         )
         self._chips_bar.append(label_pane)
 
+        add_btn = pn.widgets.Button(
+            name="+ Add",
+            button_type="default",
+            height=30,
+            styles={
+                "font-size": "13px",
+                "font-weight": "500",
+                "color": "#1f3a5f",
+                "background": "#f1f5f9",
+                "border": "1px solid #cbd5e1",
+                "border-radius": "6px",
+                "cursor": "pointer",
+                "padding": "0 8px",
+                "height": "30px",
+                "line-height": "28px",
+            },
+            margin=(2, 4, 0, 4),
+        )
+        if hasattr(self, "on_add_requested") and self.on_add_requested:
+            add_btn.on_click(lambda _e: self.on_add_requested())
+
         if not self.selected_experiment_ids:
             placeholder = pn.pane.HTML(
-                "<span style='color: #64748b; font-size: 14px; font-style: italic;'>"
-                "No experiments selected. Select experiments in the Library to compare."
+                "<span style='color: #64748b; font-size: 14px; font-style: italic; margin-right: 6px;'>"
+                "No experiments selected."
                 "</span>",
-                margin=(8, 0, 0, 0),
+                margin=(6, 0, 0, 0),
             )
             self._chips_bar.append(placeholder)
+            self._chips_bar.append(add_btn)
             return
 
         compared_exps = (
@@ -569,13 +832,15 @@ class CompareView:
             chip = CompareChip(chip_html, make_remove_cb(exp_id))
             self._chips_bar.append(chip)
 
+        self._chips_bar.append(add_btn)
+
         if len(self.selected_experiment_ids) > 1:
             clear_btn = pn.widgets.Button(
                 name="Clear all",
                 button_type="default",
                 width=80,
                 styles={"font-size": "13px", "color": "#5b5e64", "background": "transparent", "border": "none", "cursor": "pointer"},
-                margin=(4, 0, 0, 8),
+                margin=(2, 0, 0, 6),
             )
             def on_clear_click(_e: Any) -> None:
                 run_busy(self.clear_all, label="Clearing comparison…")
@@ -595,27 +860,30 @@ class CompareView:
             options=["All", "One", "Pick…"],
             value=self.cycle_mode,
             button_type="default",
-            width=200,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=180,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
 
         self._prev_cycle_btn = pn.widgets.Button(
             name="‹",
             button_type="default",
-            width=44,
-            height=44,
+            width=30,
+            height=30,
             css_classes=["kabal-stepper-btn"],
+            margin=0,
         )
         self._next_cycle_btn = pn.widgets.Button(
             name="›",
             button_type="default",
-            width=44,
-            height=44,
+            width=30,
+            height=30,
             css_classes=["kabal-stepper-btn"],
+            margin=0,
         )
         self._cycle_stepper_label = pn.pane.HTML(
-            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; color: #1c1d1f; padding: 0 8px;\">Cycle 1</span>",
-            margin=(8, 0, 0, 0),
+            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #1c1d1f; padding: 0 4px; line-height: 30px;\">Cycle 1</span>",
+            margin=0,
         )
 
         self._stepper_box = pn.Row(
@@ -623,13 +891,14 @@ class CompareView:
             self._cycle_stepper_label,
             self._next_cycle_btn,
             visible=False,
-            styles={"align-items": "center", "gap": "6px"},
+            styles={"align-items": "center", "gap": "4px", "height": "32px"},
             margin=0,
         )
 
         self._pick_input = pn.widgets.TextInput(
             placeholder="e.g. 1, 2, 5 or 1-5",
             width=130,
+            height=30,
             visible=False,
             margin=0,
         )
@@ -640,38 +909,42 @@ class CompareView:
             options=["All", "One", "Pick…"],
             value=self.cycle_mode,
             button_type="default",
-            width=200,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=180,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
         self._one_prev_cycle_btn = pn.widgets.Button(
             name="‹",
             button_type="default",
-            width=44,
-            height=44,
+            width=30,
+            height=30,
             css_classes=["kabal-stepper-btn"],
+            margin=0,
         )
         self._one_next_cycle_btn = pn.widgets.Button(
             name="›",
             button_type="default",
-            width=44,
-            height=44,
+            width=30,
+            height=30,
             css_classes=["kabal-stepper-btn"],
+            margin=0,
         )
         self._one_cycle_stepper_label = pn.pane.HTML(
-            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; color: #1c1d1f; padding: 0 8px;\">Cycle 1</span>",
-            margin=(8, 0, 0, 0),
+            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #1c1d1f; padding: 0 4px; line-height: 30px;\">Cycle 1</span>",
+            margin=0,
         )
         self._one_stepper_box = pn.Row(
             self._one_prev_cycle_btn,
             self._one_cycle_stepper_label,
             self._one_next_cycle_btn,
             visible=False,
-            styles={"align-items": "center", "gap": "6px"},
+            styles={"align-items": "center", "gap": "4px", "height": "32px"},
             margin=0,
         )
         self._one_pick_input = pn.widgets.TextInput(
             placeholder="e.g. 1, 2, 5 or 1-5",
             width=130,
+            height=30,
             visible=False,
             margin=0,
         )
@@ -682,24 +955,27 @@ class CompareView:
             options=["Discharge", "Charge", "Both"],
             value=self.direction_mode,
             button_type="default",
-            width=220,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=200,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
         self._one_direction_mode_btn = pn.widgets.RadioButtonGroup(
             name="Direction",
             options=["Discharge", "Charge", "Both"],
             value=self.direction_mode,
             button_type="default",
-            width=220,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=200,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
         self._one_cap_direction_btn = pn.widgets.RadioButtonGroup(
             name="Direction",
             options=["Discharge", "Charge", "Both"],
             value=self.direction_mode,
             button_type="default",
-            width=220,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=200,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
 
         # 3. Units Selectors
@@ -708,42 +984,70 @@ class CompareView:
             options=["mAh", "mAh/g", "mAh/cm²"],
             value="mAh",
             button_type="default",
-            width=210,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=190,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
         self._one_unit_mode_btn = pn.widgets.RadioButtonGroup(
             name="Units",
             options=["mAh", "mAh/g", "mAh/cm²"],
             value="mAh",
             button_type="default",
-            width=210,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=190,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
         self._one_cap_unit_btn = pn.widgets.RadioButtonGroup(
             name="Units",
             options=["mAh", "mAh/g", "mAh/cm²"],
             value="mAh",
             button_type="default",
-            width=210,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=190,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
 
-        # 4. Shape Selectors
-        self._dash_shape_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Shape",
-            options=["4:3", "1:1"],
-            value=self.figure_shape,
+        # 4. Plot Type Selector (visible only when layout_mode == 'One plot')
+        self._one_plot_selector = pn.widgets.RadioButtonGroup(
+            name="Plot Type",
+            options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
+            value=self.active_one_plot_type,
             button_type="default",
-            width=110,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=320,
+            height=32,
+            visible=(self.layout_mode == "One plot"),
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
+
+        def on_one_plot_select(event: Any) -> None:
+            def _do_select():
+                self.active_one_plot_type = event.new
+                self._update_advanced_settings_visibility()
+                self._render_one_plot()
+            run_busy(_do_select, label=f"Rendering {event.new} plot…")
+
+        self._one_plot_selector.param.watch(on_one_plot_select, "value")
+
+        # 5. Shape Selectors
         self._shape_mode_btn = pn.widgets.RadioButtonGroup(
             name="Shape",
             options=["4:3", "1:1"],
             value=self.figure_shape,
             button_type="default",
-            width=110,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            width=100,
+            height=32,
+            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
+        )
+        self._dash_shape_mode_btn = self._shape_mode_btn
+
+        # 6. Export icon (hidden until Phase 8d)
+        self._export_icon_btn = pn.widgets.Button(
+            name="⤓",
+            button_type="default",
+            width=32,
+            height=32,
+            visible=False,
+            css_classes=["kabal-export-icon-btn"],
         )
 
         # Synchronize handlers
@@ -790,14 +1094,17 @@ class CompareView:
             if self.figure_shape != val:
                 self.figure_shape = val
                 self.aspect_ratio = 1.0 if val == "1:1" else 4.0 / 3.0
-            for b in [self._shape_mode_btn, self._dash_shape_mode_btn]:
-                if b.value != val:
-                    b.value = val
-            self._dash_profile_pane.aspect_ratio = self.aspect_ratio
-            self._dash_dqdv_pane.aspect_ratio = self.aspect_ratio
-            self._dash_efficiency_pane.aspect_ratio = self.aspect_ratio
-            self._dash_retention_pane.aspect_ratio = self.aspect_ratio
-            self._one_plot_pane.aspect_ratio = self.aspect_ratio
+            ratio_css = "1 / 1" if val == "1:1" else "4 / 3"
+            if hasattr(self, "_one_plot_wrapper"):
+                self._one_plot_wrapper.styles["aspect-ratio"] = ratio_css
+            for pane in [
+                self._dash_profile_pane,
+                self._dash_dqdv_pane,
+                self._dash_efficiency_pane,
+                self._dash_retention_pane,
+                self._one_plot_pane,
+            ]:
+                pane.aspect_ratio = self.aspect_ratio
             run_busy(lambda: self.refresh(), label="Updating shape…")
 
         self._direction_mode_btn.param.watch(on_sync_direction, "value")
@@ -814,7 +1121,6 @@ class CompareView:
         self._pick_input.param.watch(on_sync_pick, "value")
         self._one_pick_input.param.watch(on_sync_pick, "value")
 
-        self._dash_shape_mode_btn.param.watch(on_sync_shape, "value")
         self._shape_mode_btn.param.watch(on_sync_shape, "value")
 
         def on_prev(_e: Any) -> None:
@@ -835,27 +1141,27 @@ class CompareView:
         self._one_prev_cycle_btn.on_click(on_prev)
         self._one_next_cycle_btn.on_click(on_next)
 
-        # 5. Action Buttons
-        create_fig_btn = pn.widgets.Button(
+        # Hidden export action button
+        self._create_fig_btn = pn.widgets.Button(
             name="Export as multi-panel figure",
             button_type="primary",
             width=220,
+            visible=False,
             css_classes=["kabal-btn-primary"],
         )
         if self.on_create_figure_requested:
-            create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
+            self._create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
 
+        self._shared_controls_bar.clear()
         self._shared_controls_bar.extend([
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f;'>Shared controls</span>", margin=(6, 4, 0, 0)),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
             self._direction_mode_btn,
             self._unit_mode_btn,
-            pn.pane.HTML("<span style='font-size: 13px; font-weight: 500; color: #5b5e64; margin-left: 6px;'>Shape:</span>", margin=(6, 2, 0, 0)),
-            self._dash_shape_mode_btn,
-            pn.Spacer(),
-            create_fig_btn,
+            self._one_plot_selector,
+            self._shape_mode_btn,
+            self._export_icon_btn,
         ])
 
     def _update_cycle_stepper_visibility(self) -> None:
@@ -907,7 +1213,7 @@ class CompareView:
     # =========================================================================
 
     def _init_dashboard_grid(self) -> None:
-        """Initialize the 4-plot responsive dashboard grid matching mockup 2b."""
+        """Initialize the 4-plot 2x2 dashboard grid fitting remaining viewport."""
         self._dashboard_container.clear()
 
         card_profiles = self._build_dashboard_plot_card(
@@ -938,11 +1244,51 @@ class CompareView:
             focus_target="Retention",
         )
 
-        self._dashboard_container.extend([
+        self._dash_row_top = pn.Row(
             card_profiles,
             card_dqdv,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-row"],
+            stylesheets=[DASHBOARD_ROW_CSS],
+            styles={
+                "display": "flex",
+                "flex-direction": "row",
+                "flex": "1 1 0",
+                "gap": "10px",
+                "width": "100%",
+                "height": "var(--kabal-dash-row-height, calc((100vh - 290px) / 2))",
+                "max-height": "var(--kabal-dash-row-height, calc((100vh - 290px) / 2))",
+                "min-height": "var(--kabal-dash-row-height, calc((100vh - 290px) / 2))",
+                "box-sizing": "border-box",
+                "overflow": "hidden",
+            },
+            margin=0,
+        )
+
+        self._dash_row_bottom = pn.Row(
             card_efficiency,
             card_retention,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-row"],
+            stylesheets=[DASHBOARD_ROW_CSS],
+            styles={
+                "display": "flex",
+                "flex-direction": "row",
+                "flex": "1 1 0",
+                "gap": "10px",
+                "width": "100%",
+                "height": "var(--kabal-dash-row-height, calc((100vh - 290px) / 2))",
+                "max-height": "var(--kabal-dash-row-height, calc((100vh - 290px) / 2))",
+                "min-height": "var(--kabal-dash-row-height, calc((100vh - 290px) / 2))",
+                "box-sizing": "border-box",
+                "overflow": "hidden",
+            },
+            margin=0,
+        )
+
+        self._dashboard_container.extend([
+            self._dash_row_top,
+            self._dash_row_bottom,
         ])
 
     def _build_dashboard_plot_card(
@@ -952,116 +1298,146 @@ class CompareView:
         loading_pane: pn.pane.HTML,
         focus_target: str,
     ) -> pn.Column:
-        """Build an individual responsive card for the 4-plot dashboard."""
-        focus_btn = pn.widgets.Button(
-            name="⤢ Focus",
+        """Build an individual responsive card for the 4-plot 2x2 dashboard."""
+        expand_btn = pn.widgets.Button(
+            name="⤢ Expand",
             button_type="default",
-            width=80,
+            width=85,
+            height=30,
             styles={
-                "font-size": "14px",
+                "font-size": "13px",
                 "font-weight": "500",
                 "color": "#1f3a5f",
                 "background": "transparent",
                 "border": "none",
                 "cursor": "pointer",
-                "padding": "4px 8px",
+                "padding": "2px 6px",
             },
         )
 
-        def on_focus_click(_e: Any) -> None:
-            def _do_focus():
+        def on_expand_click(_e: Any) -> None:
+            def _do_expand():
                 self.active_one_plot_type = focus_target
                 self._one_plot_selector.value = focus_target
                 self.set_layout_mode("One plot")
-            run_busy(_do_focus, label="Focusing plot…")
+            run_busy(_do_expand, label="Expanding plot…")
 
-        focus_btn.on_click(on_focus_click)
+        expand_btn.on_click(on_expand_click)
 
         header_row = pn.Row(
-            pn.pane.HTML(f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f;'>{title}</h2>"),
+            pn.pane.HTML(f"<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>{title}</h3>"),
             pn.Spacer(),
-            focus_btn,
+            expand_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(0, 0, 10, 0),
+            styles={"align-items": "center", "height": "32px", "min-height": "32px"},
+            margin=0,
+        )
+
+        plot_wrapper = pn.Column(
+            loading_pane,
+            plot_pane,
+            sizing_mode="stretch_both",
+            css_classes=["kabal-dashboard-plot-wrapper"],
+            stylesheets=[DASHBOARD_PLOT_WRAPPER_CSS],
+            styles={
+                "flex": "1 1 auto",
+                "width": "100%",
+                "height": "calc(100% - 34px)",
+                "min-height": "0",
+                "aspect-ratio": "1 / 1" if self.figure_shape == "1:1" else "4 / 3",
+                "max-width": "100%",
+                "max-height": "100%",
+                "margin": "0 auto",
+                "overflow": "hidden",
+                "display": "flex",
+                "align-items": "center",
+                "justify-content": "center",
+            },
+            margin=0,
         )
 
         card = pn.Column(
             header_row,
-            loading_pane,
-            plot_pane,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-plot-card"],
+            plot_wrapper,
+            sizing_mode="stretch_both",
+            css_classes=["kabal-dashboard-card", "kabal-plot-card"],
+            stylesheets=[DASHBOARD_CARD_CSS],
             styles={
-                "flex": "1 1 520px",
-                "min-width": "420px",
+                "flex": "1 1 0",
+                "width": "calc(50% - 5px)",
+                "height": "100%",
+                "max-height": "100%",
+                "min-height": "0",
                 "box-sizing": "border-box",
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
-                "border-radius": "16px",
-                "padding": "18px",
-                "margin-bottom": "16px",
+                "border-radius": "12px",
+                "padding": "6px 10px",
+                "overflow": "hidden",
+                "display": "flex",
+                "flex-direction": "column",
             },
-            margin=(0, 0, 16, 0),
+            margin=0,
         )
         return card
 
     # =========================================================================
-    # One Plot View with Advanced Settings
+    # One Plot View with Full Available Space
     # =========================================================================
 
     def _init_one_plot_view(self) -> None:
-        """Initialize the One-plot view with large plot, context-sensitive settings, and export section."""
+        """Initialize One-plot view utilizing all remaining height at 4:3."""
         self._one_plot_container.clear()
 
-        # Selector Bar
-        self._one_plot_selector = pn.widgets.RadioButtonGroup(
-            name="Plot Type",
-            options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
-            value=self.active_one_plot_type,
-            button_type="default",
-            width=360,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-
-        def on_one_plot_select(event: Any) -> None:
-            def _do_select():
-                self.active_one_plot_type = event.new
-                self._update_advanced_settings_visibility()
-                self._render_one_plot()
-            run_busy(_do_select, label=f"Rendering {event.new} plot…")
-
-        self._one_plot_selector.param.watch(on_one_plot_select, "value")
-
-        top_row = pn.Row(
-            pn.pane.HTML("<b style='color:#1c1d1f; font-size:15px; margin-right:8px;'>Plot Type:</b>", margin=(8, 0, 0, 0)),
-            self._one_plot_selector,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(0, 0, 10, 0),
-        )
-
-        plot_card = pn.Column(
-            self._one_plot_loading,
+        shape_cls = "kabal-shape-1-1" if self.figure_shape == "1:1" else "kabal-shape-4-3"
+        self._one_plot_wrapper = pn.Column(
             self._one_plot_pane,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-plot-card"],
+            sizing_mode="stretch_both",
+            css_classes=["kabal-one-plot-wrapper", shape_cls],
+            stylesheets=[ONE_PLOT_WRAPPER_CSS],
+            styles={
+                "aspect-ratio": "1 / 1" if self.figure_shape == "1:1" else "4 / 3",
+                "height": "100%",
+                "max-height": "100%",
+                "max-width": "100%",
+                "width": "auto",
+                "margin": "0 auto",
+                "display": "flex",
+                "align-items": "center",
+                "justify-content": "center",
+                "overflow": "hidden",
+            },
+            margin=0,
+        )
+
+        self._one_plot_card = pn.Column(
+            self._one_plot_wrapper,
+            sizing_mode="stretch_both",
+            css_classes=["kabal-plot-card", "kabal-one-plot-card"],
+            stylesheets=[ONE_PLOT_CARD_CSS],
             styles={
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
-                "border-radius": "16px",
-                "padding": "18px",
+                "border-radius": "12px",
+                "padding": "10px",
                 "box-sizing": "border-box",
+                "width": "100%",
+                "height": "100%",
+                "min-height": "0",
+                "display": "flex",
+                "align-items": "center",
+                "justify-content": "center",
+                "overflow": "hidden",
             },
-            margin=(0, 0, 16, 0),
+            margin=0,
         )
 
-        # Context-sensitive settings card and always-visible export card
         settings_card, export_card = self._build_advanced_settings_card()
+        settings_card.visible = False
+        export_card.visible = False
 
         self._one_plot_container.extend([
-            top_row,
-            plot_card,
+            self._one_plot_card,
             settings_card,
             export_card,
         ])
@@ -1688,6 +2064,7 @@ class CompareView:
             reference_electrode=ref_el,
             is_export=False,
             uirevision=uirevision,
+            is_dashboard=True,
         )
 
         # 2. dQ/dV
@@ -1701,6 +2078,7 @@ class CompareView:
             reference_electrode=ref_el,
             is_export=False,
             uirevision=uirevision,
+            is_dashboard=True,
         )
 
         # 3. Capacity & CE
@@ -1716,6 +2094,7 @@ class CompareView:
             ce_range=(self.ce_range_min, self.ce_range_max),
             is_export=False,
             uirevision=uirevision,
+            is_dashboard=True,
         )
 
         # 4. Retention
@@ -1729,6 +2108,7 @@ class CompareView:
             show_grid=self.show_grid,
             is_export=False,
             uirevision=uirevision,
+            is_dashboard=True,
         )
 
         def _apply_dash_panes() -> None:

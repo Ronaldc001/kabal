@@ -225,7 +225,7 @@ class CatalogSidebar(param.Parameterized):
             "font-size": "15px",
             "background-color": "#ffffff",
             "border-right": "1px solid #e3e1dc",
-            "padding": "16px 12px",
+            "padding": "16px 12px 32px 12px",
             "overflow-x": "hidden",
             "overflow-y": "auto",
             "box-sizing": "border-box",
@@ -286,7 +286,8 @@ class CatalogSidebar(param.Parameterized):
         # 3. Experiments Tree / List Container
         self.tree_container = pn.Column(
             sizing_mode="stretch_width",
-            margin=(0, 0, 10, 0),
+            margin=(0, 0, 16, 0),
+            styles={"margin-bottom": "16px", "padding-bottom": "8px"},
         )
 
         # 4. Filters Section (Below)
@@ -347,7 +348,9 @@ class CatalogSidebar(param.Parameterized):
             sizing_mode="stretch_width",
             header_background="#f8fafc",
             header_color="#334155",
-            margin=(0, 0, 10, 0),
+            margin=(16, 0, 24, 0),
+            css_classes=["kabal-library-filters-card"],
+            styles={"margin-top": "16px", "margin-bottom": "24px"},
         )
 
         self._panel.extend([
