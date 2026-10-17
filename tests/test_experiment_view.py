@@ -148,7 +148,7 @@ def test_experiment_view_expand_and_collapse_grid(populated_db: tuple[Path, str]
     assert "Voltage Profiles (Expanded)" in str(view._expanded_title_pane.object)
 
     # Collapse back
-    collapse_btn = view._expanded_container[0][2]
+    collapse_btn = getattr(view, "_expanded_close_btn", None) or view._expanded_container[0][2]
     collapse_btn.clicks += 1
     # Trigger collapse callback
     view.expanded_plot_key = None

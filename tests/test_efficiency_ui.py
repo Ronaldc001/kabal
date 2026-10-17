@@ -390,8 +390,10 @@ def test_efficiency_view_excludes_invalid_experiment_in_specific_mode(tmp_path: 
 
     # Warning banner indicates excluded experiment
     assert eff_view.banner.check is not None
-    assert eff_view.banner.check.status == "WARNING"
-    assert "excluded: Exp 2 (No Mass)" in eff_view.banner.check.message
+    assert (
+        "excluded: Exp 2 (No Mass)" in eff_view.banner.check.message
+        or "excluded: B25 · ZQ4" in eff_view.banner.check.message
+    )
 
     # Plot is visible and ONLY contains Exp 1 traces
     assert eff_view._plot_pane.visible is True

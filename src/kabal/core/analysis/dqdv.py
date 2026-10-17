@@ -188,6 +188,7 @@ def compute_dqdv_half_cycle(
     custom_trim_mV: float | None = None,
     find_peaks_enabled: bool = True,
     peak_prominence: float | None = None,
+    max_peaks_per_trace: int = 3,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, list[DQDVPeak]] | None:
     """Compute differential capacity dQ/dV on a uniform voltage grid.
 
@@ -268,7 +269,13 @@ def compute_dqdv_half_cycle(
         # Determine target signal for peak detection (always positive amplitude)
         target_signal = -dq_dv_smooth if (direction == "discharge" and discharge_negative) else dq_dv_smooth
         sig_span = float(np.max(target_signal) - np.min(target_signal))
-        prom = peak_prominence if peak_prominence is not None else max(0.01, 0.05 * sig_span)
+        if peak_prominence is not None:
+            if 0.0 < peak_prominence <= 1.0 and sig_span > 0:
+                prom = max(1e-6, peak_prominence * sig_span)
+            else:
+                prom = peak_prominence
+        else:
+            prom = max(0.01, 0.05 * sig_span)
         try:
             p_indices, p_props = find_peaks(target_signal, prominence=prom)
             prominences = p_props.get("prominences", np.zeros(len(p_indices)))
@@ -281,6 +288,10 @@ def compute_dqdv_half_cycle(
                         index=int(p_idx),
                     )
                 )
+            if max_peaks_per_trace is not None and len(peaks_list) > max_peaks_per_trace:
+                # Keep most prominent peaks, then sort by voltage
+                peaks_list = sorted(peaks_list, key=lambda p: p.prominence, reverse=True)[:max_peaks_per_trace]
+                peaks_list = sorted(peaks_list, key=lambda p: p.voltage_V)
         except (ValueError, TypeError, IndexError) as e:
             logger.debug("Peak finding failed: %s", e)
 
@@ -302,6 +313,7 @@ def prepare_dqdv_series(
     custom_trim_mV: float | None = None,
     find_peaks_enabled: bool = True,
     peak_prominence: float | None = None,
+    max_peaks_per_trace: int = 3,
     reference_mass_g: float | None = None,
     rest_threshold_A: float = 1e-7,
 ) -> list[DQDVTraceData]:
@@ -409,6 +421,7 @@ def prepare_dqdv_series(
             custom_trim_mV=custom_trim_mV,
             find_peaks_enabled=find_peaks_enabled,
             peak_prominence=peak_prominence,
+            max_peaks_per_trace=max_peaks_per_trace,
         )
 
         if res is None:

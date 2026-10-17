@@ -304,6 +304,10 @@ class ProfilesView:
         }
         ref_el = ref_electrodes.pop() if len(ref_electrodes) == 1 else ""
 
+        exp_key = ",".join(sorted(self.active_experiment_ids))
+        dir_key = ",".join(self.step_types)
+        uirevision = f"{exp_key}|{self.cycle_spec}|{dir_key}|{self.capacity_mode}"
+
         fig = build_profile_figure(
             traces=all_traces,
             is_single_exp=is_single_exp,
@@ -317,6 +321,7 @@ class ProfilesView:
             reference_electrode=ref_el,
             comparison_info=comparison_info,
             cycle_label=cycle_label,
+            uirevision=uirevision,
         )
 
         self._placeholder_pane.visible = False

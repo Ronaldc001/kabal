@@ -494,6 +494,41 @@ fast-design-provider {
   overflow: visible !important;
 }
 
+/* Plot Card Header & Controls (Phase 8g.3) */
+.kabal-plot-card-header {
+  min-height: 36px !important;
+  align-items: center !important;
+}
+
+.kabal-peaks-toggle-box {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  cursor: pointer !important;
+}
+
+.kabal-peaks-switch {
+  display: inline-flex !important;
+  align-items: center !important;
+}
+
+.kabal-peaks-switch .bk-switch {
+  cursor: pointer !important;
+}
+
+.kabal-peaks-switch .bk-switch.bk-active,
+.kabal-peaks-switch input:checked + .bk-slider {
+  background-color: #1f3a5f !important;
+}
+
+.kabal-dqdv-card-params-row {
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 8px !important;
+  padding: 6px 12px !important;
+  margin-bottom: 8px !important;
+}
+
 /* Global Busy Overlay in Light DOM */
 #kabal-busy {
   position: fixed;
@@ -567,3 +602,86 @@ body.kabal-busy #kabal-busy {
   width: 0 !important;
   height: 0 !important;
 }
+
+/* Fullscreen Expanded Plot Mode (Phase 8g.3) */
+.kabal-expanded-container-hidden,
+.kabal-fullscreen-overlay[style*="display: none"] {
+  display: none !important;
+  pointer-events: none !important;
+  position: static !important;
+  width: 0 !important;
+  height: 0 !important;
+  z-index: -10000 !important;
+  visibility: hidden !important;
+}
+
+.kabal-fullscreen-overlay:not([style*="display: none"]):not(.kabal-expanded-container-hidden) {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  z-index: 10000 !important;
+  background: #ffffff !important;
+  box-sizing: border-box !important;
+  padding: 20px !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: row !important;
+  gap: 20px !important;
+  pointer-events: auto !important;
+  visibility: visible !important;
+}
+
+.kabal-expanded-side-panel {
+  flex: 0 0 300px !important;
+  min-width: 280px !important;
+  max-width: 320px !important;
+  width: 300px !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-right: 1px solid #e3e1dc !important;
+  padding-right: 16px !important;
+  box-sizing: border-box !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  gap: 14px !important;
+}
+
+.kabal-expanded-plot-area {
+  flex: 1 1 auto !important;
+  height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-expanded-plot-wrapper {
+  aspect-ratio: 4 / 3 !important;
+  width: min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3)) !important;
+  height: min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4)) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  margin: auto !important;
+}
+
+/* Missing Mass Placeholder in Plot Area */
+.kabal-missing-mass-placeholder {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: #fbfbfa !important;
+  border: 1px dashed #cbd5e1 !important;
+  border-radius: 12px !important;
+  box-sizing: border-box !important;
+}
+

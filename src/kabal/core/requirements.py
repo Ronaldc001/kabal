@@ -275,8 +275,22 @@ def evaluate_plot_requirements(
     action_type = None
     action_label = None
 
+    from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
+    all_metas = [meta if isinstance(meta, dict) else meta.__dict__ for _, meta in datasets]
+    label_map = disambiguate_experiment_labels(all_metas)
+
     for df, meta in datasets:
-        item_name = str(_get_meta_val(meta, "name") or _get_meta_val(meta, "source_filename") or _get_meta_val(meta, "experiment_id", "Item"))
+        eid = str(_get_meta_val(meta, "experiment_id") or "")
+        if eid and eid in label_map:
+            item_name = label_map[eid]
+        else:
+            base_lbl = format_base_experiment_label(meta)
+            if base_lbl and base_lbl != "Unnamed Experiment":
+                item_name = base_lbl
+            else:
+                item_name = str(_get_meta_val(meta, "name") or _get_meta_val(meta, "source_filename") or eid or "Item")
+
         res = evaluate_dataset_for_plot(plot_type, df, meta, reference_mass_g=reference_mass_g)
         if res.status == "BLOCKED":
             excluded.append((item_name, res.message))

@@ -362,6 +362,9 @@ class EfficiencyView:
         if self.on_cycle_bounds_changed:
             self.on_cycle_bounds_changed(max_seen_cycle)
 
+        exp_key = ",".join(sorted(self.active_experiment_ids))
+        uirevision = f"{exp_key}|{self.view_type}|{self.capacity_direction}|{self.capacity_mode}"
+
         # 4. Build and display Figure
         fig = build_efficiency_figure(
             datasets_summary=summary_payloads,
@@ -380,6 +383,7 @@ class EfficiencyView:
             physical_width_cm=self.physical_width_cm,
             aspect_ratio=self.aspect_ratio,
             is_export=False,
+            uirevision=uirevision,
         )
 
         target_h = 520

@@ -158,3 +158,21 @@ def test_multi_dataset_evaluation():
     assert res.status == "WARNING"
     assert len(res.excluded_datasets) == 1
     assert res.excluded_datasets[0][0] == "Blocked Cell"
+
+
+def test_warning_label_uses_render_time_experiment_label():
+    """Verify warnings use render-time experiment label (e.g. B23 · T02) instead of raw name/filename."""
+    df = _make_dummy_df()
+    meta = {
+        "batch": "B23",
+        "cell_id": "T02",
+        "name": "V2S3/1-8m",
+        "source_filename": "V2S3/1-8m_01.mpt",
+        "active_mass_g": 0.002345,
+        "active_mass_confirmed": False,
+        "active_mass_source": "file",
+    }
+    res = evaluate_plot_requirements("specific_profile", [(df, meta)])
+    assert res.status == "WARNING"
+    assert "B23 · T02" in res.message
+    assert "V2S3/1-8m" not in res.message

@@ -141,12 +141,18 @@ def format_base_experiment_label(
         cell = exp.cell_id
         eid = exp.experiment_id
         name = exp.name
-    else:
+    elif isinstance(exp, dict):
         nb = exp.get("notebook_id")
         batch = exp.get("batch")
         cell = exp.get("cell_id")
         eid = exp.get("experiment_id", "")
         name = exp.get("name", "")
+    else:
+        nb = getattr(exp, "notebook_id", None)
+        batch = getattr(exp, "batch", None)
+        cell = getattr(exp, "cell_id", None)
+        eid = getattr(exp, "experiment_id", "")
+        name = getattr(exp, "name", "")
 
     parts = []
     if nb:

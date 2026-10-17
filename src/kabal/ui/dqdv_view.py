@@ -59,6 +59,7 @@ class DQDVView:
         self.discharge_negative: bool = True
         self.show_peaks: bool = True
         self.peak_prominence: float | None = None
+        self.max_peaks_per_trace: int = 3
         self.trim_ir: bool = True
         self.show_grid: bool = False
 
@@ -350,6 +351,7 @@ class DQDVView:
                         trim_ir=self.trim_ir,
                         find_peaks_enabled=self.show_peaks,
                         peak_prominence=self.peak_prominence,
+                        max_peaks_per_trace=self.max_peaks_per_trace,
                         reference_mass_g=active_ref_mass,
                     )
                     all_traces.extend(exp_traces)
@@ -385,6 +387,10 @@ class DQDVView:
         }
         ref_el = ref_electrodes.pop() if len(ref_electrodes) == 1 else ""
 
+        exp_key = ",".join(sorted(self.active_experiment_ids))
+        dir_key = ",".join(self.step_types)
+        uirevision = f"{exp_key}|{self.cycle_spec}|{dir_key}|{self.capacity_mode}"
+
         fig = build_dqdv_figure(
             traces=all_traces,
             is_single_exp=is_single_exp,
@@ -401,6 +407,7 @@ class DQDVView:
             reference_electrode=ref_el,
             comparison_info=comparison_info,
             cycle_label=cycle_label,
+            uirevision=uirevision,
         )
 
         self._placeholder_pane.visible = False
@@ -520,6 +527,7 @@ class DQDVView:
                         trim_ir=self.trim_ir,
                         find_peaks_enabled=self.show_peaks,
                         peak_prominence=self.peak_prominence,
+                        max_peaks_per_trace=self.max_peaks_per_trace,
                         reference_mass_g=active_ref_mass,
                     )
                     all_traces.extend(exp_traces)

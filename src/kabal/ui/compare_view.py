@@ -222,6 +222,8 @@ class CompareView:
         self.savgol_order: int = 3
         self.delta_v_mv: float = 2.0
         self.peak_prominence: float = 0.05
+        self.show_dqdv_peaks: bool = False
+        self.dqdv_max_peaks: int = 3
         self.ce_autoscale: bool = False
         self.ce_range_min: float = 80.0
         self.ce_range_max: float = 102.0
@@ -324,6 +326,14 @@ class CompareView:
             visible=False,
             margin=(0, 0, 8, 0),
         )
+        # Summary line for unconfirmed mass in compare mode
+        self._unconfirmed_mass_summary = pn.pane.HTML(
+            "",
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=(0, 0, 8, 0),
+        )
+        self.unconfirmed_mass_experiments: list[tuple[str, str, float]] = []
 
         # Dashboard 4-plot grid
         self._dashboard_container = pn.FlexBox(
@@ -343,6 +353,7 @@ class CompareView:
         # Row (b): plots region (the ONLY scroll container of the main area)
         self._plots_region = pn.Column(
             self._exclusion_banner,
+            self._unconfirmed_mass_summary,
             self._dashboard_container,
             self._one_plot_container,
             sizing_mode="stretch_both",
@@ -807,7 +818,8 @@ class CompareView:
         self._shape_mode_btn.param.watch(on_sync_shape, "value")
 
         def on_prev(_e: Any) -> None:
-            if self.current_single_cycle > 1:
+            min_c = getattr(self, "min_available_cycle", 1)
+            if self.current_single_cycle > min_c:
                 self.current_single_cycle -= 1
                 self._update_cycle_stepper_label()
                 run_busy(lambda: self.refresh(), label="Updating cycle…")
@@ -872,18 +884,22 @@ class CompareView:
         """Detect highest cycle number among selected experiments."""
         if not self.selected_experiment_ids or not self.catalog:
             self.max_available_cycle = 1
+            self.min_available_cycle = 1
             return
 
         max_c = 1
+        min_c = 1
         for eid in self.selected_experiment_ids:
             df = self._get_timeseries(eid)
             if df is not None and not df.empty and CYCLE_COL in df.columns:
                 c_series = df[CYCLE_COL].dropna()
                 if not c_series.empty:
                     max_c = max(max_c, int(c_series.max()))
+                    min_c = min(min_c, int(c_series.min()))
 
         self.max_available_cycle = max(1, max_c)
-        self.current_single_cycle = min(self.current_single_cycle, self.max_available_cycle)
+        self.min_available_cycle = min(1, min_c)
+        self.current_single_cycle = max(self.min_available_cycle, min(self.current_single_cycle, self.max_available_cycle))
         self._update_cycle_stepper_label()
 
     # =========================================================================
@@ -1074,11 +1090,39 @@ class CompareView:
             step=0.5,
             width=120,
         )
+        self._adv_show_peaks_check = pn.widgets.Switch(
+            name="Peaks",
+            value=self.show_dqdv_peaks,
+            width=40,
+            align="center",
+            margin=0,
+            css_classes=["kabal-peaks-switch"],
+        )
+        adv_peaks_label = pn.pane.HTML(
+            "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
+            align="center",
+            margin=0,
+        )
+        self._adv_peaks_toggle_row = pn.Row(
+            adv_peaks_label,
+            self._adv_show_peaks_check,
+            styles={"align-items": "center", "gap": "6px", "cursor": "pointer"},
+            align="center",
+            margin=(0, 8, 0, 0),
+            css_classes=["kabal-peaks-toggle-box"],
+        )
         self._adv_peak_prom_input = pn.widgets.FloatInput(
             name="Peak prominence",
             value=self.peak_prominence,
             start=0.001,
             step=0.01,
+            width=130,
+        )
+        self._adv_max_peaks_input = pn.widgets.IntInput(
+            name="Max peaks / trace",
+            value=self.dqdv_max_peaks,
+            start=1,
+            end=10,
             width=130,
         )
 
@@ -1145,6 +1189,8 @@ class CompareView:
             self.savgol_order = int(self._adv_order_input.value or 3)
             self.delta_v_mv = float(self._adv_delta_v_input.value or 2.0)
             self.peak_prominence = float(self._adv_peak_prom_input.value or 0.05)
+            self.show_dqdv_peaks = bool(self._adv_show_peaks_check.value)
+            self.dqdv_max_peaks = int(self._adv_max_peaks_input.value or 3)
             self.show_ce = self._adv_show_ce_check.value
             self.ce_autoscale = self._adv_ce_autoscale_check.value
             self.ce_range_min = float(self._adv_ce_min_input.value or 80.0)
@@ -1158,7 +1204,9 @@ class CompareView:
             self._adv_window_input,
             self._adv_order_input,
             self._adv_delta_v_input,
+            self._adv_show_peaks_check,
             self._adv_peak_prom_input,
+            self._adv_max_peaks_input,
             self._adv_show_ce_check,
             self._adv_ce_autoscale_check,
             self._adv_ce_min_input,
@@ -1195,12 +1243,14 @@ class CompareView:
             margin=(0, 0, 8, 0),
         )
 
-        # 2. dQ/dV tuning parameters: smoothing window, polynomial order, ΔV, peak prominence
+        # 2. dQ/dV tuning parameters: smoothing window, polynomial order, ΔV, peak prominence, show peaks
         self._one_dqdv_params_row = pn.Row(
+            self._adv_peaks_toggle_row,
+            self._adv_peak_prom_input,
+            self._adv_max_peaks_input,
             self._adv_window_input,
             self._adv_order_input,
             self._adv_delta_v_input,
-            self._adv_peak_prom_input,
             sizing_mode="stretch_width",
             styles={"align-items": "center", "flex-wrap": "wrap", "gap": "12px"},
             margin=(0, 0, 8, 0),
@@ -1504,8 +1554,9 @@ class CompareView:
                     apply_smoothing=True,
                     smoothing_window_mV=self.smoothing_window_mv,
                     savgol_order=self.savgol_order,
-                    find_peaks_enabled=True,
+                    find_peaks_enabled=self.show_dqdv_peaks,
                     peak_prominence=self.peak_prominence,
+                    max_peaks_per_trace=self.dqdv_max_peaks,
                     reference_mass_g=ref_m,
                 )
                 all_dqdv_traces.extend(dq_traces)
@@ -1555,6 +1606,48 @@ class CompareView:
         )
         self._exclusion_banner.visible = True
 
+    def _update_unconfirmed_mass_summary(self) -> None:
+        """Render summary line above all plots if any compared experiments use unconfirmed mass."""
+        if not self.catalog or not self.selected_experiment_ids:
+            self._unconfirmed_mass_summary.visible = False
+            self.unconfirmed_mass_experiments = []
+            return
+
+        unconfirmed = []
+        for eid in self.selected_experiment_ids:
+            exp = self.catalog.get_experiment(eid)
+            if not exp:
+                continue
+            mass_g = exp.get("active_mass_g")
+            mass_conf = bool(exp.get("active_mass_confirmed"))
+            if mass_g is not None and mass_g > 0 and not mass_conf:
+                name = self._format_experiment_name(exp, eid)
+                unconfirmed.append((eid, name, mass_g))
+
+        self.unconfirmed_mass_experiments = unconfirmed
+        if not unconfirmed:
+            self._unconfirmed_mass_summary.visible = False
+            return
+
+        count = len(unconfirmed)
+        exp_word = "experiment" if count == 1 else "experiments"
+        use_word = "uses" if count == 1 else "use"
+        header_text = f"{count} {exp_word} {use_word} unconfirmed mass"
+
+        names_html = "".join(f"<li><b>{name}</b> ({mass * 1000.0:.3f} mg)</li>" for _, name, mass in unconfirmed)
+        self._unconfirmed_mass_summary.object = (
+            f"<details class='kabal-unconfirmed-mass-summary' style='background:#fef9c3; border:1px solid #fde047; "
+            f"border-radius:8px; padding:8px 14px; font-size:13px; color:#854d0e; margin-bottom:8px; cursor:pointer;'>"
+            f"<summary style='font-weight:600; cursor:pointer; outline:none;'>"
+            f"⚠️ {header_text} (click to view)"
+            f"</summary>"
+            f"<ul style='margin:8px 0 2px 0; padding-left:20px; color:#713f12;'>"
+            f"{names_html}"
+            f"</ul>"
+            f"</details>"
+        )
+        self._unconfirmed_mass_summary.visible = True
+
     def _get_common_reference_electrode(self) -> str:
         """Return reference electrode string if all compared experiments share the same one."""
         if not self.catalog:
@@ -1578,7 +1671,12 @@ class CompareView:
         ) = self._prepare_experiment_data()
 
         self._update_exclusion_banner(excluded)
+        self._update_unconfirmed_mass_summary()
         ref_el = self._get_common_reference_electrode()
+
+        exp_key = ",".join(sorted(self.selected_experiment_ids))
+        cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
+        uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
 
         # 1. Profiles
         fig_p = build_profile_figure(
@@ -1589,6 +1687,7 @@ class CompareView:
             show_grid=self.show_grid,
             reference_electrode=ref_el,
             is_export=False,
+            uirevision=uirevision,
         )
 
         # 2. dQ/dV
@@ -1598,8 +1697,10 @@ class CompareView:
             mode=self.capacity_mode,
             comparison_info=comp_info,
             show_grid=self.show_grid,
+            show_peaks=self.show_dqdv_peaks,
             reference_electrode=ref_el,
             is_export=False,
+            uirevision=uirevision,
         )
 
         # 3. Capacity & CE
@@ -1614,6 +1715,7 @@ class CompareView:
             ce_autoscale=self.ce_autoscale,
             ce_range=(self.ce_range_min, self.ce_range_max),
             is_export=False,
+            uirevision=uirevision,
         )
 
         # 4. Retention
@@ -1626,6 +1728,7 @@ class CompareView:
             show_incomplete_cycles=self.show_incomplete_cycles,
             show_grid=self.show_grid,
             is_export=False,
+            uirevision=uirevision,
         )
 
         def _apply_dash_panes() -> None:
@@ -1647,7 +1750,12 @@ class CompareView:
         ) = self._prepare_experiment_data()
 
         self._update_exclusion_banner(excluded)
+        self._update_unconfirmed_mass_summary()
         ref_el = self._get_common_reference_electrode()
+
+        exp_key = ",".join(sorted(self.selected_experiment_ids))
+        cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
+        uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
 
         if self.active_one_plot_type == "Profile":
             fig = build_profile_figure(
@@ -1658,6 +1766,7 @@ class CompareView:
                 show_grid=self.show_grid,
                 reference_electrode=ref_el,
                 is_export=False,
+                uirevision=uirevision,
             )
         elif self.active_one_plot_type == "dQ/dV":
             fig = build_dqdv_figure(
@@ -1666,8 +1775,10 @@ class CompareView:
                 mode=self.capacity_mode,
                 comparison_info=comp_info,
                 show_grid=self.show_grid,
+                show_peaks=self.show_dqdv_peaks,
                 reference_electrode=ref_el,
                 is_export=False,
+                uirevision=uirevision,
             )
         elif self.active_one_plot_type == "Capacity & CE":
             fig = build_efficiency_figure(
@@ -1681,6 +1792,7 @@ class CompareView:
                 ce_autoscale=self.ce_autoscale,
                 ce_range=(self.ce_range_min, self.ce_range_max),
                 is_export=False,
+                uirevision=uirevision,
             )
         else:  # Retention
             fig = build_efficiency_figure(
@@ -1692,6 +1804,7 @@ class CompareView:
                 show_incomplete_cycles=self.show_incomplete_cycles,
                 show_grid=self.show_grid,
                 is_export=False,
+                uirevision=uirevision,
             )
 
         def _apply_one_pane() -> None:

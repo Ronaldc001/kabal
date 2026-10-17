@@ -75,8 +75,8 @@ def _make_dummy_dqdv_traces(exp_id: str = "EXP-0001", n_cycles: int = 2) -> list
 
 
 def test_build_dqdv_figure_vector_and_markers():
-    """Verify dQ/dV figure uses go.Scatter (vector), raw overlay traces, and peak diamond markers."""
-    traces = _make_dummy_dqdv_traces("EXP-0001", n_cycles=2)
+    """Verify dQ/dV figure uses go.Scatter (vector), raw overlay traces, and peak diamond markers for single cycle."""
+    traces = _make_dummy_dqdv_traces("EXP-0001", n_cycles=1)
     fig = build_dqdv_figure(
         traces,
         is_single_exp=True,

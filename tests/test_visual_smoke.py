@@ -214,19 +214,25 @@ def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(
 ) -> None:
     """Verify Metadata fields render for an experiment even without metadata."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
-    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
 
-    # Click on the empty experiment row if available
-    empty_row = page.locator("button:has-text('Empty Exp')").first
-    if empty_row.is_visible():
+    # Click on the empty experiment row if available, otherwise first experiment row
+    empty_row = page.locator(".kabal-exp-row:has-text('Empty Exp') button").first
+    if empty_row.count() > 0:
+        empty_row.scroll_into_view_if_needed()
         empty_row.click()
         page.wait_for_timeout(500)
+    else:
+        page.locator(".kabal-exp-row button").first.click()
+        page.wait_for_timeout(500)
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
 
     # Open Edit experiment info side sheet
     edit_btn = page.locator("button:has-text('Edit experiment info')").first
-    if edit_btn.is_visible():
-        edit_btn.click()
-        page.wait_for_timeout(500)
+    expect(edit_btn).to_be_visible(timeout=10000)
+    edit_btn.click()
+    page.wait_for_selector("h3:has-text('Edit Experiment Info')", timeout=10000)
 
     # Verify form fields are rendered
     expect(page.locator("label:has-text('Display Name')").first).to_be_visible(
@@ -547,21 +553,33 @@ def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(
 def test_visual_smoke_experiment_mode_expand_and_restore(
     page: Page, app_server: str
 ) -> None:
-    """Verify clicking Expand switches to single-plot view and Back restores 3-plot grid."""
+    """Verify clicking Expand switches to fullscreen overlay and Close restores normal view."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
-    page.wait_for_selector("button:has-text('⤢ Expand')", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_row.is_visible():
+        ses_row.click()
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+    page.wait_for_selector(".kabal-plot-card", timeout=10000)
 
     # Click Expand on the first plot card
-    page.locator("button:has-text('⤢ Expand')").first.click()
-    page.wait_for_selector("button:has-text('⤡ Back to 3 plots')", timeout=10000)
+    expand_btn = page.locator(".kabal-plot-card button:has-text('Expand')").first
+    expect(expand_btn).to_be_visible(timeout=10000)
+    expand_btn.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
+    overlay = page.locator(".kabal-fullscreen-overlay").first
+    expect(overlay).to_be_visible(timeout=10000)
 
-    back_btn = page.locator("button:has-text('⤡ Back to 3 plots')").first
-    expect(back_btn).to_be_visible(timeout=10000)
-
-    # Click Back to 3 plots
-    back_btn.click()
-    page.wait_for_selector("button:has-text('⤢ Expand')", timeout=10000)
-    expect(page.locator("button:has-text('⤢ Expand')").first).to_be_visible(timeout=10000)
+    # Click Close in the expanded overlay side panel
+    close_btn = overlay.locator("button:has-text('Close')").first
+    expect(close_btn).to_be_visible(timeout=10000)
+    close_btn.click()
+    expect(overlay).not_to_be_visible(timeout=10000)
+    page.wait_for_selector(".kabal-plot-card", timeout=10000)
+    expect(page.locator(".kabal-plot-card").first).to_be_visible(timeout=10000)
 
 
 def test_visual_smoke_cycle_table_modal_shows_visible_rows(
@@ -602,6 +620,12 @@ def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(
 ) -> None:
     """Verify that clicking 'Edit experiment info' opens a side sheet (~520px wide) with no horizontal overflow."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_row.is_visible():
+        ses_row.click()
+        page.wait_for_timeout(500)
     page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
 
     # Click 'Edit experiment info' button
@@ -636,7 +660,7 @@ def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(
         f"clientWidth={overflow_info['clientWidth']}"
     )
 
-    close_btn = page.locator("button:has-text('✕ Close')").first
+    close_btn = side_sheet.locator("button:has-text('Close')").first
     expect(close_btn).to_be_visible(timeout=10000)
     close_btn.click()
     page.wait_for_timeout(300)
@@ -778,6 +802,12 @@ def test_visual_smoke_direction_mode_selector_in_experiment_bar(
 ) -> None:
     """Verify Experiment mode control bar contains Charge / Discharge / Both selector and switches modes."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+    ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_row.is_visible():
+        ses_row.click()
+        page.wait_for_timeout(500)
     page.wait_for_selector(".kabal-exp-controls-bar", timeout=10000)
 
     # Direction selector buttons must be visible
@@ -1266,6 +1296,249 @@ def test_visual_smoke_busy_sequence_select_units_compare(
         assert info["numTraces"] == 4, f"Expected remaining traces 4, got {info['numTraces']}"
 
     run_and_assert_busy_step(_step6_action, _step6_verify, "6. Remove Exp B (ZQ3) from Compare")
+
+
+def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(
+    page: Page, app_server: str
+) -> None:
+    """Test (d): Expand = full screen: largest 4:3 area fitting viewport, side panel controls, Esc returns."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.locator(".kabal-exp-row:has-text('XCL08') button").first.click()
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+    page.wait_for_selector(".kabal-plot-card", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # 1. Click Expand button on first plot card
+    expand_btn = page.locator(".kabal-plot-card button:has-text('Expand')").first
+    expect(expand_btn).to_be_visible(timeout=10000)
+    expand_btn.click()
+
+    # 2. Verify full screen overlay is displayed
+    page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
+    overlay = page.locator(".kabal-fullscreen-overlay").first
+    expect(overlay).to_be_visible(timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # 3. Verify side controls panel with Close button pinned at top and no horizontal scrollbar
+    side_panel = page.locator(".kabal-expanded-side-panel").first
+    expect(side_panel).to_be_visible(timeout=10000)
+    close_btn = side_panel.locator(".kabal-expanded-close-btn button, button:has-text('Close')").first
+    expect(close_btn).to_be_visible(timeout=5000)
+
+    # Verify no horizontal scrollbar in side panel
+    has_horizontal_scrollbar = side_panel.evaluate("""el => {
+        const style = window.getComputedStyle(el);
+        return style.overflowX !== 'hidden' && el.scrollWidth > el.clientWidth;
+    }""")
+    assert not has_horizontal_scrollbar, "Side panel has unwanted horizontal scrollbar"
+
+    # Verify Close button is fully visible inside panel boundaries (not scrolled offscreen)
+    close_box = close_btn.bounding_box()
+    panel_box = side_panel.bounding_box()
+    assert close_box is not None and panel_box is not None
+    assert close_box["x"] >= panel_box["x"] - 2, "Close button is to the left of panel"
+    assert close_box["x"] + close_box["width"] <= panel_box["x"] + panel_box["width"] + 2, "Close button extends outside side panel"
+
+    expect(side_panel.locator("text=Cycles").first).to_be_visible(timeout=5000)
+    expect(side_panel.locator("text=Direction").first).to_be_visible(timeout=5000)
+    expect(side_panel.locator("text=Units").first).to_be_visible(timeout=5000)
+    expect(side_panel.locator("text=Plot Options").first).to_be_visible(timeout=5000)
+
+    # 4. Assert plot wrapper takes 4:3 area fitting the viewport within ±2%
+    plot_wrapper = page.locator(".kabal-expanded-plot-wrapper").first
+    expect(plot_wrapper).to_be_visible(timeout=10000)
+    box = plot_wrapper.bounding_box()
+    assert box is not None
+    assert box["width"] > 100, f"Plot wrapper width too small: {box['width']}"
+    assert box["height"] > 100, f"Plot wrapper height too small: {box['height']}"
+
+    viewport = page.viewport_size or {"width": 1280, "height": 720}
+    assert box["width"] <= viewport["width"] + 2, f"Plot width {box['width']} exceeds viewport {viewport['width']}"
+    assert box["height"] <= viewport["height"] + 2, f"Plot height {box['height']} exceeds viewport {viewport['height']}"
+
+    ratio = box["width"] / box["height"]
+    target_ratio = 4.0 / 3.0
+    rel_diff = abs(ratio - target_ratio) / target_ratio
+    assert rel_diff <= 0.02, f"Aspect ratio {ratio:.4f} not within ±2% of 4:3 ({target_ratio:.4f}), rel_diff={rel_diff:.4f}"
+
+    # 5. Change cycle with the panel stepper -> plot changes
+    side_panel.locator("button:has-text('One')").first.click()
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    cycle_lbl = side_panel.locator("text=/Cycle\\s+\\d+/").first
+    expect(cycle_lbl).to_be_visible(timeout=5000)
+    initial_cycle_txt = cycle_lbl.inner_text()
+
+    next_btn = side_panel.locator("button:has-text('›')").first
+    expect(next_btn).to_be_visible(timeout=5000)
+    next_btn.click()
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    new_cycle_txt = cycle_lbl.inner_text()
+    assert new_cycle_txt != initial_cycle_txt, f"Cycle stepper did not advance: {new_cycle_txt}"
+
+    # 6. Press Escape to return to normal view
+    page.keyboard.press("Escape")
+    expect(overlay).not_to_be_visible(timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    expect(page.locator(".kabal-plot-card").first).to_be_visible(timeout=10000)
+
+    # 7. Open again, click Close -> normal view
+    expand_btn.click()
+    expect(overlay).to_be_visible(timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    expect(close_btn).to_be_visible(timeout=5000)
+    close_btn.click()
+    expect(overlay).not_to_be_visible(timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    expect(page.locator(".kabal-plot-card").first).to_be_visible(timeout=10000)
+
+    # 8. Verify busy flag is False at the end
+    assert not page.evaluate("() => document.body.classList.contains('kabal-busy')")
+
+
+def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
+    page: Page, app_server: str
+) -> None:
+    """Verify card header layout at 1280x800 and 1920x1080:
+
+    - No two buttons/toggles overlap (bounding boxes).
+    - Every card title is visible.
+    - Expand is clickable (elementFromPoint at its center returns the Expand button).
+    """
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.locator(".kabal-exp-row:has-text('XCL08') button").first.click()
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
+    page.wait_for_selector(".kabal-plot-card", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    resolutions = [(1280, 800), (1920, 1080)]
+    for width, height in resolutions:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(500)
+
+        # 1. Assert experiment-level buttons are in summary card, not plot cards
+        summary_card = page.locator(".kabal-exp-summary-card").first
+        expect(summary_card).to_be_visible()
+        expect(summary_card.locator("button:has-text('Edit experiment info')").first).to_be_visible()
+        expect(summary_card.locator("button:has-text('Create figure')").first).to_be_visible()
+        expect(summary_card.locator("button:has-text('View cycle table')").first).to_be_visible()
+        expect(summary_card.locator("button:has-text('Add to comparison')").first).to_be_visible()
+
+        plot_cards = page.locator(".kabal-plot-card")
+        card_count = plot_cards.count()
+        assert card_count == 3, f"Expected 3 plot cards, got {card_count}"
+
+        # 2. Assert every card title is visible
+        for i in range(card_count):
+            card = plot_cards.nth(i)
+            title = card.locator("h2").first
+            expect(title).to_be_visible()
+            title_text = title.inner_text().strip()
+            assert title_text in (
+                "Voltage profile",
+                "dQ/dV",
+                "Capacity & efficiency",
+            ), f"Unexpected card title: '{title_text}'"
+            t_box = title.bounding_box()
+            assert t_box is not None and t_box["width"] > 20 and t_box["height"] > 10
+
+        # 3. Assert Expand is clickable via elementFromPoint on all cards
+        for i in range(card_count):
+            card = plot_cards.nth(i)
+            expand_btn = card.locator("button:has-text('Expand')").first
+            expect(expand_btn).to_be_visible()
+            expand_btn.scroll_into_view_if_needed()
+            page.wait_for_timeout(200)
+            btn_handle = expand_btn.element_handle()
+            assert btn_handle is not None
+            diag = page.evaluate("""btn => {
+                const rect = btn.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                let topEl = document.elementFromPoint(cx, cy);
+                
+                // Pierce shadow roots to find innermost element
+                while (topEl && topEl.shadowRoot && topEl.shadowRoot.elementFromPoint) {
+                    const inner = topEl.shadowRoot.elementFromPoint(cx, cy);
+                    if (!inner || inner === topEl) break;
+                    topEl = inner;
+                }
+
+                const root = btn.getRootNode();
+                const isShadow = root instanceof ShadowRoot;
+                const host = isShadow ? root.host : null;
+
+                const ok = btn === topEl || btn.contains(topEl) || (topEl && topEl.contains(btn)) || (host && (host === topEl || host.contains(topEl) || topEl.contains(host)));
+
+                return {
+                    ok: ok,
+                    rect: rect,
+                    cx: cx,
+                    cy: cy,
+                    isShadow: isShadow,
+                    hostTag: host ? host.tagName : null,
+                    hostClass: host ? host.className : null,
+                    topTag: topEl ? topEl.tagName : null,
+                    topClass: topEl ? topEl.className : null,
+                    topOuter: topEl ? topEl.outerHTML.slice(0, 200) : null,
+                    btnOuter: btn.outerHTML.slice(0, 150)
+                };
+            }""", btn_handle)
+            assert diag["ok"], f"Expand button in card {i} is covered by another element at {width}x{height}: {diag}"
+
+        # 4. Assert no two buttons/toggles overlap (bounding boxes)
+        overlaps = page.evaluate("""() => {
+            const container = document.querySelector('.kabal-plots-region') || document.body;
+            const items = Array.from(container.querySelectorAll(
+                '.kabal-exp-summary-card button, .kabal-exp-controls-bar button, .kabal-plot-card button, ' +
+                '.kabal-plot-card .bk-switch, .kabal-exp-controls-bar input, .kabal-plot-card input'
+            )).filter(el => {
+                const style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+            });
+
+            const collisions = [];
+            for (let i = 0; i < items.length; i++) {
+                for (let j = i + 1; j < items.length; j++) {
+                    const el1 = items[i];
+                    const el2 = items[j];
+
+                    // Adjacent buttons inside the same RadioButtonGroup touch borders
+                    const grp1 = el1.closest('.bk-btn-group');
+                    const grp2 = el2.closest('.bk-btn-group');
+                    if (grp1 && grp2 && grp1 === grp2) {
+                        continue;
+                    }
+
+                    const r1 = el1.getBoundingClientRect();
+                    const r2 = el2.getBoundingClientRect();
+
+                    const overlapX = Math.max(0, Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left));
+                    const overlapY = Math.max(0, Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top));
+
+                    if (overlapX > 1 && overlapY > 1) {
+                        collisions.push({
+                            tag1: el1.tagName,
+                            txt1: (el1.innerText || el1.className).trim().slice(0, 30),
+                            tag2: el2.tagName,
+                            txt2: (el2.innerText || el2.className).trim().slice(0, 30),
+                            overlapX: Math.round(overlapX),
+                            overlapY: Math.round(overlapY),
+                        });
+                    }
+                }
+            }
+            return collisions;
+        }""")
+        assert len(overlaps) == 0, f"Found overlapping buttons/toggles at {width}x{height}: {overlaps}"
+
 
 
 

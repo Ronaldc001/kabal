@@ -341,6 +341,7 @@ def build_profile_figure(
     title: str | None = None,
     comparison_info: list[dict[str, Any]] | None = None,
     cycle_label: str | None = None,
+    uirevision: Any = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for charge/discharge profiles.
 
@@ -616,6 +617,9 @@ def build_profile_figure(
     else:
         layout_kwargs.update({"autosize": True})
 
+    if uirevision is not None:
+        layout_kwargs["uirevision"] = uirevision
+
     fig.update_layout(**layout_kwargs)
 
     # Full box mirrored axes with inward ticks
@@ -665,7 +669,7 @@ def build_dqdv_figure(
     mode: str = "nominal",
     show_grid: bool = False,
     show_raw_overlay: bool = False,
-    show_peaks: bool = True,
+    show_peaks: bool = False,
     discharge_negative: bool = True,
     use_webgl: bool = False,
     physical_width_cm: float = 8.5,
@@ -676,6 +680,7 @@ def build_dqdv_figure(
     title: str | None = None,
     comparison_info: list[dict[str, Any]] | None = None,
     cycle_label: str | None = None,
+    uirevision: Any = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for differential capacity (dQ/dV).
 
@@ -762,6 +767,28 @@ def build_dqdv_figure(
 
     annotations: list[dict[str, Any]] = []
 
+    unique_cycles = {t.cycle for t in traces} if traces else set()
+    is_single_cycle = is_single_exp and (len(unique_cycles) == 1)
+
+    if show_peaks and not is_single_cycle and traces:
+        annotations.append(
+            {
+                "text": "Select one cycle to show peaks",
+                "showarrow": False,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.01,
+                "y": 0.05,
+                "xanchor": "left",
+                "yanchor": "bottom",
+                "bgcolor": "rgba(255, 255, 255, 0.85)",
+                "bordercolor": "#cbd5e1",
+                "borderwidth": 1,
+                "borderpad": 4,
+                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#64748b"},
+            }
+        )
+
     # 1. Raw unsmoothed overlay (if requested)
     if show_raw_overlay:
         for t in traces:
@@ -813,8 +840,8 @@ def build_dqdv_figure(
                 )
             )
 
-            # Peak markers
-            if show_peaks and t.peaks:
+            # Peak markers (only when single cycle shown)
+            if show_peaks and is_single_cycle and t.peaks:
                 p_v = [p.voltage_V for p in t.peaks]
                 p_y = [p.height for p in t.peaks]
                 fig.add_trace(
@@ -949,8 +976,8 @@ def build_dqdv_figure(
                 )
             )
 
-            # Peak markers
-            if show_peaks and t.peaks:
+            # Peak markers (only when single cycle shown)
+            if show_peaks and is_single_cycle and t.peaks:
                 p_v = [p.voltage_V for p in t.peaks]
                 p_y = [p.height for p in t.peaks]
                 fig.add_trace(
@@ -1043,6 +1070,9 @@ def build_dqdv_figure(
     else:
         layout_kwargs.update({"autosize": True})
 
+    if uirevision is not None:
+        layout_kwargs["uirevision"] = uirevision
+
     fig.update_layout(**layout_kwargs)
 
     # Full box mirrored axes with inward ticks
@@ -1103,6 +1133,7 @@ def build_efficiency_figure(
     physical_width_cm: float = 8.5,
     aspect_ratio: float = 1.33,
     is_export: bool = False,
+    uirevision: Any = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Efficiency and Cycle Summary.
 
@@ -1662,6 +1693,9 @@ def build_efficiency_figure(
         layout_config.update({"width": plot_w, "height": plot_h, "autosize": False})
     else:
         layout_config.update({"autosize": True})
+
+    if uirevision is not None:
+        layout_config["uirevision"] = uirevision
 
     fig.update_layout(**layout_config)
 

@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
 import panel as pn
+import param
 
 from kabal.core.analysis.dqdv import prepare_dqdv_series
 from kabal.core.analysis.efficiency import compute_cycle_summary
@@ -76,6 +77,138 @@ def create_plot_skeleton(label: str, height: int = 380) -> pn.pane.HTML:
     return pn.pane.HTML(html_content, sizing_mode="stretch_width", height=height, visible=False, stylesheets=[SKELETON_CSS])
 
 
+FULLSCREEN_OVERLAY_CSS = """
+:host(:not([style*="display: none"])), .kabal-fullscreen-overlay:not([style*="display: none"]) {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  z-index: 10000 !important;
+  background: #ffffff !important;
+  box-sizing: border-box !important;
+  padding: 20px !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: row !important;
+  gap: 20px !important;
+}
+
+:host([style*="display: none"]), .kabal-fullscreen-overlay[style*="display: none"] {
+  display: none !important;
+  pointer-events: none !important;
+  position: absolute !important;
+  width: 0 !important;
+  height: 0 !important;
+  z-index: -100 !important;
+}
+"""
+
+EXPANDED_SIDE_PANEL_CSS = """
+:host, :host(.kabal-expanded-side-panel), .kabal-expanded-side-panel {
+  flex: 0 0 300px !important;
+  min-width: 280px !important;
+  max-width: 320px !important;
+  width: 300px !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-right: 1px solid #e3e1dc !important;
+  padding-right: 16px !important;
+  box-sizing: border-box !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  gap: 12px !important;
+}
+"""
+
+EXPANDED_PLOT_AREA_CSS = """
+:host, :host(.kabal-expanded-plot-area), .kabal-expanded-plot-area {
+  flex: 1 1 auto !important;
+  width: calc(100vw - 360px) !important;
+  height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+"""
+
+EXPANDED_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-expanded-plot-wrapper), .kabal-expanded-plot-wrapper {
+  aspect-ratio: 4 / 3 !important;
+  width: min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3)) !important;
+  height: min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4)) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  margin: auto !important;
+}
+"""
+
+
+class ExpandBridge(pn.reactive.ReactiveHTML):
+    """Client-side JS bridge to capture Esc key and trigger Python collapse action."""
+
+    active = param.Boolean(default=False)
+    close_trigger = param.Integer(default=0)
+
+    _template = """
+    <div id="kabal-expand-bridge" style="display:none;">
+        <button id="esc_btn" style="display:none;" onclick="${_on_esc_click}"></button>
+    </div>
+    """
+
+    _scripts: ClassVar[dict[str, str]] = {
+        "active": """
+            if (state.onKeyDown) {
+                window.removeEventListener('keydown', state.onKeyDown);
+                state.onKeyDown = null;
+            }
+            if (data.active) {
+                state.onKeyDown = function(e) {
+                    if (e.key === 'Escape' || e.keyCode === 27) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (esc_btn) {
+                            esc_btn.click();
+                        }
+                        data.close_trigger = (data.close_trigger || 0) + 1;
+                    }
+                };
+                window.addEventListener('keydown', state.onKeyDown);
+            }
+        """,
+        "render": """
+            if (state.onKeyDown) {
+                window.removeEventListener('keydown', state.onKeyDown);
+                state.onKeyDown = null;
+            }
+            if (data.active) {
+                state.onKeyDown = function(e) {
+                    if (e.key === 'Escape' || e.keyCode === 27) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (esc_btn) {
+                            esc_btn.click();
+                        }
+                        data.close_trigger = (data.close_trigger || 0) + 1;
+                    }
+                };
+                window.addEventListener('keydown', state.onKeyDown);
+            }
+        """,
+    }
+
+    def _on_esc_click(self, event: Any) -> None:
+        self.close_trigger += 1
+
+
 
 class ExperimentView:
     """Experiment mode view component coordinating summary card, shared controls, and 3-plot grid."""
@@ -110,6 +243,20 @@ class ExperimentView:
         self.profiles_banner = RequirementsBanner()
         self.dqdv_banner = RequirementsBanner()
         self.efficiency_banner = RequirementsBanner()
+        self.show_grid: bool = False
+        self.show_dqdv_peaks: bool = False
+        self.dqdv_peak_prominence: float = 0.05
+        self.dqdv_max_peaks: int = 3
+        self._updating_view_controls: bool = False
+
+        self._expand_bridge = ExpandBridge()
+        self._expand_bridge.param.watch(self._on_expand_close_event, "close_trigger")
+
+        # Missing mass placeholders (same-size placeholder in the plot area)
+        self._profiles_missing_mass = self._create_missing_mass_placeholder()
+        self._dqdv_missing_mass = self._create_missing_mass_placeholder()
+        self._efficiency_missing_mass = self._create_missing_mass_placeholder()
+        self._expanded_missing_mass = self._create_missing_mass_placeholder()
 
         # Plot panes (Panel native scale_width with 4:3 aspect ratio and max_width)
         self._profiles_pane = pn.pane.Plotly(
@@ -142,13 +289,10 @@ class ExperimentView:
         self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…", height=400)
         self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…", height=300)
 
-        # Expanded view pane
+        # Expanded view pane and title
         self._expanded_plot_pane = pn.pane.Plotly(
-            sizing_mode="scale_width",
-            aspect_ratio=4.0 / 3.0,
-            max_width=1000,
-            min_height=400,
-            styles={"margin": "0 auto"},
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%"},
             config={"responsive": True, "displayModeBar": "hover"},
         )
         self._expanded_title_pane = pn.pane.HTML("<h3>Expanded Plot</h3>")
@@ -188,7 +332,7 @@ class ExperimentView:
             title="Voltage profile",
             plot_key="profiles",
             plot_pane=self._profiles_pane,
-            banner_pane=self.profiles_banner.panel(),
+            missing_mass_pane=self._profiles_missing_mass,
             loading_pane=self._profiles_loading,
             is_row2=False,
         )
@@ -196,7 +340,7 @@ class ExperimentView:
             title="dQ/dV",
             plot_key="dqdv",
             plot_pane=self._dqdv_pane,
-            banner_pane=self.dqdv_banner.panel(),
+            missing_mass_pane=self._dqdv_missing_mass,
             loading_pane=self._dqdv_loading,
             is_row2=False,
         )
@@ -204,7 +348,7 @@ class ExperimentView:
             title="Capacity & efficiency",
             plot_key="efficiency",
             plot_pane=self._efficiency_pane,
-            banner_pane=self.efficiency_banner.panel(),
+            missing_mass_pane=self._efficiency_missing_mass,
             loading_pane=self._efficiency_loading,
             is_row2=True,
         )
@@ -221,13 +365,22 @@ class ExperimentView:
         self._actions_bar_pane = pn.Row(
             sizing_mode="stretch_width",
             visible=False,
-            margin=(16, 0, 0, 0),
-            styles={"gap": "12px", "align-items": "center"},
+            margin=0,
         )
-        self._expanded_container = pn.Column(
-            sizing_mode="stretch_width",
+        self._expanded_container = pn.Row(
+            sizing_mode="stretch_both",
             visible=False,
             margin=(0, 0, 0, 0),
+            css_classes=["kabal-expanded-container-hidden"],
+            styles={
+                "display": "none",
+                "position": "static",
+                "width": "0px",
+                "height": "0px",
+                "z-index": "-10000",
+                "pointer-events": "none",
+                "visibility": "hidden",
+            },
         )
 
         # Empty state placeholder
@@ -244,7 +397,6 @@ class ExperimentView:
             self._placeholder_pane,
             self._summary_card_pane,
             self._grid_flex,
-            self._actions_bar_pane,
             self._expanded_container,
             sizing_mode="stretch_both",
             css_classes=["kabal-plots-region", "kabal-plots-scroll-container"],
@@ -290,6 +442,10 @@ class ExperimentView:
     def panel(self) -> pn.Column:
         """Return the top-level viewable component for Experiment mode."""
         return self._main_container
+
+    def _on_expand_close_event(self, _event: Any) -> None:
+        if self.expanded_plot_key is not None:
+            self.collapse_expanded_plot()
 
     def set_catalog(self, catalog: CatalogManager | None) -> None:
         """Update the active catalog manager."""
@@ -393,17 +549,24 @@ class ExperimentView:
     def _update_cycle_bounds(self, df: pd.DataFrame | None) -> None:
         """Determine available cycles from the dataframe."""
         if df is not None and "cycle" in df.columns and len(df) > 0:
-            cycles = [int(c) for c in df["cycle"].dropna().unique() if c > 0]
+            if "half_cycle" in df.columns:
+                active_df = df[df["half_cycle"] > 0]
+                cycles = [int(c) for c in active_df["cycle"].dropna().unique() if c >= 0]
+            else:
+                cycles = [int(c) for c in df["cycle"].dropna().unique() if c > 0]
             self.available_cycles = sorted(cycles)
             if self.available_cycles:
                 self.max_available_cycle = max(self.available_cycles)
+                min_c = min(self.available_cycles)
             else:
                 self.max_available_cycle = 1
+                min_c = 1
         else:
             self.available_cycles = []
             self.max_available_cycle = 1
+            min_c = 1
 
-        self.current_single_cycle = min(self.current_single_cycle, self.max_available_cycle)
+        self.current_single_cycle = max(min_c, min(self.current_single_cycle, self.max_available_cycle))
 
         self._cycle_stepper_label.object = (
             f"<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>"
@@ -549,8 +712,8 @@ class ExperimentView:
             button_type="default",
             width=180,
             css_classes=["kabal-btn-secondary", "kabal-edit-exp-btn"],
-            margin=(14, 0, 0, 0),
-            align="start",
+            margin=0,
+            align="center",
             styles={"font-weight": "600"},
         )
         if self.on_edit_experiment_requested:
@@ -642,6 +805,65 @@ class ExperimentView:
             margin=0,
         )
 
+        unconfirmed_updates: dict[str, Any] = {}
+        if mass_g is not None and mass_g > 0 and not mass_conf:
+            unconfirmed_updates["active_mass_confirmed"] = True
+        if area_cm2 is not None and area_cm2 > 0 and not area_conf:
+            unconfirmed_updates["area_confirmed"] = True
+        if theo_cap is not None and theo_cap > 0 and not theo_conf:
+            unconfirmed_updates["theoretical_capacity_confirmed"] = True
+        nom_cap = exp.get("nominal_capacity_mAh")
+        if nom_cap is not None and nom_cap > 0 and not bool(exp.get("nominal_capacity_confirmed")):
+            unconfirmed_updates["nominal_capacity_confirmed"] = True
+
+        actions_list: list[pn.viewable.Viewable] = [edit_btn]
+        if unconfirmed_updates:
+            confirm_btn = pn.widgets.Button(
+                name="Confirm",
+                button_type="default",
+                width=85,
+                css_classes=["kabal-btn-secondary", "kabal-confirm-btn"],
+                margin=0,
+                align="center",
+                styles={
+                    "font-weight": "600",
+                    "background": "#fef9c3",
+                    "color": "#854d0e",
+                    "border": "1px solid #facc15",
+                    "cursor": "pointer",
+                    "border-radius": "6px",
+                },
+            )
+
+            def _on_confirm(_e: Any) -> None:
+                if get_busy_controller().is_busy:
+                    return
+
+                def _do_confirm() -> None:
+                    if not self.catalog or not self.active_experiment_id:
+                        return
+                    self.catalog.update_experiment(self.active_experiment_id, **unconfirmed_updates)
+                    self.refresh()
+                    if self.on_view_settings_changed:
+                        self.on_view_settings_changed()
+
+                run_busy(_do_confirm, label="Confirming values…")
+
+            confirm_btn.on_click(_on_confirm)
+            actions_list.append(confirm_btn)
+
+        actions_list.extend([
+            self._create_fig_btn,
+            self._view_table_btn,
+            self._add_comp_btn,
+        ])
+
+        actions_row = pn.Row(
+            *actions_list,
+            styles={"gap": "10px", "align-items": "center", "flex-wrap": "wrap"},
+            margin=0,
+        )
+
         def _apply_summary() -> None:
             self._summary_card_pane.clear()
             self._summary_card_pane.extend([
@@ -649,7 +871,7 @@ class ExperimentView:
                 pn.Spacer(height=12),
                 metrics_col,
                 pn.Spacer(height=14),
-                edit_btn,
+                actions_row,
             ])
 
         _safe_execute(_apply_summary)
@@ -667,8 +889,19 @@ class ExperimentView:
         )
 
         def on_cycle_mode_change(event: Any) -> None:
+            if self._updating_view_controls:
+                return
             self.cycle_mode = event.new
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_cycle_mode_btn"):
+                    self._exp_cycle_mode_btn.value = event.new
+            finally:
+                self._updating_view_controls = False
             self._update_cycle_stepper_visibility()
+            if hasattr(self, "_exp_stepper_box"):
+                self._exp_stepper_box.visible = (self.cycle_mode == "One")
+                self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
             run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
@@ -695,9 +928,11 @@ class ExperimentView:
         )
 
         def on_prev(_e: Any) -> None:
-            if self.current_single_cycle > 1:
+            min_avail = self.available_cycles[0] if self.available_cycles else 1
+            if self.current_single_cycle > min_avail:
                 self.current_single_cycle -= 1
                 self._update_cycle_stepper_label()
+                self._sync_stepper_labels()
                 if self.on_view_settings_changed:
                     self.on_view_settings_changed()
                 run_busy(lambda: self._rerender_active_plots(), label="Updating cycle…")
@@ -706,6 +941,7 @@ class ExperimentView:
             if self.current_single_cycle < self.max_available_cycle:
                 self.current_single_cycle += 1
                 self._update_cycle_stepper_label()
+                self._sync_stepper_labels()
                 if self.on_view_settings_changed:
                     self.on_view_settings_changed()
                 run_busy(lambda: self._rerender_active_plots(), label="Updating cycle…")
@@ -730,7 +966,15 @@ class ExperimentView:
         )
 
         def on_pick_change(event: Any) -> None:
+            if self._updating_view_controls:
+                return
             self.pick_cycle_spec = event.new.strip()
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_pick_input"):
+                    self._exp_pick_input.value = self.pick_cycle_spec
+            finally:
+                self._updating_view_controls = False
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
             run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
@@ -748,6 +992,8 @@ class ExperimentView:
         )
 
         def on_unit_change(event: Any) -> None:
+            if self._updating_view_controls:
+                return
             val = event.new
             if val == "mAh":
                 self.capacity_mode = "nominal"
@@ -755,6 +1001,12 @@ class ExperimentView:
                 self.capacity_mode = "specific"
             elif val == "mAh/cm²":
                 self.capacity_mode = "areal"
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_unit_mode_btn"):
+                    self._exp_unit_mode_btn.value = val
+            finally:
+                self._updating_view_controls = False
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
             run_busy(lambda: self.refresh(), label="Computing capacity…")
@@ -772,7 +1024,15 @@ class ExperimentView:
         )
 
         def on_direction_change(event: Any) -> None:
+            if self._updating_view_controls:
+                return
             self.direction_mode = event.new
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_direction_mode_btn"):
+                    self._exp_direction_mode_btn.value = event.new
+            finally:
+                self._updating_view_controls = False
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
             run_busy(lambda: self._rerender_active_plots(), label="Computing dQ/dV…")
@@ -828,42 +1088,42 @@ class ExperimentView:
             self._pick_input.value = self.pick_cycle_spec
 
     def _init_actions_bar(self) -> None:
-        """Initialize the bottom actions bar matching mockup 1."""
-        create_fig_btn = pn.widgets.Button(
+        """Initialize experiment-level action buttons."""
+        self._create_fig_btn = pn.widgets.Button(
             name="Create figure",
             button_type="primary",
-            width=140,
-            css_classes=["kabal-btn-primary"],
+            width=130,
+            margin=0,
+            css_classes=["kabal-btn-primary", "kabal-create-fig-btn"],
+            styles={"font-weight": "600"},
         )
-        view_table_btn = pn.widgets.Button(
+        self._view_table_btn = pn.widgets.Button(
             name="View cycle table",
             button_type="default",
-            width=150,
-            css_classes=["kabal-btn-secondary"],
+            width=140,
+            margin=0,
+            css_classes=["kabal-btn-secondary", "kabal-view-table-btn"],
+            styles={"font-weight": "600"},
         )
-        add_comp_btn = pn.widgets.Button(
+        self._add_comp_btn = pn.widgets.Button(
             name="Add to comparison",
             button_type="default",
-            width=170,
-            css_classes=["kabal-btn-secondary"],
+            width=160,
+            margin=0,
+            css_classes=["kabal-btn-secondary", "kabal-add-comp-btn"],
+            styles={"font-weight": "600"},
         )
 
         if self.on_create_figure_requested:
-            create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
+            self._create_fig_btn.on_click(lambda _e: self.on_create_figure_requested())
 
-        view_table_btn.on_click(lambda _e: run_busy(self._trigger_view_cycle_table, label="Loading cycle table…"))
+        self._view_table_btn.on_click(lambda _e: run_busy(self._trigger_view_cycle_table, label="Loading cycle table…"))
 
         def on_add_comp(_e: Any) -> None:
             if self.active_experiment_id and self.on_add_to_comparison:
                 self.on_add_to_comparison(self.active_experiment_id)
 
-        add_comp_btn.on_click(on_add_comp)
-
-        self._actions_bar_pane.extend([
-            create_fig_btn,
-            view_table_btn,
-            add_comp_btn,
-        ])
+        self._add_comp_btn.on_click(on_add_comp)
 
     def _update_cycle_stepper_visibility(self) -> None:
         """Toggle cycle stepper or picker input visibility."""
@@ -879,53 +1139,461 @@ class ExperimentView:
 
     def _update_cycle_stepper_label(self) -> None:
         """Update the text label between the stepper buttons."""
-        self._cycle_stepper_label.object = (
-            f"<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>"
+        self._sync_stepper_labels()
+
+    def _sync_stepper_labels(self) -> None:
+        """Keep stepper labels in sync across main controls and expanded side panel."""
+        lbl_text = (
+            f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>"
             f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
+        )
+        self._cycle_stepper_label.object = lbl_text
+        if hasattr(self, "_exp_cycle_label"):
+            self._exp_cycle_label.object = lbl_text
+
+    def _create_missing_mass_placeholder(self) -> pn.Column:
+        """Create same-size placeholder when specific capacity is selected without active mass."""
+        msg_html = (
+            "<div style='text-align: center; padding: 16px;'>"
+            "<div style='font-size: 32px; margin-bottom: 8px;'>⚖️</div>"
+            "<div style='font-size: 16px; font-weight: 600; color: #1c1d1f; margin-bottom: 4px;'>Needs active mass</div>"
+            "<div style='font-size: 13px; color: #64748b; max-width: 260px; margin: 0 auto 12px auto;'>"
+            "Specific capacity (mAh/g) requires active mass."
+            "</div>"
+            "</div>"
+        )
+        add_mass_btn = pn.widgets.Button(
+            name="Add mass",
+            button_type="primary",
+            width=110,
+            css_classes=["kabal-btn-primary", "kabal-add-mass-btn"],
+            styles={"font-weight": "600"},
+            margin=0,
+        )
+
+        def _on_add_mass(_e: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
+            if self.on_edit_experiment_requested:
+                self.on_edit_experiment_requested("mass")
+
+        add_mass_btn.on_click(_on_add_mass)
+
+        return pn.Column(
+            pn.pane.HTML(msg_html, margin=0),
+            add_mass_btn,
+            sizing_mode="scale_width",
+            aspect_ratio=4.0 / 3.0,
+            max_width=720,
+            min_height=300,
+            align="center",
+            css_classes=["kabal-missing-mass-placeholder"],
+            visible=False,
+            margin=(0, 0, 0, 0),
         )
 
     def _init_expanded_container(self) -> None:
-        """Initialize the expanded plot view."""
-        collapse_btn = pn.widgets.Button(
-            name="⤡ Back to 3 plots",
-            button_type="primary",
-            width=160,
-        )
-
-        def on_collapse(_e: Any) -> None:
-            def _do_collapse() -> None:
-                self.expanded_plot_key = None
-                def _apply():
-                    self._grid_flex.visible = True
-                    self._actions_bar_pane.visible = True
-                    self._expanded_container.visible = False
-                _safe_execute(_apply)
-            run_busy(_do_collapse, label="Restoring 3 plots…")
-
-        collapse_btn.on_click(on_collapse)
-
-        header_row = pn.Row(
-            self._expanded_title_pane,
-            pn.Spacer(),
-            collapse_btn,
+        """Initialize the full-screen expanded plot view with side controls panel."""
+        self._expanded_close_btn = pn.widgets.Button(
+            name="✕ Close",
+            button_type="default",
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(0, 0, 10, 0),
+            height=36,
+            css_classes=["kabal-expanded-close-btn", "kabal-btn-secondary"],
+            styles={"font-weight": "600", "width": "100%"},
+        )
+        self._expanded_close_btn.on_click(lambda _e: self.collapse_expanded_plot())
+
+        self._expanded_title_pane = pn.pane.HTML(
+            "<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>Expanded Plot</h3>",
+            sizing_mode="stretch_width",
+            margin=0,
         )
 
-        self._expanded_container.extend([
-            header_row,
+        divider = pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width")
+
+        # 1. Expanded cycles controls
+        self._exp_cycle_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Cycles",
+            options=["All", "One", "Pick..."],
+            value=self.cycle_mode,
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._exp_prev_cycle_btn = pn.widgets.Button(name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
+        self._exp_next_cycle_btn = pn.widgets.Button(name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
+        self._exp_cycle_label = pn.pane.HTML(
+            f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>",
+            margin=(6, 0, 0, 0),
+        )
+        self._exp_stepper_box = pn.Row(
+            self._exp_prev_cycle_btn,
+            self._exp_cycle_label,
+            self._exp_next_cycle_btn,
+            visible=(self.cycle_mode == "One"),
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "justify-content": "space-between"},
+            margin=0,
+        )
+        self._exp_pick_input = pn.widgets.TextInput(
+            placeholder="e.g. 1, 2, 5 or 1-5",
+            value=self.pick_cycle_spec,
+            sizing_mode="stretch_width",
+            visible=(self.cycle_mode == "Pick..."),
+            margin=0,
+        )
+
+        def _on_exp_cycle_mode(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.cycle_mode = event.new
+            self._updating_view_controls = True
+            try:
+                self._cycle_mode_btn.value = event.new
+            finally:
+                self._updating_view_controls = False
+            self._update_cycle_stepper_visibility()
+            self._exp_stepper_box.visible = (self.cycle_mode == "One")
+            self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
+            run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
+
+        self._exp_cycle_mode_btn.param.watch(_on_exp_cycle_mode, "value")
+
+        def _on_exp_prev(_e: Any) -> None:
+            min_avail = self.available_cycles[0] if self.available_cycles else 1
+            if self.current_single_cycle > min_avail:
+                self.current_single_cycle -= 1
+                self._update_cycle_stepper_label()
+                self._sync_stepper_labels()
+                if self.on_view_settings_changed:
+                    self.on_view_settings_changed()
+                run_busy(lambda: self._rerender_active_plots(), label="Updating cycle…")
+
+        def _on_exp_next(_e: Any) -> None:
+            if self.current_single_cycle < self.max_available_cycle:
+                self.current_single_cycle += 1
+                self._update_cycle_stepper_label()
+                self._sync_stepper_labels()
+                if self.on_view_settings_changed:
+                    self.on_view_settings_changed()
+                run_busy(lambda: self._rerender_active_plots(), label="Updating cycle…")
+
+        self._exp_prev_cycle_btn.on_click(_on_exp_prev)
+        self._exp_next_cycle_btn.on_click(_on_exp_next)
+
+        def _on_exp_pick(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.pick_cycle_spec = event.new.strip()
+            self._updating_view_controls = True
+            try:
+                self._pick_input.value = self.pick_cycle_spec
+            finally:
+                self._updating_view_controls = False
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
+            run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
+
+        self._exp_pick_input.param.watch(_on_exp_pick, "value")
+
+        # 2. Expanded direction controls
+        self._exp_direction_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Direction",
+            options=["Charge", "Discharge", "Both"],
+            value=self.direction_mode,
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def _on_exp_direction(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.direction_mode = event.new
+            self._updating_view_controls = True
+            try:
+                self._direction_mode_btn.value = event.new
+            finally:
+                self._updating_view_controls = False
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
+            run_busy(lambda: self._rerender_active_plots(), label="Updating direction…")
+
+        self._exp_direction_mode_btn.param.watch(_on_exp_direction, "value")
+
+        # 3. Expanded units controls
+        unit_val = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+        self._exp_unit_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Units",
+            options=["mAh", "mAh/g", "mAh/cm²"],
+            value=unit_val,
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def _on_exp_unit(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            val = event.new
+            if val == "mAh":
+                self.capacity_mode = "nominal"
+            elif val == "mAh/g":
+                self.capacity_mode = "specific"
+            elif val == "mAh/cm²":
+                self.capacity_mode = "areal"
+            self._updating_view_controls = True
+            try:
+                self._unit_mode_btn.value = val
+            finally:
+                self._updating_view_controls = False
+            if self.on_view_settings_changed:
+                self.on_view_settings_changed()
+            run_busy(lambda: self.refresh(), label="Computing capacity…")
+
+        self._exp_unit_mode_btn.param.watch(_on_exp_unit, "value")
+
+        # 4. Plot options (Show grid)
+        self._exp_grid_checkbox = pn.widgets.Checkbox(name="Show grid", value=self.show_grid)
+
+        def _on_exp_grid(event: Any) -> None:
+            self.show_grid = event.new
+            run_busy(lambda: self._rerender_active_plots(), label="Updating grid…")
+
+        self._exp_grid_checkbox.param.watch(_on_exp_grid, "value")
+
+        # 5. Peak controls
+        self._exp_show_peaks_toggle = pn.widgets.Switch(
+            name="Peaks",
+            value=self.show_dqdv_peaks,
+            width=40,
+            align="center",
+            margin=0,
+            css_classes=["kabal-peaks-switch"],
+        )
+        exp_peaks_label = pn.pane.HTML(
+            "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
+            align="center",
+            margin=0,
+        )
+        exp_peaks_toggle_row = pn.Row(
+            exp_peaks_label,
+            self._exp_show_peaks_toggle,
+            styles={"align-items": "center", "gap": "8px", "cursor": "pointer"},
+            align="center",
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-peaks-toggle-box"],
+        )
+        self._exp_prom_slider = pn.widgets.FloatSlider(
+            name="Min prominence",
+            start=0.01,
+            end=0.20,
+            step=0.01,
+            value=self.dqdv_peak_prominence,
+            sizing_mode="stretch_width",
+            visible=self.show_dqdv_peaks,
+            margin=(0, 0, 4, 0),
+        )
+        self._exp_max_peaks_slider = pn.widgets.IntSlider(
+            name="Max peaks / trace",
+            start=1,
+            end=10,
+            step=1,
+            value=self.dqdv_max_peaks,
+            sizing_mode="stretch_width",
+            visible=self.show_dqdv_peaks,
+            margin=(0, 0, 4, 0),
+        )
+        self._exp_peaks_table_pane = pn.Column(sizing_mode="stretch_width")
+        self._exp_peaks_card = pn.Card(
+            self._exp_peaks_table_pane,
+            title="Peak tracking",
+            collapsed=False,
+            sizing_mode="stretch_width",
+            visible=self.show_dqdv_peaks,
+            margin=(0, 0, 8, 0),
+        )
+
+        def _on_exp_peaks_toggle(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.show_dqdv_peaks = bool(event.new)
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_card_dqdv_peaks_toggle"):
+                    self._card_dqdv_peaks_toggle.value = self.show_dqdv_peaks
+            finally:
+                self._updating_view_controls = False
+            self._exp_prom_slider.visible = self.show_dqdv_peaks
+            self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
+            self._exp_peaks_card.visible = self.show_dqdv_peaks
+            if hasattr(self, "_card_dqdv_prom_slider"):
+                self._card_dqdv_prom_slider.visible = self.show_dqdv_peaks
+            if hasattr(self, "_card_dqdv_max_peaks_slider"):
+                self._card_dqdv_max_peaks_slider.visible = self.show_dqdv_peaks
+            if hasattr(self, "_card_dqdv_params_row"):
+                self._card_dqdv_params_row.visible = self.show_dqdv_peaks
+            run_busy(lambda: self._rerender_active_plots(), label="Updating peaks…")
+
+        self._exp_show_peaks_toggle.param.watch(_on_exp_peaks_toggle, "value")
+
+        def _on_exp_prom_change(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.dqdv_peak_prominence = float(event.new)
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_card_dqdv_prom_slider"):
+                    self._card_dqdv_prom_slider.value = self.dqdv_peak_prominence
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._rerender_active_plots(), label="Updating prominence…")
+
+        self._exp_prom_slider.param.watch(_on_exp_prom_change, "value")
+
+        def _on_exp_max_peaks_change(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.dqdv_max_peaks = int(event.new)
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_card_dqdv_max_peaks_slider"):
+                    self._card_dqdv_max_peaks_slider.value = self.dqdv_max_peaks
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._rerender_active_plots(), label="Updating max peaks…")
+
+        self._exp_max_peaks_slider.param.watch(_on_exp_max_peaks_change, "value")
+
+        self._exp_peaks_box = pn.Column(
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Peak Detection</div>", margin=0),
+            exp_peaks_toggle_row,
+            self._exp_prom_slider,
+            self._exp_max_peaks_slider,
+            self._exp_peaks_card,
+            sizing_mode="stretch_width",
+            visible=False,
+            margin=0,
+        )
+
+        side_panel = pn.Column(
+            self._expanded_close_btn,
+            self._expanded_title_pane,
+            divider,
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Cycles</div>", margin=0),
+            self._exp_cycle_mode_btn,
+            self._exp_stepper_box,
+            self._exp_pick_input,
+            pn.Spacer(height=8),
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Direction</div>", margin=0),
+            self._exp_direction_mode_btn,
+            pn.Spacer(height=8),
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Units</div>", margin=0),
+            self._exp_unit_mode_btn,
+            pn.Spacer(height=8),
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Plot Options</div>", margin=0),
+            self._exp_grid_checkbox,
+            self._exp_peaks_box,
+            self._expand_bridge,
+            css_classes=["kabal-expanded-side-panel"],
+            stylesheets=[EXPANDED_SIDE_PANEL_CSS],
+            styles={
+                "flex": "0 0 300px",
+                "min-width": "280px",
+                "max-width": "320px",
+                "width": "300px",
+                "height": "100%",
+                "display": "flex",
+                "flex-direction": "column",
+                "border-right": "1px solid #e3e1dc",
+                "padding-right": "16px",
+                "box-sizing": "border-box",
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "gap": "12px",
+            },
+            margin=0,
+        )
+
+        # Plot wrapper and area
+        self._expanded_plot_wrapper = pn.Column(
             self._expanded_plot_pane,
+            self._expanded_missing_mass,
+            css_classes=["kabal-expanded-plot-wrapper"],
+            stylesheets=[EXPANDED_PLOT_WRAPPER_CSS],
+            styles={
+                "aspect-ratio": "4 / 3",
+                "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
+                "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
+                "max-width": "100%",
+                "max-height": "100%",
+                "display": "flex",
+                "align-items": "center",
+                "justify-content": "center",
+                "box-sizing": "border-box",
+                "margin": "auto",
+            },
+            margin=0,
+        )
+        plot_area = pn.Column(
+            self._expanded_plot_wrapper,
+            css_classes=["kabal-expanded-plot-area"],
+            stylesheets=[EXPANDED_PLOT_AREA_CSS],
+            styles={
+                "flex": "1 1 auto",
+                "width": "calc(100vw - 360px)",
+                "height": "100%",
+                "display": "flex",
+                "align-items": "center",
+                "justify-content": "center",
+                "overflow": "hidden",
+                "box-sizing": "border-box",
+            },
+            sizing_mode="stretch_both",
+            margin=0,
+        )
+
+        self._expanded_container.clear()
+        self._expanded_container.extend([
+            side_panel,
+            plot_area,
         ])
 
     def _expand_plot(self, plot_key: str, title: str) -> None:
-        """Switch to expanded single-plot view for the chosen plot."""
+        """Switch to full screen expanded single-plot view for the chosen plot."""
         def _do_expand() -> None:
             self.expanded_plot_key = plot_key
-            def _apply():
-                self._expanded_title_pane.object = f"<h2 style='margin:0; font-size:18px; font-weight:700; color:#1c1d1f;'>{title} (Expanded)</h2>"
+            self._expand_bridge.active = True
 
-                # Copy the plotly figure object to the expanded pane
+            def _apply():
+                self._expanded_title_pane.object = f"<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>{title} (Expanded)</h3>"
+                self._updating_view_controls = True
+                try:
+                    self._exp_cycle_mode_btn.value = self.cycle_mode
+                    self._exp_direction_mode_btn.value = self.direction_mode
+                    unit_val = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+                    self._exp_unit_mode_btn.value = unit_val
+                    self._exp_pick_input.value = self.pick_cycle_spec
+                    self._exp_show_peaks_toggle.value = self.show_dqdv_peaks
+                    self._exp_prom_slider.value = self.dqdv_peak_prominence
+                    self._exp_max_peaks_slider.value = self.dqdv_max_peaks
+                finally:
+                    self._updating_view_controls = False
+
+                self._exp_stepper_box.visible = (self.cycle_mode == "One")
+                self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
+                self._sync_stepper_labels()
+                self._exp_grid_checkbox.value = self.show_grid
+
+                self._exp_peaks_box.visible = (plot_key == "dqdv")
+                self._exp_prom_slider.visible = self.show_dqdv_peaks
+                self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
+                self._exp_peaks_card.visible = self.show_dqdv_peaks
+
+                # Copy current figure
                 if plot_key == "profiles":
                     fig = self._profiles_pane.object
                 elif plot_key == "dqdv":
@@ -937,12 +1605,63 @@ class ExperimentView:
                     fig.update_layout(autosize=True)
                     self._expanded_plot_pane.object = fig
 
+                self._expanded_container.styles = {
+                    "position": "fixed",
+                    "top": "0",
+                    "left": "0",
+                    "width": "100vw",
+                    "height": "100vh",
+                    "z-index": "10000",
+                    "background": "#ffffff",
+                    "box-sizing": "border-box",
+                    "padding": "20px",
+                    "margin": "0",
+                    "overflow": "hidden",
+                    "display": "flex",
+                    "flex-direction": "row",
+                    "gap": "20px",
+                    "pointer-events": "auto",
+                    "visibility": "visible",
+                }
+                self._expanded_container.css_classes = ["kabal-fullscreen-overlay"]
                 self._grid_flex.visible = False
                 self._actions_bar_pane.visible = False
+                self._control_bar_pane.visible = False
+                self._summary_card_pane.visible = False
                 self._expanded_container.visible = True
+
             _safe_execute(_apply)
+            self._rerender_active_plots()
 
         run_busy(_do_expand, label="Expanding plot…")
+
+    def collapse_expanded_plot(self) -> None:
+        """Collapse full screen expanded plot back to 3-plot grid."""
+        def _do_collapse() -> None:
+            self.expanded_plot_key = None
+            self._expand_bridge.active = False
+
+            def _apply():
+                self._expanded_container.visible = False
+                self._expanded_container.css_classes = ["kabal-expanded-container-hidden"]
+                self._expanded_container.styles = {
+                    "display": "none",
+                    "position": "static",
+                    "width": "0px",
+                    "height": "0px",
+                    "z-index": "-10000",
+                    "pointer-events": "none",
+                    "visibility": "hidden",
+                }
+                self._grid_flex.visible = True
+                self._actions_bar_pane.visible = True
+                self._control_bar_pane.visible = True
+                self._summary_card_pane.visible = True
+
+            _safe_execute(_apply)
+            self._rerender_active_plots()
+
+        run_busy(_do_collapse, label="Restoring 3 plots…")
 
     def _render_all_plots(self, df: pd.DataFrame | None, exp: dict[str, Any]) -> None:
         """Compute and render all three plots."""
@@ -953,15 +1672,24 @@ class ExperimentView:
         title: str,
         plot_key: str,
         plot_pane: pn.pane.Plotly,
-        banner_pane: pn.viewable.Viewable,
+        missing_mass_pane: pn.Column,
         loading_pane: pn.pane.HTML | None = None,
         is_row2: bool = False,
     ) -> pn.Column:
         """Build a responsive card for one of the three plots matching Clean Laboratory mockup."""
+        # Title (left)
+        title_pane = pn.pane.HTML(
+            f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>{title}</h2>",
+            align="center",
+            margin=0,
+            css_classes=["kabal-plot-card-title"],
+        )
+
         expand_btn = pn.widgets.Button(
             name="⤢ Expand",
             button_type="default",
             width=85,
+            css_classes=["kabal-expand-btn"],
             styles={
                 "font-size": "14px",
                 "font-weight": "500",
@@ -971,21 +1699,145 @@ class ExperimentView:
                 "cursor": "pointer",
                 "padding": "4px 8px",
             },
+            align="center",
+            margin=0,
         )
         expand_btn.on_click(lambda _e, k=plot_key, t=title: self._expand_plot(k, t))
 
+        if plot_key == "dqdv":
+            self._card_dqdv_peaks_toggle = pn.widgets.Switch(
+                name="Peaks",
+                value=self.show_dqdv_peaks,
+                width=40,
+                align="center",
+                margin=0,
+                css_classes=["kabal-peaks-switch"],
+            )
+            peaks_label = pn.pane.HTML(
+                "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
+                align="center",
+                margin=0,
+            )
+            peaks_toggle_box = pn.Row(
+                peaks_label,
+                self._card_dqdv_peaks_toggle,
+                styles={"align-items": "center", "gap": "6px", "cursor": "pointer"},
+                align="center",
+                margin=0,
+                css_classes=["kabal-peaks-toggle-box"],
+            )
+            right_controls = pn.Row(
+                peaks_toggle_box,
+                expand_btn,
+                styles={"align-items": "center", "gap": "12px"},
+                align="center",
+                margin=0,
+            )
+        else:
+            right_controls = pn.Row(
+                expand_btn,
+                styles={"align-items": "center"},
+                align="center",
+                margin=0,
+            )
+
         card_header = pn.Row(
-            pn.pane.HTML(f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f;'>{title}</h2>"),
+            title_pane,
             pn.Spacer(),
-            expand_btn,
+            right_controls,
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
-            margin=(0, 0, 10, 0),
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-plot-card-header"],
         )
 
-        elements: list[pn.viewable.Viewable] = [card_header, banner_pane]
+        elements: list[pn.viewable.Viewable] = [card_header]
+        if plot_key == "dqdv":
+            self._card_dqdv_prom_slider = pn.widgets.FloatSlider(
+                name="Min prominence",
+                start=0.01,
+                end=0.20,
+                step=0.01,
+                value=self.dqdv_peak_prominence,
+                width=140,
+                visible=self.show_dqdv_peaks,
+                margin=0,
+            )
+            self._card_dqdv_max_peaks_slider = pn.widgets.IntSlider(
+                name="Max peaks / trace",
+                start=1,
+                end=10,
+                step=1,
+                value=self.dqdv_max_peaks,
+                width=130,
+                visible=self.show_dqdv_peaks,
+                margin=0,
+            )
+
+            def _on_card_peaks_toggle(event: Any) -> None:
+                if self._updating_view_controls:
+                    return
+                self.show_dqdv_peaks = bool(event.new)
+                self._updating_view_controls = True
+                try:
+                    if hasattr(self, "_exp_show_peaks_toggle"):
+                        self._exp_show_peaks_toggle.value = self.show_dqdv_peaks
+                finally:
+                    self._updating_view_controls = False
+                self._card_dqdv_prom_slider.visible = self.show_dqdv_peaks
+                self._card_dqdv_max_peaks_slider.visible = self.show_dqdv_peaks
+                self._card_dqdv_params_row.visible = self.show_dqdv_peaks
+                if hasattr(self, "_exp_prom_slider"):
+                    self._exp_prom_slider.visible = self.show_dqdv_peaks
+                if hasattr(self, "_exp_max_peaks_slider"):
+                    self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
+                if hasattr(self, "_exp_peaks_card"):
+                    self._exp_peaks_card.visible = self.show_dqdv_peaks
+                run_busy(lambda: self._rerender_active_plots(), label="Updating peaks…")
+
+            self._card_dqdv_peaks_toggle.param.watch(_on_card_peaks_toggle, "value")
+
+            def _on_card_prom_change(event: Any) -> None:
+                if self._updating_view_controls:
+                    return
+                self.dqdv_peak_prominence = float(event.new)
+                self._updating_view_controls = True
+                try:
+                    if hasattr(self, "_exp_prom_slider"):
+                        self._exp_prom_slider.value = self.dqdv_peak_prominence
+                finally:
+                    self._updating_view_controls = False
+                run_busy(lambda: self._rerender_active_plots(), label="Updating prominence…")
+
+            self._card_dqdv_prom_slider.param.watch(_on_card_prom_change, "value")
+
+            def _on_card_max_peaks_change(event: Any) -> None:
+                if self._updating_view_controls:
+                    return
+                self.dqdv_max_peaks = int(event.new)
+                self._updating_view_controls = True
+                try:
+                    if hasattr(self, "_exp_max_peaks_slider"):
+                        self._exp_max_peaks_slider.value = self.dqdv_max_peaks
+                finally:
+                    self._updating_view_controls = False
+                run_busy(lambda: self._rerender_active_plots(), label="Updating max peaks…")
+
+            self._card_dqdv_max_peaks_slider.param.watch(_on_card_max_peaks_change, "value")
+
+            self._card_dqdv_params_row = pn.Row(
+                self._card_dqdv_prom_slider,
+                self._card_dqdv_max_peaks_slider,
+                visible=self.show_dqdv_peaks,
+                styles={"align-items": "center", "gap": "16px", "padding": "2px 0 6px 0"},
+                margin=(0, 0, 8, 0),
+                css_classes=["kabal-dqdv-card-params-row"],
+            )
+            elements.append(self._card_dqdv_params_row)
+
         if loading_pane is not None:
             elements.append(loading_pane)
+        elements.append(missing_mass_pane)
         elements.append(plot_pane)
 
         card_styles = {
@@ -1052,6 +1904,15 @@ class ExperimentView:
         cell_role = exp.get("cell_role", "active")
         active_ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
 
+        needs_mass = (
+            self.capacity_mode == "specific"
+            and not active_ref_mass
+            and (exp.get("active_mass_g") is None or exp.get("active_mass_g") <= 0)
+        )
+
+        cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
+        uirevision = f"{self.active_experiment_id}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
+
         req_mode = "nominal_profile"
         if self.capacity_mode == "specific":
             req_mode = "specific_profile"
@@ -1073,7 +1934,7 @@ class ExperimentView:
             req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_p = None
-        if not (p_check.status == "BLOCKED" or df is None or df.empty):
+        if not (needs_mass or p_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 traces = prepare_profile_series(
                     df=df,
@@ -1088,7 +1949,9 @@ class ExperimentView:
                     is_single_exp=True,
                     mode=self.capacity_mode,
                     reference_electrode=ref_electrode,
+                    show_grid=self.show_grid,
                     is_export=False,
+                    uirevision=uirevision,
                 )
             except ValueError:
                 fig_p = None
@@ -1104,7 +1967,7 @@ class ExperimentView:
             dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_dq = None
-        if not (dq_check.status == "BLOCKED" or df is None or df.empty):
+        if not (needs_mass or dq_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 dq_traces = prepare_dqdv_series(
                     df=df,
@@ -1113,13 +1976,19 @@ class ExperimentView:
                     cycle_filter=selected_cycles,
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
+                    find_peaks_enabled=self.show_dqdv_peaks,
+                    peak_prominence=self.dqdv_peak_prominence,
+                    max_peaks_per_trace=self.dqdv_max_peaks,
                 )
                 fig_dq = build_dqdv_figure(
                     traces=dq_traces,
                     is_single_exp=True,
                     mode=self.capacity_mode,
                     reference_electrode=ref_electrode,
+                    show_grid=self.show_grid,
+                    show_peaks=self.show_dqdv_peaks,
                     is_export=False,
+                    uirevision=uirevision,
                 )
             except ValueError:
                 fig_dq = None
@@ -1135,7 +2004,7 @@ class ExperimentView:
             eff_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_eff = None
-        if not (eff_check.status == "BLOCKED" or df is None or df.empty):
+        if not (needs_mass or eff_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 first_hc = exp.get("first_half_cycle") or "discharge"
                 _sum_df, eff_rows = compute_cycle_summary(
@@ -1155,19 +2024,37 @@ class ExperimentView:
                     capacity_direction=self.direction_mode,
                     show_ce=True,
                     show_incomplete_cycles=False,
+                    show_grid=self.show_grid,
                     is_export=False,
+                    uirevision=uirevision,
                 )
             except ValueError:
                 fig_eff = None
 
         # Safely assign objects on the event loop
         def _apply_panes() -> None:
+            if needs_mass:
+                self._profiles_missing_mass.visible = True
+                self._profiles_pane.visible = False
+                self._dqdv_missing_mass.visible = True
+                self._dqdv_pane.visible = False
+                self._efficiency_missing_mass.visible = True
+                self._efficiency_pane.visible = False
+                self._expanded_missing_mass.visible = True
+                self._expanded_plot_pane.visible = False
+            else:
+                self._profiles_missing_mass.visible = False
+                self._profiles_pane.visible = (fig_p is not None)
+                self._dqdv_missing_mass.visible = False
+                self._dqdv_pane.visible = (fig_dq is not None)
+                self._efficiency_missing_mass.visible = False
+                self._efficiency_pane.visible = (fig_eff is not None)
+                self._expanded_missing_mass.visible = False
+                self._expanded_plot_pane.visible = True
+
             self._profiles_pane.object = fig_p
-            self._profiles_pane.visible = (fig_p is not None)
             self._dqdv_pane.object = fig_dq
-            self._dqdv_pane.visible = (fig_dq is not None)
             self._efficiency_pane.object = fig_eff
-            self._efficiency_pane.visible = (fig_eff is not None)
 
             # Also update expanded plot if currently expanded
             if self.expanded_plot_key:
@@ -1179,10 +2066,56 @@ class ExperimentView:
                     fig_exp = fig_eff
 
                 if fig_exp is not None:
-                    fig_exp.update_layout(autosize=True)
                     self._expanded_plot_pane.object = fig_exp
 
+                if self.expanded_plot_key == "dqdv":
+                    self._update_expanded_peaks_table(dq_traces or [])
+
         _safe_execute(_apply_panes)
+
+    def _update_expanded_peaks_table(self, traces: list[Any]) -> None:
+        """Populate the Peak Tracking Table in the expanded side panel."""
+        if not hasattr(self, "_exp_peaks_table_pane"):
+            return
+        self._exp_peaks_table_pane.clear()
+        if not self.show_dqdv_peaks:
+            self._exp_peaks_card.visible = False
+            return
+
+        self._exp_peaks_card.visible = True
+
+        unique_cycles = {t.cycle for t in traces} if traces else set()
+        if len(unique_cycles) != 1:
+            self._exp_peaks_table_pane.append(
+                pn.pane.Markdown("*Select one cycle to show peaks.*", styles={"color": "#64748b", "font-size": "0.85rem"})
+            )
+            return
+
+        rows = []
+        for t in traces:
+            for p in t.peaks:
+                rows.append({
+                    "Cycle": t.cycle,
+                    "Direction": t.direction.capitalize(),
+                    "Voltage (V)": f"{p.voltage_V:.4f}",
+                    f"Height ({t.unit_str})": f"{p.height:.4f}",
+                    "Prominence": f"{p.prominence:.4f}",
+                })
+
+        if not rows:
+            self._exp_peaks_table_pane.append(
+                pn.pane.Markdown("*No distinct peaks detected above prominence threshold.*", styles={"color": "#64748b", "font-size": "0.85rem"})
+            )
+            return
+
+        df_peaks = pd.DataFrame(rows)
+        table_pane = pn.pane.DataFrame(
+            df_peaks,
+            sizing_mode="stretch_width",
+            max_rows=50,
+            styles={"overflow-x": "auto", "font-family": "monospace", "font-size": "0.80rem"},
+        )
+        self._exp_peaks_table_pane.append(table_pane)
 
     def _trigger_view_cycle_table(self) -> None:
         """Compute cycle summary table and trigger callback for modal display."""

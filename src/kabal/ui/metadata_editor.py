@@ -597,6 +597,24 @@ class MetadataEditor(param.Parameterized):
                 )
             )
             self.focus_target = None
+        elif getattr(self, "focus_target", None) in ("mass", "active_mass_g"):
+            focus_items.append(
+                pn.pane.HTML(
+                    """
+                    <script>
+                    setTimeout(function() {
+                        var el = document.querySelector('.kabal-mass-input input');
+                        if (el) {
+                            el.focus();
+                            el.scrollIntoView({behavior: 'smooth', block: 'center'});
+                        }
+                    }, 120);
+                    </script>
+                    """,
+                    margin=0,
+                )
+            )
+            self.focus_target = None
 
         def on_notebook_id_change(event: Any) -> None:
             new_val = event.new.strip() if event.new else None
@@ -926,6 +944,7 @@ class MetadataEditor(param.Parameterized):
             placeholder="Active mass in mg",
             step=0.001,
             sizing_mode="stretch_width",
+            css_classes=["kabal-mass-input"],
         )
         mass_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
