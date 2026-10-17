@@ -2010,6 +2010,112 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
         assert len(clip_issues_one) == 0, f"Plot SVGs clipped in Compare One plot ({width}x{height}): {clip_issues_one}"
 
 
+@pytest.mark.visual
+def test_visual_smoke_compare_dashboard_native_grid_layout(
+    page: Page, app_server: str
+) -> None:
+    """Verify Dashboard with 1 and 3 experiments at 1903x960 and 1280x720:
+    - After switching Experiment -> Compare -> Dashboard
+    - Assert no two plot cards' bounding boxes intersect
+    - Assert each bottom-row card top >= top-row card bottom + gap
+    - Assert every plot is 4:3 ±3 %
+    """
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
+    total_chk = checkboxes.count()
+    assert total_chk >= 3, f"Expected at least 3 experiments in catalog, got {total_chk}"
+
+    resolutions = [(1903, 960), (1280, 720)]
+    for width, height in resolutions:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(300)
+
+        for n_exp in [1, 3]:
+            # 1. Switch to Experiment mode
+            exp_btn = page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first
+            exp_btn.click()
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+            # 2. Configure checkbox selection (uncheck all, check first n_exp)
+            for idx in range(total_chk):
+                chk = checkboxes.nth(idx)
+                should_check = (idx < n_exp)
+                if chk.is_checked() != should_check:
+                    if should_check:
+                        chk.check()
+                    else:
+                        chk.uncheck()
+                    page.wait_for_timeout(100)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+            # 3. Switch to Compare -> Dashboard
+            comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+            comp_btn.click()
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+            dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
+            dash_btn.click()
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+            page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+
+            # 4. Assert 4 dashboard cards exist and are visible
+            cards = page.locator(".kabal-dashboard-card")
+            assert cards.count() == 4, f"Expected 4 dashboard cards at {width}x{height} with {n_exp} exps, got {cards.count()}"
+
+            boxes = []
+            for i in range(4):
+                card = cards.nth(i)
+                expect(card).to_be_visible()
+                b = card.bounding_box()
+                assert b is not None, f"Card {i} missing bounding box at {width}x{height} with {n_exp} exps"
+                boxes.append(b)
+
+            # 5. Assert no two plot cards' bounding boxes intersect
+            for i in range(4):
+                for j in range(i + 1, 4):
+                    b1 = boxes[i]
+                    b2 = boxes[j]
+                    x_overlap = not (b1["x"] + b1["width"] <= b2["x"] + 1 or b2["x"] + b2["width"] <= b1["x"] + 1)
+                    y_overlap = not (b1["y"] + b1["height"] <= b2["y"] + 1 or b2["y"] + b2["height"] <= b1["y"] + 1)
+                    assert not (x_overlap and y_overlap), (
+                        f"Cards {i} and {j} overlap at {width}x{height} with {n_exp} exps:\n"
+                        f"card {i} = {b1}\ncard {j} = {b2}"
+                    )
+
+            # 6. Assert each bottom-row card top >= top-row card bottom + gap (gap=14px, allow 2px subpixel)
+            # Row 1: Card 0 (top-left) and Card 1 (top-right)
+            # Row 2: Card 2 (bottom-left) and Card 3 (bottom-right)
+            assert boxes[2]["y"] >= boxes[0]["y"] + boxes[0]["height"] + 12, (
+                f"Bottom-left card 2 top ({boxes[2]['y']}) < top-left card 0 bottom ({boxes[0]['y'] + boxes[0]['height']}) + gap "
+                f"at {width}x{height} with {n_exp} exps"
+            )
+            assert boxes[3]["y"] >= boxes[1]["y"] + boxes[1]["height"] + 12, (
+                f"Bottom-right card 3 top ({boxes[3]['y']}) < top-right card 1 bottom ({boxes[1]['y'] + boxes[1]['height']}) + gap "
+                f"at {width}x{height} with {n_exp} exps"
+            )
+
+            # 7. Assert every plot is 4:3 ±3 %
+            plot_wrappers = page.locator(".kabal-dashboard-plot-wrapper")
+            assert plot_wrappers.count() == 4, f"Expected 4 plot wrappers, got {plot_wrappers.count()}"
+            for idx in range(4):
+                pw_box = plot_wrappers.nth(idx).bounding_box()
+                assert pw_box is not None
+                plot_ratio = pw_box["width"] / pw_box["height"]
+                rel_diff = abs(plot_ratio - (4.0 / 3.0)) / (4.0 / 3.0)
+                assert rel_diff <= 0.03, (
+                    f"Dashboard plot {idx} aspect ratio {plot_ratio:.3f} deviates by {rel_diff*100:.1f}% "
+                    f"from 4:3 at {width}x{height} with {n_exp} exps (box: {pw_box})"
+                )
+
+
+
 
 
 

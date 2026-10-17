@@ -198,24 +198,23 @@ DASHBOARD_CONTAINER_CSS = """
 :host(:not([hidden]):not([style*="display: none"])),
 :host(.kabal-dashboard-container:not([hidden]):not([style*="display: none"])),
 .kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
-  display: flex !important;
-  flex-direction: column !important;
-  flex-shrink: 0 !important;
-  gap: 14px !important;
+  display: block !important;
   width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
   overflow: visible !important;
   box-sizing: border-box !important;
-}
-"""
-
-DASHBOARD_ROW_CSS = """
-:host, :host(.kabal-dashboard-row), .kabal-dashboard-row {
-  display: flex !important;
-  flex-direction: row !important;
+  flex: 0 0 auto !important;
   flex-shrink: 0 !important;
+  position: static !important;
+  transform: none !important;
+}
+:host div[id^="flexbox"],
+.kabal-dashboard-container div[id^="flexbox"],
+.kabal-dashboard-grid div[id^="flexbox"] {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 14px !important;
   width: 100% !important;
   height: auto !important;
@@ -228,10 +227,9 @@ DASHBOARD_ROW_CSS = """
 
 DASHBOARD_CARD_CSS = """
 :host, :host(.kabal-dashboard-card), .kabal-dashboard-card {
-  flex: 1 1 0 !important;
-  flex-shrink: 0 !important;
-  width: calc(50% - 7px) !important;
+  width: 100% !important;
   min-width: 0 !important;
+  max-width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
@@ -243,6 +241,10 @@ DASHBOARD_CARD_CSS = """
   padding: 8px 12px 10px 12px !important;
   overflow: visible !important;
   box-sizing: border-box !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  position: static !important;
+  transform: none !important;
 }
 """
 
@@ -581,18 +583,19 @@ class CompareView:
         )
         self.unconfirmed_mass_experiments: list[tuple[str, str, float]] = []
 
-        # Dashboard 4-plot 2x2 grid container
-        self._dashboard_container = pn.Column(
+        # Dashboard 4-plot 2x2 grid container (browser-native CSS grid layout)
+        self._dashboard_container = pn.FlexBox(
             sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-container"],
+            css_classes=["kabal-dashboard-container", "kabal-dashboard-grid"],
             stylesheets=[DASHBOARD_CONTAINER_CSS],
             styles={
-                "display": "flex",
-                "flex-direction": "column",
-                "flex": "1 1 auto",
-                "gap": "14px",
                 "width": "100%",
+                "height": "auto",
+                "min-height": "0",
                 "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
             },
         )
 
@@ -1241,7 +1244,7 @@ class CompareView:
     # =========================================================================
 
     def _init_dashboard_grid(self) -> None:
-        """Initialize the 4-plot 2x2 dashboard grid fitting remaining viewport."""
+        """Initialize the 4-plot 2x2 dashboard grid using browser-native grid layout."""
         self._dashboard_container.clear()
 
         card_profiles = self._build_dashboard_plot_card(
@@ -1272,43 +1275,11 @@ class CompareView:
             focus_target="Retention",
         )
 
-        self._dash_row_top = pn.Row(
+        self._dashboard_container.extend([
             card_profiles,
             card_dqdv,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-row"],
-            stylesheets=[DASHBOARD_ROW_CSS],
-            styles={
-                "display": "flex",
-                "flex-direction": "row",
-                "flex": "1 1 0",
-                "gap": "14px",
-                "width": "100%",
-                "box-sizing": "border-box",
-            },
-            margin=0,
-        )
-
-        self._dash_row_bottom = pn.Row(
             card_efficiency,
             card_retention,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-row"],
-            stylesheets=[DASHBOARD_ROW_CSS],
-            styles={
-                "display": "flex",
-                "flex-direction": "row",
-                "flex": "1 1 0",
-                "gap": "14px",
-                "width": "100%",
-                "box-sizing": "border-box",
-            },
-            margin=0,
-        )
-
-        self._dashboard_container.extend([
-            self._dash_row_top,
-            self._dash_row_bottom,
         ])
 
     def _build_dashboard_plot_card(
@@ -1356,22 +1327,19 @@ class CompareView:
         plot_wrapper = pn.Column(
             loading_pane,
             plot_pane,
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_width",
             css_classes=["kabal-dashboard-plot-wrapper"],
             stylesheets=[DASHBOARD_PLOT_WRAPPER_CSS],
             styles={
-                "flex": "1 1 auto",
+                "aspect-ratio": "4 / 3",
                 "width": "100%",
-                "height": "calc(100% - 34px)",
-                "min-height": "0",
-                "aspect-ratio": "1 / 1" if self.figure_shape == "1:1" else "4 / 3",
                 "max-width": "100%",
-                "max-height": "100%",
+                "height": "auto",
                 "margin": "0 auto",
+                "position": "relative",
                 "overflow": "hidden",
-                "display": "flex",
-                "align-items": "center",
-                "justify-content": "center",
+                "box-sizing": "border-box",
+                "flex-shrink": "0",
             },
             margin=0,
         )
@@ -1383,14 +1351,17 @@ class CompareView:
             css_classes=["kabal-dashboard-card", "kabal-plot-card"],
             stylesheets=[DASHBOARD_CARD_CSS],
             styles={
-                "flex": "1 1 0",
-                "width": "calc(50% - 7px)",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "width": "100%",
+                "min-width": "0",
                 "box-sizing": "border-box",
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",
                 "border-radius": "12px",
-                "padding": "6px 10px",
-                "overflow": "hidden",
+                "padding": "8px 12px 10px 12px",
+                "overflow": "visible",
+                "height": "auto",
                 "display": "flex",
                 "flex-direction": "column",
             },

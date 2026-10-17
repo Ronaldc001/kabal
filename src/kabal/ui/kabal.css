@@ -815,22 +815,23 @@ body.kabal-busy #kabal-busy {
 
 /* Compare View: Dashboard Mode */
 .kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
-  display: flex !important;
-  flex-direction: column !important;
-  flex-shrink: 0 !important;
-  gap: 14px !important;
+  display: block !important;
   width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
   overflow: visible !important;
   box-sizing: border-box !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  position: static !important;
+  transform: none !important;
 }
 
-.kabal-dashboard-row {
-  display: flex !important;
-  flex-direction: row !important;
-  flex-shrink: 0 !important;
+.kabal-dashboard-container div[id^="flexbox"],
+.kabal-dashboard-grid div[id^="flexbox"] {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 14px !important;
   width: 100% !important;
   height: auto !important;
@@ -841,10 +842,9 @@ body.kabal-busy #kabal-busy {
 }
 
 .kabal-dashboard-card {
-  flex: 1 1 0 !important;
-  flex-shrink: 0 !important;
-  width: calc(50% - 7px) !important;
+  width: 100% !important;
   min-width: 0 !important;
+  max-width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
@@ -856,6 +856,10 @@ body.kabal-busy #kabal-busy {
   padding: 8px 12px 10px 12px !important;
   overflow: visible !important;
   box-sizing: border-box !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  position: static !important;
+  transform: none !important;
 }
 
 .kabal-dashboard-plot-wrapper {
