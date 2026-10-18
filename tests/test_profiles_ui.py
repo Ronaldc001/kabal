@@ -100,17 +100,18 @@ def test_build_profile_figure_multi_experiment_overlay():
     traces_2 = _make_dummy_traces("EXP-0002", n_cycles=2)
     fig = build_profile_figure(traces_1 + traces_2, is_single_exp=False)
 
-    # Verify legendgroup per experiment
+    # Verify legend entries: style items + one entry per experiment
     legend_traces = [t for t in fig.data if getattr(t, "showlegend", False)]
-    assert len(legend_traces) == 2  # exactly one legend entry per experiment
-    groups = {t.legendgroup for t in legend_traces}
+    exp_legend_traces = [t for t in legend_traces if not str(getattr(t, "legendgroup", "")).startswith("__style")]
+    assert len(exp_legend_traces) == 2  # exactly one legend entry per experiment
+    groups = {t.legendgroup for t in exp_legend_traces}
     assert "EXP-0001" in groups
     assert "EXP-0002" in groups
 
-    # Verify style key merged into single legend row
-    legend_title = fig.layout.legend.title.text or ""
-    assert "Charge" in legend_title
-    assert "Discharge" in legend_title
+    # Verify style key items in combined legend
+    style_names = [t.name for t in legend_traces if str(getattr(t, "legendgroup", "")).startswith("__style")]
+    assert "Charge" in style_names
+    assert "Discharge" in style_names
 
 
 def test_hover_tooltip_template():
@@ -118,7 +119,7 @@ def test_hover_tooltip_template():
     traces = _make_dummy_traces("EXP-0001", n_cycles=1)
     fig = build_profile_figure(traces, is_single_exp=True)
 
-    t = fig.data[0]
+    t = next(tr for tr in fig.data if tr.hovertemplate is not None)
     ht = t.hovertemplate
     assert "%{customdata[0]}" in ht  # display name
     assert "%{customdata[1]}" in ht  # cycle
@@ -386,20 +387,18 @@ def test_multi_experiment_cycle_missing_legend_fallback():
         cycle_label="1",
     )
 
-    # Both experiments must be represented in the legend
+    # Both experiments must be represented in the combined legend along with style keys
     legend_traces = [t for t in fig.data if getattr(t, "showlegend", False)]
-    assert len(legend_traces) == 2
     legend_names = [t.name for t in legend_traces]
     assert "Cell A" in legend_names
     assert "Cell B (no cycle 1)" in legend_names
+    assert "Charge" in legend_names or "Discharge" in legend_names
+
+    exp_legend_traces = [t for t in legend_traces if not str(getattr(t, "legendgroup", "")).startswith("__style")]
+    assert len(exp_legend_traces) == 2
 
     # Cell A must have color 0 (Blue) and Cell B must have color 1 (Vermillion)
     from kabal.ui.plot_style import get_dataset_color
-    assert legend_traces[0].line.color == get_dataset_color(0)
-    assert legend_traces[1].line.color == get_dataset_color(1)
-
-    # Style key merged into single legend row at top-left inside plot
-    assert fig.layout.legend.x == 0.01 and fig.layout.legend.xanchor == "left"
-    legend_title = fig.layout.legend.title.text or ""
-    assert "Charge" in legend_title
+    assert exp_legend_traces[0].line.color == get_dataset_color(0)
+    assert exp_legend_traces[1].line.color == get_dataset_color(1)
 

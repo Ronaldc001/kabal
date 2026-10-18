@@ -1320,6 +1320,7 @@ class CompareView:
             pn.Spacer(),
             expand_btn,
             sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-card-header"],
             styles={"align-items": "center", "height": "32px", "min-height": "32px"},
             margin=0,
         )
@@ -2038,6 +2039,7 @@ class CompareView:
         exp_key = ",".join(sorted(self.selected_experiment_ids))
         cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
         uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
+        cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick…" else None)
 
         # 1. Profiles
         fig_p = build_profile_figure(
@@ -2048,6 +2050,7 @@ class CompareView:
             show_grid=self.show_grid,
             reference_electrode=ref_el,
             is_export=False,
+            cycle_label=cycle_lbl,
             uirevision=uirevision,
             is_dashboard=True,
         )
@@ -2062,6 +2065,7 @@ class CompareView:
             show_peaks=self.show_dqdv_peaks,
             reference_electrode=ref_el,
             is_export=False,
+            cycle_label=cycle_lbl,
             uirevision=uirevision,
             is_dashboard=True,
         )
@@ -2121,6 +2125,7 @@ class CompareView:
         exp_key = ",".join(sorted(self.selected_experiment_ids))
         cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
         uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
+        cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick…" else None)
 
         if self.active_one_plot_type == "Profile":
             fig = build_profile_figure(
@@ -2131,6 +2136,7 @@ class CompareView:
                 show_grid=self.show_grid,
                 reference_electrode=ref_el,
                 is_export=False,
+                cycle_label=cycle_lbl,
                 uirevision=uirevision,
             )
         elif self.active_one_plot_type == "dQ/dV":
@@ -2143,6 +2149,7 @@ class CompareView:
                 show_peaks=self.show_dqdv_peaks,
                 reference_electrode=ref_el,
                 is_export=False,
+                cycle_label=cycle_lbl,
                 uirevision=uirevision,
             )
         elif self.active_one_plot_type == "Capacity & CE":

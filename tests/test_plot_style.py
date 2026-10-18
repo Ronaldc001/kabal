@@ -130,8 +130,8 @@ def test_charge_discharge_dash_convention():
     assert DISCHARGE_LINE_DASH == [5, 4]
 
 
-def test_build_efficiency_figure_out_of_range_ce_clamped():
-    """Verify CE values outside ce_range are clamped with triangle markers and annotated."""
+def test_build_efficiency_figure_ce_range_never_clips():
+    """Verify CE values never get clipped by fixed CE range: bounds expand with padding."""
     from kabal.core.analysis.efficiency import CycleSummaryRow
     from kabal.ui.plot_style import build_efficiency_figure
 
@@ -199,7 +199,15 @@ def test_build_efficiency_figure_out_of_range_ce_clamped():
         ce_range=(80.0, 102.0),
     )
 
-    # Find the CE traces
+    # Range must expand to contain all points without clipping:
+    # lower bound = min(80, floor(72.5) - 2) = 70.0
+    # upper bound = max(102, ceil(104.0) + 1) = 105.0
+    y2_range = fig.layout.yaxis2.range
+    assert y2_range is not None
+    assert y2_range[0] <= 70.0, f"Expected lower bound <= 70.0, got {y2_range[0]}"
+    assert y2_range[1] >= 105.0, f"Expected upper bound >= 105.0, got {y2_range[1]}"
+
+    # All points are inside range and plotted as diamonds
     ce_traces = [t for t in fig.data if t.yaxis == "y2"]
     symbols = []
     y_vals = []
@@ -208,15 +216,7 @@ def test_build_efficiency_figure_out_of_range_ce_clamped():
             symbols.append(t.marker.symbol)
             y_vals.extend(t.y)
 
-    assert "triangle-down" in symbols
-    assert "triangle-up" in symbols
     assert "diamond" in symbols
-
-    # Clamped values must be at the boundary
-    assert 80.0 in y_vals
-    assert 102.0 in y_vals
+    assert 72.5 in y_vals
     assert 98.2 in y_vals
-
-    # Check annotation
-    ann_texts = [a.text for a in fig.layout.annotations if a.text]
-    assert any("2 points outside CE range" in t for t in ann_texts)
+    assert 104.0 in y_vals

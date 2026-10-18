@@ -95,13 +95,14 @@ def test_build_efficiency_figure_view_a():
     trace_ce = next(t for t in fig.data if t.marker.symbol == "diamond")
     assert trace_ce.yaxis == "y2"
 
-    # Single legend entry per experiment with style key in legend title
+    # Combined legend entries: style keys + experiment name
     legend_traces = [t for t in fig.data if t.showlegend]
-    assert len(legend_traces) == 1
-    assert legend_traces[0].name == "Cell A"
-    assert "● Discharge" in fig.layout.legend.title.text
-    assert "○ Charge" in fig.layout.legend.title.text
-    assert "◆ CE" in fig.layout.legend.title.text
+    assert len(legend_traces) == 4
+    legend_names = [t.name for t in legend_traces]
+    assert "Discharge" in legend_names
+    assert "Charge" in legend_names
+    assert "CE" in legend_names
+    assert "Cell A" in legend_names
 
     # 3. Colors: charge and discharge share same color (not red/green)
     assert trace_dis.marker.color == trace_chg.marker.line.color
@@ -275,9 +276,10 @@ def test_efficiency_direction_and_ce_toggles():
     assert "circle" in symbols_dis
     assert "circle-open" not in symbols_dis
     assert "diamond" in symbols_dis
-    assert "● Discharge" in fig_dis.layout.legend.title.text
-    assert "○ Charge" not in fig_dis.layout.legend.title.text
-    assert "◆ CE" in fig_dis.layout.legend.title.text
+    leg_dis = [t.name for t in fig_dis.data if t.showlegend]
+    assert "Discharge" in leg_dis
+    assert "Charge" not in leg_dis
+    assert "CE" in leg_dis
 
     # 2. Charge only: only open circle and CE diamond
     fig_chg = build_efficiency_figure(
@@ -289,8 +291,9 @@ def test_efficiency_direction_and_ce_toggles():
     assert "circle" not in symbols_chg
     assert "circle-open" in symbols_chg
     assert "diamond" in symbols_chg
-    assert "● Discharge" not in fig_chg.layout.legend.title.text
-    assert "○ Charge" in fig_chg.layout.legend.title.text
+    leg_chg = [t.name for t in fig_chg.data if t.showlegend]
+    assert "Discharge" not in leg_chg
+    assert "Charge" in leg_chg
 
     # 3. CE toggle OFF: no diamond, no secondary axis
     fig_no_ce = build_efficiency_figure(
@@ -301,7 +304,8 @@ def test_efficiency_direction_and_ce_toggles():
     symbols_no_ce = [t.marker.symbol for t in fig_no_ce.data]
     assert "diamond" not in symbols_no_ce
     assert "yaxis2" not in fig_no_ce.layout
-    assert "◆ CE" not in fig_no_ce.layout.legend.title.text
+    leg_no_ce = [t.name for t in fig_no_ce.data if t.showlegend]
+    assert "CE" not in leg_no_ce
 
 
 def test_efficiency_incomplete_cycles_toggle():
@@ -349,11 +353,11 @@ def test_efficiency_incomplete_cycles_toggle():
         capacity_direction="Discharge",
         show_incomplete_cycles=True,
     )
-    inc_trace = next((t for t in fig_shown.data if t.marker.symbol == "x"), None)
+    inc_trace = next((t for t in fig_shown.data if t.marker.symbol == "x" and t.x[0] is not None), None)
     assert inc_trace is not None
     assert 4 in list(inc_trace.x)
     assert inc_trace.marker.color == "#94a3b8"
-    assert "✕ Incomplete" in fig_shown.layout.legend.title.text
+    assert "Incomplete" in [t.name for t in fig_shown.data if t.showlegend]
 
 
 def test_efficiency_view_excludes_invalid_experiment_in_specific_mode(tmp_path: Path):

@@ -666,13 +666,19 @@ def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(
     page.wait_for_timeout(300)
 
 
-@pytest.mark.skip(reason="hangs in this environment; verified manually by the user")
 def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
     page: Page, app_server: str
 ) -> None:
     """Verify plot aspect ratio is 4/3 +- 5%, constant across 5 unit toggles, and fully inside card across views."""
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
+    page.locator("button:has-text('Experiment')").first.click()
+    page.wait_for_timeout(300)
+    ses_btn = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+    if ses_btn.is_visible():
+        ses_btn.click()
+        page.wait_for_timeout(500)
+    page.wait_for_selector(".kabal-exp-summary-card", timeout=10000)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
     card = page.locator(".kabal-plot-card").first
     expect(card).to_be_visible(timeout=10000)
@@ -1273,9 +1279,9 @@ def test_visual_smoke_busy_sequence_select_units_compare(
         page.wait_for_selector(".kabal-plots-region .js-plotly-plot", timeout=10000)
         plot_loc = page.locator(".kabal-plots-region .js-plotly-plot").first
         info = plot_loc.evaluate("""(el) => ({
-            numTraces: el && el.data ? el.data.length : 0,
+            numDataTraces: el && el.data ? el.data.filter(t => t.x && t.x.length > 1 && t.x[0] !== null).length : 0,
         })""")
-        assert info["numTraces"] == 8, f"Expected comparison traces 8, got {info['numTraces']}"
+        assert info["numDataTraces"] == 8, f"Expected comparison traces 8, got {info['numDataTraces']}"
 
     run_and_assert_busy_step(_step5_action, _step5_verify, "5. Add Exp B (ZQ3) to Compare")
 
@@ -1291,9 +1297,9 @@ def test_visual_smoke_busy_sequence_select_units_compare(
         page.wait_for_selector(".kabal-plots-region .js-plotly-plot", timeout=10000)
         plot_loc = page.locator(".kabal-plots-region .js-plotly-plot").first
         info = plot_loc.evaluate("""(el) => ({
-            numTraces: el && el.data ? el.data.length : 0,
+            numDataTraces: el && el.data ? el.data.filter(t => t.x && t.x.length > 1 && t.x[0] !== null).length : 0,
         })""")
-        assert info["numTraces"] == 4, f"Expected remaining traces 4, got {info['numTraces']}"
+        assert info["numDataTraces"] == 4, f"Expected remaining traces 4, got {info['numDataTraces']}"
 
     run_and_assert_busy_step(_step6_action, _step6_verify, "6. Remove Exp B (ZQ3) from Compare")
 
@@ -2113,6 +2119,168 @@ def test_visual_smoke_compare_dashboard_native_grid_layout(
                     f"Dashboard plot {idx} aspect ratio {plot_ratio:.3f} deviates by {rel_diff*100:.1f}% "
                     f"from 4:3 at {width}x{height} with {n_exp} exps (box: {pw_box})"
                 )
+
+
+@pytest.mark.visual
+def test_visual_smoke_auto_legend_placement(
+    page: Page, app_server: str
+) -> None:
+    """Verify that auto legend placement prevents legends from covering curves
+    and tick labels in Experiment, Compare One plot, and Compare Dashboard."""
+    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    check_overlap_js = """() => {
+        function queryAllDeep(sel, root = document) {
+            let results = Array.from(root.querySelectorAll ? root.querySelectorAll(sel) : []);
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, null, false);
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (node.shadowRoot) results.push(...queryAllDeep(sel, node.shadowRoot));
+            }
+            return results;
+        }
+        const plots = queryAllDeep('.js-plotly-plot');
+        const issues = [];
+        for (let pIdx = 0; pIdx < plots.length; pIdx++) {
+            const gd = plots[pIdx];
+            if (gd.offsetParent === null) continue;
+            const legend = gd.querySelector('.legend');
+            if (!legend) continue;
+            const lRect = legend.getBoundingClientRect();
+            if (lRect.width <= 0 || lRect.height <= 0) continue;
+
+            // 1. Check tick labels
+            const ticks = Array.from(gd.querySelectorAll('.xtick text, .ytick text, .y2tick text'));
+            for (const tick of ticks) {
+                const tRect = tick.getBoundingClientRect();
+                if (tRect.width === 0 || tRect.height === 0 || !tick.textContent.trim()) continue;
+                const xOverlap = !(lRect.right <= tRect.left + 1 || tRect.right <= lRect.left + 1);
+                const yOverlap = !(lRect.bottom <= tRect.top + 1 || tRect.bottom <= lRect.top + 1);
+                if (xOverlap && yOverlap) {
+                    issues.push(`Plot ${pIdx}: Legend overlaps tick label '${tick.textContent.trim()}'`);
+                }
+            }
+
+            // 2. Check trace points (markers)
+            const markers = Array.from(gd.querySelectorAll('.scatterlayer .point, .scatterlayer path.point'));
+            for (const m of markers) {
+                const mRect = m.getBoundingClientRect();
+                if (mRect.width === 0 && mRect.height === 0) continue;
+                const cx = (mRect.left + mRect.right) / 2;
+                const cy = (mRect.top + mRect.bottom) / 2;
+                if (cx >= lRect.left + 2 && cx <= lRect.right - 2 &&
+                    cy >= lRect.top + 2 && cy <= lRect.bottom - 2) {
+                    issues.push(`Plot ${pIdx}: Legend overlaps marker point at (${Math.round(cx)}, ${Math.round(cy)})`);
+                    break;
+                }
+            }
+
+            // 3. Check trace points (curves)
+            const lines = Array.from(gd.querySelectorAll('.scatterlayer path.js-line'));
+            for (const line of lines) {
+                let len = 0;
+                try {
+                    len = line.getTotalLength();
+                } catch (e) {
+                    continue;
+                }
+                if (len <= 0) continue;
+                const ctm = line.getScreenCTM();
+                if (!ctm) continue;
+                const numSamples = Math.min(200, Math.max(20, Math.floor(len / 4)));
+                let collided = false;
+                for (let i = 0; i <= numSamples; i++) {
+                    const s = (i / numSamples) * len;
+                    const p = line.getPointAtLength(s);
+                    const sp = p.matrixTransform(ctm);
+                    if (sp.x >= lRect.left + 2 && sp.x <= lRect.right - 2 &&
+                        sp.y >= lRect.top + 2 && sp.y <= lRect.bottom - 2) {
+                        issues.push(`Plot ${pIdx}: Legend overlaps line curve point at (${Math.round(sp.x)}, ${Math.round(sp.y)})`);
+                        collided = true;
+                        break;
+                    }
+                }
+                if (collided) break;
+            }
+
+            // 4. Check collision with plot card header
+            const card = gd.closest('.kabal-plot-card, .kabal-dashboard-card, .kabal-one-plot-card') ||
+                         (gd.parentElement ? gd.parentElement.closest('.kabal-plot-card, .kabal-dashboard-card, .kabal-one-plot-card') : null);
+            const header = card ? card.querySelector('.kabal-plot-card-header, .kabal-dashboard-card-header, h2, h3') : null;
+            if (header) {
+                const hRect = header.getBoundingClientRect();
+                if (hRect.width > 0 && hRect.height > 0) {
+                    const xOverlap = !(lRect.right <= hRect.left + 1 || hRect.right <= lRect.left + 1);
+                    const yOverlap = !(lRect.bottom <= hRect.top + 1 || hRect.bottom <= lRect.top + 1);
+                    if (xOverlap && yOverlap) {
+                        issues.push(`Plot ${pIdx}: Legend collides with plot card header`);
+                    }
+                }
+            }
+
+            // 5. Check collision with export bar
+            const exportBars = Array.from(document.querySelectorAll('.kabal-one-plot-export-bar, .kabal-export-bar'));
+            for (const expBar of exportBars) {
+                const eRect = expBar.getBoundingClientRect();
+                if (eRect.width > 0 && eRect.height > 0) {
+                    const xOverlap = !(lRect.right <= eRect.left + 1 || eRect.right <= lRect.left + 1);
+                    const yOverlap = !(lRect.bottom <= eRect.top + 1 || eRect.bottom <= lRect.top + 1);
+                    if (xOverlap && yOverlap) {
+                        issues.push(`Plot ${pIdx}: Legend collides with export bar`);
+                    }
+                }
+            }
+        }
+        return issues;
+    }"""
+
+    # 1. Experiment View
+    exp_btn = page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first
+    exp_btn.click()
+    page.wait_for_timeout(300)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
+
+    issues_exp = page.evaluate(check_overlap_js)
+    assert len(issues_exp) == 0, f"Legend overlaps found in Experiment view: {issues_exp}"
+
+    # Configure multiple experiments checked for Compare view
+    checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
+    for idx in range(min(2, checkboxes.count())):
+        chk = checkboxes.nth(idx)
+        if not chk.is_checked():
+            chk.check()
+            page.wait_for_timeout(100)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # 2. Compare One plot
+    comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+    comp_btn.click()
+    page.wait_for_timeout(300)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
+    one_plot_btn.click()
+    page.wait_for_timeout(300)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+
+    issues_one = page.evaluate(check_overlap_js)
+    assert len(issues_one) == 0, f"Legend overlaps found in Compare One plot: {issues_one}"
+
+    # 3. Compare Dashboard
+    dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
+    dash_btn.click()
+    page.wait_for_timeout(300)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+
+    issues_dash = page.evaluate(check_overlap_js)
+    assert len(issues_dash) == 0, f"Legend overlaps found in Compare Dashboard: {issues_dash}"
+
 
 
 

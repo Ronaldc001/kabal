@@ -121,7 +121,8 @@ def test_axis_autorange_cycle0_to_cycle7_and_uirevision_keying(tmp_path: Path):
     assert f"{exp_id}|One:0:|Both|nominal" in uirev_c0
 
     # Max y in trace for cycle 0 should be 1.60 V
-    c0_max_v = max(max(trace.y) for trace in fig_c0.data if len(trace.y) > 0)
+    valid_ys_c0 = [y for trace in fig_c0.data if trace.y is not None for y in trace.y if y is not None]
+    c0_max_v = max(valid_ys_c0)
     assert pytest.approx(c0_max_v, abs=0.01) == 1.60
 
     # 2. Switch to Cycle 7 (starts at 2.36 V)
@@ -138,7 +139,8 @@ def test_axis_autorange_cycle0_to_cycle7_and_uirevision_keying(tmp_path: Path):
     assert uirev_c0 != uirev_c7
 
     # Max y in trace for cycle 7 should be 2.36 V
-    c7_max_v = max(max(trace.y) for trace in fig_c7.data if len(trace.y) > 0)
+    valid_ys_c7 = [y for trace in fig_c7.data if trace.y is not None for y in trace.y if y is not None]
+    c7_max_v = max(valid_ys_c7)
     assert pytest.approx(c7_max_v, abs=0.01) == 2.36
     assert c7_max_v > c0_max_v
 

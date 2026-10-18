@@ -320,6 +320,144 @@ def _format_half_cycle_style_key(traces: Sequence[Any]) -> str | None:
     return None
 
 
+def choose_legend_placement(
+    traces_pts: list[tuple[Sequence[float] | np.ndarray, Sequence[float] | np.ndarray]],
+    x_range: tuple[float, float] | list[float],
+    y_range: tuple[float, float] | list[float],
+    n_entries: int,
+    longest_label_len: int,
+    font_size_px: float = 11.0,
+    plot_width_px: float = 600.0,
+    plot_height_px: float = 450.0,
+    requested_position: str = "auto",
+) -> dict[str, Any]:
+    """Estimate legend box size and pick the best non-overlapping placement.
+
+    Supported placements:
+    - 'auto' (default): Picks the first free inside corner with 0 data points
+      (preference: top-right, then top-left, then bottom-right, then bottom-left).
+      If no inside corner is free, places the legend 'outside-top' horizontal.
+    - 'top-right', 'top-left', 'bottom-right', 'bottom-left'
+    - 'outside-top', 'outside-right'
+    - 'hidden'
+
+    Returns:
+        dict with keys:
+            'placement': str,
+            'showlegend': bool,
+            'legend': dict[str, Any] (Plotly layout legend config),
+            'top_margin': int | None,
+            'right_margin': int | None,
+            'box_frac': tuple[float, float],  # (w_frac, h_frac)
+    """
+    row_h = font_size_px * 1.5 + 4.0
+    box_h_px = max(1, n_entries) * row_h + 16.0
+    box_w_px = 36.0 + max(4, longest_label_len) * (font_size_px * 0.65) + 20.0
+
+    # Effective subplot dimensions inside layout margins (Plotly paper coordinate reference)
+    subplot_w = max(100.0, plot_width_px - 95.0)
+    subplot_h = max(100.0, plot_height_px - 70.0)
+
+    # Convert to axis fractions with buffer for marker radii and padding
+    w_frac = min(0.65, max(0.12, (box_w_px + 12.0) / subplot_w))
+    h_frac = min(0.65, max(0.08, (box_h_px + 12.0) / subplot_h))
+
+    if n_entries == 0:
+        return {
+            "placement": "hidden",
+            "position": "hidden",
+            "showlegend": False,
+            "legend": {},
+            "top_margin": None,
+            "right_margin": None,
+            "box_frac": (w_frac, h_frac),
+        }
+
+    pos_map = {
+        "top-right": {"orientation": "v", "x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top"},
+        "top-left": {"orientation": "v", "x": 0.01, "y": 0.99, "xanchor": "left", "yanchor": "top"},
+        "bottom-right": {"orientation": "v", "x": 0.99, "y": 0.01, "xanchor": "right", "yanchor": "bottom"},
+        "bottom-left": {"orientation": "v", "x": 0.01, "y": 0.01, "xanchor": "left", "yanchor": "bottom"},
+        "outside-top": {"orientation": "h", "x": 0.5, "y": 1.02, "xanchor": "center", "yanchor": "bottom"},
+        "outside-right": {"orientation": "v", "x": 1.02, "y": 1.0, "xanchor": "left", "yanchor": "top"},
+    }
+
+    req_lower = requested_position.lower().strip()
+    if req_lower == "hidden":
+        return {
+            "placement": "hidden",
+            "position": "hidden",
+            "showlegend": False,
+            "legend": {},
+            "top_margin": None,
+            "right_margin": None,
+            "box_frac": (w_frac, h_frac),
+        }
+
+    if req_lower in pos_map:
+        selected = req_lower
+    else:
+        # Auto placement: count data points in 4 inside corners using normalized coordinates
+        x0, x1 = min(x_range[0], x_range[1]), max(x_range[0], x_range[1])
+        y0, y1 = min(y_range[0], y_range[1]), max(y_range[0], y_range[1])
+        x_span = max(1e-9, x1 - x0)
+        y_span = max(1e-9, y1 - y0)
+
+        xs_list: list[np.ndarray] = []
+        ys_list: list[np.ndarray] = []
+        for x_arr, y_arr in traces_pts:
+            if len(x_arr) > 0 and len(y_arr) > 0:
+                xs_list.append(np.asarray(x_arr, dtype=float))
+                ys_list.append(np.asarray(y_arr, dtype=float))
+
+        if not xs_list:
+            selected = "top-right"
+        else:
+            all_x = np.concatenate(xs_list)
+            all_y = np.concatenate(ys_list)
+            valid = np.isfinite(all_x) & np.isfinite(all_y)
+            if not np.any(valid):
+                selected = "top-right"
+            else:
+                u = (all_x[valid] - x0) / x_span
+                v = (all_y[valid] - y0) / y_span
+
+                corners = [
+                    ("top-right", (u >= 1.0 - w_frac - 0.02) & (u <= 1.0) & (v >= 1.0 - h_frac - 0.02) & (v <= 1.0)),
+                    ("top-left", (u >= 0.0) & (u <= w_frac + 0.02) & (v >= 1.0 - h_frac - 0.02) & (v <= 1.0)),
+                    ("bottom-right", (u >= 1.0 - w_frac - 0.02) & (u <= 1.0) & (v >= 0.0) & (v <= h_frac + 0.02)),
+                    ("bottom-left", (u >= 0.0) & (u <= w_frac + 0.02) & (v >= 0.0) & (v <= h_frac + 0.02)),
+                ]
+
+                selected = None
+                for c_name, c_mask in corners:
+                    if int(np.count_nonzero(c_mask)) == 0:
+                        selected = c_name
+                        break
+
+                if selected is None:
+                    selected = "outside-top"
+
+    top_margin = 48 if selected == "outside-top" else None
+    right_margin = 120 if selected == "outside-right" else None
+    legend_cfg = {
+        **pos_map[selected],
+        "bgcolor": "rgba(255, 255, 255, 0.85)",
+        "bordercolor": "#e3e1dc",
+        "borderwidth": 1,
+        "font": {"family": PLOT_FONT_FAMILY, "size": font_size_px, "color": "#000000"},
+    }
+    return {
+        "placement": selected,
+        "position": selected,
+        "showlegend": True,
+        "legend": legend_cfg,
+        "top_margin": top_margin,
+        "right_margin": right_margin,
+        "box_frac": (w_frac, h_frac),
+    }
+
+
 def format_plot_legend_name(full_name: str, max_len: int = 32) -> str:
     """Format plot legend name with ellipsis if exceeding max length."""
     if len(full_name) <= max_len:
@@ -343,6 +481,7 @@ def build_profile_figure(
     cycle_label: str | None = None,
     uirevision: Any = None,
     is_dashboard: bool = False,
+    legend_position: str = "auto",
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for charge/discharge profiles.
 
@@ -398,16 +537,28 @@ def build_profile_figure(
 
     unit_str = "mAh" if mode == "nominal" else ("mAh/g" if mode == "specific" else "mAh/cm²")
 
-    # Autoscale calculation including negative voltages
+    # Autoscale calculation including negative voltages and capacities
     if traces and any(len(t.voltage_V) > 0 for t in traces):
         valid_traces = [t for t in traces if len(t.voltage_V) > 0]
-        min_v = float(min(np.min(t.voltage_V) for t in valid_traces))
-        max_v = float(max(np.max(t.voltage_V) for t in valid_traces))
-        v_span = max(0.1, max_v - min_v)
-        y_range = [min_v - 0.05 * v_span, max_v + 0.05 * v_span]
+        finite_vs = [float(v) for t in valid_traces for v in t.voltage_V if np.isfinite(v)]
+        if finite_vs:
+            min_v = min(finite_vs)
+            max_v = max(finite_vs)
+            v_span = max(0.1, max_v - min_v)
+            y_range = [min_v - 0.05 * v_span, max_v + 0.05 * v_span]
+        else:
+            y_range = [-1.0, 5.0]
 
-        max_q = float(max(np.max(t.capacity_display) for t in valid_traces))
-        x_range = [0.0, max(0.0001, max_q * 1.05)]
+        finite_qs = [float(q) for t in valid_traces for q in t.capacity_display if np.isfinite(q)]
+        if finite_qs:
+            min_q = min(finite_qs)
+            max_q = max(finite_qs)
+            q_span = max(1e-4, max_q - min(0.0, min_q))
+            x_lower = min_q - 0.03 * q_span if min_q < 0.0 else 0.0
+            x_upper = max(0.0001, max_q + 0.05 * q_span)
+            x_range = [x_lower, x_upper]
+        else:
+            x_range = [0.0, 1.0]
     else:
         y_range = [-1.0, 5.0]
         x_range = [0.0, 1.0]
@@ -417,6 +568,37 @@ def build_profile_figure(
 
     # Populate traces
     annotations: list[dict[str, Any]] = []
+
+    # 1. Add line-style key entries (neutral slate color) at the top of the combined legend
+    if not is_single_exp:
+        has_charge = any(t.direction == "charge" for t in traces if len(t.voltage_V) > 0)
+        has_discharge = any(t.direction == "discharge" for t in traces if len(t.voltage_V) > 0)
+        if has_charge:
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="lines",
+                    line={"color": "#475569", "width": 2, "dash": "solid"},
+                    name="Charge",
+                    legendgroup="__style_charge",
+                    showlegend=True,
+                    hoverinfo="none",
+                )
+            )
+        if has_discharge:
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="lines",
+                    line={"color": "#475569", "width": 2, "dash": "dash"},
+                    name="Discharge",
+                    legendgroup="__style_discharge",
+                    showlegend=True,
+                    hoverinfo="none",
+                )
+            )
 
     if is_single_exp:
         # Single experiment: Viridis by cycle with ColorBar
@@ -485,27 +667,6 @@ def build_profile_figure(
                 )
             )
 
-        # Style key for single experiment placed inside plot area at top-left
-        single_key = _format_half_cycle_style_key(traces)
-        if single_key:
-            annotations.append(
-                {
-                    "text": single_key,
-                    "showarrow": False,
-                    "xref": "paper",
-                    "yref": "paper",
-                    "x": 0.01,
-                    "y": 0.99,
-                    "xanchor": "left",
-                    "yanchor": "top",
-                    "bgcolor": "rgba(255, 255, 255, 0.8)",
-                    "bordercolor": "#e3e1dc",
-                    "borderwidth": 1,
-                    "borderpad": 4,
-                    "font": {"family": PLOT_FONT_FAMILY, "size": 12, "color": "#475569"},
-                }
-            )
-
     else:
         # Multiple experiments: Okabe-Ito palette per experiment, legendgroup
         seen_exp_legend: set[str] = set()
@@ -522,8 +683,7 @@ def build_profile_figure(
             exp_idx = exp_order.index(t.experiment_id) if t.experiment_id in exp_order else 0
             color = get_dataset_color(exp_idx)
             dash_style = "solid" if t.direction == "charge" else "dash"
-            show_leg = t.experiment_id not in seen_exp_legend
-            if show_leg:
+            if len(t.voltage_V) > 0:
                 seen_exp_legend.add(t.experiment_id)
 
             exp_display = exp_name_map.get(t.experiment_id) or t.display_name
@@ -535,9 +695,6 @@ def build_profile_figure(
                 np.full(len(t.voltage_V), unit_str),
             ]) if len(t.voltage_V) > 0 else None
 
-            if is_dashboard:
-                show_leg = False
-
             fig.add_trace(
                 scatter_cls(
                     x=t.capacity_display,
@@ -546,7 +703,7 @@ def build_profile_figure(
                     line={"color": color, "width": line_w, "dash": dash_style},
                     name=format_plot_legend_name(exp_display),
                     legendgroup=t.experiment_id,
-                    showlegend=show_leg,
+                    showlegend=False,
                     customdata=custom_data,
                     hovertemplate=(
                         "<b>%{customdata[0]}</b><br>"
@@ -557,20 +714,33 @@ def build_profile_figure(
                 )
             )
 
-        # For comparison experiments that lack traces for this cycle/filter, show '(no cycle N)' in legend
-        if comparison_info and not is_dashboard:
-            for idx, info in enumerate(comparison_info):
-                eid = str(info.get("experiment_id", ""))
-                dname = info.get("display_name") or eid
-                if eid not in seen_exp_legend:
-                    color = get_dataset_color(idx)
+        # 2. Add experiment entries into the combined legend (One plot mode only; Dashboard uses colored chips)
+        if not is_dashboard:
+            target_exps = exp_order if exp_order else list(seen_exp_legend)
+            for idx, eid in enumerate(target_exps):
+                color = get_dataset_color(idx)
+                dname = exp_name_map.get(eid) or eid
+                if eid in seen_exp_legend:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=[None],
+                            y=[None],
+                            mode="lines",
+                            line={"color": color, "width": 2.5, "dash": "solid"},
+                            name=format_plot_legend_name(dname),
+                            legendgroup=eid,
+                            showlegend=True,
+                            hoverinfo="none",
+                        )
+                    )
+                else:
                     missing_name = f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
                     fig.add_trace(
                         go.Scatter(
                             x=[None],
                             y=[None],
                             mode="lines",
-                            line={"color": color, "width": line_w, "dash": "solid"},
+                            line={"color": color, "width": 2.5, "dash": "solid"},
                             name=format_plot_legend_name(missing_name),
                             legendgroup=eid,
                             showlegend=True,
@@ -578,29 +748,33 @@ def build_profile_figure(
                         )
                     )
 
-        # Style key merged into legend title (or thin annotation in dashboard mode)
-        multi_key = _format_half_cycle_style_key(traces)
-        if is_dashboard and multi_key:
-            annotations.append({
-                "x": 0.02,
-                "y": 0.98,
-                "xref": "paper",
-                "yref": "paper",
-                "xanchor": "left",
-                "yanchor": "top",
-                "text": multi_key,
-                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
-                "showarrow": False,
-                "bgcolor": "rgba(255, 255, 255, 0.8)",
-                "bordercolor": "#e3e1dc",
-                "borderwidth": 1,
-                "borderpad": 3,
-            })
+    # Auto legend placement calculation
+    legend_traces = [tr for tr in fig.data if getattr(tr, "showlegend", False)]
+    n_entries = len(legend_traces)
+    longest_label = max((len(str(getattr(tr, "name", ""))) for tr in legend_traces), default=0)
+    traces_pts = [(t.capacity_display, t.voltage_V) for t in traces if len(t.voltage_V) > 0]
+
+    placement = choose_legend_placement(
+        traces_pts=traces_pts,
+        x_range=x_range,
+        y_range=y_range,
+        n_entries=n_entries,
+        longest_label_len=longest_label,
+        font_size_px=legend_font_px,
+        plot_width_px=plot_w if is_export else (450.0 if is_dashboard else 650.0),
+        plot_height_px=plot_h if is_export else (340.0 if is_dashboard else 450.0),
+        requested_position=legend_position,
+    )
 
     # Layout styling with Clean Laboratory publication standard
     has_colorbar = is_single_exp and (max_c > min_c)
     right_margin = 75 if has_colorbar else 25
+    if placement.get("right_margin"):
+        right_margin = max(right_margin, placement["right_margin"])
     top_margin = 32 if has_colorbar else 15
+    if placement.get("top_margin"):
+        top_margin = max(top_margin, placement["top_margin"])
+
     layout_kwargs: dict[str, Any] = {
         "template": "simple_white",
         "plot_bgcolor": "#ffffff",
@@ -612,23 +786,8 @@ def build_profile_figure(
         } if title else None,
         "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
-        "showlegend": (not is_single_exp and not is_dashboard),
-        "legend": {
-            "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
-            "title": {
-                "text": multi_key,
-                "side": "left",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-            } if (not is_single_exp and not is_dashboard and multi_key) else None,
-            "bgcolor": "rgba(255, 255, 255, 0.8)",
-            "bordercolor": "#e3e1dc",
-            "borderwidth": 1,
-            "orientation": "h",
-            "x": 0.01,
-            "y": 0.99,
-            "xanchor": "left",
-            "yanchor": "top",
-        },
+        "showlegend": placement["showlegend"],
+        "legend": placement["legend"] if placement["showlegend"] else None,
     }
     if is_export:
         plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
@@ -702,6 +861,7 @@ def build_dqdv_figure(
     cycle_label: str | None = None,
     uirevision: Any = None,
     is_dashboard: bool = False,
+    legend_position: str = "auto",
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for differential capacity (dQ/dV).
 
@@ -757,28 +917,32 @@ def build_dqdv_figure(
 
     unit_str = "mAh/V" if mode == "nominal" else ("mAh·g⁻¹·V⁻¹" if mode == "specific" else "mAh·cm⁻²·V⁻¹")
 
-    # Autoscale calculation including negative voltages
+    # Autoscale calculation including negative voltages and spikes
     if traces and any(len(t.voltage_V) > 0 for t in traces):
         valid_traces = [t for t in traces if len(t.voltage_V) > 0]
-        min_v = float(min(np.min(t.voltage_V) for t in valid_traces))
-        max_v = float(max(np.max(t.voltage_V) for t in valid_traces))
-        v_span = max(0.05, max_v - min_v)
-        x_range = [min_v - 0.05 * v_span, max_v + 0.05 * v_span]
+        finite_vs = [float(v) for t in valid_traces for v in t.voltage_V if np.isfinite(v)]
+        if finite_vs:
+            min_v = min(finite_vs)
+            max_v = max(finite_vs)
+            v_span = max(0.05, max_v - min_v)
+            x_range = [min_v - 0.05 * v_span, max_v + 0.05 * v_span]
+        else:
+            x_range = [-1.0, 4.0]
 
         # Y-range considering smoothed (and raw if overlay is active)
-        all_y_min = []
-        all_y_max = []
+        finite_ys: list[float] = []
         for t in valid_traces:
-            all_y_min.append(float(np.min(t.dq_dv)))
-            all_y_max.append(float(np.max(t.dq_dv)))
+            finite_ys.extend(float(y) for y in t.dq_dv if np.isfinite(y))
             if show_raw_overlay and len(t.dq_dv_raw) > 0:
-                all_y_min.append(float(np.min(t.dq_dv_raw)))
-                all_y_max.append(float(np.max(t.dq_dv_raw)))
+                finite_ys.extend(float(y) for y in t.dq_dv_raw if np.isfinite(y))
 
-        min_y = min(all_y_min)
-        max_y = max(all_y_max)
-        y_span = max(0.01, max_y - min_y)
-        y_range = [min_y - 0.05 * y_span, max_y + 0.05 * y_span]
+        if finite_ys:
+            min_y = min(finite_ys)
+            max_y = max(finite_ys)
+            y_span = max(0.01, max_y - min_y)
+            y_range = [min_y - 0.05 * y_span, max_y + 0.05 * y_span]
+        else:
+            y_range = [-1.0, 10.0]
     else:
         x_range = [-1.0, 4.0]
         y_range = [-1.0, 10.0]
@@ -787,6 +951,37 @@ def build_dqdv_figure(
     scatter_cls = go.Scatter if (is_export or not use_webgl) else go.Scattergl
 
     annotations: list[dict[str, Any]] = []
+
+    # 1. Add line-style key entries (neutral slate color) at the top of the combined legend
+    if not is_single_exp:
+        has_charge = any(t.direction == "charge" for t in traces if len(t.voltage_V) > 0)
+        has_discharge = any(t.direction == "discharge" for t in traces if len(t.voltage_V) > 0)
+        if has_charge:
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="lines",
+                    line={"color": "#475569", "width": 2, "dash": "solid"},
+                    name="Charge",
+                    legendgroup="__style_charge",
+                    showlegend=True,
+                    hoverinfo="none",
+                )
+            )
+        if has_discharge:
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="lines",
+                    line={"color": "#475569", "width": 2, "dash": "dash"},
+                    name="Discharge",
+                    legendgroup="__style_discharge",
+                    showlegend=True,
+                    hoverinfo="none",
+                )
+            )
 
     unique_cycles = {t.cycle for t in traces} if traces else set()
     is_single_cycle = is_single_exp and (len(unique_cycles) == 1)
@@ -924,27 +1119,6 @@ def build_dqdv_figure(
                 )
             )
 
-        # Style key for single experiment placed inside plot area at top-left
-        single_key = _format_half_cycle_style_key(traces)
-        if single_key:
-            annotations.append(
-                {
-                    "text": single_key,
-                    "showarrow": False,
-                    "xref": "paper",
-                    "yref": "paper",
-                    "x": 0.01,
-                    "y": 0.99,
-                    "xanchor": "left",
-                    "yanchor": "top",
-                    "bgcolor": "rgba(255, 255, 255, 0.8)",
-                    "bordercolor": "#e3e1dc",
-                    "borderwidth": 1,
-                    "borderpad": 4,
-                    "font": {"family": PLOT_FONT_FAMILY, "size": 12, "color": "#475569"},
-                }
-            )
-
     else:
         # Multiple experiments: Okabe-Ito palette per experiment, legendgroup
         seen_exp_legend: set[str] = set()
@@ -966,8 +1140,7 @@ def build_dqdv_figure(
             exp_idx = exp_order.index(t.experiment_id) if t.experiment_id in exp_order else 0
             color = get_dataset_color(exp_idx)
             dash_style = "solid" if t.direction == "charge" else "dash"
-            show_leg = t.experiment_id not in seen_exp_legend
-            if show_leg:
+            if len(t.voltage_V) > 0:
                 seen_exp_legend.add(t.experiment_id)
 
             exp_display = exp_name_map.get(t.experiment_id) or t.display_name
@@ -978,9 +1151,6 @@ def build_dqdv_figure(
                 np.full(len(t.voltage_V), unit_str),
             ])
 
-            if is_dashboard:
-                show_leg = False
-
             fig.add_trace(
                 scatter_cls(
                     x=t.voltage_V,
@@ -989,7 +1159,7 @@ def build_dqdv_figure(
                     line={"color": color, "width": line_w, "dash": dash_style},
                     name=format_plot_legend_name(exp_display),
                     legendgroup=t.experiment_id,
-                    showlegend=show_leg,
+                    showlegend=False,
                     customdata=custom_data,
                     hovertemplate=(
                         "<b>%{customdata[0]}</b><br>"
@@ -1031,19 +1201,33 @@ def build_dqdv_figure(
                     )
                 )
 
-        if comparison_info and not is_dashboard:
-            for idx, info in enumerate(comparison_info):
-                eid = str(info.get("experiment_id", ""))
-                dname = info.get("display_name") or eid
-                if eid not in seen_exp_legend:
-                    color = get_dataset_color(idx)
+        # 2. Add experiment entries into the combined legend (One plot mode only; Dashboard uses colored chips)
+        if not is_dashboard:
+            target_exps = exp_order if exp_order else list(seen_exp_legend)
+            for idx, eid in enumerate(target_exps):
+                color = get_dataset_color(idx)
+                dname = exp_name_map.get(eid) or eid
+                if eid in seen_exp_legend:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=[None],
+                            y=[None],
+                            mode="lines",
+                            line={"color": color, "width": 2.5, "dash": "solid"},
+                            name=format_plot_legend_name(dname),
+                            legendgroup=eid,
+                            showlegend=True,
+                            hoverinfo="none",
+                        )
+                    )
+                else:
                     missing_name = f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
                     fig.add_trace(
                         go.Scatter(
                             x=[None],
                             y=[None],
                             mode="lines",
-                            line={"color": color, "width": line_w, "dash": "solid"},
+                            line={"color": color, "width": 2.5, "dash": "solid"},
                             name=format_plot_legend_name(missing_name),
                             legendgroup=eid,
                             showlegend=True,
@@ -1051,29 +1235,33 @@ def build_dqdv_figure(
                         )
                     )
 
-        # Style key merged into legend title (or thin annotation in dashboard mode)
-        multi_key = _format_half_cycle_style_key(traces)
-        if is_dashboard and multi_key:
-            annotations.append({
-                "x": 0.02,
-                "y": 0.98,
-                "xref": "paper",
-                "yref": "paper",
-                "xanchor": "left",
-                "yanchor": "top",
-                "text": multi_key,
-                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
-                "showarrow": False,
-                "bgcolor": "rgba(255, 255, 255, 0.8)",
-                "bordercolor": "#e3e1dc",
-                "borderwidth": 1,
-                "borderpad": 3,
-            })
+    # Auto legend placement calculation
+    legend_traces = [tr for tr in fig.data if getattr(tr, "showlegend", False)]
+    n_entries = len(legend_traces)
+    longest_label = max((len(str(getattr(tr, "name", ""))) for tr in legend_traces), default=0)
+    traces_pts = [(t.voltage_V, t.dq_dv) for t in traces if len(t.voltage_V) > 0]
+
+    placement = choose_legend_placement(
+        traces_pts=traces_pts,
+        x_range=x_range,
+        y_range=y_range,
+        n_entries=n_entries,
+        longest_label_len=longest_label,
+        font_size_px=legend_font_px,
+        plot_width_px=plot_w if is_export else (450.0 if is_dashboard else 650.0),
+        plot_height_px=plot_h if is_export else (340.0 if is_dashboard else 450.0),
+        requested_position=legend_position,
+    )
 
     # Layout styling with Clean Laboratory publication standard
     has_colorbar = is_single_exp and (max_c > min_c)
     right_margin = 75 if has_colorbar else 25
+    if placement.get("right_margin"):
+        right_margin = max(right_margin, placement["right_margin"])
     top_margin = 32 if has_colorbar else 15
+    if placement.get("top_margin"):
+        top_margin = max(top_margin, placement["top_margin"])
+
     layout_kwargs: dict[str, Any] = {
         "template": "simple_white",
         "plot_bgcolor": "#ffffff",
@@ -1085,23 +1273,8 @@ def build_dqdv_figure(
         } if title else None,
         "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
-        "showlegend": (not is_single_exp and not is_dashboard),
-        "legend": {
-            "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
-            "title": {
-                "text": multi_key,
-                "side": "left",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-            } if (not is_single_exp and not is_dashboard and multi_key) else None,
-            "bgcolor": "rgba(255, 255, 255, 0.8)",
-            "bordercolor": "#e3e1dc",
-            "borderwidth": 1,
-            "orientation": "h",
-            "x": 0.01,
-            "y": 0.99,
-            "xanchor": "left",
-            "yanchor": "top",
-        },
+        "showlegend": placement["showlegend"],
+        "legend": placement["legend"] if placement["showlegend"] else None,
     }
     if is_export:
         plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
@@ -1175,6 +1348,7 @@ def build_efficiency_figure(
     is_export: bool = False,
     uirevision: Any = None,
     is_dashboard: bool = False,
+    legend_position: str = "auto",
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Efficiency and Cycle Summary.
 
@@ -1278,9 +1452,35 @@ def build_efficiency_figure(
             line_width=1.2,
         )
 
-        style_key_text = "● Retention   ✕ Incomplete" if show_incomplete_cycles else "● Retention"
-        seen_incomplete_legend = False
+        # 1. Add style entries at top of legend
+        fig.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                marker={"symbol": "circle", "size": 7, "color": "#475569"},
+                name="Retention",
+                legendgroup="__style_retention",
+                showlegend=True,
+                hoverinfo="none",
+            )
+        )
+        has_any_incomplete = any(any(not r.is_complete for r in rows) for _, _, rows, _ in datasets_summary)
+        if show_incomplete_cycles and has_any_incomplete:
+            fig.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="markers",
+                    name="Incomplete",
+                    marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                    legendgroup="__style_incomplete",
+                    showlegend=True,
+                    hoverinfo="none",
+                )
+            )
 
+        all_ret_pts: list[tuple[Sequence[float], Sequence[float]]] = []
         for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
             col = get_dataset_color(exp_idx)
             complete_rows = [r for r in rows if r.is_complete]
@@ -1290,6 +1490,7 @@ def build_efficiency_figure(
             if valid_rows:
                 xs = [r.cycle for r in valid_rows]
                 ys = [r.retention_pct for r in valid_rows]
+                all_ret_pts.append((xs, ys))
 
                 fig.add_trace(
                     go.Scatter(
@@ -1300,7 +1501,7 @@ def build_efficiency_figure(
                         marker={"symbol": "circle", "size": 7, "color": col},
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
-                        showlegend=(not is_dashboard),
+                        showlegend=not is_dashboard,
                         hovertemplate=(
                             f"<b>{exp_name}</b><br>"
                             "Cycle %{x}<br>"
@@ -1312,17 +1513,18 @@ def build_efficiency_figure(
             if show_incomplete_cycles and incomplete_rows:
                 inc_ret = [r for r in incomplete_rows if r.retention_pct is not None and not math.isnan(r.retention_pct)]
                 if inc_ret:
-                    show_inc_leg = (not seen_incomplete_legend) and (not is_dashboard)
-                    seen_incomplete_legend = True
+                    xs_inc = [r.cycle for r in inc_ret]
+                    ys_inc = [r.retention_pct for r in inc_ret]
+                    all_ret_pts.append((xs_inc, ys_inc))
                     fig.add_trace(
                         go.Scatter(
-                            x=[r.cycle for r in inc_ret],
-                            y=[r.retention_pct for r in inc_ret],
+                            x=xs_inc,
+                            y=ys_inc,
                             mode="markers",
                             name="Incomplete cycle",
                             marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
-                            legendgroup="incomplete_cycles",
-                            showlegend=show_inc_leg,
+                            legendgroup=f"exp_{exp_id}",
+                            showlegend=False,
                             hovertemplate=(
                                 f"<b>{exp_name} (Incomplete)</b><br>"
                                 "Cycle %{x}<br>"
@@ -1331,46 +1533,47 @@ def build_efficiency_figure(
                         )
                     )
 
-        ret_annotations = list(annotations)
-        if is_dashboard and style_key_text:
-            ret_annotations.append({
-                "x": 0.02,
-                "y": 0.98,
-                "xref": "paper",
-                "yref": "paper",
-                "xanchor": "left",
-                "yanchor": "top",
-                "text": style_key_text,
-                "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
-                "showarrow": False,
-                "bgcolor": "rgba(255, 255, 255, 0.8)",
-                "bordercolor": "#e3e1dc",
-                "borderwidth": 1,
-                "borderpad": 3,
-            })
+        all_ret_ys = [float(y) for _, ys in all_ret_pts for y in ys if math.isfinite(y)]
+        if all_ret_ys:
+            min_r = min(all_ret_ys)
+            max_r = max(all_ret_ys)
+            span_r = max(max_r - min_r, 5.0)
+            ret_lower = min(0.0, min_r - 5.0)
+            ret_upper = max(105.0, max_r + 5.0, max_r + 0.05 * span_r)
+            ret_y_range = [ret_lower, ret_upper]
+        else:
+            ret_y_range = [0.0, 110.0]
+
+        legend_traces = [tr for tr in fig.data if getattr(tr, "showlegend", False)]
+        n_entries = len(legend_traces)
+        longest_label = max((len(str(getattr(tr, "name", ""))) for tr in legend_traces), default=0)
+
+        placement = choose_legend_placement(
+            traces_pts=all_ret_pts,
+            x_range=x_range,
+            y_range=ret_y_range,
+            n_entries=n_entries,
+            longest_label_len=longest_label,
+            font_size_px=legend_font_px,
+            plot_width_px=plot_w if is_export else (450.0 if is_dashboard else 650.0),
+            plot_height_px=plot_h if is_export else (340.0 if is_dashboard else 450.0),
+            requested_position=legend_position,
+        )
+
+        top_margin = 15
+        if placement.get("top_margin"):
+            top_margin = max(top_margin, placement["top_margin"])
+        right_margin = 25
+        if placement.get("right_margin"):
+            right_margin = max(right_margin, placement["right_margin"])
 
         ret_layout_kwargs: dict[str, Any] = {
-            "margin": {"l": 75, "r": 25, "t": 15, "b": 55},
+            "margin": {"l": 75, "r": right_margin, "t": top_margin, "b": 55},
             "plot_bgcolor": "#ffffff",
             "paper_bgcolor": "#ffffff",
-            "annotations": ret_annotations,
-            "showlegend": not is_dashboard,
-            "legend": {
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
-                "title": {
-                    "text": style_key_text,
-                    "side": "left",
-                    "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-                } if style_key_text else None,
-                "bgcolor": "rgba(255, 255, 255, 0.8)",
-                "bordercolor": "#e3e1dc",
-                "borderwidth": 1,
-                "orientation": "h",
-                "x": 0.01,
-                "y": 0.99,
-                "xanchor": "left",
-                "yanchor": "top",
-            } if not is_dashboard else None,
+            "annotations": annotations,
+            "showlegend": placement["showlegend"],
+            "legend": placement["legend"] if placement["showlegend"] else None,
         }
         if is_export:
             plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
@@ -1399,6 +1602,7 @@ def build_efficiency_figure(
         )
         fig.update_yaxes(
             title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+            range=ret_y_range,
             automargin=True,
             mirror=True,
             ticks="inside",
@@ -1419,25 +1623,122 @@ def build_efficiency_figure(
     y2_title = "CE (%)"
     cap_dir_clean = capacity_direction.strip().capitalize()
 
-    style_key_parts: list[str] = []
+    # Pre-calculate capacity y-axis range with headroom padding
+    all_caps: list[float] = []
+    for _eid, _name, rows, _blocks in datasets_summary:
+        target_rows = rows if show_incomplete_cycles else [r for r in rows if r.is_complete]
+        if cap_dir_clean in ("Discharge", "Both"):
+            all_caps.extend(
+                r.q_discharge_disp
+                for r in target_rows
+                if r.q_discharge_Ah > 1e-9
+                and r.q_discharge_disp is not None
+                and not math.isnan(r.q_discharge_disp)
+            )
+        if cap_dir_clean in ("Charge", "Both"):
+            all_caps.extend(
+                r.q_charge_disp
+                for r in target_rows
+                if r.q_charge_Ah > 1e-9
+                and r.q_charge_disp is not None
+                and not math.isnan(r.q_charge_disp)
+            )
+
+    finite_caps = [float(c) for c in all_caps if math.isfinite(c)]
+    if finite_caps:
+        min_c = min(finite_caps)
+        max_c = max(finite_caps)
+        span_c = max(max_c - min_c, abs(max_c) * 0.1, 1e-3)
+        cap_lower = min_c - 0.05 * span_c if min_c < 0.0 else max(0.0, min_c - 0.05 * span_c)
+        cap_upper = max(cap_lower + 1e-4, max_c + 0.08 * span_c)
+        cap_y_range = [cap_lower, cap_upper]
+    else:
+        cap_y_range = [0.0, 1.0]
+
+    y2_range: list[float]
+    all_ce_vals = [
+        float(r.coulombic_efficiency_pct)
+        for _, _, rows, _ in datasets_summary
+        for r in (rows if show_incomplete_cycles else [row for row in rows if row.is_complete])
+        if r.coulombic_efficiency_pct is not None and math.isfinite(r.coulombic_efficiency_pct)
+    ]
+    if all_ce_vals:
+        min_ce = min(all_ce_vals)
+        max_ce = max(all_ce_vals)
+        if show_ce and ce_autoscale:
+            span_ce = max(max_ce - min_ce, 1.0)
+            y2_range = [min_ce - 0.05 * span_ce, max_ce + 0.05 * span_ce]
+        else:
+            base_lower = float(ce_range[0])
+            base_upper = float(ce_range[1])
+            lower = min(base_lower, float(math.floor(min_ce) - 2))
+            upper = max(base_upper, float(math.ceil(max_ce) + 1))
+            y2_range = [lower, upper]
+    else:
+        y2_range = [float(ce_range[0]), float(ce_range[1])]
+
+    # 1. Add line-style key entries (neutral slate color) at the top of the combined legend
     if cap_dir_clean in ("Discharge", "Both"):
-        style_key_parts.append("● Discharge")
+        fig.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                marker={"symbol": "circle", "size": 7, "color": "#475569"},
+                name="Discharge",
+                legendgroup="__style_discharge",
+                showlegend=True,
+                hoverinfo="none",
+            )
+        )
     if cap_dir_clean in ("Charge", "Both"):
-        style_key_parts.append("○ Charge")
+        fig.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                marker={"symbol": "circle-open", "size": 7, "color": "#475569", "line": {"width": 1.5, "color": "#475569"}},
+                name="Charge",
+                legendgroup="__style_charge",
+                showlegend=True,
+                hoverinfo="none",
+            )
+        )
     if show_ce:
-        style_key_parts.append("◆ CE")
-    if show_incomplete_cycles:
-        style_key_parts.append("✕ Incomplete")
-    style_key_text = "   ".join(style_key_parts)
+        fig.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                yaxis="y2",
+                mode="markers",
+                marker={"symbol": "diamond", "size": 7, "color": "#475569"},
+                name="CE",
+                legendgroup="__style_ce",
+                showlegend=True,
+                hoverinfo="none",
+            )
+        )
+    has_any_incomplete = any(any(not r.is_complete for r in rows) for _, _, rows, _ in datasets_summary)
+    if show_incomplete_cycles and has_any_incomplete:
+        fig.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                name="Incomplete",
+                marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                legendgroup="__style_incomplete",
+                showlegend=True,
+                hoverinfo="none",
+            )
+        )
 
     total_out_of_range_ce = 0
-
-    seen_incomplete_legend = False
+    all_cap_pts: list[tuple[Sequence[float], Sequence[float]]] = []
 
     for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
         col = get_dataset_color(exp_idx)
         first_trace_of_exp = True
-
         complete_rows = [r for r in rows if r.is_complete]
         incomplete_rows = [r for r in rows if not r.is_complete]
 
@@ -1446,9 +1747,11 @@ def build_efficiency_figure(
             dis_rows = [r for r in complete_rows if r.q_discharge_Ah > 1e-9]
             if dis_rows:
                 show_leg = first_trace_of_exp and not is_dashboard
-                first_trace_of_exp = False
+                if show_leg:
+                    first_trace_of_exp = False
                 xs_dis = [r.cycle for r in dis_rows]
                 ys_dis = [r.q_discharge_disp for r in dis_rows]
+                all_cap_pts.append((xs_dis, ys_dis))
                 fig.add_trace(
                     go.Scatter(
                         x=xs_dis,
@@ -1472,9 +1775,11 @@ def build_efficiency_figure(
             ch_rows = [r for r in complete_rows if r.q_charge_Ah > 1e-9]
             if ch_rows:
                 show_leg = first_trace_of_exp and not is_dashboard
-                first_trace_of_exp = False
+                if show_leg:
+                    first_trace_of_exp = False
                 xs_ch = [r.cycle for r in ch_rows]
                 ys_ch = [r.q_charge_disp for r in ch_rows]
+                all_cap_pts.append((xs_ch, ys_ch))
                 fig.add_trace(
                     go.Scatter(
                         x=xs_ch,
@@ -1497,12 +1802,9 @@ def build_efficiency_figure(
         if show_ce:
             ce_rows = [r for r in complete_rows if r.coulombic_efficiency_pct is not None and not math.isnan(r.coulombic_efficiency_pct)]
             if ce_rows:
-                show_leg = first_trace_of_exp and not is_dashboard
-                first_trace_of_exp = False
                 ce_col = col
-
-                ce_min = ce_range[0] if not ce_autoscale else None
-                ce_max = ce_range[1] if not ce_autoscale else None
+                ce_min = y2_range[0] if not ce_autoscale else None
+                ce_max = y2_range[1] if not ce_autoscale else None
 
                 in_range_x: list[int] = []
                 in_range_y: list[float] = []
@@ -1516,9 +1818,20 @@ def build_efficiency_figure(
                 line_x: list[int] = []
                 line_y: list[float | None] = []
 
+                # Map CE points to primary y-range for collision checking
+                ce_mapped_xs: list[float] = []
+                ce_mapped_ys: list[float] = []
+                y2_span = max(1e-3, y2_range[1] - y2_range[0])
+                cap_y_span = max(1e-3, cap_y_range[1] - cap_y_range[0])
+
                 for r in ce_rows:
                     cyc = r.cycle
                     val = r.coulombic_efficiency_pct
+                    norm_y2 = (val - y2_range[0]) / y2_span
+                    mapped_y = cap_y_range[0] + norm_y2 * cap_y_span
+                    ce_mapped_xs.append(cyc)
+                    ce_mapped_ys.append(mapped_y)
+
                     if ce_min is not None and val < ce_min:
                         below_x.append(cyc)
                         below_y_clamped.append(ce_min)
@@ -1543,6 +1856,9 @@ def build_efficiency_figure(
                         line_x.append(cyc)
                         line_y.append(val)
 
+                if ce_mapped_xs:
+                    all_cap_pts.append((ce_mapped_xs, ce_mapped_ys))
+
                 # Connecting line only connects consecutive in-range points without leaving the plot
                 if len(datasets_summary) == 1 and any(v is not None for v in line_y):
                     fig.add_trace(
@@ -1561,6 +1877,9 @@ def build_efficiency_figure(
 
                 # In-range diamonds
                 if in_range_x:
+                    show_leg = first_trace_of_exp and not is_dashboard
+                    if show_leg:
+                        first_trace_of_exp = False
                     fig.add_trace(
                         go.Scatter(
                             x=in_range_x,
@@ -1578,10 +1897,12 @@ def build_efficiency_figure(
                             ),
                         )
                     )
-                    show_leg = False
 
                 # Clamped below-range points (▼ marker at lower axis edge)
                 if below_x:
+                    show_leg = first_trace_of_exp and not is_dashboard
+                    if show_leg:
+                        first_trace_of_exp = False
                     fig.add_trace(
                         go.Scatter(
                             x=below_x,
@@ -1597,10 +1918,12 @@ def build_efficiency_figure(
                             hovertext=below_hover,
                         )
                     )
-                    show_leg = False
 
                 # Clamped above-range points (▲ marker at upper axis edge)
                 if above_x:
+                    show_leg = first_trace_of_exp and not is_dashboard
+                    if show_leg:
+                        first_trace_of_exp = False
                     fig.add_trace(
                         go.Scatter(
                             x=above_x,
@@ -1616,7 +1939,6 @@ def build_efficiency_figure(
                             hovertext=above_hover,
                         )
                     )
-                    show_leg = False
 
         # Incomplete cycles (when show_incomplete_cycles is True)
         if show_incomplete_cycles and incomplete_rows:
@@ -1628,8 +1950,7 @@ def build_efficiency_figure(
             if inc_cap_rows:
                 inc_x = [pt[0] for pt in inc_cap_rows]
                 inc_y = [pt[1] for pt in inc_cap_rows]
-                show_inc_leg = (not seen_incomplete_legend) and (not is_dashboard)
-                seen_incomplete_legend = True
+                all_cap_pts.append((inc_x, inc_y))
                 fig.add_trace(
                     go.Scatter(
                         x=inc_x,
@@ -1637,8 +1958,8 @@ def build_efficiency_figure(
                         mode="markers",
                         name="Incomplete cycle",
                         marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
-                        legendgroup="incomplete_cycles",
-                        showlegend=show_inc_leg,
+                        legendgroup=f"exp_{exp_id}",
+                        showlegend=False,
                         hovertemplate=(
                             f"<b>{exp_name} (Incomplete)</b><br>"
                             "Cycle %{x}<br>"
@@ -1647,78 +1968,36 @@ def build_efficiency_figure(
                     )
                 )
 
-    # Calculate capacity y-axis range with headroom padding to prevent points touching borders
-    all_caps: list[float] = []
-    for _eid, _name, rows, _blocks in datasets_summary:
-        target_rows = rows if show_incomplete_cycles else [r for r in rows if r.is_complete]
-        if cap_dir_clean in ("Discharge", "Both"):
-            all_caps.extend(
-                r.q_discharge_disp
-                for r in target_rows
-                if r.q_discharge_Ah > 1e-9
-                and r.q_discharge_disp is not None
-                and not math.isnan(r.q_discharge_disp)
-            )
-        if cap_dir_clean in ("Charge", "Both"):
-            all_caps.extend(
-                r.q_charge_disp
-                for r in target_rows
-                if r.q_charge_Ah > 1e-9
-                and r.q_charge_disp is not None
-                and not math.isnan(r.q_charge_disp)
-            )
+    legend_traces = [tr for tr in fig.data if getattr(tr, "showlegend", False)]
+    n_entries = len(legend_traces)
+    longest_label = max((len(str(getattr(tr, "name", ""))) for tr in legend_traces), default=0)
 
-    if all_caps:
-        min_c = min(all_caps)
-        max_c = max(all_caps)
-        span_c = max(max_c - min_c, max_c * 0.1, 1e-3)
-        cap_y_range = [max(0.0, min_c - 0.05 * span_c), max_c + 0.08 * span_c]
-    else:
-        cap_y_range = None
+    placement = choose_legend_placement(
+        traces_pts=all_cap_pts,
+        x_range=x_range,
+        y_range=cap_y_range,
+        n_entries=n_entries,
+        longest_label_len=longest_label,
+        font_size_px=legend_font_px,
+        plot_width_px=plot_w if is_export else (450.0 if is_dashboard else 650.0),
+        plot_height_px=plot_h if is_export else (340.0 if is_dashboard else 450.0),
+        requested_position=legend_position,
+    )
 
-    # Layout with mirrored spines and secondary y-axis if show_ce
     right_margin = 85 if show_ce else 25
-
-    ce_annotations = list(annotations)
-    if is_dashboard and style_key_text:
-        ce_annotations.append({
-            "x": 0.02,
-            "y": 0.98,
-            "xref": "paper",
-            "yref": "paper",
-            "xanchor": "left",
-            "yanchor": "top",
-            "text": style_key_text,
-            "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#475569"},
-            "showarrow": False,
-            "bgcolor": "rgba(255, 255, 255, 0.8)",
-            "bordercolor": "#e3e1dc",
-            "borderwidth": 1,
-            "borderpad": 3,
-        })
+    if placement.get("right_margin"):
+        right_margin = max(right_margin, placement["right_margin"])
+    top_margin = 15
+    if placement.get("top_margin"):
+        top_margin = max(top_margin, placement["top_margin"])
 
     layout_config: dict[str, Any] = {
-        "margin": {"l": 75, "r": right_margin, "t": 15, "b": 55},
+        "margin": {"l": 75, "r": right_margin, "t": top_margin, "b": 55},
         "plot_bgcolor": "#ffffff",
         "paper_bgcolor": "#ffffff",
-        "annotations": ce_annotations,
-        "showlegend": not is_dashboard,
-        "legend": {
-            "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"},
-            "title": {
-                "text": style_key_text,
-                "side": "left",
-                "font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#475569"},
-            } if style_key_text else None,
-            "bgcolor": "rgba(255, 255, 255, 0.8)",
-            "bordercolor": "#e3e1dc",
-            "borderwidth": 1,
-            "orientation": "h",
-            "x": 0.01,
-            "y": 0.99,
-            "xanchor": "left",
-            "yanchor": "top",
-        } if not is_dashboard else None,
+        "annotations": annotations,
+        "showlegend": placement["showlegend"],
+        "legend": placement["legend"] if placement["showlegend"] else None,
         "xaxis": {
             "title": {"text": "Cycle", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
             "range": x_range,
@@ -1755,7 +2034,6 @@ def build_efficiency_figure(
     }
 
     if show_ce:
-        y2_range = None if ce_autoscale else [ce_range[0], ce_range[1]]
         layout_config["yaxis2"] = {
             "title": {"text": y2_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
             "range": y2_range,
