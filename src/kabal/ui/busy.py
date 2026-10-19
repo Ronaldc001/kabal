@@ -158,8 +158,13 @@ class BusyController:
         self._pending_task: tuple[Callable[[], Any], Callable[[Any], None] | None, str, int] | None = None
         self.bridge = BusyBridge()
         self.on_error_notification: Callable[[str], None] | None = None
-        self.active_doc: Any = None
+        self.active_doc: Any = getattr(pn.state, "curdoc", None)
         self.active_loop: Any = None
+        try:
+            import tornado.ioloop
+            self.active_loop = tornado.ioloop.IOLoop.current()
+        except (ImportError, RuntimeError, AttributeError):
+            self.active_loop = None
 
     @property
     def overlay_pane(self) -> BusyBridge:
@@ -275,8 +280,8 @@ class BusyController:
 
         logger.info("run_busy START: '%s' (thread=%s)", label, threading.current_thread().name)
 
-        # Capture curdoc and tornado loop from current calling thread
-        doc = getattr(pn.state, "curdoc", None)
+        # Capture curdoc and tornado loop from current calling thread, falling back to active session doc/loop
+        curdoc = getattr(pn.state, "curdoc", None)
         loop = None
         try:
             import tornado.ioloop
@@ -285,8 +290,14 @@ class BusyController:
             loop = None
 
         with self._lock:
-            self.active_doc = doc
-            self.active_loop = loop
+            if curdoc is not None:
+                self.active_doc = curdoc
+            doc = curdoc or self.active_doc
+
+            if loop is not None:
+                self.active_loop = loop
+            else:
+                loop = self.active_loop
 
         # In synchronous unit tests (no server doc attached and force_async=False),
         # execute synchronously to prevent test race conditions.
@@ -370,8 +381,6 @@ class BusyController:
                             self._is_busy = False
                             self._busy_since = None
                             self._current_label = ""
-                            self.active_doc = None
-                            self.active_loop = None
                             self._cancel_watchdog()
                             next_task = self._pending_task
                             self._pending_task = None

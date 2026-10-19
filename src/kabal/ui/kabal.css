@@ -152,6 +152,29 @@ a:hover {
   flex: 0 0 auto !important;
   flex-shrink: 0 !important;
   z-index: 10 !important;
+  width: calc(100% - 56px) !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-compare-top-bar {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.kabal-compare-top-bar > div:first-child,
+.kabal-compare-top-bar .bk-panel-models-layout-FlexBox {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+}
+
+.kabal-compare-top-bar .kabal-layout-mode-btn {
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  margin-left: auto !important;
 }
 
 /* Plots Region: The ONLY scroll container of the main area */
@@ -815,8 +838,11 @@ body.kabal-busy #kabal-busy {
 
 /* Compare View: Dashboard Mode */
 .kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
-  display: block !important;
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 14px !important;
   width: 100% !important;
+  max-width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
@@ -828,17 +854,9 @@ body.kabal-busy #kabal-busy {
   transform: none !important;
 }
 
-.kabal-dashboard-container div[id^="flexbox"],
-.kabal-dashboard-grid div[id^="flexbox"] {
-  display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  gap: 14px !important;
-  width: 100% !important;
-  height: auto !important;
-  min-height: 0 !important;
-  max-height: none !important;
-  overflow: visible !important;
-  box-sizing: border-box !important;
+.kabal-dashboard-container > div,
+.kabal-dashboard-grid > div {
+  display: contents !important;
 }
 
 .kabal-dashboard-card {

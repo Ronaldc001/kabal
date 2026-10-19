@@ -77,6 +77,8 @@ SEGMENTED_LAYOUT_SWITCH_CSS = """
     border-radius: 8px !important;
     padding: 2px !important;
     height: 32px !important;
+    flex-shrink: 0 !important;
+    box-sizing: border-box !important;
 }
 .bk-btn-group {
     display: inline-flex !important;
@@ -87,6 +89,7 @@ SEGMENTED_LAYOUT_SWITCH_CSS = """
     border: none !important;
     height: 32px !important;
     min-height: 32px !important;
+    box-sizing: border-box !important;
 }
 .bk-btn-group .bk-btn,
 .bk-btn-group button {
@@ -198,8 +201,11 @@ DASHBOARD_CONTAINER_CSS = """
 :host(:not([hidden]):not([style*="display: none"])),
 :host(.kabal-dashboard-container:not([hidden]):not([style*="display: none"])),
 .kabal-dashboard-container:not([hidden]):not([style*="display: none"]) {
-  display: block !important;
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 14px !important;
   width: 100% !important;
+  max-width: 100% !important;
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
@@ -210,18 +216,10 @@ DASHBOARD_CONTAINER_CSS = """
   position: static !important;
   transform: none !important;
 }
-:host div[id^="flexbox"],
-.kabal-dashboard-container div[id^="flexbox"],
-.kabal-dashboard-grid div[id^="flexbox"] {
-  display: grid !important;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  gap: 14px !important;
-  width: 100% !important;
-  height: auto !important;
-  min-height: 0 !important;
-  max-height: none !important;
-  overflow: visible !important;
-  box-sizing: border-box !important;
+:host > div, :host div,
+.kabal-dashboard-container > div,
+.kabal-dashboard-grid > div {
+  display: contents !important;
 }
 """
 
@@ -367,6 +365,8 @@ ONE_PLOT_WRAPPER_CSS = """
 PLOTS_REGION_CSS = """
 :host, :host(.kabal-plots-region), .kabal-plots-region {
   flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
   min-height: 0 !important;
   height: 100% !important;
   max-height: 100% !important;
@@ -395,6 +395,27 @@ COMPARE_MAIN_CONTAINER_CSS = """
 }
 """
 
+COMPARE_CONTROLS_CARD_CSS = """
+:host, :host(.kabal-compare-controls-card), .kabal-compare-controls-card {
+  width: calc(100% - 56px) !important;
+  max-width: calc(100% - 56px) !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+}
+:host(.kabal-compare-top-bar), .kabal-compare-top-bar {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+:host(.kabal-layout-mode-btn), .kabal-layout-mode-btn {
+  margin-left: auto !important;
+  flex-shrink: 0 !important;
+}
+"""
+
 
 class CompareChip(pn.Row):
     """Interactive chip badge containing experiment label, color dot, and nested remove button."""
@@ -408,6 +429,7 @@ class CompareChip(pn.Row):
             height=20,
             stylesheets=[CHIP_REMOVE_BTN_CSS],
             margin=0,
+            css_classes=["kabal-chip-remove-btn"],
         )
         self.remove_btn.on_click(on_remove)
         super().__init__(
@@ -501,23 +523,23 @@ class CompareView:
 
         # Chips Bar (contains individual chip badges and actions)
         self._chips_bar = pn.FlexBox(
-            sizing_mode="stretch_width",
             styles={
                 "align-items": "center",
                 "gap": "8px",
                 "flex": "1 1 auto",
+                "min-width": "0",
             },
             margin=0,
         )
 
         # Top bar card hosting chips and persistent layout switcher (Row 1)
-        self._top_bar = pn.Row(
+        self._top_bar = pn.FlexBox(
             self._chips_bar,
-            pn.Spacer(),
             self._layout_mode_btn,
-            sizing_mode="stretch_width",
             css_classes=["kabal-compare-top-bar"],
             styles={
+                "display": "flex",
+                "justify-content": "space-between",
                 "align-items": "center",
                 "background": "transparent",
                 "border": "none",
@@ -530,8 +552,7 @@ class CompareView:
         )
 
         # Shared controls bar (Row 2: cycles | direction | units | plot type | shape | export icon)
-        self._shared_controls_bar = pn.Row(
-            sizing_mode="stretch_width",
+        self._shared_controls_bar = pn.FlexBox(
             css_classes=["kabal-compare-controls-bar"],
             styles={
                 "background": "transparent",
@@ -555,6 +576,7 @@ class CompareView:
             sizing_mode="stretch_width",
             margin=(0, 28, 0, 28),
             css_classes=["kabal-compare-controls-card"],
+            stylesheets=[COMPARE_CONTROLS_CARD_CSS],
             styles={
                 "flex": "0 0 auto",
                 "background": "#ffffff",
@@ -562,7 +584,7 @@ class CompareView:
                 "border-radius": "12px",
                 "padding": "6px 14px",
                 "box-sizing": "border-box",
-                "width": "100%",
+                "width": "calc(100% - 56px)",
                 "gap": "4px",
             },
         )
@@ -795,34 +817,13 @@ class CompareView:
 
     def _update_chips_bar(self) -> None:
         """Rebuild top chips bar with Okabe-Ito colors and removal buttons matching mockup 2b."""
-        self._chips_bar.clear()
+        new_objects: list[Any] = []
 
         label_pane = pn.pane.HTML(
             "<b style='font-size: 14px; font-weight: 600; color: #1c1d1f; margin-right: 6px;'>Comparing:</b>",
             margin=(6, 0, 0, 0),
         )
-        self._chips_bar.append(label_pane)
-
-        add_btn = pn.widgets.Button(
-            name="+ Add",
-            button_type="default",
-            height=30,
-            styles={
-                "font-size": "13px",
-                "font-weight": "500",
-                "color": "#1f3a5f",
-                "background": "#f1f5f9",
-                "border": "1px solid #cbd5e1",
-                "border-radius": "6px",
-                "cursor": "pointer",
-                "padding": "0 8px",
-                "height": "30px",
-                "line-height": "28px",
-            },
-            margin=(2, 4, 0, 4),
-        )
-        if hasattr(self, "on_add_requested") and self.on_add_requested:
-            add_btn.on_click(lambda _e: self.on_add_requested())
+        new_objects.append(label_pane)
 
         if not self.selected_experiment_ids:
             placeholder = pn.pane.HTML(
@@ -831,8 +832,8 @@ class CompareView:
                 "</span>",
                 margin=(6, 0, 0, 0),
             )
-            self._chips_bar.append(placeholder)
-            self._chips_bar.append(add_btn)
+            new_objects.append(placeholder)
+            self._chips_bar.objects = new_objects
             return
 
         compared_exps = (
@@ -861,9 +862,7 @@ class CompareView:
                 return _cb
 
             chip = CompareChip(chip_html, make_remove_cb(exp_id))
-            self._chips_bar.append(chip)
-
-        self._chips_bar.append(add_btn)
+            new_objects.append(chip)
 
         if len(self.selected_experiment_ids) > 1:
             clear_btn = pn.widgets.Button(
@@ -877,7 +876,9 @@ class CompareView:
                 run_busy(self.clear_all, label="Clearing comparison…")
 
             clear_btn.on_click(on_clear_click)
-            self._chips_bar.append(clear_btn)
+            new_objects.append(clear_btn)
+
+        self._chips_bar.objects = new_objects
 
     # =========================================================================
     # Shared Controls Bar & Synchronization

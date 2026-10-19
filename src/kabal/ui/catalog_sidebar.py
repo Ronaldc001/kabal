@@ -137,6 +137,7 @@ class CatalogSidebar(param.Parameterized):
     technique_filter = param.String(default="All")
     cell_role_filter = param.String(default="All")
     is_collapsed = param.Boolean(default=False)
+    checkboxes_visible = param.Boolean(default=False)
 
     on_selection_changed = param.Parameter(default=None)
     on_inspector_changed = param.Parameter(default=None)
@@ -387,6 +388,19 @@ class CatalogSidebar(param.Parameterized):
         """List of experiment IDs currently selected for comparison."""
         return list(self.compared_experiment_ids)
 
+    def set_checkboxes_visible(self, visible: bool) -> None:
+        """Show or hide comparison checkboxes in the library."""
+        self.checkboxes_visible = visible
+        for chk in self._checkbox_map.values():
+            chk.visible = visible
+
+    def set_comparison(self, exp_ids: list[str]) -> None:
+        """Set comparison set directly to a specific list of experiment IDs."""
+        self.compared_experiment_ids = list(exp_ids)
+        for eid, chk in self._checkbox_map.items():
+            chk.value = (eid in self.compared_experiment_ids)
+        self._update_selected_dataset_ids()
+
     def clear_comparison(self) -> None:
         """Clear all experiments from comparison."""
         self.compared_experiment_ids = []
@@ -619,6 +633,8 @@ class CatalogSidebar(param.Parameterized):
             value=is_compared,
             width=20,
             margin=(0, 8, 0, 0),
+            visible=self.checkboxes_visible,
+            css_classes=["kabal-exp-checkbox"],
         )
         self._checkbox_map[exp_id] = chk
 

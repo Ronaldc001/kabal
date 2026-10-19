@@ -611,27 +611,18 @@ class KabalApp:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
         if new_mode == "Experiment":
+            self.sidebar.set_checkboxes_visible(False)
+            self.sidebar.clear_comparison()
+            self.compare_view.set_selected_experiments([])
+            self._update_comparison_bar()
             self.properties_sidebar.panel().visible = False
             self._canvas_container.objects = [self.experiment_view.panel()]
             self.experiment_view.refresh()
         elif new_mode == "Compare":
+            self.sidebar.set_checkboxes_visible(True)
             self.properties_sidebar.panel().visible = False
             self._canvas_container.objects = [self.compare_view.panel()]
-            comp_eids = self.sidebar.selected_comparison_experiment_ids
-            if not comp_eids and self.sidebar.active_experiment_id:
-                comp_eids = [self.sidebar.active_experiment_id]
-                self.sidebar.toggle_comparison(self.sidebar.active_experiment_id, True)
-                if self.sidebar.active_experiment_id in self.sidebar._checkbox_map:
-                    self.sidebar._checkbox_map[self.sidebar.active_experiment_id].value = True
-            elif not comp_eids and self.catalog:
-                all_exps = self.catalog.search_experiments()
-                if all_exps:
-                    comp_eids = [e["experiment_id"] for e in all_exps[:2]]
-                    for eid in comp_eids:
-                        self.sidebar.toggle_comparison(eid, True)
-                        if eid in self.sidebar._checkbox_map:
-                            self.sidebar._checkbox_map[eid].value = True
-            self.compare_view.set_selected_experiments(comp_eids)
+            self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
             self.compare_view.refresh()
         self._save_current_session()
 
@@ -664,20 +655,7 @@ class KabalApp:
     def _restore_session_state(self, state: dict[str, Any]) -> None:
         """Restore UI session state from persisted state."""
         try:
-            # 1. Restore compared experiments
-            comp_ids = state.get("compared_experiment_ids", [])
-            if comp_ids and self.catalog:
-                all_exps = self.catalog.search_experiments()
-                valid_ids = {e["experiment_id"] for e in all_exps}
-                filtered_comp = [cid for cid in comp_ids if cid in valid_ids]
-                if filtered_comp:
-                    self.sidebar.compared_experiment_ids = list(filtered_comp)
-                    for cid in filtered_comp:
-                        if cid in self.sidebar._checkbox_map:
-                            self.sidebar._checkbox_map[cid].value = True
-                    self._update_comparison_bar()
-
-            # 2. Restore active experiment
+            # 1. Restore active experiment
             act_id = state.get("active_experiment_id")
             if act_id and self.catalog:
                 all_exps = self.catalog.search_experiments()
@@ -685,15 +663,27 @@ class KabalApp:
                     self.sidebar.set_active_experiment(act_id)
                     self._on_item_inspected(act_id, "experiment")
 
-            # 3. Restore view settings
+            # 2. Restore view settings
             if "view_settings" in state and isinstance(state["view_settings"], dict):
                 self.experiment_view.restore_view_settings(state["view_settings"])
 
-            # 4. Restore mode
+            # 3. Restore mode and comparison
             mode = state.get("mode", "experiment")
-            if str(mode).lower() == "compare":
+            is_compare_mode = str(mode).lower() == "compare"
+
+            if is_compare_mode:
+                comp_ids = state.get("compared_experiment_ids", [])
+                if comp_ids and self.catalog:
+                    all_exps = self.catalog.search_experiments()
+                    valid_ids = {e["experiment_id"] for e in all_exps}
+                    filtered_comp = [cid for cid in comp_ids if cid in valid_ids]
+                    if filtered_comp:
+                        self.sidebar.set_comparison(filtered_comp)
+                self.sidebar.set_checkboxes_visible(True)
                 self.mode_switch.value = "Compare"
             else:
+                self.sidebar.clear_comparison()
+                self.sidebar.set_checkboxes_visible(False)
                 self.mode_switch.value = "Experiment"
         except Exception as e:  # noqa: BLE001
             logger.warning("Could not restore session state: %s", e)
@@ -808,12 +798,9 @@ class KabalApp:
         """Handle chip removal or clear in CompareView."""
         def _do_update() -> None:
             logger.info("Comparison changed from chips: %s", new_eids)
-            for eid in list(self.sidebar.compared_experiment_ids):
-                if eid not in new_eids:
-                    self.sidebar.toggle_comparison(eid, False)
-            for eid, chk in self.sidebar._checkbox_map.items():
-                chk.value = eid in new_eids
-            self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
+            self.sidebar.set_comparison(new_eids)
+            self._update_comparison_bar()
+            self._save_current_session()
 
         if get_busy_controller().is_busy:
             _do_update()
@@ -822,20 +809,20 @@ class KabalApp:
             run_busy(_do_update, label=lbl)
 
     def _on_add_experiment_to_comparison(self, exp_id: str) -> None:
-        """Add active experiment to comparison set and notify user."""
+        """Add active experiment to comparison set, switch to Compare mode with exactly that experiment checked."""
         def _do_add() -> None:
-            def _apply() -> None:
-                self.sidebar.toggle_comparison(exp_id, True)
-                if exp_id in self.sidebar._checkbox_map:
-                    self.sidebar._checkbox_map[exp_id].value = True
-                self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
-                self._update_comparison_bar()
-                self._save_current_session()
-                exp = self.catalog.get_experiment(exp_id) if self.catalog else None
-                lbl = format_experiment_row_label(exp) if exp else exp_id
-                self.notify_success(f"Added {lbl} to comparison")
-
-            _safe_execute(_apply)
+            self.sidebar.set_comparison([exp_id])
+            self.sidebar.set_checkboxes_visible(True)
+            self.compare_view.set_selected_experiments([exp_id])
+            self._update_comparison_bar()
+            if self.mode_switch.value != "Compare":
+                self.mode_switch.value = "Compare"
+            else:
+                self._on_mode_switched("Compare")
+            self._save_current_session()
+            exp = self.catalog.get_experiment(exp_id) if self.catalog else None
+            lbl = format_experiment_row_label(exp) if exp else exp_id
+            self.notify_success(f"Added {lbl} to comparison")
 
         run_busy(_do_add, label="Adding to comparison…")
 
@@ -1071,11 +1058,10 @@ class KabalApp:
 
             # Update comparison experiments in Profiles, dQ/dV and Efficiency tabs
             comp_eids = self.sidebar.selected_comparison_experiment_ids
-            if not comp_eids and self.editor.selected_id:
-                comp_eids = [self.editor.selected_id]
-            self.profiles_view.set_comparison_experiments(comp_eids)
-            self.dqdv_view.set_comparison_experiments(comp_eids)
-            self.efficiency_view.set_comparison_experiments(comp_eids)
+            legacy_eids = comp_eids if comp_eids else ([self.editor.selected_id] if self.editor.selected_id else [])
+            self.profiles_view.set_comparison_experiments(legacy_eids)
+            self.dqdv_view.set_comparison_experiments(legacy_eids)
+            self.efficiency_view.set_comparison_experiments(legacy_eids)
             self.compare_view.set_selected_experiments(comp_eids)
             self._save_current_session()
         except Exception as e:
@@ -1879,7 +1865,10 @@ class KabalApp:
         )
 
         def on_mode_change(event: Any) -> None:
-            run_busy(lambda: self._on_mode_switched(event.new), label=f"Switching to {event.new}…")
+            if self.busy.is_busy:
+                self._on_mode_switched(event.new)
+            else:
+                run_busy(lambda: self._on_mode_switched(event.new), label=f"Switching to {event.new}…")
 
         self.mode_switch.param.watch(on_mode_change, "value")
 

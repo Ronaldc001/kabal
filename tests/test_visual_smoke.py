@@ -1099,7 +1099,7 @@ def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: st
             "([x, y]) => { const el = document.elementFromPoint(x, y); return el ? (el.id === 'kabal-busy' || el.closest('#kabal-busy') !== null) : false; }",
             [c_cx, c_cy],
         )
-        assert blocked_ctrl is True, "Clicks to control button must be blocked by #kabal-busy"
+        assert blocked_ctrl is True, f"Control button at ({c_cx}, {c_cy}) must be blocked by #kabal-busy"
 
     finally:
         # Finish the slow task
@@ -1256,15 +1256,17 @@ def test_visual_smoke_busy_sequence_select_units_compare(
 
     run_and_assert_busy_step(_step4_action, _step4_verify, "4. Select Exp A (XCL08) again")
 
-    # --- STEP 4b: Switch to Compare mode ---
+    # --- STEP 4b: Add Exp A (XCL08) to Compare ---
     def _switch_comp_action() -> None:
-        page.locator("button:has-text('Compare')").first.click()
+        page.locator(".kabal-exp-summary-card button:has-text('Add to comparison')").first.click()
 
     def _switch_comp_verify() -> None:
         page.wait_for_selector(".kabal-compare-top-bar", timeout=10000)
         expect(page.locator(".kabal-compare-top-bar").first).to_be_visible(timeout=10000)
+        chip = page.locator(".kabal-compare-chip").filter(has_text="XCL08").first
+        expect(chip).to_be_visible(timeout=5000)
 
-    run_and_assert_busy_step(_switch_comp_action, _switch_comp_verify, "4b. Switch to Compare mode")
+    run_and_assert_busy_step(_switch_comp_action, _switch_comp_verify, "4b. Add Exp A (XCL08) to Compare")
 
     # --- STEP 5: Add Exp B (ZQ3) to Compare ---
     jj3_chk = page.locator(".kabal-exp-row:has-text('ZQ3') input[type='checkbox']").first
@@ -1560,16 +1562,17 @@ def test_visual_smoke_compare_layout_and_sizing(
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
+    # Switch to Compare mode
+    compare_mode_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+    compare_mode_btn.click()
+    page.wait_for_timeout(600)
+    page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+
     # Check comparison checkbox on the experiment row
     checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
     assert checkboxes.count() >= 1
     checkboxes.first.check()
     page.wait_for_timeout(300)
-
-    # Switch to Compare mode
-    compare_mode_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
-    compare_mode_btn.click()
-    page.wait_for_timeout(600)
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
 
     resolutions = [(1920, 1080), (1280, 800)]
@@ -1655,13 +1658,7 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-    # Also check XCL08 comparison checkbox for Compare mode
-    ses_row = page.locator(".kabal-exp-row:has-text('XCL08')").first
-    chk = ses_row.locator("input[type='checkbox']").first
-    if not chk.is_checked():
-        chk.check()
-        page.wait_for_timeout(300)
-        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
 
     def verify_step(expected_mode: str, expected_layout: str = "Dashboard") -> None:
         page.wait_for_timeout(500)
@@ -1750,6 +1747,10 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     # Step 2: Compare (Dashboard)
     page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+    ses_chk = page.locator(".kabal-exp-row:has-text('XCL08') input[type='checkbox']").first
+    if not ses_chk.is_checked():
+        ses_chk.check()
+        page.wait_for_timeout(300)
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Compare", "Dashboard")
@@ -1764,6 +1765,10 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     # Step 4: Compare (Dashboard)
     page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+    ses_chk = page.locator(".kabal-exp-row:has-text('XCL08') input[type='checkbox']").first
+    if not ses_chk.is_checked():
+        ses_chk.check()
+        page.wait_for_timeout(300)
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Compare", "Dashboard")
@@ -1912,14 +1917,15 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
         # -------------------------------------------------------------
         # 2. Compare View (Dashboard)
         # -------------------------------------------------------------
+        page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
+        page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+
         cb = page.locator(".kabal-exp-row input[type='checkbox']").first
         if not cb.is_checked():
             cb.check()
             page.wait_for_timeout(300)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
-        page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
         page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
@@ -2041,11 +2047,11 @@ def test_visual_smoke_compare_dashboard_native_grid_layout(
         page.wait_for_timeout(300)
 
         for n_exp in [1, 3]:
-            # 1. Switch to Experiment mode
-            exp_btn = page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first
-            exp_btn.click()
+            # 1. Switch to Compare -> Dashboard
+            comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+            comp_btn.click()
             page.wait_for_timeout(300)
-            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+            page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
 
             # 2. Configure checkbox selection (uncheck all, check first n_exp)
             for idx in range(total_chk):
@@ -2057,12 +2063,6 @@ def test_visual_smoke_compare_dashboard_native_grid_layout(
                     else:
                         chk.uncheck()
                     page.wait_for_timeout(100)
-            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-
-            # 3. Switch to Compare -> Dashboard
-            comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
-            comp_btn.click()
-            page.wait_for_timeout(300)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
             dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
@@ -2247,6 +2247,12 @@ def test_visual_smoke_auto_legend_placement(
     issues_exp = page.evaluate(check_overlap_js)
     assert len(issues_exp) == 0, f"Legend overlaps found in Experiment view: {issues_exp}"
 
+    # 2. Compare One plot
+    comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+    comp_btn.click()
+    page.wait_for_timeout(300)
+    page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+
     # Configure multiple experiments checked for Compare view
     checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
     for idx in range(min(2, checkboxes.count())):
@@ -2254,12 +2260,6 @@ def test_visual_smoke_auto_legend_placement(
         if not chk.is_checked():
             chk.check()
             page.wait_for_timeout(100)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-
-    # 2. Compare One plot
-    comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
-    comp_btn.click()
-    page.wait_for_timeout(300)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
     one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
@@ -2280,6 +2280,106 @@ def test_visual_smoke_auto_legend_placement(
 
     issues_dash = page.evaluate(check_overlap_js)
     assert len(issues_dash) == 0, f"Legend overlaps found in Compare Dashboard: {issues_dash}"
+
+
+def test_visual_compare_selection_sync_and_toggle_fit(
+    page: Page, app_server: str
+) -> None:
+    """Verify selection sync, checkbox visibility only in Compare, clear on leave, and layout toggle fit."""
+    page.set_viewport_size({"width": 1903, "height": 960})
+    page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
+    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # 1. Initially in Experiment mode: checkboxes must NOT be visible
+    checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
+    assert checkboxes.count() >= 2
+    for i in range(min(2, checkboxes.count())):
+        expect(checkboxes.nth(i)).not_to_be_visible()
+
+    # 2. Switch to Compare mode
+    comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+    comp_btn.click()
+    page.wait_for_timeout(400)
+    page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+
+    # 3. Checkboxes are now visible in Compare mode and empty
+    for i in range(min(2, checkboxes.count())):
+        expect(checkboxes.nth(i)).to_be_visible()
+        assert not checkboxes.nth(i).is_checked()
+
+    # 4. Check 2 experiments in Compare
+    checkboxes.nth(0).check()
+    page.wait_for_timeout(300)
+    checkboxes.nth(1).check()
+    page.wait_for_timeout(300)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    chips = page.locator(".kabal-compare-chip")
+    expect(chips).to_have_count(2)
+
+    # 5. Chip ✕ unchecks row
+    chip_close_btn = chips.first.locator("button:has-text('✕')").first
+    chip_close_btn.click()
+    page.wait_for_timeout(400)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # Now exactly 1 chip remains, checkbox 0 is unchecked, checkbox 1 remains checked
+    expect(page.locator(".kabal-compare-chip")).to_have_count(1)
+    assert not checkboxes.nth(0).is_checked(), "Checkbox 0 should be unchecked after chip ✕"
+    assert checkboxes.nth(1).is_checked(), "Checkbox 1 should remain checked"
+
+    # 6. Check row 0 again so we have 2 checked
+    checkboxes.nth(0).check()
+    page.wait_for_timeout(300)
+    expect(page.locator(".kabal-compare-chip")).to_have_count(2)
+
+    # 7. Go to Experiment mode -> no checkbox visible or checked
+    exp_btn = page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first
+    exp_btn.click()
+    page.wait_for_timeout(400)
+    page.wait_for_selector(".kabal-exp-main-container", timeout=10000)
+
+    for i in range(min(2, checkboxes.count())):
+        expect(checkboxes.nth(i)).not_to_be_visible()
+
+    # 8. Back to Compare mode -> empty selection
+    comp_btn.click()
+    page.wait_for_timeout(400)
+    page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+
+    # Checkboxes visible again, but NONE checked
+    for i in range(min(2, checkboxes.count())):
+        expect(checkboxes.nth(i)).to_be_visible()
+        assert not checkboxes.nth(i).is_checked(), f"Checkbox {i} should be unchecked on returning to Compare"
+
+    # Chips bar has no chips (empty selection placeholder shown)
+    expect(page.locator(".kabal-compare-chip")).to_have_count(0)
+    placeholder = page.locator(".kabal-compare-top-bar").filter(has_text="No experiments selected")
+    expect(placeholder.first).to_be_visible()
+
+    # 9. Check 1 experiment so controls are rendered
+    checkboxes.nth(0).check()
+    page.wait_for_timeout(400)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+    # 10. Verify "One plot | Dashboard" toggle fits fully inside viewport at 1903 px
+    toggle = page.locator(".kabal-layout-mode-btn").first
+    expect(toggle).to_be_visible()
+    box = toggle.bounding_box()
+    assert box is not None, "Toggle missing bounding box"
+    viewport_width = 1903
+    right_edge = box["x"] + box["width"]
+    assert box["x"] >= 0, f"Toggle left edge {box['x']} is outside left boundary"
+    assert right_edge <= viewport_width, (
+        f"Toggle right edge {right_edge:.1f}px overflows 1903px viewport by {right_edge - viewport_width:.1f}px"
+    )
+    # Ensure comfortable margin inside viewport (at least 15px)
+    assert viewport_width - right_edge >= 15.0, (
+        f"Toggle right edge {right_edge:.1f}px has insufficient margin to viewport {viewport_width}px"
+    )
+
 
 
 
