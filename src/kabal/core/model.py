@@ -120,6 +120,52 @@ def compute_file_sha256(file_path: str | Path) -> str:
     return sha.hexdigest()
 
 
+def compute_timeseries_fingerprint(
+    time_s: Any,
+    voltage_V: Any = None,
+    current_A: Any = None,
+    n_points: int = 100,
+) -> str:
+    """Compute deterministic SHA-256 fingerprint from the first N points of timeseries."""
+    import numpy as np
+
+    if isinstance(time_s, pd.DataFrame):
+        df = time_s
+        if df.empty or TIME_COL not in df.columns:
+            return ""
+        n = min(len(df), n_points)
+        sub = df.iloc[:n]
+        t = np.ascontiguousarray(sub[TIME_COL].to_numpy(), dtype=np.float64)
+        v = (
+            np.ascontiguousarray(sub[VOLTAGE_COL].to_numpy(), dtype=np.float32)
+            if VOLTAGE_COL in sub.columns
+            else np.zeros(n, dtype=np.float32)
+        )
+        i = (
+            np.ascontiguousarray(sub[CURRENT_COL].to_numpy(), dtype=np.float32)
+            if CURRENT_COL in sub.columns
+            else np.zeros(n, dtype=np.float32)
+        )
+    else:
+        if time_s is None or len(time_s) == 0:
+            return ""
+        n = min(len(time_s), n_points)
+        t = np.ascontiguousarray(time_s[:n], dtype=np.float64)
+        v = (
+            np.ascontiguousarray(voltage_V[:n], dtype=np.float32)
+            if voltage_V is not None
+            else np.zeros(n, dtype=np.float32)
+        )
+        i = (
+            np.ascontiguousarray(current_A[:n], dtype=np.float32)
+            if current_A is not None
+            else np.zeros(n, dtype=np.float32)
+        )
+
+    data_bytes = t.tobytes() + v.tobytes() + i.tobytes()
+    return hashlib.sha256(data_bytes).hexdigest()
+
+
 def create_empty_canonical_df() -> pd.DataFrame:
     """Create an empty DataFrame with the canonical schema and proper dtypes."""
     df = pd.DataFrame(

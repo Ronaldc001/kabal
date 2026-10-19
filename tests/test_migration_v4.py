@@ -204,7 +204,7 @@ def test_migration_v3_to_v4_backfill(tmp_path: Path):
     catalog = CatalogManager(db)
 
     assert db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
-    assert CURRENT_SCHEMA_VERSION == 5
+    assert CURRENT_SCHEMA_VERSION == 6
 
     # EXP-1: User-confirmed active mass MUST NOT be overwritten
     exp1 = catalog.get_experiment("EXP-1")
@@ -246,7 +246,28 @@ def test_migration_v4_to_v5_first_half_cycle(tmp_path: Path):
     con = duckdb.connect(str(db_file))
     from kabal.storage.schema import SCHEMA_TABLE_STATEMENTS
     for stmt in SCHEMA_TABLE_STATEMENTS:
-        con.execute(stmt)
+        if "timeseries" in stmt:
+            con.execute("""
+            CREATE TABLE timeseries (
+                dataset_id VARCHAR NOT NULL,
+                row_index BIGINT NOT NULL,
+                time_s DOUBLE,
+                voltage_V DOUBLE,
+                current_A DOUBLE,
+                step_index BIGINT,
+                step_type VARCHAR,
+                half_cycle BIGINT,
+                cycle BIGINT,
+                capacity_Ah DOUBLE,
+                energy_Wh DOUBLE,
+                c_rate DOUBLE,
+                instrument_capacity_Ah DOUBLE,
+                temperature_C DOUBLE,
+                PRIMARY KEY (dataset_id, row_index)
+            );
+            """)
+        else:
+            con.execute(stmt)
 
     con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', '4')")
 
@@ -271,9 +292,9 @@ def test_migration_v4_to_v5_first_half_cycle(tmp_path: Path):
     con.checkpoint()
     con.close()
 
-    # Open with ProjectDatabase: runs migration v4 -> v5
+    # Open with ProjectDatabase: runs migration v4 -> v6
     db = ProjectDatabase.open(db_file)
-    assert db.get_meta("schema_version") == "5"
+    assert db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
 
     row = db.connection.execute("SELECT first_half_cycle FROM datasets WHERE dataset_id = 'test_ds_1'").fetchone()
     assert row is not None

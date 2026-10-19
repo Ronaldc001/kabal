@@ -154,58 +154,59 @@ def integrate_half_cycle_quantities(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute cumulative capacity (Ah) and energy (Wh) reset to 0 per half-cycle.
 
+    Fully vectorized trapezoidal integration across half-cycles without Python loops.
     Capacity: ∫|I|dt / 3600 (always positive).
     Energy: ∫|V·I|dt / 3600.
     """
     n = len(time_s)
-    capacity_Ah = np.zeros(n, dtype=float)
-    energy_Wh = np.zeros(n, dtype=float)
-
     if n <= 1:
-        return capacity_Ah, energy_Wh
+        return np.zeros(n, dtype=float), np.zeros(n, dtype=float)
 
     dt = np.diff(time_s, prepend=time_s[0])
-    # Protect against any non-monotonic time anomaly
     dt = np.maximum(dt, 0.0)
 
-    max_hc = half_cycles.max() if n > 0 else 0
+    # Mark boundary transitions: index 0 or when half_cycle changes
+    hc_change = np.empty(n, dtype=bool)
+    hc_change[0] = True
+    hc_change[1:] = half_cycles[1:] != half_cycles[:-1]
 
-    # Points with half_cycle == 0 (initial rest)
-    rest_mask = half_cycles == 0
-    if np.any(rest_mask):
-        capacity_Ah[rest_mask] = 0.0
-        energy_Wh[rest_mask] = 0.0
+    # At boundaries or where half_cycle == 0, dt contribution is 0
+    dt[hc_change | (half_cycles == 0)] = 0.0
 
-    for hc_id in range(1, max_hc + 1):
-        idx = np.where(half_cycles == hc_id)[0]
-        if len(idx) == 0:
-            continue
+    i_abs = np.abs(current_A)
+    p_abs = np.abs(voltage_V * current_A)
 
-        # Trapezoidal incremental integration
-        t_sub = time_s[idx]
-        v_sub = voltage_V[idx]
-        i_sub = current_A[idx]
+    i_prev = np.empty_like(i_abs)
+    i_prev[0] = i_abs[0]
+    i_prev[1:] = i_abs[:-1]
 
-        dt_sub = np.diff(t_sub, prepend=t_sub[0])
-        dt_sub[0] = 0.0  # first point of half-cycle is 0
+    p_prev = np.empty_like(p_abs)
+    p_prev[0] = p_abs[0]
+    p_prev[1:] = p_abs[:-1]
 
-        # Current trapezoid
-        i_abs = np.abs(i_sub)
-        p_abs = np.abs(v_sub * i_sub)
+    i_trapz = 0.5 * (i_abs + i_prev)
+    p_trapz = 0.5 * (p_abs + p_prev)
 
-        # Average of adjacent points
-        i_trapz = np.zeros_like(i_abs)
-        p_trapz = np.zeros_like(p_abs)
-        if len(idx) > 1:
-            i_trapz[1:] = 0.5 * (i_abs[1:] + i_abs[:-1])
-            p_trapz[1:] = 0.5 * (p_abs[1:] + p_abs[:-1])
+    d_cap = (i_trapz * dt) / 3600.0
+    d_energy = (p_trapz * dt) / 3600.0
 
-        # Integrate and convert from seconds to hours (/ 3600)
-        q_cum = np.cumsum(i_trapz * dt_sub) / 3600.0
-        e_cum = np.cumsum(p_trapz * dt_sub) / 3600.0
+    cum_cap = np.cumsum(d_cap)
+    cum_eng = np.cumsum(d_energy)
 
-        capacity_Ah[idx] = q_cum
-        energy_Wh[idx] = e_cum
+    # Subtract baseline offset for each half-cycle group
+    base_cap = np.zeros(n, dtype=float)
+    base_cap[hc_change] = cum_cap[hc_change]
+    base_cap = np.maximum.accumulate(base_cap)
+
+    base_eng = np.zeros(n, dtype=float)
+    base_eng[hc_change] = cum_eng[hc_change]
+    base_eng = np.maximum.accumulate(base_eng)
+
+    capacity_Ah = cum_cap - base_cap
+    energy_Wh = cum_eng - base_eng
+
+    capacity_Ah[half_cycles == 0] = 0.0
+    energy_Wh[half_cycles == 0] = 0.0
 
     return capacity_Ah, energy_Wh
 

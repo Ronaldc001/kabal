@@ -452,8 +452,8 @@ def test_reprocess_preserves_user_edits(tmp_path: Path):
         cell_id_confirmed=True,
     )
 
-    # Step 3: Trigger reprocess from raw file
-    _updated_ds, _ = catalog.reprocess_dataset(ds_id, preserve_user_edits=True)
+    # Step 3: Trigger reprocess from file (Phase 8h: blobs removed)
+    _updated_ds, _ = catalog.reprocess_dataset(ds_id, new_file_path=maccor_file, preserve_user_edits=True)
 
     # Step 4: Assert user edits survive 100%
     exp_after = catalog.get_experiment("EXP-0001")

@@ -27,6 +27,7 @@ import duckdb
 
 from kabal.storage.schema import (
     CURRENT_SCHEMA_VERSION,
+    SCHEMA_INDEX_STATEMENTS,
     DatabaseVersionError,
     init_database_schema,
     migrate_database,
@@ -204,7 +205,11 @@ class ProjectDatabase:
         backup_file: Path | None = None
         migration_msg: str | None = None
         if current_db_ver < CURRENT_SCHEMA_VERSION and not read_only:
-            backup_file = path.with_name(f"{path.stem}.v{current_db_ver}.bak{path.suffix}")
+            if current_db_ver >= 5:
+                ts_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+                backup_file = path.with_name(f"{path.stem}.v{current_db_ver}_{ts_str}.bak{path.suffix}")
+            else:
+                backup_file = path.with_name(f"{path.stem}.v{current_db_ver}.bak{path.suffix}")
             logger.info(
                 "Database migration required (v%d -> v%d). Creating backup at %s",
                 current_db_ver,
@@ -277,6 +282,88 @@ class ProjectDatabase:
         with self._lock:
             if self._con is not None:
                 self._con.execute("CHECKPOINT")
+
+    def compact(self) -> tuple[int, int]:
+        """Compact the database file by rebuilding it into a clean file and replacing the original.
+
+        Returns:
+            (size_before_bytes, size_after_bytes)
+        """
+        if self._con is None:
+            raise StorageError("Database connection is closed.")
+
+        with self._lock:
+            # 1. Flush any pending WAL and close connection to release file lock
+            self._con.execute("CHECKPOINT")
+            size_before = self._path.stat().st_size
+            self._con.close()
+            self._con = None
+
+            # 2. Rebuild in a clean temporary file
+            temp_db = self._path.with_name(f"{self._path.stem}_compact_temp.batdb")
+            if temp_db.exists():
+                temp_db.unlink()
+
+            try:
+                rebuild_con = duckdb.connect(str(temp_db))
+                try:
+                    escaped_path = str(self._path).replace("\\", "/")
+                    rebuild_con.execute(f"ATTACH '{escaped_path}' AS src (READ_ONLY);")
+                    tables = [
+                        r[0]
+                        for r in rebuild_con.execute(
+                            "SELECT table_name FROM duckdb_tables() WHERE database_name = 'src'"
+                        ).fetchall()
+                    ]
+                    for t in tables:
+                        if t == "timeseries":
+                            rebuild_con.execute("""
+                                CREATE TABLE timeseries AS 
+                                SELECT
+                                    dataset_id, row_index, time_s,
+                                    CAST(voltage_V AS FLOAT) as voltage_V,
+                                    CAST(current_A AS FLOAT) as current_A,
+                                    step_index, step_type, half_cycle, cycle, temperature_C
+                                FROM src.timeseries
+                                ORDER BY dataset_id, row_index;
+                            """)
+                        else:
+                            rebuild_con.execute(f"CREATE TABLE {t} AS SELECT * FROM src.{t};")
+                    for stmt in SCHEMA_INDEX_STATEMENTS:
+                        rebuild_con.execute(stmt)
+                    rebuild_con.execute("CHECKPOINT")
+                    db_sz = rebuild_con.execute(
+                        "SELECT database_size, total_blocks, used_blocks, free_blocks FROM pragma_database_size()"
+                    ).fetchone()
+                    if db_sz:
+                        logger.info(
+                            "Compacted database stats: size=%s, total_blocks=%d, used_blocks=%d, free_blocks=%d",
+                            db_sz[0],
+                            db_sz[1],
+                            db_sz[2],
+                            db_sz[3],
+                        )
+                finally:
+                    rebuild_con.close()
+
+                # Clean up any leftover wal
+                wal = self._path.with_name(self._path.name + ".wal")
+                if wal.exists():
+                    wal.unlink()
+
+                temp_db.replace(self._path)
+                size_after = self._path.stat().st_size
+                logger.info("Project compacted: %d bytes -> %d bytes", size_before, size_after)
+                return size_before, size_after
+            finally:
+                if temp_db.exists():
+                    try:
+                        temp_db.unlink()
+                    except OSError as e:
+                        logger.debug("Could not unlink temp_db %s: %s", temp_db, e)
+                # Always restore database connection
+                if self._con is None:
+                    self._con = duckdb.connect(str(self._path), read_only=False)
 
     def close(self) -> None:
         """Checkpoint and safely close the DuckDB connection."""

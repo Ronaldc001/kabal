@@ -357,3 +357,46 @@ def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
     report_file.write_text("\n".join(report_lines), encoding="utf-8")
     assert report_file.exists()
     assert (REPORTS_DIR / f"validation_{meta.source_filename.replace('.txt', '')}.md").exists()
+
+
+def test_maccor_float32_precision_audit():
+    """Verify that float32 voltage and current yield identical per-cycle capacities within 0.01% on real Maccor test data."""
+    if not MACCOR_SAMPLE.exists():
+        pytest.skip(f"Maccor sample file not found: {MACCOR_SAMPLE}")
+
+    from kabal.core.analysis.efficiency import compute_cycle_summary
+    from kabal.core.segmentation import segment_timeseries
+
+    df_f64, meta, _ = parse_maccor_txt(MACCOR_SAMPLE)
+    df_f64["voltage_V"] = df_f64["voltage_V"].astype(np.float64)
+    df_f64["current_A"] = df_f64["current_A"].astype(np.float64)
+    df_f64["time_s"] = df_f64["time_s"].astype(np.float64)
+
+    seg_f64, _ = segment_timeseries(df_f64, first_half_cycle=meta.first_half_cycle)
+    sum_f64, _ = compute_cycle_summary(seg_f64, first_half_cycle=meta.first_half_cycle, capacity_mode="nominal")
+
+    df_f32 = df_f64.copy()
+    df_f32["voltage_V"] = df_f32["voltage_V"].astype(np.float32)
+    df_f32["current_A"] = df_f32["current_A"].astype(np.float32)
+
+    seg_f32, _ = segment_timeseries(df_f32, first_half_cycle=meta.first_half_cycle)
+    sum_f32, _ = compute_cycle_summary(seg_f32, first_half_cycle=meta.first_half_cycle, capacity_mode="nominal")
+
+    assert len(sum_f64) > 0
+    assert len(sum_f64) == len(sum_f32)
+
+    max_rel_diff = 0.0
+    for i in range(len(sum_f64)):
+        chg64 = sum_f64.iloc[i]["Q_charge (mAh)"]
+        chg32 = sum_f32.iloc[i]["Q_charge (mAh)"]
+        dis64 = sum_f64.iloc[i]["Q_discharge (mAh)"]
+        dis32 = sum_f32.iloc[i]["Q_discharge (mAh)"]
+
+        if chg64 and not np.isnan(chg64) and chg64 > 0:
+            diff_chg = abs(chg64 - chg32) / chg64 * 100.0
+            max_rel_diff = max(max_rel_diff, diff_chg)
+        if dis64 and not np.isnan(dis64) and dis64 > 0:
+            diff_dis = abs(dis64 - dis32) / dis64 * 100.0
+            max_rel_diff = max(max_rel_diff, diff_dis)
+
+    assert max_rel_diff < 0.01, f"Maccor float32 relative difference {max_rel_diff}% exceeds 0.01% limit"

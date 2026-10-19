@@ -32,7 +32,7 @@ from kabal.core.linking import (
     group_datasets_into_experiments,
     parse_datetime_flexible,
 )
-from kabal.core.model import CYCLE_COL, TIME_COL, DatasetMetadata
+from kabal.core.model import CYCLE_COL, TIME_COL, DatasetMetadata, compute_timeseries_fingerprint
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
 from kabal.storage.catalog import CatalogManager
@@ -305,18 +305,7 @@ class ImportService:
                 if (ex_tech in cycling_set) != (new_tech in cycling_set):
                     continue
 
-            # 2. Absolute start datetime consistency (when known on both)
-            ex_meta = self.catalog.get_dataset_metadata(ex_id)
-            ex_dt = parse_datetime_flexible(
-                (ex_meta.header_extra.get("started") if ex_meta and ex_meta.header_extra else None)
-                or (ex_meta.header_extra.get("startdate") if ex_meta and ex_meta.header_extra else None)
-                or (ex_meta.header_extra.get("acquisition_started_on") if ex_meta and ex_meta.header_extra else None)
-                or (ex_meta.header_extra.get("timestamp") if ex_meta and ex_meta.header_extra else None)
-            )
-            if new_dt is not None and ex_dt is not None and new_dt.date() != ex_dt.date():
-                continue
-
-            # 3. Timeseries point count bound from DuckDB
+            # 2. Timeseries point count bound from DuckDB
             bounds = self.db.connection.execute(
                 "SELECT count(*) FROM timeseries WHERE dataset_id = ?",
                 [ex_id],
@@ -326,6 +315,27 @@ class ImportService:
 
             n_pts2 = int(bounds[0])
             if n_pts2 == 0 or n_pts1 <= n_pts2:
+                continue
+
+            # 3. Quick check: first_n_fingerprint mismatch (when both datasets have >= 100 points)
+            if n_pts2 >= 100 and n_pts1 >= 100:
+                new_fp = compute_timeseries_fingerprint(df)
+                rf_row = self.db.connection.execute(
+                    "SELECT first_n_fingerprint FROM raw_files WHERE file_hash = ?",
+                    [ex_ds.get("file_hash")],
+                ).fetchone()
+                if rf_row and rf_row[0] and new_fp and rf_row[0] != new_fp:
+                    continue
+
+            # 4. Absolute start datetime consistency (when known on both)
+            ex_meta = self.catalog.get_dataset_metadata(ex_id)
+            ex_dt = parse_datetime_flexible(
+                (ex_meta.header_extra.get("started") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("startdate") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("acquisition_started_on") if ex_meta and ex_meta.header_extra else None)
+                or (ex_meta.header_extra.get("timestamp") if ex_meta and ex_meta.header_extra else None)
+            )
+            if new_dt is not None and ex_dt is not None and new_dt.date() != ex_dt.date():
                 continue
 
             # 4. First N points value comparison
@@ -421,9 +431,9 @@ class ImportService:
         result = ImportResult()
         parsed_items: list[tuple[pd.DataFrame, DatasetMetadata]] = []
         loop_files: list[tuple[Path, str]] = []
-        raw_blobs: dict[str, tuple[str, bytes, str]] = {}
+        raw_files_info: dict[str, tuple[str, int, float, str | None, str]] = {}
 
-        # 1. Read files, verify hash, buffer raw blobs, parse into canonical model
+        # 1. Read files, verify hash, buffer raw metadata, parse into canonical model
         for f_path in file_paths:
             path = Path(f_path).resolve()
             if not path.is_file():
@@ -436,6 +446,7 @@ class ImportService:
             blob = path.read_bytes()
             file_hash = hashlib.sha256(blob).hexdigest()
             now_iso = datetime.now(UTC).isoformat()
+            mtime = path.stat().st_mtime
 
             # Hash dedup: must check datasets (not just raw_files)
             existing_ds = self.db.connection.execute(
@@ -464,8 +475,8 @@ class ImportService:
                 logger.info("Skipped duplicate file: %s", dup_msg)
                 continue
 
-            # Buffer raw blob in memory; only committed if import succeeds
-            raw_blobs[file_hash] = (path.name, blob, now_iso)
+            # Buffer raw metadata (no blobs stored per Phase 8h)
+            raw_files_info[file_hash] = (path.name, len(blob), mtime, None, now_iso)
 
             # Check if file is a BioLogic Loop index helper file
             fmt = detect_file_format(path)
@@ -507,8 +518,11 @@ class ImportService:
                     result.warnings.append(err_msg)
                     result.failed_files.append((path.name, str(e)))
                     logger.exception(err_msg)
-                    raw_blobs.pop(file_hash, None)
+                    raw_files_info.pop(file_hash, None)
                     continue
+
+            fp = compute_timeseries_fingerprint(df) if not df.empty else None
+            raw_files_info[file_hash] = (path.name, len(blob), mtime, fp, now_iso)
 
             meta.file_hash = file_hash
             meta.source_filename = path.name
@@ -519,7 +533,7 @@ class ImportService:
             # Check for extended continuation of an existing dataset in the project
             matched_ext = self._find_existing_value_extension(df, meta, path)
             if matched_ext is not None:
-                raw_blobs.pop(file_hash, None)
+                raw_files_info.pop(file_hash, None)
                 self.replace_dataset_file(matched_ext["matched_dataset_id"], path)
                 result.updated_files.append(path.name)
                 result.update_matches.append(matched_ext)
@@ -535,7 +549,7 @@ class ImportService:
             # Check value-based duplicate against datasets ALREADY in the project
             matched_dup = self._find_existing_value_duplicate(df, meta, path)
             if matched_dup is not None:
-                raw_blobs.pop(file_hash, None)
+                raw_files_info.pop(file_hash, None)
                 result.skipped_files.append(path.name)
                 warn_msg = (
                     f"File '{path.name}' is a duplicate of '{matched_dup['matched_source_filename']}' "
@@ -617,25 +631,25 @@ class ImportService:
             parsed_items, gap_threshold_hours=gap_threshold_hours
         )
 
-        # Remove skipped format duplicates from raw_blobs so they are not inserted into raw_files
+        # Remove skipped format duplicates from raw_files_info so they are not inserted into raw_files
         if skip_format_duplicates:
             for grp in groups:
                 for mem in grp.members:
                     if mem.is_duplicate and mem.metadata.file_hash:
-                        raw_blobs.pop(mem.metadata.file_hash, None)
+                        raw_files_info.pop(mem.metadata.file_hash, None)
 
         # 3. Transactional database commit: raw_files + experiments + datasets + timeseries
         self.db.connection.execute("BEGIN TRANSACTION")
         try:
-            # Insert raw files
-            for f_hash, (f_name, f_blob, f_time) in raw_blobs.items():
+            # Insert raw files metadata (no raw blobs stored per Phase 8h)
+            for f_hash, (f_name, f_size, f_mtime, f_fp, f_time) in raw_files_info.items():
                 self.db.connection.execute(
                     """
                     INSERT OR REPLACE INTO raw_files (
-                        file_hash, filename, filesize_bytes, file_blob, imported_at
-                    ) VALUES (?, ?, ?, ?, ?)
+                        file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    [f_hash, f_name, len(f_blob), f_blob, f_time],
+                    [f_hash, f_name, f_size, f_mtime, f_fp, f_time],
                 )
 
             # Store experiments, datasets, members, and timeseries
@@ -706,6 +720,17 @@ class ImportService:
                     conflict_warnings=grp.conflict_warnings,
                 )
 
+                # Calculate time_offset_s for members
+                exp_start_dt = None
+                for mem in grp.members:
+                    hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
+                    dt = parse_datetime_flexible(
+                        hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+                    )
+                    if dt:
+                        exp_start_dt = dt
+                        break
+
                 # Store members (skip intra-batch duplicates if requested)
                 for mem in grp.members:
                     if mem.is_duplicate and skip_format_duplicates:
@@ -722,6 +747,15 @@ class ImportService:
                     score_dict = (
                         mem.score_breakdown.__dict__ if mem.score_breakdown else None
                     )
+                    hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
+                    m_dt = parse_datetime_flexible(
+                        hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+                    )
+                    t_start = float(mem.df[TIME_COL].iloc[0]) if mem.df is not None and len(mem.df) > 0 else 0.0
+                    time_offset_s = 0.0
+                    if t_start < 1.0 and exp_start_dt and m_dt and m_dt > exp_start_dt:
+                        time_offset_s = (m_dt - exp_start_dt).total_seconds()
+
                     self.catalog.link_dataset_to_experiment(
                         experiment_id=exp_id,
                         dataset_id=ds_id,
@@ -733,6 +767,7 @@ class ImportService:
                             mem.score_breakdown.total_score if mem.score_breakdown else 0.0
                         ),
                         score_breakdown=score_dict,
+                        time_offset_s=time_offset_s,
                     )
 
                     # Storage size rule: duplicate representations and undecoded files store 0 timeseries rows
@@ -744,17 +779,10 @@ class ImportService:
                         result.imported_dataset_ids.append(ds_id)
                         self.catalog.store_timeseries(ds_id, mem.df)
 
-                # Store merged dataset cache if available
-                if grp.merged_dataset is not None:
-                    merged_df, merged_meta = grp.merged_dataset
+                # Set merged_dataset_id if experiment has 2+ cycling members (Phase 8h: view on read)
+                cycling_count = len([m for m in grp.members if not m.is_duplicate and m.technique == "cycling"])
+                if cycling_count >= 2:
                     merged_id = f"{exp_id}_merged"
-                    merged_meta.dataset_id = merged_id
-                    merged_meta.name = f"{exp_name} (Merged Cycling)"
-                    merged_meta.technique = "cycling"
-                    merged_meta.notes = ""
-
-                    self.catalog.create_dataset(merged_meta, is_merged=True, batch_id=batch_id)
-                    self.catalog.store_timeseries(merged_id, merged_df)
                     self.catalog.update_experiment(exp_id, merged_dataset_id=merged_id)
                     result.rebuilt_merged_experiment_ids.append(exp_id)
 
@@ -795,19 +823,21 @@ class ImportService:
         blob = path.read_bytes()
         new_hash = hashlib.sha256(blob).hexdigest()
 
-        # Store raw blob in raw_files
+        # Parse replacement file
+        new_df, new_meta, warns = parse_file(path)
+        fp = compute_timeseries_fingerprint(new_df) if not new_df.empty else None
+        mtime = path.stat().st_mtime
         now_iso = datetime.now(UTC).isoformat()
+
+        # Store metadata in raw_files (Phase 8h: no blob)
         self.db.connection.execute(
             """
             INSERT OR REPLACE INTO raw_files (
-                file_hash, filename, filesize_bytes, file_blob, imported_at
-            ) VALUES (?, ?, ?, ?, ?)
+                file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """,
-            [new_hash, path.name, len(blob), blob, now_iso],
+            [new_hash, path.name, len(blob), mtime, fp, now_iso],
         )
-
-        # Parse replacement file
-        new_df, new_meta, warns = parse_file(path)
 
         # Capture old timeseries row count
         old_df = self.catalog.get_timeseries(dataset_id)
@@ -916,7 +946,7 @@ class ImportService:
 
         # Rebuild merged cycling dataset if this dataset is part of an experiment
         if exp_id and exp and exp.get("merged_dataset_id"):
-            self.catalog.rebuild_merged_cycling_dataset(exp_id)
+            self.catalog.rebuild_experiment_merged_dataset(exp_id)
 
 
         self.db.checkpoint()

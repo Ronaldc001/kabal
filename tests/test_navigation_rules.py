@@ -261,8 +261,8 @@ def test_rule_8_transactional_import_and_dedup_messages(tmp_path: Path):
     # 3. Orphan raw files cleanup
     # Insert an artificial orphan raw file (not in datasets)
     db.connection.execute(
-        "INSERT INTO raw_files (file_hash, filename, filesize_bytes, file_blob, imported_at) VALUES (?, ?, ?, ?, ?)",
-        ["orphan_hash_999", "orphan.txt", 10, b"1234567890", "2026-01-01T00:00:00Z"],
+        "INSERT INTO raw_files (file_hash, filename, filesize_bytes, imported_at) VALUES (?, ?, ?, ?)",
+        ["orphan_hash_999", "orphan.txt", 10, "2026-01-01T00:00:00Z"],
     )
     orphan_count = db.connection.execute("SELECT count(*) FROM raw_files WHERE file_hash = 'orphan_hash_999'").fetchone()[0]
     assert orphan_count == 1

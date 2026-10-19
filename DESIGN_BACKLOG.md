@@ -33,3 +33,32 @@ This document tracks visual, styling, and UX improvements identified during Phas
 ## 7. EIS / Spectroscopy
 - [ ] **EIS/PEIS import: Nyquist/Bode plots, later DRT**
 
+## 8. Storage & Timeseries Format
+- [ ] **Parquet+zstd timeseries storage**:
+  Benchmarked during Phase 8h optimization on a real 6-experiment project (`dump3_copy.batdb` with 698,042 rows):
+  - **Storage footprint comparison**:
+    - Original v5 database: 287,584,256 bytes (274.26 MB)
+    - DuckDB v6 with ART index (`idx_timeseries_dataset_id`): 20,459,520 bytes (19.51 MB, 78 blocks)
+    - DuckDB v6 without ART index (ordered storage only): 11,808,768 bytes (11.26 MB, 45 blocks, 95.89% overall reduction)
+    - DuckDB `timeseries` pure data blocks: 10,747,904 bytes (41 blocks, 10.25 MiB)
+    - Parquet (zstd level 3): 7,163,685 bytes (6.83 MB)
+    - Parquet (zstd level 9): 6,989,835 bytes (6.67 MB)
+    - Parquet (zstd level 19): 5,498,507 bytes (5.24 MB)
+    - Parquet (zstd level 9 + delta-encoded integer microseconds): 5,633,688 bytes (5.37 MB)
+  - **ART Index vs Ordered Storage Benchmark**:
+    - With ART index: 1 Exp Read 91.73 ms (Total 259.53 ms) | 3 Exp Read 228.38 ms (Total 683.80 ms)
+    - Without ART index (Zone maps): 1 Exp Read 53.85 ms (Total 170.47 ms) | 3 Exp Read 160.95 ms (Total 520.24 ms)
+    - **Speedup**: Read time is 29.5% - 41.3% faster without the ART index, because DuckDB zone-map skipping on ordered storage avoids ART tree traversal and random pointer lookups.
+    - **Space Saved**: Dropping the ART index reduced the database file by 8,650,752 bytes (-42.28%), shrinking the file from 19.51 MB to 11.26 MB (free blocks = 0).
+  - **Load performance breakdown (read / merge / derive)**:
+    - 1 Experiment (EXP-0003, ~116k-122k rows):
+      - DuckDB v6 (no index): Read 53.85 ms | Merge 10.27 ms | Derive 106.36 ms | Total 170.47 ms
+      - Parquet zstd-9: Read 58.24 ms | Merge 9.64 ms | Derive 90.63 ms | Total 158.52 ms
+    - 3 Experiments (Compare: EXP-0003, EXP-0004, EXP-0005, ~350k-366k rows):
+      - DuckDB v6 (no index): Read 160.95 ms | Merge 31.39 ms | Derive 327.90 ms | Total 520.24 ms
+      - Parquet zstd-9: Read 175.47 ms | Merge 30.17 ms | Derive 286.82 ms | Total 492.46 ms
+  - **Conclusion & Status**:
+    - **Row Count Note**: The Parquet benchmark scanned raw member rows directly (`WHERE dataset_id IN (...)`, 121,682 rows for EXP-0003 and 366,400 rows for 3 experiments), whereas DuckDB's unified experiment query dynamic merge on read deduplicates boundary points across sequential member files (producing 115,921 and 349,117 unified points respectively).
+    - **Decision**: Parquet timeseries storage is **deferred**. DuckDB v6 (without ART index, using physical float32 V/I and zone-map filter skipping on ordered storage) matches Parquet load speed (170 ms vs 158 ms) while bringing project size to 11.26 MB (within ~1 MB of raw table data) and maintaining strict ACID transactions and single-file portable `.batdb` project integrity without managing external sidecar files.
+
+

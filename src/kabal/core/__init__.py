@@ -19,6 +19,7 @@ from kabal.core.model import (
     VOLTAGE_COL,
     DatasetMetadata,
     compute_file_sha256,
+    compute_timeseries_fingerprint,
 )
 from kabal.core.parsers import parse_file
 from kabal.core.requirements import (
@@ -44,6 +45,7 @@ __all__ = [
     "DatasetMetadata",
     "RequirementCheck",
     "compute_file_sha256",
+    "compute_timeseries_fingerprint",
     "detect_file_format",
     "detect_technique",
     "evaluate_dataset_for_plot",

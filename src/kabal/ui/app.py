@@ -1808,6 +1808,31 @@ class KabalApp:
         ])
         self._open_action_modal()
 
+    def compact_project(self) -> None:
+        """Compact project database on disk with busy overlay."""
+        if not self.db:
+            self.notify_warning("No active project to compact.")
+            return
+
+        def _do_compact() -> None:
+            try:
+                before, after = self.db.compact()
+                saved_mb = (before - after) / (1024 * 1024)
+                pct = ((before - after) / before * 100) if before > 0 else 0
+                msg = (
+                    f"Project compacted: {before / 1024 / 1024:.1f} MB → {after / 1024 / 1024:.1f} MB "
+                    f"(saved {saved_mb:.1f} MB, {pct:.1f}%)."
+                )
+                logger.info(msg)
+                if self.catalog:
+                    self.catalog.clear_timeseries_cache()
+                self.notify_success(msg)
+            except Exception as e:
+                logger.exception("Compaction failed")
+                self.notify_error(f"Project compaction failed: {e}")
+
+        self.busy.run_busy(_do_compact, label="Compacting project…")
+
     def _show_headless_log_dialog(self) -> None:
         """Display last ~500 lines of application log in a modal viewer with download option."""
         log_dir = get_log_dir()
@@ -1875,7 +1900,7 @@ class KabalApp:
         # Project ▾ menu button
         project_menu = pn.widgets.MenuButton(
             name="Project ▾",
-            items=["New Project", "Open Project", "Save Copy...", "Download .batdb", "Show Log"],
+            items=["New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log"],
             button_type="default",
             width=120,
         )
@@ -1892,6 +1917,8 @@ class KabalApp:
                 self.save_project_copy()
             elif action == "Download .batdb":
                 self._trigger_download_project()
+            elif action == "Compact Project":
+                self.compact_project()
             elif action == "Show Log":
                 self.show_log()
 

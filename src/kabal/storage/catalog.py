@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import tempfile
 import threading
 import uuid
 from datetime import UTC, datetime
@@ -28,9 +27,8 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.linking import (
-    ExperimentMember,
     format_experiment_display_name,
-    merge_experiment_cycling,
+    parse_datetime_flexible,
 )
 from kabal.core.model import (
     C_RATE_COL,
@@ -47,6 +45,11 @@ from kabal.core.model import (
     DatasetMetadata,
 )
 from kabal.core.parsers import parse_file
+from kabal.core.segmentation import (
+    compute_c_rates,
+    integrate_half_cycle_quantities,
+    segment_timeseries,
+)
 from kabal.storage.database import ProjectDatabase
 
 logger = logging.getLogger(__name__)
@@ -79,6 +82,14 @@ class CatalogManager:
             self._local = threading.local()
             self._lock = threading.RLock()
             self._main_thread = threading.current_thread()
+        self._timeseries_cache: dict[str, pd.DataFrame] = {}
+
+    def clear_timeseries_cache(self, dataset_id: str | None = None) -> None:
+        """Clear cached timeseries dataframes. If dataset_id is None, clears all."""
+        if dataset_id is None:
+            self._timeseries_cache.clear()
+        else:
+            self._timeseries_cache.pop(dataset_id, None)
 
     @property
     def con(self) -> duckdb.DuckDBPyConnection:
@@ -604,40 +615,15 @@ class CatalogManager:
         return results
 
     def recompute_experiment_c_rates(self, experiment_id: str) -> None:
-        """Recompute c_rate column in timeseries for all datasets in this experiment."""
-        exp = self.get_experiment(experiment_id)
-        if not exp:
-            return
-        active_mass = exp.get("active_mass_g")
-        theo = exp.get("theoretical_capacity_mAh_g")
-        nom = exp.get("nominal_capacity_mAh")
-
-        basis_Ah = None
-        if theo is not None and active_mass is not None and theo > 0 and active_mass > 0:
-            basis_Ah = (theo * active_mass) * 1e-3
-        elif nom is not None and nom > 0:
-            basis_Ah = nom * 1e-3
-
-        if basis_Ah and basis_Ah > 0:
-            self.con.execute(
-                """
-                UPDATE timeseries SET c_rate = abs(current_A) / ?
-                WHERE dataset_id IN (
-                    SELECT dataset_id FROM experiment_members WHERE experiment_id = ?
-                )
-                """,
-                [basis_Ah, experiment_id],
-            )
-        else:
-            self.con.execute(
-                """
-                UPDATE timeseries SET c_rate = NULL
-                WHERE dataset_id IN (
-                    SELECT dataset_id FROM experiment_members WHERE experiment_id = ?
-                )
-                """,
-                [experiment_id],
-            )
+        """Invalidate timeseries cache for all datasets in this experiment so c_rate is recomputed on read."""
+        self.clear_timeseries_cache(f"exp_{experiment_id}")
+        self.clear_timeseries_cache(f"{experiment_id}_merged")
+        members = self.con.execute(
+            "SELECT dataset_id FROM experiment_members WHERE experiment_id = ?",
+            [experiment_id],
+        ).fetchall()
+        for (ds_id,) in members:
+            self.clear_timeseries_cache(ds_id)
 
     def update_experiment(self, experiment_id: str, **kwargs: Any) -> dict[str, Any]:
         """Update experiment fields."""
@@ -703,12 +689,15 @@ class CatalogManager:
                 if other_count == 0:
                     self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
                     self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
+                    self.clear_timeseries_cache(ds_id)
 
             # 3. If there is a merged dataset, delete it
             merged_id = exp.get("merged_dataset_id")
             if merged_id:
                 self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [merged_id])
                 self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [merged_id])
+                self.clear_timeseries_cache(merged_id)
+            self.clear_timeseries_cache(f"exp_{experiment_id}")
 
             # 4. Delete membership links and experiment row
             self.con.execute(
@@ -755,27 +744,58 @@ class CatalogManager:
         duplicate_of_id: str | None = None,
         linking_score: float = 0.0,
         score_breakdown: dict[str, Any] | None = None,
+        time_offset_s: float = 0.0,
+        cycle_offset: int = 0,
+        half_cycle_offset: int = 0,
+        step_index_offset: int = 0,
     ) -> None:
         """Link a dataset to an experiment in experiment_members table."""
         breakdown_json = json.dumps(score_breakdown) if score_breakdown else None
-        self.con.execute(
-            """
-            INSERT OR REPLACE INTO experiment_members (
-                experiment_id, dataset_id, sequence_order, is_canonical,
-                is_duplicate, duplicate_of_id, linking_score, score_breakdown_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                experiment_id,
-                dataset_id,
-                sequence_order,
-                is_canonical,
-                is_duplicate,
-                duplicate_of_id,
-                linking_score,
-                breakdown_json,
-            ],
-        )
+        em_cols = [c[0] for c in self.con.execute("DESCRIBE experiment_members").fetchall()]
+        if "time_offset_s" in em_cols:
+            self.con.execute(
+                """
+                INSERT OR REPLACE INTO experiment_members (
+                    experiment_id, dataset_id, sequence_order, is_canonical,
+                    is_duplicate, duplicate_of_id, linking_score, score_breakdown_json,
+                    time_offset_s, cycle_offset, half_cycle_offset, step_index_offset
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    experiment_id,
+                    dataset_id,
+                    sequence_order,
+                    is_canonical,
+                    is_duplicate,
+                    duplicate_of_id,
+                    linking_score,
+                    breakdown_json,
+                    time_offset_s,
+                    cycle_offset,
+                    half_cycle_offset,
+                    step_index_offset,
+                ],
+            )
+        else:
+            self.con.execute(
+                """
+                INSERT OR REPLACE INTO experiment_members (
+                    experiment_id, dataset_id, sequence_order, is_canonical,
+                    is_duplicate, duplicate_of_id, linking_score, score_breakdown_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    experiment_id,
+                    dataset_id,
+                    sequence_order,
+                    is_canonical,
+                    is_duplicate,
+                    duplicate_of_id,
+                    linking_score,
+                    breakdown_json,
+                ],
+            )
+        self.clear_timeseries_cache(dataset_id)
 
     def unlink_dataset_from_experiment(self, experiment_id: str, dataset_id: str) -> None:
         """Remove a dataset from an experiment."""
@@ -822,44 +842,131 @@ class CatalogManager:
         warnings_json = json.dumps(metadata.parser_warnings)
         tags_json = json.dumps(metadata.tags)
 
-        self.con.execute(
-            """
-            INSERT OR REPLACE INTO datasets (
-                dataset_id, name, technique, instrument, source_filename,
-                file_hash, sample_id, batch_id, first_half_cycle,
-                header_extra_json, parser_warnings_json,
-                tags, notes, is_merged, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                metadata.dataset_id,
-                metadata.name,
-                metadata.technique,
-                metadata.instrument,
-                metadata.source_filename,
-                metadata.file_hash,
-                metadata.sample_id,
-                batch_id,
-                metadata.first_half_cycle,
-                header_extra_json,
-                warnings_json,
-                tags_json,
-                metadata.notes,
-                is_merged,
-                now_iso,
-                now_iso,
-            ],
-        )
+        # Record source dtype per dataset (Phase 8h: float32 for .mpr, float64 for maccor/text)
+        inst = (metadata.instrument or "").lower()
+        src_fn = (metadata.source_filename or "").lower()
+        if inst == "maccor" or (src_fn.endswith(".txt") and "bio-logic" not in inst):
+            v_dtype = "float64"
+            i_dtype = "float64"
+        else:
+            v_dtype = "float32"
+            i_dtype = "float32"
+
+        ds_cols = [c[0] for c in self.con.execute("DESCRIBE datasets").fetchall()]
+        if "voltage_dtype" in ds_cols:
+            self.con.execute(
+                """
+                INSERT OR REPLACE INTO datasets (
+                    dataset_id, name, technique, instrument, source_filename,
+                    file_hash, sample_id, batch_id, first_half_cycle,
+                    voltage_dtype, current_dtype,
+                    header_extra_json, parser_warnings_json,
+                    tags, notes, is_merged, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    metadata.dataset_id,
+                    metadata.name,
+                    metadata.technique,
+                    metadata.instrument,
+                    metadata.source_filename,
+                    metadata.file_hash,
+                    metadata.sample_id,
+                    batch_id,
+                    metadata.first_half_cycle,
+                    v_dtype,
+                    i_dtype,
+                    header_extra_json,
+                    warnings_json,
+                    tags_json,
+                    metadata.notes,
+                    is_merged,
+                    now_iso,
+                    now_iso,
+                ],
+            )
+        else:
+            self.con.execute(
+                """
+                INSERT OR REPLACE INTO datasets (
+                    dataset_id, name, technique, instrument, source_filename,
+                    file_hash, sample_id, batch_id, first_half_cycle,
+                    header_extra_json, parser_warnings_json,
+                    tags, notes, is_merged, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    metadata.dataset_id,
+                    metadata.name,
+                    metadata.technique,
+                    metadata.instrument,
+                    metadata.source_filename,
+                    metadata.file_hash,
+                    metadata.sample_id,
+                    batch_id,
+                    metadata.first_half_cycle,
+                    header_extra_json,
+                    warnings_json,
+                    tags_json,
+                    metadata.notes,
+                    is_merged,
+                    now_iso,
+                    now_iso,
+                ],
+            )
+        self.clear_timeseries_cache(metadata.dataset_id)
         return metadata.dataset_id
 
     def get_dataset(self, dataset_id: str) -> dict[str, Any] | None:
-        """Fetch raw dataset row by dataset_id as dictionary."""
+        """Fetch raw dataset row by dataset_id as dictionary (or virtual merged dataset)."""
         cursor = self.con.execute(
             "SELECT * FROM datasets WHERE dataset_id = ?", [dataset_id]
         )
         cols = [c[0] for c in cursor.description]
         row = cursor.fetchone()
         if not row:
+            # Check if this is an experiment's merged dataset
+            exp_row = self.con.execute(
+                "SELECT * FROM experiments WHERE merged_dataset_id = ? OR experiment_id = ?",
+                [dataset_id, dataset_id.removesuffix("_merged")],
+            ).fetchone()
+            if exp_row:
+                exp_cols = [c[0] for c in self.con.description]
+                exp_dict = dict(zip(exp_cols, exp_row, strict=False))
+                first_hc_row = self.con.execute(
+                    """
+                    SELECT d.first_half_cycle
+                    FROM experiment_members em
+                    JOIN datasets d ON em.dataset_id = d.dataset_id
+                    WHERE em.experiment_id = ? AND em.is_canonical = TRUE AND NOT em.is_duplicate
+                      AND d.technique IN ('cycling', 'mb', 'gcpl', 'cyc')
+                    ORDER BY em.sequence_order ASC, em.dataset_id ASC
+                    LIMIT 1
+                    """,
+                    [exp_dict.get("experiment_id")],
+                ).fetchone()
+                first_hc = first_hc_row[0] if first_hc_row and first_hc_row[0] else (exp_dict.get("first_half_cycle") or "charge")
+                return {
+                    "dataset_id": dataset_id,
+                    "name": f"{exp_dict.get('name', dataset_id)} (Merged Cycling)",
+                    "technique": "cycling",
+                    "instrument": "biologic",
+                    "source_filename": "",
+                    "file_hash": "",
+                    "sample_id": exp_dict.get("cell_id"),
+                    "batch_id": exp_dict.get("batch"),
+                    "first_half_cycle": first_hc,
+                    "voltage_dtype": "float32",
+                    "current_dtype": "float32",
+                    "header_extra": {"is_merged": True, "experiment_id": exp_dict.get("experiment_id")},
+                    "header_extra_json": json.dumps({"is_merged": True, "experiment_id": exp_dict.get("experiment_id")}),
+                    "parser_warnings": [],
+                    "tags": ["merged"],
+                    "notes": "",
+                    "is_merged": True,
+                    "created_at": exp_dict.get("created_at"),
+                    "updated_at": exp_dict.get("updated_at"),
+                }
             return None
         res = dict(zip(cols, row, strict=False))
         if res.get("header_extra_json"):
@@ -870,7 +977,6 @@ class CatalogManager:
             res["tags"] = _safe_json_loads(res["tags"], [])
 
         return res
-
 
     def get_dataset_metadata(self, dataset_id: str) -> DatasetMetadata | None:
         """Reconstruct DatasetMetadata instance from database record."""
@@ -883,10 +989,10 @@ class CatalogManager:
             """
             SELECT e.* FROM experiments e
             LEFT JOIN experiment_members em ON e.experiment_id = em.experiment_id
-            WHERE em.dataset_id = ? OR e.merged_dataset_id = ?
+            WHERE em.dataset_id = ? OR e.merged_dataset_id = ? OR e.experiment_id = ?
             LIMIT 1
             """,
-            [dataset_id, dataset_id],
+            [dataset_id, dataset_id, dataset_id.removesuffix("_merged")],
         ).fetchone()
 
         exp: dict[str, Any] = {}
@@ -958,6 +1064,39 @@ class CatalogManager:
             if d.get("tags"):
                 d["tags"] = _safe_json_loads(d["tags"], [])
             results.append(d)
+
+        # Include virtual merged datasets if requested
+        if include_merged:
+            exps = self.con.execute(
+                "SELECT experiment_id, name, merged_dataset_id, cell_id, batch, created_at, updated_at "
+                "FROM experiments WHERE merged_dataset_id IS NOT NULL"
+            ).fetchall()
+            for e_id, e_name, m_id, s_id, b_id, c_at, u_at in exps:
+                if sample_id and s_id != sample_id:
+                    continue
+                if batch_id and b_id != batch_id:
+                    continue
+                results.append({
+                    "dataset_id": m_id,
+                    "name": f"{e_name} (Merged Cycling)",
+                    "technique": "cycling",
+                    "instrument": "biologic",
+                    "source_filename": "",
+                    "file_hash": "",
+                    "sample_id": s_id,
+                    "batch_id": b_id,
+                    "first_half_cycle": "charge",
+                    "voltage_dtype": "float32",
+                    "current_dtype": "float32",
+                    "header_extra": {"is_merged": True, "experiment_id": e_id},
+                    "header_extra_json": json.dumps({"is_merged": True, "experiment_id": e_id}),
+                    "parser_warnings": [],
+                    "tags": ["merged"],
+                    "notes": "",
+                    "is_merged": True,
+                    "created_at": c_at,
+                    "updated_at": u_at,
+                })
         return results
 
 
@@ -1081,6 +1220,7 @@ class CatalogManager:
             self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
             self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [dataset_id])
             self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [dataset_id])
+            self.clear_timeseries_cache(dataset_id)
 
             # Clean up orphan raw files
             self.con.execute(
@@ -1122,7 +1262,12 @@ class CatalogManager:
         """Store timeseries rows in DuckDB using high-speed registered view.
 
         Table is keyed by (dataset_id, row_index).
+        Stores only the core measurement and indexing columns (Phase 8h: derived
+        columns capacity_Ah, energy_Wh, c_rate are computed on read).
         """
+        # Invalidate memory cache
+        self.clear_timeseries_cache(dataset_id)
+
         # Delete existing timeseries if any
         self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
 
@@ -1133,7 +1278,7 @@ class CatalogManager:
         df_insert["dataset_id"] = dataset_id
         df_insert["row_index"] = np.arange(len(df_insert), dtype=np.int64)
 
-        # Standardize required columns
+        # Standardize stored columns
         for col in [
             TIME_COL,
             VOLTAGE_COL,
@@ -1142,10 +1287,6 @@ class CatalogManager:
             STEP_TYPE_COL,
             HALF_CYCLE_COL,
             CYCLE_COL,
-            CAPACITY_COL,
-            ENERGY_COL,
-            C_RATE_COL,
-            "instrument_capacity_Ah",
             TEMPERATURE_COL,
         ]:
             if col not in df_insert.columns:
@@ -1160,13 +1301,11 @@ class CatalogManager:
                 f"""
                 INSERT INTO timeseries (
                     dataset_id, row_index, time_s, voltage_V, current_A,
-                    step_index, step_type, half_cycle, cycle,
-                    capacity_Ah, energy_Wh, c_rate, instrument_capacity_Ah, temperature_C
+                    step_index, step_type, half_cycle, cycle, temperature_C
                 )
                 SELECT
                     dataset_id, row_index, time_s, voltage_V, current_A,
-                    step_index, step_type, half_cycle, cycle,
-                    capacity_Ah, energy_Wh, c_rate, instrument_capacity_Ah, temperature_C
+                    step_index, step_type, half_cycle, cycle, temperature_C
                 FROM {view_name}
                 """
             )
@@ -1175,12 +1314,31 @@ class CatalogManager:
 
     def get_timeseries(self, dataset_id: str) -> pd.DataFrame:
         """Fetch timeseries as canonical DataFrame ordered by row_index."""
+        # 1. Check in-memory cache
+        if dataset_id in self._timeseries_cache:
+            return self._timeseries_cache[dataset_id].copy()
+
+        # 2. Check if this is a virtual merged dataset (no direct rows in timeseries)
+        has_direct_ts = self.con.execute(
+            "SELECT 1 FROM timeseries WHERE dataset_id = ? LIMIT 1", [dataset_id]
+        ).fetchone()
+        if not has_direct_ts:
+            exp_row = self.con.execute(
+                "SELECT experiment_id FROM experiments WHERE merged_dataset_id = ? OR experiment_id = ?",
+                [dataset_id, dataset_id.removesuffix("_merged")],
+            ).fetchone()
+            if exp_row:
+                return self.get_experiment_timeseries(exp_row[0])
+            if dataset_id.endswith("_merged"):
+                exp_id = dataset_id.replace("ds_", "").replace("_merged", "")
+                return self.get_experiment_timeseries(exp_id)
+
+        # 3. Query DuckDB for core measurement columns
         df = self.con.execute(
             """
             SELECT
                 time_s, voltage_V, current_A, step_index, step_type,
-                half_cycle, cycle, capacity_Ah, energy_Wh, c_rate,
-                instrument_capacity_Ah, temperature_C
+                half_cycle, cycle, temperature_C
             FROM timeseries
             WHERE dataset_id = ?
             ORDER BY row_index ASC
@@ -1188,23 +1346,178 @@ class CatalogManager:
             [dataset_id],
         ).df()
 
+        if df.empty:
+            return df
+
         # Clean null columns if all NaN
-        if "instrument_capacity_Ah" in df.columns and df["instrument_capacity_Ah"].isna().all():
-            df = df.drop(columns=["instrument_capacity_Ah"])
         if "temperature_C" in df.columns and df["temperature_C"].isna().all():
             df = df.drop(columns=["temperature_C"])
 
-        return df
+        # Physical storage in DuckDB is FLOAT (float32) for voltage_V and current_A across all sources.
+        # (datasets.voltage_dtype and current_dtype are preserved in datasets table for provenance).
+        df[VOLTAGE_COL] = df[VOLTAGE_COL].astype(np.float32)
+        df[CURRENT_COL] = df[CURRENT_COL].astype(np.float32)
+
+        # Compute derived columns on read
+        half_cycles = df[HALF_CYCLE_COL].to_numpy(dtype=int)
+        time_s = df[TIME_COL].to_numpy(dtype=float)
+        voltage_V = df[VOLTAGE_COL].to_numpy(dtype=float)
+        current_A = df[CURRENT_COL].to_numpy(dtype=float)
+
+        capacity_Ah, energy_Wh = integrate_half_cycle_quantities(
+            time_s=time_s,
+            voltage_V=voltage_V,
+            current_A=current_A,
+            half_cycles=half_cycles,
+        )
+        df[CAPACITY_COL] = capacity_Ah
+        df[ENERGY_COL] = energy_Wh
+
+        # Compute c_rate
+        exp_row = self.con.execute(
+            """
+            SELECT e.nominal_capacity_mAh, e.active_mass_g, e.theoretical_capacity_mAh_g
+            FROM experiments e
+            JOIN experiment_members em ON e.experiment_id = em.experiment_id
+            WHERE em.dataset_id = ?
+            LIMIT 1
+            """,
+            [dataset_id],
+        ).fetchone()
+        c_basis_Ah = None
+        if exp_row:
+            nom_cap, act_mass, theo_cap = exp_row[0], exp_row[1], exp_row[2]
+            if nom_cap and nom_cap > 0:
+                c_basis_Ah = nom_cap * 1e-3
+            elif act_mass and theo_cap and act_mass > 0 and theo_cap > 0:
+                c_basis_Ah = (act_mass * theo_cap) * 1e-3
+
+        df[C_RATE_COL] = compute_c_rates(
+            current_A=current_A,
+            half_cycles=half_cycles,
+            capacity_basis_Ah=c_basis_Ah,
+        )
+        if c_basis_Ah and c_basis_Ah > 0:
+            nan_active = df[C_RATE_COL].isna() & (np.abs(current_A) > 1e-9)
+            if nan_active.any():
+                df.loc[nan_active, C_RATE_COL] = np.abs(current_A[nan_active]) / c_basis_Ah
+
+        self._timeseries_cache[dataset_id] = df
+        return df.copy()
+
+    def get_experiment_timeseries(self, experiment_id: str) -> pd.DataFrame:
+        """Fetch unified cycling timeseries for an experiment, merged on read from canonical members."""
+        cache_key = f"exp_{experiment_id}"
+        if cache_key in self._timeseries_cache:
+            return self._timeseries_cache[cache_key].copy()
+
+        # Query canonical cycling members
+        members = self.con.execute(
+            """
+            SELECT m.dataset_id, m.sequence_order, m.time_offset_s, d.header_extra_json
+            FROM experiment_members m
+            JOIN datasets d ON m.dataset_id = d.dataset_id
+            WHERE m.experiment_id = ? AND m.is_canonical = TRUE AND NOT m.is_duplicate
+              AND (d.technique IN ('cycling', 'mb', 'gcpl', 'cyc'))
+            ORDER BY m.sequence_order ASC, m.dataset_id ASC
+            """,
+            [experiment_id],
+        ).fetchall()
+
+        if not members:
+            # Fallback: check all canonical members regardless of technique
+            all_canonical = self.con.execute(
+                """
+                SELECT m.dataset_id
+                FROM experiment_members m
+                WHERE m.experiment_id = ? AND m.is_canonical = TRUE AND NOT m.is_duplicate
+                ORDER BY m.sequence_order ASC
+                """,
+                [experiment_id],
+            ).fetchall()
+            if len(all_canonical) == 1:
+                return self.get_timeseries(all_canonical[0][0])
+            exp = self.get_experiment(experiment_id)
+            if exp:
+                m_id = exp.get("merged_dataset_id")
+                if m_id and m_id != f"{experiment_id}_merged":
+                    has_rows = self.con.execute("SELECT 1 FROM timeseries WHERE dataset_id = ? LIMIT 1", [m_id]).fetchone()
+                    if has_rows:
+                        return self.get_timeseries(m_id)
+            return pd.DataFrame()
+
+        if len(members) == 1:
+            res = self.get_timeseries(members[0][0])
+            self._timeseries_cache[cache_key] = res
+            return res.copy()
+
+        # Load all constituent members in a single query (one query per experiment, not per member)
+        member_ids = [m[0] for m in members]
+        placeholders = ", ".join("?" for _ in member_ids)
+        concat_df = self.con.execute(
+            f"""
+            SELECT
+                dataset_id, time_s, voltage_V, current_A, step_index, step_type,
+                half_cycle, cycle, temperature_C
+            FROM timeseries
+            WHERE dataset_id IN ({placeholders})
+            ORDER BY dataset_id, row_index ASC
+            """,
+            member_ids,
+        ).df()
+
+        if concat_df.empty:
+            return pd.DataFrame()
+
+        if "temperature_C" in concat_df.columns and concat_df["temperature_C"].isna().all():
+            concat_df = concat_df.drop(columns=["temperature_C"])
+
+        time_offsets = {m[0]: float(m[2] or 0.0) for m in members}
+        for ds_id, offset in time_offsets.items():
+            if offset != 0.0:
+                mask = concat_df["dataset_id"] == ds_id
+                concat_df.loc[mask, TIME_COL] += offset
+
+        concat_df = concat_df.sort_values(by=TIME_COL).reset_index(drop=True)
+        concat_df = concat_df.drop(columns=["dataset_id"])
+
+        # Capacity basis for C-rate
+        exp = self.get_experiment(experiment_id)
+        c_basis_Ah = None
+        if exp:
+            nom_cap = exp.get("nominal_capacity_mAh")
+            act_mass = exp.get("active_mass_g")
+            theo_cap = exp.get("theoretical_capacity_mAh_g")
+            if nom_cap and nom_cap > 0:
+                c_basis_Ah = nom_cap * 1e-3
+            elif act_mass and theo_cap and act_mass > 0 and theo_cap > 0:
+                c_basis_Ah = (act_mass * theo_cap) * 1e-3
+
+        # Re-segment to obtain unified half-cycles, cycles, capacities, energy, c_rates
+        active_mask = concat_df[CURRENT_COL].abs() > 1e-9
+        if active_mask.any():
+            first_active_current = float(concat_df.loc[active_mask, CURRENT_COL].iloc[0])
+            derived_first_dir = "charge" if first_active_current > 0 else "discharge"
+        else:
+            derived_first_dir = "charge"
+
+        segmented_df, _ = segment_timeseries(
+            concat_df,
+            capacity_basis_Ah=c_basis_Ah,
+            first_half_cycle=derived_first_dir,
+        )
+
+        self._timeseries_cache[cache_key] = segmented_df
+        merged_id = f"{experiment_id}_merged"
+        self._timeseries_cache[merged_id] = segmented_df
+        return segmented_df.copy()
 
     # =========================================================================
     # Merged Cycling Cache Rebuild
     # =========================================================================
 
     def rebuild_experiment_merged_dataset(self, experiment_id: str) -> str | None:
-        """Rebuild derived merged cycling dataset for an experiment.
-
-        Returns user notification string if rebuilt, else None.
-        """
+        """Rebuild derived merged cycling view metadata and offsets for an experiment."""
         exp = self.get_experiment(experiment_id)
         if not exp:
             return None
@@ -1216,112 +1529,94 @@ class CatalogManager:
         ]
 
         # Filter for cycling / mod-bat members
-        cycling_members: list[ExperimentMember] = []
+        cycling_members_info = []
         for m_info in members_info:
             ds_id = m_info["dataset_id"]
             meta = self.get_dataset_metadata(ds_id)
             if not meta:
                 continue
-            df = self.get_timeseries(ds_id)
-            if df.empty:
-                continue
-            tech = m_info.get("technique") or meta.technique
-            if (tech or "").lower() not in ("cycling", "mb", "gcpl", "cyc"):
-                continue
-            t_start = float(df[TIME_COL].iloc[0]) if len(df) > 0 else 0.0
-            t_end = float(df[TIME_COL].iloc[-1]) if len(df) > 0 else 0.0
-            exp_mem = ExperimentMember(
-                dataset_id=ds_id,
-                metadata=meta,
-                df=df,
-                sequence_index=m_info.get("sequence_order"),
-                technique="cycling",
-                t_start_s=t_start,
-                t_end_s=t_end,
+            tech = (m_info.get("technique") or meta.technique or "").lower()
+            if tech in ("cycling", "mb", "gcpl", "cyc"):
+                cycling_members_info.append(m_info)
+
+        if len(cycling_members_info) < 2:
+            self.update_experiment(experiment_id, merged_dataset_id=None)
+            return None
+
+        # Compute time offsets for members
+        exp_start_dt = None
+        for m_info in cycling_members_info:
+            ds_id = m_info["dataset_id"]
+            meta = self.get_dataset_metadata(ds_id)
+            hdr = meta.header_extra if meta and meta.header_extra else {}
+            dt = parse_datetime_flexible(
+                hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
             )
-            cycling_members.append(exp_mem)
+            if dt:
+                exp_start_dt = dt
+                break
 
-        if len(cycling_members) < 2:
-            old_merged_id = exp.get("merged_dataset_id")
-            if old_merged_id:
-                self.delete_dataset(old_merged_id, confirm=True)
-                self.update_experiment(experiment_id, merged_dataset_id=None)
-            return None
+        for m_info in cycling_members_info:
+            ds_id = m_info["dataset_id"]
+            meta = self.get_dataset_metadata(ds_id)
+            hdr = meta.header_extra if meta and meta.header_extra else {}
+            m_dt = parse_datetime_flexible(
+                hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+            )
+            t_first = self.con.execute("SELECT min(time_s) FROM timeseries WHERE dataset_id = ?", [ds_id]).fetchone()[0]
+            offset_s = 0.0
+            if t_first is not None and t_first < 1.0 and exp_start_dt and m_dt and m_dt > exp_start_dt:
+                offset_s = (m_dt - exp_start_dt).total_seconds()
+            self.con.execute(
+                "UPDATE experiment_members SET time_offset_s = ? WHERE experiment_id = ? AND dataset_id = ?",
+                [offset_s, experiment_id, ds_id],
+            )
 
-        # Merge using core/linking
-        try:
-            merged = merge_experiment_cycling(cycling_members)
-        except Exception:
-            logger.exception("Failed to merge cycling members for experiment %s", experiment_id)
-            raise
-        if merged is not None:
+        merged_id = f"{experiment_id}_merged"
+        self.update_experiment(experiment_id, merged_dataset_id=merged_id)
+        notice = f"Rebuilt merged dataset for experiment {experiment_id}."
+        logger.info(notice)
+        return notice
 
-            merged_df, merged_meta = merged
-            merged_id = exp.get("merged_dataset_id") or f"{experiment_id}_merged"
-            merged_meta.dataset_id = merged_id
-            merged_meta.name = f"{exp['name']} (Merged Cycling)"
-            merged_meta.technique = "cycling"
-
-            # Store metadata & timeseries
-            self.create_dataset(merged_meta, is_merged=True)
-            self.store_timeseries(merged_id, merged_df)
-
-            if exp.get("merged_dataset_id") != merged_id:
-                self.update_experiment(experiment_id, merged_dataset_id=merged_id)
-
-            notice = f"Rebuilt merged dataset for experiment {experiment_id}."
-            logger.info(notice)
-            return notice
-        else:
-            # If no merged dataset could be created but one existed previously, remove it
-            old_merged_id = exp.get("merged_dataset_id")
-            if old_merged_id:
-                self.delete_dataset(old_merged_id, confirm=True)
-                self.update_experiment(experiment_id, merged_dataset_id=None)
-            return None
+    # Alias for backwards compatibility
+    rebuild_merged_cycling_dataset = rebuild_experiment_merged_dataset
 
     # =========================================================================
     # Reprocess from Stored Raw Files
     # =========================================================================
 
     def reprocess_dataset(
-        self, dataset_id: str, preserve_user_edits: bool = True
+        self,
+        dataset_id: str,
+        new_file_path: str | Path | None = None,
+        preserve_user_edits: bool = True,
     ) -> tuple[dict[str, Any], list[str]]:
-        """Reprocess dataset from its stored raw file blob.
+        """Reprocess dataset from a given file path or re-import.
 
-        Per PRD Section 8.3:
+        Per PRD Section 8.3 & Phase 8h:
         - Only fields whose *_source is 'file' (or 'none') are refreshed.
         - User-entered or confirmed fields (mass, area, theoretical capacity, names,
           batch, cell_id, links, cell_role, notebook_id) are NEVER overwritten.
-        - Rebuilds merged cycling dataset if this dataset belongs to an experiment.
+        - Rebuilds merged cycling dataset view if this dataset belongs to an experiment.
         """
         ds = self.get_dataset(dataset_id)
         if not ds:
             raise ValueError(f"Dataset not found: {dataset_id}")
 
-        file_hash = ds.get("file_hash")
-        if not file_hash:
-            raise ValueError(f"Dataset {dataset_id} has no file_hash and cannot be reprocessed.")
-
-        raw_row = self.con.execute(
-            "SELECT filename, file_blob FROM raw_files WHERE file_hash = ?", [file_hash]
-        ).fetchone()
-        if not raw_row:
-            raise ValueError(f"Raw file blob not found for hash: {file_hash}")
-
-        raw_filename, raw_blob = raw_row[0], raw_row[1]
-
-        # Write to temporary file with original filename suffix
-        ext = Path(raw_filename).suffix
-        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-            tmp.write(bytes(raw_blob))
-            tmp_path = Path(tmp.name)
-
-        try:
-            new_df, new_meta, warnings = parse_file(tmp_path)
-        finally:
-            if tmp_path.exists():
-                tmp_path.unlink()
+        if new_file_path is not None:
+            parse_target = Path(new_file_path)
+            if not parse_target.is_file():
+                raise FileNotFoundError(f"Reprocess file not found: {parse_target}")
+            new_df, new_meta, warnings = parse_file(parse_target)
+        else:
+            src_fn = ds.get("source_filename") or ""
+            if src_fn and Path(src_fn).is_file():
+                new_df, new_meta, warnings = parse_file(Path(src_fn))
+            else:
+                raise ValueError(
+                    f"Raw file blobs are no longer stored in Kabal projects (Phase 8h). "
+                    f"Please provide new_file_path or re-import '{src_fn}' to reprocess."
+                )
 
         # Build updated metadata preserving user edits (file-level only)
         updated_fields: dict[str, Any] = {}
@@ -1345,7 +1640,7 @@ class CatalogManager:
         if not is_duplicate:
             self.store_timeseries(dataset_id, new_df)
 
-        # If part of an experiment, rebuild merged cycling cache
+        # If part of an experiment, rebuild merged cycling view
         if mem_row and mem_row[0]:
             self.rebuild_experiment_merged_dataset(mem_row[0])
 
