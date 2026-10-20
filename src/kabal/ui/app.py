@@ -491,6 +491,10 @@ class KabalApp:
 
         if self.db.recovery_message:
             self.notify_warning(self.db.recovery_message)
+        if getattr(self.db, "repair_message", None):
+            self.notify_info(self.db.repair_message)
+        if getattr(self.db, "repair_warning", None):
+            self.notify_warning(self.db.repair_warning)
 
         if target_eid:
             target_exp = self.catalog.get_experiment(target_eid)

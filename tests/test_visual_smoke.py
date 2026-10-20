@@ -2381,6 +2381,86 @@ def test_visual_compare_selection_sync_and_toggle_fit(
     )
 
 
+def test_visual_compact_then_switch_experiments_no_error_toast(
+    page: Page, tmp_path: Path
+) -> None:
+    """Verify that compacting project and switching experiments produces no error toast."""
+    db_file = tmp_path / "compact_smoke_test.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db)
+    f_ses = (
+        DATA_DIR
+        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+    )
+    f_jj3 = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
+    files_to_import = [f_ses]
+    if f_jj3.exists():
+        files_to_import.append(f_jj3)
+    service.import_files(files_to_import)
+    db.close()
+
+    app_instance = KabalApp(initial_db_path=db_file)
+    port = find_free_port()
+    server = pn.serve(
+        app_instance.template,
+        port=port,
+        show=False,
+        threaded=True,
+        allow_websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"],
+    )
+    time.sleep(1.0)
+
+    try:
+        url = f"http://127.0.0.1:{port}"
+        page.goto(url, wait_until="domcontentloaded", timeout=10000)
+        page.wait_for_selector(".kabal-data-panel", timeout=10000)
+        page.wait_for_selector(".kabal-exp-row", timeout=10000)
+
+        # 1. Trigger Project > Compact Project
+        project_btn = page.locator("button:has-text('Project')").first
+        expect(project_btn).to_be_visible(timeout=10000)
+        project_btn.click()
+        page.wait_for_timeout(300)
+
+        # Click 'Compact Project' in the dropdown menu
+        compact_item = page.locator(".bk-menu :has-text('Compact Project'), :text('Compact Project')").first
+        expect(compact_item).to_be_visible(timeout=10000)
+        compact_item.click()
+
+        # Wait for compaction busy overlay to finish
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=15000)
+        page.wait_for_timeout(500)
+
+        # 2. Switch experiments by clicking rows in the Data panel
+        jj3_btn = page.locator(".kabal-exp-row:has-text('ZQ3') button").first
+        ses_btn = page.locator(".kabal-exp-row:has-text('XCL08') button").first
+
+        # Switch to ZQ3
+        jj3_btn.click()
+        page.wait_for_timeout(400)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Switch to XCL08
+        ses_btn.click()
+        page.wait_for_timeout(400)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # 3. Verify no error toast is displayed
+        error_toast = page.locator(".kabal-status-toast.alert-danger, .notyf__toast--error")
+        expect(error_toast).to_have_count(0)
+
+        # 4. Verify the active experiment summary card renders cleanly
+        summary_card = page.locator(".kabal-exp-summary-card").first
+        expect(summary_card).to_be_visible(timeout=10000)
+        expect(summary_card).to_contain_text("XCL08")
+    finally:
+        with contextlib.suppress(Exception):
+            server.stop()
+            if hasattr(server, "join"):
+                server.join(timeout=3.0)
+
+
+
 
 
 

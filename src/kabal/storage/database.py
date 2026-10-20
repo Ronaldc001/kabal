@@ -15,7 +15,9 @@ Per PRD Section 8.1:
 from __future__ import annotations
 
 import contextlib
+import gc
 import logging
+import re
 import shutil
 import threading
 from datetime import UTC, datetime
@@ -28,12 +30,25 @@ import duckdb
 from kabal.storage.schema import (
     CURRENT_SCHEMA_VERSION,
     SCHEMA_INDEX_STATEMENTS,
+    SCHEMA_TABLE_STATEMENTS,
     DatabaseVersionError,
     init_database_schema,
     migrate_database,
 )
 
 logger = logging.getLogger(__name__)
+
+CANONICAL_PRIMARY_KEYS: dict[str, list[str]] = {
+    "app_meta": ["key"],
+    "batches": ["batch_id"],
+    "samples": ["sample_id"],
+    "experiments": ["experiment_id"],
+    "experiment_members": ["experiment_id", "dataset_id"],
+    "datasets": ["dataset_id"],
+    "timeseries": ["dataset_id", "row_index"],
+    "mapping_profiles": ["profile_id"],
+    "raw_files": ["file_hash"],
+}
 
 
 class StorageError(Exception):
@@ -54,12 +69,16 @@ class ProjectDatabase:
         wal_recovered: bool = False,
         recovery_message: str | None = None,
         migration_message: str | None = None,
+        repair_message: str | None = None,
+        repair_warning: str | None = None,
     ) -> None:
         self._path = path.resolve()
         self._con: duckdb.DuckDBPyConnection | None = con
         self._wal_recovered = wal_recovered
         self._recovery_message = recovery_message
         self._migration_message = migration_message
+        self._repair_message = repair_message
+        self._repair_warning = repair_warning
         self._local = threading.local()
         self._lock = threading.RLock()
         self._main_thread = threading.current_thread()
@@ -109,6 +128,16 @@ class ProjectDatabase:
     def migration_message(self) -> str | None:
         """User-facing informational message if project was migrated to a new schema version."""
         return self._migration_message
+
+    @property
+    def repair_message(self) -> str | None:
+        """User-facing informational message if project constraints were repaired on open."""
+        return self._repair_message
+
+    @property
+    def repair_warning(self) -> str | None:
+        """User-facing warning message if constraints are missing and auto-repair was skipped due to duplicate keys."""
+        return self._repair_warning
 
     @classmethod
     def create_new(cls, filepath: str | Path, overwrite: bool = False) -> ProjectDatabase:
@@ -240,12 +269,19 @@ class ProjectDatabase:
                 raise
             raise StorageError(f"Database migration failed: {e}") from e
 
+        repair_msg: str | None = None
+        repair_warn: str | None = None
+        if not read_only:
+            con, repair_msg, repair_warn = cls._check_and_repair_constraints(path, con, read_only=read_only)
+
         return cls(
             path,
             con,
             wal_recovered=leftover_wal,
             recovery_message=recovery_msg,
             migration_message=migration_msg,
+            repair_message=repair_msg,
+            repair_warning=repair_warn,
         )
 
     def save_copy_as(self, new_filepath: str | Path) -> ProjectDatabase:
@@ -281,10 +317,203 @@ class ProjectDatabase:
         """Force a DuckDB CHECKPOINT to flush WAL to the primary database file."""
         with self._lock:
             if self._con is not None:
-                self._con.execute("CHECKPOINT")
+                try:
+                    self._con.execute("CHECKPOINT")
+                except (duckdb.Error, OSError) as exc:
+                    logger.warning("CHECKPOINT skipped or failed: %s", exc)
+
+    @classmethod
+    def _rebuild_database(
+        cls, src_path: Path, dst_path: Path, src_con: duckdb.DuckDBPyConnection | None = None
+    ) -> None:
+        """Rebuild a database from src_path into dst_path using canonical DDL and sorted data."""
+        if dst_path.exists():
+            dst_path.unlink()
+
+        should_close_con = False
+        con = src_con
+        if con is None:
+            con = duckdb.connect(str(src_path), read_only=False)
+            should_close_con = True
+
+        orig_db = con.execute("SELECT current_database()").fetchone()[0]
+        escaped_dst = dst_path.as_posix()
+        con.execute(f"ATTACH '{escaped_dst}' AS dst;")
+
+        try:
+            con.execute("USE dst;")
+            # 1. Execute canonical table statements (guarantees PRIMARY KEY, NOT NULL, DEFAULT constraints)
+            for stmt in SCHEMA_TABLE_STATEMENTS:
+                con.execute(stmt)
+
+            # 2. Copy tables from original database to dst
+            src_tables = [
+                r[0]
+                for r in con.execute(
+                    "SELECT table_name FROM duckdb_tables() WHERE database_name = ?",
+                    [orig_db],
+                ).fetchall()
+            ]
+
+            for t in src_tables:
+                if t == "timeseries":
+                    con.execute(f"""
+                        INSERT INTO dst.timeseries (
+                            dataset_id, row_index, time_s, voltage_V, current_A,
+                            step_index, step_type, half_cycle, cycle, temperature_C
+                        )
+                        SELECT
+                            dataset_id, row_index, time_s,
+                            CAST(voltage_V AS FLOAT) as voltage_V,
+                            CAST(current_A AS FLOAT) as current_A,
+                            step_index, step_type, half_cycle, cycle, temperature_C
+                        FROM "{orig_db}".timeseries
+                        ORDER BY dataset_id, row_index;
+                    """)
+                else:
+                    dst_cols = [c[0] for c in con.execute(f"DESCRIBE dst.{t}").fetchall()]
+                    src_cols = [c[0] for c in con.execute(f'DESCRIBE "{orig_db}".{t}').fetchall()]
+                    common = [c for c in dst_cols if c in src_cols]
+                    if common:
+                        cols_str = ", ".join(common)
+                        con.execute(f'INSERT INTO dst.{t} ({cols_str}) SELECT {cols_str} FROM "{orig_db}".{t};')
+
+            # 3. Create secondary indexes from SCHEMA_INDEX_STATEMENTS (runs in dst)
+            for stmt in SCHEMA_INDEX_STATEMENTS:
+                con.execute(stmt)
+
+            # 4. Restore sequence tracking: update next_experiment_seq in app_meta to max(EXP-####) + 1
+            max_row = con.execute(
+                f'SELECT experiment_id FROM "{orig_db}".experiments WHERE experiment_id LIKE \'EXP-%\' ORDER BY experiment_id DESC LIMIT 1'
+            ).fetchone()
+            max_seq = 1
+            if max_row and max_row[0]:
+                m = re.match(r"^EXP-(\d+)$", str(max_row[0]))
+                if m:
+                    max_seq = int(m.group(1)) + 1
+            con.execute(
+                "INSERT OR REPLACE INTO dst.app_meta (key, value) VALUES ('next_experiment_seq', ?)",
+                [str(max_seq)],
+            )
+
+            # 5. Checkpoint dst to write clean database file with 0 WAL
+            con.execute("CHECKPOINT dst;")
+            with contextlib.suppress(Exception):
+                db_sz = con.execute(
+                    "SELECT database_size, total_blocks, used_blocks, free_blocks FROM pragma_database_size()"
+                ).fetchone()
+                if db_sz:
+                    logger.info(
+                        "Rebuilt database stats: size=%s, total_blocks=%d, used_blocks=%d, free_blocks=%d",
+                        db_sz[0],
+                        db_sz[1],
+                        db_sz[2],
+                        db_sz[3],
+                    )
+        finally:
+            with contextlib.suppress(Exception):
+                con.execute(f'USE "{orig_db}";')
+            with contextlib.suppress(Exception):
+                con.execute("DETACH dst;")
+            if should_close_con:
+                con.close()
+
+    @classmethod
+    def _check_and_repair_constraints(
+        cls, path: Path, con: duckdb.DuckDBPyConnection, read_only: bool
+    ) -> tuple[duckdb.DuckDBPyConnection, str | None, str | None]:
+        """Check if duckdb_constraints() matches canonical schema; repair if missing and duplicate-free."""
+        existing_constraints = con.execute(
+            "SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints()"
+        ).fetchall()
+        tbl_names = {
+            r[0]
+            for r in con.execute(
+                "SELECT table_name FROM duckdb_tables() WHERE database_name = current_database()"
+            ).fetchall()
+        }
+
+        # Check if canonical primary keys are present
+        missing_pk_tables = []
+        for table, pk_cols in CANONICAL_PRIMARY_KEYS.items():
+            if table not in tbl_names:
+                continue
+            has_pk = any(
+                c[0] == table and c[1] == "PRIMARY KEY" and sorted(c[2]) == sorted(pk_cols)
+                for c in existing_constraints
+            )
+            if not has_pk:
+                missing_pk_tables.append(table)
+
+        if not missing_pk_tables:
+            return con, None, None
+
+        logger.warning(
+            "Database %s has missing constraints on tables: %s", path.name, ", ".join(missing_pk_tables)
+        )
+
+        # Check PK duplicates
+        has_duplicates = False
+        dup_details: list[str] = []
+        for table in missing_pk_tables:
+            pk_cols = CANONICAL_PRIMARY_KEYS[table]
+            cols_str = ", ".join(pk_cols)
+            try:
+                dups = con.execute(
+                    f"SELECT {cols_str}, COUNT(*) FROM {table} GROUP BY {cols_str} HAVING COUNT(*) > 1 LIMIT 5;"
+                ).fetchall()
+                if dups:
+                    has_duplicates = True
+                    dup_details.append(f"{table} ({cols_str}): {len(dups)} duplicate(s)")
+            except duckdb.Error:
+                pass
+
+        if has_duplicates:
+            msg = (
+                f"Missing constraints detected, but duplicate keys found in {', '.join(dup_details)}. "
+                "Automatic repair skipped."
+            )
+            logger.error("Database %s: %s", path.name, msg)
+            return con, None, msg
+
+        if read_only:
+            return con, None, None
+
+        # No duplicates -> Create backup and rebuild
+        ts_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        backup_file = path.with_name(f"{path.stem}.repair_{ts_str}.bak{path.suffix}")
+
+        temp_db = path.with_name(f"{path.stem}_repair_temp.batdb")
+        if temp_db.exists():
+            temp_db.unlink()
+
+        try:
+            cls._rebuild_database(src_path=path, dst_path=temp_db, src_con=con)
+            with contextlib.suppress(duckdb.Error, OSError):
+                con.execute("CHECKPOINT")
+            con.close()
+            gc.collect()
+
+            shutil.copy2(path, backup_file)
+            logger.info("Created backup before database repair: %s", backup_file.name)
+
+            temp_db.replace(path)
+        except Exception as e:
+            if temp_db.exists():
+                with contextlib.suppress(OSError):
+                    temp_db.unlink()
+            if backup_file.exists():
+                shutil.copy2(backup_file, path)
+            con = duckdb.connect(str(path), read_only=read_only)
+            raise StorageError(f"Database constraint repair failed: {e}") from e
+
+        con = duckdb.connect(str(path), read_only=read_only)
+        repair_msg = f"Project repaired: constraints restored. Backup saved as '{backup_file.name}'."
+        logger.info(repair_msg)
+        return con, repair_msg, None
 
     def compact(self) -> tuple[int, int]:
-        """Compact the database file by rebuilding it into a clean file and replacing the original.
+        """Compact the database file by rebuilding it into a clean file with canonical schema and replacing the original.
 
         Returns:
             (size_before_bytes, size_after_bytes)
@@ -293,60 +522,26 @@ class ProjectDatabase:
             raise StorageError("Database connection is closed.")
 
         with self._lock:
-            # 1. Flush any pending WAL and close connection to release file lock
-            self._con.execute("CHECKPOINT")
+            # 1. Flush any pending WAL
+            try:
+                self._con.execute("CHECKPOINT")
+            except (duckdb.Error, OSError) as e:
+                logger.warning("Checkpoint before compact skipped: %s", e)
             size_before = self._path.stat().st_size
-            self._con.close()
-            self._con = None
 
-            # 2. Rebuild in a clean temporary file
+            # 2. Rebuild in a clean temporary file using self._con
             temp_db = self._path.with_name(f"{self._path.stem}_compact_temp.batdb")
             if temp_db.exists():
                 temp_db.unlink()
 
             try:
-                rebuild_con = duckdb.connect(str(temp_db))
-                try:
-                    escaped_path = str(self._path).replace("\\", "/")
-                    rebuild_con.execute(f"ATTACH '{escaped_path}' AS src (READ_ONLY);")
-                    tables = [
-                        r[0]
-                        for r in rebuild_con.execute(
-                            "SELECT table_name FROM duckdb_tables() WHERE database_name = 'src'"
-                        ).fetchall()
-                    ]
-                    for t in tables:
-                        if t == "timeseries":
-                            rebuild_con.execute("""
-                                CREATE TABLE timeseries AS 
-                                SELECT
-                                    dataset_id, row_index, time_s,
-                                    CAST(voltage_V AS FLOAT) as voltage_V,
-                                    CAST(current_A AS FLOAT) as current_A,
-                                    step_index, step_type, half_cycle, cycle, temperature_C
-                                FROM src.timeseries
-                                ORDER BY dataset_id, row_index;
-                            """)
-                        else:
-                            rebuild_con.execute(f"CREATE TABLE {t} AS SELECT * FROM src.{t};")
-                    for stmt in SCHEMA_INDEX_STATEMENTS:
-                        rebuild_con.execute(stmt)
-                    rebuild_con.execute("CHECKPOINT")
-                    db_sz = rebuild_con.execute(
-                        "SELECT database_size, total_blocks, used_blocks, free_blocks FROM pragma_database_size()"
-                    ).fetchone()
-                    if db_sz:
-                        logger.info(
-                            "Compacted database stats: size=%s, total_blocks=%d, used_blocks=%d, free_blocks=%d",
-                            db_sz[0],
-                            db_sz[1],
-                            db_sz[2],
-                            db_sz[3],
-                        )
-                finally:
-                    rebuild_con.close()
+                self._rebuild_database(src_path=self._path, dst_path=temp_db, src_con=self._con)
 
-                # Clean up any leftover wal
+                # 3. Now that temp_db is built and detached, close self._con to release file lock, replace file, and reopen
+                self._con.close()
+                self._con = None
+                gc.collect()
+
                 wal = self._path.with_name(self._path.name + ".wal")
                 if wal.exists():
                     wal.unlink()
@@ -355,12 +550,15 @@ class ProjectDatabase:
                 size_after = self._path.stat().st_size
                 logger.info("Project compacted: %d bytes -> %d bytes", size_before, size_after)
                 return size_before, size_after
+            except Exception as exc:
+                if temp_db.exists():
+                    with contextlib.suppress(OSError):
+                        temp_db.unlink()
+                raise StorageError(f"Database compaction failed: {exc}") from exc
             finally:
                 if temp_db.exists():
-                    try:
+                    with contextlib.suppress(OSError):
                         temp_db.unlink()
-                    except OSError as e:
-                        logger.debug("Could not unlink temp_db %s: %s", temp_db, e)
                 # Always restore database connection
                 if self._con is None:
                     self._con = duckdb.connect(str(self._path), read_only=False)

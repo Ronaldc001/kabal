@@ -623,7 +623,6 @@ class ImportService:
                 logger.info(msg)
 
         if not parsed_items:
-            self.db.checkpoint()
             return result
 
         # 2. Duplicate detection by values & experiment linking
@@ -638,161 +637,209 @@ class ImportService:
                     if mem.is_duplicate and mem.metadata.file_hash:
                         raw_files_info.pop(mem.metadata.file_hash, None)
 
-        # 3. Transactional database commit: raw_files + experiments + datasets + timeseries
-        self.db.connection.execute("BEGIN TRANSACTION")
-        try:
-            # Insert raw files metadata (no raw blobs stored per Phase 8h)
-            for f_hash, (f_name, f_size, f_mtime, f_fp, f_time) in raw_files_info.items():
-                self.db.connection.execute(
-                    """
-                    INSERT OR REPLACE INTO raw_files (
-                        file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    [f_hash, f_name, f_size, f_mtime, f_fp, f_time],
+        # 3. Transactional database commit: each file is one isolated transaction
+        for grp in groups:
+            exp_id = self.catalog.get_next_experiment_id()
+            exp_created = False
+
+            # Calculate time_offset_s for members
+            exp_start_dt = None
+            for mem in grp.members:
+                hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
+                dt = parse_datetime_flexible(
+                    hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
                 )
+                if dt:
+                    exp_start_dt = dt
+                    break
 
-            # Store experiments, datasets, members, and timeseries
-            for grp in groups:
-                exp_id = self.catalog.get_next_experiment_id()
-                result.imported_experiment_ids.append(exp_id)
+            for mem in grp.members:
+                if mem.is_duplicate and skip_format_duplicates:
+                    logger.info("Will skip duplicate format in batch: %s", mem.metadata.source_filename)
+                    if mem.metadata.source_filename:
+                        result.skipped_files.append(mem.metadata.source_filename)
+                    continue
 
-                nb_warn = self.catalog.check_notebook_id_duplicate(
-                    grp.notebook_id, current_experiment_id=exp_id
-                )
-                if nb_warn:
-                    result.warnings.append(nb_warn)
+                ds_id = mem.dataset_id
+                src_fn = mem.metadata.source_filename or "unknown"
+                was_first_member = not exp_created
 
-                exp_name = grp.name
-                if not exp_name:
-                    from kabal.core.linking import format_experiment_display_name
-                    exp_name = format_experiment_display_name(
-                        batch=grp.batch,
-                        cell_id=grp.cell_id,
-                        description=grp.description,
-                        notebook_id=grp.notebook_id,
-                        fallback=f"Experiment {exp_id}",
-                    )
+                with self.db.lock:
+                    self.db.connection.execute("BEGIN TRANSACTION")
+                    try:
+                        # 1. Insert raw_file row if present
+                        if mem.metadata.file_hash and mem.metadata.file_hash in raw_files_info:
+                            f_name, f_size, f_mtime, f_fp, f_time = raw_files_info[mem.metadata.file_hash]
+                            self.db.connection.execute(
+                                """
+                                INSERT OR REPLACE INTO raw_files (
+                                    file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
+                                ) VALUES (?, ?, ?, ?, ?, ?)
+                                """,
+                                [mem.metadata.file_hash, f_name, f_size, f_mtime, f_fp, f_time],
+                            )
 
-                if grp.conflict_warnings:
-                    result.warnings.extend(grp.conflict_warnings)
+                        # Insert companion loop raw_file row if present
+                        loop_fn = (
+                            mem.metadata.header_extra.get("loop_filename")
+                            if mem.metadata and mem.metadata.header_extra
+                            else None
+                        )
+                        if loop_fn:
+                            for l_path, l_hash in loop_files:
+                                if l_path.name == loop_fn and l_hash in raw_files_info:
+                                    lf_name, lf_size, lf_mtime, lf_fp, lf_time = raw_files_info[l_hash]
+                                    self.db.connection.execute(
+                                        """
+                                        INSERT OR REPLACE INTO raw_files (
+                                            file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
+                                        ) VALUES (?, ?, ?, ?, ?, ?)
+                                        """,
+                                        [l_hash, lf_name, lf_size, lf_mtime, lf_fp, lf_time],
+                                    )
 
-                self.catalog.create_experiment(
-                    experiment_id=exp_id,
-                    notebook_id=grp.notebook_id,
-                    name=exp_name,
-                    base_name=grp.base_name,
-                    batch=grp.batch,
-                    batch_source=grp.batch_source,
-                    batch_confirmed=grp.batch_confirmed,
-                    cell_id=grp.cell_id,
-                    cell_id_source=grp.cell_id_source,
-                    cell_id_confirmed=grp.cell_id_confirmed,
-                    description=grp.description,
-                    channel=grp.channel,
-                    start_date=grp.start_date,
-                    start_date_source=grp.start_date_source,
-                    start_date_confirmed=grp.start_date_confirmed,
-                    link_confidence=grp.link_confidence,
-                    is_ambiguous=grp.is_ambiguous,
-                    notes="",
-                    active_mass_g=grp.active_mass_g,
-                    active_mass_source=grp.active_mass_source,
-                    active_mass_confirmed=grp.active_mass_confirmed,
-                    characteristic_mass_g=grp.characteristic_mass_g,
-                    characteristic_mass_source=grp.characteristic_mass_source,
-                    characteristic_mass_confirmed=grp.characteristic_mass_confirmed,
-                    composite_mass_g=grp.composite_mass_g,
-                    composite_mass_source=grp.composite_mass_source,
-                    composite_mass_confirmed=grp.composite_mass_confirmed,
-                    active_fraction=grp.active_fraction,
-                    area_cm2=grp.area_cm2,
-                    area_source=grp.area_source,
-                    area_confirmed=grp.area_confirmed,
-                    theoretical_capacity_mAh_g=grp.theoretical_capacity_mAh_g,
-                    theoretical_capacity_source=grp.theoretical_capacity_source,
-                    theoretical_capacity_confirmed=grp.theoretical_capacity_confirmed,
-                    nominal_capacity_mAh=grp.nominal_capacity_mAh,
-                    nominal_capacity_source=grp.nominal_capacity_source,
-                    nominal_capacity_confirmed=grp.nominal_capacity_confirmed,
-                    cell_role=grp.cell_role,
-                    cell_role_confirmed=grp.cell_role_confirmed,
-                    conflict_warnings=grp.conflict_warnings,
-                )
+                        # 2. Ensure parent experiment exists
+                        if not exp_created:
+                            nb_warn = self.catalog.check_notebook_id_duplicate(
+                                grp.notebook_id, current_experiment_id=exp_id
+                            )
+                            if nb_warn:
+                                result.warnings.append(nb_warn)
 
-                # Calculate time_offset_s for members
-                exp_start_dt = None
-                for mem in grp.members:
-                    hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
-                    dt = parse_datetime_flexible(
-                        hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
-                    )
-                    if dt:
-                        exp_start_dt = dt
-                        break
+                            exp_name = grp.name
+                            if not exp_name:
+                                from kabal.core.linking import format_experiment_display_name
 
-                # Store members (skip intra-batch duplicates if requested)
-                for mem in grp.members:
-                    if mem.is_duplicate and skip_format_duplicates:
-                        logger.info("Will skip duplicate format in batch: %s", mem.metadata.source_filename)
-                        if mem.metadata.source_filename:
-                            result.skipped_files.append(mem.metadata.source_filename)
-                        continue
+                                exp_name = format_experiment_display_name(
+                                    batch=grp.batch,
+                                    cell_id=grp.cell_id,
+                                    description=grp.description,
+                                    notebook_id=grp.notebook_id,
+                                    fallback=f"Experiment {exp_id}",
+                                )
 
-                    ds_id = mem.dataset_id
-                    if mem.metadata.notes is None:
-                        mem.metadata.notes = ""
-                    self.catalog.create_dataset(mem.metadata, is_merged=False, batch_id=batch_id)
+                            if grp.conflict_warnings:
+                                result.warnings.extend(grp.conflict_warnings)
 
-                    score_dict = (
-                        mem.score_breakdown.__dict__ if mem.score_breakdown else None
-                    )
-                    hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
-                    m_dt = parse_datetime_flexible(
-                        hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
-                    )
-                    t_start = float(mem.df[TIME_COL].iloc[0]) if mem.df is not None and len(mem.df) > 0 else 0.0
-                    time_offset_s = 0.0
-                    if t_start < 1.0 and exp_start_dt and m_dt and m_dt > exp_start_dt:
-                        time_offset_s = (m_dt - exp_start_dt).total_seconds()
+                            self.catalog.create_experiment(
+                                experiment_id=exp_id,
+                                notebook_id=grp.notebook_id,
+                                name=exp_name,
+                                base_name=grp.base_name,
+                                batch=grp.batch,
+                                batch_source=grp.batch_source,
+                                batch_confirmed=grp.batch_confirmed,
+                                cell_id=grp.cell_id,
+                                cell_id_source=grp.cell_id_source,
+                                cell_id_confirmed=grp.cell_id_confirmed,
+                                description=grp.description,
+                                channel=grp.channel,
+                                start_date=grp.start_date,
+                                start_date_source=grp.start_date_source,
+                                start_date_confirmed=grp.start_date_confirmed,
+                                link_confidence=grp.link_confidence,
+                                is_ambiguous=grp.is_ambiguous,
+                                notes="",
+                                active_mass_g=grp.active_mass_g,
+                                active_mass_source=grp.active_mass_source,
+                                active_mass_confirmed=grp.active_mass_confirmed,
+                                characteristic_mass_g=grp.characteristic_mass_g,
+                                characteristic_mass_source=grp.characteristic_mass_source,
+                                characteristic_mass_confirmed=grp.characteristic_mass_confirmed,
+                                composite_mass_g=grp.composite_mass_g,
+                                composite_mass_source=grp.composite_mass_source,
+                                composite_mass_confirmed=grp.composite_mass_confirmed,
+                                active_fraction=grp.active_fraction,
+                                area_cm2=grp.area_cm2,
+                                area_source=grp.area_source,
+                                area_confirmed=grp.area_confirmed,
+                                theoretical_capacity_mAh_g=grp.theoretical_capacity_mAh_g,
+                                theoretical_capacity_source=grp.theoretical_capacity_source,
+                                theoretical_capacity_confirmed=grp.theoretical_capacity_confirmed,
+                                nominal_capacity_mAh=grp.nominal_capacity_mAh,
+                                nominal_capacity_source=grp.nominal_capacity_source,
+                                nominal_capacity_confirmed=grp.nominal_capacity_confirmed,
+                                cell_role=grp.cell_role,
+                                cell_role_confirmed=grp.cell_role_confirmed,
+                                conflict_warnings=grp.conflict_warnings,
+                            )
+                            exp_created = True
+                            if exp_id not in result.imported_experiment_ids:
+                                result.imported_experiment_ids.append(exp_id)
 
-                    self.catalog.link_dataset_to_experiment(
-                        experiment_id=exp_id,
-                        dataset_id=ds_id,
-                        sequence_order=mem.sequence_index,
-                        is_canonical=not mem.is_duplicate,
-                        is_duplicate=mem.is_duplicate,
-                        duplicate_of_id=mem.duplicate_of_id,
-                        linking_score=(
-                            mem.score_breakdown.total_score if mem.score_breakdown else 0.0
-                        ),
-                        score_breakdown=score_dict,
-                        time_offset_s=time_offset_s,
-                    )
+                        # 3. Create dataset
+                        if mem.metadata.notes is None:
+                            mem.metadata.notes = ""
+                        self.catalog.create_dataset(mem.metadata, is_merged=False, batch_id=batch_id)
 
-                    # Storage size rule: duplicate representations and undecoded files store 0 timeseries rows
-                    if mem.is_duplicate:
-                        result.duplicate_dataset_ids.append(ds_id)
-                    elif mem.metadata.header_extra and mem.metadata.header_extra.get("status") == "undecoded":
-                        result.imported_dataset_ids.append(ds_id)
-                    else:
-                        result.imported_dataset_ids.append(ds_id)
-                        self.catalog.store_timeseries(ds_id, mem.df)
+                        # 4. Link dataset to experiment
+                        score_dict = (
+                            mem.score_breakdown.__dict__ if mem.score_breakdown else None
+                        )
+                        hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
+                        m_dt = parse_datetime_flexible(
+                            hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+                        )
+                        t_start = float(mem.df[TIME_COL].iloc[0]) if mem.df is not None and len(mem.df) > 0 else 0.0
+                        time_offset_s = 0.0
+                        if t_start < 1.0 and exp_start_dt and m_dt and m_dt > exp_start_dt:
+                            time_offset_s = (m_dt - exp_start_dt).total_seconds()
 
-                # Set merged_dataset_id if experiment has 2+ cycling members (Phase 8h: view on read)
-                cycling_count = len([m for m in grp.members if not m.is_duplicate and m.technique == "cycling"])
-                if cycling_count >= 2:
-                    merged_id = f"{exp_id}_merged"
-                    self.catalog.update_experiment(exp_id, merged_dataset_id=merged_id)
-                    result.rebuilt_merged_experiment_ids.append(exp_id)
+                        self.catalog.link_dataset_to_experiment(
+                            experiment_id=exp_id,
+                            dataset_id=ds_id,
+                            sequence_order=mem.sequence_index,
+                            is_canonical=not mem.is_duplicate,
+                            is_duplicate=mem.is_duplicate,
+                            duplicate_of_id=mem.duplicate_of_id,
+                            linking_score=(
+                                mem.score_breakdown.total_score if mem.score_breakdown else 0.0
+                            ),
+                            score_breakdown=score_dict,
+                            time_offset_s=time_offset_s,
+                        )
 
-            self.db.connection.execute("COMMIT")
-        except Exception:
-            self.db.connection.execute("ROLLBACK")
-            raise
+                        # 5. Store timeseries
+                        if mem.is_duplicate:
+                            result.duplicate_dataset_ids.append(ds_id)
+                        elif mem.metadata.header_extra and mem.metadata.header_extra.get("status") == "undecoded":
+                            result.imported_dataset_ids.append(ds_id)
+                        else:
+                            result.imported_dataset_ids.append(ds_id)
+                            self.catalog.store_timeseries(ds_id, mem.df)
+
+                        self.db.connection.execute("COMMIT")
+                        if src_fn and src_fn not in result.imported_files:
+                            result.imported_files.append(src_fn)
+                    except Exception as exc:
+                        self.db.connection.execute("ROLLBACK")
+                        if was_first_member:
+                            exp_created = False
+                            if exp_id in result.imported_experiment_ids:
+                                result.imported_experiment_ids.remove(exp_id)
+                        err_str = str(exc)
+                        logger.exception("Failed to import file %s: %s", src_fn, err_str)
+                        result.failed_files.append((src_fn, err_str))
+                        result.warnings.append(f"Failed to import file '{src_fn}': {err_str}")
+
+        # Post-batch: set merged_dataset_id on experiments with 2+ cycling members
+        for exp_id in result.imported_experiment_ids:
+            members = self.catalog.get_experiment_members(exp_id)
+            cycling_count = len([m for m in members if not m.get("is_duplicate") and m.get("technique") in ("cycling", "mb", "gcpl", "cyc")])
+            if cycling_count >= 2:
+                merged_id = f"{exp_id}_merged"
+                self.catalog.update_experiment(exp_id, merged_dataset_id=merged_id)
+                result.rebuilt_merged_experiment_ids.append(exp_id)
 
         self.cleanup_orphan_raw_files()
-        self.db.checkpoint()
+
+        # At most one CHECKPOINT after the whole batch finishes, under db.lock, logging if it fails
+        with self.db.lock:
+            try:
+                self.db.checkpoint()
+            except (duckdb.Error, OSError) as exc:
+                logger.warning("Checkpoint after batch import skipped: %s", exc)
+
         return result
 
     def replace_dataset_file(
@@ -829,16 +876,6 @@ class ImportService:
         mtime = path.stat().st_mtime
         now_iso = datetime.now(UTC).isoformat()
 
-        # Store metadata in raw_files (Phase 8h: no blob)
-        self.db.connection.execute(
-            """
-            INSERT OR REPLACE INTO raw_files (
-                file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [new_hash, path.name, len(blob), mtime, fp, now_iso],
-        )
-
         # Capture old timeseries row count
         old_df = self.catalog.get_timeseries(dataset_id)
         old_rows = len(old_df)
@@ -865,13 +902,6 @@ class ImportService:
             active_mass_g = new_meta.active_mass_g
             mass_confirmed = False
             mass_source = "file" if active_mass_g is not None else "none"
-            if exp_id:
-                self.catalog.update_experiment(
-                    exp_id,
-                    active_mass_g=active_mass_g,
-                    active_mass_source=mass_source,
-                    active_mass_confirmed=mass_confirmed,
-                )
 
         # 1b. Characteristic mass
         if exp and (exp.get("characteristic_mass_confirmed") or exp.get("characteristic_mass_source") == "user"):
@@ -880,40 +910,27 @@ class ImportService:
         else:
             char_mass_g = new_meta.characteristic_mass_g
             char_mass_source = "file" if char_mass_g is not None else "none"
-            if exp_id and char_mass_g is not None:
-                self.catalog.update_experiment(
-                    exp_id,
-                    characteristic_mass_g=char_mass_g,
-                    characteristic_mass_source=char_mass_source,
-                    characteristic_mass_confirmed=False,
-                )
 
         # 2. Area
-        if exp and exp.get("area_cm2") is not None and (exp.get("area_confirmed") or exp.get("area_source") == "user"):
+        if exp and exp.get("area_cm2") is not None:
             area_cm2 = exp.get("area_cm2")
             user_preserved["area_cm2"] = area_cm2
         else:
             area_cm2 = new_meta.area_cm2
-            if exp_id and area_cm2 is not None:
-                self.catalog.update_experiment(exp_id, area_cm2=area_cm2)
 
         # 3. Theoretical capacity
-        if exp and exp.get("theoretical_capacity_mAh_g") is not None and (exp.get("theoretical_capacity_confirmed") or exp.get("theoretical_capacity_source") == "user"):
+        if exp and exp.get("theoretical_capacity_mAh_g") is not None:
             theo_cap = exp.get("theoretical_capacity_mAh_g")
             user_preserved["theoretical_capacity_mAh_g"] = theo_cap
         else:
             theo_cap = new_meta.theoretical_capacity_mAh_g
-            if exp_id and theo_cap is not None:
-                self.catalog.update_experiment(exp_id, theoretical_capacity_mAh_g=theo_cap)
 
         # 3b. Nominal capacity
-        if exp and exp.get("nominal_capacity_mAh") is not None and (exp.get("nominal_capacity_confirmed") or exp.get("nominal_capacity_source") == "user"):
+        if exp and exp.get("nominal_capacity_mAh") is not None:
             nom_cap = exp.get("nominal_capacity_mAh")
             user_preserved["nominal_capacity_mAh"] = nom_cap
         else:
             nom_cap = new_meta.nominal_capacity_mAh
-            if exp_id and nom_cap is not None:
-                self.catalog.update_experiment(exp_id, nominal_capacity_mAh=nom_cap)
 
         # 4. Notes
         notes = (exp.get("notes") if exp else "") or old_ds.get("notes") or ""
@@ -929,27 +946,58 @@ class ImportService:
         else:
             final_name = path.name
 
-        # Store replacement timeseries
-        self.catalog.store_timeseries(dataset_id, new_df)
+        with self.db.lock:
+            self.db.connection.execute("BEGIN TRANSACTION")
+            try:
+                # Store metadata in raw_files (Phase 8h: no blob)
+                self.db.connection.execute(
+                    """
+                    INSERT OR REPLACE INTO raw_files (
+                        file_hash, filename, filesize_bytes, mtime, first_n_fingerprint, imported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    [new_hash, path.name, len(blob), mtime, fp, now_iso],
+                )
 
-        # Update dataset metadata in DuckDB
-        self.catalog.update_dataset_metadata(
-            dataset_id,
-            name=final_name,
-            source_filename=path.name,
-            file_hash=new_hash,
-            technique=new_meta.technique,
-            instrument=new_meta.instrument,
-            parser_warnings=warns,
-            header_extra=new_meta.header_extra or {},
-        )
+                if exp_id:
+                    self.catalog.update_experiment(
+                        exp_id,
+                        active_mass_g=active_mass_g,
+                        active_mass_source=mass_source,
+                        active_mass_confirmed=mass_confirmed,
+                        characteristic_mass_g=char_mass_g,
+                        characteristic_mass_source=char_mass_source if char_mass_g is not None else "none",
+                        characteristic_mass_confirmed=False,
+                        area_cm2=area_cm2,
+                        theoretical_capacity_mAh_g=theo_cap,
+                        nominal_capacity_mAh=nom_cap,
+                    )
 
-        # Rebuild merged cycling dataset if this dataset is part of an experiment
-        if exp_id and exp and exp.get("merged_dataset_id"):
-            self.catalog.rebuild_experiment_merged_dataset(exp_id)
+                # Store replacement timeseries
+                self.catalog.store_timeseries(dataset_id, new_df)
 
+                # Update dataset metadata in DuckDB
+                self.catalog.update_dataset_metadata(
+                    dataset_id,
+                    name=final_name,
+                    source_filename=path.name,
+                    file_hash=new_hash,
+                    technique=new_meta.technique,
+                    instrument=new_meta.instrument,
+                    parser_warnings=warns,
+                    header_extra=new_meta.header_extra or {},
+                )
 
-        self.db.checkpoint()
+                # Rebuild merged cycling dataset if this dataset is part of an experiment
+                if exp_id and exp and exp.get("merged_dataset_id"):
+                    self.catalog.rebuild_experiment_merged_dataset(exp_id)
+
+                self.db.connection.execute("COMMIT")
+            except Exception:
+                self.db.connection.execute("ROLLBACK")
+                raise
+
+        # Note: Do not CHECKPOINT inside per-file replace/import workers
 
         return {
             "dataset_id": dataset_id,
