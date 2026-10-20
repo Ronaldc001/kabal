@@ -48,6 +48,8 @@ CANONICAL_PRIMARY_KEYS: dict[str, list[str]] = {
     "timeseries": ["dataset_id", "row_index"],
     "mapping_profiles": ["profile_id"],
     "raw_files": ["file_hash"],
+    "eis_spectra": ["spectrum_id"],
+    "eis_points": ["spectrum_id", "point_index"],
 }
 
 
@@ -369,6 +371,37 @@ class ProjectDatabase:
                             step_index, step_type, half_cycle, cycle, temperature_C
                         FROM "{orig_db}".timeseries
                         ORDER BY dataset_id, row_index;
+                    """)
+                elif t == "eis_points":
+                    con.execute(f"""
+                        INSERT INTO dst.eis_points (
+                            spectrum_id, point_index, freq_Hz, z_re_Ohm, minus_z_im_Ohm, z_we_ce_re, minus_z_we_ce_im
+                        )
+                        SELECT
+                            spectrum_id, point_index,
+                            CAST(freq_Hz AS FLOAT) as freq_Hz,
+                            CAST(z_re_Ohm AS FLOAT) as z_re_Ohm,
+                            CAST(minus_z_im_Ohm AS FLOAT) as minus_z_im_Ohm,
+                            CAST(z_we_ce_re AS FLOAT) as z_we_ce_re,
+                            CAST(minus_z_we_ce_im AS FLOAT) as minus_z_we_ce_im
+                        FROM "{orig_db}".eis_points
+                        ORDER BY spectrum_id, point_index;
+                    """)
+                elif t == "eis_spectra":
+                    con.execute(f"""
+                        INSERT INTO dst.eis_spectra (
+                            spectrum_id, dataset_id, spectrum_index, cycle, time_s,
+                            e_dc_V, i_dc_A, point_count, freq_min_Hz, freq_max_Hz
+                        )
+                        SELECT
+                            spectrum_id, dataset_id, spectrum_index, cycle, time_s,
+                            CAST(e_dc_V AS FLOAT) as e_dc_V,
+                            CAST(i_dc_A AS FLOAT) as i_dc_A,
+                            point_count,
+                            CAST(freq_min_Hz AS FLOAT) as freq_min_Hz,
+                            CAST(freq_max_Hz AS FLOAT) as freq_max_Hz
+                        FROM "{orig_db}".eis_spectra
+                        ORDER BY spectrum_id;
                     """)
                 else:
                     dst_cols = [c[0] for c in con.execute(f"DESCRIBE dst.{t}").fetchall()]

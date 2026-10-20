@@ -224,7 +224,7 @@ def test_migration_v5_to_v6_synthetic(tmp_path: Path):
     # 2. Check schema version
     con = db.connection
     v = con.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()[0]
-    assert int(v) == CURRENT_SCHEMA_VERSION == 6
+    assert int(v) == CURRENT_SCHEMA_VERSION
 
     # 3. Check raw_files: file_blob is gone, first_n_fingerprint and mtime exist
     rf_cols = [row[1] for row in con.execute("PRAGMA table_info('raw_files')").fetchall()]

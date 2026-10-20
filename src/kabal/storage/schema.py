@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 
 
 class DatabaseVersionError(Exception):
@@ -184,17 +184,47 @@ SCHEMA_TABLE_STATEMENTS = [
         created_at VARCHAR NOT NULL
     );
     """,
+    # 10. EIS spectra (Potentio/Galvano Electrochemical Impedance Spectroscopy sweeps)
+    """
+    CREATE TABLE IF NOT EXISTS eis_spectra (
+        spectrum_id VARCHAR PRIMARY KEY,
+        dataset_id VARCHAR NOT NULL,
+        spectrum_index INTEGER NOT NULL,
+        cycle INTEGER,
+        time_s DOUBLE,
+        e_dc_V FLOAT,
+        i_dc_A FLOAT,
+        point_count INTEGER NOT NULL,
+        freq_min_Hz FLOAT,
+        freq_max_Hz FLOAT
+    );
+    """,
+    # 11. EIS measurement points (Frequency domain impedance data)
+    """
+    CREATE TABLE IF NOT EXISTS eis_points (
+        spectrum_id VARCHAR NOT NULL,
+        point_index INTEGER NOT NULL,
+        freq_Hz FLOAT NOT NULL,
+        z_re_Ohm FLOAT NOT NULL,
+        minus_z_im_Ohm FLOAT NOT NULL,
+        z_we_ce_re FLOAT,
+        minus_z_we_ce_im FLOAT,
+        PRIMARY KEY (spectrum_id, point_index)
+    );
+    """,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
     # Note: No secondary index on timeseries(dataset_id). Physical storage ordered by
     # (dataset_id, row_index) allows DuckDB zone-map block skipping to outperform ART indexes
     # while saving ~42% disk space.
+    # Similarly, eis_points is physically ordered by (spectrum_id, point_index) without an ART index.
     "CREATE INDEX IF NOT EXISTS idx_datasets_sample_id ON datasets(sample_id);",
     "CREATE INDEX IF NOT EXISTS idx_datasets_batch_id ON datasets(batch_id);",
     "CREATE INDEX IF NOT EXISTS idx_datasets_file_hash ON datasets(file_hash);",
     "CREATE INDEX IF NOT EXISTS idx_exp_members_dataset_id ON experiment_members(dataset_id);",
     "CREATE INDEX IF NOT EXISTS idx_experiments_notebook_id ON experiments(notebook_id);",
+    "CREATE INDEX IF NOT EXISTS idx_eis_spectra_dataset_id ON eis_spectra(dataset_id);",
 ]
 
 
@@ -766,6 +796,39 @@ def migrate_v5_to_v6(con: duckdb.DuckDBPyConnection) -> None:
     # ordered storage provide superior filter pushdown without ART memory/disk overhead.
 
     # 6. Flush changes
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=6)
+def migrate_v6_to_v7(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v6 to v7: add eis_spectra and eis_points tables."""
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS eis_spectra (
+            spectrum_id VARCHAR PRIMARY KEY,
+            dataset_id VARCHAR NOT NULL,
+            spectrum_index INTEGER NOT NULL,
+            cycle INTEGER,
+            time_s DOUBLE,
+            e_dc_V FLOAT,
+            i_dc_A FLOAT,
+            point_count INTEGER NOT NULL,
+            freq_min_Hz FLOAT,
+            freq_max_Hz FLOAT
+        );
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS eis_points (
+            spectrum_id VARCHAR NOT NULL,
+            point_index INTEGER NOT NULL,
+            freq_Hz FLOAT NOT NULL,
+            z_re_Ohm FLOAT NOT NULL,
+            minus_z_im_Ohm FLOAT NOT NULL,
+            z_we_ce_re FLOAT,
+            minus_z_we_ce_im FLOAT,
+            PRIMARY KEY (spectrum_id, point_index)
+        );
+    """)
+    con.execute("CREATE INDEX IF NOT EXISTS idx_eis_spectra_dataset_id ON eis_spectra(dataset_id);")
     con.execute("CHECKPOINT;")
 
 

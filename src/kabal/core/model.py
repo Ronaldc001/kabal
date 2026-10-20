@@ -31,6 +31,16 @@ ENERGY_COL = "energy_Wh"
 C_RATE_COL = "c_rate"
 TEMPERATURE_COL = "temperature_C"
 
+# Canonical column names for EIS impedance data
+FREQ_COL = "freq_Hz"
+Z_RE_COL = "z_re_Ohm"
+MINUS_Z_IM_COL = "minus_z_im_Ohm"
+Z_IM_COL = "z_im_Ohm"
+Z_MOD_COL = "z_mod_Ohm"
+PHASE_COL = "phase_deg"
+Z_WE_CE_RE_COL = "z_we_ce_re"
+MINUS_Z_WE_CE_IM_COL = "minus_z_we_ce_im"
+
 CANONICAL_COLUMNS: list[str] = [
     TIME_COL,
     VOLTAGE_COL,
@@ -46,7 +56,7 @@ CANONICAL_COLUMNS: list[str] = [
 ]
 
 # Valid values for categorical fields
-TECHNIQUES = {"cycling", "cv", "eis", "ocv", "unknown"}
+TECHNIQUES = {"cycling", "cv", "eis", "peis", "ocv", "unknown"}
 INSTRUMENTS = {"biologic", "maccor", "generic", "unknown"}
 MASS_TYPES = {"active", "composite"}
 METADATA_SOURCES = {"file", "user", "inherited_from_sample", "none"}
@@ -213,3 +223,32 @@ def check_theoretical_capacity_warning(
             f"check mass, voltage window and reaction mechanism."
         )
     return None
+
+
+@dataclass
+class EISSpectrum:
+    """Metadata and summary statistics for an individual EIS spectrum."""
+
+    spectrum_id: str
+    dataset_id: str
+    spectrum_index: int
+    cycle: int | None = None
+    time_s: float | None = None
+    e_dc_V: float | None = None
+    i_dc_A: float | None = None
+    point_count: int = 0
+    freq_min_Hz: float | None = None
+    freq_max_Hz: float | None = None
+
+
+@dataclass
+class EISPoint:
+    """Single frequency-domain impedance point."""
+
+    point_index: int
+    freq_Hz: float
+    z_re_Ohm: float
+    minus_z_im_Ohm: float
+    z_we_ce_re: float | None = None
+    minus_z_we_ce_im: float | None = None
+

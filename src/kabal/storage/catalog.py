@@ -36,13 +36,22 @@ from kabal.core.model import (
     CURRENT_COL,
     CYCLE_COL,
     ENERGY_COL,
+    FREQ_COL,
     HALF_CYCLE_COL,
+    MINUS_Z_IM_COL,
+    MINUS_Z_WE_CE_IM_COL,
+    PHASE_COL,
     STEP_INDEX_COL,
     STEP_TYPE_COL,
     TEMPERATURE_COL,
     TIME_COL,
     VOLTAGE_COL,
+    Z_IM_COL,
+    Z_MOD_COL,
+    Z_RE_COL,
+    Z_WE_CE_RE_COL,
     DatasetMetadata,
+    EISSpectrum,
 )
 from kabal.core.parsers import parse_file
 from kabal.core.segmentation import (
@@ -90,6 +99,21 @@ class CatalogManager:
             self._timeseries_cache.clear()
         else:
             self._timeseries_cache.pop(dataset_id, None)
+
+    def _delete_dataset_records(self, dataset_id: str) -> None:
+        """Permanently delete timeseries, eis points, eis spectra, and dataset row for dataset_id."""
+        self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
+        self.con.execute(
+            """
+            DELETE FROM eis_points WHERE spectrum_id IN (
+                SELECT spectrum_id FROM eis_spectra WHERE dataset_id = ?
+            )
+            """,
+            [dataset_id],
+        )
+        self.con.execute("DELETE FROM eis_spectra WHERE dataset_id = ?", [dataset_id])
+        self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [dataset_id])
+        self.clear_timeseries_cache(dataset_id)
 
     @property
     def con(self) -> duckdb.DuckDBPyConnection:
@@ -246,7 +270,6 @@ class CatalogManager:
             results.append(d)
         return results
 
-
     def update_sample(self, sample_id: str, **kwargs: Any) -> dict[str, Any]:
         """Update sample fields."""
         if not kwargs:
@@ -363,12 +386,10 @@ class CatalogManager:
                         [ds_id, exp_id],
                     ).fetchone()[0]
                     if other_count == 0:
-                        self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
-                        self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
+                        self._delete_dataset_records(ds_id)
 
                 if merged_id:
-                    self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [merged_id])
-                    self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [merged_id])
+                    self._delete_dataset_records(merged_id)
 
                 self.con.execute("DELETE FROM experiment_members WHERE experiment_id = ?", [exp_id])
                 self.con.execute("DELETE FROM experiments WHERE experiment_id = ?", [exp_id])
@@ -378,9 +399,8 @@ class CatalogManager:
                 "SELECT dataset_id FROM datasets WHERE batch_id = ?", [batch_id]
             ).fetchall()
             for (ds_id,) in ds_rows:
-                self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
                 self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [ds_id])
-                self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
+                self._delete_dataset_records(ds_id)
 
             # 3. Delete batch record
             self.con.execute("DELETE FROM batches WHERE batch_id = ? OR name = ?", [batch_id, b_name])
@@ -687,16 +707,12 @@ class CatalogManager:
                     [ds_id, experiment_id],
                 ).fetchone()[0]
                 if other_count == 0:
-                    self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [ds_id])
-                    self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [ds_id])
-                    self.clear_timeseries_cache(ds_id)
+                    self._delete_dataset_records(ds_id)
 
             # 3. If there is a merged dataset, delete it
             merged_id = exp.get("merged_dataset_id")
             if merged_id:
-                self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [merged_id])
-                self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [merged_id])
-                self.clear_timeseries_cache(merged_id)
+                self._delete_dataset_records(merged_id)
             self.clear_timeseries_cache(f"exp_{experiment_id}")
 
             # 4. Delete membership links and experiment row
@@ -1217,10 +1233,8 @@ class CatalogManager:
                 [dataset_id],
             )
 
-            self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
             self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [dataset_id])
-            self.con.execute("DELETE FROM datasets WHERE dataset_id = ?", [dataset_id])
-            self.clear_timeseries_cache(dataset_id)
+            self._delete_dataset_records(dataset_id)
 
             # Clean up orphan raw files
             self.con.execute(
@@ -1775,4 +1789,160 @@ class CatalogManager:
                 d["tags"] = _safe_json_loads(d["tags"], [])
             results.append(d)
         return results
+
+    # =========================================================================
+    # EIS Spectra and Frequency-Domain Points (Phase 9a)
+    # =========================================================================
+
+    def save_eis_spectrum(self, spectrum: EISSpectrum, points_df: pd.DataFrame) -> None:
+        """Save an EIS spectrum record and its frequency-domain points."""
+        self.con.execute(
+            """
+            INSERT OR REPLACE INTO eis_spectra (
+                spectrum_id, dataset_id, spectrum_index, cycle, time_s,
+                e_dc_V, i_dc_A, point_count, freq_min_Hz, freq_max_Hz
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                spectrum.spectrum_id,
+                spectrum.dataset_id,
+                spectrum.spectrum_index,
+                spectrum.cycle,
+                spectrum.time_s,
+                spectrum.e_dc_V,
+                spectrum.i_dc_A,
+                spectrum.point_count,
+                spectrum.freq_min_Hz,
+                spectrum.freq_max_Hz,
+            ],
+        )
+
+        self.con.execute("DELETE FROM eis_points WHERE spectrum_id = ?", [spectrum.spectrum_id])
+
+        if points_df is None or len(points_df) == 0:
+            return
+
+        df_insert = points_df.copy()
+        df_insert["spectrum_id"] = spectrum.spectrum_id
+        if "point_index" not in df_insert.columns:
+            df_insert["point_index"] = range(len(df_insert))
+
+        for col in ["z_we_ce_re", "minus_z_we_ce_im"]:
+            if col not in df_insert.columns:
+                df_insert[col] = None
+
+        view_name = f"view_eis_{uuid.uuid4().hex[:8]}"
+        self.con.register(view_name, df_insert)
+        try:
+            self.con.execute(
+                f"""
+                INSERT INTO eis_points (
+                    spectrum_id, point_index, freq_Hz, z_re_Ohm, minus_z_im_Ohm,
+                    z_we_ce_re, minus_z_we_ce_im
+                )
+                SELECT
+                    spectrum_id,
+                    CAST(point_index AS INTEGER),
+                    CAST(freq_Hz AS FLOAT),
+                    CAST(z_re_Ohm AS FLOAT),
+                    CAST(minus_z_im_Ohm AS FLOAT),
+                    CAST(z_we_ce_re AS FLOAT),
+                    CAST(minus_z_we_ce_im AS FLOAT)
+                FROM {view_name}
+                ORDER BY point_index ASC
+                """
+            )
+        finally:
+            self.con.unregister(view_name)
+
+    def get_dataset_eis_spectra(self, dataset_id: str) -> list[EISSpectrum]:
+        """Fetch all EIS spectra belonging to a dataset ordered by spectrum_index."""
+        cursor = self.con.execute(
+            """
+            SELECT spectrum_id, dataset_id, spectrum_index, cycle, time_s,
+                   e_dc_V, i_dc_A, point_count, freq_min_Hz, freq_max_Hz
+            FROM eis_spectra
+            WHERE dataset_id = ?
+            ORDER BY spectrum_index ASC
+            """,
+            [dataset_id],
+        )
+        cols = [d[0] for d in cursor.description]
+        return [EISSpectrum(**dict(zip(cols, row, strict=False))) for row in cursor.fetchall()]
+
+    def get_experiment_eis_spectra(self, experiment_id: str) -> list[EISSpectrum]:
+        """Fetch all EIS spectra belonging to non-duplicate datasets of this experiment."""
+        cursor = self.con.execute(
+            """
+            SELECT s.spectrum_id, s.dataset_id, s.spectrum_index, s.cycle, s.time_s,
+                   s.e_dc_V, s.i_dc_A, s.point_count, s.freq_min_Hz, s.freq_max_Hz
+            FROM eis_spectra s
+            JOIN experiment_members m ON s.dataset_id = m.dataset_id
+            WHERE m.experiment_id = ? AND m.is_duplicate = FALSE
+            ORDER BY m.sequence_order ASC NULLS LAST, s.spectrum_index ASC
+            """,
+            [experiment_id],
+        )
+        cols = [d[0] for d in cursor.description]
+        return [EISSpectrum(**dict(zip(cols, row, strict=False))) for row in cursor.fetchall()]
+
+    def get_eis_points(self, spectrum_id: str) -> pd.DataFrame:
+        """Fetch frequency-domain impedance points for a spectrum with derived columns."""
+        df = self.con.execute(
+            """
+            SELECT point_index, freq_Hz, z_re_Ohm, minus_z_im_Ohm, z_we_ce_re, minus_z_we_ce_im
+            FROM eis_points
+            WHERE spectrum_id = ?
+            ORDER BY point_index ASC
+            """,
+            [spectrum_id],
+        ).df()
+        if df.empty:
+            return pd.DataFrame(
+                columns=[
+                    "point_index",
+                    FREQ_COL,
+                    Z_RE_COL,
+                    MINUS_Z_IM_COL,
+                    Z_IM_COL,
+                    Z_MOD_COL,
+                    PHASE_COL,
+                    Z_WE_CE_RE_COL,
+                    MINUS_Z_WE_CE_IM_COL,
+                ]
+            )
+
+        z_re = df["z_re_Ohm"].to_numpy(dtype=np.float32)
+        minus_z_im = df["minus_z_im_Ohm"].to_numpy(dtype=np.float32)
+        z_im = -minus_z_im
+        df["z_im_Ohm"] = z_im
+        df["z_mod_Ohm"] = np.hypot(z_re, minus_z_im)
+        df["phase_deg"] = np.degrees(np.arctan2(z_im, z_re))
+        return df
+
+    def get_experiment_eis_points(self, experiment_id: str) -> pd.DataFrame:
+        """Fetch all EIS points for an experiment with derived columns and spectrum metadata."""
+        df = self.con.execute(
+            """
+            SELECT p.spectrum_id, p.point_index, p.freq_Hz, p.z_re_Ohm, p.minus_z_im_Ohm,
+                   p.z_we_ce_re, p.minus_z_we_ce_im,
+                   s.dataset_id, s.spectrum_index, s.cycle, s.time_s, s.e_dc_V, s.i_dc_A
+            FROM eis_points p
+            JOIN eis_spectra s ON p.spectrum_id = s.spectrum_id
+            JOIN experiment_members m ON s.dataset_id = m.dataset_id
+            WHERE m.experiment_id = ? AND m.is_duplicate = FALSE
+            ORDER BY m.sequence_order ASC NULLS LAST, s.spectrum_index ASC, p.point_index ASC
+            """,
+            [experiment_id],
+        ).df()
+        if df.empty:
+            return df
+
+        z_re = df["z_re_Ohm"].to_numpy(dtype=np.float32)
+        minus_z_im = df["minus_z_im_Ohm"].to_numpy(dtype=np.float32)
+        z_im = -minus_z_im
+        df["z_im_Ohm"] = z_im
+        df["z_mod_Ohm"] = np.hypot(z_re, minus_z_im)
+        df["phase_deg"] = np.degrees(np.arctan2(z_im, z_re))
+        return df
 
