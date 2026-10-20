@@ -512,10 +512,13 @@ class ImportDialog(param.Parameterized):
 
         summary_parts = [
             f"{n_will_import} will import",
-            f"{n_raw_only} raw only (PEIS not yet supported)",
+        ]
+        if n_raw_only > 0:
+            summary_parts.append(f"{n_raw_only} raw only (undecoded)")
+        summary_parts.extend([
             f"{n_skipped} skipped (duplicate / no data)",
             f"{n_loop} loop helpers",
-        ]
+        ])
         if n_failed > 0:
             summary_parts.append(f"{n_failed} failed")
         summary_line = " · ".join(summary_parts)

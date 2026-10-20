@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import _thread
 import contextlib
+import math
 import socket
 import threading
 import time
@@ -27,10 +28,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import numpy as np
+import pandas as pd
 import panel as pn
 import pytest
 from playwright.sync_api import Page, expect
 
+from kabal.core.model import EISSpectrum
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
@@ -1728,7 +1732,8 @@ def test_visual_smoke_view_switching_and_plot_resizing(
             const plots = window.queryAllDeep ? window.queryAllDeep('.js-plotly-plot') : Array.from(document.querySelectorAll('.js-plotly-plot'));
             const checks = [];
             for (const p of plots) {
-                if (p.offsetParent === null) continue;
+                if (!p.isConnected || p.offsetParent === null) continue;
+                if (!p.querySelector('.plot, .scatterlayer, .lines')) continue;
                 const xTitle = p.querySelector('.g-xtitle, .xtitle');
                 const yTitle = p.querySelector('.g-ytitle, .ytitle');
                 const hasX = !!xTitle && (xTitle.textContent || '').trim().length > 0;
@@ -2453,6 +2458,214 @@ def test_visual_compact_then_switch_experiments_no_error_toast(
         summary_card = page.locator(".kabal-exp-summary-card").first
         expect(summary_card).to_be_visible(timeout=10000)
         expect(summary_card).to_contain_text("XCL08")
+    finally:
+        with contextlib.suppress(Exception):
+            server.stop()
+            if hasattr(server, "join"):
+                server.join(timeout=3.0)
+
+
+def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> None:
+    """Verify EIS Nyquist aspect ratio 1:1, frequency markers, Expand with Real-Size, and Compare overlay."""
+    db_file = tmp_path / "eis_visual_smoke.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    catalog = CatalogManager(db)
+
+    def _add_mock_eis_exp(exp_id: str, name: str, r_ohm: float, r_ct: float, area_cm2: float) -> None:
+        ds_id = f"ds_{exp_id}"
+        catalog.con.execute(
+            """
+            INSERT INTO datasets (dataset_id, name, source_filename, technique, tags, created_at, updated_at)
+            VALUES (?, ?, ?, 'peis', 'user', '2026-01-01', '2026-01-01')
+            """,
+            [ds_id, name, f"{name}.mpr"],
+        )
+        catalog.create_experiment(
+            experiment_id=exp_id,
+            name=name,
+            area_cm2=area_cm2,
+            area_confirmed=True,
+            active_mass_g=0.005,
+            active_mass_confirmed=True,
+        )
+        catalog.link_dataset_to_experiment(exp_id, ds_id, sequence_order=1)
+
+        f_arr = np.logspace(5, 0, 51)  # 100 kHz down to 1 Hz
+        w_arr = 2 * math.pi * f_arr
+        c_dl = 1e-5
+        z_complex = r_ohm + r_ct / (1.0 + 1j * w_arr * r_ct * c_dl)
+        df_pts = pd.DataFrame({
+            "freq_Hz": f_arr,
+            "z_re_Ohm": np.real(z_complex),
+            "minus_z_im_Ohm": -np.imag(z_complex),
+        })
+        spec = EISSpectrum(
+            spectrum_id=f"spec_{exp_id}_1",
+            dataset_id=ds_id,
+            spectrum_index=1,
+            cycle=1,
+            time_s=120.0,
+            e_dc_V=0.1,
+            i_dc_A=0.0,
+            point_count=len(f_arr),
+            freq_min_Hz=float(f_arr[-1]),
+            freq_max_Hz=float(f_arr[0]),
+        )
+        catalog.save_eis_spectrum(spec, df_pts)
+
+    _add_mock_eis_exp("EXP-EIS-1", "Cell EIS Alpha", r_ohm=15.0, r_ct=45.0, area_cm2=1.5)
+    _add_mock_eis_exp("EXP-EIS-2", "Cell EIS Beta", r_ohm=25.0, r_ct=70.0, area_cm2=2.0)
+    db.set_meta("last_viewed_experiment_id", "EXP-EIS-1")
+    db.close()
+
+    app_instance = KabalApp(initial_db_path=db_file)
+    port = find_free_port()
+    server = pn.serve(
+        app_instance.template,
+        port=port,
+        show=False,
+        threaded=True,
+        allow_websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"],
+    )
+    time.sleep(1.0)
+
+    try:
+        url = f"http://127.0.0.1:{port}"
+        page.goto(url, wait_until="domcontentloaded", timeout=10000)
+        page.wait_for_selector(".kabal-data-panel", timeout=10000)
+        page.wait_for_selector(".kabal-exp-row", timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Select EXP-EIS-1
+        exp_row = page.locator(".kabal-exp-row:has-text('Cell EIS Alpha') button, .kabal-exp-row:has-text('Cell EIS Alpha')").first
+        exp_row.click()
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # 1. Experiment View: EIS card must be visible and render Nyquist plot
+        eis_card = page.locator(".kabal-eis-card").first
+        expect(eis_card).to_be_visible(timeout=10000)
+        plot_loc = page.locator(".kabal-eis-card .js-plotly-plot").first
+        expect(plot_loc).to_be_visible(timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Check Nyquist 1:1 aspect ratio on physical screen
+        aspect_info = plot_loc.evaluate(
+            """(gd) => {
+                if (!gd || !gd._fullLayout) return null;
+                const xa = gd._fullLayout.xaxis;
+                const ya = gd._fullLayout.yaxis;
+                const xSpan = Math.abs(xa.range[1] - xa.range[0]);
+                const ySpan = Math.abs(ya.range[1] - ya.range[0]);
+                const xPx = xa._length / xSpan;
+                const yPx = ya._length / ySpan;
+                return {
+                    scaleanchor: ya.scaleanchor,
+                    scaleratio: ya.scaleratio,
+                    ratio: xPx / yPx
+                };
+            }"""
+        )
+        assert aspect_info is not None, "Plotly layout not found on Nyquist plot"
+        assert aspect_info["scaleanchor"] == "x", f"Expected scaleanchor='x', got {aspect_info['scaleanchor']}"
+        assert aspect_info["scaleratio"] == 1, f"Expected scaleratio=1, got {aspect_info['scaleratio']}"
+        assert 0.98 <= aspect_info["ratio"] <= 1.02, f"Nyquist pixel ratio not 1:1: {aspect_info['ratio']}"
+
+        # Frequency markers visible and inside plot bounds
+        marker_info = plot_loc.evaluate(
+            """(gd) => {
+                const annList = (gd && gd.layout && gd.layout.annotations) || [];
+                const texts = annList.map(a => a.text);
+                const xa = gd._fullLayout.xaxis;
+                const ya = gd._fullLayout.yaxis;
+                const allInside = annList.every(a => {
+                    return a.x >= xa.range[0] && a.x <= xa.range[1] &&
+                           a.y >= ya.range[0] && a.y <= ya.range[1];
+                });
+                const svgAnnCount = gd.querySelectorAll('.annotation, .annotation-text-g').length;
+                return { count: annList.length, svgCount: svgAnnCount, texts: texts, allInside: allInside };
+            }"""
+        )
+        assert marker_info["count"] >= 3, f"Expected >= 3 frequency markers, got {marker_info['count']}: {marker_info['texts']}"
+        assert marker_info["svgCount"] >= 3, f"Expected >= 3 SVG annotation elements, got {marker_info['svgCount']}"
+        assert marker_info["allInside"] is True, f"Frequency markers outside plot bounds: {marker_info}"
+
+        # Test Expand
+        expand_btn = page.locator(".kabal-eis-card .kabal-expand-btn").first
+        expect(expand_btn).to_be_visible(timeout=5000)
+        expand_btn.click()
+        page.wait_for_timeout(400)
+        page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
+        page.wait_for_selector(".kabal-expanded-plot-wrapper .js-plotly-plot", timeout=10000)
+
+        # Toggle Real-Size Switch in expanded view
+        real_size_check = page.locator(".kabal-real-size-toggle input[type='checkbox']").first
+        expect(real_size_check).to_be_visible(timeout=5000)
+        real_size_check.check()
+        page.wait_for_timeout(300)
+        wrapper_loc = page.locator(".kabal-expanded-plot-wrapper").first
+        wrapper_width = wrapper_loc.evaluate("(el) => el.style.width")
+        assert wrapper_width == "321px", f"Expected 321px real-size width, got {wrapper_width}"
+
+        # Close expand
+        close_btn = page.locator(".kabal-expanded-close-btn button, button:has-text('Close')").first
+        close_btn.click()
+        page.wait_for_timeout(300)
+        expect(page.locator(".kabal-fullscreen-overlay")).to_have_count(0)
+
+        # 2. Compare View: Overlay
+        comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
+        comp_btn.click()
+        page.wait_for_timeout(300)
+        page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Select both experiments in Data panel
+        checkboxes = page.locator(".kabal-exp-row input[type='checkbox']")
+        for idx in range(checkboxes.count()):
+            chk = checkboxes.nth(idx)
+            if not chk.is_checked():
+                chk.check()
+                page.wait_for_timeout(100)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # In Dashboard mode, Nyquist card is visible
+        dash_eis_card = page.locator(".kabal-dashboard-card:has-text('Electrochemical Impedance')").first
+        expect(dash_eis_card).to_be_visible(timeout=10000)
+
+        # Switch to One plot mode and verify Nyquist plot option
+        one_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
+        one_btn.click()
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        nyquist_tab = page.locator("button:has-text('Nyquist')").first
+        expect(nyquist_tab).to_be_visible(timeout=5000)
+        nyquist_tab.click()
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # In One plot mode, Nyquist plot is displayed with multiple traces
+        comp_plot_loc = page.locator(".kabal-compare-main-container .js-plotly-plot").first
+        expect(comp_plot_loc).to_be_visible(timeout=10000)
+
+        # Verify strict 1:1 aspect ratio on the comparison plot
+        cmp_aspect = comp_plot_loc.evaluate(
+            """(gd) => {
+                if (!gd || !gd._fullLayout) return null;
+                const ya = gd._fullLayout.yaxis;
+                return {
+                    scaleanchor: ya.scaleanchor,
+                    scaleratio: ya.scaleratio,
+                    numTraces: gd.data ? gd.data.length : 0
+                };
+            }"""
+        )
+        assert cmp_aspect is not None, "Plotly layout not found on Compare Nyquist plot"
+        assert cmp_aspect["scaleanchor"] == "x", f"Expected scaleanchor='x', got {cmp_aspect['scaleanchor']}"
+        assert cmp_aspect["scaleratio"] == 1, f"Expected scaleratio=1, got {cmp_aspect['scaleratio']}"
+        assert cmp_aspect["numTraces"] >= 2, f"Expected traces for both experiments, got {cmp_aspect['numTraces']}"
+
     finally:
         with contextlib.suppress(Exception):
             server.stop()

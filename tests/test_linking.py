@@ -564,13 +564,15 @@ def test_linking_report_table_format(tmp_path: Path):
 
 
 def test_column_175_unsupported_mpr_message():
-    """Verify error message for unsupported .mpr column ID 175 until twin .mpt is exported."""
+    """Verify .mpr with columns 174-177 is now parsed as PEIS in Phase 9a."""
     f_peis = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__02_PEIS_C04.mpr"
     if not f_peis.exists():
         pytest.skip("02_PEIS_C04.mpr sample file not found")
 
-    with pytest.raises(ValueError, match="This .mpr version is not supported yet. Please export as .mpt from EC-Lab."):
-        parse_biologic_mpr(f_peis)
+    _df, meta, _warnings = parse_biologic_mpr(f_peis)
+    assert meta.technique == "peis"
+    assert meta.eis_spectra is not None
+    assert len(meta.eis_spectra) > 0
 
 
 def test_format_experiment_display_name():

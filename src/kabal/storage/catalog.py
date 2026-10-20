@@ -140,6 +140,20 @@ class CatalogManager:
             self._lock = threading.RLock()
         return self._lock
 
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        """Retrieve a string metadata value from app_meta."""
+        if self._db is not None:
+            return self._db.get_meta(key, default)
+        row = self.con.execute("SELECT value FROM app_meta WHERE key = ?", [key]).fetchone()
+        return row[0] if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        """Set a metadata key-value pair in app_meta."""
+        if self._db is not None:
+            self._db.set_meta(key, value)
+            return
+        self.con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value])
+
     # =========================================================================
     # Experiment ID & Notebook ID Validation
     # =========================================================================

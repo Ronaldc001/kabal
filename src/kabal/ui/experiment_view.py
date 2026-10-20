@@ -38,13 +38,16 @@ from kabal.core.analysis.profiles import (
     prepare_profile_series,
 )
 from kabal.core.formatting import format_sig_figs
+from kabal.core.model import EISSpectrum
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.plot_style import (
+    build_bode_figure,
     build_dqdv_figure,
     build_efficiency_figure,
+    build_nyquist_figure,
     build_profile_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
@@ -337,7 +340,24 @@ class ExperimentView:
         self.pick_cycle_spec: str = ""
         self.max_available_cycle: int = 1
         self.available_cycles: list[int] = []
-        self.expanded_plot_key: str | None = None  # None = 3-plot grid, "profiles", "dqdv", "efficiency"
+        self.expanded_plot_key: str | None = None  # None = 3-plot grid, "profiles", "dqdv", "efficiency", "eis"
+
+        # EIS State
+        self.eis_spectra: list[EISSpectrum] = []
+        self.eis_plot_type: str = "Nyquist"  # "Nyquist", "Bode"
+        self.eis_spectrum_mode: str = "All"  # "All", "One", "Pick..."
+        self.eis_current_single_idx: int = 1
+        self.eis_pick_spec: str = ""
+        self.eis_normalize_area: bool = False
+        self.eis_freq_markers: str = "every decade"
+        self.eis_show_markers: bool = True
+        if self.catalog:
+            try:
+                saved_m = self.catalog.get_meta("eis_frequency_markers")
+                if saved_m:
+                    self.eis_freq_markers = str(saved_m)
+            except Exception as e:  # noqa: BLE001
+                logger.debug("Could not load eis_frequency_markers: %s", e)
 
         # Requirement banners for each plot
         self.profiles_banner = RequirementsBanner()
@@ -380,12 +400,20 @@ class ExperimentView:
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
+        self._eis_pane = pn.pane.Plotly(
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+        )
 
         # Loading skeleton panes
         self._profiles_loading = create_plot_skeleton("Computing voltage profiles…")
         self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…")
         self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…")
         self._retention_loading = create_plot_skeleton("Computing retention…")
+        self._eis_loading = create_plot_skeleton("Computing EIS spectra…")
+
+        self._init_eis_widgets()
 
         # Expanded view pane and title
         self._expanded_plot_pane = pn.pane.Plotly(
@@ -462,6 +490,8 @@ class ExperimentView:
             missing_mass_pane=self._retention_missing_mass,
             loading_pane=self._retention_loading,
         )
+        self._eis_card = self._build_eis_card()
+
         self._grid_row_top = pn.Row(
             profiles_card,
             dqdv_card,
@@ -480,9 +510,19 @@ class ExperimentView:
             styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
         )
+        self._grid_row_eis = pn.Row(
+            self._eis_card,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-exp-grid-row"],
+            stylesheets=[EXP_GRID_ROW_CSS],
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            margin=0,
+            visible=False,
+        )
         self._grid_flex = pn.Column(
             self._grid_row_top,
             self._grid_row_bottom,
+            self._grid_row_eis,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
             styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
@@ -621,8 +661,14 @@ class ExperimentView:
         # 1. Fetch timeseries data
         df = self._get_timeseries(self.active_experiment_id)
 
-        # 2. Extract cycle bounds
+        # 2. Extract cycle bounds and EIS spectra
         self._update_cycle_bounds(df)
+        self.eis_spectra = (
+            self.catalog.get_experiment_eis_spectra(self.active_experiment_id)
+            if self.catalog
+            else []
+        )
+        self._sync_eis_stepper_labels()
 
         # 3. Compute first discharge capacity dynamically
         first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
@@ -1620,10 +1666,7 @@ class ExperimentView:
             margin=0,
         )
 
-        side_panel = pn.Column(
-            self._expanded_close_btn,
-            self._expanded_title_pane,
-            divider,
+        self._exp_cycling_box = pn.Column(
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Cycles</div>", margin=0),
             self._exp_cycle_mode_btn,
             self._exp_stepper_box,
@@ -1638,6 +1681,170 @@ class ExperimentView:
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Plot Options</div>", margin=0),
             self._exp_grid_checkbox,
             self._exp_peaks_box,
+            sizing_mode="stretch_width",
+            styles={"display": "flex", "flex-direction": "column", "gap": "10px"},
+            margin=0,
+        )
+
+        # EIS Controls for expanded side panel
+        self._exp_eis_type_btn = pn.widgets.RadioButtonGroup(
+            name="Plot Type",
+            options=["Nyquist", "Bode"],
+            value=self.eis_plot_type,
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._exp_eis_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Spectra",
+            options=["All", "One", "Pick..."],
+            value=self.eis_spectrum_mode,
+            button_type="default",
+            sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+        self._exp_eis_prev_btn = pn.widgets.Button(name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
+        self._exp_eis_next_btn = pn.widgets.Button(name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
+        self._exp_eis_stepper_label = pn.pane.HTML("<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>#1</span>", margin=(6, 0, 0, 0))
+        self._exp_eis_prev_btn.on_click(self._on_eis_prev)
+        self._exp_eis_next_btn.on_click(self._on_eis_next)
+        self._exp_eis_stepper_box = pn.Row(
+            self._exp_eis_prev_btn,
+            self._exp_eis_stepper_label,
+            self._exp_eis_next_btn,
+            visible=(self.eis_spectrum_mode == "One"),
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "justify-content": "space-between"},
+            margin=0,
+        )
+        self._exp_eis_pick_input = pn.widgets.TextInput(
+            placeholder="e.g. 1, 2 or 1-3",
+            value=self.eis_pick_spec,
+            sizing_mode="stretch_width",
+            visible=(self.eis_spectrum_mode == "Pick..."),
+            margin=0,
+        )
+        self._exp_eis_area_checkbox = pn.widgets.Checkbox(
+            name="Normalize by area (Ω·cm²)",
+            value=self.eis_normalize_area,
+            margin=0,
+        )
+        self._exp_eis_freq_input = pn.widgets.TextInput(
+            name="Frequency markers",
+            value=self.eis_freq_markers,
+            placeholder="every decade",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self._exp_eis_save_markers_btn = pn.widgets.Button(
+            name="Save defaults",
+            button_type="default",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-btn-secondary"],
+            margin=0,
+        )
+        self._exp_eis_save_markers_btn.on_click(self._on_save_markers)
+
+        def _on_exp_eis_type_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self._card_eis_type_btn.value = e.new
+
+        def _on_exp_eis_mode_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self._card_eis_mode_btn.value = e.new
+
+        def _on_exp_eis_pick_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self._card_eis_pick_input.value = e.new
+
+        def _on_exp_eis_area_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self._card_eis_area_checkbox.value = e.new
+
+        def _on_exp_eis_freq_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self._card_eis_freq_input.value = e.new
+
+        self._exp_eis_type_btn.param.watch(_on_exp_eis_type_val, "value")
+        self._exp_eis_mode_btn.param.watch(_on_exp_eis_mode_val, "value")
+        self._exp_eis_pick_input.param.watch(_on_exp_eis_pick_val, "value")
+        self._exp_eis_area_checkbox.param.watch(_on_exp_eis_area_val, "value")
+        self._exp_eis_freq_input.param.watch(_on_exp_eis_freq_val, "value")
+
+        self._exp_real_size_toggle = pn.widgets.Checkbox(
+            name="Real-size (8.5 cm)",
+            value=False,
+            css_classes=["kabal-real-size-toggle"],
+            margin=0,
+        )
+        real_size_row = pn.Row(
+            self._exp_real_size_toggle,
+            styles={"align-items": "center"},
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+
+        def _on_real_size(event: Any) -> None:
+            if event.new:
+                self._expanded_plot_wrapper.styles = {
+                    "width": "321px",
+                    "height": "321px",
+                    "aspect-ratio": "1 / 1",
+                    "max-width": "100%",
+                    "max-height": "100%",
+                    "display": "flex",
+                    "align-items": "center",
+                    "justify-content": "center",
+                    "box-sizing": "border-box",
+                    "margin": "auto",
+                }
+            else:
+                self._expanded_plot_wrapper.styles = {
+                    "aspect-ratio": "4 / 3",
+                    "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
+                    "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
+                    "max-width": "100%",
+                    "max-height": "100%",
+                    "display": "flex",
+                    "align-items": "center",
+                    "justify-content": "center",
+                    "box-sizing": "border-box",
+                    "margin": "auto",
+                }
+            if self.expanded_plot_key == "eis":
+                run_busy(lambda: self._render_eis_plot(), label="Updating layout…")
+            else:
+                run_busy(lambda: self._rerender_active_plots(), label="Updating layout…")
+
+        self._exp_real_size_toggle.param.watch(_on_real_size, "value")
+
+        self._exp_eis_box = pn.Column(
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>EIS Options</div>"),
+            self._exp_eis_type_btn,
+            self._exp_eis_mode_btn,
+            self._exp_eis_stepper_box,
+            self._exp_eis_pick_input,
+            self._exp_eis_area_checkbox,
+            self._exp_eis_freq_input,
+            self._exp_eis_save_markers_btn,
+            pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"),
+            real_size_row,
+            visible=False,
+            sizing_mode="stretch_width",
+            styles={"display": "flex", "flex-direction": "column", "gap": "10px"},
+        )
+
+        side_panel = pn.Column(
+            self._expanded_close_btn,
+            self._expanded_title_pane,
+            divider,
+            self._exp_cycling_box,
+            self._exp_eis_box,
             self._expand_bridge,
             css_classes=["kabal-expanded-side-panel"],
             stylesheets=[EXPANDED_SIDE_PANEL_CSS],
@@ -1711,28 +1918,46 @@ class ExperimentView:
 
             def _apply():
                 self._expanded_title_pane.object = f"<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>{title} (Expanded)</h3>"
-                self._updating_view_controls = True
-                try:
-                    self._exp_cycle_mode_btn.value = self.cycle_mode
-                    self._exp_direction_mode_btn.value = self.direction_mode
-                    unit_val = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
-                    self._exp_unit_mode_btn.value = unit_val
-                    self._exp_pick_input.value = self.pick_cycle_spec
-                    self._exp_show_peaks_toggle.value = self.show_dqdv_peaks
-                    self._exp_prom_slider.value = self.dqdv_peak_prominence
-                    self._exp_max_peaks_slider.value = self.dqdv_max_peaks
-                finally:
-                    self._updating_view_controls = False
+                is_eis = (plot_key == "eis")
+                self._exp_cycling_box.visible = not is_eis
+                self._exp_eis_box.visible = is_eis
 
-                self._exp_stepper_box.visible = (self.cycle_mode == "One")
-                self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
-                self._sync_stepper_labels()
-                self._exp_grid_checkbox.value = self.show_grid
+                if is_eis:
+                    self._updating_view_controls = True
+                    try:
+                        self._exp_eis_type_btn.value = self.eis_plot_type
+                        self._exp_eis_mode_btn.value = self.eis_spectrum_mode
+                        self._exp_eis_pick_input.value = self.eis_pick_spec
+                        self._exp_eis_area_checkbox.value = self.eis_normalize_area
+                        self._exp_eis_freq_input.value = self.eis_freq_markers
+                    finally:
+                        self._updating_view_controls = False
+                    self._exp_eis_stepper_box.visible = (self.eis_spectrum_mode == "One")
+                    self._exp_eis_pick_input.visible = (self.eis_spectrum_mode == "Pick...")
+                    self._sync_eis_stepper_labels()
+                else:
+                    self._updating_view_controls = True
+                    try:
+                        self._exp_cycle_mode_btn.value = self.cycle_mode
+                        self._exp_direction_mode_btn.value = self.direction_mode
+                        unit_val = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+                        self._exp_unit_mode_btn.value = unit_val
+                        self._exp_pick_input.value = self.pick_cycle_spec
+                        self._exp_show_peaks_toggle.value = self.show_dqdv_peaks
+                        self._exp_prom_slider.value = self.dqdv_peak_prominence
+                        self._exp_max_peaks_slider.value = self.dqdv_max_peaks
+                    finally:
+                        self._updating_view_controls = False
 
-                self._exp_peaks_box.visible = (plot_key == "dqdv")
-                self._exp_prom_slider.visible = self.show_dqdv_peaks
-                self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
-                self._exp_peaks_card.visible = self.show_dqdv_peaks
+                    self._exp_stepper_box.visible = (self.cycle_mode == "One")
+                    self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
+                    self._sync_stepper_labels()
+                    self._exp_grid_checkbox.value = self.show_grid
+
+                    self._exp_peaks_box.visible = (plot_key == "dqdv")
+                    self._exp_prom_slider.visible = self.show_dqdv_peaks
+                    self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
+                    self._exp_peaks_card.visible = self.show_dqdv_peaks
 
                 # Copy current figure
                 if plot_key == "profiles":
@@ -1741,6 +1966,8 @@ class ExperimentView:
                     fig = self._dqdv_pane.object
                 elif plot_key == "retention":
                     fig = self._retention_pane.object
+                elif plot_key == "eis":
+                    fig = self._eis_pane.object
                 else:
                     fig = self._efficiency_pane.object
 
@@ -1803,12 +2030,14 @@ class ExperimentView:
 
             _safe_execute(_apply)
             self._rerender_active_plots()
+            self._render_eis_plot()
 
         run_busy(_do_collapse, label="Restoring 3 plots…")
 
     def _render_all_plots(self, df: pd.DataFrame | None, exp: dict[str, Any]) -> None:
         """Compute and render all three plots."""
         self._rerender_active_plots(df=df, exp=exp)
+        self._render_eis_plot(exp=exp)
 
     def _build_plot_card(
         self,
@@ -2029,6 +2258,392 @@ class ExperimentView:
             styles=card_styles,
         )
 
+    def _init_eis_widgets(self) -> None:
+        """Initialize widgets for the EIS plot card and controls."""
+        self._card_eis_type_btn = pn.widgets.RadioButtonGroup(
+            name="EIS View",
+            options=["Nyquist", "Bode"],
+            value=self.eis_plot_type,
+            button_type="default",
+            width=160,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def _on_eis_type(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_plot_type = event.new
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_type_btn"):
+                    self._exp_eis_type_btn.value = event.new
+            finally:
+                self._updating_view_controls = False
+            self._card_eis_freq_input.visible = (self.eis_plot_type == "Nyquist")
+            self._card_eis_save_markers_btn.visible = (self.eis_plot_type == "Nyquist")
+            if hasattr(self, "_exp_eis_freq_input"):
+                self._exp_eis_freq_input.visible = (self.eis_plot_type == "Nyquist")
+                self._exp_eis_save_markers_btn.visible = (self.eis_plot_type == "Nyquist")
+            run_busy(lambda: self._render_eis_plot(), label=f"Rendering {event.new} plot…")
+
+        self._card_eis_type_btn.param.watch(_on_eis_type, "value")
+
+        self._card_eis_mode_btn = pn.widgets.RadioButtonGroup(
+            name="Spectra",
+            options=["All", "One", "Pick..."],
+            value=self.eis_spectrum_mode,
+            button_type="default",
+            width=170,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )
+
+        def _on_eis_mode(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_spectrum_mode = event.new
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_mode_btn"):
+                    self._exp_eis_mode_btn.value = event.new
+            finally:
+                self._updating_view_controls = False
+            is_one = (self.eis_spectrum_mode == "One")
+            is_pick = (self.eis_spectrum_mode == "Pick...")
+            self._card_eis_stepper_box.visible = is_one
+            self._card_eis_pick_input.visible = is_pick
+            if hasattr(self, "_exp_eis_stepper_box"):
+                self._exp_eis_stepper_box.visible = is_one
+                self._exp_eis_pick_input.visible = is_pick
+            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
+
+        self._card_eis_mode_btn.param.watch(_on_eis_mode, "value")
+
+        self._card_eis_prev_btn = pn.widgets.Button(
+            name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
+        )
+        self._card_eis_next_btn = pn.widgets.Button(
+            name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
+        )
+        self._card_eis_stepper_label = pn.pane.HTML(
+            "<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>#1</span>",
+            margin=(6, 0, 0, 0),
+        )
+
+        self._card_eis_prev_btn.on_click(self._on_eis_prev)
+        self._card_eis_next_btn.on_click(self._on_eis_next)
+
+        self._card_eis_stepper_box = pn.Row(
+            self._card_eis_prev_btn,
+            self._card_eis_stepper_label,
+            self._card_eis_next_btn,
+            visible=False,
+            styles={"align-items": "center", "gap": "6px"},
+            margin=0,
+        )
+
+        self._card_eis_pick_input = pn.widgets.TextInput(
+            placeholder="e.g. 1, 2 or 1-3",
+            value=self.eis_pick_spec,
+            width=120,
+            visible=False,
+            margin=0,
+        )
+
+        def _on_eis_pick(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_pick_spec = event.new.strip()
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_pick_input"):
+                    self._exp_eis_pick_input.value = self.eis_pick_spec
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
+
+        self._card_eis_pick_input.param.watch(_on_eis_pick, "value")
+
+        self._card_eis_area_checkbox = pn.widgets.Checkbox(
+            name="Area (Ω·cm²)",
+            value=self.eis_normalize_area,
+            margin=(4, 0, 0, 0),
+        )
+
+        def _on_eis_area(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_normalize_area = bool(event.new)
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_area_checkbox"):
+                    self._exp_eis_area_checkbox.value = self.eis_normalize_area
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating area normalization…")
+
+        self._card_eis_area_checkbox.param.watch(_on_eis_area, "value")
+
+        self._card_eis_freq_input = pn.widgets.TextInput(
+            name="Markers",
+            value=self.eis_freq_markers,
+            placeholder="every decade",
+            width=150,
+            margin=0,
+        )
+
+        def _on_eis_freq(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_freq_markers = event.new.strip()
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_freq_input"):
+                    self._exp_eis_freq_input.value = self.eis_freq_markers
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
+
+        self._card_eis_freq_input.param.watch(_on_eis_freq, "value")
+
+        self._card_eis_save_markers_btn = pn.widgets.Button(
+            name="Save defaults",
+            button_type="default",
+            width=95,
+            css_classes=["kabal-btn-secondary"],
+            margin=(18, 0, 0, 0),
+        )
+        self._card_eis_save_markers_btn.on_click(self._on_save_markers)
+
+    def _on_eis_prev(self, _e: Any) -> None:
+        if self.eis_current_single_idx > 1:
+            self.eis_current_single_idx -= 1
+            self._sync_eis_stepper_labels()
+            run_busy(lambda: self._render_eis_plot(), label="Updating spectrum…")
+
+    def _on_eis_next(self, _e: Any) -> None:
+        if self.eis_current_single_idx < len(self.eis_spectra):
+            self.eis_current_single_idx += 1
+            self._sync_eis_stepper_labels()
+            run_busy(lambda: self._render_eis_plot(), label="Updating spectrum…")
+
+    def _on_save_markers(self, _e: Any) -> None:
+        if self.catalog:
+            try:
+                self.catalog.set_meta("eis_frequency_markers", self.eis_freq_markers)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Could not save eis_frequency_markers: %s", e)
+
+    def _sync_eis_stepper_labels(self) -> None:
+        """Update EIS stepper label text across card and expanded view."""
+        n_specs = len(self.eis_spectra)
+        if n_specs == 0:
+            lbl = "No spectra"
+        else:
+            idx = max(1, min(self.eis_current_single_idx, n_specs))
+            s = self.eis_spectra[idx - 1]
+            edc = f"{s.e_dc_V:.3g} V" if s.e_dc_V is not None else ""
+            cyc = f"cyc {s.cycle}" if s.cycle is not None else ""
+            meta = ", ".join(filter(None, [cyc, edc]))
+            spec_str = f"#{s.spectrum_index}" + (f" ({meta})" if meta else "")
+            lbl = f"{idx} of {n_specs}: {spec_str}"
+
+        html_text = f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>{lbl}</span>"
+        if hasattr(self, "_card_eis_stepper_label"):
+            self._card_eis_stepper_label.object = html_text
+        if hasattr(self, "_exp_eis_stepper_label"):
+            self._exp_eis_stepper_label.object = html_text
+
+    def _build_eis_card(self) -> pn.Column:
+        """Build the Electrochemical Impedance (EIS) plot card."""
+        title_pane = pn.pane.HTML(
+            "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>Electrochemical Impedance (EIS)</h2>",
+            align="center",
+            margin=0,
+            css_classes=["kabal-plot-card-title"],
+        )
+
+        expand_btn = pn.widgets.Button(
+            name="⤢ Expand",
+            button_type="default",
+            width=85,
+            css_classes=["kabal-expand-btn"],
+            styles={
+                "font-size": "14px",
+                "font-weight": "500",
+                "color": "#1f3a5f",
+                "background": "transparent",
+                "border": "none",
+                "cursor": "pointer",
+                "padding": "4px 8px",
+            },
+            align="center",
+            margin=0,
+        )
+        expand_btn.on_click(lambda _e: self._expand_plot("eis", "Electrochemical Impedance (EIS)"))
+
+        header_controls = pn.Row(
+            self._card_eis_type_btn,
+            expand_btn,
+            styles={"align-items": "center", "gap": "10px"},
+            align="center",
+            margin=0,
+        )
+
+        card_header = pn.Row(
+            title_pane,
+            pn.Spacer(sizing_mode="stretch_width"),
+            header_controls,
+            sizing_mode="stretch_width",
+            styles={
+                "align-items": "center",
+                "justify-content": "space-between",
+                "gap": "16px",
+                "width": "100%",
+                "min-height": "36px",
+            },
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-plot-card-header"],
+        )
+
+        params_row = pn.Row(
+            self._card_eis_mode_btn,
+            self._card_eis_stepper_box,
+            self._card_eis_pick_input,
+            self._card_eis_area_checkbox,
+            self._card_eis_freq_input,
+            self._card_eis_save_markers_btn,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "2px 0 6px 0"},
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-eis-card-params-row"],
+        )
+
+        plot_wrapper = pn.Column(
+            self._eis_loading,
+            self._eis_pane,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-plot-wrapper"],
+            stylesheets=[EXP_PLOT_WRAPPER_CSS],
+            styles={
+                "aspect-ratio": "4 / 3",
+                "width": "100%",
+                "max-width": "100%",
+                "margin": "0 auto",
+                "position": "relative",
+                "overflow": "hidden",
+                "box-sizing": "border-box",
+                "flex-shrink": "0",
+            },
+        )
+
+        return pn.Column(
+            card_header,
+            params_row,
+            plot_wrapper,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-eis-card"],
+            stylesheets=[EXP_PLOT_CARD_CSS],
+            visible=False,
+            styles={
+                "flex": "1 1 0",
+                "flex-shrink": "0",
+                "width": "calc(50% - 7px)",
+                "min-width": "0",
+                "display": "flex",
+                "flex-direction": "column",
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "12px",
+                "padding": "8px 12px 10px 12px",
+                "box-sizing": "border-box",
+                "margin-bottom": "0px",
+                "overflow": "visible",
+                "height": "auto",
+            },
+        )
+
+    def _render_eis_plot(self, exp: dict[str, Any] | None = None) -> None:
+        """Render Electrochemical Impedance Spectroscopy (EIS) plot."""
+        if not self.active_experiment_id or not self.catalog or not self.eis_spectra:
+            def _hide():
+                self._eis_pane.object = None
+                self._eis_card.visible = False
+                self._grid_row_eis.visible = False
+            _safe_execute(_hide)
+            return
+
+        if exp is None:
+            exp = self.catalog.get_experiment(self.active_experiment_id)
+        if not exp:
+            return
+
+        n_specs = len(self.eis_spectra)
+        self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, n_specs))
+
+        # Select spectra to plot
+        if self.eis_spectrum_mode == "All":
+            chosen_specs = self.eis_spectra
+        elif self.eis_spectrum_mode == "One":
+            chosen_specs = [self.eis_spectra[self.eis_current_single_idx - 1]]
+        else:  # "Pick..."
+            if not self.eis_pick_spec:
+                chosen_specs = self.eis_spectra[:min(5, n_specs)]
+            else:
+                indices = parse_cycle_spec(self.eis_pick_spec, list(range(1, n_specs + 1)))
+                chosen_specs = [self.eis_spectra[i - 1] for i in indices if 1 <= i <= n_specs]
+                if not chosen_specs:
+                    chosen_specs = self.eis_spectra[:1]
+
+        spectra_data: list[dict[str, Any]] = []
+        for s in chosen_specs:
+            df_pts = self.catalog.get_eis_points(s.spectrum_id)
+            if df_pts is None or df_pts.empty:
+                continue
+            edc_str = f"{s.e_dc_V:.3g} V" if s.e_dc_V is not None else ""
+            cyc_str = f"cyc {s.cycle}" if s.cycle is not None else ""
+            meta_parts = [p for p in (cyc_str, edc_str) if p]
+            meta = ", ".join(meta_parts)
+            label = f"#{s.spectrum_index}" + (f" ({meta})" if meta else "")
+            spectra_data.append({
+                "points_df": df_pts,
+                "label": label,
+            })
+
+        area_cm2 = exp.get("area_cm2")
+        area_confirmed = bool(exp.get("area_confirmed"))
+
+        cycle_key = f"{self.eis_spectrum_mode}:{self.eis_current_single_idx}:{self.eis_pick_spec}"
+        uirevision = f"{self.active_experiment_id}|eis|{self.eis_plot_type}|{cycle_key}|{self.eis_normalize_area}"
+
+        if self.eis_plot_type == "Nyquist":
+            fig = build_nyquist_figure(
+                spectra_data=spectra_data,
+                area_cm2=area_cm2,
+                area_confirmed=area_confirmed,
+                normalize_area=self.eis_normalize_area,
+                frequency_markers=self.eis_freq_markers,
+                show_markers=self.eis_show_markers,
+                show_grid=self.show_grid,
+                uirevision=uirevision,
+            )
+        else:
+            fig = build_bode_figure(
+                spectra_data=spectra_data,
+                area_cm2=area_cm2,
+                area_confirmed=area_confirmed,
+                normalize_area=self.eis_normalize_area,
+                show_grid=self.show_grid,
+                uirevision=uirevision,
+            )
+
+        def _apply():
+            self._eis_pane.object = fig
+            self._eis_card.visible = True
+            self._grid_row_eis.visible = True
+            if self.expanded_plot_key == "eis":
+                self._expanded_plot_pane.object = fig
+        _safe_execute(_apply)
+
     def _resolve_selected_cycles(self) -> list[int] | None:
         """Resolve current cycle filter based on cycle_mode."""
         if self.cycle_mode == "All":
@@ -2246,6 +2861,8 @@ class ExperimentView:
                     fig_exp = fig_dq
                 elif self.expanded_plot_key == "retention":
                     fig_exp = fig_ret
+                elif self.expanded_plot_key == "eis":
+                    fig_exp = self._eis_pane.object
                 else:
                     fig_exp = fig_eff
 

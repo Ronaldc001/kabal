@@ -2081,6 +2081,8 @@ def build_efficiency_figure(
     from kabal.logging import log_plotly_figure_metrics
     log_plotly_figure_metrics(fig, f"Efficiency/Retention ({view_type})")
 
+    return fig
+
 
 # =============================================================================
 # EIS Impedance Spectroscopy Plots (Phase 9a: Nyquist & Bode)
@@ -2232,7 +2234,11 @@ def build_nyquist_figure(
         tick_w = SCREEN_TICK_WIDTH
 
     scale_factor = float(area_cm2) if (normalize_area and area_cm2 and area_confirmed) else 1.0
-    unit_str = "Ω·cm²" if scale_factor != 1.0 else "Ω"
+    is_any_normalized = (scale_factor != 1.0) or any(
+        (normalize_area and bool(s.get("area_cm2")) and bool(s.get("area_confirmed")))
+        for s in spectra_data
+    )
+    unit_str = "Ω·cm²" if is_any_normalized else "Ω"
     x_title = f"Z′ ({unit_str})"
     y_title = f"−Z″ ({unit_str})"
 
@@ -2261,10 +2267,17 @@ def build_nyquist_figure(
         label = s_item.get("label") or f"Spectrum {s_idx + 1}"
         color = s_item.get("color") or colors[s_idx % len(colors)]
 
-        x_vals = (df_pts["z_re_Ohm"] * scale_factor).to_numpy(dtype=float)
-        y_vals = (df_pts["minus_z_im_Ohm"] * scale_factor).to_numpy(dtype=float)
+        if "area_cm2" in s_item:
+            item_area = s_item.get("area_cm2")
+            item_conf = bool(s_item.get("area_confirmed", False))
+            curr_scale = float(item_area) if (normalize_area and item_area and item_conf) else 1.0
+        else:
+            curr_scale = scale_factor
+
+        x_vals = (df_pts["z_re_Ohm"] * curr_scale).to_numpy(dtype=float)
+        y_vals = (df_pts["minus_z_im_Ohm"] * curr_scale).to_numpy(dtype=float)
         freq_vals = df_pts["freq_Hz"].to_numpy(dtype=float)
-        mod_vals = (df_pts["z_mod_Ohm"] * scale_factor).to_numpy(dtype=float)
+        mod_vals = (df_pts["z_mod_Ohm"] * curr_scale).to_numpy(dtype=float)
         phase_vals = df_pts["phase_deg"].to_numpy(dtype=float)
 
         all_x.extend(x_vals)
@@ -2496,7 +2509,11 @@ def build_bode_figure(
         tick_w = SCREEN_TICK_WIDTH
 
     scale_factor = float(area_cm2) if (normalize_area and area_cm2 and area_confirmed) else 1.0
-    unit_str = "Ω·cm²" if scale_factor != 1.0 else "Ω"
+    is_any_normalized = (scale_factor != 1.0) or any(
+        (normalize_area and bool(s.get("area_cm2")) and bool(s.get("area_confirmed")))
+        for s in spectra_data
+    )
+    unit_str = "Ω·cm²" if is_any_normalized else "Ω"
 
     n_specs = len(spectra_data)
     colors = get_cycle_palette(n_specs) if n_specs > 1 else [OKABE_ITO_PALETTE[0]]
@@ -2509,8 +2526,15 @@ def build_bode_figure(
         label = s_item.get("label") or f"Spectrum {s_idx + 1}"
         color = s_item.get("color") or colors[s_idx % len(colors)]
 
+        if "area_cm2" in s_item:
+            item_area = s_item.get("area_cm2")
+            item_conf = bool(s_item.get("area_confirmed", False))
+            curr_scale = float(item_area) if (normalize_area and item_area and item_conf) else 1.0
+        else:
+            curr_scale = scale_factor
+
         freq_vals = df_pts["freq_Hz"].to_numpy(dtype=float)
-        mod_vals = (df_pts["z_mod_Ohm"] * scale_factor).to_numpy(dtype=float)
+        mod_vals = (df_pts["z_mod_Ohm"] * curr_scale).to_numpy(dtype=float)
         phase_vals = df_pts["phase_deg"].to_numpy(dtype=float)
         freq_str_list = [format_freq_label(f) for f in freq_vals]
 
@@ -2660,8 +2684,6 @@ def build_bode_figure(
     from kabal.logging import log_plotly_figure_metrics
 
     log_plotly_figure_metrics(fig, "Bode Plot")
-    return fig
-
     return fig
 
 

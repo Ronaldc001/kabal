@@ -97,7 +97,7 @@ def test_local_mpr_e2e_import(tmp_path: Path):
                 assert rows[0].coulombic_efficiency_pct == pytest.approx(expected_ce, rel=1e-4)
                 assert rows[0].coulombic_efficiency_pct == pytest.approx(111.6, abs=0.2)
 
-            # 5. PEIS marked unsupported
+            # 5. PEIS imported with spectra (Phase 9a)
             peis_members = [
                 m for m in members
                 if "peis" in (m.get("source_filename") or "").lower() or (m.get("technique") or "").lower() == "peis"
@@ -105,8 +105,8 @@ def test_local_mpr_e2e_import(tmp_path: Path):
             for pm in peis_members:
                 ds = catalog.get_dataset(pm["dataset_id"])
                 assert ds is not None
-                is_undecoded = ds.get("tags") == "undecoded" or (ds.get("header_extra") or {}).get("status") == "undecoded"
-                assert is_undecoded, f"PEIS file {pm.get('source_filename')} not marked undecoded/unsupported"
+                specs = catalog.get_dataset_eis_spectra(pm["dataset_id"])
+                assert len(specs) > 0, f"PEIS file {pm.get('source_filename')} has no imported EIS spectra"
 
         db.close()
 
@@ -144,7 +144,7 @@ def test_real_import_flow_jj6(tmp_path: Path):
     dlg.open_for_files(files)
 
     # 1. Truthful files summary breakdown
-    assert dlg._summary_line == "3 will import · 4 raw only (PEIS not yet supported) · 3 skipped (duplicate / no data) · 8 loop helpers"
+    assert dlg._summary_line == "6 will import · 4 skipped (duplicate / no data) · 8 loop helpers"
     assert "Files (18)" in dlg._files_card.title
 
     # 2. Sequence chips sorted (01, 02, 03, ...)

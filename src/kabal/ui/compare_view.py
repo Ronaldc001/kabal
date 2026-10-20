@@ -61,11 +61,13 @@ from kabal.core.analysis.profiles import (
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
+from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
     build_dqdv_figure,
     build_efficiency_figure,
+    build_nyquist_figure,
     build_profile_figure,
 )
 
@@ -501,6 +503,17 @@ class CompareView:
         self.retention_ref_cycle: int = 1
         self.show_grid: bool = False
 
+        # EIS State
+        self.eis_normalize_area: bool = False
+        self.eis_freq_markers: str = "every decade"
+        if self.catalog:
+            try:
+                saved_m = self.catalog.get_meta("eis_frequency_markers")
+                if saved_m:
+                    self.eis_freq_markers = str(saved_m)
+            except Exception as e:  # noqa: BLE001
+                logger.debug("Could not load eis_frequency_markers: %s", e)
+
         # Cache of cycle summaries for CSV export
         self._last_cycle_summaries: list[tuple[str, pd.DataFrame]] = []
         self._last_excluded_experiments: list[str] = []
@@ -713,6 +726,13 @@ class CompareView:
         )
         self._dash_retention_loading = create_plot_skeleton("Computing Retention...")
 
+        self._dash_eis_pane = pn.pane.Plotly(
+            sizing_mode="stretch_both",
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+        )
+        self._dash_eis_loading = create_plot_skeleton("Computing EIS spectra…")
+
         # One plot:
         self._one_plot_pane = pn.pane.Plotly(
             css_classes=["kabal-one-plot"],
@@ -783,6 +803,17 @@ class CompareView:
         """Re-render active comparison view (Dashboard or One plot)."""
         self._update_chips_bar()
         self._shared_controls_bar.visible = True
+
+        has_eis = self._has_eis_spectra()
+        target_opts = ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
+        if has_eis:
+            target_opts.append("Nyquist")
+        if hasattr(self, "_one_plot_selector") and list(self._one_plot_selector.options) != target_opts:
+            self._one_plot_selector.options = target_opts
+            if not has_eis and self.active_one_plot_type == "Nyquist":
+                self.active_one_plot_type = "Profile"
+                self._one_plot_selector.value = "Profile"
+
         if hasattr(self, "_one_plot_selector"):
             self._one_plot_selector.visible = (self.layout_mode == "One plot")
 
@@ -1282,6 +1313,23 @@ class CompareView:
             card_efficiency,
             card_retention,
         ])
+        self._card_eis = self._build_dashboard_plot_card(
+            title="Electrochemical Impedance (EIS)",
+            plot_pane=self._dash_eis_pane,
+            loading_pane=self._dash_eis_loading,
+            focus_target="Nyquist",
+        )
+        self._card_eis.visible = False
+
+    def _has_eis_spectra(self) -> bool:
+        """Check if any currently selected experiment has EIS spectra."""
+        if not self.catalog or not self.selected_experiment_ids:
+            return False
+        for eid in self.selected_experiment_ids:
+            specs = self.catalog.get_experiment_eis_spectra(eid)
+            if specs:
+                return True
+        return False
 
     def _build_dashboard_plot_card(
         self,
@@ -1645,6 +1693,42 @@ class CompareView:
             margin=(0, 0, 8, 0),
         )
 
+        # 5. EIS controls: area normalization, freq markers
+        self._compare_eis_area_checkbox = pn.widgets.Checkbox(
+            name="Normalize by area (Ω·cm²)",
+            value=self.eis_normalize_area,
+            margin=0,
+        )
+
+        def _on_cmp_area(event: Any) -> None:
+            self.eis_normalize_area = bool(event.new)
+            run_busy(lambda: self._render_one_plot(), label="Updating area normalization…")
+
+        self._compare_eis_area_checkbox.param.watch(_on_cmp_area, "value")
+
+        self._compare_eis_freq_input = pn.widgets.TextInput(
+            name="Frequency markers",
+            value=self.eis_freq_markers,
+            placeholder="every decade",
+            width=200,
+            margin=0,
+        )
+
+        def _on_cmp_freq(event: Any) -> None:
+            self.eis_freq_markers = event.new.strip()
+            run_busy(lambda: self._render_one_plot(), label="Updating frequency markers…")
+
+        self._compare_eis_freq_input.param.watch(_on_cmp_freq, "value")
+
+        self._one_nyquist_row = pn.Row(
+            self._compare_eis_area_checkbox,
+            self._compare_eis_freq_input,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "16px"},
+            margin=(0, 0, 8, 0),
+            visible=False,
+        )
+
         self._update_advanced_settings_visibility()
 
         settings_card = pn.Column(
@@ -1653,6 +1737,7 @@ class CompareView:
             self._one_dqdv_params_row,
             self._one_cap_ce_row,
             self._one_ret_row,
+            self._one_nyquist_row,
             sizing_mode="stretch_width",
             styles={
                 "background": "#ffffff",
@@ -1756,11 +1841,14 @@ class CompareView:
         is_dqdv = self.active_one_plot_type == "dQ/dV"
         is_eff = self.active_one_plot_type == "Capacity & CE"
         is_ret = self.active_one_plot_type == "Retention"
+        is_nyquist = self.active_one_plot_type == "Nyquist"
 
         self._one_profile_row.visible = (is_profile or is_dqdv)
         self._one_dqdv_params_row.visible = is_dqdv
         self._one_cap_ce_row.visible = is_eff
         self._one_ret_row.visible = is_ret
+        if hasattr(self, "_one_nyquist_row"):
+            self._one_nyquist_row.visible = is_nyquist
 
     def _generate_csv_download_data(self) -> io.BytesIO:
         """Produce CSV stream containing summary data of compared experiments."""
@@ -1828,6 +1916,11 @@ class CompareView:
         self._dash_dqdv_pane.object = None
         self._dash_efficiency_pane.object = None
         self._dash_retention_pane.object = None
+        self._dash_eis_pane.object = None
+        if hasattr(self, "_card_eis") and self._card_eis in self._dashboard_container.objects:
+            self._dashboard_container.remove(self._card_eis)
+        if hasattr(self, "_card_eis"):
+            self._card_eis.visible = False
         self._one_plot_pane.object = None
 
     def _prepare_experiment_data(self) -> tuple[
@@ -2101,11 +2194,60 @@ class CompareView:
             is_dashboard=True,
         )
 
+        # 5. EIS Nyquist (if any selected experiment has EIS spectra)
+        has_eis = self._has_eis_spectra()
+        fig_eis = None
+        if has_eis:
+            eis_spectra_data = []
+            for idx, eid in enumerate(self.selected_experiment_ids):
+                exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
+                if not exp_meta:
+                    continue
+                specs = self.catalog.get_experiment_eis_spectra(eid) if self.catalog else []
+                if not specs:
+                    continue
+                clean_name = format_experiment_row_label(exp_meta)
+                color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
+                area = exp_meta.get("area_cm2")
+                area_conf = bool(exp_meta.get("area_confirmed"))
+                for s in specs:
+                    df_pts = self.catalog.get_eis_points(s.spectrum_id)
+                    if df_pts is not None and not df_pts.empty:
+                        eis_spectra_data.append({
+                            "points_df": df_pts,
+                            "label": f"{clean_name} (#{s.spectrum_index})",
+                            "color": color,
+                            "area_cm2": area,
+                            "area_confirmed": area_conf,
+                            "show_legend": True,
+                        })
+
+            if eis_spectra_data:
+                fig_eis = build_nyquist_figure(
+                    spectra_data=eis_spectra_data,
+                    normalize_area=self.eis_normalize_area,
+                    frequency_markers=self.eis_freq_markers,
+                    show_markers=False,
+                    show_grid=self.show_grid,
+                    uirevision=f"{uirevision}|eis",
+                    is_dashboard=True,
+                )
+
         def _apply_dash_panes() -> None:
             self._dash_profile_pane.object = fig_p
             self._dash_dqdv_pane.object = fig_dq
             self._dash_efficiency_pane.object = fig_eff
             self._dash_retention_pane.object = fig_ret
+            if has_eis and fig_eis is not None:
+                if self._card_eis not in self._dashboard_container.objects:
+                    self._dashboard_container.append(self._card_eis)
+                self._card_eis.visible = True
+                self._dash_eis_pane.object = fig_eis
+            else:
+                if self._card_eis in self._dashboard_container.objects:
+                    self._dashboard_container.remove(self._card_eis)
+                self._card_eis.visible = False
+                self._dash_eis_pane.object = None
 
         _safe_execute(_apply_dash_panes)
 
@@ -2167,6 +2309,43 @@ class CompareView:
                 is_export=False,
                 uirevision=uirevision,
             )
+        elif self.active_one_plot_type == "Nyquist":
+            eis_spectra_data = []
+            for idx, eid in enumerate(self.selected_experiment_ids):
+                exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
+                if not exp_meta:
+                    continue
+                specs = self.catalog.get_experiment_eis_spectra(eid) if self.catalog else []
+                if not specs:
+                    continue
+                clean_name = format_experiment_row_label(exp_meta)
+                color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
+                area = exp_meta.get("area_cm2")
+                area_conf = bool(exp_meta.get("area_confirmed"))
+                for s in specs:
+                    df_pts = self.catalog.get_eis_points(s.spectrum_id)
+                    if df_pts is not None and not df_pts.empty:
+                        eis_spectra_data.append({
+                            "points_df": df_pts,
+                            "label": f"{clean_name} (#{s.spectrum_index})",
+                            "color": color,
+                            "area_cm2": area,
+                            "area_confirmed": area_conf,
+                            "show_legend": True,
+                        })
+
+            if eis_spectra_data:
+                fig = build_nyquist_figure(
+                    spectra_data=eis_spectra_data,
+                    normalize_area=self.eis_normalize_area,
+                    frequency_markers=self.eis_freq_markers,
+                    show_markers=True,
+                    show_grid=self.show_grid,
+                    uirevision=f"{uirevision}|eis",
+                    is_dashboard=False,
+                )
+            else:
+                fig = None
         else:  # Retention
             fig = build_efficiency_figure(
                 datasets_summary=eff_summaries,
