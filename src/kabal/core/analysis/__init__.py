@@ -8,6 +8,13 @@ from kabal.core.analysis.dqdv import (
     prepare_dqdv_series,
     trim_initial_ir_jump,
 )
+from kabal.core.analysis.eis import (
+    detect_semicircle_apexes,
+    find_nearest_freq_indices,
+    format_measured_freq,
+    format_nominal_freq,
+    parse_frequency_markers,
+)
 from kabal.core.analysis.profiles import (
     ProfileTraceData,
     get_default_cycle_selection,
@@ -24,11 +31,16 @@ __all__ = [
     "apply_monotonic_envelope",
     "compute_dqdv_half_cycle",
     "convert_smoothing_window_to_points",
+    "detect_semicircle_apexes",
     "estimate_voltage_resolution",
+    "find_nearest_freq_indices",
+    "format_measured_freq",
+    "format_nominal_freq",
     "get_default_cycle_selection",
     "lttb_downsample",
     "min_max_decimate",
     "parse_cycle_spec",
+    "parse_frequency_markers",
     "prepare_dqdv_series",
     "prepare_profile_series",
     "trim_initial_ir_jump",

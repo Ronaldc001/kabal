@@ -2591,7 +2591,7 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         assert marker_info["allInside"] is True, f"Frequency markers outside plot bounds: {marker_info}"
 
         # Test Expand
-        expand_btn = page.locator(".kabal-eis-card .kabal-expand-btn").first
+        expand_btn = page.locator(".kabal-eis-card button:has-text('Expand'), .kabal-eis-card .kabal-expand-btn button").first
         expect(expand_btn).to_be_visible(timeout=5000)
         expand_btn.click()
         page.wait_for_timeout(400)

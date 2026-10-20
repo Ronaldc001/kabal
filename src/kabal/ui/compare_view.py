@@ -58,6 +58,7 @@ from kabal.core.analysis.profiles import (
     parse_cycle_spec,
     prepare_profile_series,
 )
+from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
@@ -505,14 +506,26 @@ class CompareView:
 
         # EIS State
         self.eis_normalize_area: bool = False
+        self.eis_freq_marker_mode: str = "Every decade"
+        self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
+        self.eis_freq_label_on: str = "First spectrum only"
         self.eis_freq_markers: str = "every decade"
         if self.catalog:
             try:
+                saved_mode = self.catalog.get_meta("eis_freq_marker_mode")
+                if saved_mode:
+                    self.eis_freq_marker_mode = str(saved_mode)
+                saved_custom = self.catalog.get_meta("eis_freq_custom_list")
+                if saved_custom:
+                    self.eis_freq_custom_list = str(saved_custom)
+                saved_on = self.catalog.get_meta("eis_freq_label_on")
+                if saved_on:
+                    self.eis_freq_label_on = str(saved_on)
                 saved_m = self.catalog.get_meta("eis_frequency_markers")
                 if saved_m:
                     self.eis_freq_markers = str(saved_m)
             except Exception as e:  # noqa: BLE001
-                logger.debug("Could not load eis_frequency_markers: %s", e)
+                logger.debug("Could not load eis preferences: %s", e)
 
         # Cache of cycle summaries for CSV export
         self._last_cycle_summaries: list[tuple[str, pd.DataFrame]] = []
@@ -2198,6 +2211,7 @@ class CompareView:
         has_eis = self._has_eis_spectra()
         fig_eis = None
         if has_eis:
+            selected_cycles = self._resolve_selected_cycles()
             eis_spectra_data = []
             for idx, eid in enumerate(self.selected_experiment_ids):
                 exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
@@ -2210,12 +2224,37 @@ class CompareView:
                 color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
                 area = exp_meta.get("area_cm2")
                 area_conf = bool(exp_meta.get("area_confirmed"))
-                for s in specs:
+
+                if selected_cycles is not None:
+                    filtered_specs = [
+                        s for s in specs
+                        if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
+                    ]
+                    if not filtered_specs and specs:
+                        filtered_specs = [specs[0]]
+                else:
+                    filtered_specs = specs
+
+                has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
+                for s in filtered_specs:
                     df_pts = self.catalog.get_eis_points(s.spectrum_id)
                     if df_pts is not None and not df_pts.empty:
+                        ds = self.catalog.get_dataset(s.dataset_id)
+                        step_str = "01"
+                        if ds and ds.get("source_filename"):
+                            fn_meta = extract_filename_metadata(ds["source_filename"])
+                            if fn_meta.get("sequence_index") is not None:
+                                step_str = f"{fn_meta['sequence_index']:02d}"
+
+                        disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
+                        tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
+                        parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
+                        spec_desc = " · ".join(parts)
+                        label = f"{clean_name} ({spec_desc})" if len(self.selected_experiment_ids) > 1 else spec_desc
+
                         eis_spectra_data.append({
                             "points_df": df_pts,
-                            "label": f"{clean_name} (#{s.spectrum_index})",
+                            "label": label,
                             "color": color,
                             "area_cm2": area,
                             "area_confirmed": area_conf,
@@ -2226,7 +2265,9 @@ class CompareView:
                 fig_eis = build_nyquist_figure(
                     spectra_data=eis_spectra_data,
                     normalize_area=self.eis_normalize_area,
-                    frequency_markers=self.eis_freq_markers,
+                    frequency_marker_mode=self.eis_freq_marker_mode,
+                    custom_frequency_markers=self.eis_freq_custom_list,
+                    frequency_label_on=self.eis_freq_label_on,
                     show_markers=False,
                     show_grid=self.show_grid,
                     uirevision=f"{uirevision}|eis",
@@ -2310,6 +2351,7 @@ class CompareView:
                 uirevision=uirevision,
             )
         elif self.active_one_plot_type == "Nyquist":
+            selected_cycles = self._resolve_selected_cycles()
             eis_spectra_data = []
             for idx, eid in enumerate(self.selected_experiment_ids):
                 exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
@@ -2322,12 +2364,37 @@ class CompareView:
                 color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
                 area = exp_meta.get("area_cm2")
                 area_conf = bool(exp_meta.get("area_confirmed"))
-                for s in specs:
+
+                if selected_cycles is not None:
+                    filtered_specs = [
+                        s for s in specs
+                        if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
+                    ]
+                    if not filtered_specs and specs:
+                        filtered_specs = [specs[0]]
+                else:
+                    filtered_specs = specs
+
+                has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
+                for s in filtered_specs:
                     df_pts = self.catalog.get_eis_points(s.spectrum_id)
                     if df_pts is not None and not df_pts.empty:
+                        ds = self.catalog.get_dataset(s.dataset_id)
+                        step_str = "01"
+                        if ds and ds.get("source_filename"):
+                            fn_meta = extract_filename_metadata(ds["source_filename"])
+                            if fn_meta.get("sequence_index") is not None:
+                                step_str = f"{fn_meta['sequence_index']:02d}"
+
+                        disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
+                        tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
+                        parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
+                        spec_desc = " · ".join(parts)
+                        label = f"{clean_name} ({spec_desc})" if len(self.selected_experiment_ids) > 1 else spec_desc
+
                         eis_spectra_data.append({
                             "points_df": df_pts,
-                            "label": f"{clean_name} (#{s.spectrum_index})",
+                            "label": label,
                             "color": color,
                             "area_cm2": area,
                             "area_confirmed": area_conf,
@@ -2338,7 +2405,9 @@ class CompareView:
                 fig = build_nyquist_figure(
                     spectra_data=eis_spectra_data,
                     normalize_area=self.eis_normalize_area,
-                    frequency_markers=self.eis_freq_markers,
+                    frequency_marker_mode=self.eis_freq_marker_mode,
+                    custom_frequency_markers=self.eis_freq_custom_list,
+                    frequency_label_on=self.eis_freq_label_on,
                     show_markers=True,
                     show_grid=self.show_grid,
                     uirevision=f"{uirevision}|eis",

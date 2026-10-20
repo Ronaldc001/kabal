@@ -135,25 +135,48 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     exp_view._on_eis_next(None)
     assert exp_view.eis_current_single_idx == 2
     assert "2 of 3" in exp_view._card_eis_stepper_label.object
+    # In One mode, exactly 1 spectrum line trace is plotted
+    fig_one = exp_view._eis_pane.object
+    curve_traces = [t for t in fig_one.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
+    assert len(curve_traces) == 1
 
     # 4. Area normalization
     exp_view._card_eis_area_checkbox.value = True
     exp_view._render_eis_plot()
     fig_norm = exp_view._eis_pane.object
-    assert "\u03a9\xb7cm\xb2" in fig_norm.layout.xaxis.title.text
+    assert "Ω·cm²" in fig_norm.layout.xaxis.title.text
 
-    # 5. Frequency markers input & save defaults
-    exp_view._card_eis_freq_input.value = "10 kHz, 100 Hz"
+    # 5. Frequency markers selectors & save defaults
+    exp_view._card_eis_freq_mode_sel.value = "Custom"
+    assert exp_view._card_eis_custom_freq_input.visible is True
+    exp_view._card_eis_custom_freq_input.value = "10 kHz, 100 Hz"
+    exp_view._card_eis_freq_label_on_sel.value = "All shown spectra"
     exp_view._card_eis_save_markers_btn.clicks += 1
     exp_view._on_save_markers(None)
-    saved = catalog.get_meta("eis_frequency_markers")
-    assert saved == "10 kHz, 100 Hz"
+
+    assert catalog.get_meta("eis_freq_marker_mode") == "Custom"
+    assert catalog.get_meta("eis_freq_custom_list") == "10 kHz, 100 Hz"
+    assert catalog.get_meta("eis_freq_label_on") == "All shown spectra"
 
     # 6. Expanded view
     exp_view._expand_plot("eis", "Electrochemical Impedance (EIS)")
     assert exp_view.expanded_plot_key == "eis"
     assert exp_view._exp_eis_box.visible is True
     assert exp_view._exp_cycling_box.visible is False
+
+    # Max Z' zoom in expanded view
+    exp_view._exp_eis_max_z_input.value = "35"
+    exp_view._render_eis_plot()
+    fig_zoomed = exp_view._expanded_plot_pane.object
+    assert fig_zoomed.layout.xaxis.range[1] == 35.0
+
+    # Pick... mode filters spectra
+    exp_view._card_eis_mode_btn.value = "Pick..."
+    exp_view._card_eis_pick_input.value = "1, 3"
+    exp_view._render_eis_plot()
+    fig_picked = exp_view._eis_pane.object
+    picked_traces = [t for t in fig_picked.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
+    assert len(picked_traces) == 2
 
     # Real-size toggle
     exp_view._exp_real_size_toggle.value = True
@@ -212,6 +235,15 @@ def test_compare_view_eis_overlay(tmp_path: Path):
     cmp_view._compare_eis_area_checkbox.value = True
     cmp_view._render_one_plot()
     fig_one = cmp_view._one_plot_pane.object
-    assert "\u03a9\xb7cm\xb2" in fig_one.layout.xaxis.title.text
+    assert "Ω·cm²" in fig_one.layout.xaxis.title.text
+
+    # 6. Cycle / spectrum filtering in Compare
+    cmp_view.cycle_mode = "One"
+    cmp_view.current_single_cycle = 1
+    cmp_view._render_one_plot()
+    fig_filtered = cmp_view._one_plot_pane.object
+    curve_names = [t.name for t in fig_filtered.data if t.mode == "lines+markers"]
+    # Exactly 2 curves (1 for Cell 1 cyc 1, 1 for Cell 2 cyc 1)
+    assert len(curve_names) == 2
 
     db.close()

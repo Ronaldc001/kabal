@@ -38,6 +38,7 @@ from kabal.core.analysis.profiles import (
     prepare_profile_series,
 )
 from kabal.core.formatting import format_sig_figs
+from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.banners import RequirementsBanner
@@ -349,15 +350,28 @@ class ExperimentView:
         self.eis_current_single_idx: int = 1
         self.eis_pick_spec: str = ""
         self.eis_normalize_area: bool = False
+        self.eis_freq_marker_mode: str = "Every decade"  # "None", "Every decade", "Semicircle tops", "Custom"
+        self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
+        self.eis_freq_label_on: str = "First spectrum only"  # "First spectrum only", "All shown spectra"
+        self.eis_max_z_re: float | None = None
         self.eis_freq_markers: str = "every decade"
         self.eis_show_markers: bool = True
         if self.catalog:
             try:
+                saved_mode = self.catalog.get_meta("eis_freq_marker_mode")
+                if saved_mode:
+                    self.eis_freq_marker_mode = str(saved_mode)
+                saved_custom = self.catalog.get_meta("eis_freq_custom_list")
+                if saved_custom:
+                    self.eis_freq_custom_list = str(saved_custom)
+                saved_on = self.catalog.get_meta("eis_freq_label_on")
+                if saved_on:
+                    self.eis_freq_label_on = str(saved_on)
                 saved_m = self.catalog.get_meta("eis_frequency_markers")
                 if saved_m:
                     self.eis_freq_markers = str(saved_m)
             except Exception as e:  # noqa: BLE001
-                logger.debug("Could not load eis_frequency_markers: %s", e)
+                logger.debug("Could not load eis preferences: %s", e)
 
         # Requirement banners for each plot
         self.profiles_banner = RequirementsBanner()
@@ -1729,10 +1743,32 @@ class ExperimentView:
             value=self.eis_normalize_area,
             margin=0,
         )
-        self._exp_eis_freq_input = pn.widgets.TextInput(
-            name="Frequency markers",
-            value=self.eis_freq_markers,
-            placeholder="every decade",
+        self._exp_eis_max_z_input = pn.widgets.TextInput(
+            name="Max Z′ (Ω)",
+            value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
+            placeholder="Auto (Full Range)",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self._exp_eis_freq_mode_sel = pn.widgets.Select(
+            name="Frequency labels",
+            options=["None", "Every decade", "Semicircle tops", "Custom"],
+            value=self.eis_freq_marker_mode,
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self._exp_eis_custom_freq_input = pn.widgets.TextInput(
+            name="Custom frequencies",
+            placeholder="e.g. 1 MHz, 1 kHz, 1 Hz, 0.1 Hz",
+            value=self.eis_freq_custom_list,
+            sizing_mode="stretch_width",
+            visible=(self.eis_freq_marker_mode == "Custom"),
+            margin=0,
+        )
+        self._exp_eis_freq_label_on_sel = pn.widgets.Select(
+            name="Label on",
+            options=["First spectrum only", "All shown spectra"],
+            value=self.eis_freq_label_on,
             sizing_mode="stretch_width",
             margin=0,
         )
@@ -1748,33 +1784,108 @@ class ExperimentView:
         def _on_exp_eis_type_val(e: Any) -> None:
             if self._updating_view_controls:
                 return
-            self._card_eis_type_btn.value = e.new
+            self.eis_plot_type = e.new
+            self._updating_view_controls = True
+            try:
+                self._card_eis_type_btn.value = e.new
+            finally:
+                self._updating_view_controls = False
+            self._sync_eis_freq_visibility()
+            run_busy(lambda: self._render_eis_plot(), label=f"Rendering {e.new} plot…")
 
         def _on_exp_eis_mode_val(e: Any) -> None:
             if self._updating_view_controls:
                 return
-            self._card_eis_mode_btn.value = e.new
+            self.eis_spectrum_mode = e.new
+            self._updating_view_controls = True
+            try:
+                self._card_eis_mode_btn.value = e.new
+            finally:
+                self._updating_view_controls = False
+            is_one = (self.eis_spectrum_mode == "One")
+            is_pick = (self.eis_spectrum_mode == "Pick...")
+            self._card_eis_stepper_box.visible = is_one
+            self._card_eis_pick_input.visible = is_pick
+            self._exp_eis_stepper_box.visible = is_one
+            self._exp_eis_pick_input.visible = is_pick
+            self._sync_eis_stepper_labels()
+            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
 
         def _on_exp_eis_pick_val(e: Any) -> None:
             if self._updating_view_controls:
                 return
-            self._card_eis_pick_input.value = e.new
+            self.eis_pick_spec = e.new.strip()
+            self._updating_view_controls = True
+            try:
+                self._card_eis_pick_input.value = self.eis_pick_spec
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
 
         def _on_exp_eis_area_val(e: Any) -> None:
             if self._updating_view_controls:
                 return
-            self._card_eis_area_checkbox.value = e.new
+            self.eis_normalize_area = bool(e.new)
+            self._updating_view_controls = True
+            try:
+                self._card_eis_area_checkbox.value = self.eis_normalize_area
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating area normalization…")
 
-        def _on_exp_eis_freq_val(e: Any) -> None:
+        def _on_exp_eis_max_z_val(e: Any) -> None:
             if self._updating_view_controls:
                 return
-            self._card_eis_freq_input.value = e.new
+            raw_str = (e.new or "").strip()
+            try:
+                val = float(raw_str) if raw_str else None
+                self.eis_max_z_re = val if (val is not None and val > 0) else None
+            except ValueError:
+                self.eis_max_z_re = None
+            run_busy(lambda: self._render_eis_plot(), label="Updating Zoom…")
+
+        def _on_exp_eis_freq_mode_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_freq_marker_mode = e.new
+            self._updating_view_controls = True
+            try:
+                self._card_eis_freq_mode_sel.value = e.new
+            finally:
+                self._updating_view_controls = False
+            self._sync_eis_freq_visibility()
+            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
+
+        def _on_exp_eis_custom_freq_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_freq_custom_list = e.new.strip()
+            self._updating_view_controls = True
+            try:
+                self._card_eis_custom_freq_input.value = self.eis_freq_custom_list
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
+
+        def _on_exp_eis_freq_label_on_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_freq_label_on = e.new
+            self._updating_view_controls = True
+            try:
+                self._card_eis_freq_label_on_sel.value = e.new
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
 
         self._exp_eis_type_btn.param.watch(_on_exp_eis_type_val, "value")
         self._exp_eis_mode_btn.param.watch(_on_exp_eis_mode_val, "value")
         self._exp_eis_pick_input.param.watch(_on_exp_eis_pick_val, "value")
         self._exp_eis_area_checkbox.param.watch(_on_exp_eis_area_val, "value")
-        self._exp_eis_freq_input.param.watch(_on_exp_eis_freq_val, "value")
+        self._exp_eis_max_z_input.param.watch(_on_exp_eis_max_z_val, "value")
+        self._exp_eis_freq_mode_sel.param.watch(_on_exp_eis_freq_mode_val, "value")
+        self._exp_eis_custom_freq_input.param.watch(_on_exp_eis_custom_freq_val, "value")
+        self._exp_eis_freq_label_on_sel.param.watch(_on_exp_eis_freq_label_on_val, "value")
 
         self._exp_real_size_toggle = pn.widgets.Checkbox(
             name="Real-size (8.5 cm)",
@@ -1830,7 +1941,10 @@ class ExperimentView:
             self._exp_eis_stepper_box,
             self._exp_eis_pick_input,
             self._exp_eis_area_checkbox,
-            self._exp_eis_freq_input,
+            self._exp_eis_max_z_input,
+            self._exp_eis_freq_mode_sel,
+            self._exp_eis_custom_freq_input,
+            self._exp_eis_freq_label_on_sel,
             self._exp_eis_save_markers_btn,
             pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"),
             real_size_row,
@@ -1929,11 +2043,15 @@ class ExperimentView:
                         self._exp_eis_mode_btn.value = self.eis_spectrum_mode
                         self._exp_eis_pick_input.value = self.eis_pick_spec
                         self._exp_eis_area_checkbox.value = self.eis_normalize_area
-                        self._exp_eis_freq_input.value = self.eis_freq_markers
+                        self._exp_eis_max_z_input.value = "" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}"
+                        self._exp_eis_freq_mode_sel.value = self.eis_freq_marker_mode
+                        self._exp_eis_custom_freq_input.value = self.eis_freq_custom_list
+                        self._exp_eis_freq_label_on_sel.value = self.eis_freq_label_on
                     finally:
                         self._updating_view_controls = False
                     self._exp_eis_stepper_box.visible = (self.eis_spectrum_mode == "One")
                     self._exp_eis_pick_input.visible = (self.eis_spectrum_mode == "Pick...")
+                    self._sync_eis_freq_visibility()
                     self._sync_eis_stepper_labels()
                 else:
                     self._updating_view_controls = True
@@ -2279,11 +2397,7 @@ class ExperimentView:
                     self._exp_eis_type_btn.value = event.new
             finally:
                 self._updating_view_controls = False
-            self._card_eis_freq_input.visible = (self.eis_plot_type == "Nyquist")
-            self._card_eis_save_markers_btn.visible = (self.eis_plot_type == "Nyquist")
-            if hasattr(self, "_exp_eis_freq_input"):
-                self._exp_eis_freq_input.visible = (self.eis_plot_type == "Nyquist")
-                self._exp_eis_save_markers_btn.visible = (self.eis_plot_type == "Nyquist")
+            self._sync_eis_freq_visibility()
             run_busy(lambda: self._render_eis_plot(), label=f"Rendering {event.new} plot…")
 
         self._card_eis_type_btn.param.watch(_on_eis_type, "value")
@@ -2383,27 +2497,72 @@ class ExperimentView:
 
         self._card_eis_area_checkbox.param.watch(_on_eis_area, "value")
 
-        self._card_eis_freq_input = pn.widgets.TextInput(
+        self._card_eis_freq_mode_sel = pn.widgets.Select(
             name="Markers",
-            value=self.eis_freq_markers,
-            placeholder="every decade",
-            width=150,
+            options=["None", "Every decade", "Semicircle tops", "Custom"],
+            value=self.eis_freq_marker_mode,
+            width=135,
             margin=0,
         )
 
-        def _on_eis_freq(event: Any) -> None:
+        def _on_eis_freq_mode(event: Any) -> None:
             if self._updating_view_controls:
                 return
-            self.eis_freq_markers = event.new.strip()
+            self.eis_freq_marker_mode = event.new
             self._updating_view_controls = True
             try:
-                if hasattr(self, "_exp_eis_freq_input"):
-                    self._exp_eis_freq_input.value = self.eis_freq_markers
+                if hasattr(self, "_exp_eis_freq_mode_sel"):
+                    self._exp_eis_freq_mode_sel.value = event.new
+            finally:
+                self._updating_view_controls = False
+            self._sync_eis_freq_visibility()
+            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
+
+        self._card_eis_freq_mode_sel.param.watch(_on_eis_freq_mode, "value")
+
+        self._card_eis_custom_freq_input = pn.widgets.TextInput(
+            placeholder="e.g. 1 MHz, 1 kHz, 1 Hz, 0.1 Hz",
+            value=self.eis_freq_custom_list,
+            width=155,
+            visible=(self.eis_freq_marker_mode == "Custom"),
+            margin=0,
+        )
+
+        def _on_eis_custom_freq(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_freq_custom_list = event.new.strip()
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_custom_freq_input"):
+                    self._exp_eis_custom_freq_input.value = self.eis_freq_custom_list
             finally:
                 self._updating_view_controls = False
             run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
 
-        self._card_eis_freq_input.param.watch(_on_eis_freq, "value")
+        self._card_eis_custom_freq_input.param.watch(_on_eis_custom_freq, "value")
+
+        self._card_eis_freq_label_on_sel = pn.widgets.Select(
+            name="Label on",
+            options=["First spectrum only", "All shown spectra"],
+            value=self.eis_freq_label_on,
+            width=135,
+            margin=0,
+        )
+
+        def _on_eis_freq_label_on(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_freq_label_on = event.new
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_freq_label_on_sel"):
+                    self._exp_eis_freq_label_on_sel.value = event.new
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
+
+        self._card_eis_freq_label_on_sel.param.watch(_on_eis_freq_label_on, "value")
 
         self._card_eis_save_markers_btn = pn.widgets.Button(
             name="Save defaults",
@@ -2413,6 +2572,25 @@ class ExperimentView:
             margin=(18, 0, 0, 0),
         )
         self._card_eis_save_markers_btn.on_click(self._on_save_markers)
+
+    def _sync_eis_freq_visibility(self) -> None:
+        """Sync visibility of frequency marker controls based on plot type and mode."""
+        is_nyquist = (self.eis_plot_type == "Nyquist")
+        is_custom = (self.eis_freq_marker_mode == "Custom")
+        has_markers = (self.eis_freq_marker_mode != "None")
+
+        if hasattr(self, "_card_eis_freq_mode_sel"):
+            self._card_eis_freq_mode_sel.visible = is_nyquist
+            self._card_eis_custom_freq_input.visible = is_nyquist and is_custom
+            self._card_eis_freq_label_on_sel.visible = is_nyquist and has_markers
+            self._card_eis_save_markers_btn.visible = is_nyquist
+
+        if hasattr(self, "_exp_eis_freq_mode_sel"):
+            self._exp_eis_freq_mode_sel.visible = is_nyquist
+            self._exp_eis_custom_freq_input.visible = is_nyquist and is_custom
+            self._exp_eis_freq_label_on_sel.visible = is_nyquist and has_markers
+            self._exp_eis_save_markers_btn.visible = is_nyquist
+            self._exp_eis_max_z_input.visible = is_nyquist
 
     def _on_eis_prev(self, _e: Any) -> None:
         if self.eis_current_single_idx > 1:
@@ -2429,9 +2607,12 @@ class ExperimentView:
     def _on_save_markers(self, _e: Any) -> None:
         if self.catalog:
             try:
+                self.catalog.set_meta("eis_freq_marker_mode", self.eis_freq_marker_mode)
+                self.catalog.set_meta("eis_freq_custom_list", self.eis_freq_custom_list)
+                self.catalog.set_meta("eis_freq_label_on", self.eis_freq_label_on)
                 self.catalog.set_meta("eis_frequency_markers", self.eis_freq_markers)
             except Exception as e:  # noqa: BLE001
-                logger.warning("Could not save eis_frequency_markers: %s", e)
+                logger.warning("Could not save eis frequency defaults: %s", e)
 
     def _sync_eis_stepper_labels(self) -> None:
         """Update EIS stepper label text across card and expanded view."""
@@ -2441,11 +2622,17 @@ class ExperimentView:
         else:
             idx = max(1, min(self.eis_current_single_idx, n_specs))
             s = self.eis_spectra[idx - 1]
-            edc = f"{s.e_dc_V:.3g} V" if s.e_dc_V is not None else ""
-            cyc = f"cyc {s.cycle}" if s.cycle is not None else ""
-            meta = ", ".join(filter(None, [cyc, edc]))
-            spec_str = f"#{s.spectrum_index}" + (f" ({meta})" if meta else "")
-            lbl = f"{idx} of {n_specs}: {spec_str}"
+            ds = self.catalog.get_dataset(s.dataset_id) if self.catalog else None
+            step_str = "01"
+            if ds and ds.get("source_filename"):
+                fn_meta = extract_filename_metadata(ds["source_filename"])
+                if fn_meta.get("sequence_index") is not None:
+                    step_str = f"{fn_meta['sequence_index']:02d}"
+            has_zero = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
+            disp_idx = (s.spectrum_index + 1) if has_zero else s.spectrum_index
+            tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
+            parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
+            lbl = f"{idx} of {n_specs}: {' · '.join(parts)}"
 
         html_text = f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>{lbl}</span>"
         if hasattr(self, "_card_eis_stepper_label"):
@@ -2510,7 +2697,9 @@ class ExperimentView:
             self._card_eis_stepper_box,
             self._card_eis_pick_input,
             self._card_eis_area_checkbox,
-            self._card_eis_freq_input,
+            self._card_eis_freq_mode_sel,
+            self._card_eis_custom_freq_input,
+            self._card_eis_freq_label_on_sel,
             self._card_eis_save_markers_btn,
             sizing_mode="stretch_width",
             styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "2px 0 6px 0"},
@@ -2595,15 +2784,24 @@ class ExperimentView:
                     chosen_specs = self.eis_spectra[:1]
 
         spectra_data: list[dict[str, Any]] = []
+        has_zero_idx = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
         for s in chosen_specs:
             df_pts = self.catalog.get_eis_points(s.spectrum_id)
             if df_pts is None or df_pts.empty:
                 continue
-            edc_str = f"{s.e_dc_V:.3g} V" if s.e_dc_V is not None else ""
-            cyc_str = f"cyc {s.cycle}" if s.cycle is not None else ""
-            meta_parts = [p for p in (cyc_str, edc_str) if p]
-            meta = ", ".join(meta_parts)
-            label = f"#{s.spectrum_index}" + (f" ({meta})" if meta else "")
+
+            ds = self.catalog.get_dataset(s.dataset_id)
+            step_str = "01"
+            if ds and ds.get("source_filename"):
+                fn_meta = extract_filename_metadata(ds["source_filename"])
+                if fn_meta.get("sequence_index") is not None:
+                    step_str = f"{fn_meta['sequence_index']:02d}"
+
+            disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
+            tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
+            parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
+            label = " · ".join(parts)
+
             spectra_data.append({
                 "points_df": df_pts,
                 "label": label,
@@ -2612,7 +2810,10 @@ class ExperimentView:
         area_cm2 = exp.get("area_cm2")
         area_confirmed = bool(exp.get("area_confirmed"))
 
-        cycle_key = f"{self.eis_spectrum_mode}:{self.eis_current_single_idx}:{self.eis_pick_spec}"
+        cycle_key = (
+            f"{self.eis_spectrum_mode}:{self.eis_current_single_idx}:{self.eis_pick_spec}:"
+            f"{self.eis_freq_marker_mode}:{self.eis_freq_label_on}:{self.eis_max_z_re}"
+        )
         uirevision = f"{self.active_experiment_id}|eis|{self.eis_plot_type}|{cycle_key}|{self.eis_normalize_area}"
 
         if self.eis_plot_type == "Nyquist":
@@ -2621,8 +2822,10 @@ class ExperimentView:
                 area_cm2=area_cm2,
                 area_confirmed=area_confirmed,
                 normalize_area=self.eis_normalize_area,
-                frequency_markers=self.eis_freq_markers,
-                show_markers=self.eis_show_markers,
+                frequency_marker_mode=self.eis_freq_marker_mode,
+                custom_frequency_markers=self.eis_freq_custom_list,
+                frequency_label_on=self.eis_freq_label_on,
+                max_z_re=(self.eis_max_z_re if self.expanded_plot_key == "eis" else None),
                 show_grid=self.show_grid,
                 uirevision=uirevision,
             )

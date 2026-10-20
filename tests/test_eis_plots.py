@@ -8,6 +8,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from kabal.core.analysis.eis import (
+    detect_semicircle_apexes,
+    format_measured_freq,
+    format_nominal_freq,
+)
 from kabal.ui.plot_style import (
     build_bode_figure,
     build_nyquist_figure,
@@ -170,3 +175,228 @@ def test_build_bode_figure():
     # X-axis is log-scale frequency
     assert fig.layout.xaxis2.type == "log"
     assert "Frequency" in fig.layout.xaxis2.title.text
+
+
+def test_nyquist_domain_constrained_axes_and_no_clipping():
+    """Verify domain-constrained 1:1 aspect ratio, starting at 0, with tight upper range (no clipping, no empty void)."""
+    f_arr = np.logspace(5, -1, 61)
+    w_arr = 2 * math.pi * f_arr
+    r_ohm = 15.0
+    r_ct = 60.0
+    c_dl = 1e-5
+    z_complex = r_ohm + r_ct / (1.0 + 1j * w_arr * r_ct * c_dl)
+
+    z_re = np.real(z_complex).astype(np.float32)
+    minus_z_im = (-np.imag(z_complex)).astype(np.float32)
+
+    df_points = pd.DataFrame({
+        "point_index": range(len(f_arr)),
+        "freq_Hz": f_arr.astype(np.float32),
+        "z_re_Ohm": z_re,
+        "minus_z_im_Ohm": minus_z_im,
+    })
+
+    spectra_data = [
+        {"label": "02 · #1 · cyc 1", "points_df": df_points, "color": "#0072B2"}
+    ]
+
+    fig = build_nyquist_figure(spectra_data, frequency_marker_mode="Every decade")
+
+    # 1. Domain constraint on both axes to maintain strict 1:1 without expanding data ranges
+    assert fig.layout.xaxis.constrain == "domain"
+    assert fig.layout.yaxis.constrain == "domain"
+    assert fig.layout.yaxis.scaleanchor == "x"
+    assert fig.layout.yaxis.scaleratio == 1
+
+    # 2. Both axes start at 0.0 when data is non-negative
+    assert fig.layout.xaxis.range[0] == 0.0
+    assert fig.layout.yaxis.range[0] == 0.0
+
+    # 3. Upper range contains all data points without clipping
+    max_x_data = float(np.max(z_re))
+    max_y_data = float(np.max(minus_z_im))
+    assert fig.layout.xaxis.range[1] >= max_x_data
+    assert fig.layout.yaxis.range[1] >= max_y_data
+
+    # 4. Upper range has a tight pad (around 3%), never extending into a giant void beyond the data
+    assert fig.layout.xaxis.range[1] <= max_x_data * 1.05
+    assert fig.layout.yaxis.range[1] <= max_y_data * 1.05
+
+    # 5. Legend enabled with auto placement
+    assert fig.layout.showlegend is True
+
+
+def test_nyquist_max_z_zoom():
+    """Verify optional Max Z' field zooms on high-frequency part with y adapting 1:1."""
+    f_arr = np.logspace(5, -1, 61)
+    w_arr = 2 * math.pi * f_arr
+    r_ohm = 10.0
+    r_ct = 100.0  # max Z' will reach 110 Ohm
+    c_dl = 1e-5
+    z_complex = r_ohm + r_ct / (1.0 + 1j * w_arr * r_ct * c_dl)
+
+    z_re = np.real(z_complex).astype(np.float32)
+    minus_z_im = (-np.imag(z_complex)).astype(np.float32)
+
+    df_points = pd.DataFrame({
+        "point_index": range(len(f_arr)),
+        "freq_Hz": f_arr.astype(np.float32),
+        "z_re_Ohm": z_re,
+        "minus_z_im_Ohm": minus_z_im,
+    })
+
+    spectra_data = [
+        {"label": "01 · #1 · cyc 1", "points_df": df_points, "color": "#E69F00"}
+    ]
+
+    # Zoom at max_z_re = 40.0 Ohm
+    fig = build_nyquist_figure(spectra_data, max_z_re=40.0)
+
+    # X-axis range is clamped to [0.0, 40.0]
+    assert fig.layout.xaxis.range[0] == 0.0
+    assert fig.layout.xaxis.range[1] == 40.0
+
+    # Y-axis adapts to visible points where z_re <= 40.0
+    visible_mask = z_re <= 40.0
+    max_visible_y = float(np.max(minus_z_im[visible_mask]))
+    assert fig.layout.yaxis.range[0] == 0.0
+    assert max_visible_y <= fig.layout.yaxis.range[1] <= max_visible_y * 1.05
+
+
+def test_apex_detection_synthetic_two_rc():
+    """Verify apex detection on a synthetic two-RC circuit returns both characteristic frequencies within one point."""
+    # Two-RC circuit:
+    # R0 = 10 Ohm
+    # Arc 1: R1 = 40 Ohm, f1 = 1000 Hz -> C1 = 1 / (2 * pi * 40 * 1000)
+    # Arc 2: R2 = 60 Ohm, f2 = 1 Hz -> C2 = 1 / (2 * pi * 60 * 1)
+    f1_target = 1000.0
+    f2_target = 1.0
+    r0 = 10.0
+    r1 = 40.0
+    c1 = 1.0 / (2.0 * math.pi * r1 * f1_target)
+    r2 = 60.0
+    c2 = 1.0 / (2.0 * math.pi * r2 * f2_target)
+
+    # 25 points per decade from 100 kHz down to 0.01 Hz
+    freqs = np.logspace(5, -2, 176)
+    w = 2.0 * math.pi * freqs
+    z_complex = r0 + r1 / (1.0 + 1j * w * r1 * c1) + r2 / (1.0 + 1j * w * r2 * c2)
+    minus_z_im = -np.imag(z_complex)
+
+    apexes = detect_semicircle_apexes(freqs, minus_z_im)
+
+    # Must detect both characteristic semicircle apexes
+    assert len(apexes) == 2
+
+    # Verify detected frequencies are within one point index of theoretical values
+    idx_target_1 = int(np.argmin(np.abs(np.log10(freqs) - math.log10(f1_target))))
+    idx_target_2 = int(np.argmin(np.abs(np.log10(freqs) - math.log10(f2_target))))
+
+    detected_indices = [idx for idx, _f in apexes]
+    assert any(abs(idx - idx_target_1) <= 1 for idx in detected_indices)
+    assert any(abs(idx - idx_target_2) <= 1 for idx in detected_indices)
+
+    # Peak frequencies should match targets closely
+    detected_freqs = sorted([f for _idx, f in apexes])
+    assert pytest.approx(detected_freqs[0], rel=0.15) == f2_target
+    assert pytest.approx(detected_freqs[1], rel=0.15) == f1_target
+
+
+def test_nominal_vs_measured_labels():
+    """Verify nominal label text for Every decade / Custom and 2-sig-digit measured text for Semicircle tops."""
+    # Format functions
+    assert format_nominal_freq(1e6) == "1 MHz"
+    assert format_nominal_freq(1e3) == "1 kHz"
+    assert format_nominal_freq(100.0) == "100 Hz"
+    assert format_nominal_freq(1.0) == "1 Hz"
+    assert format_nominal_freq(0.1) == "0.1 Hz"
+
+    assert format_measured_freq(4.123) == "4.1 Hz"
+    assert format_measured_freq(4.0) == "4 Hz"
+    assert format_measured_freq(95.4) == "95 Hz"
+    assert format_measured_freq(0.0954) == "95 mHz"
+    assert format_measured_freq(1234.0) == "1.2 kHz"
+    assert format_measured_freq(1045.0) == "1 kHz"
+    assert format_measured_freq(25400.0) == "25 kHz"
+
+    f_arr = np.logspace(5, -1, 61)
+    w_arr = 2 * math.pi * f_arr
+    z_complex = 10.0 + 50.0 / (1.0 + 1j * w_arr * 50.0 * 1e-4)  # apex at ~31.8 Hz
+    df_pts = pd.DataFrame({
+        "point_index": range(len(f_arr)),
+        "freq_Hz": f_arr.astype(np.float32),
+        "z_re_Ohm": np.real(z_complex).astype(np.float32),
+        "minus_z_im_Ohm": (-np.imag(z_complex)).astype(np.float32),
+    })
+    spectra = [{"label": "Cell A", "points_df": df_pts, "color": "#009E73"}]
+
+    # 1. Every decade: label shows nominal text ("1 kHz", "100 Hz", etc.)
+    fig_dec = build_nyquist_figure(spectra, frequency_marker_mode="Every decade")
+    dec_texts = [a.text for a in fig_dec.layout.annotations]
+    assert any(t in ["100 kHz", "10 kHz", "1 kHz", "100 Hz", "10 Hz", "1 Hz"] for t in dec_texts)
+    # Check style: showarrow is False, transparent background
+    for ann in fig_dec.layout.annotations:
+        assert ann.showarrow is False
+        assert ann.bgcolor.replace(" ", "") == "rgba(0,0,0,0)"
+        assert ann.font.color == "#009E73"
+
+    # 2. Semicircle tops: label shows measured text with 2 significant digits
+    fig_tops = build_nyquist_figure(spectra, frequency_marker_mode="Semicircle tops")
+    assert len(fig_tops.layout.annotations) == 1
+    top_text = fig_tops.layout.annotations[0].text
+    assert "Hz" in top_text
+    assert top_text in ["31 Hz", "32 Hz", "30 Hz"]
+
+
+def test_frequency_label_collision_avoidance_and_filtering():
+    """Verify label filtering (First spectrum only vs All shown spectra) and bounds collision avoidance."""
+    f_arr = np.logspace(4, 0, 41)
+    w_arr = 2 * math.pi * f_arr
+    z1 = 10.0 + 40.0 / (1.0 + 1j * w_arr * 40.0 * 1e-4)
+    z2 = 20.0 + 40.0 / (1.0 + 1j * w_arr * 40.0 * 1e-4)
+
+    df1 = pd.DataFrame({
+        "point_index": range(len(f_arr)),
+        "freq_Hz": f_arr.astype(np.float32),
+        "z_re_Ohm": np.real(z1).astype(np.float32),
+        "minus_z_im_Ohm": (-np.imag(z1)).astype(np.float32),
+    })
+    df2 = pd.DataFrame({
+        "point_index": range(len(f_arr)),
+        "freq_Hz": f_arr.astype(np.float32),
+        "z_re_Ohm": np.real(z2).astype(np.float32),
+        "minus_z_im_Ohm": (-np.imag(z2)).astype(np.float32),
+    })
+
+    spectra = [
+        {"label": "01 · #1 · cyc 1", "points_df": df1, "color": "#0072B2"},
+        {"label": "02 · #2 · cyc 2", "points_df": df2, "color": "#D55E00"},
+    ]
+
+    # Mode: First spectrum only
+    fig_first = build_nyquist_figure(
+        spectra,
+        frequency_marker_mode="Every decade",
+        frequency_label_on="First spectrum only",
+    )
+    # Annotations should only belong to first curve color
+    for ann in fig_first.layout.annotations:
+        assert ann.font.color == "#0072B2"
+
+    # Mode: All shown spectra
+    fig_all = build_nyquist_figure(
+        spectra,
+        frequency_marker_mode="Every decade",
+        frequency_label_on="All shown spectra",
+    )
+    colors = {ann.font.color for ann in fig_all.layout.annotations}
+    assert "#0072B2" in colors
+    assert "#D55E00" in colors
+
+    # Verify all annotations are strictly inside data / axis ranges
+    for ann in fig_all.layout.annotations:
+        assert ann.x >= fig_all.layout.xaxis.range[0]
+        assert ann.x <= fig_all.layout.xaxis.range[1]
+        assert ann.y >= fig_all.layout.yaxis.range[0]
+        assert ann.y <= fig_all.layout.yaxis.range[1]
+
