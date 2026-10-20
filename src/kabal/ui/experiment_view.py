@@ -32,6 +32,7 @@ import param
 
 from kabal.core.analysis.dqdv import prepare_dqdv_series
 from kabal.core.analysis.efficiency import compute_cycle_summary
+from kabal.core.analysis.eis import derive_eis_spectrum_labels
 from kabal.core.analysis.profiles import (
     get_default_cycle_selection,
     parse_cycle_spec,
@@ -350,10 +351,11 @@ class ExperimentView:
         self.eis_current_single_idx: int = 1
         self.eis_pick_spec: str = ""
         self.eis_normalize_area: bool = False
-        self.eis_freq_marker_mode: str = "Every decade"  # "None", "Every decade", "Semicircle tops", "Custom"
+        self.eis_freq_marker_mode: str = "None"  # "None", "Every decade", "Semicircle tops", "Custom"
         self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
         self.eis_freq_label_on: str = "First spectrum only"  # "First spectrum only", "All shown spectra"
         self.eis_max_z_re: float | None = None
+        self._eis_derived_labels: dict[str, str] = {}
         self.eis_freq_markers: str = "every decade"
         self.eis_show_markers: bool = True
         if self.catalog:
@@ -1842,6 +1844,12 @@ class ExperimentView:
                 self.eis_max_z_re = val if (val is not None and val > 0) else None
             except ValueError:
                 self.eis_max_z_re = None
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_card_eis_max_z_input"):
+                    self._card_eis_max_z_input.value = raw_str
+            finally:
+                self._updating_view_controls = False
             run_busy(lambda: self._render_eis_plot(), label="Updating Zoom…")
 
         def _on_exp_eis_freq_mode_val(e: Any) -> None:
@@ -2497,6 +2505,33 @@ class ExperimentView:
 
         self._card_eis_area_checkbox.param.watch(_on_eis_area, "value")
 
+        self._card_eis_max_z_input = pn.widgets.TextInput(
+            name="Max Z′ (Ω)",
+            value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
+            placeholder="Auto",
+            width=90,
+            margin=0,
+        )
+
+        def _on_card_eis_max_z(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            val_str = (event.new or "").strip()
+            try:
+                val = float(val_str) if val_str else None
+                self.eis_max_z_re = val if (val is not None and val > 0) else None
+            except ValueError:
+                self.eis_max_z_re = None
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_max_z_input"):
+                    self._exp_eis_max_z_input.value = val_str
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating Zoom…")
+
+        self._card_eis_max_z_input.param.watch(_on_card_eis_max_z, "value")
+
         self._card_eis_freq_mode_sel = pn.widgets.Select(
             name="Markers",
             options=["None", "Every decade", "Semicircle tops", "Custom"],
@@ -2580,6 +2615,7 @@ class ExperimentView:
         has_markers = (self.eis_freq_marker_mode != "None")
 
         if hasattr(self, "_card_eis_freq_mode_sel"):
+            self._card_eis_max_z_input.visible = is_nyquist
             self._card_eis_freq_mode_sel.visible = is_nyquist
             self._card_eis_custom_freq_input.visible = is_nyquist and is_custom
             self._card_eis_freq_label_on_sel.visible = is_nyquist and has_markers
@@ -2622,17 +2658,18 @@ class ExperimentView:
         else:
             idx = max(1, min(self.eis_current_single_idx, n_specs))
             s = self.eis_spectra[idx - 1]
-            ds = self.catalog.get_dataset(s.dataset_id) if self.catalog else None
-            step_str = "01"
-            if ds and ds.get("source_filename"):
-                fn_meta = extract_filename_metadata(ds["source_filename"])
-                if fn_meta.get("sequence_index") is not None:
-                    step_str = f"{fn_meta['sequence_index']:02d}"
-            has_zero = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
-            disp_idx = (s.spectrum_index + 1) if has_zero else s.spectrum_index
-            tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
-            parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
-            lbl = f"{idx} of {n_specs}: {' · '.join(parts)}"
+            label = self._eis_derived_labels.get(s.spectrum_id)
+            if not label:
+                ds = self.catalog.get_dataset(s.dataset_id) if self.catalog else None
+                step_str = "01"
+                if ds and ds.get("source_filename"):
+                    fn_meta = extract_filename_metadata(ds["source_filename"])
+                    if fn_meta.get("sequence_index") is not None:
+                        step_str = f"{fn_meta['sequence_index']:02d}"
+                has_zero = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
+                disp_idx = (s.spectrum_index + 1) if has_zero else s.spectrum_index
+                label = f"{step_str} · #{disp_idx}"
+            lbl = f"{idx} of {n_specs}: {label}"
 
         html_text = f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>{lbl}</span>"
         if hasattr(self, "_card_eis_stepper_label"):
@@ -2697,6 +2734,7 @@ class ExperimentView:
             self._card_eis_stepper_box,
             self._card_eis_pick_input,
             self._card_eis_area_checkbox,
+            self._card_eis_max_z_input,
             self._card_eis_freq_mode_sel,
             self._card_eis_custom_freq_input,
             self._card_eis_freq_label_on_sel,
@@ -2769,6 +2807,32 @@ class ExperimentView:
         n_specs = len(self.eis_spectra)
         self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, n_specs))
 
+        # Derive timeline-based spectrum labels across all experiment spectra
+        members = exp.get("members") or (self.catalog.get_experiment_members(self.active_experiment_id) if self.catalog else [])
+        time_offsets = {m["dataset_id"]: float(m.get("time_offset_s") or 0.0) for m in members}
+        dataset_seqs = {m["dataset_id"]: int(m.get("sequence_order") or 0) for m in members}
+
+        cycle_end_times: dict[int, float] = {}
+        if self.catalog:
+            ts_df = self.catalog.get_experiment_timeseries(self.active_experiment_id)
+            if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
+                for c_num, grp in ts_df.groupby("cycle"):
+                    if c_num > 0:
+                        cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+
+        spectrum_start_times = {
+            s.spectrum_id: time_offsets.get(s.dataset_id, 0.0) + float(s.time_s or 0.0)
+            for s in self.eis_spectra
+        }
+
+        self._eis_derived_labels = derive_eis_spectrum_labels(
+            spectra=self.eis_spectra,
+            cycle_end_times=cycle_end_times if cycle_end_times else None,
+            spectrum_start_times=spectrum_start_times,
+            dataset_sequences=dataset_seqs,
+        )
+        self._sync_eis_stepper_labels()
+
         # Select spectra to plot
         if self.eis_spectrum_mode == "All":
             chosen_specs = self.eis_spectra
@@ -2791,20 +2855,21 @@ class ExperimentView:
                 continue
 
             ds = self.catalog.get_dataset(s.dataset_id)
-            step_str = "01"
+            step_str = ""
             if ds and ds.get("source_filename"):
                 fn_meta = extract_filename_metadata(ds["source_filename"])
                 if fn_meta.get("sequence_index") is not None:
                     step_str = f"{fn_meta['sequence_index']:02d}"
 
             disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
-            tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
-            parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
-            label = " · ".join(parts)
+            label = self._eis_derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
 
             spectra_data.append({
                 "points_df": df_pts,
                 "label": label,
+                "step_str": step_str,
+                "spectrum_index": disp_idx,
+                "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
             })
 
         area_cm2 = exp.get("area_cm2")
@@ -2825,7 +2890,7 @@ class ExperimentView:
                 frequency_marker_mode=self.eis_freq_marker_mode,
                 custom_frequency_markers=self.eis_freq_custom_list,
                 frequency_label_on=self.eis_freq_label_on,
-                max_z_re=(self.eis_max_z_re if self.expanded_plot_key == "eis" else None),
+                max_z_re=self.eis_max_z_re,
                 show_grid=self.show_grid,
                 uirevision=uirevision,
             )

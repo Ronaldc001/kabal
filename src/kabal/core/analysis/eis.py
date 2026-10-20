@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import scipy.signal
@@ -238,3 +239,85 @@ def detect_semicircle_apexes(
 
     selected_peaks.sort()
     return [(int(orig_indices[p]), float(f_sorted[p])) for p in selected_peaks]
+
+
+def derive_eis_spectrum_labels(
+    spectra: Sequence[Any],
+    cycle_end_times: dict[int, float] | None = None,
+    spectrum_start_times: dict[str, float] | None = None,
+    dataset_sequences: dict[str, int] | None = None,
+    cycle_dataset_sequences: dict[int, int] | None = None,
+) -> dict[str, str]:
+    """Derive physically meaningful labels for EIS spectra based on experiment timeline.
+
+    Rules:
+    1. For each spectrum, find the last completed GCPL cycle that ended before the spectrum start time:
+       - 'Before cycling' if none.
+       - 'After cycle N' if cycle N ended before the spectrum.
+    2. Append ' · <E_dc> V' (2 decimals) if DC potential is available.
+    3. If several spectra share the same label, append ' (2)', ' (3)', etc.
+
+    Returns:
+        Mapping from spectrum_id to derived label string.
+    """
+    counts: dict[str, int] = {}
+    result: dict[str, str] = {}
+
+    for s in spectra:
+        spec_id = getattr(s, "spectrum_id", "")
+        ds_id = getattr(s, "dataset_id", "")
+        e_dc = getattr(s, "e_dc_V", None)
+
+        last_cycle: int | None = None
+
+        # Method A: Unified timeline timestamps
+        if cycle_end_times is not None and len(cycle_end_times) > 0:
+            if spectrum_start_times and spec_id in spectrum_start_times:
+                t_start = spectrum_start_times[spec_id]
+            else:
+                t_start = float(getattr(s, "time_s", 0.0) or 0.0)
+
+            completed = [c for c, t_end in cycle_end_times.items() if t_end <= t_start + 1e-3]
+            if completed:
+                last_cycle = max(completed)
+
+        # Method B: Sequence order across member datasets
+        elif (
+            dataset_sequences is not None
+            and len(dataset_sequences) > 0
+            and cycle_dataset_sequences is not None
+            and len(cycle_dataset_sequences) > 0
+        ):
+            seq = dataset_sequences.get(ds_id, 0)
+            completed = [c for c, c_seq in cycle_dataset_sequences.items() if c_seq < seq]
+            if completed:
+                last_cycle = max(completed)
+
+        # Method C: Local cycle attribute fallback
+        else:
+            c_val = getattr(s, "cycle", None)
+            if c_val is not None and c_val > 1:
+                last_cycle = c_val - 1
+
+        if last_cycle is not None and last_cycle > 0:
+            cycle_part = f"After cycle {last_cycle}"
+        else:
+            cycle_part = "Before cycling"
+
+        if e_dc is not None and np.isfinite(e_dc):
+            base_label = f"{cycle_part} · {e_dc:.2f} V"
+        else:
+            base_label = cycle_part
+
+        count = counts.get(base_label, 0) + 1
+        counts[base_label] = count
+
+        if count == 1:
+            label = base_label
+        else:
+            label = f"{base_label} ({count})"
+
+        result[spec_id] = label
+
+    return result
+

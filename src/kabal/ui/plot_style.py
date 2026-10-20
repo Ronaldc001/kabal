@@ -2105,7 +2105,7 @@ def build_nyquist_figure(
     area_cm2: float | None = None,
     area_confirmed: bool = False,
     normalize_area: bool = False,
-    frequency_marker_mode: str = "Every decade",  # "None", "Every decade", "Semicircle tops", "Custom"
+    frequency_marker_mode: str = "None",  # "None", "Every decade", "Semicircle tops", "Custom"
     custom_frequency_markers: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz",
     frequency_label_on: str = "First spectrum only",  # "First spectrum only", "All shown spectra"
     max_z_re: float | None = None,
@@ -2121,18 +2121,22 @@ def build_nyquist_figure(
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Nyquist impedance plots.
 
-    Per Phase 9a specifications & fixes:
-    1. Strict 1:1 physical aspect ratio via domain constraint (scaleanchor="x", scaleratio=1, constrain="domain").
-       Axes start at 0 by default (small negative pad only if data goes below 0); no empty range beyond data.
+    Per Phase 9a specifications & feedback round 2:
+    1. Plot fills the card's plot area (no domain shrinking).
+       Strict 1:1 aspect ratio via range constraint:
+       - constrain="range" on both axes
+       - constraintoward="left" on xaxis, constraintoward="bottom" on yaxis
+       - scaleanchor="x", scaleratio=1 on yaxis
+       - Both axes start at 0 (small negative pad only if data < 0)
+       - Extra space goes only to the right (x) or top (y)
     2. Optional max_z_re zooms high-frequency region with y following 1:1.
     3. Legend: one entry per spectrum, using 8g.4 auto legend placement (choose_legend_placement).
     4. Frequency markers:
+       - Default: None (frequency always available in hover).
        - Modes: None, Every decade, Semicircle tops, Custom.
-       - Semicircle tops: local maxima of -Z'' vs log10(f) with prominence filter; 2 sig digits measured f.
-       - Every decade / Custom: nominal value label, exact measured f in hover.
-       - Style: small dot in curve's color, label text in same color just above point, no box, no leader line,
-         collision avoidance (shift up/sideways), never outside plot area.
-       - Target: First spectrum only (default) or All shown spectra.
+       - At most 6 labels per spectrum; font size equal to tick labels.
+       - Outward normal offset from curve (away from other traces/baseline).
+       - Drop higher frequency label on overlap; never pile in high-frequency cluster.
     """
     fig = go.Figure()
 
@@ -2172,14 +2176,18 @@ def build_nyquist_figure(
     y_title = f"−Z″ ({unit_str})"
 
     # Resolve frequency marker mode
-    if not show_markers or frequency_marker_mode.strip().lower() in ("none", "off", "false"):
+    if not show_markers:
         eff_marker_mode = "None"
     elif frequency_markers is not None:
         if frequency_markers.strip().lower() in ("every decade", "every_decade", "decades"):
             eff_marker_mode = "Every decade"
+        elif frequency_markers.strip().lower() in ("none", "off", "false", ""):
+            eff_marker_mode = "None"
         else:
             eff_marker_mode = "Custom"
             custom_frequency_markers = frequency_markers
+    elif frequency_marker_mode.strip().lower() in ("none", "off", "false"):
+        eff_marker_mode = "None"
     else:
         eff_marker_mode = frequency_marker_mode
 
@@ -2229,8 +2237,21 @@ def build_nyquist_figure(
         freq_str_list = [format_measured_freq(f) for f in freq_vals]
         custom_data = list(zip(mod_vals, phase_vals, freq_str_list, strict=False))
 
+        step_str = str(s_item.get("step_str", "")).strip()
+        disp_idx = s_item.get("spectrum_index")
+        time_s_val = s_item.get("time_s")
+        parts = []
+        if step_str:
+            parts.append(f"Step {step_str}")
+        if disp_idx is not None:
+            parts.append(f"#{disp_idx}")
+        if time_s_val is not None:
+            parts.append(f"{float(time_s_val) / 3600.0:.2f} h")
+        meta_line = f"{' · '.join(parts)}<br>" if parts else ""
+
         hovertemp = (
             f"<b>{label}</b><br>"
+            + meta_line
             + "f: %{customdata[2]}<br>"
             + f"Z′: %{{x:.3f}} {unit_str}<br>"
             + f"−Z″: %{{y:.3f}} {unit_str}<br>"
@@ -2303,7 +2324,6 @@ def build_nyquist_figure(
         y_range = [0.0, 100.0]
 
     annotations: list[dict[str, Any]] = []
-    placed_label_positions: list[tuple[float, float, int, int]] = []
 
     # Frequency labels generation
     if eff_marker_mode != "None" and processed_spectra:
@@ -2312,110 +2332,197 @@ def build_nyquist_figure(
         else:
             spectra_to_label = processed_spectra
 
-        for spec in spectra_to_label:
+        x_span = max(1e-9, x_range[1] - x_range[0])
+        y_span = max(1e-9, y_range[1] - y_range[0])
+
+        all_candidates: list[dict[str, Any]] = []
+
+        for spec_idx, spec in enumerate(spectra_to_label):
             x_v = spec["x_vals"]
             y_v = spec["y_vals"]
             f_v = spec["freq_vals"]
             c_data = spec["custom_data"]
             h_temp = spec["hovertemp"]
             c_color = spec["color"]
+            m_pts = len(x_v)
+            if m_pts == 0:
+                continue
 
-            label_items: list[tuple[int, str]] = []
+            raw_items: list[tuple[int, float, str]] = []
             if eff_marker_mode == "Semicircle tops":
                 apexes = detect_semicircle_apexes(f_v, y_v)
                 for pt_idx, meas_f in apexes:
-                    label_items.append((pt_idx, format_measured_freq(meas_f)))
+                    raw_items.append((pt_idx, float(meas_f), format_measured_freq(meas_f)))
             else:  # "Every decade" or "Custom"
                 if eff_marker_mode == "Every decade":
                     target_freqs = parse_frequency_markers("every decade", f_min=float(np.min(f_v)), f_max=float(np.max(f_v)))
                 else:
                     target_freqs = parse_frequency_markers(custom_frequency_markers, f_min=float(np.min(f_v)), f_max=float(np.max(f_v)))
                 pts = find_nearest_freq_indices(f_v, target_freqs)
-                for pt_idx, _meas_f, nom_f in pts:
-                    label_items.append((pt_idx, format_nominal_freq(nom_f)))
+                for pt_idx, meas_f, nom_f in pts:
+                    raw_items.append((pt_idx, float(meas_f), format_nominal_freq(nom_f)))
 
-            for pt_idx, text_str in label_items:
-                if not text_str or pt_idx >= len(x_v):
+            for pt_idx, freq_hz, text_str in raw_items:
+                if not text_str or pt_idx >= m_pts:
                     continue
                 px = float(x_v[pt_idx])
                 py = float(y_v[pt_idx])
-
-                # Skip points outside zoomed ranges if max_z_re is set
                 if px < x_range[0] or px > x_range[1] or py < y_range[0] or py > y_range[1]:
                     continue
 
-                # Small dot in the curve's color
-                fig.add_trace(
-                    go.Scatter(
-                        x=[px],
-                        y=[py],
-                        mode="markers",
-                        name="Frequency Marker",
-                        marker={"size": 5, "color": c_color, "symbol": "circle"},
-                        customdata=[c_data[pt_idx]],
-                        hovertemplate=h_temp,
-                        showlegend=False,
-                    )
-                )
-
-                # Normalized coordinates within data bounding box
-                x_span = max(1e-9, x_range[1] - x_range[0])
-                y_span = max(1e-9, y_range[1] - y_range[0])
-                u = (px - x_range[0]) / x_span
-                v = (py - y_range[0]) / y_span
-
-                # Placement bounds: avoid clipping outside plot borders
-                if v > 0.88:
-                    yanchor = "top"
-                    yshift = -7
+                if m_pts >= 3:
+                    if 0 < pt_idx < m_pts - 1:
+                        tx = float(x_v[pt_idx + 1] - x_v[pt_idx - 1])
+                        ty = float(y_v[pt_idx + 1] - y_v[pt_idx - 1])
+                    elif pt_idx == 0:
+                        tx = float(x_v[1] - x_v[0])
+                        ty = float(y_v[1] - y_v[0])
+                    else:
+                        tx = float(x_v[m_pts - 1] - x_v[m_pts - 2])
+                        ty = float(y_v[m_pts - 1] - y_v[m_pts - 2])
                 else:
-                    yanchor = "bottom"
-                    yshift = 6
+                    tx, ty = 1.0, 0.0
 
-                if u > 0.90:
-                    xanchor = "right"
-                    xshift = -4
-                elif u < 0.08:
-                    xanchor = "left"
-                    xshift = 4
+                tu = tx / x_span
+                tv = ty / y_span
+                nu, nv = -tv, tu
+                if nv < 0:
+                    nu, nv = -nu, -nv
+                mag = math.hypot(nu, nv)
+                if mag > 1e-6:
+                    nu /= mag
+                    nv /= mag
                 else:
-                    xanchor = "center"
-                    xshift = 0
+                    nu, nv = 0.0, 1.0
 
-                # Collision avoidance with previously placed labels
-                for pu, pv, pxs, pys in placed_label_positions:
-                    dx_px = abs(u * plot_w + xshift - (pu * plot_w + pxs))
-                    dy_px = abs(v * plot_h + yshift - (pv * plot_h + pys))
-                    if dx_px < 32.0 and dy_px < 16.0:
-                        if yshift > 0:
-                            yshift += 14
-                        else:
-                            yshift -= 14
-                        break
+                offset_d = 14.0
+                xshift = round(offset_d * nu)
+                yshift = max(6, round(offset_d * nv))
 
-                annotations.append(
-                    {
-                        "x": px,
-                        "y": py,
-                        "xref": "x",
-                        "yref": "y",
-                        "text": text_str,
-                        "showarrow": False,
-                        "xanchor": xanchor,
-                        "yanchor": yanchor,
-                        "xshift": xshift,
-                        "yshift": yshift,
-                        "font": {
-                            "family": PLOT_FONT_FAMILY,
-                            "size": 10,
-                            "color": c_color,
-                        },
-                        "bgcolor": "rgba(0, 0, 0, 0)",
-                        "bordercolor": "rgba(0, 0, 0, 0)",
-                        "borderwidth": 0,
-                    }
+                xanchor = "left" if nu > 0.35 else ("right" if nu < -0.35 else "center")
+                yanchor = "bottom" if nv > 0.35 else "middle"
+
+                # Estimated bounding box on screen
+                pt_screen_x = ((px - x_range[0]) / x_span) * plot_w + xshift
+                pt_screen_y = plot_h - (((py - y_range[0]) / y_span) * plot_h) - yshift
+
+                text_w = max(30.0, len(text_str) * 8.5 + 4.0)
+                text_h = max(16.0, tick_font_px * 1.5)
+
+                if xanchor == "left":
+                    b_left = pt_screen_x
+                    b_right = pt_screen_x + text_w
+                elif xanchor == "right":
+                    b_left = pt_screen_x - text_w
+                    b_right = pt_screen_x
+                else:
+                    b_left = pt_screen_x - text_w / 2.0
+                    b_right = pt_screen_x + text_w / 2.0
+
+                if yanchor == "bottom":
+                    b_top = pt_screen_y - text_h
+                    b_bottom = pt_screen_y
+                elif yanchor == "top":
+                    b_top = pt_screen_y
+                    b_bottom = pt_screen_y + text_h
+                else:
+                    b_top = pt_screen_y - text_h / 2.0
+                    b_bottom = pt_screen_y + text_h / 2.0
+
+                all_candidates.append({
+                    "spec_idx": spec_idx,
+                    "pt_idx": pt_idx,
+                    "freq": freq_hz,
+                    "text": text_str,
+                    "px": px,
+                    "py": py,
+                    "xshift": xshift,
+                    "yshift": yshift,
+                    "xanchor": xanchor,
+                    "yanchor": yanchor,
+                    "b_left": b_left,
+                    "b_right": b_right,
+                    "b_top": b_top,
+                    "b_bottom": b_bottom,
+                    "c_color": c_color,
+                    "c_data": c_data,
+                    "h_temp": h_temp,
+                })
+
+        # Overlap collision avoidance across all shown spectra:
+        # Processing in ascending frequency order ensures lower frequency is accepted first,
+        # and higher frequency candidate is dropped on collision.
+        all_candidates.sort(key=lambda c: c["freq"])
+        global_surviving: list[dict[str, Any]] = []
+        spec_counts: dict[int, int] = {}
+
+        for cand in all_candidates:
+            s_i = cand["spec_idx"]
+            if spec_counts.get(s_i, 0) >= 6:
+                continue
+
+            collision = False
+            for acc in global_surviving:
+                # Collision if rectangles intersect (with 2px margin)
+                margin = 2.0
+                overlap = not (
+                    cand["b_right"] < acc["b_left"] - margin
+                    or cand["b_left"] > acc["b_right"] + margin
+                    or cand["b_bottom"] < acc["b_top"] - margin
+                    or cand["b_top"] > acc["b_bottom"] + margin
                 )
-                placed_label_positions.append((u, v, xshift, yshift))
+                if overlap:
+                    collision = True
+                    break
+
+            if not collision:
+                global_surviving.append(cand)
+                spec_counts[s_i] = spec_counts.get(s_i, 0) + 1
+
+        for item in global_surviving:
+            pt_idx = item["pt_idx"]
+            px = item["px"]
+            py = item["py"]
+            c_color = item["c_color"]
+            c_data = item["c_data"]
+            h_temp = item["h_temp"]
+
+            # Small dot in curve's color
+            fig.add_trace(
+                go.Scatter(
+                    x=[px],
+                    y=[py],
+                    mode="markers",
+                    name="Frequency Marker",
+                    marker={"size": 5, "color": c_color, "symbol": "circle"},
+                    customdata=[c_data[pt_idx]],
+                    hovertemplate=h_temp,
+                    showlegend=False,
+                )
+            )
+
+            annotations.append(
+                {
+                    "x": px,
+                    "y": py,
+                    "xref": "x",
+                    "yref": "y",
+                    "text": item["text"],
+                    "showarrow": False,
+                    "xanchor": item["xanchor"],
+                    "yanchor": item["yanchor"],
+                    "xshift": item["xshift"],
+                    "yshift": item["yshift"],
+                    "font": {
+                        "family": PLOT_FONT_FAMILY,
+                        "size": tick_font_px,
+                        "color": c_color,
+                    },
+                    "bgcolor": "rgba(0, 0, 0, 0)",
+                    "bordercolor": "rgba(0, 0, 0, 0)",
+                    "borderwidth": 0,
+                }
+            )
 
     # 8g.4 Auto Legend Placement
     n_entries = len(traces_pts)
@@ -2465,11 +2572,12 @@ def build_nyquist_figure(
 
     fig.update_layout(**layout_config)
 
-    # X-Axis with Clean Laboratory mirrored styling and domain constraint
+    # X-Axis with Clean Laboratory mirrored styling and range constraint
     fig.update_xaxes(
         title={"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
         range=x_range,
-        constrain="domain",
+        constrain="range",
+        constraintoward="left",
         automargin=True,
         mirror=True,
         ticks="inside",
@@ -2484,13 +2592,14 @@ def build_nyquist_figure(
         griddash="dash",
     )
 
-    # Y-Axis with strict 1:1 scale anchor and domain constraint
+    # Y-Axis with strict 1:1 scale anchor and range constraint
     fig.update_yaxes(
         title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
         range=y_range,
         scaleanchor="x",
         scaleratio=1,
-        constrain="domain",
+        constrain="range",
+        constraintoward="bottom",
         automargin=True,
         mirror=True,
         ticks="inside",

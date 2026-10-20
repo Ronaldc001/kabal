@@ -1260,6 +1260,8 @@ class KabalApp:
 
     def _update_data_tab(self, dataset_id: str | None) -> None:
         """Render raw data preview and cycle summary table in Data tab."""
+        if not hasattr(self, "_data_raw_table_pane") or not hasattr(self, "_data_summary_pane"):
+            return
         try:
             self._data_raw_table_pane.clear()
             self._data_summary_pane.clear()

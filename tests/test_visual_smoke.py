@@ -2513,9 +2513,25 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         )
         catalog.save_eis_spectrum(spec, df_pts)
 
-    _add_mock_eis_exp("EXP-EIS-1", "Cell EIS Alpha", r_ohm=15.0, r_ct=45.0, area_cm2=1.5)
     _add_mock_eis_exp("EXP-EIS-2", "Cell EIS Beta", r_ohm=25.0, r_ct=70.0, area_cm2=2.0)
-    db.set_meta("last_viewed_experiment_id", "EXP-EIS-1")
+
+    r01_dir = DATA_DIR / "local_mpr" / "1-1M V2S3 Li2S"
+    imported_r01 = False
+    active_exp_id = "EXP-EIS-1"
+    if r01_dir.exists():
+        service = ImportService(db, catalog)
+        r01_mprs = sorted(r01_dir.glob("*.mpr"))
+        if r01_mprs:
+            res = service.import_files(r01_mprs)
+            if res.imported_experiment_ids:
+                imported_r01 = True
+                active_exp_id = res.imported_experiment_ids[0]
+
+    if not imported_r01:
+        _add_mock_eis_exp("EXP-EIS-1", "Cell EIS Alpha", r_ohm=15.0, r_ct=45.0, area_cm2=1.5)
+        active_exp_id = "EXP-EIS-1"
+
+    db.set_meta("last_viewed_experiment_id", active_exp_id)
     db.close()
 
     app_instance = KabalApp(initial_db_path=db_file)
@@ -2536,8 +2552,11 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_selector(".kabal-exp-row", timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # Select EXP-EIS-1
-        exp_row = page.locator(".kabal-exp-row:has-text('Cell EIS Alpha') button, .kabal-exp-row:has-text('Cell EIS Alpha')").first
+        # Select target experiment
+        if imported_r01:
+            exp_row = page.locator(".kabal-exp-row:has-text('T01') button, .kabal-exp-row:has-text('T01')").first
+        else:
+            exp_row = page.locator(".kabal-exp-row:has-text('Cell EIS Alpha') button, .kabal-exp-row:has-text('Cell EIS Alpha')").first
         exp_row.click()
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -2549,7 +2568,17 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         expect(plot_loc).to_be_visible(timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # Check Nyquist 1:1 aspect ratio on physical screen
+        # Verify plot area fills the wrapper: width >= 95% of other cards' plot width
+        eis_w = plot_loc.evaluate("el => el.getBoundingClientRect().width")
+        assert eis_w > 0, "EIS plot width is 0"
+        other_plots = page.locator(".kabal-plot-card .js-plotly-plot")
+        if other_plots.count() > 0:
+            other_w = other_plots.first.evaluate("el => el.getBoundingClientRect().width")
+            if other_w > 0:
+                ratio = eis_w / other_w
+                assert ratio >= 0.95, f"Nyquist plot width ({eis_w}px) < 95% of other cards ({other_w}px, ratio {ratio:.3f})"
+
+        # Check Nyquist 1:1 aspect ratio on physical screen, and axes start at 0
         aspect_info = plot_loc.evaluate(
             """(gd) => {
                 if (!gd || !gd._fullLayout) return null;
@@ -2562,33 +2591,96 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
                 return {
                     scaleanchor: ya.scaleanchor,
                     scaleratio: ya.scaleratio,
-                    ratio: xPx / yPx
+                    ratio: xPx / yPx,
+                    xMin: xa.range[0],
+                    yMin: ya.range[0]
                 };
             }"""
         )
         assert aspect_info is not None, "Plotly layout not found on Nyquist plot"
         assert aspect_info["scaleanchor"] == "x", f"Expected scaleanchor='x', got {aspect_info['scaleanchor']}"
         assert aspect_info["scaleratio"] == 1, f"Expected scaleratio=1, got {aspect_info['scaleratio']}"
-        assert 0.98 <= aspect_info["ratio"] <= 1.02, f"Nyquist pixel ratio not 1:1: {aspect_info['ratio']}"
+        assert 0.99 <= aspect_info["ratio"] <= 1.01, f"Nyquist pixel ratio not 1:1: {aspect_info['ratio']}"
+        if imported_r01:
+            # T01 has negative data points in 04_PEIS, so axes start below data with small pad
+            assert aspect_info["xMin"] <= 0.0, f"Expected xMin <= 0 for T01 with negative data, got {aspect_info['xMin']}"
+            assert aspect_info["yMin"] <= 0.0, f"Expected yMin <= 0 for T01 with negative data, got {aspect_info['yMin']}"
+        else:
+            assert aspect_info["xMin"] >= -1e-4, f"X axis does not start at 0: {aspect_info['xMin']}"
+            assert aspect_info["yMin"] >= -1e-4, f"Y axis does not start at 0: {aspect_info['yMin']}"
 
-        # Frequency markers visible and inside plot bounds
+        # Default frequency marker mode is None
+        default_ann_count = plot_loc.evaluate("(gd) => (gd.layout && gd.layout.annotations) ? gd.layout.annotations.length : 0")
+        assert default_ann_count == 0, f"Expected 0 markers by default (None), got {default_ann_count}"
+
+        # Switch frequency markers to "Semicircle tops" and label on "All shown spectra"
+        marker_sel = page.locator(".kabal-eis-card select:has(option:has-text('Semicircle tops'))").first
+        marker_sel.select_option("Semicircle tops")
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        label_on_sel = page.locator(".kabal-eis-card select:has(option:has-text('All shown spectra'))").first
+        if label_on_sel.is_visible():
+            label_on_sel.select_option("All shown spectra")
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Verify frequency markers: <= 6 labels per spectrum, no bbox overlaps, all inside plot
         marker_info = plot_loc.evaluate(
             """(gd) => {
                 const annList = (gd && gd.layout && gd.layout.annotations) || [];
-                const texts = annList.map(a => a.text);
+                const svgTexts = Array.from(gd.querySelectorAll('.annotation-text-g text, .annotation text'));
+                const bboxes = svgTexts.map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: el.textContent };
+                });
+                let overlapCount = 0;
+                const overlappingPairs = [];
+                for (let i = 0; i < bboxes.length; i++) {
+                    for (let j = i + 1; j < bboxes.length; j++) {
+                        const a = bboxes[i];
+                        const b = bboxes[j];
+                        // Overlap if not separated
+                        if (!(a.right < b.left + 0.5 || a.left > b.right - 0.5 || a.bottom < b.top + 0.5 || a.top > b.bottom - 0.5)) {
+                            overlapCount++;
+                            overlappingPairs.push([a.text, b.text]);
+                        }
+                    }
+                }
                 const xa = gd._fullLayout.xaxis;
                 const ya = gd._fullLayout.yaxis;
                 const allInside = annList.every(a => {
                     return a.x >= xa.range[0] && a.x <= xa.range[1] &&
                            a.y >= ya.range[0] && a.y <= ya.range[1];
                 });
-                const svgAnnCount = gd.querySelectorAll('.annotation, .annotation-text-g').length;
-                return { count: annList.length, svgCount: svgAnnCount, texts: texts, allInside: allInside };
+                return {
+                    annCount: annList.length,
+                    svgCount: svgTexts.length,
+                    overlapCount: overlapCount,
+                    overlappingPairs: overlappingPairs,
+                    texts: bboxes.map(b => b.text),
+                    allInside: allInside
+                };
             }"""
         )
-        assert marker_info["count"] >= 3, f"Expected >= 3 frequency markers, got {marker_info['count']}: {marker_info['texts']}"
-        assert marker_info["svgCount"] >= 3, f"Expected >= 3 SVG annotation elements, got {marker_info['svgCount']}"
+        assert marker_info["annCount"] > 0, f"Expected semicircle tops annotations, got {marker_info}"
+        assert marker_info["overlapCount"] == 0, f"Found overlapping label bounding boxes: {marker_info['overlappingPairs']}"
         assert marker_info["allInside"] is True, f"Frequency markers outside plot bounds: {marker_info}"
+
+        # Save screenshot of Nyquist plot (all spectra, semicircle tops) to test-artifacts/eis_r01_all.png
+        artifacts_dir = Path("test-artifacts")
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        screenshot_path = artifacts_dir / "eis_r01_all.png"
+        plot_loc.screenshot(path=str(screenshot_path))
+        assert screenshot_path.exists(), f"Failed to save screenshot to {screenshot_path}"
+
+        # Test Max Z' input in normal card and Expand synchronization
+        max_z_card = page.locator(".kabal-eis-card input[placeholder='Auto']").first
+        expect(max_z_card).to_be_visible(timeout=5000)
+        max_z_card.fill("600")
+        max_z_card.press("Enter")
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         # Test Expand
         expand_btn = page.locator(".kabal-eis-card button:has-text('Expand'), .kabal-eis-card .kabal-expand-btn button").first
@@ -2597,6 +2689,16 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_timeout(400)
         page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
         page.wait_for_selector(".kabal-expanded-plot-wrapper .js-plotly-plot", timeout=10000)
+
+        # Verify expanded Max Z' input is synchronized to 600
+        max_z_exp = page.locator(".kabal-fullscreen-overlay input[placeholder*='Auto']").first
+        expect(max_z_exp).to_have_value("600")
+
+        # Change in Expand to auto (empty)
+        max_z_exp.fill("")
+        max_z_exp.press("Enter")
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         # Toggle Real-Size Switch in expanded view
         real_size_check = page.locator(".kabal-real-size-toggle input[type='checkbox']").first
@@ -2612,6 +2714,9 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         close_btn.click()
         page.wait_for_timeout(300)
         expect(page.locator(".kabal-fullscreen-overlay")).to_have_count(0)
+
+        # Verify card Max Z' is cleared back to empty
+        expect(max_z_card).to_have_value("")
 
         # 2. Compare View: Overlay
         comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first

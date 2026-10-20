@@ -9,6 +9,7 @@ from kabal.core.analysis.dqdv import (
     trim_initial_ir_jump,
 )
 from kabal.core.analysis.eis import (
+    derive_eis_spectrum_labels,
     detect_semicircle_apexes,
     find_nearest_freq_indices,
     format_measured_freq,
@@ -31,6 +32,7 @@ __all__ = [
     "apply_monotonic_envelope",
     "compute_dqdv_half_cycle",
     "convert_smoothing_window_to_points",
+    "derive_eis_spectrum_labels",
     "detect_semicircle_apexes",
     "estimate_voltage_resolution",
     "find_nearest_freq_indices",

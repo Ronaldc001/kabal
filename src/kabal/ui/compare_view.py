@@ -53,6 +53,7 @@ from kabal.core.analysis.efficiency import (
     compute_cycle_summary,
     detect_c_rate_blocks,
 )
+from kabal.core.analysis.eis import derive_eis_spectrum_labels
 from kabal.core.analysis.profiles import (
     ProfileTraceData,
     parse_cycle_spec,
@@ -506,7 +507,7 @@ class CompareView:
 
         # EIS State
         self.eis_normalize_area: bool = False
-        self.eis_freq_marker_mode: str = "Every decade"
+        self.eis_freq_marker_mode: str = "None"
         self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
         self.eis_freq_label_on: str = "First spectrum only"
         self.eis_freq_markers: str = "every decade"
@@ -2225,6 +2226,31 @@ class CompareView:
                 area = exp_meta.get("area_cm2")
                 area_conf = bool(exp_meta.get("area_confirmed"))
 
+                # Derive timeline-based labels for this experiment's spectra
+                members = exp_meta.get("members") or (self.catalog.get_experiment_members(eid) if self.catalog else [])
+                time_offsets = {m["dataset_id"]: float(m.get("time_offset_s") or 0.0) for m in members}
+                dataset_seqs = {m["dataset_id"]: int(m.get("sequence_order") or 0) for m in members}
+
+                cycle_end_times: dict[int, float] = {}
+                if self.catalog:
+                    ts_df = self.catalog.get_experiment_timeseries(eid)
+                    if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
+                        for c_num, grp in ts_df.groupby("cycle"):
+                            if c_num > 0:
+                                cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+
+                spectrum_start_times = {
+                    s.spectrum_id: time_offsets.get(s.dataset_id, 0.0) + float(s.time_s or 0.0)
+                    for s in specs
+                }
+
+                derived_labels = derive_eis_spectrum_labels(
+                    spectra=specs,
+                    cycle_end_times=cycle_end_times if cycle_end_times else None,
+                    spectrum_start_times=spectrum_start_times,
+                    dataset_sequences=dataset_seqs,
+                )
+
                 if selected_cycles is not None:
                     filtered_specs = [
                         s for s in specs
@@ -2240,17 +2266,15 @@ class CompareView:
                     df_pts = self.catalog.get_eis_points(s.spectrum_id)
                     if df_pts is not None and not df_pts.empty:
                         ds = self.catalog.get_dataset(s.dataset_id)
-                        step_str = "01"
+                        step_str = ""
                         if ds and ds.get("source_filename"):
                             fn_meta = extract_filename_metadata(ds["source_filename"])
                             if fn_meta.get("sequence_index") is not None:
                                 step_str = f"{fn_meta['sequence_index']:02d}"
 
                         disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
-                        tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
-                        parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
-                        spec_desc = " · ".join(parts)
-                        label = f"{clean_name} ({spec_desc})" if len(self.selected_experiment_ids) > 1 else spec_desc
+                        spec_desc = derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
+                        label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
 
                         eis_spectra_data.append({
                             "points_df": df_pts,
@@ -2259,6 +2283,9 @@ class CompareView:
                             "area_cm2": area,
                             "area_confirmed": area_conf,
                             "show_legend": True,
+                            "step_str": step_str,
+                            "spectrum_index": disp_idx,
+                            "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
                         })
 
             if eis_spectra_data:
@@ -2365,6 +2392,31 @@ class CompareView:
                 area = exp_meta.get("area_cm2")
                 area_conf = bool(exp_meta.get("area_confirmed"))
 
+                # Derive timeline-based labels for this experiment's spectra
+                members = exp_meta.get("members") or (self.catalog.get_experiment_members(eid) if self.catalog else [])
+                time_offsets = {m["dataset_id"]: float(m.get("time_offset_s") or 0.0) for m in members}
+                dataset_seqs = {m["dataset_id"]: int(m.get("sequence_order") or 0) for m in members}
+
+                cycle_end_times: dict[int, float] = {}
+                if self.catalog:
+                    ts_df = self.catalog.get_experiment_timeseries(eid)
+                    if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
+                        for c_num, grp in ts_df.groupby("cycle"):
+                            if c_num > 0:
+                                cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+
+                spectrum_start_times = {
+                    s.spectrum_id: time_offsets.get(s.dataset_id, 0.0) + float(s.time_s or 0.0)
+                    for s in specs
+                }
+
+                derived_labels = derive_eis_spectrum_labels(
+                    spectra=specs,
+                    cycle_end_times=cycle_end_times if cycle_end_times else None,
+                    spectrum_start_times=spectrum_start_times,
+                    dataset_sequences=dataset_seqs,
+                )
+
                 if selected_cycles is not None:
                     filtered_specs = [
                         s for s in specs
@@ -2380,17 +2432,15 @@ class CompareView:
                     df_pts = self.catalog.get_eis_points(s.spectrum_id)
                     if df_pts is not None and not df_pts.empty:
                         ds = self.catalog.get_dataset(s.dataset_id)
-                        step_str = "01"
+                        step_str = ""
                         if ds and ds.get("source_filename"):
                             fn_meta = extract_filename_metadata(ds["source_filename"])
                             if fn_meta.get("sequence_index") is not None:
                                 step_str = f"{fn_meta['sequence_index']:02d}"
 
                         disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
-                        tc_str = f"cyc {s.cycle}" if s.cycle is not None and s.cycle > 0 else (f"{s.time_s/3600:.1f} h" if s.time_s else "")
-                        parts = [p for p in (step_str, f"#{disp_idx}", tc_str) if p]
-                        spec_desc = " · ".join(parts)
-                        label = f"{clean_name} ({spec_desc})" if len(self.selected_experiment_ids) > 1 else spec_desc
+                        spec_desc = derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
+                        label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
 
                         eis_spectra_data.append({
                             "points_df": df_pts,
@@ -2399,6 +2449,9 @@ class CompareView:
                             "area_cm2": area,
                             "area_confirmed": area_conf,
                             "show_legend": True,
+                            "step_str": step_str,
+                            "spectrum_index": disp_idx,
+                            "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
                         })
 
             if eis_spectra_data:

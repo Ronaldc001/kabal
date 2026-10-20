@@ -9,10 +9,12 @@ import pandas as pd
 import pytest
 
 from kabal.core.analysis.eis import (
+    derive_eis_spectrum_labels,
     detect_semicircle_apexes,
     format_measured_freq,
     format_nominal_freq,
 )
+from kabal.core.model import EISSpectrum
 from kabal.ui.plot_style import (
     build_bode_figure,
     build_nyquist_figure,
@@ -177,8 +179,34 @@ def test_build_bode_figure():
     assert "Frequency" in fig.layout.xaxis2.title.text
 
 
-def test_nyquist_domain_constrained_axes_and_no_clipping():
-    """Verify domain-constrained 1:1 aspect ratio, starting at 0, with tight upper range (no clipping, no empty void)."""
+def test_derive_eis_spectrum_labels_synthetic_timeline():
+    """Verify label derivation on a synthetic timeline (PEIS before GCPL, after cycle 1, two spectra after cycle 2)."""
+    # 4 synthetic spectra
+    specs = [
+        EISSpectrum(spectrum_id="spec_pre", dataset_id="ds_peis_0", spectrum_index=0, time_s=50.0, e_dc_V=2.15),
+        EISSpectrum(spectrum_id="spec_c1", dataset_id="ds_peis_1", spectrum_index=0, time_s=600.0, e_dc_V=2.15),
+        EISSpectrum(spectrum_id="spec_c2_a", dataset_id="ds_peis_2", spectrum_index=0, time_s=1600.0, e_dc_V=2.15),
+        EISSpectrum(spectrum_id="spec_c2_b", dataset_id="ds_peis_2", spectrum_index=1, time_s=1700.0, e_dc_V=2.15),
+    ]
+
+    # Cycle 1 ends at 500s, Cycle 2 ends at 1500s
+    cycle_end_times = {1: 500.0, 2: 1500.0}
+
+    labels = derive_eis_spectrum_labels(specs, cycle_end_times=cycle_end_times)
+
+    # 1. PEIS before GCPL -> "Before cycling · 2.15 V"
+    assert labels["spec_pre"] == "Before cycling · 2.15 V"
+
+    # 2. After cycle 1 -> "After cycle 1 · 2.15 V"
+    assert labels["spec_c1"] == "After cycle 1 · 2.15 V"
+
+    # 3. Two spectra after cycle 2 -> "After cycle 2 · 2.15 V" and "After cycle 2 · 2.15 V (2)"
+    assert labels["spec_c2_a"] == "After cycle 2 · 2.15 V"
+    assert labels["spec_c2_b"] == "After cycle 2 · 2.15 V (2)"
+
+
+def test_nyquist_layout_range_constrained_1to1_axes_and_no_clipping():
+    """Verify range-constrained 1:1 aspect ratio, starting at 0, filling the plot area without domain shrinking."""
     f_arr = np.logspace(5, -1, 61)
     w_arr = 2 * math.pi * f_arr
     r_ohm = 15.0
@@ -197,14 +225,20 @@ def test_nyquist_domain_constrained_axes_and_no_clipping():
     })
 
     spectra_data = [
-        {"label": "02 · #1 · cyc 1", "points_df": df_points, "color": "#0072B2"}
+        {"label": "Before cycling · 2.15 V", "points_df": df_points, "color": "#0072B2"}
     ]
+
+    # Default frequency marker mode is None
+    fig_def = build_nyquist_figure(spectra_data)
+    assert len(fig_def.layout.annotations) == 0
 
     fig = build_nyquist_figure(spectra_data, frequency_marker_mode="Every decade")
 
-    # 1. Domain constraint on both axes to maintain strict 1:1 without expanding data ranges
-    assert fig.layout.xaxis.constrain == "domain"
-    assert fig.layout.yaxis.constrain == "domain"
+    # 1. Range constraint on both axes with directional constraints to fill area and anchor at origin
+    assert fig.layout.xaxis.constrain == "range"
+    assert fig.layout.xaxis.constraintoward == "left"
+    assert fig.layout.yaxis.constrain == "range"
+    assert fig.layout.yaxis.constraintoward == "bottom"
     assert fig.layout.yaxis.scaleanchor == "x"
     assert fig.layout.yaxis.scaleratio == 1
 
@@ -218,11 +252,7 @@ def test_nyquist_domain_constrained_axes_and_no_clipping():
     assert fig.layout.xaxis.range[1] >= max_x_data
     assert fig.layout.yaxis.range[1] >= max_y_data
 
-    # 4. Upper range has a tight pad (around 3%), never extending into a giant void beyond the data
-    assert fig.layout.xaxis.range[1] <= max_x_data * 1.05
-    assert fig.layout.yaxis.range[1] <= max_y_data * 1.05
-
-    # 5. Legend enabled with auto placement
+    # 4. Legend enabled with auto placement
     assert fig.layout.showlegend is True
 
 
@@ -330,17 +360,24 @@ def test_nominal_vs_measured_labels():
     })
     spectra = [{"label": "Cell A", "points_df": df_pts, "color": "#009E73"}]
 
-    # 1. Every decade: label shows nominal text ("1 kHz", "100 Hz", etc.)
+    # 1. Default mode is None -> no annotations
+    fig_default = build_nyquist_figure(spectra)
+    assert len(fig_default.layout.annotations) == 0
+
+    # 2. Every decade: at most 6 labels, font size equal to tick labels
     fig_dec = build_nyquist_figure(spectra, frequency_marker_mode="Every decade")
+    assert len(fig_dec.layout.annotations) <= 6
     dec_texts = [a.text for a in fig_dec.layout.annotations]
     assert any(t in ["100 kHz", "10 kHz", "1 kHz", "100 Hz", "10 Hz", "1 Hz"] for t in dec_texts)
-    # Check style: showarrow is False, transparent background
+    # Check style: showarrow is False, transparent background, font size equals tick font size
+    tick_size = fig_dec.layout.xaxis.tickfont.size
     for ann in fig_dec.layout.annotations:
         assert ann.showarrow is False
         assert ann.bgcolor.replace(" ", "") == "rgba(0,0,0,0)"
         assert ann.font.color == "#009E73"
+        assert ann.font.size == tick_size
 
-    # 2. Semicircle tops: label shows measured text with 2 significant digits
+    # 3. Semicircle tops: label shows measured text with 2 significant digits
     fig_tops = build_nyquist_figure(spectra, frequency_marker_mode="Semicircle tops")
     assert len(fig_tops.layout.annotations) == 1
     top_text = fig_tops.layout.annotations[0].text
