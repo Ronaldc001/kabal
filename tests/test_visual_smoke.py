@@ -2568,17 +2568,15 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         expect(plot_loc).to_be_visible(timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # Verify plot area fills the wrapper: width >= 95% of other cards' plot width
-        eis_w = plot_loc.evaluate("el => el.getBoundingClientRect().width")
-        assert eis_w > 0, "EIS plot width is 0"
-        other_plots = page.locator(".kabal-plot-card .js-plotly-plot")
-        if other_plots.count() > 0:
-            other_w = other_plots.first.evaluate("el => el.getBoundingClientRect().width")
-            if other_w > 0:
-                ratio = eis_w / other_w
-                assert ratio >= 0.95, f"Nyquist plot width ({eis_w}px) < 95% of other cards ({other_w}px, ratio {ratio:.3f})"
+        # Verify square wrapper (1:1 aspect ratio) for Nyquist plot
+        wrapper_loc = page.locator(".kabal-eis-card .kabal-eis-wrapper").first
+        expect(wrapper_loc).to_be_visible(timeout=5000)
+        wrapper_dims = wrapper_loc.evaluate("el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; }")
+        assert abs(wrapper_dims["w"] - wrapper_dims["h"]) <= 4.0, (
+            f"Nyquist wrapper not square: width={wrapper_dims['w']}px, height={wrapper_dims['h']}px"
+        )
 
-        # Check Nyquist 1:1 aspect ratio on physical screen, and axes start at 0
+        # Check Nyquist 1:1 aspect ratio on physical screen, axes start at 0, and NO trace point outside ranges
         aspect_info = plot_loc.evaluate(
             """(gd) => {
                 if (!gd || !gd._fullLayout) return null;
@@ -2588,12 +2586,39 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
                 const ySpan = Math.abs(ya.range[1] - ya.range[0]);
                 const xPx = xa._length / xSpan;
                 const yPx = ya._length / ySpan;
+
+                let outsideCount = 0;
+                const outsidePoints = [];
+                if (gd.data) {
+                    for (const tr of gd.data) {
+                        if (tr.x && tr.y && tr.mode && tr.mode.includes('lines')) {
+                            for (let i = 0; i < tr.x.length; i++) {
+                                const x = tr.x[i];
+                                const y = tr.y[i];
+                                if (Number.isFinite(x) && Number.isFinite(y)) {
+                                    if (x < xa.range[0] - 1e-3 || x > xa.range[1] + 1e-3 ||
+                                        y < ya.range[0] - 1e-3 || y > ya.range[1] + 1e-3) {
+                                        outsideCount++;
+                                        if (outsidePoints.length < 5) {
+                                            outsidePoints.push({trace: tr.name, x: x, y: y});
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 return {
                     scaleanchor: ya.scaleanchor,
                     scaleratio: ya.scaleratio,
                     ratio: xPx / yPx,
                     xMin: xa.range[0],
-                    yMin: ya.range[0]
+                    xMax: xa.range[1],
+                    yMin: ya.range[0],
+                    yMax: ya.range[1],
+                    outsideCount: outsideCount,
+                    outsidePoints: outsidePoints
                 };
             }"""
         )
@@ -2601,13 +2626,83 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         assert aspect_info["scaleanchor"] == "x", f"Expected scaleanchor='x', got {aspect_info['scaleanchor']}"
         assert aspect_info["scaleratio"] == 1, f"Expected scaleratio=1, got {aspect_info['scaleratio']}"
         assert 0.99 <= aspect_info["ratio"] <= 1.01, f"Nyquist pixel ratio not 1:1: {aspect_info['ratio']}"
+        assert aspect_info["outsideCount"] == 0, f"Found trace points outside axis ranges with Equal axes ON: {aspect_info['outsidePoints']}"
+
         if imported_r01:
             # T01 has negative data points in 04_PEIS, so axes start below data with small pad
             assert aspect_info["xMin"] <= 0.0, f"Expected xMin <= 0 for T01 with negative data, got {aspect_info['xMin']}"
             assert aspect_info["yMin"] <= 0.0, f"Expected yMin <= 0 for T01 with negative data, got {aspect_info['yMin']}"
+            # Ensure the -Z'' peak (~770 Ohm) is fully covered (not clipped at 600 Ohm)
+            assert aspect_info["yMax"] >= 770.0, f"Expected yMax >= 770 Ohm, got {aspect_info['yMax']}"
         else:
             assert aspect_info["xMin"] >= -1e-4, f"X axis does not start at 0: {aspect_info['xMin']}"
             assert aspect_info["yMin"] >= -1e-4, f"Y axis does not start at 0: {aspect_info['yMin']}"
+
+        # Test toggling Equal axes OFF: each axis fits its own data, no points outside
+        equal_axes_chk = page.locator(".kabal-eis-card .kabal-eis-equal-axes-chk input[type='checkbox']").first
+        expect(equal_axes_chk).to_be_visible(timeout=5000)
+        equal_axes_chk.uncheck()
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        aspect_info_off = plot_loc.evaluate(
+            """(gd) => {
+                if (!gd || !gd._fullLayout) return null;
+                const xa = gd._fullLayout.xaxis;
+                const ya = gd._fullLayout.yaxis;
+                let outsideCount = 0;
+                const outsidePoints = [];
+                if (gd.data) {
+                    for (const tr of gd.data) {
+                        if (tr.x && tr.y && tr.mode && tr.mode.includes('lines')) {
+                            for (let i = 0; i < tr.x.length; i++) {
+                                const x = tr.x[i];
+                                const y = tr.y[i];
+                                if (Number.isFinite(x) && Number.isFinite(y)) {
+                                    if (x < xa.range[0] - 1e-3 || x > xa.range[1] + 1e-3 ||
+                                        y < ya.range[0] - 1e-3 || y > ya.range[1] + 1e-3) {
+                                        outsideCount++;
+                                        if (outsidePoints.length < 5) {
+                                            outsidePoints.push({trace: tr.name, x: x, y: y});
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return {
+                    xMin: xa.range[0],
+                    xMax: xa.range[1],
+                    yMin: ya.range[0],
+                    yMax: ya.range[1],
+                    outsideCount: outsideCount,
+                    outsidePoints: outsidePoints
+                };
+            }"""
+        )
+        assert aspect_info_off["outsideCount"] == 0, f"Trace points outside axis ranges with Equal axes OFF: {aspect_info_off['outsidePoints']}"
+
+        # Toggle Equal axes back ON
+        equal_axes_chk.check()
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+        # Test Exclude Z' < 0 toggle if T01 is imported
+        if imported_r01:
+            exclude_neg_chk = page.locator(".kabal-eis-card .kabal-eis-exclude-neg-chk input[type='checkbox']").first
+            expect(exclude_neg_chk).to_be_visible(timeout=5000)
+            exclude_neg_chk.check()
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+
+            x_min_excluded = plot_loc.evaluate("gd => gd._fullLayout.xaxis.range[0]")
+            assert x_min_excluded >= -1e-4, f"Expected xMin >= 0 when Exclude Z' < 0 is ON, got {x_min_excluded}"
+
+            # Restore Exclude Z' < 0 to OFF
+            exclude_neg_chk.uncheck()
+            page.wait_for_timeout(300)
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         # Default frequency marker mode is None
         default_ann_count = plot_loc.evaluate("(gd) => (gd.layout && gd.layout.annotations) ? gd.layout.annotations.length : 0")

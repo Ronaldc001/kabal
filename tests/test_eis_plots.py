@@ -437,3 +437,102 @@ def test_frequency_label_collision_avoidance_and_filtering():
         assert ann.y >= fig_all.layout.yaxis.range[0]
         assert ann.y <= fig_all.layout.yaxis.range[1]
 
+
+def test_nyquist_equal_axes_on_and_off_and_no_clipping():
+    """Verify that Equal axes ON extends range without clipping (e.g. 770 Ohm peak), and OFF fits independently."""
+    # Data spans x: [10, 1150], y: [0, 770]
+    x_data = np.linspace(10.0, 1150.0, 100)
+    y_data = 770.0 * np.sin(np.pi * (x_data - 10.0) / 1140.0)
+
+    df_pts = pd.DataFrame({
+        "point_index": range(len(x_data)),
+        "freq_Hz": np.logspace(6, -1, len(x_data)).astype(np.float32),
+        "z_re_Ohm": x_data.astype(np.float32),
+        "minus_z_im_Ohm": y_data.astype(np.float32),
+    })
+    spectra = [{"label": "T01 Spectrum", "points_df": df_pts}]
+
+    # 1. Equal axes = True (Default)
+    fig_eq = build_nyquist_figure(spectra, equal_axes=True, show_markers=False)
+    x_rng = fig_eq.layout.xaxis.range
+    y_rng = fig_eq.layout.yaxis.range
+
+    assert x_rng[0] == 0.0
+    assert y_rng[0] == 0.0
+    # Both axes cover full data without clipping
+    assert x_rng[1] >= 1150.0
+    assert y_rng[1] >= 770.0, f"Expected y_rng[1] >= 770.0 (no clipping), got {y_rng[1]}"
+    assert fig_eq.layout.yaxis.scaleanchor == "x"
+    assert fig_eq.layout.yaxis.scaleratio == 1
+
+    # Check 1:1 pixel aspect within 1% based on computed layout spans and default inner dimensions
+    # Inner dimensions for 500x500: w = 500 - 90 = 410, h = 500 - 80 = 420
+    px_x = 410.0 / (x_rng[1] - x_rng[0])
+    px_y = 420.0 / (y_rng[1] - y_rng[0])
+    assert pytest.approx(px_x / px_y, rel=0.01) == 1.0
+
+    # 2. Equal axes = False
+    fig_indep = build_nyquist_figure(spectra, equal_axes=False, show_markers=False)
+    x_indep = fig_indep.layout.xaxis.range
+    y_indep = fig_indep.layout.yaxis.range
+
+    assert x_indep[0] == 0.0
+    assert y_indep[0] == 0.0
+    # Each axis fits its own required data + 3% pad
+    assert x_indep[1] == pytest.approx(1150.0 * 1.03, rel=0.01)
+    assert y_indep[1] == pytest.approx(770.0 * 1.03, rel=0.01)
+    assert fig_indep.layout.yaxis.scaleanchor is None
+
+
+def test_nyquist_exclude_negative_z_re_toggle():
+    """Verify that Exclude Z' < 0 toggle ignores negative outliers when computing auto ranges."""
+    x_data = np.array([-1100.0, 20.0, 50.0, 200.0, 600.0])
+    y_data = np.array([1020.0, 10.0, 50.0, 150.0, 0.0])
+
+    df_pts = pd.DataFrame({
+        "point_index": range(len(x_data)),
+        "freq_Hz": np.array([4.4e6, 1e5, 1e4, 1e2, 1.0], dtype=np.float32),
+        "z_re_Ohm": x_data.astype(np.float32),
+        "minus_z_im_Ohm": y_data.astype(np.float32),
+    })
+    spectra = [{"label": "Outlier Spectrum", "points_df": df_pts}]
+
+    # When Exclude Z' < 0 is OFF (default): range accommodates negative data
+    fig_keep = build_nyquist_figure(spectra, exclude_negative_z_re=False, equal_axes=False)
+    assert fig_keep.layout.xaxis.range[0] < -1100.0
+
+    # When Exclude Z' < 0 is ON: range starts at 0, ignoring negative data for bounds
+    fig_excl = build_nyquist_figure(spectra, exclude_negative_z_re=True, equal_axes=False)
+    assert fig_excl.layout.xaxis.range[0] == 0.0
+    assert fig_excl.layout.xaxis.range[1] == pytest.approx(600.0 * 1.03, rel=0.01)
+
+
+def test_eis_spectrum_timeline_labels_gcpl_steps():
+    """Verify label derivation with GCPL step ends (discharge and charge) on timeline."""
+    specs = [
+        EISSpectrum(spectrum_id="s0", dataset_id="d1", spectrum_index=0, cycle=1, time_s=57602.0, e_dc_V=1.67, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s1", dataset_id="d2", spectrum_index=0, cycle=1, time_s=149822.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s2", dataset_id="d3", spectrum_index=0, cycle=1, time_s=253575.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s3", dataset_id="d2", spectrum_index=1, cycle=2, time_s=357728.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s4", dataset_id="d3", spectrum_index=1, cycle=2, time_s=460611.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+    ]
+
+    # Cycle step ends: first active step of cycle 1 ends at 146219 s, second step of cycle 1 at 249973 s
+    # first step of cycle 2 at 354125 s, second step of cycle 2 at 457008 s
+    cycle_step_ends = {
+        1: 146219.0,
+        2: 354125.0,
+    }
+
+    labels = derive_eis_spectrum_labels(
+        spectra=specs,
+        cycle_end_times=cycle_step_ends,
+    )
+
+    assert labels["s0"] == "Before cycling · 1.67 V"
+    assert labels["s1"] == "After cycle 1 · -0.54 V"
+    assert labels["s2"] == "After cycle 1 · 2.18 V"
+    assert labels["s3"] == "After cycle 2 · -0.54 V"
+    assert labels["s4"] == "After cycle 2 · 2.18 V"
+
+

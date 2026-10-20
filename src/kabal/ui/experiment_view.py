@@ -256,6 +256,36 @@ EXP_PLOT_WRAPPER_CSS = """
 }
 """
 
+EIS_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-eis-wrapper), .kabal-eis-wrapper {
+  position: relative !important;
+  aspect-ratio: 1 / 1 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  flex-shrink: 0 !important;
+  margin: 0 auto !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+:host > *, .kabal-eis-wrapper > * {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+:host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
+.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  overflow: visible !important;
+}
+"""
+
 
 class ExpandBridge(pn.reactive.ReactiveHTML):
     """Client-side JS bridge to capture Esc key and trigger Python collapse action."""
@@ -355,6 +385,8 @@ class ExperimentView:
         self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
         self.eis_freq_label_on: str = "First spectrum only"  # "First spectrum only", "All shown spectra"
         self.eis_max_z_re: float | None = None
+        self.eis_equal_axes: bool = True
+        self.eis_exclude_negative_z_re: bool = False
         self._eis_derived_labels: dict[str, str] = {}
         self.eis_freq_markers: str = "every decade"
         self.eis_show_markers: bool = True
@@ -1745,6 +1777,18 @@ class ExperimentView:
             value=self.eis_normalize_area,
             margin=0,
         )
+        self._exp_eis_equal_axes_chk = pn.widgets.Checkbox(
+            name="Equal axes (1:1)",
+            value=self.eis_equal_axes,
+            margin=0,
+            css_classes=["kabal-eis-equal-axes-chk"],
+        )
+        self._exp_eis_exclude_neg_chk = pn.widgets.Checkbox(
+            name="Exclude Z′ < 0 points",
+            value=self.eis_exclude_negative_z_re,
+            margin=0,
+            css_classes=["kabal-eis-exclude-neg-chk"],
+        )
         self._exp_eis_max_z_input = pn.widgets.TextInput(
             name="Max Z′ (Ω)",
             value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
@@ -1886,10 +1930,34 @@ class ExperimentView:
                 self._updating_view_controls = False
             run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
 
+        def _on_exp_eis_equal_axes_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_equal_axes = bool(e.new)
+            self._updating_view_controls = True
+            try:
+                self._card_eis_equal_axes_chk.value = self.eis_equal_axes
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating axis scaling…")
+
+        def _on_exp_eis_exclude_neg_val(e: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_exclude_negative_z_re = bool(e.new)
+            self._updating_view_controls = True
+            try:
+                self._card_eis_exclude_neg_chk.value = self.eis_exclude_negative_z_re
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating range filtering…")
+
         self._exp_eis_type_btn.param.watch(_on_exp_eis_type_val, "value")
         self._exp_eis_mode_btn.param.watch(_on_exp_eis_mode_val, "value")
         self._exp_eis_pick_input.param.watch(_on_exp_eis_pick_val, "value")
         self._exp_eis_area_checkbox.param.watch(_on_exp_eis_area_val, "value")
+        self._exp_eis_equal_axes_chk.param.watch(_on_exp_eis_equal_axes_val, "value")
+        self._exp_eis_exclude_neg_chk.param.watch(_on_exp_eis_exclude_neg_val, "value")
         self._exp_eis_max_z_input.param.watch(_on_exp_eis_max_z_val, "value")
         self._exp_eis_freq_mode_sel.param.watch(_on_exp_eis_freq_mode_val, "value")
         self._exp_eis_custom_freq_input.param.watch(_on_exp_eis_custom_freq_val, "value")
@@ -1923,10 +1991,18 @@ class ExperimentView:
                     "margin": "auto",
                 }
             else:
+                is_eis_exp = (self.expanded_plot_key == "eis")
+                ratio = "1 / 1" if is_eis_exp else "4 / 3"
+                if is_eis_exp:
+                    w_str = "min(calc(100vw - 360px), calc(100vh - 40px))"
+                    h_str = "min(calc(100vh - 40px), calc(100vw - 360px))"
+                else:
+                    w_str = "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))"
+                    h_str = "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))"
                 self._expanded_plot_wrapper.styles = {
-                    "aspect-ratio": "4 / 3",
-                    "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
-                    "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
+                    "aspect-ratio": ratio,
+                    "width": w_str,
+                    "height": h_str,
                     "max-width": "100%",
                     "max-height": "100%",
                     "display": "flex",
@@ -1949,6 +2025,8 @@ class ExperimentView:
             self._exp_eis_stepper_box,
             self._exp_eis_pick_input,
             self._exp_eis_area_checkbox,
+            self._exp_eis_equal_axes_chk,
+            self._exp_eis_exclude_neg_chk,
             self._exp_eis_max_z_input,
             self._exp_eis_freq_mode_sel,
             self._exp_eis_custom_freq_input,
@@ -2051,6 +2129,8 @@ class ExperimentView:
                         self._exp_eis_mode_btn.value = self.eis_spectrum_mode
                         self._exp_eis_pick_input.value = self.eis_pick_spec
                         self._exp_eis_area_checkbox.value = self.eis_normalize_area
+                        self._exp_eis_equal_axes_chk.value = self.eis_equal_axes
+                        self._exp_eis_exclude_neg_chk.value = self.eis_exclude_negative_z_re
                         self._exp_eis_max_z_input.value = "" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}"
                         self._exp_eis_freq_mode_sel.value = self.eis_freq_marker_mode
                         self._exp_eis_custom_freq_input.value = self.eis_freq_custom_list
@@ -2061,7 +2141,17 @@ class ExperimentView:
                     self._exp_eis_pick_input.visible = (self.eis_spectrum_mode == "Pick...")
                     self._sync_eis_freq_visibility()
                     self._sync_eis_stepper_labels()
+                    self._expanded_plot_wrapper.styles.update({
+                        "aspect-ratio": "1 / 1",
+                        "width": "min(calc(100vw - 360px), calc(100vh - 40px))",
+                        "height": "min(calc(100vh - 40px), calc(100vw - 360px))",
+                    })
                 else:
+                    self._expanded_plot_wrapper.styles.update({
+                        "aspect-ratio": "4 / 3",
+                        "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
+                        "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
+                    })
                     self._updating_view_controls = True
                     try:
                         self._exp_cycle_mode_btn.value = self.cycle_mode
@@ -2505,6 +2595,48 @@ class ExperimentView:
 
         self._card_eis_area_checkbox.param.watch(_on_eis_area, "value")
 
+        self._card_eis_equal_axes_chk = pn.widgets.Checkbox(
+            name="Equal axes",
+            value=self.eis_equal_axes,
+            margin=(4, 0, 0, 0),
+            css_classes=["kabal-eis-equal-axes-chk"],
+        )
+
+        def _on_eis_equal_axes(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_equal_axes = bool(event.new)
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_equal_axes_chk"):
+                    self._exp_eis_equal_axes_chk.value = self.eis_equal_axes
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating axis scaling…")
+
+        self._card_eis_equal_axes_chk.param.watch(_on_eis_equal_axes, "value")
+
+        self._card_eis_exclude_neg_chk = pn.widgets.Checkbox(
+            name="Exclude Z′ < 0",
+            value=self.eis_exclude_negative_z_re,
+            margin=(4, 0, 0, 0),
+            css_classes=["kabal-eis-exclude-neg-chk"],
+        )
+
+        def _on_eis_exclude_neg(event: Any) -> None:
+            if self._updating_view_controls:
+                return
+            self.eis_exclude_negative_z_re = bool(event.new)
+            self._updating_view_controls = True
+            try:
+                if hasattr(self, "_exp_eis_exclude_neg_chk"):
+                    self._exp_eis_exclude_neg_chk.value = self.eis_exclude_negative_z_re
+            finally:
+                self._updating_view_controls = False
+            run_busy(lambda: self._render_eis_plot(), label="Updating range filtering…")
+
+        self._card_eis_exclude_neg_chk.param.watch(_on_eis_exclude_neg, "value")
+
         self._card_eis_max_z_input = pn.widgets.TextInput(
             name="Max Z′ (Ω)",
             value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
@@ -2615,6 +2747,8 @@ class ExperimentView:
         has_markers = (self.eis_freq_marker_mode != "None")
 
         if hasattr(self, "_card_eis_freq_mode_sel"):
+            self._card_eis_equal_axes_chk.visible = is_nyquist
+            self._card_eis_exclude_neg_chk.visible = is_nyquist
             self._card_eis_max_z_input.visible = is_nyquist
             self._card_eis_freq_mode_sel.visible = is_nyquist
             self._card_eis_custom_freq_input.visible = is_nyquist and is_custom
@@ -2622,6 +2756,8 @@ class ExperimentView:
             self._card_eis_save_markers_btn.visible = is_nyquist
 
         if hasattr(self, "_exp_eis_freq_mode_sel"):
+            self._exp_eis_equal_axes_chk.visible = is_nyquist
+            self._exp_eis_exclude_neg_chk.visible = is_nyquist
             self._exp_eis_freq_mode_sel.visible = is_nyquist
             self._exp_eis_custom_freq_input.visible = is_nyquist and is_custom
             self._exp_eis_freq_label_on_sel.visible = is_nyquist and has_markers
@@ -2734,6 +2870,8 @@ class ExperimentView:
             self._card_eis_stepper_box,
             self._card_eis_pick_input,
             self._card_eis_area_checkbox,
+            self._card_eis_equal_axes_chk,
+            self._card_eis_exclude_neg_chk,
             self._card_eis_max_z_input,
             self._card_eis_freq_mode_sel,
             self._card_eis_custom_freq_input,
@@ -2749,10 +2887,10 @@ class ExperimentView:
             self._eis_loading,
             self._eis_pane,
             sizing_mode="stretch_width",
-            css_classes=["kabal-plot-wrapper"],
-            stylesheets=[EXP_PLOT_WRAPPER_CSS],
+            css_classes=["kabal-plot-wrapper", "kabal-eis-wrapper"],
+            stylesheets=[EIS_PLOT_WRAPPER_CSS],
             styles={
-                "aspect-ratio": "4 / 3",
+                "aspect-ratio": "1 / 1",
                 "width": "100%",
                 "max-width": "100%",
                 "margin": "0 auto",
@@ -2818,12 +2956,33 @@ class ExperimentView:
             if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
                 for c_num, grp in ts_df.groupby("cycle"):
                     if c_num > 0:
-                        cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+                        active = grp[grp["current_A"].abs() > 1e-6] if "current_A" in grp.columns else grp
+                        if not active.empty:
+                            if "half_cycle" in active.columns and len(active["half_cycle"].unique()) > 1:
+                                first_hc = active["half_cycle"].iloc[0]
+                                first_step_end = float(active[active["half_cycle"] == first_hc]["time_s"].max())
+                                cycle_end_times[int(c_num)] = first_step_end
+                            else:
+                                cycle_end_times[int(c_num)] = float(active["time_s"].max())
+                        else:
+                            cycle_end_times[int(c_num)] = float(grp["time_s"].max())
 
-        spectrum_start_times = {
-            s.spectrum_id: time_offsets.get(s.dataset_id, 0.0) + float(s.time_s or 0.0)
-            for s in self.eis_spectra
-        }
+        spectrum_start_times = {}
+        for s in self.eis_spectra:
+            offset = time_offsets.get(s.dataset_id, 0.0)
+            if offset == 0.0 and self.catalog:
+                ds = self.catalog.get_dataset(s.dataset_id)
+                if ds and ds.get("header_extra"):
+                    m_dt_str = ds["header_extra"].get("started") or ds["header_extra"].get("acquisition_started_on") or ds["header_extra"].get("timestamp")
+                    exp_dt_str = exp.get("start_date") or exp.get("acquisition_started_on")
+                    if m_dt_str and exp_dt_str:
+                        from kabal.core.linking import parse_datetime_flexible
+
+                        m_dt = parse_datetime_flexible(m_dt_str)
+                        exp_dt = parse_datetime_flexible(exp_dt_str)
+                        if m_dt and exp_dt and m_dt > exp_dt and float(s.time_s or 0.0) < 1000.0:
+                            offset = (m_dt - exp_dt).total_seconds()
+            spectrum_start_times[s.spectrum_id] = offset + float(s.time_s or 0.0)
 
         self._eis_derived_labels = derive_eis_spectrum_labels(
             spectra=self.eis_spectra,
@@ -2877,7 +3036,8 @@ class ExperimentView:
 
         cycle_key = (
             f"{self.eis_spectrum_mode}:{self.eis_current_single_idx}:{self.eis_pick_spec}:"
-            f"{self.eis_freq_marker_mode}:{self.eis_freq_label_on}:{self.eis_max_z_re}"
+            f"{self.eis_freq_marker_mode}:{self.eis_freq_label_on}:{self.eis_max_z_re}:"
+            f"{self.eis_equal_axes}:{self.eis_exclude_negative_z_re}"
         )
         uirevision = f"{self.active_experiment_id}|eis|{self.eis_plot_type}|{cycle_key}|{self.eis_normalize_area}"
 
@@ -2891,6 +3051,8 @@ class ExperimentView:
                 custom_frequency_markers=self.eis_freq_custom_list,
                 frequency_label_on=self.eis_freq_label_on,
                 max_z_re=self.eis_max_z_re,
+                equal_axes=self.eis_equal_axes,
+                exclude_negative_z_re=self.eis_exclude_negative_z_re,
                 show_grid=self.show_grid,
                 uirevision=uirevision,
             )

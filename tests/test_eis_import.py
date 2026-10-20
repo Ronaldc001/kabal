@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from kabal.core.parsers import parse_file
@@ -15,7 +16,117 @@ DATA_DIR = Path("tests/data")
 OCV_MPR = DATA_DIR / "mpr_settings" / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_01_OCV_C10.mpr"
 PEIS_MPR = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__02_PEIS_C04.mpr"
 PEIS_MPT = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpt"
+PEIS_COMPANION_MPR = DATA_DIR / "local_mpr" / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpr"
 EMPTY_PEIS_MPR = DATA_DIR / "local_mpr" / "1-1M V2S3 Li2S" / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_09_PEIS_C10.mpr"
+
+
+def test_column_map_reconciliation_174_177_vs_step_0():
+    """Verify reconciliation of column IDs 174-177 between Step 0 (OCV/GCPL) and PEIS."""
+    import galvani.BioLogic as bl
+
+    # ID 174 in default galvani is <Ewe>/V
+    assert bl.VMPdata_colID_dtype_map[174][0] == "<Ewe>/V"
+
+    # Contextual check: non-PEIS column list without PEIS keys (32, 33, 34) keeps 174 as <Ewe>/V
+    from kabal.core.parsers.biologic_mpr import _contextual_vmp_dtype_from_colIDs
+
+    dtype_non_eis, _ = _contextual_vmp_dtype_from_colIDs([4, 174])
+    assert "time/s" in dtype_non_eis.names
+    assert "<Ewe>/V" in dtype_non_eis.names
+    assert "Phase(Zwe-ce)/deg" not in dtype_non_eis.names
+
+    # Contextual check: PEIS column list with ID 32 context-switches 174-177 and 215 correctly
+    dtype_eis, _ = _contextual_vmp_dtype_from_colIDs([32, 37, 38, 77, 174, 175, 176, 177, 215])
+    assert "freq/Hz" in dtype_eis.names
+    assert "Re(Z)/Ohm" in dtype_eis.names
+    assert "-Im(Z)/Ohm" in dtype_eis.names
+    assert "<Ewe>/V" in dtype_eis.names
+    assert "Phase(Zwe-ce)/deg" in dtype_eis.names
+    assert "|Zwe-ce|/Ohm" in dtype_eis.names
+    assert "Re(Zwe-ce)/Ohm" in dtype_eis.names
+    assert "-Im(Zwe-ce)/Ohm" in dtype_eis.names
+    assert "<Ece>/V" in dtype_eis.names
+
+    # Verify global map remains clean after contextual call
+    assert bl.VMPdata_colID_dtype_map[174][0] == "<Ewe>/V"
+
+
+def test_point_by_point_mpr_vs_mpt():
+    """Numerical equivalence test between companion PEIS .mpr and .mpt files."""
+    if not PEIS_MPT.exists():
+        pytest.skip(f"Companion MPT not found: {PEIS_MPT}")
+    if not PEIS_COMPANION_MPR.exists():
+        pytest.skip(f"Companion MPR not found: {PEIS_COMPANION_MPR}")
+
+    _, meta_mpr, _ = parse_file(PEIS_COMPANION_MPR)
+    _, meta_mpt, _ = parse_file(PEIS_MPT)
+
+    assert meta_mpr.eis_spectra is not None
+    assert meta_mpt.eis_spectra is not None
+    assert len(meta_mpr.eis_spectra) == len(meta_mpt.eis_spectra) == 3
+
+    for idx in range(3):
+        spec_r, df_r = meta_mpr.eis_spectra[idx]
+        spec_t, df_t = meta_mpt.eis_spectra[idx]
+
+        assert spec_r.point_count == spec_t.point_count == 205
+        assert len(df_r) == len(df_t) == 205
+
+        # Re(Z) and -Im(Z) must match to machine precision
+        re_diff = np.max(np.abs(df_r["z_re_Ohm"].to_numpy() - df_t["z_re_Ohm"].to_numpy()))
+        im_diff = np.max(np.abs(df_r["minus_z_im_Ohm"].to_numpy() - df_t["minus_z_im_Ohm"].to_numpy()))
+        assert re_diff == pytest.approx(0.0, abs=1e-5), f"Re(Z) mismatch in sweep {idx}: {re_diff}"
+        assert im_diff == pytest.approx(0.0, abs=1e-5), f"-Im(Z) mismatch in sweep {idx}: {im_diff}"
+
+        # Frequency relative tolerance
+        freq_rel_diff = np.max(
+            np.abs(df_r["freq_Hz"].to_numpy() - df_t["freq_Hz"].to_numpy()) / df_t["freq_Hz"].to_numpy()
+        )
+        assert freq_rel_diff < 1e-4, f"Frequency mismatch in sweep {idx}: {freq_rel_diff}"
+
+
+def test_phase_sign_and_derived_accuracy(tmp_path: Path):
+    """Test EIS phase sign convention (capacitive is negative) and derived |Z|/phase accuracy."""
+    import galvani
+
+    if not PEIS_MPR.exists():
+        pytest.skip(f"PEIS MPR not found: {PEIS_MPR}")
+
+    # Read raw galvani record array
+    mpr = galvani.MPRfile(str(PEIS_MPR))
+    raw = mpr.data
+    re_z = raw["Re(Z)/Ohm"].astype(np.float32)
+    minus_im_z = raw["-Im(Z)/Ohm"].astype(np.float32)
+    raw_mod = raw["|Z|/Ohm"].astype(np.float32)
+    raw_phase = raw["Phase(Z)/deg"].astype(np.float32)
+
+    # 1. Sign check: capacitive impedance (-Z'' > 0) has negative phase
+    cap_mask = (minus_im_z > 0) & (re_z > 0)
+    assert np.any(cap_mask), "Expected capacitive data points in sample spectrum"
+    assert (raw_phase[cap_mask] < 0).all(), "Capacitive phase must be negative"
+
+    # 2. Derived accuracy in catalog: check formula matches BioLogic raw data within float32 tolerance
+    db_path = tmp_path / "phase_test.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    cat = CatalogManager(db)
+    srv = ImportService(db, cat)
+
+    res = srv.import_files([PEIS_MPR])
+    assert len(res.imported_files) == 1
+    exp_id = res.imported_experiment_ids[0]
+
+    specs = cat.get_experiment_eis_spectra(exp_id)
+    assert len(specs) == 1
+    pts = cat.get_eis_points(specs[0].spectrum_id)
+
+    # Compare derived columns
+    mod_diff = np.max(np.abs(pts["z_mod_Ohm"].to_numpy() - raw_mod))
+    phase_diff = np.max(np.abs(pts["phase_deg"].to_numpy() - raw_phase))
+
+    assert mod_diff < 1e-4, f"Derived |Z| differs from BioLogic stored: {mod_diff}"
+    assert phase_diff < 1e-4, f"Derived phase differs from BioLogic stored: {phase_diff}"
+
+    db.close()
 
 
 def test_contextual_column_174_mapping():

@@ -511,6 +511,9 @@ class CompareView:
         self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
         self.eis_freq_label_on: str = "First spectrum only"
         self.eis_freq_markers: str = "every decade"
+        self.eis_equal_axes: bool = True
+        self.eis_exclude_negative_z_re: bool = False
+        self.eis_max_z_re: float | None = None
         if self.catalog:
             try:
                 saved_mode = self.catalog.get_meta("eis_freq_marker_mode")
@@ -1388,6 +1391,7 @@ class CompareView:
             margin=0,
         )
 
+        aspect_ratio_str = "1 / 1" if focus_target == "Nyquist" else "4 / 3"
         plot_wrapper = pn.Column(
             loading_pane,
             plot_pane,
@@ -1395,7 +1399,7 @@ class CompareView:
             css_classes=["kabal-dashboard-plot-wrapper"],
             stylesheets=[DASHBOARD_PLOT_WRAPPER_CSS],
             styles={
-                "aspect-ratio": "4 / 3",
+                "aspect-ratio": aspect_ratio_str,
                 "width": "100%",
                 "max-width": "100%",
                 "height": "auto",
@@ -1720,11 +1724,56 @@ class CompareView:
 
         self._compare_eis_area_checkbox.param.watch(_on_cmp_area, "value")
 
+        self._compare_eis_equal_axes_chk = pn.widgets.Checkbox(
+            name="Equal axes",
+            value=self.eis_equal_axes,
+            margin=0,
+            css_classes=["kabal-eis-equal-axes-chk"],
+        )
+
+        def _on_cmp_equal_axes(event: Any) -> None:
+            self.eis_equal_axes = bool(event.new)
+            run_busy(lambda: self._render_one_plot(), label="Updating axis scaling…")
+
+        self._compare_eis_equal_axes_chk.param.watch(_on_cmp_equal_axes, "value")
+
+        self._compare_eis_exclude_neg_chk = pn.widgets.Checkbox(
+            name="Exclude Z′ < 0",
+            value=self.eis_exclude_negative_z_re,
+            margin=0,
+            css_classes=["kabal-eis-exclude-neg-chk"],
+        )
+
+        def _on_cmp_exclude_neg(event: Any) -> None:
+            self.eis_exclude_negative_z_re = bool(event.new)
+            run_busy(lambda: self._render_one_plot(), label="Updating range filtering…")
+
+        self._compare_eis_exclude_neg_chk.param.watch(_on_cmp_exclude_neg, "value")
+
+        self._compare_eis_max_z_input = pn.widgets.TextInput(
+            name="Max Z′ (Ω)",
+            value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
+            placeholder="Auto",
+            width=90,
+            margin=0,
+        )
+
+        def _on_cmp_max_z(event: Any) -> None:
+            val_str = (event.new or "").strip()
+            try:
+                val = float(val_str) if val_str else None
+                self.eis_max_z_re = val if (val is not None and val > 0) else None
+            except ValueError:
+                self.eis_max_z_re = None
+            run_busy(lambda: self._render_one_plot(), label="Updating Zoom…")
+
+        self._compare_eis_max_z_input.param.watch(_on_cmp_max_z, "value")
+
         self._compare_eis_freq_input = pn.widgets.TextInput(
             name="Frequency markers",
             value=self.eis_freq_markers,
             placeholder="every decade",
-            width=200,
+            width=180,
             margin=0,
         )
 
@@ -1736,6 +1785,9 @@ class CompareView:
 
         self._one_nyquist_row = pn.Row(
             self._compare_eis_area_checkbox,
+            self._compare_eis_equal_axes_chk,
+            self._compare_eis_exclude_neg_chk,
+            self._compare_eis_max_z_input,
             self._compare_eis_freq_input,
             sizing_mode="stretch_width",
             styles={"align-items": "center", "flex-wrap": "wrap", "gap": "16px"},
@@ -2237,12 +2289,33 @@ class CompareView:
                     if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
                         for c_num, grp in ts_df.groupby("cycle"):
                             if c_num > 0:
-                                cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+                                active = grp[grp["current_A"].abs() > 1e-6] if "current_A" in grp.columns else grp
+                                if not active.empty:
+                                    if "half_cycle" in active.columns and len(active["half_cycle"].unique()) > 1:
+                                        first_hc = active["half_cycle"].iloc[0]
+                                        first_step_end = float(active[active["half_cycle"] == first_hc]["time_s"].max())
+                                        cycle_end_times[int(c_num)] = first_step_end
+                                    else:
+                                        cycle_end_times[int(c_num)] = float(active["time_s"].max())
+                                else:
+                                    cycle_end_times[int(c_num)] = float(grp["time_s"].max())
 
-                spectrum_start_times = {
-                    s.spectrum_id: time_offsets.get(s.dataset_id, 0.0) + float(s.time_s or 0.0)
-                    for s in specs
-                }
+                spectrum_start_times = {}
+                for s in specs:
+                    offset = time_offsets.get(s.dataset_id, 0.0)
+                    if offset == 0.0 and self.catalog:
+                        ds = self.catalog.get_dataset(s.dataset_id)
+                        if ds and ds.get("header_extra"):
+                            m_dt_str = ds["header_extra"].get("started") or ds["header_extra"].get("acquisition_started_on") or ds["header_extra"].get("timestamp")
+                            exp_dt_str = exp_meta.get("start_date") or exp_meta.get("acquisition_started_on")
+                            if m_dt_str and exp_dt_str:
+                                from kabal.core.linking import parse_datetime_flexible
+
+                                m_dt = parse_datetime_flexible(m_dt_str)
+                                exp_dt = parse_datetime_flexible(exp_dt_str)
+                                if m_dt and exp_dt and m_dt > exp_dt and float(s.time_s or 0.0) < 1000.0:
+                                    offset = (m_dt - exp_dt).total_seconds()
+                    spectrum_start_times[s.spectrum_id] = offset + float(s.time_s or 0.0)
 
                 derived_labels = derive_eis_spectrum_labels(
                     spectra=specs,
@@ -2295,6 +2368,9 @@ class CompareView:
                     frequency_marker_mode=self.eis_freq_marker_mode,
                     custom_frequency_markers=self.eis_freq_custom_list,
                     frequency_label_on=self.eis_freq_label_on,
+                    max_z_re=self.eis_max_z_re,
+                    equal_axes=self.eis_equal_axes,
+                    exclude_negative_z_re=self.eis_exclude_negative_z_re,
                     show_markers=False,
                     show_grid=self.show_grid,
                     uirevision=f"{uirevision}|eis",
@@ -2403,12 +2479,33 @@ class CompareView:
                     if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
                         for c_num, grp in ts_df.groupby("cycle"):
                             if c_num > 0:
-                                cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+                                active = grp[grp["current_A"].abs() > 1e-6] if "current_A" in grp.columns else grp
+                                if not active.empty:
+                                    if "half_cycle" in active.columns and len(active["half_cycle"].unique()) > 1:
+                                        first_hc = active["half_cycle"].iloc[0]
+                                        first_step_end = float(active[active["half_cycle"] == first_hc]["time_s"].max())
+                                        cycle_end_times[int(c_num)] = first_step_end
+                                    else:
+                                        cycle_end_times[int(c_num)] = float(active["time_s"].max())
+                                else:
+                                    cycle_end_times[int(c_num)] = float(grp["time_s"].max())
 
-                spectrum_start_times = {
-                    s.spectrum_id: time_offsets.get(s.dataset_id, 0.0) + float(s.time_s or 0.0)
-                    for s in specs
-                }
+                spectrum_start_times = {}
+                for s in specs:
+                    offset = time_offsets.get(s.dataset_id, 0.0)
+                    if offset == 0.0 and self.catalog:
+                        ds = self.catalog.get_dataset(s.dataset_id)
+                        if ds and ds.get("header_extra"):
+                            m_dt_str = ds["header_extra"].get("started") or ds["header_extra"].get("acquisition_started_on") or ds["header_extra"].get("timestamp")
+                            exp_dt_str = exp_meta.get("start_date") or exp_meta.get("acquisition_started_on")
+                            if m_dt_str and exp_dt_str:
+                                from kabal.core.linking import parse_datetime_flexible
+
+                                m_dt = parse_datetime_flexible(m_dt_str)
+                                exp_dt = parse_datetime_flexible(exp_dt_str)
+                                if m_dt and exp_dt and m_dt > exp_dt and float(s.time_s or 0.0) < 1000.0:
+                                    offset = (m_dt - exp_dt).total_seconds()
+                    spectrum_start_times[s.spectrum_id] = offset + float(s.time_s or 0.0)
 
                 derived_labels = derive_eis_spectrum_labels(
                     spectra=specs,
@@ -2461,6 +2558,9 @@ class CompareView:
                     frequency_marker_mode=self.eis_freq_marker_mode,
                     custom_frequency_markers=self.eis_freq_custom_list,
                     frequency_label_on=self.eis_freq_label_on,
+                    max_z_re=self.eis_max_z_re,
+                    equal_axes=self.eis_equal_axes,
+                    exclude_negative_z_re=self.eis_exclude_negative_z_re,
                     show_markers=True,
                     show_grid=self.show_grid,
                     uirevision=f"{uirevision}|eis",

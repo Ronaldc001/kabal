@@ -2109,6 +2109,8 @@ def build_nyquist_figure(
     custom_frequency_markers: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz",
     frequency_label_on: str = "First spectrum only",  # "First spectrum only", "All shown spectra"
     max_z_re: float | None = None,
+    equal_axes: bool = True,
+    exclude_negative_z_re: bool = False,
     frequency_markers: str | None = None,
     show_markers: bool = True,
     show_grid: bool = False,
@@ -2121,14 +2123,13 @@ def build_nyquist_figure(
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Nyquist impedance plots.
 
-    Per Phase 9a specifications & feedback round 2:
-    1. Plot fills the card's plot area (no domain shrinking).
-       Strict 1:1 aspect ratio via range constraint:
-       - constrain="range" on both axes
-       - constraintoward="left" on xaxis, constraintoward="bottom" on yaxis
-       - scaleanchor="x", scaleratio=1 on yaxis
-       - Both axes start at 0 (small negative pad only if data < 0)
-       - Extra space goes only to the right (x) or top (y)
+    Per Phase 9a specifications & feedback round 2 & 3:
+    1. Plot fills the card's plot area (square 1:1 wrapper).
+       Strict 1:1 aspect ratio via Python-computed ranges:
+       - Cover all data + 3% pad on limiting axis, extend other axis so Ω/px is equal (1:1).
+       - Never clip data. Both axes start at 0 (or small negative pad only if data < 0).
+       - When Equal axes toggle is OFF: each axis fits its own data (starts at 0).
+       - When Exclude points with Z' < 0 is ON: auto ranges ignore points with Z' < 0.
     2. Optional max_z_re zooms high-frequency region with y following 1:1.
     3. Legend: one entry per spectrum, using 8g.4 auto legend placement (choose_legend_placement).
     4. Frequency markers:
@@ -2284,10 +2285,21 @@ def build_nyquist_figure(
             "hovertemp": hovertemp,
         })
 
-    # Compute domain-constrained axis ranges
-    if all_x and all_y:
-        raw_x_min, raw_x_max = float(min(all_x)), float(max(all_x))
-        raw_y_min, raw_y_max = float(min(all_y)), float(max(all_y))
+    # Filter points for range calculation based on exclude_negative_z_re
+    valid_pts = [
+        (x, y)
+        for x, y in zip(all_x, all_y, strict=False)
+        if (not exclude_negative_z_re or x >= 0)
+    ]
+    if not valid_pts:
+        valid_pts = list(zip(all_x, all_y, strict=False))
+
+    # Compute explicit axis ranges ensuring no data clipping and 1:1 scale
+    if valid_pts:
+        v_x = [p[0] for p in valid_pts]
+        v_y = [p[1] for p in valid_pts]
+        raw_x_min, raw_x_max = float(min(v_x)), float(max(v_x))
+        raw_y_min, raw_y_max = float(min(v_y)), float(max(v_y))
 
         # Nyquist starts at Z'=0 and -Z''=0 by default (small negative pad only if data goes below 0)
         if raw_x_min < 0:
@@ -2297,28 +2309,54 @@ def build_nyquist_figure(
             x_start = 0.0
 
         if max_z_re is not None and max_z_re > 0:
-            x_end = float(max_z_re)
-            zoom_y = [y for x, y in zip(all_x, all_y, strict=False) if x <= max_z_re * 1.05]
+            x_target_max = float(max_z_re)
+            zoom_y = [y for x, y in valid_pts if x <= max_z_re * 1.05]
             if zoom_y:
                 zoom_y_min, zoom_y_max = float(min(zoom_y)), float(max(zoom_y))
             else:
                 zoom_y_min, zoom_y_max = raw_y_min, raw_y_max
+
+            if zoom_y_min < 0:
+                y_pad_neg = max(0.5, abs(zoom_y_min) * 0.05)
+                y_start = zoom_y_min - y_pad_neg
+            else:
+                y_start = 0.0
+
+            y_pad_pos = max(1.0, (zoom_y_max - y_start) * 0.03)
+            x_range = [x_start, x_target_max]
+            y_range = [y_start, zoom_y_max + y_pad_pos]
         else:
-            x_pad_pos = max(1.0, (raw_x_max - x_start) * 0.03)
-            x_end = raw_x_max + x_pad_pos
-            zoom_y_min, zoom_y_max = raw_y_min, raw_y_max
+            x_target_max = raw_x_max
+            if raw_y_min < 0:
+                y_pad_neg = max(0.5, abs(raw_y_min) * 0.05)
+                y_start = raw_y_min - y_pad_neg
+            else:
+                y_start = 0.0
 
-        if zoom_y_min < 0:
-            y_pad_neg = max(0.5, abs(zoom_y_min) * 0.05)
-            y_start = zoom_y_min - y_pad_neg
-        else:
-            y_start = 0.0
+            # Required spans to cover data + 3% pad on max
+            x_pad_pos = max(1.0, (x_target_max - x_start) * 0.03)
+            y_pad_pos = max(1.0, (raw_y_max - y_start) * 0.03)
+            x_span_req = max(1e-6, (x_target_max - x_start) + x_pad_pos)
+            y_span_req = max(1e-6, (raw_y_max - y_start) + y_pad_pos)
 
-        y_pad_pos = max(1.0, (zoom_y_max - y_start) * 0.03)
-        y_end = zoom_y_max + y_pad_pos
+            margin_t_est = 25 if not title else 40
+            margin_r_est = 25
+            w_inner = max(100.0, float(plot_w) - 65.0 - float(margin_r_est))
+            h_inner = max(100.0, float(plot_h) - float(margin_t_est) - 55.0)
 
-        x_range = [x_start, x_end]
-        y_range = [y_start, y_end]
+            if equal_axes:
+                # Equal units per pixel on both axes (1:1)
+                scale_x = x_span_req / w_inner
+                scale_y = y_span_req / h_inner
+                scale = max(scale_x, scale_y)
+                eff_x_span = scale * w_inner
+                eff_y_span = scale * h_inner
+                x_range = [x_start, x_start + eff_x_span]
+                y_range = [y_start, y_start + eff_y_span]
+            else:
+                # Independent axis fitting: each axis fits its own data + 3% pad starting at 0
+                x_range = [x_start, x_start + x_span_req]
+                y_range = [y_start, y_start + y_span_req]
     else:
         x_range = [0.0, 100.0]
         y_range = [0.0, 100.0]
@@ -2572,47 +2610,52 @@ def build_nyquist_figure(
 
     fig.update_layout(**layout_config)
 
-    # X-Axis with Clean Laboratory mirrored styling and range constraint
-    fig.update_xaxes(
-        title={"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
-        range=x_range,
-        constrain="range",
-        constraintoward="left",
-        automargin=True,
-        mirror=True,
-        ticks="inside",
-        ticklen=tick_len,
-        tickwidth=tick_w,
-        showline=True,
-        linecolor="#000000",
-        tickcolor="#000000",
-        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
-        showgrid=show_grid,
-        gridcolor="#cbd5e1" if show_grid else None,
-        griddash="dash",
-    )
+    # X-Axis with Clean Laboratory mirrored styling
+    x_axis_kwargs: dict[str, Any] = {
+        "title": {"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        "range": x_range,
+        "automargin": True,
+        "mirror": True,
+        "ticks": "inside",
+        "ticklen": tick_len,
+        "tickwidth": tick_w,
+        "showline": True,
+        "linecolor": "#000000",
+        "tickcolor": "#000000",
+        "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        "showgrid": show_grid,
+        "gridcolor": "#cbd5e1" if show_grid else None,
+        "griddash": "dash",
+    }
+    if equal_axes:
+        x_axis_kwargs.update({"constrain": "range", "constraintoward": "left"})
+    fig.update_xaxes(**x_axis_kwargs)
 
-    # Y-Axis with strict 1:1 scale anchor and range constraint
-    fig.update_yaxes(
-        title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
-        range=y_range,
-        scaleanchor="x",
-        scaleratio=1,
-        constrain="range",
-        constraintoward="bottom",
-        automargin=True,
-        mirror=True,
-        ticks="inside",
-        ticklen=tick_len,
-        tickwidth=tick_w,
-        showline=True,
-        linecolor="#000000",
-        tickcolor="#000000",
-        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
-        showgrid=show_grid,
-        gridcolor="#cbd5e1" if show_grid else None,
-        griddash="dash",
-    )
+    # Y-Axis with strict 1:1 scale anchor when equal_axes=True
+    y_axis_kwargs: dict[str, Any] = {
+        "title": {"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        "range": y_range,
+        "automargin": True,
+        "mirror": True,
+        "ticks": "inside",
+        "ticklen": tick_len,
+        "tickwidth": tick_w,
+        "showline": True,
+        "linecolor": "#000000",
+        "tickcolor": "#000000",
+        "tickfont": {"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        "showgrid": show_grid,
+        "gridcolor": "#cbd5e1" if show_grid else None,
+        "griddash": "dash",
+    }
+    if equal_axes:
+        y_axis_kwargs.update({
+            "scaleanchor": "x",
+            "scaleratio": 1,
+            "constrain": "range",
+            "constraintoward": "bottom",
+        })
+    fig.update_yaxes(**y_axis_kwargs)
 
     from kabal.logging import log_plotly_figure_metrics
 
