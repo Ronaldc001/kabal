@@ -24,6 +24,7 @@ import numpy as np
 import plotly.graph_objects as go
 from bokeh.models import ColorBar, LinearAxis, LinearColorMapper, Plot
 from bokeh.palettes import viridis
+from plotly.subplots import make_subplots
 
 from kabal.core.analysis.dqdv import DQDVTraceData
 from kabal.core.analysis.efficiency import CRateBlock, CycleSummaryRow
@@ -2079,6 +2080,587 @@ def build_efficiency_figure(
 
     from kabal.logging import log_plotly_figure_metrics
     log_plotly_figure_metrics(fig, f"Efficiency/Retention ({view_type})")
+
+
+# =============================================================================
+# EIS Impedance Spectroscopy Plots (Phase 9a: Nyquist & Bode)
+# =============================================================================
+
+
+def format_freq_label(f_val: float) -> str:
+    """Format frequency in Hz with SI prefix (GHz, MHz, kHz, Hz, mHz, uHz)."""
+    if f_val >= 1e9:
+        return f"{f_val / 1e9:.3g} GHz"
+    if f_val >= 1e6:
+        return f"{f_val / 1e6:.3g} MHz"
+    if f_val >= 1e3:
+        return f"{f_val / 1e3:.3g} kHz"
+    if f_val >= 1.0:
+        return f"{f_val:.3g} Hz"
+    if f_val >= 1e-3:
+        return f"{f_val * 1e3:.3g} mHz"
+    return f"{f_val * 1e6:.3g} µHz"
+
+
+def parse_frequency_markers(
+    text: str | None,
+    f_min: float = 1e-4,
+    f_max: float = 1e8,
+) -> list[float]:
+    """Parse user text input for frequency markers into a sorted list of target frequencies in Hz.
+
+    Accepts 'every decade' or comma/space-separated values with SI prefixes
+    (e.g. '1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz').
+    """
+    import re
+
+    raw = (text or "").strip()
+    if not raw or "decade" in raw.lower():
+        p_min = math.floor(math.log10(max(1e-9, f_min)))
+        p_max = math.ceil(math.log10(max(1e-9, f_max)))
+        decades = [10.0**p for p in range(p_min, p_max + 1) if f_min <= 10.0**p <= f_max]
+        return sorted(decades, reverse=True)
+
+    si_multipliers = {
+        "ghz": 1e9,
+        "mhz": 1e6,
+        "khz": 1e3,
+        "hz": 1.0,
+        "uhz": 1e-6,
+    }
+    matches = re.finditer(r"([0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?)\s*([a-zA-Zµu]*)", raw)
+    freqs: list[float] = []
+    for m in matches:
+        val = float(m.group(1))
+        unit = m.group(2).strip()
+        if unit == "mHz":
+            mult = 1e-3
+        elif unit.lower() in si_multipliers:
+            mult = si_multipliers[unit.lower()]
+        elif not unit:
+            mult = 1.0
+        else:
+            mult = 1.0
+        f_calc = val * mult
+        if f_calc > 0:
+            freqs.append(f_calc)
+    return sorted(freqs, reverse=True)
+
+
+def find_nearest_freq_indices(
+    freq_arr: np.ndarray | Sequence[float],
+    target_freqs: list[float],
+) -> list[tuple[int, float]]:
+    """Find points in freq_arr closest in log10 frequency space to each target frequency.
+
+    Returns:
+        List of (point_index, actual_freq_Hz) sorted by point_index.
+    """
+    arr = np.asarray(freq_arr, dtype=float)
+    if len(arr) == 0 or not target_freqs:
+        return []
+    valid = arr > 0
+    if not np.any(valid):
+        return []
+
+    log_f = np.log10(np.where(valid, arr, 1.0))
+    selected_indices: set[int] = set()
+    result = []
+    for f_target in target_freqs:
+        if f_target <= 0:
+            continue
+        target_log = math.log10(f_target)
+        diffs = np.abs(log_f - target_log)
+        diffs[~valid] = np.inf
+        best_idx = int(np.argmin(diffs))
+        if best_idx not in selected_indices:
+            selected_indices.add(best_idx)
+            result.append((best_idx, float(arr[best_idx])))
+    return sorted(result, key=lambda x: x[0])
+
+
+def build_nyquist_figure(
+    spectra_data: list[dict[str, Any]],
+    area_cm2: float | None = None,
+    area_confirmed: bool = False,
+    normalize_area: bool = False,
+    frequency_markers: str = "every decade",
+    show_markers: bool = True,
+    show_grid: bool = False,
+    is_export: bool = False,
+    physical_width_cm: float = 8.5,
+    title: str | None = None,
+    uirevision: Any = None,
+    is_dashboard: bool = False,
+    legend_position: str = "auto",
+) -> go.Figure:
+    """Build a publication-standard Plotly figure for Nyquist impedance plots.
+
+    Per Phase 9a Requirements:
+    1. Strict 1:1 aspect ratio on physical screen and export (scaleanchor="x", scaleratio=1).
+    2. Axes: x = Z' (Re(Z)), y = -Z'' (-Im(Z)).
+    3. Units: Ω (default) or Ω·cm² (Z × area, only when area_confirmed=True).
+    4. Frequency markers: callout labels with alternating leader lines, non-overlapping.
+    5. Clean Laboratory styling with full box, mirrored axes, and inward ticks.
+    """
+    fig = go.Figure()
+
+    # Dimension calculation
+    if is_export:
+        plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+        plot_h = plot_w  # 1:1 square aspect for publication
+    else:
+        plot_h = 500 if not is_dashboard else 340
+        plot_w = plot_h
+
+    # Typography & lines
+    if is_export:
+        line_w = EXPORT_LINE_WIDTH
+        title_font_px = EXPORT_TITLE_FONT_PX
+        axis_font_px = EXPORT_AXIS_FONT_PX
+        tick_font_px = EXPORT_TICK_FONT_PX
+        legend_font_px = EXPORT_LEGEND_FONT_PX
+        tick_len = EXPORT_TICK_LEN
+        tick_w = EXPORT_TICK_WIDTH
+    else:
+        line_w = SCREEN_LINE_WIDTH
+        title_font_px = SCREEN_TITLE_FONT_PX
+        axis_font_px = SCREEN_AXIS_FONT_PX
+        tick_font_px = SCREEN_TICK_FONT_PX
+        legend_font_px = SCREEN_LEGEND_FONT_PX
+        tick_len = SCREEN_TICK_LEN
+        tick_w = SCREEN_TICK_WIDTH
+
+    scale_factor = float(area_cm2) if (normalize_area and area_cm2 and area_confirmed) else 1.0
+    unit_str = "Ω·cm²" if scale_factor != 1.0 else "Ω"
+    x_title = f"Z′ ({unit_str})"
+    y_title = f"−Z″ ({unit_str})"
+
+    annotations: list[dict[str, Any]] = []
+    n_specs = len(spectra_data)
+    colors = get_cycle_palette(n_specs) if n_specs > 1 else [OKABE_ITO_PALETTE[0]]
+
+    # Parse target frequencies for callouts
+    all_freqs = []
+    for s_item in spectra_data:
+        df_p = s_item.get("points_df")
+        if df_p is not None and "freq_Hz" in df_p.columns:
+            all_freqs.extend(df_p["freq_Hz"].tolist())
+    f_min_global = min(all_freqs) if all_freqs else 0.05
+    f_max_global = max(all_freqs) if all_freqs else 7e6
+    target_markers = parse_frequency_markers(frequency_markers, f_min=f_min_global, f_max=f_max_global)
+
+    all_x: list[float] = []
+    all_y: list[float] = []
+
+    for s_idx, s_item in enumerate(spectra_data):
+        df_pts = s_item.get("points_df")
+        if df_pts is None or df_pts.empty:
+            continue
+
+        label = s_item.get("label") or f"Spectrum {s_idx + 1}"
+        color = s_item.get("color") or colors[s_idx % len(colors)]
+
+        x_vals = (df_pts["z_re_Ohm"] * scale_factor).to_numpy(dtype=float)
+        y_vals = (df_pts["minus_z_im_Ohm"] * scale_factor).to_numpy(dtype=float)
+        freq_vals = df_pts["freq_Hz"].to_numpy(dtype=float)
+        mod_vals = (df_pts["z_mod_Ohm"] * scale_factor).to_numpy(dtype=float)
+        phase_vals = df_pts["phase_deg"].to_numpy(dtype=float)
+
+        all_x.extend(x_vals)
+        all_y.extend(y_vals)
+
+        freq_str_list = [format_freq_label(f) for f in freq_vals]
+        custom_data = list(zip(mod_vals, phase_vals, freq_str_list, strict=False))
+
+        # Main curve trace with lines and small markers
+        hovertemp = (
+            f"<b>{label}</b><br>"
+            + "f: %{customdata[2]}<br>"
+            + f"Z′: %{{x:.3f}} {unit_str}<br>"
+            + f"−Z″: %{{y:.3f}} {unit_str}<br>"
+            + f"|Z|: %{{customdata[0]:.3f}} {unit_str}<br>"
+            + "Phase: %{customdata[1]:.2f}°<extra></extra>"
+        )
+
+        fig.add_trace(
+            go.Scatter(
+                x=x_vals,
+                y=y_vals,
+                mode="lines+markers",
+                name=label,
+                line={"color": color, "width": line_w},
+                marker={"size": 4, "color": color},
+                customdata=custom_data,
+                hovertemplate=hovertemp,
+                showlegend=(n_specs > 1 or bool(s_item.get("show_legend", False))),
+            )
+        )
+
+        # Add frequency markers callouts on the first or only spectrum
+        if show_markers and target_markers and (s_idx == 0 or n_specs == 1):
+            nearest_pts = find_nearest_freq_indices(freq_vals, target_markers)
+            marker_x = [x_vals[idx] for idx, _ in nearest_pts]
+            marker_y = [y_vals[idx] for idx, _ in nearest_pts]
+            marker_custom = [custom_data[idx] for idx, _ in nearest_pts]
+
+            # Highlighting markers on the curve
+            fig.add_trace(
+                go.Scatter(
+                    x=marker_x,
+                    y=marker_y,
+                    mode="markers",
+                    name="Frequency Markers",
+                    marker={
+                        "size": 8,
+                        "color": "#ffffff",
+                        "line": {"color": "#000000", "width": 1.5},
+                        "symbol": "circle",
+                    },
+                    customdata=marker_custom,
+                    hovertemplate=hovertemp,
+                    showlegend=False,
+                )
+            )
+
+            # Callout annotations with leader lines
+            for k, (pt_idx, actual_f) in enumerate(nearest_pts):
+                px = x_vals[pt_idx]
+                py = y_vals[pt_idx]
+                f_lbl = format_freq_label(actual_f)
+
+                # Alternating offset vectors: top-right, bottom-left, top-left, bottom-right
+                ax_sign = 1 if (k % 2 == 0) else -1
+                ay_sign = -1 if ((k // 2) % 2 == 0) else 1
+                ax_px = 35 * ax_sign
+                ay_px = -25 * ay_sign
+
+                annotations.append(
+                    {
+                        "x": px,
+                        "y": py,
+                        "xref": "x",
+                        "yref": "y",
+                        "text": f_lbl,
+                        "showarrow": True,
+                        "arrowhead": 1,
+                        "arrowsize": 1,
+                        "arrowwidth": 1.0,
+                        "arrowcolor": "#475569",
+                        "ax": ax_px,
+                        "ay": ay_px,
+                        "font": {"family": PLOT_FONT_FAMILY, "size": 10, "color": "#0f172a"},
+                        "bgcolor": "rgba(255, 255, 255, 0.88)",
+                        "bordercolor": "#cbd5e1",
+                        "borderwidth": 1,
+                        "borderpad": 2,
+                    }
+                )
+
+    # Compute padded ranges
+    if all_x and all_y:
+        x_min, x_max = min(all_x), max(all_x)
+        y_min, y_max = min(all_y), max(all_y)
+        # Always include 0 on the y-axis if capacitive (-Z'' >= 0)
+        y_min = min(0.0, y_min)
+        x_pad = max(1.0, (x_max - x_min) * 0.08)
+        y_pad = max(1.0, (y_max - y_min) * 0.08)
+        x_range = [x_min - x_pad, x_max + x_pad]
+        y_range = [y_min - y_pad, y_max + y_pad]
+    else:
+        x_range = [0, 100]
+        y_range = [0, 100]
+
+    layout_config: dict[str, Any] = {
+        "template": "simple_white",
+        "plot_bgcolor": "#ffffff",
+        "paper_bgcolor": "#ffffff",
+        "font": {"family": PLOT_FONT_FAMILY, "color": "#000000"},
+        "title": {
+            "text": title or "",
+            "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
+        }
+        if title
+        else None,
+        "margin": {"l": 65, "r": 25, "t": 25 if not title else 40, "b": 55},
+        "annotations": annotations,
+        "showlegend": n_specs > 1,
+        "legend": {"font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"}},
+    }
+    if is_export:
+        layout_config.update({"width": plot_w, "height": plot_h, "autosize": False})
+    else:
+        layout_config.update({"autosize": True})
+
+    if uirevision is not None:
+        layout_config["uirevision"] = uirevision
+
+    fig.update_layout(**layout_config)
+
+    # X-Axis with Clean Laboratory mirrored styling
+    fig.update_xaxes(
+        title={"text": x_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        range=x_range,
+        automargin=True,
+        mirror=True,
+        ticks="inside",
+        ticklen=tick_len,
+        tickwidth=tick_w,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+    )
+
+    # Y-Axis with strict 1:1 scale anchor
+    fig.update_yaxes(
+        title={"text": y_title, "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        range=y_range,
+        scaleanchor="x",
+        scaleratio=1,
+        automargin=True,
+        mirror=True,
+        ticks="inside",
+        ticklen=tick_len,
+        tickwidth=tick_w,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+    )
+
+    from kabal.logging import log_plotly_figure_metrics
+
+    log_plotly_figure_metrics(fig, "Nyquist Plot")
+    return fig
+
+
+def build_bode_figure(
+    spectra_data: list[dict[str, Any]],
+    area_cm2: float | None = None,
+    area_confirmed: bool = False,
+    normalize_area: bool = False,
+    show_grid: bool = False,
+    is_export: bool = False,
+    physical_width_cm: float = 8.5,
+    title: str | None = None,
+    uirevision: Any = None,
+    is_dashboard: bool = False,
+) -> go.Figure:
+    """Build a publication-standard Plotly figure for Bode impedance plots.
+
+    Per Phase 9a Requirements:
+    1. Two linked subplots sharing log10(f) x-axis:
+       - Row 1 (top): |Z| (log scale) vs Frequency
+       - Row 2 (bottom): Phase (degrees) vs Frequency
+    2. Units: Ω (default) or Ω·cm² (Z × area, only when area_confirmed=True).
+    3. Mirrored axes, inward ticks, Clean Laboratory publication design.
+    """
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+    )
+
+    # Dimension calculation
+    if is_export:
+        plot_w = max(280, round((physical_width_cm / 2.54) * 96.0))
+        plot_h = max(260, round(plot_w * 1.2))
+    else:
+        plot_h = 520 if not is_dashboard else 360
+        plot_w = round(plot_h * 1.1)
+
+    # Typography & lines
+    if is_export:
+        line_w = EXPORT_LINE_WIDTH
+        title_font_px = EXPORT_TITLE_FONT_PX
+        axis_font_px = EXPORT_AXIS_FONT_PX
+        tick_font_px = EXPORT_TICK_FONT_PX
+        legend_font_px = EXPORT_LEGEND_FONT_PX
+        tick_len = EXPORT_TICK_LEN
+        tick_w = EXPORT_TICK_WIDTH
+    else:
+        line_w = SCREEN_LINE_WIDTH
+        title_font_px = SCREEN_TITLE_FONT_PX
+        axis_font_px = SCREEN_AXIS_FONT_PX
+        tick_font_px = SCREEN_TICK_FONT_PX
+        legend_font_px = SCREEN_LEGEND_FONT_PX
+        tick_len = SCREEN_TICK_LEN
+        tick_w = SCREEN_TICK_WIDTH
+
+    scale_factor = float(area_cm2) if (normalize_area and area_cm2 and area_confirmed) else 1.0
+    unit_str = "Ω·cm²" if scale_factor != 1.0 else "Ω"
+
+    n_specs = len(spectra_data)
+    colors = get_cycle_palette(n_specs) if n_specs > 1 else [OKABE_ITO_PALETTE[0]]
+
+    for s_idx, s_item in enumerate(spectra_data):
+        df_pts = s_item.get("points_df")
+        if df_pts is None or df_pts.empty:
+            continue
+
+        label = s_item.get("label") or f"Spectrum {s_idx + 1}"
+        color = s_item.get("color") or colors[s_idx % len(colors)]
+
+        freq_vals = df_pts["freq_Hz"].to_numpy(dtype=float)
+        mod_vals = (df_pts["z_mod_Ohm"] * scale_factor).to_numpy(dtype=float)
+        phase_vals = df_pts["phase_deg"].to_numpy(dtype=float)
+        freq_str_list = [format_freq_label(f) for f in freq_vals]
+
+        custom_data = list(zip(mod_vals, phase_vals, freq_str_list, strict=False))
+
+        # Top subplot: |Z| vs frequency
+        hover_top = (
+            f"<b>{label}</b><br>"
+            + "f: %{customdata[2]}<br>"
+            + f"|Z|: %{{y:.3f}} {unit_str}<extra></extra>"
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=freq_vals,
+                y=mod_vals,
+                mode="lines+markers",
+                name=label,
+                legendgroup=label,
+                line={"color": color, "width": line_w},
+                marker={"size": 4, "color": color},
+                customdata=custom_data,
+                hovertemplate=hover_top,
+                showlegend=(n_specs > 1 or bool(s_item.get("show_legend", False))),
+            ),
+            row=1,
+            col=1,
+        )
+
+        # Bottom subplot: Phase vs frequency
+        hover_bot = (
+            f"<b>{label}</b><br>"
+            + "f: %{customdata[2]}<br>"
+            + "Phase: %{y:.2f}°<extra></extra>"
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=freq_vals,
+                y=phase_vals,
+                mode="lines+markers",
+                name=label,
+                legendgroup=label,
+                line={"color": color, "width": line_w},
+                marker={"size": 4, "color": color},
+                customdata=custom_data,
+                hovertemplate=hover_bot,
+                showlegend=False,
+            ),
+            row=2,
+            col=1,
+        )
+
+    layout_config: dict[str, Any] = {
+        "template": "simple_white",
+        "plot_bgcolor": "#ffffff",
+        "paper_bgcolor": "#ffffff",
+        "font": {"family": PLOT_FONT_FAMILY, "color": "#000000"},
+        "title": {
+            "text": title or "",
+            "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
+        }
+        if title
+        else None,
+        "margin": {"l": 65, "r": 25, "t": 25 if not title else 40, "b": 55},
+        "showlegend": n_specs > 1,
+        "legend": {"font": {"family": PLOT_FONT_FAMILY, "size": legend_font_px, "color": "#000000"}},
+    }
+    if is_export:
+        layout_config.update({"width": plot_w, "height": plot_h, "autosize": False})
+    else:
+        layout_config.update({"autosize": True})
+
+    if uirevision is not None:
+        layout_config["uirevision"] = uirevision
+
+    fig.update_layout(**layout_config)
+
+    # Subplot 1 (Top: |Z|): Log scale Y, Log scale X
+    fig.update_yaxes(
+        title={"text": f"|Z| ({unit_str})", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        type="log",
+        mirror=True,
+        ticks="inside",
+        ticklen=tick_len,
+        tickwidth=tick_w,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+        row=1,
+        col=1,
+    )
+    fig.update_xaxes(
+        type="log",
+        mirror=True,
+        ticks="inside",
+        ticklen=tick_len,
+        tickwidth=tick_w,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+        row=1,
+        col=1,
+    )
+
+    # Subplot 2 (Bottom: Phase): Linear Y, Log scale X
+    fig.update_yaxes(
+        title={"text": "Phase (°)", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        mirror=True,
+        ticks="inside",
+        ticklen=tick_len,
+        tickwidth=tick_w,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+        row=2,
+        col=1,
+    )
+    fig.update_xaxes(
+        title={"text": "Frequency (Hz)", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        type="log",
+        mirror=True,
+        ticks="inside",
+        ticklen=tick_len,
+        tickwidth=tick_w,
+        showline=True,
+        linecolor="#000000",
+        tickcolor="#000000",
+        tickfont={"family": PLOT_FONT_FAMILY, "size": tick_font_px, "color": "#000000"},
+        showgrid=show_grid,
+        gridcolor="#cbd5e1" if show_grid else None,
+        griddash="dash",
+        row=2,
+        col=1,
+    )
+
+    from kabal.logging import log_plotly_figure_metrics
+
+    log_plotly_figure_metrics(fig, "Bode Plot")
+    return fig
 
     return fig
 
