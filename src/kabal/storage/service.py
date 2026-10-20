@@ -530,6 +530,15 @@ class ImportService:
             if sample_id and not meta.sample_id:
                 meta.sample_id = sample_id
 
+            # Check for empty PEIS files: skip with clear reason without failing
+            if meta.technique == "peis" and (len(df) == 0 or not meta.eis_spectra):
+                skip_msg = f"Empty PEIS run (0 points): {path.name}"
+                result.skipped_files.append(path.name)
+                result.warnings.append(skip_msg)
+                raw_files_info.pop(file_hash, None)
+                logger.info(skip_msg)
+                continue
+
             # Check for extended continuation of an existing dataset in the project
             matched_ext = self._find_existing_value_extension(df, meta, path)
             if matched_ext is not None:
@@ -808,6 +817,13 @@ class ImportService:
                             result.imported_dataset_ids.append(ds_id)
                             self.catalog.store_timeseries(ds_id, mem.df)
 
+                        # 6. Store EIS spectra and frequency-domain points if present
+                        if mem.metadata.eis_spectra:
+                            for spec, pts_df in mem.metadata.eis_spectra:
+                                spec.dataset_id = ds_id
+                                spec.spectrum_id = f"{ds_id}_{spec.spectrum_index}"
+                                self.catalog.save_eis_spectrum(spec, pts_df)
+
                         self.db.connection.execute("COMMIT")
                         if src_fn and src_fn not in result.imported_files:
                             result.imported_files.append(src_fn)
@@ -975,6 +991,22 @@ class ImportService:
 
                 # Store replacement timeseries
                 self.catalog.store_timeseries(dataset_id, new_df)
+
+                # Store replacement EIS spectra if present
+                if new_meta.eis_spectra:
+                    self.db.connection.execute(
+                        """
+                        DELETE FROM eis_points WHERE spectrum_id IN (
+                            SELECT spectrum_id FROM eis_spectra WHERE dataset_id = ?
+                        )
+                        """,
+                        [dataset_id],
+                    )
+                    self.db.connection.execute("DELETE FROM eis_spectra WHERE dataset_id = ?", [dataset_id])
+                    for spec, pts_df in new_meta.eis_spectra:
+                        spec.dataset_id = dataset_id
+                        spec.spectrum_id = f"{dataset_id}_{spec.spectrum_index}"
+                        self.catalog.save_eis_spectrum(spec, pts_df)
 
                 # Update dataset metadata in DuckDB
                 self.catalog.update_dataset_metadata(

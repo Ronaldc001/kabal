@@ -373,4 +373,9 @@ def parse_biologic_mpt(
         parser_warnings=warnings,
     )
 
+    if technique == "peis" or "freq/Hz" in df_raw.columns:
+        from kabal.core.parsers.biologic_peis import extract_biologic_eis_spectra
+
+        metadata.eis_spectra = extract_biologic_eis_spectra(df_raw, dataset_id="")
+
     return canonical_df, metadata, warnings

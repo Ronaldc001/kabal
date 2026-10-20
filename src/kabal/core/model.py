@@ -119,6 +119,7 @@ class DatasetMetadata:
     tags: list[str] = field(default_factory=list)
     notes: str = ""
     parser_warnings: list[str] = field(default_factory=list)
+    eis_spectra: list[tuple[Any, Any]] | None = None
 
 
 def compute_file_sha256(file_path: str | Path) -> str:

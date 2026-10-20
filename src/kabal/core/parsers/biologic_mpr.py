@@ -41,15 +41,50 @@ logger = logging.getLogger(__name__)
 EXTRA_VMP_COLUMN_TYPES: dict[int, tuple[str, str]] = {
     115: ("Energy ce charge/W.h", "<f8"),
     116: ("Energy ce discharge/W.h", "<f8"),
-    175: ("<Ece>/V", "<f4"),
+    176: ("Re(Zwe-ce)/Ohm", "<f4"),
+    177: ("-Im(Zwe-ce)/Ohm", "<f4"),
     182: ("step time/s", "<f8"),
     185: ("unknown_185", "<f4"),
     215: ("<Ece>/V", "<f4"),
+    219: ("THD Ece/%", "<f4"),
+    222: ("NSD Ece/%", "<f4"),
+    225: ("NSR Ece/%", "<f4"),
+    242: ("|Ece h2|/V", "<f4"),
+    243: ("|Ece h3|/V", "<f4"),
+    244: ("|Ece h4|/V", "<f4"),
+    245: ("|Ece h5|/V", "<f4"),
+    246: ("|Ece h6|/V", "<f4"),
+    247: ("|Ece h7|/V", "<f4"),
 }
 
 for col_id, mapping in EXTRA_VMP_COLUMN_TYPES.items():
     if col_id not in bl.VMPdata_colID_dtype_map:
         bl.VMPdata_colID_dtype_map[col_id] = mapping
+
+_orig_vmp_dtype_from_colIDs = bl.VMPdata_dtype_from_colIDs
+
+
+def _contextual_vmp_dtype_from_colIDs(colIDs: list[int]) -> tuple[np.dtype, dict]:
+    """Dynamically context-switch ambiguous column IDs (174, 175) based on technique column presence."""
+    is_eis = 32 in colIDs or 33 in colIDs or 34 in colIDs
+    old_174 = bl.VMPdata_colID_dtype_map.get(174)
+    old_175 = bl.VMPdata_colID_dtype_map.get(175)
+    try:
+        if is_eis:
+            bl.VMPdata_colID_dtype_map[174] = ("Phase(Zwe-ce)/deg", "<f4")
+            bl.VMPdata_colID_dtype_map[175] = ("|Zwe-ce|/Ohm", "<f4")
+        else:
+            bl.VMPdata_colID_dtype_map[174] = ("<Ewe>/V", "<f4")
+            bl.VMPdata_colID_dtype_map[175] = ("<Ece>/V", "<f4")
+        return _orig_vmp_dtype_from_colIDs(colIDs)
+    finally:
+        if old_174 is not None:
+            bl.VMPdata_colID_dtype_map[174] = old_174
+        if old_175 is not None:
+            bl.VMPdata_colID_dtype_map[175] = old_175
+
+
+bl.VMPdata_dtype_from_colIDs = _contextual_vmp_dtype_from_colIDs
 
 
 def _robust_parse_biologic_date(date_text: Any) -> date:
@@ -500,6 +535,11 @@ def parse_biologic_mpr(
         first_half_cycle=detected_first_dir,
         parser_warnings=warnings,
     )
+
+    if detected_technique == "peis" or "freq/Hz" in field_names:
+        from kabal.core.parsers.biologic_peis import extract_biologic_eis_spectra
+
+        metadata.eis_spectra = extract_biologic_eis_spectra(rec_data, dataset_id="")
 
     return canonical_df, metadata, warnings
 
