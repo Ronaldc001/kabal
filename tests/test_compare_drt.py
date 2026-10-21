@@ -1,0 +1,114 @@
+"""Phase 9b.1 item 5: DRT overlay of the compared experiments (same spectrum rule, same lambda)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.database import ProjectDatabase
+from kabal.ui.compare_view import CompareView
+from kabal.ui.plot_style import OKABE_ITO_PALETTE
+from tests.test_eis_ui import _create_mock_eis_experiment
+
+
+def _setup(tmp_path: Path):
+    db = ProjectDatabase.create_new(tmp_path / "cmp_drt.batdb")
+    catalog = CatalogManager(db)
+    _create_mock_eis_experiment(catalog, "EXP-1", "Cell 1", n_spectra=2)
+    _create_mock_eis_experiment(catalog, "EXP-2", "Cell 2", n_spectra=1)
+    view = CompareView(catalog=catalog)
+    view.set_selected_experiments(["EXP-1", "EXP-2"])
+    return db, catalog, view
+
+
+def test_drt_card_present_with_eis_and_absent_without(tmp_path: Path) -> None:
+    db = ProjectDatabase.create_new(tmp_path / "none.batdb")
+    catalog = CatalogManager(db)
+    catalog.create_experiment(experiment_id="EXP-9", name="Cycling only")
+    view = CompareView(catalog=catalog)
+    view.set_selected_experiments(["EXP-9"])
+    assert view._card_drt not in view._dashboard_container.objects
+    db.close()
+
+    db2, _, view2 = _setup(tmp_path)
+    try:
+        assert view2._card_drt in view2._dashboard_container.objects and view2._card_drt.visible
+        assert view2._drt_cmp.hint.visible and not view2._drt_cmp.pane.visible
+        assert "Not computed" in view2._drt_cmp.status.object
+    finally:
+        db2.close()
+
+
+def test_overlay_uses_same_spectrum_rule_and_per_experiment_colors(tmp_path: Path) -> None:
+    db, _, view = _setup(tmp_path)
+    try:
+        sel = view._eis_overlay_entries()
+        assert len(sel) == 3  # all spectra of both experiments
+        assert {s["color"] for s in sel} == {OKABE_ITO_PALETTE[0], OKABE_ITO_PALETTE[1]}
+        assert all(("Cell 1" in s["label"]) or ("Cell 2" in s["label"]) for s in sel)
+        # same filter as the Nyquist overlay: cycle One -> one spectrum per experiment
+        view.cycle_mode = "One"
+        view.current_single_cycle = 1
+        assert len(view._eis_overlay_entries()) == 2
+    finally:
+        db.close()
+
+
+def test_compute_overlays_all_selected_with_one_lambda(tmp_path: Path) -> None:
+    db, _, view = _setup(tmp_path)
+    card = view._drt_cmp
+    try:
+        card.compute()
+        assert card.pane.visible and "3 of 3 computed" in card.status.object
+        fig = card.pane.object
+        main = [t for t in fig.data if t.mode == "lines"]
+        assert len(main) == 3
+        assert {t.line.color for t in main} == {OKABE_ITO_PALETTE[0], OKABE_ITO_PALETTE[1]}
+        lams = {round(e.result.lam, 12) for e in card.entries.values()}
+        assert len(lams) == 1 and all(e.result.lambda_criterion == "manual" for e in card.entries.values())
+        assert "median of 3 optima" in card.readout.object
+        # peaks are off by default in the overlay, can be switched on
+        assert not [t for t in fig.data if t.mode and "markers" in t.mode and t.hovertemplate]
+        card.peaks_chk.value = True
+        assert [t for t in card.pane.object.data if t.mode and "markers" in t.mode and t.hovertemplate]
+    finally:
+        db.close()
+
+
+def test_cached_results_shown_after_refresh_and_manual_lambda(tmp_path: Path) -> None:
+    db, _, view = _setup(tmp_path)
+    card = view._drt_cmp
+    try:
+        card.compute()
+        card.pane.object = None
+        card.refresh()  # every spectrum cached -> drawn again without computing
+        assert card.pane.object is not None and "cached" in card.status.object
+        card.lambda_sel.value = "Manual"
+        assert card.lambda_input.visible and not card.same_lambda_chk.visible
+        card.lambda_input.value = "bad"
+        card.compute()
+        assert "Invalid" in card.status.object
+        card.lambda_input.value = "1e-3"
+        card.compute()
+        assert "λ = 0.001 (Manual)" in card.readout.object
+    finally:
+        db.close()
+
+
+def test_kk_exclusion_option_changes_input(tmp_path: Path) -> None:
+    db, catalog, view = _setup(tmp_path)
+    card = view._drt_cmp
+    try:
+        sid = card.selection[0]["spectrum_id"] if card.selection else view._eis_overlay_entries()[0]["spectrum_id"]
+        catalog.con.execute(
+            "UPDATE eis_points SET z_re_Ohm = z_re_Ohm * 1.5 WHERE spectrum_id = ? AND point_index = 10", [sid]
+        )
+        catalog.set_kk_threshold_pct(5.0)
+        svc = card.service()
+        svc.invalidate()
+        card.exclude_chk.value = True
+        card.compute()
+        entry = card.entries[sid]
+        assert entry.excluded_count >= 1 and entry.kk_threshold_pct == 5.0
+    finally:
+        db.close()

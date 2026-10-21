@@ -64,6 +64,7 @@ from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
+from kabal.ui.compare_drt import CompareDRTCard
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
@@ -1337,6 +1338,52 @@ class CompareView:
             focus_target="Nyquist",
         )
         self._card_eis.visible = False
+        self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
+        self._card_drt = self._drt_cmp.card
+
+    def _eis_overlay_entries(self) -> list[dict[str, Any]]:
+        """Spectra shown in the DRT overlay: same rule and labels as the Compare Nyquist plot.
+
+        One entry per spectrum: ``spectrum_id``, ``label`` and the experiment ``color``.
+        """
+        entries: list[dict[str, Any]] = []
+        if not self.catalog:
+            return entries
+        selected_cycles = self._resolve_selected_cycles()
+        for idx, eid in enumerate(self.selected_experiment_ids):
+            exp_meta = self.catalog.get_experiment(eid)
+            specs = self.catalog.get_experiment_eis_spectra(eid)
+            if not exp_meta or not specs:
+                continue
+            clean_name = format_experiment_row_label(exp_meta)
+            color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
+            members = exp_meta.get("members") or self.catalog.get_experiment_members(eid)
+            dataset_seqs = {m["dataset_id"]: int(m.get("sequence_order") or 0) for m in members}
+            cycle_end_times: dict[int, float] = {}
+            ts_df = self.catalog.get_experiment_timeseries(eid)
+            if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
+                for c_num, grp in ts_df.groupby("cycle"):
+                    if c_num > 0:
+                        cycle_end_times[int(c_num)] = float(grp["time_s"].max())
+            derived = derive_eis_spectrum_labels(
+                spectra=specs,
+                cycle_end_times=cycle_end_times or None,
+                spectrum_start_times={s.spectrum_id: float(s.time_s or 0.0) for s in specs},
+                dataset_sequences=dataset_seqs,
+            )
+            if selected_cycles is not None:
+                chosen = [s for s in specs if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)]
+                if not chosen:
+                    chosen = [specs[0]]
+            else:
+                chosen = specs
+            has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
+            for s in chosen:
+                disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
+                spec_desc = derived.get(s.spectrum_id, f"Spectrum #{disp_idx}")
+                label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
+                entries.append({"spectrum_id": s.spectrum_id, "label": label, "color": color})
+        return entries
 
     def _has_eis_spectra(self) -> bool:
         """Check if any currently selected experiment has EIS spectra."""
@@ -1987,6 +2034,10 @@ class CompareView:
             self._dashboard_container.remove(self._card_eis)
         if hasattr(self, "_card_eis"):
             self._card_eis.visible = False
+        if hasattr(self, "_card_drt"):
+            if self._card_drt in self._dashboard_container.objects:
+                self._dashboard_container.remove(self._card_drt)
+            self._card_drt.visible = False
         self._one_plot_pane.object = None
 
     def _prepare_experiment_data(self) -> tuple[
@@ -2387,13 +2438,20 @@ class CompareView:
                     self._dashboard_container.append(self._card_eis)
                 self._card_eis.visible = True
                 self._dash_eis_pane.object = fig_eis
+                if self._card_drt not in self._dashboard_container.objects:
+                    self._dashboard_container.append(self._card_drt)
             else:
                 if self._card_eis in self._dashboard_container.objects:
                     self._dashboard_container.remove(self._card_eis)
                 self._card_eis.visible = False
                 self._dash_eis_pane.object = None
+                if self._card_drt in self._dashboard_container.objects:
+                    self._dashboard_container.remove(self._card_drt)
+                self._card_drt.visible = False
 
         _safe_execute(_apply_dash_panes)
+        if has_eis and fig_eis is not None:
+            self._drt_cmp.refresh()
 
     def _render_one_plot(self) -> None:
         """Render selected plot in large One-plot mode respecting figure shape and aspect ratio."""

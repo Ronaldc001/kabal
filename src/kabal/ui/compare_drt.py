@@ -1,0 +1,255 @@
+"""DRT overlay card of the Compare view (Phase 9b.1 item 5).
+
+Overlays the DRT of the spectra selected for the compared experiments, by the same spectrum rule as
+the Compare Nyquist plot, with one lambda for all of them (the median of the per-spectrum optima)
+so that differences between curves are not regularisation artefacts. Colours are per experiment.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+from typing import Any
+
+import panel as pn
+
+from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
+from kabal.ui.busy import _safe_execute, run_busy
+from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP
+from kabal.ui.eis_analysis_plots import build_drt_figure, lambda_readout
+
+logger = logging.getLogger(__name__)
+
+
+class CompareDRTCard:
+    """Dashboard card: DRT overlay of the compared experiments."""
+
+    def __init__(self, view: Any, card_css: str, wrapper_css: str) -> None:
+        self.view = view
+        self.entries: dict[str, Any] = {}
+        self.items: list[dict[str, Any]] = []
+        self.selection: list[dict[str, Any]] = []
+        self._token = 0
+        self._computing = False
+        self._service: EISAnalysisService | None = None
+        self._service_catalog: Any = None
+
+        self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=0)
+        self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
+        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV", width=110, margin=0)
+        self.lambda_input = pn.widgets.TextInput(name="λ", placeholder="e.g. 1e-4", width=90, visible=False, margin=0)
+        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, margin=(18, 0, 0, 0))
+        self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, margin=(18, 0, 0, 0))
+        self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(18, 0, 0, 0))
+        self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=False, margin=(18, 0, 0, 0))
+        self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
+
+        self.pane = pn.pane.Plotly(
+            sizing_mode="stretch_both", visible=False,
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+        )  # fmt: skip
+        self.hint = pn.pane.HTML(EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to overlay the selected spectra."))
+
+        title = pn.pane.HTML(
+            "<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>"
+            "Distribution of Relaxation Times (DRT)</h3>"
+        )
+        row1 = pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"}, margin=(0, 0, 4, 0))
+        row2 = pn.Row(
+            self.lambda_sel, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.exclude_chk, self.peaks_chk,
+            self.readout,
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"}, margin=(0, 0, 6, 0),
+        )  # fmt: skip
+        wrapper = pn.Column(
+            self.hint, self.pane,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-plot-wrapper"],
+            stylesheets=[wrapper_css],
+            styles={"aspect-ratio": "1 / 1", "width": "100%", "max-width": "100%", "height": "auto", "margin": "0 auto",
+                    "position": "relative", "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
+            margin=0,
+        )  # fmt: skip
+        self.card = pn.Column(
+            title, row1, row2, wrapper,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-dashboard-card", "kabal-plot-card", "kabal-compare-drt-card"],
+            stylesheets=[card_css],
+            visible=False,
+            styles={"flex": "0 0 auto", "flex-shrink": "0", "width": "100%", "min-width": "0", "box-sizing": "border-box",
+                    "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
+                    "padding": "8px 12px 10px 12px", "overflow": "visible", "height": "auto", "display": "flex",
+                    "flex-direction": "column"},
+            margin=0,
+        )  # fmt: skip
+
+        self.compute_btn.on_click(lambda _e: self.compute())
+        self.lambda_sel.param.watch(self._on_lambda_mode, "value")
+        for w in (self.lambda_input, self.same_lambda_chk, self.exclude_chk):
+            w.param.watch(lambda _e: self.refresh(), "value")
+        self.peaks_chk.param.watch(lambda _e: self._redraw(), "value")
+
+    # ------------------------------------------------------------------ helpers
+
+    def service(self) -> EISAnalysisService | None:
+        """Lin-KK/DRT service of the current catalog."""
+        catalog = self.view.catalog
+        if catalog is None:
+            return None
+        if self._service is None or self._service_catalog is not catalog:
+            self._service = EISAnalysisService(catalog)
+            self._service_catalog = catalog
+        return self._service
+
+    def kk_options(self) -> KKOptions:
+        """KK options for the DRT input (project threshold; exclusion as chosen here)."""
+        thr = self.view.catalog.get_kk_threshold_pct() if self.view.catalog else 1.0
+        return KKOptions(threshold_pct=thr, exclude_flagged=bool(self.exclude_chk.value))
+
+    def options(self) -> DRTOptions:
+        """Current DRT options; raises ValueError for an invalid manual lambda."""
+        mode = LAMBDA_MODE_LABELS[self.lambda_sel.value]
+        lam = None
+        if mode == "manual":
+            try:
+                lam = float(self.lambda_input.value.strip())
+            except ValueError as exc:
+                raise ValueError("enter a positive λ, e.g. 1e-4") from exc
+            if not lam > 0:
+                raise ValueError("λ must be positive")
+        return DRTOptions(lambda_mode=mode, lam=lam, same_lambda=bool(self.same_lambda_chk.value))
+
+    def _on_lambda_mode(self, event: Any) -> None:
+        self.lambda_input.visible = event.new == "Manual"
+        self.same_lambda_chk.visible = event.new != "Manual"
+        self.same_lambda_tip.visible = event.new != "Manual"
+        self.refresh()
+
+    # ------------------------------------------------------------------ refresh / compute
+
+    def refresh(self) -> None:
+        """Update visibility and show cached results if every selected spectrum is cached."""
+        self.selection = self.view._eis_overlay_entries()
+        has = bool(self.selection)
+        _safe_execute(lambda: setattr(self.card, "visible", has))
+        if not has or self._computing:
+            return
+        svc = self.service()
+        if svc is None:
+            return
+        ids = [e["spectrum_id"] for e in self.selection]
+        try:
+            entries = svc.drt(ids, self.kk_options(), self.options(), compute=False)
+        except ValueError as exc:
+            self._show_empty(f"Invalid DRT option: {exc}")
+            return
+        except Exception as exc:
+            logger.exception("Reading the DRT cache failed")
+            self._show_empty(f"Could not read cached DRT: {exc}")
+            return
+        if entries and len(entries) == len(ids):
+            self.entries = entries
+            self._redraw()
+            _safe_execute(lambda: setattr(self.status, "object", f"{len(entries)} of {len(ids)} computed (cached)"))
+        else:
+            self.entries = {}
+            self._show_empty(None)
+            _safe_execute(lambda: setattr(self.status, "object", f"Not computed — {len(ids)} spectra selected"))
+
+    def _show_empty(self, msg: str | None) -> None:
+        def _ui() -> None:
+            self.pane.visible = False
+            self.hint.visible = True
+            self.hint.object = EMPTY_HINT.format(
+                msg=html.escape(msg) if msg else "Click <b>&nbsp;Compute DRT&nbsp;</b> to overlay the selected spectra."
+            )
+            self.readout.object = ""
+
+        _safe_execute(_ui)
+
+    def compute(self) -> None:
+        """Compute (or read from the cache) the DRT of the selected spectra in the background."""
+        self.selection = self.view._eis_overlay_entries()
+        if not self.selection:
+            return
+        svc = self.service()
+        if svc is None:
+            return
+        try:
+            d_opts = self.options()
+        except ValueError as exc:
+            self.status.object = f"<span style='color:#b91c1c;'>Invalid λ: {html.escape(str(exc))}</span>"
+            return
+        kk_opts = self.kk_options()
+        ids = [e["spectrum_id"] for e in self.selection]
+        self._token += 1
+        token = self._token
+        self._computing = True
+        self.status.object = f"Computing {len(ids)} spectra…"
+
+        def _task() -> tuple[str, Any]:
+            try:
+                return "ok", svc.drt(ids, kk_opts, d_opts, compute=True)
+            except Exception as exc:
+                logger.exception("Compare DRT computation failed")
+                return "error", str(exc)
+
+        def _done(result: tuple[str, Any]) -> None:
+            if token != self._token:
+                return
+            self._computing = False
+            kind, payload = result
+            if kind == "error":
+                self._show_empty(f"DRT failed: {payload}")
+                self.status.object = f"<span style='color:#b91c1c;'>DRT failed: {html.escape(str(payload))}</span>"
+                return
+            self.entries = payload
+            self._redraw()
+            self.status.object = f"{len(payload)} of {len(ids)} computed"
+
+        run_busy(_task, on_done=_done, label="Computing DRT…")
+
+    # ------------------------------------------------------------------ drawing
+
+    def _redraw(self) -> None:
+        if not self.entries:
+            return
+        items = []
+        for sel in self.selection:
+            entry = self.entries.get(sel["spectrum_id"])
+            if entry is None:
+                continue
+            r = entry.result
+            items.append(
+                {
+                    "label": sel["label"],
+                    "color": sel["color"],
+                    "spectrum_id": sel["spectrum_id"],
+                    "tau": r.tau,
+                    "gamma": r.gamma,
+                    "peaks": r.peaks(),
+                }
+            )
+        self.items = items
+        exp_key = ",".join(sorted(self.view.selected_experiment_ids))
+        fig = build_drt_figure(
+            items,
+            show_sensitivity=False,
+            show_peaks=bool(self.peaks_chk.value),
+            show_grid=self.view.show_grid,
+            uirevision=f"{exp_key}|drt|{len(items)}|{self.lambda_sel.value}",
+        )
+        first = next(iter(self.entries.values())).result
+        n = len(items)
+        if n > 1 and all(e.result.lambda_criterion == "manual" for e in self.entries.values()) and self.lambda_sel.value != "Manual":
+            text = f"λ = {first.lam:.2g} (median of {n} optima, {self.lambda_sel.value})"
+        else:
+            text = lambda_readout(first)
+
+        def _ui() -> None:
+            self.pane.object = fig
+            self.pane.visible = True
+            self.hint.visible = False
+            self.readout.object = html.escape(text)
+
+        _safe_execute(_ui)
