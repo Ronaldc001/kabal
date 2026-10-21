@@ -330,3 +330,39 @@ Same spectrum, same $\lambda$, same $C_0$ choice, only the node grid differs (ZQ
 | $1/(2\pi f)$ | 2.27e-08 – 3.18 | 48.5 | 7.2e-08 | $f_c$ = 6.2e+06 Hz (τ = 2.6e-08 s) |
 
 With $\tau = 1/f$ the highest characteristic frequency the grid can represent is $f_{\max}/2\pi$ ≈ 1.1 MHz, although the data extend to 7 MHz; in this spectrum $R_\infty$ is 7.6 Ω higher with the $1/f$ grid. The same pattern (a peak at $f_c$ ≈ 5–6 MHz only with the $1/(2\pi f)$ grid, and $R_\infty$ higher by 4.9–25.7 Ω with $1/f$) is seen in ZQ6 `02`, ZQ6 `06` and XCL08 `04` (spectrum #0 each) at the $\lambda$ set in `scratch/tau_conv.py` ($10^{-5}$ for these three). Whether the extra $R_\infty$ is the cause is not established. Consequently the earlier benchmark table (previous revision of §5) and the pyimpspec comparison, both on $\tau = 1/f$, are superseded for peak positions.
+
+---
+
+## 8. Phase 9b.1 Implementation Record
+
+Implemented from the papers and from `tools/bench_eis.py`; no pyimpspec code is used. All behaviour below was checked by the tests named in brackets.
+
+### 8.1 Modules
+| Layer | Module | Role |
+| :--- | :--- | :--- |
+| Core | `core/analysis/lin_kk.py`, `drt.py`, `engine.py` | Native Lin-KK and TR-RBF DRT; Kabal-owned `run_kk` / `run_drt` with a backend registry (`"native"`). Input always from `get_eis_points` via `engine.spectrum_arrays`. [`test_eis_engine.py`] |
+| Storage | `storage/eis_analysis.py` | KK on read (memoised), KK exclusion, DRT cache, same-lambda logic. [`test_eis_analysis_service.py`] |
+| Storage | `storage/schema.py` (v8), `eis_export.py` | `drt_results`, migration with backup; CSV exports. [`test_drt_storage.py`, `test_eis_export.py`] |
+| UI | `ui/kk_panel.py`, `eis_analysis_plots.py`, `drt_card.py`, `compare_drt.py` | KK view and options, DRT figures, DRT card, Compare overlay. [`test_kk_ui.py`, `test_drt_ui.py`, `test_compare_drt.py`, `test_visual_drt.py`] |
+
+The engine reproduces the benchmark tool on the same arrays: Lin-KK residuals identical, DRT solution within 1e-5 of its maximum at a fixed lambda (the kernel integrals use a dense trapezoid rule instead of per-element `quad`; building the system for one 205-point spectrum took 41 ms, the old assembly was not timed separately).
+
+### 8.2 Choices that are assumptions (to be confirmed)
+- **mGCV and rGCV constants**: `MGCV_PHI = 2.0` and `RGCV_RHO = 0.3` in `core/analysis/drt.py` are **[ASSUMPTION]** values (the references are cited from memory). GCV uses the hat matrix of the active (non-zero) parameters. The lambda grid has 13 log-spaced values from 1e-6 to 1; an optimum on the first or last value is shown as `NOT FOUND (boundary)` and the boundary solution is plotted.
+- **Same lambda**: median of the per-spectrum optima found inside the grid (all optima if none was found inside).
+- **Peaks** are derived on read (prominence 1 % of the maximum); user renaming of peaks is not implemented.
+- **Persistence**: only the KK threshold is stored (`app_meta`, key `eis_kk_threshold_pct`). Fit type, $c$, $C_0$ mode and the exclusion toggle are session state of the card. The DRT cache key hashes the exact arrays analysed, so changing any of them is a cache miss, never a stale result.
+- **Compare**: the DRT overlay is a dashboard card (not in One-plot mode); its KK exclusion toggle is its own checkbox and the threshold is the project's.
+- **Exports**: `.csv` for one spectrum, `.zip` of self-describing csv files for several. Lines starting with `#` document the parameters; whether DRTtools (or another tool) accepts them was **not tested**.
+
+### 8.3 Not done / limits
+- TR-NNLS is not implemented (TR-RBF only).
+- The KK options panel is in the EIS card; the expanded EIS side panel only gained the `KK` plot type.
+- The KK threshold, exclusion and C0 decisions use the first 22 local spectra for calibration only (§2.4); no other data was tested.
+- Measured cost on one ZQ6 spectrum (205 points): DRT with lambda search and sensitivity curves about 2 s (background task with busy overlay); Lin-KK with the full M scan 25-60 ms.
+
+### 8.4 Finding on the M rule with a perfectly clean single RC
+A noise-free circuit with $R_\infty$ and one RC (51 points, 1 Hz - 100 kHz) is fitted with $M = 9$, $\mu = 0.88$, maximum residual 1.41 % and 12 points above 1 %: the rule "largest $M \le 40$ with $\mu \ge c$" stops early here because $\mu$ falls below $c$ for larger $M$ (negative resistances appear when one time constant is represented by many elements). At the default 1 % threshold such a spectrum therefore shows hollow (flagged) points although it is exactly Kramers-Kronig consistent. Not investigated further.
+
+### 8.5 Visual evidence (Phase 9b.1)
+`tests/test_visual_drt.py` reads the DOM and Plotly layout of the running app and saves `test-artifacts/kk_view.png`, `kk_options.png`, `drt_card.png`, `drt_expanded.png`, `drt_compare.png`. Defects found by looking at those images and fixed: an outside-top legend overlapped the f_c axis (now placed below the plot), the first f_c axis was a separate reversed log axis that cannot follow a zoom of the tau axis (by construction; not observed failing) and was replaced by an overlay axis with `matches` and explicit f_c ticks, checked by a real zoom in the browser, and the expanded DRT view still showed the cycling and EIS side-panel boxes because their inline `display: flex` overrode `visible=False`.

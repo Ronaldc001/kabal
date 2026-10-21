@@ -2137,9 +2137,14 @@ class ExperimentView:
                 self._expanded_title_pane.object = f"<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>{title} (Expanded)</h3>"
                 is_eis = (plot_key == "eis")
                 is_drt = (plot_key == "drt")
-                self._exp_cycling_box.visible = not (is_eis or is_drt)
-                self._exp_eis_box.visible = is_eis
-                self._drt_card.exp_box.visible = is_drt
+                # these boxes set an inline display:flex, which would override visible=False
+                for box, show in (
+                    (self._exp_cycling_box, not (is_eis or is_drt)),
+                    (self._exp_eis_box, is_eis),
+                    (self._drt_card.exp_box, is_drt),
+                ):
+                    box.visible = show
+                    box.styles = {**box.styles, "display": "flex" if show else "none"}
 
                 if is_eis:
                     self._updating_view_controls = True

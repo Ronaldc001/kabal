@@ -53,10 +53,8 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
         if entry.kk_threshold_pct is not None
         else "no points excluded"
     )
-    if r.c0 is not None:
-        c0_txt = f"on, C0 = {r.c0:.3g} F"
-    else:
-        c0_txt = "on" if r.c0_used else "off"
+    c0_value = f"; C0 = {r.c0:.3g} F" if r.c0 is not None else ""
+    c0_txt = c0_evidence_text({**r.c0_info, "resolved": r.c0_used}) + c0_value
     rows = [
         ("Spectrum", label),
         ("Method", "TR-RBF (Gaussian RBF, Tikhonov, derivative order 2, non-negative)"),
@@ -64,7 +62,7 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
         ("λ criterion", CRITERION_LABELS.get(r.lambda_criterion, r.lambda_criterion)),
         ("R∞", f"{r.r_inf:.4g} Ω"),
         ("L0", f"{r.l0:.3g} H"),
-        ("Series C0", f"{c0_txt} — {c0_evidence_text({**r.c0_info, 'resolved': r.c0_used})}"),
+        ("Series C0", c0_txt),
         ("Points", f"{r.n_points} used; {kk_txt}"),
         ("Frequency range", f"{format_measured_freq(r.f_min_hz)} – {format_measured_freq(r.f_max_hz)}"),
         ("RBF ε", f"{r.epsilon:.4g}"),
@@ -192,7 +190,7 @@ class DRTCard:
         self.exp_box = pn.Column(
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>DRT details</div>", margin=0),
             self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params,
-            visible=False, sizing_mode="stretch_width", styles={"gap": "10px"},
+            visible=False, sizing_mode="stretch_width", styles={"display": "none", "flex-direction": "column", "gap": "10px"},
         )  # fmt: skip
 
         self.exports = ExportButtons(self._export_context)
@@ -264,7 +262,7 @@ class DRTCard:
         return pn.Column(
             header, row1, row2, wrapper, self.exports.row,
             sizing_mode="stretch_width",
-            css_classes=["kabal-drt-card", "kabal-eis-card"],
+            css_classes=["kabal-drt-card"],
             stylesheets=[self._card_css],
             visible=False,
             styles={"flex": "1 1 0", "flex-shrink": "0", "width": "calc(50% - 7px)", "min-width": "0", "display": "flex",

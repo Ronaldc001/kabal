@@ -158,6 +158,32 @@ def build_kk_figure(
 # ---------------------------------------------------------------------------
 
 
+def _short_hz(f: float) -> str:
+    """Compact frequency tick label: 1M, 100k, 10, 100m."""
+    if f >= 1e6:
+        return f"{f / 1e6:g}M"
+    if f >= 1e3:
+        return f"{f / 1e3:g}k"
+    if f >= 1.0:
+        return f"{f:g}"
+    return f"{f * 1e3:g}m"
+
+
+def _fc_ticks(x_range_log_tau: list[float]) -> list[tuple[float, str]]:
+    """``(tau, label)`` of the f_c ticks of the top axis (tau = 1/(2 pi f_c)), 1-2-5 per decade when it fits."""
+    fc_lo = 10 ** (-x_range_log_tau[1] - _LOG_2PI)
+    fc_hi = 10 ** (-x_range_log_tau[0] - _LOG_2PI)
+    n_decades = math.log10(fc_hi / fc_lo)
+    mantissas = (1.0, 2.0, 5.0) if n_decades <= 5 else (1.0,)
+    ticks = []
+    for k in range(math.floor(math.log10(fc_lo)), math.ceil(math.log10(fc_hi)) + 1):
+        for m in mantissas:
+            f = m * 10.0**k
+            if fc_lo <= f <= fc_hi:
+                ticks.append((1.0 / (2.0 * math.pi * f), _short_hz(f)))
+    return sorted(ticks)
+
+
 def peak_hover(peak: DRTPeak) -> str:
     """Hover text of one peak (tau, f_c, R, near-limit flag)."""
     flag = "<br><i>near measurement limit</i>" if peak.near_limit else ""
@@ -240,10 +266,11 @@ def build_drt_figure(
     lo, hi = math.log10(t_lo), math.log10(t_hi)
     pad = 0.02 * max(hi - lo, 1e-9)
     x_range = [lo - pad, hi + pad]
-    # dummy trace binds the top axis (f_c = 1 / (2 pi tau): same decades, reversed)
+    # Top axis: the SAME coordinate as the bottom axis (tau) with f_c tick labels, so zooming stays in sync.
+    fc_ticks = _fc_ticks(x_range)
     fig.add_trace(
         go.Scatter(
-            x=[10 ** (-x_range[0] - _LOG_2PI), 10 ** (-x_range[1] - _LOG_2PI)], y=[None, None],
+            x=[10 ** x_range[0], 10 ** x_range[1]], y=[None, None],
             xaxis="x2", yaxis="y", showlegend=False, hoverinfo="skip", mode="markers",
         )
     )  # fmt: skip
@@ -260,17 +287,28 @@ def build_drt_figure(
         requested_position=legend_position,
     )
     _layout(fig, legend_info, len(items), uirevision, title)
-    fig.update_layout(margin={"l": 65, "r": max(25, legend_info.get("right_margin") or 0), "t": max(60, legend_info.get("top_margin") or 0), "b": 55})
+    margin_b = 55
+    if str(legend_info.get("placement", "")).startswith("outside") and len(items) > 1:
+        # The top edge is taken by the f_c axis: put an outside legend under the plot instead.
+        legend = {k: v for k, v in (legend_info.get("legend") or {}).items() if k not in ("x", "y", "xanchor", "yanchor", "orientation")}
+        legend.update({"orientation": "v", "x": 0.0, "xanchor": "left", "y": 0.0, "yanchor": "bottom", "yref": "container"})
+        fig.update_layout(legend=legend)
+        margin_b = 55 + 20 * len(items) + 12
+        legend_info = {**legend_info, "top_margin": None, "right_margin": None}
+    fig.update_layout(margin={"l": 65, "r": max(25, legend_info.get("right_margin") or 0), "t": max(60, legend_info.get("top_margin") or 0), "b": margin_b})
     fig.update_xaxes(
         **_axis(show_grid, type="log", range=x_range, title=_title("τ (s),  τ = 1/(2π f<sub>c</sub>)"), mirror=False)
     )
     fig.update_layout(
         xaxis2={
-            **_axis(False, type="log", range=[-x_range[0] - _LOG_2PI, -x_range[1] - _LOG_2PI], mirror=False,
-                    title=_title("f<sub>c</sub> (Hz)")),
+            **_axis(False, type="log", range=x_range, mirror=False, title=_title("f<sub>c</sub> (Hz)")),
             "overlaying": "x",
+            "matches": "x",
             "side": "top",
             "showgrid": False,
+            "tickmode": "array",
+            "tickvals": [t for t, _ in fc_ticks],
+            "ticktext": [lbl for _, lbl in fc_ticks],
         }
     )  # fmt: skip
     fig.update_yaxes(**_axis(show_grid, range=[0.0, y_top], title=_title("γ (Ω)")))

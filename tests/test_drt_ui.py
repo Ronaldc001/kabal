@@ -43,6 +43,21 @@ def count_runs(monkeypatch: pytest.MonkeyPatch):
     return calls
 
 
+def test_top_axis_ticks_are_fc_of_the_tau_coordinate() -> None:
+    import math
+
+    from kabal.ui.eis_analysis_plots import _fc_ticks, _short_hz
+
+    ticks = _fc_ticks([-7.6, 0.7])  # ~8 decades: one tick per decade
+    assert ticks and all(label in {"100k", "10k", "1k", "100", "10", "1", "100m", "1M", "10M"} for _, label in ticks)
+    mult = {"M": 1e6, "k": 1e3, "m": 1e-3}
+    for tau, label in ticks:
+        f = float(label[:-1]) * mult[label[-1]] if label[-1] in mult else float(label)
+        assert 1.0 / (2 * math.pi * tau) == pytest.approx(f, rel=1e-9)
+    assert [lbl for _, lbl in _fc_ticks([-4.0, -3.0])][::-1] == ["200", "500", "1k"]  # narrow: 1-2-5 per decade
+    assert [_short_hz(f) for f in (2e6, 5e3, 20.0, 0.1)] == ["2M", "5k", "20", "100m"]
+
+
 def test_card_hidden_without_spectra_and_visible_with(tmp_path: Path) -> None:
     db = ProjectDatabase.create_new(tmp_path / "none.batdb")
     catalog = CatalogManager(db)
