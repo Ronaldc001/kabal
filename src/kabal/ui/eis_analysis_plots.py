@@ -331,7 +331,11 @@ def lambda_readout(result: DRTResult) -> str:
 def build_criterion_figure(
     search: DRTResult, chosen_lambda: float, label: str, show_grid: bool = False, uirevision: Any = None
 ) -> go.Figure:
-    """Criterion against lambda (log) with the lambda in use marked."""
+    """Criterion against lambda (log).
+
+    Two markers: the minimum (L-curve: maximum) of the plotted values, i.e. this spectrum's own optimum,
+    and the lambda in use. They coincide unless a common lambda (median of optima) is in use.
+    """
     fig = go.Figure()
     lam = np.asarray(search.lambda_grid, dtype=float)
     val = np.asarray(search.criterion_values, dtype=float)
@@ -341,12 +345,25 @@ def build_criterion_figure(
     fig.add_trace(
         go.Scatter(
             x=lam[finite], y=val[finite], mode="lines+markers", name=crit,
-            line={"color": OKABE_ITO_PALETTE[0], "width": SCREEN_LINE_WIDTH}, marker={"size": 6},
+            line={"color": OKABE_ITO_PALETTE[0], "width": SCREEN_LINE_WIDTH}, marker={"size": 5},
             hovertemplate="λ: %{x:.2g}<br>" + ("curvature" if is_curv else crit) + ": %{y:.4g}<extra></extra>",
         )
     )  # fmt: skip
+    differs = False
     if finite.any():
-        y_at = float(np.interp(math.log10(chosen_lambda), np.log10(lam[finite]), val[finite]))
+        vals_f, lam_f = val[finite], lam[finite]
+        k = int(np.argmax(vals_f) if is_curv else np.argmin(vals_f))
+        own_lam, own_val = float(lam_f[k]), float(vals_f[k])
+        differs = abs(math.log10(chosen_lambda) - math.log10(own_lam)) > 1e-9
+        if differs:
+            fig.add_trace(
+                go.Scatter(
+                    x=[own_lam], y=[own_val], mode="markers", name="own optimum",
+                    marker={"size": 11, "symbol": "circle-open", "line": {"width": 2, "color": "#009E73"}, "color": "#009E73"},
+                    hovertemplate=f"optimum of this spectrum: λ = {own_lam:.2g}<extra></extra>",
+                )
+            )  # fmt: skip
+        y_at = float(np.interp(math.log10(chosen_lambda), np.log10(lam_f), vals_f))
         fig.add_trace(
             go.Scatter(
                 x=[chosen_lambda], y=[y_at], mode="markers", name="λ in use",
@@ -355,6 +372,8 @@ def build_criterion_figure(
             )
         )  # fmt: skip
     note = lambda_readout(search)
+    if differs:
+        note += f" · in use: {chosen_lambda:.2g} (common)"
     fig.update_layout(
         template="simple_white", plot_bgcolor="#ffffff", paper_bgcolor="#ffffff",
         font={"family": PLOT_FONT_FAMILY, "color": "#000000"}, autosize=True,

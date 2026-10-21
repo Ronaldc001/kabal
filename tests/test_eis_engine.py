@@ -282,3 +282,39 @@ def test_engine_matches_bench_on_jj6_04_spectrum_0(tmp_path: Path) -> None:
     g_b = bench.evaluate_gamma_dense(x_b, tau, te, eps)
     g_e = drt_mod.evaluate_gamma(sol[: len(fd)], prob.tau, te, prob.epsilon)
     np.testing.assert_allclose(g_e, g_b, atol=1e-5 * float(np.max(g_b)))
+
+
+def _noisy_rc_problem(seed: int = 3):
+    f = np.logspace(-1, 6, 61)
+    z_re, z_im = synthetic("2-RC", f)
+    rng = np.random.default_rng(seed)
+    mag = np.hypot(z_re, z_im)
+    return drt_mod.build_problem(
+        f, z_re + rng.normal(0, SIGMA, len(f)) * mag, z_im + rng.normal(0, SIGMA, len(f)) * mag, include_cap=False
+    )
+
+
+@pytest.mark.parametrize("lam", [1e-8, 1e-7, 1e-6, 1e-4])
+def test_solver_satisfies_nnls_optimality_conditions(lam: float) -> None:
+    """Exact solution: gradient ~ 0 where x > 0, and >= 0 where x == 0 (lsq_linear/trf missed this at small lambda)."""
+    prob = _noisy_rc_problem()
+    sol = drt_mod.solve_lambda(prob, lam)
+    nt, ne = prob.n_tau, prob.n_extra
+    a_reg = np.block([[math.sqrt(lam) * prob.l_reg, np.zeros((nt, ne))]])
+    a = np.vstack([prob.a_fit, a_reg])
+    b = np.hstack([prob.b_fit, np.zeros(nt)])
+    grad = a.T @ (a @ sol - b)
+    scale = float(np.linalg.norm(a.T @ b))
+    assert (sol >= 0).all()
+    assert np.max(np.abs(grad[sol > 0])) < 1e-8 * scale
+    assert np.min(grad[sol == 0], initial=0.0) > -1e-8 * scale
+
+
+def test_default_lambda_grid_and_smooth_gcv_curve() -> None:
+    assert drt_mod.DEFAULT_N_LAMBDAS == 41 and drt_mod.LAMBDA_MIN == 1e-8 and drt_mod.LAMBDA_MAX == 1e2
+    prob = _noisy_rc_problem()
+    sel = drt_mod.select_lambda(prob, "gcv")
+    assert len(sel.grid) == 41 and sel.grid[0] == pytest.approx(1e-8) and sel.grid[-1] == pytest.approx(1e2)
+    steps = np.abs(np.diff(np.log10(sel.values)))
+    assert steps.max() < 0.5, f"GCV zig-zags: largest step {steps.max():.2f} decades"
+    assert sel.lam == pytest.approx(float(sel.grid[int(np.argmin(sel.values))]))

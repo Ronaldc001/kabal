@@ -27,6 +27,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 18. Domain rule: Experiments in the same batch may share the same cell ID and even date and channel, yet be different experiments (e.g. B22 · ZQ6 with 1 M vs 1-3 M electrolyte). The varying part of the filename (concentration, composition, C-rate, ...) is free-form, may be absent, and must NEVER be interpreted or parsed into fields.
 19. Shell is Windows PowerShell 5.1: no `&&` (use `;` or separate commands), no grep/sed/cat (use Select-String, Get-Content), quote git args containing + or $ with single quotes.
 20. Never describe a screenshot or UI state you did not capture in this session. Visual claims must cite a saved image path or values read from the DOM/figure.
+21. In PowerShell never pass code containing > or < inline (python -c, uv run python -c); write a scratch file instead.
 
 ## Commands
 - Run app: `uv run kabal`

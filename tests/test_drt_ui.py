@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from kabal.core.analysis import engine
@@ -222,3 +223,32 @@ def test_params_table_reports_near_limit_and_exclusion(tmp_path: Path) -> None:
         assert f"excluded {entry.excluded_count} of 51 points" in txt and "5 %" in txt
     finally:
         db.close()
+
+
+def test_criterion_figure_marks_own_minimum_and_lambda_in_use() -> None:
+    from kabal.ui.eis_analysis_plots import build_criterion_figure
+
+    f = np.logspace(-1, 6, 41)
+    w = 2 * np.pi * f
+    z = 10.0 + 50.0 / (1 + 1j * w * 0.01)
+    rng = np.random.default_rng(5)
+    zr = z.real * (1 + rng.normal(0, 0.003, len(f)))
+    zi = z.imag * (1 + rng.normal(0, 0.003, len(f)))
+    res = engine.run_drt(f, zr, zi, c0_mode="off", lambda_mode="gcv", sensitivity=False)
+    k = int(np.argmin(res.criterion_values))
+    own = float(res.lambda_grid[k])
+    assert own == pytest.approx(res.lam)
+
+    fig = build_criterion_figure(res, res.lam, "own")
+    assert [t.name for t in fig.data] == [res.lambda_criterion.upper(), "λ in use"]
+    assert fig.data[1].x[0] == pytest.approx(own)
+    assert fig.data[1].y[0] == pytest.approx(float(res.criterion_values[k]), rel=1e-6)  # on the curve minimum
+
+    common = own * 30.0  # a common lambda that is NOT this spectrum's minimum
+    fig2 = build_criterion_figure(res, common, "common")
+    names = [t.name for t in fig2.data]
+    assert names[-2:] == ["own optimum", "λ in use"]
+    own_tr = fig2.data[names.index("own optimum")]
+    assert own_tr.x[0] == pytest.approx(own) and own_tr.y[0] == pytest.approx(float(res.criterion_values[k]), rel=1e-6)
+    assert fig2.data[-1].x[0] == pytest.approx(common)
+    assert "in use" in fig2.layout.title.text and "common" in fig2.layout.title.text

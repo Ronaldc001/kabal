@@ -181,6 +181,8 @@ Produced by [`tools/bench_eis.py`](file:///C:/Users/ronal/proyectos/kabal/tools/
 
 All residual counts are out of 205 points. Maximum residuals of 5–6 % persist for every spectrum; where they occur was not examined in this session.
 
+> **Superseded in part (§8.6):** the lambda values and peak lists of this table were produced with the bench's `lsq_linear` solver and a 13-value grid; at small lambda that solver did not converge, so those optima are not reliable.
+
 ### 5.2 DRT (non-negative GCV, 13 $\lambda$ values $10^{-6}\ldots1$, $\tau = 1/(2\pi f)$ grid, $C_0$ per §5.1)
 
 The first three peaks by increasing $\tau$ (prominence ≥ 1 % of the maximum). `*` = within half a decade of $f_{\max}$ (§3.3). $t_{\text{DRT}}$ was 1.39–2.11 s per spectrum.
@@ -366,3 +368,27 @@ The review claim that the scan stops at the end of the first block of `mu >= c` 
 
 ### 8.5 Visual evidence (Phase 9b.1)
 `tests/test_visual_drt.py` reads the DOM and Plotly layout of the running app and saves `test-artifacts/kk_view.png`, `kk_options.png`, `drt_card.png`, `drt_expanded.png`, `drt_compare.png`. Defects found by looking at those images and fixed: an outside-top legend overlapped the f_c axis (now placed below the plot), the first f_c axis was a separate reversed log axis that cannot follow a zoom of the tau axis (by construction; not observed failing) and was replaced by an overlay axis with `matches` and explicit f_c ticks, checked by a real zoom in the browser, and the expanded DRT view still showed the cycling and EIS side-panel boxes because their inline `display: flex` overrode `visible=False`.
+
+### 8.6 Lambda selection study (ZQ6 `04_PEIS` #0 and #1, 41 values over 1e-8 ... 1e2)
+Arrays as stored in the project (`get_eis_points`), C0 Off (Auto), scratch scripts `lambda_study*.py` (not versioned).
+
+**Cause of the zig-zag and of the "marker not at the minimum".**
+- The plotted GCV zig-zagged because the solver did not converge: with `lsq_linear` (trf) the objective was worse than the exact non-negative solution at 13 (#0) and 12 (#1) of the 41 lambdas, up to 1330x / 885x worse. The dof estimator was not the cause: replacing the active-set dof by the unconstrained ridge dof left the roughness unchanged (1.72 decades per grid step, 3 local minima for #0).
+- The solver is now exact (`scipy.optimize.nnls`, Lawson-Hanson; `bvls` fallback) and about 20x faster per solve (10-13 ms against 189-269 ms). One DRT run with the 41-value grid, sensitivity curves included, took about 1 s per spectrum (it was about 2 s with 13 values).
+- The orange marker was never computed from the plotted values: it is the lambda *in use*, which for several spectra is the median of the optima (same-lambda mode). The criterion plot now also marks the spectrum's own minimum (green ring) when the two differ.
+
+**Criteria with exact solves** (smoothness = largest step of log10 of the curve between neighbouring grid values):
+| Criterion | #0 minimum / maximum at | #0 smooth, local minima | #1 minimum at |
+| :--- | :-: | :-: | :-: |
+| GCV, active-set dof (implemented) | 1.8e-08 (interior) | yes (0.09), 1 | 3.2e-08 (interior) |
+| GCV, residual of the NNLS solution, ridge dof | 3.2e-08 (interior) | yes (0.09), 1 | 3.2e-08 (interior) |
+| GCV, ridge residual and ridge dof | 1.0e-08 (grid boundary) | yes (0.09), 0 | 1.0e-08 (boundary) |
+| mGCV / rGCV (NNLS residual, ridge dof) | 3.2e-08 (interior) | yes (0.09), 1 | 3.2e-08 (interior) |
+| Re-Im cross-validation (baselines fixed from the full fit) | 1.0e-08 (grid boundary) | yes (0.09), 1 | 1.0e-08 (boundary) |
+| L-curve curvature, NNLS solutions | 1.8e-08 | no (2.4), 5 extrema | 1.8e-08 (4 extrema) |
+| L-curve curvature, ridge solutions | 1.0e+00 | no (0.75), 2 extrema | 1.0e+00 |
+
+Facts: with exact solves every GCV-family curve is smooth and increases monotonically over the whole range after a very shallow minimum at 1e-8 ... 3e-8 (e.g. #0 GCV 0.145 at 1e-8, 0.172 at 1e-6, 0.279 at 1e-4, 2.2 at 1). Re-Im CV has its minimum on the grid boundary, the L-curve is rough, so neither is usable. After the change GCV, mGCV, rGCV give lambda = 1.8e-8 (#0) and 3.2e-8 (#1); the L-curve gives 1.8e-8 for both.
+What that lambda means for the result (#0, exact solves): 11 peaks at lambda <= 1e-7 and 3.2e-6, 9 at 1e-6, 8 at 1e-5, 6 at 1e-4, 5 at 1e-3, 4 at 1e-2, 3 at 1e-1; relative residual rms 0.82 % at 1e-8, 0.90 % at 1e-5, 1.49 % at 1e-1.
+
+**Proposal (to be decided).** Keep GCV (active-set dof) as the default: it is the only criterion that is both smooth and has an interior minimum for both spectra, and the three GCV variants agree. But its optimum is extremely weak regularisation, the minimum is shallow, and the number of peaks changes from 11 to 3 across the range, so peaks must be read together with the sensitivity curves, and "Same lambda" is the safer way to compare spectra. If a stronger default smoothing is wanted, that is a choice (for example lambda = 1e-5) rather than a result of any of these criteria.

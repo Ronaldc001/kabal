@@ -63,9 +63,9 @@ import numpy as np
 from scipy import optimize, signal
 from scipy.linalg import toeplitz
 
-LAMBDA_MIN = 1e-6
-LAMBDA_MAX = 1.0
-DEFAULT_N_LAMBDAS = 13
+LAMBDA_MIN = 1e-8
+LAMBDA_MAX = 1e2
+DEFAULT_N_LAMBDAS = 41
 LAMBDA_CRITERIA = ("gcv", "mgcv", "rgcv", "lcurve")
 
 #: [ASSUMPTION] stabilisation parameter of modified GCV (phi > 1 favours smoother solutions).
@@ -224,8 +224,14 @@ def solve_lambda(problem: DRTProblem, lam: float) -> np.ndarray:
     a_aug = np.vstack([problem.a_fit, a_reg])
     b_aug = np.hstack([problem.b_fit, np.zeros(n_tau)])
     n_par = n_tau + n_extra
-    res = optimize.lsq_linear(a_aug, b_aug, bounds=(np.zeros(n_par), np.full(n_par, np.inf)))
-    return res.x
+    try:
+        sol, _ = optimize.nnls(a_aug, b_aug, maxiter=50 * n_par)
+    except RuntimeError:
+        # Lawson-Hanson hit its iteration limit: fall back to the exact bounded active-set method.
+        sol = optimize.lsq_linear(
+            a_aug, b_aug, bounds=(np.zeros(n_par), np.full(n_par, np.inf)), method="bvls", max_iter=50 * n_par
+        ).x
+    return sol
 
 
 def _criteria_at(problem: DRTProblem, lam: float, sol: np.ndarray) -> dict[str, float]:
