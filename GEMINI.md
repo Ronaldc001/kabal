@@ -15,6 +15,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 10. When the PRD is ambiguous or marked **[ASSUMPTION]**, ask instead of deciding.
 11. Even in auto-approve mode, NEVER run without asking first: deleting files or folders (Remove-Item, rm, del), git reset, git checkout --, git clean, git push, or any command that touches paths outside this repository.
 12. Never amend, rebase or rewrite commits that have already been pushed. Always create a new commit.
+13. Run related tests during development; run the full suite (including visual) once at the end.
 14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
 15. Never cite a file, header line or value you did not actually read in this session. If you did not verify it, say so.
 16. Tests are protected by pytest-timeout; run uv run pytest directly; never wrap it in Start-Job.
@@ -25,6 +26,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 17. Domain rule: the user does not always import every technique of a sequence. Gaps in step numbering (e.g. 07 → 09) are normal. Linking must never require contiguous step numbers and must never warn about missing steps.
 18. Domain rule: Experiments in the same batch may share the same cell ID and even date and channel, yet be different experiments (e.g. B22 · ZQ6 with 1 M vs 1-3 M electrolyte). The varying part of the filename (concentration, composition, C-rate, ...) is free-form, may be absent, and must NEVER be interpreted or parsed into fields.
 19. Shell is Windows PowerShell 5.1: no `&&` (use `;` or separate commands), no grep/sed/cat (use Select-String, Get-Content), quote git args containing + or $ with single quotes.
+20. Never describe a screenshot or UI state you did not capture in this session. Visual claims must cite a saved image path or values read from the DOM/figure.
 
 ## Commands
 - Run app: `uv run kabal`

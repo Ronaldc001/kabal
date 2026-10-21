@@ -3,17 +3,26 @@
 ## 1. Overview and Architectural Scope
 
 Phase 9b introduces mathematical validation and physical deconvolution of electrochemical impedance spectroscopy (EIS) data into Kabal:
-1. **Lin-KK Validity Test**: Pure NumPy/SciPy implementation based on Schönleber et al. (2014) with automated series capacitance ($C_0$) and series inductance ($L_0$). Computed on-the-fly on read (<15 ms per spectrum).
-2. **Distribution of Relaxation Times (DRT)**: Gaussian-RBF Tikhonov regularization with non-negative constraints (`scipy.optimize.lsq_linear`), analytical kernel integrals (Wan et al. 2015), and baseline deconvolution ($R_\infty, L_0, C_0$). Preserves ultra-high-frequency processes in solid electrolytes without hardcoded $\tau$ cutoffs.
+1. **Lin-KK Validity Test**: Pure NumPy/SciPy implementation based on Schönleber et al. (2014) with series capacitance ($C_0$, user selector Auto / On / Off) and series inductance ($L_0$). Computed on-the-fly on read; measured cost is 25–60 ms per spectrum on the development machine (§2.3).
+2. **Distribution of Relaxation Times (DRT)**: Gaussian-RBF Tikhonov regularization with non-negative constraints (`scipy.optimize.lsq_linear`), analytical kernel integrals (Wan et al. 2015), and baseline deconvolution ($R_\infty, L_0, C_0$). No hardcoded $\tau$ cutoff. The $C_0$ decision is shared with Lin-KK (§2.4).
 3. **Storage & Caching**: Lin-KK is computed on demand. DRT results and user-edited peak labels are cached in DuckDB in a dedicated `drt_results` table keyed by `(spectrum_id, method, param_hash)` with native `FLOAT[]` arrays.
 4. **Interactive Views**: Overlay, Cascade (waterfall), and Heatmap vs cycle / $E_{\text{dc}}$ / time (discharge and charge separated), along with peak tracking ($R_{\text{peak}}$, $\tau_{\text{peak}}$).
+
+### 1.1 Time-constant convention (applies to the whole phase)
+
+Kabal uses **$\tau = 1/(2\pi f_c)$**, the physical RC time constant ($\tau = RC$, $\omega_c \tau = 1$). Conversely every frequency label derived from a time constant is the characteristic frequency **$f_c = 1/(2\pi\tau)$**.
+
+- Lin-KK grid and DRT grid both span $\tau_{\min} = 1/(2\pi f_{\max})$ to $\tau_{\max} = 1/(2\pi f_{\min})$ of the measured spectrum. The DRT uses one node per measured frequency.
+- Never use $\tau = 1/f$ in code, UI or exports. Reason (§7.5): the kernels use $\omega\tau$ with $\omega = 2\pi f$, so a $\tau = 1/f$ grid is shifted by $2\pi$ and cannot represent processes in the top decade of the measured range.
+- **UI**: axis title `τ (s), τ = 1/(2π f_c)`; peak labels show `τ` and `f_c` together (e.g. `τ = 2.7e-08 s · f_c = 5.8 MHz`); the DRT help tooltip states the convention.
+- **CSV exports** (DRT curve and peak tables): column headers `tau_s`, `f_c_Hz`, `gamma_Ohm`, `R_peak_Ohm`, and a first comment line `# tau = 1/(2*pi*f_c)`. Never a bare `tau` or `freq` header.
 
 ---
 
 ## 2. Lin-KK Linearity Validation
 
 ### 2.1 Model Formulation
-The complex impedance is fitted to an equivalent circuit comprising an unregularized ohmic resistance $R_0$, $M$ parallel $(R_k - C_k)$ Voigt elements with log-spaced time constants $\tau_k$, an optional series capacitance $C_0$ ($c_{\text{inv}} = 1/C_0$), and a series inductance $L_0$:
+The complex impedance is fitted to an equivalent circuit comprising an unregularized ohmic resistance $R_0$, $M$ parallel $(R_k - C_k)$ Voigt elements with log-spaced time constants $\tau_k$ (§1.1), an optional series capacitance $C_0$ ($c_{\text{inv}} = 1/C_0$), and a series inductance $L_0$:
 $$Z_{\text{fit}}(\omega) = R_0 + \sum_{k=1}^M \frac{R_k}{1 + j \omega \tau_k} + \frac{1}{j \omega C_0} + j \omega L_0$$
 
 Expressed as linear equations normalized by the empirical modulus $|Z(\omega)|$:
@@ -22,19 +31,52 @@ Expressed as linear equations normalized by the empirical modulus $|Z(\omega)|$:
 - Imaginary part:
   $$A_{\text{im}}[:, 0] = 0, \quad A_{\text{im}}[:, k] = -\frac{\omega \tau_k}{|Z|(1 + \omega^2 \tau_k^2)}, \quad A_{\text{im}}[:, C] = -\frac{1}{\omega |Z|}, \quad A_{\text{im}}[:, L] = \frac{\omega}{|Z|}$$
 
-Normal equations $(A_{\text{re}}^T A_{\text{re}} + A_{\text{im}}^T A_{\text{im}}) \theta = A_{\text{re}}^T \frac{Z_{\text{re}}}{|Z|} + A_{\text{im}}^T \frac{Z_{\text{im}}}{|Z|}$ are solved via `np.linalg.solve`.
+Normal equations $(A_{\text{re}}^T A_{\text{re}} + A_{\text{im}}^T A_{\text{im}}) \theta = A_{\text{re}}^T \frac{Z_{\text{re}}}{|Z|} + A_{\text{im}}^T \frac{Z_{\text{im}}}{|Z|}$ are solved via `np.linalg.solve` (`fit_type="complex"`). Two further modes exist in the benchmark tool: `"imag"` (fit the imaginary part, predict the real part) and `"real"`. The choice matters for drift detection (§2.2.1).
 
-### 2.2 Parameter Degeneration Metric ($\mu$) and $M$-Loop Stopping Logic
+### 2.2 Parameter Degeneration Metric ($\mu$) and $M$ Selection
 To prevent over-parameterization, the degeneration metric $\mu$ is computed strictly over the $M$ Voigt resistors $R_1 \dots R_M$:
 $$\mu = 1 - \frac{\sum_{k, R_k < 0} |R_k|}{\sum_{k, R_k \ge 0} |R_k|}$$
-- **Stopping condition** (Schönleber et al. 2014):
-  $M$ starts from $M = 5$ and increments sequentially up to $M_{\text{max}} = 40$ as long as $\mu \ge c$ (default $c = 0.85$). The search terminates at the first $M$ where $\mu < c$, returning the last acceptable $M$.
-- **Automated Series Capacitance (`add_cap="auto"`)**:
-  Pre-cycling (`02_PEIS`) and charged (`06_PEIS`) spectra exhibit open-circuit capacitive tails with no low-frequency real intercept. Lin-KK without $C_0$ fails ($>30\%$ errors). When `add_cap="auto"`, the algorithm fits with and without $C_0$; if $c_{\text{inv}} > 0$ and the mean residual decreases by $>15\%$, $C_0$ is retained automatically. A manual user override toggle is provided in the UI.
+
+**Rule (revised).** Evaluate $M = 5 \dots 40$ and take the **largest $M \le 40$ with $\mu \ge c$** (default $c = 0.85$); if none qualifies, $M = 5$.
+
+The previous rule ("increase $M$ and stop at the first $M$ with $\mu < c$") is **withdrawn**: on clean synthetic data it stopped far too early (2-RC: $M = 7$, 12.3 % mean residual; 3-RC: $M = 12$, 2.8 % mean residual), and `tools/bench_eis.py` had an assertion (`M == 12`) that locked this in. $\mu$ is not monotone in $M$, so scanning all $M$ is required. Evidence in §7.1.
+
+Condition set by the project owner for adopting the rule, and the result (details §7.1–§7.2):
+
+| Condition | Result |
+| :--- | :--- |
+| Noise-level residuals on 0.5 % noise | **Partly met.** Median over 10 seeds 0.423 % (expected pure-noise mean 0.443 %), but one seed in 10 stops early at $M = 12$ with 2.88 % ($c = 0.85$). $c = 0.75$ was at noise level for 10/10 seeds. |
+| Flags a non-KK low-frequency drift, residuals grow only there | **Met with `fit_type="imag"`** (LF/HF max-residual ratio 45.8). **Not met with `"complex"`** (ratio 0.6): the complex fit spreads the misfit over all frequencies. |
+
+Open decisions for the project owner: (a) keep $c = 0.85$ or lower to 0.75; (b) which `fit_type` the UI uses for drift flagging (§2.2.1). The benchmark tool keeps $c = 0.85$ and `"complex"` as defaults.
+
+#### 2.2.1 Drift flagging
+A linear real-part drift of 40 Ω added below 0.1 Hz on the 3-RC circuit is localised only by the `imag` fit. Recommended: the UI reports residuals from the `complex` fit (default, used for $M$ and $\mu$) and additionally runs the `imag` fit for the "non-KK drift" indicator. To be confirmed.
 
 ### 2.3 Residual Reporting & Storage
 - Residuals: $\Delta_{\text{re}}(\%) = \frac{Z_{\text{re}} - Z_{\text{fit,re}}}{|Z|} \times 100\%$, $\Delta_{\text{im}}(\%) = \frac{Z_{\text{im}} - Z_{\text{fit,im}}}{|Z|} \times 100\%$, $|\Delta|(\%) = \frac{|Z - Z_{\text{fit}}|}{|Z|} \times 100\%$.
-- Performance: Mean runtime is **$10 - 18\,\text{ms}$** per spectrum. Because computation is instantaneous on read, point-by-point KK residuals are computed dynamically rather than stored in DuckDB; only the user-selected exclusion threshold (%) is persisted in preferences.
+- **Performance (corrected)**: the old "10–18 ms" figure no longer holds with the full $M$ scan. `tools/bench_eis.py` on the 22 local spectra (205 points each) measured 25.0–31.9 ms when $C_0$ is Off and 49.8–59.9 ms when $C_0$ is On (two $M$ scans) in the final run (an earlier run on the same machine reached 33.7 and 68.8 ms). Residuals are still computed on read, not stored; only the exclusion threshold (%) is persisted in preferences. If this is too slow for interactive use, restrict the scan (e.g. step 2) or cache per spectrum; to be decided.
+
+### 2.4 Series Capacitance $C_0$: Auto / On / Off
+
+User selector (per spectrum, default **Auto**), **shared by Lin-KK and DRT**: the resolved boolean is computed once (from the Lin-KK fits) and passed to the DRT. The cache key (`param_hash`) stores the mode and the resolved value.
+
+**Auto = On if and only if all four conditions hold** (constants in `tools/bench_eis.py`: `CAP_TAIL_POINTS`, `CAP_MIN_PHASE_RATIO`, `CAP_MIN_TERM`, `CAP_MIN_GAIN`):
+1. *LF tail rising*: the slope of $-Z''$ against $\ln f$ over the 6 lowest-frequency points is negative ($-Z''$ rises as $f$ decreases).
+2. *No real-axis intercept*: $-Z''(f_{\min}) / Z'(f_{\min}) \ge 0.3$ (phase ratio $r$).
+3. *$C_0$ term significant at $f_{\min}$*: $c_{\text{inv}} > 0$ and $(c_{\text{inv}}/\omega_{\min}) / |Z''(f_{\min})| \ge 0.10$.
+4. *Fit improves*: $g = 1 - \overline{|\Delta|}_{C_0\text{ on}} / \overline{|\Delta|}_{C_0\text{ off}} \ge 0.30$, each fit at its own $M$ (§2.2).
+
+Conditions 1–2 are cheap shape tests evaluated first; the second $M$ scan (conditions 3–4) runs only when they pass. The previous rule ("$c_{\text{inv}} > 0$ and mean residual drops by more than 15 %") was inconsistent: unconditional gains for the Off-type spectra are 0.06–0.19, straddling 15 %, which is why the four ZQ6 `04_PEIS` spectra received different decisions.
+
+**Result on all 22 local spectra (§5.1)**: tail-type spectra (`02_PEIS`, `06_PEIS`) → On, with $r \ge 0.44$ and $g \ge 0.48$. Spectra that reach the real axis (`04_PEIS`) → Off, with $r \le 0.16$ and $g \le 0.19$. **The four ZQ6 `04_PEIS` spectra all resolve to Off.**
+
+Caveats (rule 15):
+- Thresholds are placed in the gaps of one cell family (22 spectra, ZQ6 / T02 / XCL08). They are not validated on other data.
+- Condition 3 does not discriminate on this set (its unconditional values are 0.185–0.52 for the Off group and 0.35–0.82 for the On group, all above the 0.10 threshold); it is a sanity gate.
+- A diffusion (Warburg-like) tail passes conditions 1–2 by shape and is separated only by condition 4. No such real spectrum was tested.
+- Synthetic checks (asserted in the benchmark tool): `capacitive_tail` → On; `2-RC`, `3-RC`, `RC_plus_L` → Off.
+- Forcing **On** on a spectrum that reaches the real axis distorts it (previous session: ZQ6 04 invents $C_0 \approx 1$ F; not re-run here). Hence Auto, not always-on.
 
 ---
 
@@ -45,23 +87,30 @@ The polarization impedance is modeled as a continuous relaxation distribution $\
 $$\gamma(\ln \tau) = \sum_{m=1}^M x_m \exp\left(-\left(\epsilon \ln\frac{\tau}{\tau_m}\right)^2\right), \quad x_m \ge 0$$
 Using analytical integrals for real ($g_I$) and imaginary ($g_{II}$) kernels (Wan et al. 2015):
 $$A_{\text{re}}[n, m] = g_I(\omega_n, \tau_m, \epsilon), \quad A_{\text{im}}[n, m] = g_{II}(\omega_n, \tau_m, \epsilon)$$
-Smooth interpolation without grid ripple is ensured by setting $\text{FWHM} = 2.0 \times \Delta \ln \tau$ ($\epsilon = \frac{2\sqrt{\ln 2}}{2 \Delta \ln \tau}$).
+Smooth interpolation without grid ripple is ensured by setting $\text{FWHM} = 2.0 \times \Delta \ln \tau$ ($\epsilon = \frac{2\sqrt{\ln 2}}{2 \Delta \ln \tau}$). The nodes are $\tau_m = 1/(2\pi f_m)$ (§1.1).
 
 ### 3.2 Augmented System Matrix & Physical Boundary Constraints
-To eliminate spurious high-frequency cable artifacts ($0.19\,\mu\text{s}$) and capacitive tails, the state vector is augmented with physical parameters:
+The state vector is augmented with physical parameters:
 $$\theta = [x_1, \dots, x_M, R_\infty, L_0, c_{\text{inv}}]^T$$
 - $\operatorname{Re}(Z) = R_\infty + A_{\text{re}} x$
 - $-\operatorname{Im}(Z) = -\omega L_0 + \frac{c_{\text{inv}}}{\omega} + A_{\text{im}} x$
-- **Regularization penalty**: $\lambda x^T M_2 x$ acts strictly on the continuous distribution $x$; $R_\infty, L_0, c_{\text{inv}}$ are unpenalized.
-- **Solver**: Solved via `scipy.optimize.lsq_linear` with lower bounds $\theta \ge 0$. Non-negativity enforces Kramers-Kronig compliancy and prevents high-frequency oscillatory divergence.
+- **Regularization penalty**: $\lambda x^T M_2 x$ acts strictly on the continuous distribution $x$; $R_\infty, L_0, c_{\text{inv}}$ are unpenalized. $c_{\text{inv}}$ is present only when $C_0$ resolves to On (§2.4).
+- **Solver**: `scipy.optimize.lsq_linear` with lower bounds $\theta \ge 0$.
 
-### 3.3 Sulfide Solid Electrolytes & High-Frequency Preservations
-- **No hardcoded $\tau$ cutoff**: In sulfide all-solid-state batteries, bulk grain/boundary responses can occur at MHz frequencies ($\tau < 0.5\,\mu\text{s}$). The model relies on the analytical $L_0$ basis function to absorb cable inductance rather than truncating high frequencies. A visible, default-OFF toggle for high-frequency truncation is recorded in parameters.
+**Correction (previous revision of this section was wrong).** It claimed that $L_0$ removes a ~0.19 µs high-frequency peak ("cable artifact"). What was verified in the current session (Kabal solver, $\lambda = 10^{-5}$, ZQ6 spectra, §7.4):
+- With a $\tau = 1/f$ grid the fitted $L_0$ is ≈ 0 (≤ 3.9e-11 H) in all 8 ZQ6 spectra, so $L_0$ cannot be what removes or creates anything there.
+- With the $\tau = 1/(2\pi f)$ grid, $L_0$ is 3.3e-8 to 4.6e-7 H and varies strongly between spectra of the same cell state; $L_0$ and the highest-frequency peak trade off against each other, so $L_0$ is poorly determined and must not be read as a cable inductance without a dedicated measurement.
+- The "~0.2 µs peak in all ZQ6 spectra" was **not reproduced**: a peak at $\tau \approx 1.5\times10^{-7}$ s ($f_c \approx 1$ MHz) is present in ZQ6 `04_PEIS` spectra #0, #1, #3 under the $\tau = 1/f$ grid (at its lower edge, $\tau_{\min} = 1.43\times10^{-7}$ s) and in #0, #2 under the $\tau = 1/(2\pi f)$ grid; it is absent from `02_PEIS` and `06_PEIS`. It is therefore unstable (depends on grid and spectrum), not a property of "all ZQ6 spectra". Whether the original observation came from pyimpspec runs was not re-checked.
+
+### 3.3 Sulfide Solid Electrolytes & High-Frequency Preservation
+- **No hardcoded $\tau$ cutoff** (decision confirmed): in sulfide all-solid-state batteries, bulk grain/boundary responses can occur at MHz frequencies. High-frequency peaks are kept. A visible, default-OFF toggle for high-frequency truncation is recorded in parameters.
+- **"Near measurement limit" marker (UI, later phase)**: a peak is flagged when its $f_c$ lies within half a decade of $f_{\max}$ or $f_{\min}$ of the measured spectrum, i.e. $f_c > f_{\max}/10^{0.5}$ or $f_c < f_{\min}\cdot 10^{0.5}$. The benchmark tool already prints `*` for the $f_{\max}$ side. The flagged peak is shown, not removed; its $\tau$ and $R$ are not to be over-interpreted. With the $\tau = 1/(2\pi f)$ grid, a flagged peak at $f_c \approx 5.4$–$6.6$ MHz is among the first three peaks of 20 of 22 local spectra (§5.2; $f_{\max}$ = 7 MHz in the four spectra examined in §7).
 
 ### 3.4 Regularization Parameter ($\lambda$) Selection
 - **Criteria**: Constrained non-negative Generalized Cross Validation (GCV), modified GCV (mGCV), robust GCV (rGCV), and L-curve maximum curvature.
-- **Boundary Handling**: If the optimal $\lambda$ touches the lower ($10^{-6}$) or upper ($1.0$) search bound, the UI displays `NOT FOUND (boundary)` rather than reporting a spurious boundary value.
-- **"Same Lambda" Multi-Spectrum Mode**: In Compare and sequence views, users can select a global $\lambda$ fixed across all spectra in an experiment to prevent regularization bias when comparing across cycle or state-of-charge.
+- **Boundary Handling**: If the optimal $\lambda$ touches the lower ($10^{-6}$) or upper ($1.0$) search bound, the UI displays `NOT FOUND (boundary)` rather than reporting a spurious boundary value. In §5.2, 8 of 22 spectra have $\lambda_{\text{opt}} = 10^{-6}$ (the lower bound), so this case is frequent on real data.
+- **"Same Lambda" Multi-Spectrum Mode**: In Compare and sequence views, users can select a global $\lambda$ fixed across all spectra in an experiment.
+- **Ill-posed case, accepted**: a tail-type spectrum fitted **without** $C_0$ is ill-posed (the DRT has no series capacitance and creates a spurious low-frequency peak). The previous session reported, for ZQ6 `02_PEIS` at $\lambda = 10^{-5}$ with $C_0$ Off, a 20.7 % deviation between Kabal and pyimpspec (not re-run here). This is documented and accepted: Auto resolves ZQ6 `02_PEIS` to On; the case only arises if the user forces Off. The UI shows a warning next to Off when conditions 1–2 of §2.4 hold.
 - **Bayesian Hilbert Transform (BHT)**: Planned as a second method in Phase 9b extension to compute analytical credible bands $\pm 2\sigma$.
 
 ---
@@ -73,8 +122,8 @@ $$\theta = [x_1, \dots, x_M, R_\infty, L_0, c_{\text{inv}}]^T$$
 CREATE TABLE IF NOT EXISTS drt_results (
     spectrum_id       VARCHAR NOT NULL,
     method            VARCHAR NOT NULL, -- 'rbf_tikhonov', 'bht'
-    param_hash        VARCHAR NOT NULL, -- SHA256 of canonical JSON params
-    tau_grid          FLOAT[] NOT NULL,
+    param_hash        VARCHAR NOT NULL, -- SHA256 of canonical JSON params (includes c0_mode and resolved c0)
+    tau_grid          FLOAT[] NOT NULL, -- tau = 1/(2*pi*f_c), seconds
     gamma             FLOAT[] NOT NULL,
     gamma_lower       FLOAT[],          -- NULL for Tikhonov, FLOAT[] for BHT
     gamma_upper       FLOAT[],          -- NULL for Tikhonov, FLOAT[] for BHT
@@ -93,38 +142,74 @@ CREATE TABLE IF NOT EXISTS drt_results (
 - Peaks are detected automatically on dense $\gamma(\ln \tau)$ evaluations via `scipy.signal.find_peaks` with prominence filtering.
 - Initial labels are assigned automatically by increasing relaxation time: `P1`, `P2`, `...`, `Pn`.
 - Users can rename peaks in the UI (e.g., `P1` $\to$ `Bulk`, `P2` $\to$ `SEI`, `P3` $\to$ `Charge Transfer`). Custom names are stored inside `peaks_json`.
-- Tracked metrics: Peak relaxation time $\tau_{\text{peak}}$, characteristic frequency $f_{\text{peak}} = \frac{1}{2\pi \tau_{\text{peak}}}$, and resistance $R_{\text{peak}} = \int_{\text{peak}} \gamma(\ln \tau) d\ln \tau$.
+- Tracked metrics: $\tau_{\text{peak}}$ (§1.1), characteristic frequency $f_c = \frac{1}{2\pi \tau_{\text{peak}}}$, resistance $R_{\text{peak}} = \int_{\text{peak}} \gamma(\ln \tau) d\ln \tau$, and the boolean `near_limit` (§3.3).
+- `peaks_json` fields: `label`, `tau_s`, `f_c_Hz`, `R_peak_Ohm`, `near_limit`.
 
 ---
 
 ## 5. Benchmark Results on Real Local MPR Data
 
-The benchmark was executed using [`tools/bench_eis.py`](file:///C:/Users/ronal/proyectos/kabal/tools/bench_eis.py) across all 22 experimental PEIS spectra currently in `tests/data/local_mpr/` (ZQ6, T02, XCL08):
+Produced by [`tools/bench_eis.py`](file:///C:/Users/ronal/proyectos/kabal/tools/bench_eis.py) over all 22 PEIS spectra in `tests/data/local_mpr/` (ZQ6, T02, XCL08), 205 points each, $f_{\min}$ = 0.05 Hz, Lin-KK with $c = 0.85$, `complex`, $L_0$ on, $C_0$ Auto. $r$ = phase ratio $-Z''/Z'$ at $f_{\min}$; $g$ = unconditional fit gain of adding $C_0$ (computed for every spectrum in a separate run with the same rule, so that Off-type spectra also have a value).
 
-| Dataset | File / Step | # | $E_{\text{dc}}$ (V) | $M$ | $\mu$ | Cap | Max (%) | Mean (%) | >1% | $\lambda_{\text{opt}}$ | DRT Peaks ($\tau$) | $t_{\text{KK}}$ (ms) | $t_{\text{DRT}}$ (ms) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **ZQ6** | 02_PEIS_C13 | 0 | 1.62 | 24 | 0.860 | Yes | 5.40 | 0.29 | 18/205 | 1.0e-05 | 2.73e-06s, 2.28e-02s, 1.24e-01s | 11.7 | 1207.6 |
-| **ZQ6** | 04_PEIS_C13 | 0 | -0.54 | 21 | 0.869 | No | 5.62 | 0.31 | 18/205 | 3.2e-06 | 4.23e-06s, 2.45e-05s, 1.17e-04s | 13.8 | 1275.0 |
-| **ZQ6** | 04_PEIS_C13 | 1 | -0.54 | 22 | 0.852 | Yes | 5.21 | 0.25 | 17/205 | 3.2e-06 | 5.43e-06s, 3.15e-05s, 1.42e-04s | 15.8 | 1301.5 |
-| **ZQ6** | 04_PEIS_C13 | 2 | -0.54 | 21 | 0.878 | Yes | 5.15 | 0.26 | 16/205 | 3.2e-06 | 5.78e-06s, 3.57e-05s, 1.61e-04s | 14.0 | 1415.0 |
-| **ZQ6** | 04_PEIS_C13 | 3 | -0.54 | 22 | 0.855 | Yes | 5.11 | 0.25 | 15/205 | 1.0e-05 | 6.56e-06s, 4.59e-05s, 2.18e-01s | 15.0 | 1471.2 |
-| **ZQ6** | 06_PEIS_C13 | 0 | 1.95 | 25 | 0.884 | Yes | 4.97 | 0.35 | 18/205 | 1.0e-06 | 2.56e-06s, 6.23e-02s, 2.48e-01s | 16.1 | 1221.3 |
-| **ZQ6** | 06_PEIS_C13 | 1 | 1.98 | 25 | 0.863 | Yes | 4.95 | 0.33 | 17/205 | 1.0e-06 | 2.56e-06s, 1.23e-05s, 5.85e-02s | 18.1 | 1240.6 |
-| **ZQ6** | 06_PEIS_C13 | 2 | 2.00 | 24 | 0.867 | Yes | 4.89 | 0.34 | 17/205 | 1.0e-06 | 2.90e-06s, 1.39e-05s, 5.85e-02s | 15.9 | 1264.4 |
-| **T02** | 02_PEIS_C14 | 0 | 1.61 | 26 | 0.875 | Yes | 5.16 | 0.27 | 18/205 | 1.0e-06 | 2.40e-06s, 5.16e-02s, 1.19e+00s | 16.5 | 1260.1 |
-| **T02** | 04_PEIS_C14 | 0 | -0.49 | 22 | 0.865 | No | 5.54 | 0.31 | 21/205 | 1.0e-05 | 1.52e-07s, 3.97e-06s, 2.03e-05s | 18.4 | 1485.9 |
-| **T02** | 04_PEIS_C14 | 1 | -0.51 | 23 | 0.877 | Yes | 5.37 | 0.26 | 18/205 | 1.0e-05 | 1.52e-07s, 4.50e-06s, 2.78e-05s | 17.6 | 1532.8 |
-| **T02** | 04_PEIS_C14 | 2 | -0.52 | 23 | 0.874 | Yes | 5.54 | 0.26 | 18/205 | 3.2e-05 | 1.52e-07s, 4.79e-06s, 3.15e-05s | 17.2 | 1652.1 |
-| **T02** | 04_PEIS_C14 | 3 | -0.52 | 23 | 0.872 | Yes | 5.59 | 0.26 | 18/205 | 1.0e-06 | 4.79e-06s, 2.61e-05s, 1.04e-04s | 17.9 | 1535.1 |
-| **T02** | 04_PEIS_C14 | 4 | -0.52 | 23 | 0.872 | Yes | 5.54 | 0.25 | 18/205 | 3.2e-05 | 1.52e-07s, 5.10e-06s, 3.57e-05s | 17.5 | 1548.2 |
-| **T02** | 06_PEIS_C14 | 0 | 1.54 | 26 | 0.855 | Yes | 5.15 | 0.26 | 18/205 | 1.0e-06 | 2.26e-06s, 1.08e-05s, 5.53e-05s | 16.6 | 1337.9 |
-| **T02** | 06_PEIS_C14 | 1 | 1.56 | 26 | 0.853 | Yes | 5.26 | 0.27 | 18/205 | 1.0e-06 | 2.40e-06s, 1.02e-05s, 1.10e-04s | 18.2 | 1327.5 |
-| **T02** | 06_PEIS_C14 | 2 | 1.59 | 26 | 0.855 | Yes | 5.16 | 0.25 | 18/205 | 1.0e-06 | 2.40e-06s, 1.08e-05s, 4.31e-05s | 16.1 | 1249.5 |
-| **T02** | 06_PEIS_C14 | 3 | 1.63 | 26 | 0.857 | Yes | 5.20 | 0.25 | 18/205 | 3.2e-06 | 2.56e-06s, 1.23e-05s, 8.15e-01s | 17.3 | 1353.0 |
-| **T02** | 06_PEIS_C14 | 4 | 1.66 | 26 | 0.858 | Yes | 5.14 | 0.25 | 17/205 | 1.0e-06 | 2.56e-06s, 1.15e-05s, 2.48e-01s | 16.8 | 1244.5 |
-| **XCL08** | 04_PEIS_C04 | 0 | -0.58 | 17 | 0.877 | Yes | 6.15 | 0.28 | 15/205 | 1.0e-04 | 1.62e-07s, 1.08e-05s, 9.08e-02s | 11.1 | 1732.1 |
-| **XCL08** | 04_PEIS_C04 | 1 | -0.58 | 17 | 0.877 | Yes | 6.09 | 0.28 | 15/205 | 1.0e-06 | 1.15e-05s, 1.04e-04s, 3.21e-04s | 11.2 | 2039.4 |
-| **XCL08** | 04_PEIS_C04 | 2 | -0.58 | 17 | 0.874 | Yes | 6.06 | 0.28 | 14/205 | 1.0e-06 | 1.15e-05s, 2.78e-05s, 1.04e-04s | 11.4 | 1737.2 |
+### 5.1 Lin-KK and $C_0$ Auto decision
+
+| Spectrum | # | $r$ | $g$ | $C_0$ | $M$ | $\mu$ | Mean % | Max % | >1 % |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ZQ6 02 | 0 | 2.56 | 0.90 | On | 24 | 0.860 | 0.29 | 5.40 | 18 |
+| ZQ6 04 | 0 | 0.12 | 0.13 | Off | 21 | 0.869 | 0.31 | 5.62 | 18 |
+| ZQ6 04 | 1 | 0.13 | 0.17 | Off | 21 | 0.872 | 0.30 | 5.29 | 17 |
+| ZQ6 04 | 2 | 0.13 | 0.16 | Off | 21 | 0.869 | 0.30 | 5.15 | 18 |
+| ZQ6 04 | 3 | 0.14 | 0.16 | Off | 21 | 0.875 | 0.30 | 5.20 | 17 |
+| ZQ6 06 | 0 | 0.57 | 0.48 | On | 25 | 0.884 | 0.35 | 4.97 | 18 |
+| ZQ6 06 | 1 | 0.58 | 0.54 | On | 25 | 0.863 | 0.33 | 4.95 | 17 |
+| ZQ6 06 | 2 | 0.61 | 0.60 | On | 24 | 0.867 | 0.34 | 4.89 | 17 |
+| T02 02 | 0 | 2.03 | 0.89 | On | 26 | 0.875 | 0.27 | 5.16 | 18 |
+| T02 04 | 0 | 0.16 | 0.06 | Off | 22 | 0.865 | 0.31 | 5.54 | 21 |
+| T02 04 | 1 | 0.14 | 0.15 | Off | 22 | 0.856 | 0.30 | 5.39 | 20 |
+| T02 04 | 2 | 0.15 | 0.17 | Off | 22 | 0.851 | 0.31 | 5.57 | 20 |
+| T02 04 | 3 | 0.15 | 0.18 | Off | 21 | 0.884 | 0.31 | 5.64 | 20 |
+| T02 04 | 4 | 0.15 | 0.19 | Off | 21 | 0.886 | 0.31 | 5.58 | 21 |
+| T02 06 | 0 | 0.47 | 0.70 | On | 26 | 0.855 | 0.26 | 5.15 | 18 |
+| T02 06 | 1 | 0.44 | 0.68 | On | 26 | 0.853 | 0.27 | 5.26 | 18 |
+| T02 06 | 2 | 0.44 | 0.69 | On | 26 | 0.855 | 0.25 | 5.16 | 18 |
+| T02 06 | 3 | 0.44 | 0.69 | On | 26 | 0.857 | 0.25 | 5.20 | 18 |
+| T02 06 | 4 | 0.47 | 0.69 | On | 26 | 0.858 | 0.25 | 5.14 | 17 |
+| XCL08 04 | 0 | 0.07 | 0.18 | Off | 17 | 0.873 | 0.34 | 6.15 | 17 |
+| XCL08 04 | 1 | 0.07 | 0.18 | Off | 17 | 0.869 | 0.34 | 6.09 | 17 |
+| XCL08 04 | 2 | 0.07 | 0.19 | Off | 17 | 0.864 | 0.34 | 6.06 | 16 |
+
+All residual counts are out of 205 points. Maximum residuals of 5–6 % persist for every spectrum; where they occur was not examined in this session.
+
+### 5.2 DRT (non-negative GCV, 13 $\lambda$ values $10^{-6}\ldots1$, $\tau = 1/(2\pi f)$ grid, $C_0$ per §5.1)
+
+The first three peaks by increasing $\tau$ (prominence ≥ 1 % of the maximum). `*` = within half a decade of $f_{\max}$ (§3.3). $t_{\text{DRT}}$ was 1.39–2.11 s per spectrum.
+
+| Spectrum | # | $\lambda_{\text{opt}}$ | Peaks: $\tau$ (s) / $f_c$ (Hz) |
+| :--- | :-: | :-: | :--- |
+| ZQ6 02 | 0 | 3.2e-05 | 2.9e-08 / 5.4e+06*, 6.3e-07 / 2.5e+05, 5.0e-03 / 3.2e+01 |
+| ZQ6 04 | 0 | 3.2e-06 | 2.6e-08 / 6.2e+06*, 6.7e-07 / 2.4e+05, 3.9e-06 / 4.1e+04 |
+| ZQ6 04 | 1 | 1.0e-05 | 2.7e-08 / 5.8e+06*, 6.7e-07 / 2.4e+05, 4.1e-06 / 3.8e+04 |
+| ZQ6 04 | 2 | 3.2e-06 | 2.6e-08 / 6.2e+06*, 6.3e-07 / 2.5e+05, 3.9e-06 / 4.1e+04 |
+| ZQ6 04 | 3 | 1.0e-05 | 2.7e-08 / 5.8e+06*, 6.7e-07 / 2.4e+05, 5.0e-06 / 3.2e+04 |
+| ZQ6 06 | 0 | 1.0e-06 | 5.3e-03 / 3.0e+01, 2.1e-02 / 7.6e+00, 9.5e-02 / 1.7e+00 |
+| ZQ6 06 | 1 | 1.0e-06 | 5.9e-07 / 2.7e+05, 4.7e-03 / 3.4e+01, 2.1e-02 / 7.6e+00 |
+| ZQ6 06 | 2 | 3.2e-06 | 2.6e-08 / 6.2e+06*, 6.3e-07 / 2.5e+05, 1.5e-02 / 1.0e+01 |
+| T02 02 | 0 | 3.2e-06 | 2.6e-08 / 6.2e+06*, 2.2e-03 / 7.2e+01, 1.1e-02 / 1.4e+01 |
+| T02 04 | 0 | 3.2e-05 | 2.9e-08 / 5.4e+06*, 6.7e-07 / 2.4e+05, 8.2e-03 / 1.9e+01 |
+| T02 04 | 1 | 1.0e-06 | 2.4e-08 / 6.6e+06*, 4.9e-07 / 3.2e+05, 2.7e-06 / 6.0e+04 |
+| T02 04 | 2 | 3.2e-05 | 2.9e-08 / 5.4e+06*, 8.1e-07 / 2.0e+05, 4.4e-06 / 3.6e+04 |
+| T02 04 | 3 | 3.2e-05 | 2.9e-08 / 5.4e+06*, 9.2e-07 / 1.7e+05, 6.0e-06 / 2.6e+04 |
+| T02 04 | 4 | 3.2e-05 | 2.9e-08 / 5.4e+06*, 8.6e-07 / 1.8e+05, 5.0e-06 / 3.2e+04 |
+| T02 06 | 0 | 1.0e-06 | 2.4e-08 / 6.6e+06*, 5.6e-07 / 2.9e+05, 3.0e-06 / 5.2e+04 |
+| T02 06 | 1 | 1.0e-06 | 2.4e-08 / 6.6e+06*, 5.9e-07 / 2.7e+05, 9.6e-05 / 1.7e+03 |
+| T02 06 | 2 | 1.0e-06 | 2.4e-08 / 6.6e+06*, 5.6e-07 / 2.9e+05, 2.8e-06 / 5.6e+04 |
+| T02 06 | 3 | 1.0e-06 | 2.4e-08 / 6.6e+06*, 5.6e-07 / 2.9e+05, 3.0e-06 / 5.2e+04 |
+| T02 06 | 4 | 1.0e-06 | 2.4e-08 / 6.6e+06*, 5.6e-07 / 2.9e+05, 2.8e-06 / 5.6e+04 |
+| XCL08 04 | 0 | 1.0e-04 | 2.9e-08 / 5.4e+06*, 3.0e-06 / 5.2e+04, 2.3e-05 / 7.1e+03 |
+| XCL08 04 | 1 | 3.2e-05 | 2.7e-08 / 5.8e+06*, 2.8e-06 / 5.6e+04, 1.5e-05 / 1.0e+04 |
+| XCL08 04 | 2 | 1.0e-04 | 2.9e-08 / 5.4e+06*, 3.4e-06 / 4.6e+04, 3.3e-02 / 4.9e+00 |
+
+$\lambda_{\text{opt}}$ is the minimum-GCV value of a coarse grid and differs by up to a factor of 30 between spectra of the same cell state; DRT peak positions below ~10 µs should be read with that in mind. The "Same Lambda" mode (§3.4) is the recommended way to compare spectra.
 
 *Note: $E_{\text{dc}} \approx -0.54\,\text{V}$ for discharged states represents true potential vs Li-In reference electrode (cells cycle from $-0.6\,\text{V}$ to $+2.4\,\text{V}$ vs Li-In).*
 
@@ -132,11 +217,85 @@ The benchmark was executed using [`tools/bench_eis.py`](file:///C:/Users/ronal/p
 
 ## 6. Literature References and Disclosures (Rule 15)
 
-1. **Schönleber, M., Klotz, D., & Ivers-Tiffée, E. (2014)**: *"A Method for Improving the Robustness of linear Kramers-Kronig Validity Tests"*, Electrochimica Acta 131, 20–27. [**Cited from memory**; algorithmic implementation of $\mu \ge c$, series $C_0$, series $L_0$, and stopping condition verified in Python].
-2. **Wan, T. H., Saccoccio, M., Chen, C., & Ciucci, F. (2015)**: *"Influence of the Discretization Methods on the Distribution of Relaxation Times Deconvolution: Implementing Radial Basis Functions with Tikhonov Regularization"*, Electrochimica Acta 184, 483–499. [**Cited from memory**; analytical Gaussian kernels $g_I, g_{II}$ and derivative matrix $M_2$ cross-checked with standard DRT formulations].
-3. **Boukamp, B. A. (1995)**: *"A Linear Kronig-Kramers Transform Test for Immittance Data Validation"*, J. Electrochem. Soc. 142(6), 1885–1894. [**Cited from memory**].
-4. **Local repository files examined in this session**:
-   - [`tools/bench_eis.py`](file:///C:/Users/ronal/proyectos/kabal/tools/bench_eis.py)
-   - [`tools/bench_storage.py`](file:///C:/Users/ronal/proyectos/kabal/tools/bench_storage.py)
-   - [`tests/test_visual_smoke.py`](file:///C:/Users/ronal/proyectos/kabal/tests/test_visual_smoke.py)
-   - [`tests/data/local_mpr/1-3M V2S3 Li2S/2026_9_16_Cyc_b22_1-3M_V2S3-Li2S_0p05C_ZQ6__02_PEIS_C13.mpr`](file:///C:/Users/ronal/proyectos/kabal/tests/data/local_mpr/1-3M%20V2S3%20Li2S/2026_9_16_Cyc_b22_1-3M_V2S3-Li2S_0p05C_ZQ6__02_PEIS_C13.mpr)
+1. **Schönleber, M., Klotz, D., & Ivers-Tiffée, E. (2014)**: *"A Method for Improving the Robustness of linear Kramers-Kronig Validity Tests"*, Electrochimica Acta 131, 20–27. [**Cited from memory**; the $\mu \ge c$ metric, series $C_0$ and $L_0$ are implemented from this description. The $M$ rule used here (§2.2) deviates from the "stop at first $\mu < c$" reading and is justified only by the experiments in §7.1.]
+2. **Wan, T. H., Saccoccio, M., Chen, C., & Ciucci, F. (2015)**: *"Influence of the Discretization Methods on the Distribution of Relaxation Times Deconvolution: Implementing Radial Basis Functions with Tikhonov Regularization"*, Electrochimica Acta 184, 483–499. [**Cited from memory**; analytical Gaussian kernels $g_I, g_{II}$ and derivative matrix $M_2$.]
+3. **Boukamp, B. A. (1995)**: *"A Linear Kronig-Kramers Transform Test for Immittance Data Validation"*, J. Electrochem. Soc. 142(6), 1885–1894. [**Cited from memory**.]
+4. **pyimpspec (licence note)**: pyimpspec 5.2.0 is **GPL-3.0-or-later**. Kabal implements Lin-KK and DRT **from the original papers only**; no pyimpspec code is copied, translated or adapted, and pyimpspec is not a dependency. It was used only as an external numerical reference in a separate throwaway environment. The cross-engine agreement figures (≈ 0.3 % on synthetic data, 1.7 % on ZQ6, 20.7 % for ZQ6 `02_PEIS` at $\lambda = 10^{-5}$ without $C_0$) come from the previous session's scratch scripts (`scratch/kk_round2.py`, `scratch/drt_round2.py`); those scripts were read in this session but **not re-run**, and pyimpspec was not run in this session. They were obtained with the $\tau = 1/f$ grid; they have not been repeated for the $\tau = 1/(2\pi f)$ grid.
+5. **Local files read or run in this session**:
+   - [`tools/bench_eis.py`](file:///C:/Users/ronal/proyectos/kabal/tools/bench_eis.py) (run; changed in this commit)
+   - `scratch/kk_round2.py`, `scratch/drt_round2.py`, `scratch/export_eis_arrays.py` (read only)
+   - `scratch/kk_round3.py`, `kk_round3b.py`, `kk_round3c.py`, `cap_features.py`, `tau_conv.py`, `hf_peaks.py` (written and run this session; `scratch/` is gitignored, so these sweeps are not versioned — the benchmark tool asserts the synthetic ones, §7.1)
+   - `tests/data/local_mpr/**/*PEIS*.mpr` (22 spectra, ZQ6 / T02 / XCL08), via `parse_biologic_mpr`; `scratch/jj6_eis_arrays.npz` (ZQ6 `02`/`04`/`06` spectrum #0 only)
+
+---
+
+## 7. Investigation Record (Round 3)
+
+All numbers below were computed in this session unless marked otherwise.
+
+### 7.1 $M$ rule: A (stop at first $\mu < c$) vs B (largest $M \le 40$ with $\mu \ge c$)
+Synthetic circuits from `generate_synthetic_circuit`, 71 points, $10^{-2}$–$10^{5}$ Hz, $C_0$ Off, $L_0$ on, `complex`, $c = 0.85$. Mean residual in %.
+
+| Case | A: $M$ | A: mean % | B: $M$ | B: mean % |
+| :--- | :-: | :-: | :-: | :-: |
+| 2-RC clean | 7 | 12.347 | 40 | 0.0001 |
+| 3-RC clean | 12 | 2.801 | 31 | 0.0007 |
+| 3-RC + 0.5 % noise (`default_rng(42)`) | 12 | 2.886 | 12 | 2.886 |
+
+Expected mean $|\Delta|$ for pure 0.5 % noise (per component $\sigma = 0.5\%/\sqrt2$): 0.443 %.
+
+Noise robustness of B, 10 seeds (`default_rng(0..9)`):
+
+| Grid | $c$ | Median mean % | Max mean % | $M$ range |
+| :-: | :-: | :-: | :-: | :-: |
+| 71 pts | 0.85 | 0.423 | 2.883 | 12–21 |
+| 71 pts | 0.75 | 0.402 | 0.450 | 21–25 |
+| 71 pts | 0.65 | 0.402 | 0.446 | 22–28 |
+| 141 pts | 0.85 | 0.423 | 2.869 | 12–21 |
+| 141 pts | 0.75 | 0.426 | 0.447 | 21–25 |
+| 205 pts | 0.85 | 0.433 | 2.859 | 12–21 |
+| 205 pts | 0.75 | 0.437 | 0.477 | 21–27 |
+
+At $c = 0.85$ one seed per grid ends at $M = 12$ with a 2.86–2.88 % mean residual (non-monotone $\mu(M)$; for the seed-42 case of the table above: $\mu$ = 0.88 at $M = 12$, 0.82 at 14, 0.80 at 18). The benchmark tool asserts "at least 8 of 10 seeds below 0.6 %".
+
+Real data, ZQ6 spectrum #0 with the $C_0$ choice of §5.1: B gives $M$ = 24 / 21 / 25 for `02` / `04` / `06`, identical to the $M$ of the previous revision of §5 (rule A) for those three spectra. With $C_0$ forced Off, ZQ6 `02` is poorly fitted with either $c$ ($c = 0.85$: $M$ = 14, mean 2.95 %; $c = 0.75$: $M$ = 17, mean 2.62 %) — the tail case.
+
+### 7.2 Drift detection with B ($c = 0.85$)
+Linear real-part drift added below 0.1 Hz to the 3-RC circuit.
+
+| Fit | Drift (Ω) | $M$ | LF max % | HF max % |
+| :-: | :-: | :-: | :-: | :-: |
+| complex | 40 | 10 | 7.88 | 12.88 |
+| complex | 10 | 11 | 2.18 | 1.89 |
+| imag | 40 | 31 | 18.84 | 0.41 |
+| imag | 10 | 31 | 5.48 | 0.13 |
+
+LF = below 0.1 Hz, HF = above. Only `imag` localises the drift. The benchmark tool asserts the `imag` case (LF > 15 %, HF < 1 %).
+
+### 7.3 Auto $C_0$ — see §2.4 and §5.1
+Unconditional gain $g$ of adding $C_0$: tail spectra 0.48–0.90, real-axis spectra 0.06–0.19. Old rule (gain above 15 %): the table of the previous revision of §5 shows On for ZQ6 04 #1–#3, T02 04 #1–#4 and XCL08 04 #0–#2 (10 of the 12 real-axis spectra) and Off for ZQ6 04 #0 and T02 04 #0, which matches the gains above ($g$ = 0.13 and 0.06 vs 0.15–0.19). That is the inconsistency within ZQ6 `04_PEIS`.
+
+### 7.4 ZQ6 high-frequency behaviour, both grids (fixed $\lambda = 10^{-5}$, $C_0$ per Auto)
+
+| Spectrum | $L_0$ (H), $1/f$ | $L_0$ (H), $1/2\pi f$ | Peaks with $\tau < 10^{-6}$ s, $1/2\pi f$ grid (s) | Peak at $\tau \approx 1.5\times10^{-7}$ s ($1/f$ / $1/2\pi f$) |
+| :--- | :-: | :-: | :--- | :-: |
+| 02 #0 | 2.9e-56 | 4.6e-07 | 3.2e-08\*, 6.2e-08\* | no / no |
+| 04 #0 | 1.2e-69 | 2.1e-07 | 2.9e-08\*, 6.6e-08\*, 1.6e-07, 3.8e-07, 8.9e-07 | yes / yes |
+| 04 #1 | 3.9e-11 | 3.8e-08 | 2.7e-08\*, 6.7e-07 | yes / no |
+| 04 #2 | 1.8e-59 | 1.5e-07 | 2.9e-08\*, 6.6e-08\*, 1.6e-07, 3.8e-07, 9.2e-07 | no / yes |
+| 04 #3 | 1.4e-49 | 3.3e-08 | 2.7e-08\*, 6.7e-07 | yes / no |
+| 06 #0 | 1.4e-47 | 5.6e-08 | 2.7e-08\* | no / no |
+| 06 #1 | 4.9e-54 | 4.3e-08 | 2.7e-08\*, 6.3e-07 | no / no |
+| 06 #2 | 1.3e-63 | 4.5e-08 | 2.7e-08\*, 6.5e-07 | no / no |
+
+`*` = within half a decade of $f_{\max}$ = 7 MHz. Peak list includes peaks with prominence ≥ 1 % of the maximum.
+
+### 7.5 Why $\tau = 1/(2\pi f)$ and not $1/f$
+Same spectrum, same $\lambda$, same $C_0$ choice, only the node grid differs (ZQ6 `04_PEIS` #0, $\lambda = 3.2\times10^{-6}$, $C_0$ Off):
+
+| Grid | $\tau$ range (s) | $R_\infty$ (Ω) | $L_0$ (H) | Highest-$f_c$ peak |
+| :-: | :-: | :-: | :-: | :-: |
+| $1/f$ | 1.43e-07 – 20 | 56.1 | 6.3e-52 | $f_c$ = 3.7e+04 Hz (τ = 4.3e-06 s) |
+| $1/(2\pi f)$ | 2.27e-08 – 3.18 | 48.5 | 7.2e-08 | $f_c$ = 6.2e+06 Hz (τ = 2.6e-08 s) |
+
+With $\tau = 1/f$ the highest characteristic frequency the grid can represent is $f_{\max}/2\pi$ ≈ 1.1 MHz, although the data extend to 7 MHz; in this spectrum $R_\infty$ is 7.6 Ω higher with the $1/f$ grid. The same pattern (a peak at $f_c$ ≈ 5–6 MHz only with the $1/(2\pi f)$ grid, and $R_\infty$ higher by 4.9–25.7 Ω with $1/f$) is seen in ZQ6 `02`, ZQ6 `06` and XCL08 `04` (spectrum #0 each) at the $\lambda$ set in `scratch/tau_conv.py` ($10^{-5}$ for these three). Whether the extra $R_\infty$ is the cause is not established. Consequently the earlier benchmark table (previous revision of §5) and the pyimpspec comparison, both on $\tau = 1/f$, are superseded for peak positions.
