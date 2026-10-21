@@ -48,10 +48,10 @@ Condition set by the project owner for adopting the rule, and the result (detail
 | Noise-level residuals on 0.5 % noise | **Partly met.** Median over 10 seeds 0.423 % (expected pure-noise mean 0.443 %), but one seed in 10 stops early at $M = 12$ with 2.88 % ($c = 0.85$). $c = 0.75$ was at noise level for 10/10 seeds. |
 | Flags a non-KK low-frequency drift, residuals grow only there | **Met with `fit_type="imag"`** (LF/HF max-residual ratio 45.8). **Not met with `"complex"`** (ratio 0.6): the complex fit spreads the misfit over all frequencies. |
 
-Open decisions for the project owner: (a) keep $c = 0.85$ or lower to 0.75; (b) which `fit_type` the UI uses for drift flagging (§2.2.1). The benchmark tool keeps $c = 0.85$ and `"complex"` as defaults.
+**Defaults: $c = 0.85$, `fit_type="complex"`.** The project owner conditionally approved $c = 0.75$ with `"imag"` (synthetic drift still localised, real-data pass rates comparable). The first part holds (LF 18.8 %, HF 0.41 %), the second does **not**: on the 22 local spectra, points above 1 % rise from 16–21 to 26–87 per spectrum, mean residual from 0.25–0.35 % to 0.85–1.62 %, and the $C_0$ Auto decision flips for the three ZQ6 `06_PEIS` spectra (On → Off). The defaults are therefore unchanged. Per-spectrum table: §7.6.
 
 #### 2.2.1 Drift flagging
-A linear real-part drift of 40 Ω added below 0.1 Hz on the 3-RC circuit is localised only by the `imag` fit. Recommended: the UI reports residuals from the `complex` fit (default, used for $M$ and $\mu$) and additionally runs the `imag` fit for the "non-KK drift" indicator. To be confirmed.
+A linear real-part drift of 40 Ω added below 0.1 Hz on the 3-RC circuit is localised only by the `imag` fit. Recommended: the UI reports residuals from the `complex` fit (default, used for $M$ and $\mu$) and additionally runs the `imag` fit for the "non-KK drift" indicator (not used for $M$, $\mu$ or the $C_0$ decision). To be confirmed when the UI is built.
 
 ### 2.3 Residual Reporting & Storage
 - Residuals: $\Delta_{\text{re}}(\%) = \frac{Z_{\text{re}} - Z_{\text{fit,re}}}{|Z|} \times 100\%$, $\Delta_{\text{im}}(\%) = \frac{Z_{\text{im}} - Z_{\text{fit,im}}}{|Z|} \times 100\%$, $|\Delta|(\%) = \frac{|Z - Z_{\text{fit}}|}{|Z|} \times 100\%$.
@@ -70,6 +70,8 @@ User selector (per spectrum, default **Auto**), **shared by Lin-KK and DRT**: th
 Conditions 1–2 are cheap shape tests evaluated first; the second $M$ scan (conditions 3–4) runs only when they pass. The previous rule ("$c_{\text{inv}} > 0$ and mean residual drops by more than 15 %") was inconsistent: unconditional gains for the Off-type spectra are 0.06–0.19, straddling 15 %, which is why the four ZQ6 `04_PEIS` spectra received different decisions.
 
 **Result on all 22 local spectra (§5.1)**: tail-type spectra (`02_PEIS`, `06_PEIS`) → On, with $r \ge 0.44$ and $g \ge 0.48$. Spectra that reach the real axis (`04_PEIS`) → Off, with $r \le 0.16$ and $g \le 0.19$. **The four ZQ6 `04_PEIS` spectra all resolve to Off.**
+
+**Auto is accepted (project owner). UI requirement (Phase 9b.1)**: the $C_0$ control is a three-way selector Auto / On / Off. In Auto mode the UI shows *why* it chose On or Off — the phase ratio $r$, whether the tail is rising, and (when computed) the fit gain $g$, the $C_0$ term size and the resolved value — and the user can override with On or Off at any time. When the override is Off while conditions 1–2 hold, a warning about the ill-posed tail case (§3.4) is shown.
 
 Caveats (rule 15):
 - Thresholds are placed in the gaps of one cell family (22 spectra, ZQ6 / T02 / XCL08). They are not validated on other data.
@@ -100,11 +102,11 @@ $$\theta = [x_1, \dots, x_M, R_\infty, L_0, c_{\text{inv}}]^T$$
 **Correction (previous revision of this section was wrong).** It claimed that $L_0$ removes a ~0.19 µs high-frequency peak ("cable artifact"). What was verified in the current session (Kabal solver, $\lambda = 10^{-5}$, ZQ6 spectra, §7.4):
 - With a $\tau = 1/f$ grid the fitted $L_0$ is ≈ 0 (≤ 3.9e-11 H) in all 8 ZQ6 spectra, so $L_0$ cannot be what removes or creates anything there.
 - With the $\tau = 1/(2\pi f)$ grid, $L_0$ is 3.3e-8 to 4.6e-7 H and varies strongly between spectra of the same cell state; $L_0$ and the highest-frequency peak trade off against each other, so $L_0$ is poorly determined and must not be read as a cable inductance without a dedicated measurement.
-- The "~0.2 µs peak in all ZQ6 spectra" was **not reproduced**: a peak at $\tau \approx 1.5\times10^{-7}$ s ($f_c \approx 1$ MHz) is present in ZQ6 `04_PEIS` spectra #0, #1, #3 under the $\tau = 1/f$ grid (at its lower edge, $\tau_{\min} = 1.43\times10^{-7}$ s) and in #0, #2 under the $\tau = 1/(2\pi f)$ grid; it is absent from `02_PEIS` and `06_PEIS`. It is therefore unstable (depends on grid and spectrum), not a property of "all ZQ6 spectra". Whether the original observation came from pyimpspec runs was not re-checked.
+- The "~0.2 µs peak in all ZQ6 spectra" was **not reproduced**: a peak at $\tau \approx 1.5\times10^{-7}$ s ($f_c \approx 1$ MHz) is present in ZQ6 `04_PEIS` spectra #0, #1, #3 under the $\tau = 1/f$ grid (at its lower edge, $\tau_{\min} = 1.43\times10^{-7}$ s) and in #0, #2 under the $\tau = 1/(2\pi f)$ grid; it is absent from `02_PEIS` and `06_PEIS`. It is therefore unstable (depends on grid and spectrum), not a property of "all ZQ6 spectra". Whether the original observation came from pyimpspec runs was not re-checked. **Decision (project owner): this peak is never interpreted** (no physical label such as "bulk" or "cable" is attached to it by the software or the documentation); it is only displayed, with the "near measurement limit" flag when §3.3 applies.
 
 ### 3.3 Sulfide Solid Electrolytes & High-Frequency Preservation
 - **No hardcoded $\tau$ cutoff** (decision confirmed): in sulfide all-solid-state batteries, bulk grain/boundary responses can occur at MHz frequencies. High-frequency peaks are kept. A visible, default-OFF toggle for high-frequency truncation is recorded in parameters.
-- **"Near measurement limit" marker (UI, later phase)**: a peak is flagged when its $f_c$ lies within half a decade of $f_{\max}$ or $f_{\min}$ of the measured spectrum, i.e. $f_c > f_{\max}/10^{0.5}$ or $f_c < f_{\min}\cdot 10^{0.5}$. The benchmark tool already prints `*` for the $f_{\max}$ side. The flagged peak is shown, not removed; its $\tau$ and $R$ are not to be over-interpreted. With the $\tau = 1/(2\pi f)$ grid, a flagged peak at $f_c \approx 5.4$–$6.6$ MHz is among the first three peaks of 20 of 22 local spectra (§5.2; $f_{\max}$ = 7 MHz in the four spectra examined in §7).
+- **"Near measurement limit" marker (UI, later phase)**: a peak is flagged when its $f_c$ lies within half a decade of $f_{\max}$ or $f_{\min}$ of the measured spectrum, i.e. $f_c > f_{\max}/10^{0.5}$ or $f_c < f_{\min}\cdot 10^{0.5}$. The benchmark tool already prints `*` for the $f_{\max}$ side. The flagged peak is shown, not removed; the flag is the only annotation the software adds, and its $\tau$ and $R$ are not to be interpreted. With the $\tau = 1/(2\pi f)$ grid, a flagged peak at $f_c \approx 5.4$–$6.6$ MHz is among the first three peaks of 20 of 22 local spectra (§5.2; $f_{\max}$ = 7 MHz in the four spectra examined in §7).
 
 ### 3.4 Regularization Parameter ($\lambda$) Selection
 - **Criteria**: Constrained non-negative Generalized Cross Validation (GCV), modified GCV (mGCV), robust GCV (rGCV), and L-curve maximum curvature.
@@ -289,6 +291,36 @@ Unconditional gain $g$ of adding $C_0$: tail spectra 0.48–0.90, real-axis spec
 | 06 #2 | 1.3e-63 | 4.5e-08 | 2.7e-08\*, 6.5e-07 | no / no |
 
 `*` = within half a decade of $f_{\max}$ = 7 MHz. Peak list includes peaks with prominence ≥ 1 % of the maximum.
+
+### 7.6 Candidate defaults: A = ($c$ 0.85, `complex`) vs B = ($c$ 0.75, `imag`)
+Both with $C_0$ Auto (decided with the same fit type), $M \le 40$, 205 points per spectrum. Synthetic drift (3-RC, 71 points) under B: 40 Ω → LF max 18.84 %, HF max 0.405 % ($M$ = 37); 10 Ω → LF 5.48 %, HF 0.131 %. The drift condition holds; the real-data table below shows the other condition does not.
+
+| Spectrum | # | A: C0 | A: $M$ | A: mean % | A: >1 % | B: C0 | B: $M$ | B: mean % | B: >1 % |
+| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ZQ6 02 | 0 | On | 24 | 0.294 | 18 | On | 34 | 1.206 | 43 |
+| ZQ6 04 | 0 | Off | 21 | 0.312 | 18 | Off | 25 | 1.261 | 31 |
+| ZQ6 04 | 1 | Off | 21 | 0.303 | 17 | Off | 26 | 1.157 | 30 |
+| ZQ6 04 | 2 | Off | 21 | 0.303 | 18 | Off | 26 | 1.180 | 31 |
+| ZQ6 04 | 3 | Off | 21 | 0.300 | 17 | Off | 26 | 1.178 | 31 |
+| ZQ6 06 | 0 | On | 25 | 0.346 | 18 | **Off** | 23 | 1.484 | 76 |
+| ZQ6 06 | 1 | On | 25 | 0.329 | 17 | **Off** | 22 | 1.506 | 76 |
+| ZQ6 06 | 2 | On | 24 | 0.340 | 17 | **Off** | 21 | 1.617 | 87 |
+| T02 02 | 0 | On | 26 | 0.267 | 18 | On | 36 | 0.982 | 37 |
+| T02 04 | 0 | Off | 22 | 0.306 | 21 | Off | 26 | 1.094 | 26 |
+| T02 04 | 1 | Off | 22 | 0.301 | 20 | Off | 26 | 1.032 | 27 |
+| T02 04 | 2 | Off | 22 | 0.308 | 20 | Off | 26 | 1.092 | 28 |
+| T02 04 | 3 | Off | 21 | 0.314 | 20 | Off | 26 | 1.075 | 28 |
+| T02 04 | 4 | Off | 21 | 0.312 | 21 | Off | 26 | 1.078 | 28 |
+| T02 06 | 0 | On | 26 | 0.264 | 18 | On | 34 | 0.848 | 28 |
+| T02 06 | 1 | On | 26 | 0.266 | 18 | On | 33 | 0.894 | 26 |
+| T02 06 | 2 | On | 26 | 0.253 | 18 | On | 34 | 0.943 | 28 |
+| T02 06 | 3 | On | 26 | 0.251 | 18 | On | 35 | 0.935 | 33 |
+| T02 06 | 4 | On | 26 | 0.255 | 17 | On | 35 | 0.870 | 32 |
+| XCL08 04 | 0 | Off | 17 | 0.341 | 17 | Off | 8 | 1.262 | 71 |
+| XCL08 04 | 1 | Off | 17 | 0.340 | 17 | Off | 7 | 1.312 | 84 |
+| XCL08 04 | 2 | Off | 17 | 0.344 | 16 | Off | 7 | 1.304 | 83 |
+
+Under B the maximum residual is 12.1–22.1 % (A: 4.9–6.2 %), and $M$ drops to 7–8 for XCL08 `04_PEIS`. The `imag` fit is a stricter consistency test (the real part is predicted from the imaginary part), so higher residuals may reflect genuine KK inconsistency, but that was not established. Earlier fixed-$C_0$ runs of $c = 0.75$ with `complex` on ZQ6 `02`/`04`/`06` spectrum #0 gave mean residuals comparable to $c = 0.85$ (0.285 / 0.261 / 0.337 % vs 0.294 / 0.270 / 0.346 %, $C_0$ On); $c$ alone was not tested on all 22 spectra.
 
 ### 7.5 Why $\tau = 1/(2\pi f)$ and not $1/f$
 Same spectrum, same $\lambda$, same $C_0$ choice, only the node grid differs (ZQ6 `04_PEIS` #0, $\lambda = 3.2\times10^{-6}$, $C_0$ Off):
