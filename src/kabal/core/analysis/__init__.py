@@ -16,6 +16,7 @@ from kabal.core.analysis.eis import (
     format_nominal_freq,
     parse_frequency_markers,
 )
+from kabal.core.analysis.engine import run_drt, run_kk
 from kabal.core.analysis.profiles import (
     ProfileTraceData,
     get_default_cycle_selection,
@@ -45,6 +46,8 @@ __all__ = [
     "parse_frequency_markers",
     "prepare_dqdv_series",
     "prepare_profile_series",
+    "run_drt",
+    "run_kk",
     "trim_initial_ir_jump",
 ]
 
