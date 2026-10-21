@@ -53,10 +53,10 @@ def configure_page_timeouts(page: Page) -> None:
     page.set_default_navigation_timeout(10000)
 
 
-@pytest.fixture(scope="module")
-def drt_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None, None]:
-    """App server with two synthetic EIS experiments (A has one KK-inconsistent point)."""
-    db_file = tmp_path_factory.mktemp("drt_visual") / "drt_visual.batdb"
+@pytest.fixture()
+def drt_server(tmp_path: Path) -> Generator[str, None, None]:
+    """App server with two synthetic EIS experiments (A has one KK-inconsistent point); fresh per test."""
+    db_file = tmp_path / "drt_visual.batdb"
     db = ProjectDatabase.create_new(db_file)
     catalog = CatalogManager(db)
     _, spectra_a = _create_mock_eis_experiment(catalog, "EXP-DRT-A", "Cell DRT A", n_spectra=2)
