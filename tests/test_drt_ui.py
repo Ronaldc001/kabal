@@ -94,9 +94,13 @@ def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -
         assert fig.layout.yaxis.title.text == "γ (Ω)" and "τ (s)" in fig.layout.xaxis.title.text
         assert fig.layout.xaxis2.title.text.startswith("f<sub>c</sub>") and fig.layout.xaxis2.side == "top"
         # per spectrum: main curve + 2 sensitivity curves (+ peaks) ; plus the invisible top-axis trace
-        solid = [t for t in fig.data if t.mode == "lines" and t.line.dash != "dash"]
-        dashed = [t for t in fig.data if t.mode == "lines" and t.line.dash == "dash"]
-        assert len(solid) == 2 and len(dashed) == 4
+        solid = [t for t in fig.data if t.mode == "lines" and t.line.color != "#6b7280"]
+        grey = [t for t in fig.data if t.mode == "lines" and t.line.color == "#6b7280"]
+        assert len(solid) == 2 and len(grey) == 4
+        # one legend entry per sensitivity kind, neutral grey, with the smoothing wording
+        legend_grey = [t.name for t in grey if t.showlegend]
+        assert sorted(legend_grey) == ["λ/10 (less smoothing)", "λ×10 (more smoothing)"]
+        assert [t.name for t in solid if t.showlegend is not False] == [t.name for t in solid]
         peak_traces = [t for t in fig.data if t.mode and "markers" in t.mode and t.hovertemplate]
         assert peak_traces and all("τ =" in t.hovertemplate and "R =" in t.hovertemplate for t in peak_traces)
         assert all("f<sub>c</sub>" in t.hovertemplate for t in peak_traces)
@@ -173,9 +177,8 @@ def test_kk_exclusion_changes_the_drt_input_and_cache_key(tmp_path: Path, count_
         entry = card.entries[spectra[0].spectrum_id]
         assert entry.excluded_count == 0 and entry.result.n_points == 51
         n = len(count_runs)
-        view._kk_panel.exclude_chk.value = True  # DRT input changes -> not cached any more
-        assert card.hint.visible and "Not computed" in card.status.object
-        card.compute()
+        view._kk_panel.exclude_chk.value = True  # DRT input changes -> recomputed automatically (new input hash)
+        assert card.pane.visible and not card.hint.visible
         entry2 = card.entries[spectra[0].spectrum_id]
         assert entry2.excluded_count >= 1 and entry2.result.n_points == 51 - entry2.excluded_count
         assert entry2.kk_threshold_pct == 5.0 and len(count_runs) > n
@@ -252,3 +255,88 @@ def test_criterion_figure_marks_own_minimum_and_lambda_in_use() -> None:
     assert own_tr.x[0] == pytest.approx(own) and own_tr.y[0] == pytest.approx(float(res.criterion_values[k]), rel=1e-6)
     assert fig2.data[-1].x[0] == pytest.approx(common)
     assert "in use" in fig2.layout.title.text and "common" in fig2.layout.title.text
+
+def test_kk_controls_in_drt_card_share_state_with_eis_options(tmp_path: Path, count_runs) -> None:
+    db, catalog, view, spectra = _setup(tmp_path, n_spectra=1, outlier=True)
+    card, panel = view._drt_card, view._kk_panel
+    try:
+        # shared state, both directions
+        assert card.kk_thr_btn.value == panel.threshold_btn.value == "1 %" and not card.kk_exclude_chk.value
+        card.kk_thr_btn.value = "5 %"
+        assert panel.threshold_btn.value == "5 %" and panel.opts.threshold_pct == 5.0
+        assert catalog.get_kk_threshold_pct() == 5.0
+        panel.threshold_btn.value = "2 %"
+        assert card.kk_thr_btn.value == "2 %"
+        card.kk_thr_btn.value = "5 %"
+
+        # "N of M points used"
+        assert "51 of 51 points used" in card.kk_used.object and "KK-flagged, not excluded" in card.kk_used.object
+        card.compute()
+        n_runs = len(count_runs)
+        assert card._has_computed and n_runs >= 1
+
+        # excluding from the DRT card: EIS card option follows and the DRT is recomputed (new input hash)
+        card.kk_exclude_chk.value = True
+        assert panel.exclude_chk.value and panel.opts.exclude_flagged
+        entry = card.entries[spectra[0].spectrum_id]
+        assert entry.excluded_count >= 1 and len(count_runs) > n_runs
+        assert f"{51 - entry.excluded_count} of 51 points used" in card.kk_used.object
+        n_runs = len(count_runs)
+
+        # back to the previous input: cache hit, nothing recomputed
+        panel.exclude_chk.value = False
+        assert not card.kk_exclude_chk.value and card.entries[spectra[0].spectrum_id].excluded_count == 0
+        assert len(count_runs) == n_runs
+
+        # link: switch the EIS card to the KK view
+        view._card_eis_type_btn.value = "Nyquist"
+        card.kk_link.clicks += 1
+        assert view.eis_plot_type == "KK"
+    finally:
+        db.close()
+
+
+def test_expanded_drt_has_selector_and_kk_plot_and_only_shown_spectra(tmp_path: Path) -> None:
+    db, _, view, spectra = _setup(tmp_path, n_spectra=3)
+    card = view._drt_card
+    try:
+        card.compute()
+        assert len(card.entries) == 3 and len(card.pane.object.data) > 3
+        view._expand_plot("drt", "Distribution of Relaxation Times (DRT)")
+        assert card.exp_kk_wrapper.visible and card.exp_box.visible
+        kk_fig = card.exp_kk_pane.object
+        assert kk_fig.layout.yaxis.title.text == "Re residual (%)"
+        assert len([t for t in kk_fig.data if t.mode == "lines+markers"]) == 6  # 3 spectra x (Re, Im)
+
+        # selector inside the expanded view drives the card (All / One / Pick)
+        card.exp_mode_btn.value = "One"
+        assert card.mode == "One" and card.mode_btn.value == "One" and card.exp_stepper_box.visible
+        assert [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id]
+        assert set(card.entries) == {spectra[0].spectrum_id}  # computed (expanded view) for the one shown
+        fig = card.pane.object
+        names = [t.name for t in fig.data if t.mode == "lines" and t.showlegend is not False]
+        assert len(names) == 3 - 2 + 2  # the one spectrum + the two grey sensitivity entries
+        assert names.count(card.label_of(spectra[0])) == 1
+        assert len([t for t in card.exp_kk_pane.object.data if t.mode == "lines+markers"]) == 2
+        card.exp_mode_btn.value = "Pick..."
+        card.exp_pick_input.value = "2, 3"
+        assert card.pick_spec == "2, 3" and card.pick_input.value == "2, 3" and card.exp_pick_input.visible
+        assert set(card.entries) == {spectra[1].spectrum_id, spectra[2].spectrum_id}
+        card.exp_next_btn.clicks += 1  # stepper only matters in One mode; must not break
+        view.collapse_expanded_plot()
+        assert not card.exp_kk_wrapper.visible
+    finally:
+        db.close()
+
+
+def test_drt_ranges_come_from_the_shown_spectra_only() -> None:
+    from kabal.ui.eis_analysis_plots import build_drt_figure
+
+    tau = np.logspace(-6, 0, 50)
+    small = {"label": "small", "tau": tau, "gamma": np.exp(-((np.log10(tau) + 3) ** 2)), "peaks": []}
+    big = {"label": "big", "tau": tau * 1e-2, "gamma": 40.0 * np.exp(-((np.log10(tau * 1e-2) + 3) ** 2)), "peaks": []}
+    only_small = build_drt_figure([small], show_sensitivity=False)
+    both = build_drt_figure([small, big], show_sensitivity=False)
+    assert only_small.layout.yaxis.range[1] < 2.0 < both.layout.yaxis.range[1]
+    assert only_small.layout.xaxis.range[0] > both.layout.xaxis.range[0]
+    assert [t.name for t in only_small.data if t.showlegend is not False and t.name] == ["small"]

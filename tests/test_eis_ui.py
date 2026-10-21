@@ -247,3 +247,33 @@ def test_compare_view_eis_overlay(tmp_path: Path):
     assert len(curve_names) == 2
 
     db.close()
+
+def test_spectrum_labels_use_discharge_and_charge_on_real_sample(tmp_path: Path):
+    """XCL08 sample (committed): labels are 'Before cycling' / 'After discharge N' / 'After charge N' everywhere."""
+    import pytest
+
+    from kabal.storage.service import ImportService
+
+    data = Path(__file__).parent / "data"
+    stem = "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__"
+    files = [data / f"{stem}01_OCV_C04.mpr", data / f"{stem}02_PEIS_C04.mpr", data / f"{stem}03_MB_C04.mpr",
+             data / f"{stem}04_PEIS_C04.mpt", data / f"{stem}05_MB_C04.mpr"]  # fmt: skip
+    if not all(f.exists() for f in files):
+        pytest.skip("committed XCL08 sample files not present")
+    db = ProjectDatabase.create_new(tmp_path / "labels.batdb")
+    try:
+        catalog = CatalogManager(db)
+        res = ImportService(db, catalog).import_files(files)
+        view = ExperimentView(catalog=catalog)
+        view.set_active_experiment(res.imported_experiment_ids[0])
+        labels = list(view._eis_derived_labels.values())
+        assert labels and len(labels) == len(view.eis_spectra)
+        allowed = ("Before cycling", "After discharge", "After charge")
+        assert all(lbl.startswith(allowed) for lbl in labels), labels
+        assert not any("After cycle" in lbl for lbl in labels), labels
+        assert any(lbl.startswith(("After discharge", "After charge")) for lbl in labels), labels
+        # the DRT card and the stepper show the same labels
+        card = view._drt_card
+        assert {card.label_of(s) for s in view.eis_spectra} == set(labels)
+    finally:
+        db.close()

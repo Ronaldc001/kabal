@@ -53,7 +53,7 @@ from kabal.core.analysis.efficiency import (
     compute_cycle_summary,
     detect_c_rate_blocks,
 )
-from kabal.core.analysis.eis import derive_eis_spectrum_labels
+from kabal.core.analysis.eis import derive_eis_spectrum_labels, half_cycle_end_times
 from kabal.core.analysis.profiles import (
     ProfileTraceData,
     parse_cycle_spec,
@@ -1370,6 +1370,7 @@ class CompareView:
                 cycle_end_times=cycle_end_times or None,
                 spectrum_start_times={s.spectrum_id: float(s.time_s or 0.0) for s in specs},
                 dataset_sequences=dataset_seqs,
+                half_cycle_ends=half_cycle_end_times(ts_df),
             )
             if selected_cycles is not None:
                 chosen = [s for s in specs if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)]
@@ -2375,6 +2376,7 @@ class CompareView:
                     cycle_end_times=cycle_end_times if cycle_end_times else None,
                     spectrum_start_times=spectrum_start_times,
                     dataset_sequences=dataset_seqs,
+                    half_cycle_ends=half_cycle_end_times(ts_df),
                 )
 
                 if selected_cycles is not None:
@@ -2572,6 +2574,7 @@ class CompareView:
                     cycle_end_times=cycle_end_times if cycle_end_times else None,
                     spectrum_start_times=spectrum_start_times,
                     dataset_sequences=dataset_seqs,
+                    half_cycle_ends=half_cycle_end_times(ts_df),
                 )
 
                 if selected_cycles is not None:

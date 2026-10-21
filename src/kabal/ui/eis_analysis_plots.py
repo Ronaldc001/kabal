@@ -184,6 +184,15 @@ def _fc_ticks(x_range_log_tau: list[float]) -> list[tuple[float, str]]:
     return sorted(ticks)
 
 
+#: lambda/10 and lambda*10 sensitivity curves: (item key, legend name, dash). Drawn in neutral grey.
+SENSITIVITY_CURVES = (
+    ("gamma_div10", "λ/10 (less smoothing)", "dash"),
+    ("gamma_x10", "λ×10 (more smoothing)", "dot"),
+)
+SENSITIVITY_COLOR = "#6b7280"
+SENSITIVITY_TOOLTIP = "Where all three curves agree the peak is robust; where they diverge, do not interpret."
+
+
 def peak_hover(peak: DRTPeak) -> str:
     """Hover text of one peak (tau, f_c, R, near-limit flag)."""
     flag = "<br><i>near measurement limit</i>" if peak.near_limit else ""
@@ -213,6 +222,7 @@ def build_drt_figure(
     y_max = 0.0
     t_lo, t_hi = math.inf, -math.inf
     single = len(items) == 1
+    sens_in_legend: set[str] = set()
     for it, color in zip(items, colors, strict=False):
         tau = np.asarray(it["tau"], dtype=float)
         gam = np.asarray(it["gamma"], dtype=float)
@@ -236,17 +246,18 @@ def build_drt_figure(
         )
         traces_pts.append((np.log10(tau), gam))
         if show_sensitivity:
-            for key, name in (("gamma_div10", "λ/10"), ("gamma_x10", "λ×10")):
+            for key, name, dash in SENSITIVITY_CURVES:
                 if it.get(key) is not None:
                     g2 = np.asarray(it[key], dtype=float)
                     y_max = max(y_max, float(g2.max()))
                     fig.add_trace(
                         go.Scatter(
-                            x=tau, y=g2, mode="lines", name=f"{it['label']} {name}", legendgroup=it["label"],
-                            line={"color": color, "width": 1.0, "dash": "dash"}, opacity=0.65,
-                            showlegend=False, hoverinfo="skip",
+                            x=tau, y=g2, mode="lines", name=name, legendgroup=f"sens-{key}",
+                            line={"color": SENSITIVITY_COLOR, "width": 1.2, "dash": dash}, opacity=0.85,
+                            showlegend=key not in sens_in_legend, hoverinfo="skip",
                         )
                     )  # fmt: skip
+                    sens_in_legend.add(key)
         if show_peaks:
             for p in it.get("peaks") or []:
                 y_p = float(np.interp(math.log10(p.tau_s), np.log10(tau), gam))
@@ -275,33 +286,34 @@ def build_drt_figure(
         )
     )  # fmt: skip
     y_top = 1.12 * y_max if y_max > 0 else 1.0
+    n_legend = len(items) + len(sens_in_legend)
     legend_info = choose_legend_placement(
         traces_pts=traces_pts,
         x_range=x_range,
         y_range=[0.0, y_top],
-        n_entries=len(items),
-        longest_label_len=max((len(it["label"]) for it in items), default=10),
+        n_entries=n_legend,
+        longest_label_len=max([len(it["label"]) for it in items] + [len(n) for _, n, _ in SENSITIVITY_CURVES if n_legend > len(items)], default=10),
         font_size_px=SCREEN_LEGEND_FONT_PX,
         plot_width_px=560.0,
         plot_height_px=500.0,
         requested_position=legend_position,
     )
-    _layout(fig, legend_info, len(items), uirevision, title)
+    _layout(fig, legend_info, n_legend, uirevision, title)
     margin_b = 55
-    if str(legend_info.get("placement", "")).startswith("outside") and len(items) > 1:
+    if str(legend_info.get("placement", "")).startswith("outside") and n_legend > 1:
         # The top edge is taken by the f_c axis: put an outside legend under the plot instead.
         legend = {k: v for k, v in (legend_info.get("legend") or {}).items() if k not in ("x", "y", "xanchor", "yanchor", "orientation")}
         legend.update({"orientation": "v", "x": 0.0, "xanchor": "left", "y": 0.0, "yanchor": "bottom", "yref": "container"})
         fig.update_layout(legend=legend)
-        margin_b = 55 + 20 * len(items) + 12
+        margin_b = 55 + 20 * n_legend + 12
         legend_info = {**legend_info, "top_margin": None, "right_margin": None}
-    fig.update_layout(margin={"l": 65, "r": max(25, legend_info.get("right_margin") or 0), "t": max(60, legend_info.get("top_margin") or 0), "b": margin_b})
+    fig.update_layout(margin={"l": 65, "r": max(25, legend_info.get("right_margin") or 0), "t": max(90, legend_info.get("top_margin") or 0), "b": margin_b})
     fig.update_xaxes(
         **_axis(show_grid, type="log", range=x_range, title=_title("τ (s),  τ = 1/(2π f<sub>c</sub>)"), mirror=False)
     )
     fig.update_layout(
         xaxis2={
-            **_axis(False, type="log", range=x_range, mirror=False, title=_title("f<sub>c</sub> (Hz)")),
+            **_axis(False, type="log", range=x_range, mirror=False, title={**_title("f<sub>c</sub> (Hz)"), "standoff": 6}),
             "overlaying": "x",
             "matches": "x",
             "side": "top",

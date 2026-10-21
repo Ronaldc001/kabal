@@ -247,11 +247,15 @@ def derive_eis_spectrum_labels(
     spectrum_start_times: dict[str, float] | None = None,
     dataset_sequences: dict[str, int] | None = None,
     cycle_dataset_sequences: dict[int, int] | None = None,
+    half_cycle_ends: Sequence[tuple[float, str, int]] | None = None,
 ) -> dict[str, str]:
     """Derive physically meaningful labels for EIS spectra based on experiment timeline.
 
     Rules:
-    1. For each spectrum, find the last completed GCPL cycle that ended before the spectrum start time:
+    0. If `half_cycle_ends` (from `half_cycle_end_times`) is given, the last completed charge or
+       discharge half-cycle before the spectrum names it: 'After discharge N' / 'After charge N' (N = cycle
+       number of that half-cycle), or 'Before cycling' if none has ended yet.
+    1. Otherwise, for each spectrum, find the last completed GCPL cycle that ended before the spectrum start time:
        - 'Before cycling' if none.
        - 'After cycle N' if cycle N ended before the spectrum.
     2. Append ' · <E_dc> V' (2 decimals) if DC potential is available.
@@ -269,6 +273,15 @@ def derive_eis_spectrum_labels(
         e_dc = getattr(s, "e_dc_V", None)
 
         last_cycle: int | None = None
+        half_label: str | None = None
+
+        if half_cycle_ends:
+            if spectrum_start_times and spec_id in spectrum_start_times:
+                t_half = spectrum_start_times[spec_id]
+            else:
+                t_half = float(getattr(s, "time_s", 0.0) or 0.0)
+            done = [h for h in half_cycle_ends if h[0] <= t_half + 1e-3]
+            half_label = f"After {max(done)[1]} {max(done)[2]}" if done else "Before cycling"
 
         # Method A: Unified timeline timestamps
         if cycle_end_times is not None and len(cycle_end_times) > 0:
@@ -299,7 +312,9 @@ def derive_eis_spectrum_labels(
             if c_val is not None and c_val > 1:
                 last_cycle = c_val - 1
 
-        if last_cycle is not None and last_cycle > 0:
+        if half_label is not None:
+            cycle_part = half_label
+        elif last_cycle is not None and last_cycle > 0:
             cycle_part = f"After cycle {last_cycle}"
         else:
             cycle_part = "Before cycling"
@@ -321,3 +336,26 @@ def derive_eis_spectrum_labels(
 
     return result
 
+def half_cycle_end_times(timeseries: Any) -> list[tuple[float, str, int]]:
+    """``(end_time_s, "charge" | "discharge", cycle)`` of every constant-current half-cycle.
+
+    Uses the ``half_cycle``, ``step_type``, ``cycle`` and ``time_s`` columns of the cycling timeseries;
+    half-cycles of other step types (rest, OCV) and half-cycle 0 are ignored. The end time is the last
+    sample of the half-cycle.
+    """
+    cols = {"half_cycle", "step_type", "cycle", "time_s"}
+    if timeseries is None or len(timeseries) == 0 or not cols.issubset(set(timeseries.columns)):
+        return []
+    out: list[tuple[float, str, int]] = []
+    for hc, grp in timeseries.groupby("half_cycle"):
+        if hc is None or int(hc) <= 0:
+            continue
+        kinds = {str(k).lower() for k in grp["step_type"].dropna().unique()}
+        if any("discharge" in k for k in kinds):
+            kind = "discharge"
+        elif any("charge" in k for k in kinds):
+            kind = "charge"
+        else:
+            continue
+        out.append((float(grp["time_s"].max()), kind, int(grp["cycle"].iloc[0])))
+    return sorted(out)

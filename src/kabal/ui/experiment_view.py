@@ -32,7 +32,7 @@ import param
 
 from kabal.core.analysis.dqdv import prepare_dqdv_series
 from kabal.core.analysis.efficiency import compute_cycle_summary
-from kabal.core.analysis.eis import derive_eis_spectrum_labels
+from kabal.core.analysis.eis import derive_eis_spectrum_labels, half_cycle_end_times
 from kabal.core.analysis.profiles import (
     get_default_cycle_selection,
     parse_cycle_spec,
@@ -149,6 +149,22 @@ EXPANDED_PLOT_AREA_CSS = """
   justify-content: center !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
+}
+"""
+
+EXPANDED_DRT_WRAPPER_CSS = """
+:host, :host(.kabal-expanded-plot-wrapper), .kabal-expanded-plot-wrapper, .kabal-drt-kk-wrapper {
+  aspect-ratio: 1 / 1 !important;
+  width: min(calc((100vw - 400px) / 2), calc(100vh - 40px)) !important;
+  height: min(calc((100vw - 400px) / 2), calc(100vh - 40px)) !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  flex: 0 0 auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
 }
 """
 
@@ -2105,6 +2121,7 @@ class ExperimentView:
         )
         plot_area = pn.Column(
             self._expanded_plot_wrapper,
+            self._drt_card.exp_kk_wrapper,
             css_classes=["kabal-expanded-plot-area"],
             stylesheets=[EXPANDED_PLOT_AREA_CSS],
             styles={
@@ -2121,6 +2138,7 @@ class ExperimentView:
             margin=0,
         )
 
+        self._expanded_plot_area = plot_area
         self._expanded_container.clear()
         self._expanded_container.extend([
             side_panel,
@@ -2147,6 +2165,10 @@ class ExperimentView:
                     box.styles = {**box.styles, "display": "flex" if show else "none"}
 
                 if is_eis:
+                    self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
+                    self._drt_card.exp_kk_wrapper.visible = False
+                    self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "none"}
+                    self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
                     self._updating_view_controls = True
                     try:
                         self._exp_eis_type_btn.value = self.eis_plot_type
@@ -2171,13 +2193,18 @@ class ExperimentView:
                         "height": "min(calc(100vh - 40px), calc(100vw - 360px))",
                     })
                 elif is_drt:
-                    self._expanded_plot_wrapper.styles.update({
-                        "aspect-ratio": "1 / 1",
-                        "width": "min(calc(100vw - 360px), calc(100vh - 40px))",
-                        "height": "min(calc(100vh - 40px), calc(100vw - 360px))",
-                    })
+                    # DRT plot and Lin-KK residual plot side by side, both square
+                    self._expanded_plot_wrapper.stylesheets = [EXPANDED_DRT_WRAPPER_CSS]
+                    self._drt_card.exp_kk_wrapper.stylesheets = [EXPANDED_DRT_WRAPPER_CSS]
+                    self._drt_card.exp_kk_wrapper.visible = True
+                    self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "flex"}
+                    self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "row", "gap": "16px"}
                     self._drt_card.fill_expanded()
                 else:
+                    self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
+                    self._drt_card.exp_kk_wrapper.visible = False
+                    self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "none"}
+                    self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
                     self._expanded_plot_wrapper.styles.update({
                         "aspect-ratio": "4 / 3",
                         "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
@@ -2261,6 +2288,10 @@ class ExperimentView:
             self._expand_bridge.active = False
 
             def _apply():
+                self._drt_card.exp_kk_wrapper.visible = False
+                self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "none"}
+                self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
+                self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
                 self._expanded_container.visible = False
                 self._expanded_container.css_classes = ["kabal-expanded-container-hidden"]
                 self._expanded_container.styles = {
@@ -3040,6 +3071,7 @@ class ExperimentView:
             cycle_end_times=cycle_end_times if cycle_end_times else None,
             spectrum_start_times=spectrum_start_times,
             dataset_sequences=dataset_seqs,
+            half_cycle_ends=half_cycle_end_times(ts_df),
         )
         self._sync_eis_stepper_labels()
 
@@ -3157,7 +3189,11 @@ class ExperimentView:
 
     def _on_kk_options_changed(self) -> None:
         """Lin-KK options changed: re-render EIS (and anything derived from the DRT input)."""
-        run_busy(lambda: self._render_eis_plot(), label="Updating Lin-KK…")
+        def _task() -> None:
+            self._render_eis_plot()
+            self._drt_card.on_kk_changed()  # the DRT input changed: recompute (cached per input hash)
+
+        run_busy(_task, label="Updating Lin-KK…")
 
     def _apply_lin_kk(
         self, spectra_data: list[dict[str, Any]], kk_opts: Any

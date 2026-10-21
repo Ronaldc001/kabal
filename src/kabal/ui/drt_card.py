@@ -24,12 +24,14 @@ from kabal.storage.eis_export import build_export, export_filename, safe_name
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.eis_analysis_plots import (
     CRITERION_LABELS,
+    SENSITIVITY_TOOLTIP,
     build_criterion_figure,
     build_drt_figure,
+    build_kk_figure,
     lambda_readout,
     peak_hover,
 )
-from kabal.ui.kk_panel import c0_evidence_text
+from kabal.ui.kk_panel import THRESHOLD_LABELS, c0_evidence_text
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
@@ -151,6 +153,7 @@ class DRTCard:
         self.items: list[dict[str, Any]] = []
         self._token = 0
         self._computing = False
+        self._has_computed = False
         self._card_css = card_css
         self._wrapper_css = wrapper_css
 
@@ -171,13 +174,24 @@ class DRTCard:
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
 
         self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV", width=110, margin=0)
-        self.lambda_input = pn.widgets.TextInput(name="λ", placeholder="e.g. 1e-4", width=90, visible=False, margin=0)
+        self.lambda_input = pn.widgets.TextInput(name="λ (e.g. 3e-5)", placeholder="3e-5", width=120, visible=False, margin=0)
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, visible=False, margin=(18, 0, 0, 0))
         self.sens_chk = pn.widgets.Checkbox(name="Sensitivity (λ/10, ×10)", value=True, margin=(18, 0, 0, 0))
+        self.sens_tip = pn.widgets.TooltipIcon(value=SENSITIVITY_TOOLTIP, margin=(18, 0, 0, 0))
         self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=True, margin=(18, 0, 0, 0))
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
+
+        # Lin-KK controls: mirrors of the EIS card options (one shared state, see _mirror_* below)
+        self._kk_lock = False
+        self.kk_thr_btn = pn.widgets.RadioButtonGroup(
+            name="KK threshold", options=THRESHOLD_LABELS, value="1 %", button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], width=270,
+        )  # fmt: skip
+        self.kk_exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
+        self.kk_used = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
+        self.kk_link = pn.widgets.Button(name="view residuals", button_type="light", width=105, margin=(0, 0, 0, 0))
 
         self.pane = pn.pane.Plotly(
             sizing_mode="stretch_both", visible=False,
@@ -187,13 +201,38 @@ class DRTCard:
         self.hint = pn.pane.HTML(EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to analyse the shown spectra."), visible=True)
 
         # expanded-view side box (criterion curve + all parameters)
-        self.exp_spectrum_sel = pn.widgets.Select(name="Spectrum", options=[], width=250, margin=0)
+        self.exp_mode_btn = pn.widgets.RadioButtonGroup(
+            name="DRT spectra", options=["All", "One", "Pick..."], value="All", button_type="default",
+            width=250, stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )  # fmt: skip
+        self.exp_prev_btn = pn.widgets.Button(name="‹", width=36, height=36, css_classes=["kabal-stepper-btn"])
+        self.exp_next_btn = pn.widgets.Button(name="›", width=36, height=36, css_classes=["kabal-stepper-btn"])
+        self.exp_stepper_label = pn.pane.HTML("", margin=(6, 0, 0, 0))
+        self.exp_stepper_box = pn.Row(
+            self.exp_prev_btn, self.exp_stepper_label, self.exp_next_btn, visible=False,
+            styles={"align-items": "center", "gap": "6px"}, margin=0,
+        )  # fmt: skip
+        self.exp_pick_input = pn.widgets.TextInput(placeholder="e.g. 1, 2 or 1-3", width=250, visible=False, margin=0)
+        self.exp_spectrum_sel = pn.widgets.Select(name="Details of", options=[], width=250, margin=0)
+        self.exp_kk_pane = pn.pane.Plotly(
+            sizing_mode="stretch_both", styles={"width": "100%", "height": "100%"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+        )  # fmt: skip
+        self.exp_kk_wrapper = pn.Column(
+            self.exp_kk_pane,
+            css_classes=["kabal-expanded-plot-wrapper", "kabal-drt-kk-wrapper"],
+            visible=False,
+            styles={"display": "none", "aspect-ratio": "1 / 1", "box-sizing": "border-box", "margin": "auto"},
+            margin=0,
+        )  # fmt: skip
         self.exp_criterion_pane = pn.pane.Plotly(
             height=240, sizing_mode="stretch_width",
             config={"responsive": True, "scrollZoom": False, "displayModeBar": False},
         )  # fmt: skip
         self.exp_params = pn.pane.HTML("", sizing_mode="stretch_width")
         self.exp_box = pn.Column(
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>DRT spectra</div>", margin=0),
+            self.exp_mode_btn, self.exp_stepper_box, self.exp_pick_input,
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>DRT details</div>", margin=0),
             self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params,
             visible=False, sizing_mode="stretch_width", styles={"display": "none", "flex-direction": "column", "gap": "10px"},
@@ -251,11 +290,17 @@ class DRTCard:
             margin=(0, 0, 4, 0), css_classes=["kabal-drt-card-params-row"],
         )  # fmt: skip
         row2 = pn.Row(
-            self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.sens_chk, self.peaks_chk,
+            self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.sens_chk, self.sens_tip, self.peaks_chk,
             self.readout,
             sizing_mode="stretch_width",
             styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "0 0 6px 0"},
             margin=(0, 0, 8, 0), css_classes=["kabal-drt-card-lambda-row"],
+        )  # fmt: skip
+        row_kk = pn.Row(
+            self.kk_thr_btn, self.kk_exclude_chk, self.kk_used, self.kk_link,
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "0 0 6px 0"},
+            margin=(0, 0, 4, 0), css_classes=["kabal-drt-card-kk-row"],
         )  # fmt: skip
         wrapper = pn.Column(
             self.hint, self.pane,
@@ -266,7 +311,7 @@ class DRTCard:
                     "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
         )  # fmt: skip
         return pn.Column(
-            header, row1, row2, wrapper, self.exports.row,
+            header, row1, row2, row_kk, wrapper, self.exports.row,
             sizing_mode="stretch_width",
             css_classes=["kabal-drt-card"],
             stylesheets=[self._card_css],
@@ -289,6 +334,19 @@ class DRTCard:
         for w in (self.sens_chk, self.peaks_chk):
             w.param.watch(lambda _e: self._redraw(), "value")
         self.exp_spectrum_sel.param.watch(lambda _e: self._fill_exp_details(), "value")
+        # expanded-view selector mirrors the card selector (assigning an equal value does not re-trigger)
+        self.exp_mode_btn.param.watch(lambda e: setattr(self.mode_btn, "value", e.new), "value")
+        self.exp_pick_input.param.watch(lambda e: setattr(self.pick_input, "value", e.new), "value")
+        self.exp_prev_btn.on_click(lambda _e: self._step(-1))
+        self.exp_next_btn.on_click(lambda _e: self._step(1))
+        # KK controls: mirror <-> the EIS card options panel
+        panel = self.view._kk_panel
+        self.kk_thr_btn.param.watch(self._on_kk_mirror, "value")
+        self.kk_exclude_chk.param.watch(self._on_kk_mirror, "value")
+        for w in (panel.threshold_btn, panel.exclude_chk, panel.custom_input):
+            w.param.watch(self._mirror_from_panel, "value")
+        self._mirror_from_panel()
+        self.kk_link.on_click(lambda _e: setattr(self.view._card_eis_type_btn, "value", "KK"))
         self.expand_btn.on_click(lambda _e: self.view._expand_plot("drt", "Distribution of Relaxation Times (DRT)"))
 
     # ------------------------------------------------------------------ selection
@@ -317,13 +375,83 @@ class DRTCard:
 
     def _on_mode(self, event: Any) -> None:
         self.mode = event.new
-        self.stepper_box.visible = event.new == "One"
-        self.pick_input.visible = event.new == "Pick..."
+        self.stepper_box.visible = self.exp_stepper_box.visible = event.new == "One"
+        self.pick_input.visible = self.exp_pick_input.visible = event.new == "Pick..."
+        self.exp_mode_btn.value = event.new
         self.refresh()
 
     def _on_pick(self, event: Any) -> None:
         self.pick_spec = event.new.strip()
+        self.exp_pick_input.value = event.new
         self.refresh()
+
+    # ------------------------------------------------------------------ KK controls (shared state)
+
+    def _mirror_from_panel(self, _event: Any = None) -> None:
+        """EIS-card options changed: show the same threshold / exclusion here."""
+        panel = self.view._kk_panel
+        self._kk_lock = True
+        try:
+            self.kk_thr_btn.value = panel.threshold_btn.value
+            self.kk_exclude_chk.value = panel.exclude_chk.value
+        finally:
+            self._kk_lock = False
+
+    def _on_kk_mirror(self, _event: Any) -> None:
+        """Changed here: push into the EIS card options panel (which persists it and re-renders)."""
+        if self._kk_lock:
+            return
+        panel = self.view._kk_panel
+        self._kk_lock = True
+        try:
+            panel.exclude_chk.value = bool(self.kk_exclude_chk.value)
+            panel.threshold_btn.value = self.kk_thr_btn.value
+        finally:
+            self._kk_lock = False
+
+    def on_kk_changed(self) -> None:
+        """Threshold or exclusion changed: the DRT input changed, so recompute (cache keyed by input hash)."""
+        if self._has_computed and self.view.eis_spectra:
+            self.compute()
+
+    def kk_summary_text(self) -> str:
+        """``N of M points used`` for the shown spectra (with the KK threshold)."""
+        svc = self.view._ensure_eis_service()
+        opts = self.view._kk_panel.opts
+        if svc is None or not self.shown_ids:
+            return ""
+        total = used = flagged = 0
+        try:
+            for sid in self.shown_ids:
+                kk = svc.kk(sid, opts)
+                n_pass = int(kk.pass_mask(opts.threshold_pct).sum())
+                total += kk.n_points
+                flagged += kk.n_points - n_pass
+                used += n_pass if opts.exclude_flagged else kk.n_points
+        except Exception as exc:
+            logger.exception("Lin-KK failed while counting points")
+            return f"Lin-KK unavailable: {html.escape(str(exc))}"
+        text = f"<b>{used} of {total} points used</b>"
+        if not opts.exclude_flagged and flagged:
+            text += f" ({flagged} KK-flagged, not excluded)"
+        return text + f" · threshold {opts.threshold_pct:g} %"
+
+    def kk_figure(self) -> Any:
+        """Lin-KK residual figure of the shown spectra (same options as the EIS card)."""
+        svc = self.view._ensure_eis_service()
+        opts = self.view._kk_panel.opts
+        items = []
+        if svc is not None:
+            by_id = {s.spectrum_id: s for s in self.view.eis_spectra}
+            for sid in self.shown_ids:
+                if sid not in by_id:
+                    continue
+                kk = svc.kk(sid, opts)
+                items.append({"label": self.label_of(by_id[sid]), "freq": svc.arrays(sid)[0], "res_re": kk.res_re_pct, "res_im": kk.res_im_pct})
+        ids_key = ",".join(self.shown_ids)
+        return build_kk_figure(
+            items, opts.threshold_pct, show_grid=self.view.show_grid, uirevision=f"drt-kk|{ids_key}|{opts.threshold_pct}"
+        )
 
     def _step(self, delta: int) -> None:
         n = len(self.view.eis_spectra)
@@ -372,10 +500,11 @@ class DRTCard:
             self.card.visible = has
             self.same_lambda_chk.visible = len(specs) > 1 and self.lambda_sel.value != "Manual"
             self.same_lambda_tip.visible = self.same_lambda_chk.visible
-            self.stepper_label.object = (
+            self.stepper_label.object = self.exp_stepper_label.object = (
                 f"<span style='font-family:\"IBM Plex Mono\", monospace; font-size:13px; font-weight:500; "
                 f"padding:0 4px;'>{idx} of {n_all}: {html.escape(label)}</span>"
             )
+            self.kk_used.object = self.kk_summary_text()
 
         _safe_execute(_ui)
         if not has or self._computing:
@@ -400,6 +529,8 @@ class DRTCard:
             self.entries = {}
             self._show_empty(None)
             self._set(self.status, "object", f"Not computed — {len(self.shown_ids)} spectra shown")
+            if self._has_computed and view.expanded_plot_key == "drt":
+                self.compute()  # expanded view: changing the selection computes (cache first)
 
     def _show_empty(self, msg: str | None) -> None:
         def _ui() -> None:
@@ -452,7 +583,8 @@ class DRTCard:
                 self.status.object = f"<span style='color:#b91c1c;'>DRT failed: {html.escape(str(payload))}</span>"
                 return
             self.shown_ids = ids
-            self.entries = payload
+            self.entries = {sid: e for sid, e in payload.items() if sid in ids}
+            self._has_computed = True
             self._redraw()
             self.status.object = f"{len(payload)} of {len(ids)} computed"
 
@@ -463,6 +595,8 @@ class DRTCard:
     def _redraw(self) -> None:
         if not self.entries:
             return
+        # only the spectra currently shown contribute to the curves, the axis ranges and the legend
+        self.entries = {sid: e for sid, e in self.entries.items() if sid in self.shown_ids}
         items: list[dict[str, Any]] = []
         eis_items = {s.spectrum_id: s for s in self.view.eis_spectra}
         for sid in self.shown_ids:
@@ -508,6 +642,7 @@ class DRTCard:
             self.pane.visible = True
             self.hint.visible = False
             self.readout.object = readout
+            self.kk_used.object = self.kk_summary_text()
             if self.view.expanded_plot_key == "drt":
                 self.view._expanded_plot_pane.object = fig
                 self.fill_expanded()
@@ -524,6 +659,7 @@ class DRTCard:
         if labels and self.exp_spectrum_sel.value not in labels:
             self.exp_spectrum_sel.value = next(iter(labels))
         self._fill_exp_details()
+        self.exp_kk_pane.object = self.kk_figure()
 
     def _fill_exp_details(self) -> None:
         sid = self.exp_spectrum_sel.value

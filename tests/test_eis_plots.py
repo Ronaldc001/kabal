@@ -535,4 +535,37 @@ def test_eis_spectrum_timeline_labels_gcpl_steps():
     assert labels["s3"] == "After cycle 2 · -0.54 V"
     assert labels["s4"] == "After cycle 2 · 2.18 V"
 
+def test_eis_spectrum_labels_after_discharge_and_charge():
+    """With half-cycle ends the labels name the last completed half-cycle: After discharge N / After charge N."""
+    specs = [
+        EISSpectrum(spectrum_id="s0", dataset_id="d1", spectrum_index=0, cycle=1, time_s=57602.0, e_dc_V=1.67, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s1", dataset_id="d2", spectrum_index=0, cycle=1, time_s=149822.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s2", dataset_id="d3", spectrum_index=0, cycle=1, time_s=253575.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s3", dataset_id="d2", spectrum_index=1, cycle=2, time_s=357728.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s4", dataset_id="d3", spectrum_index=1, cycle=2, time_s=460611.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="s5", dataset_id="d3", spectrum_index=2, cycle=2, time_s=460700.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+    ]
+    ends = [(146219.0, "discharge", 1), (249973.0, "charge", 1), (354125.0, "discharge", 2), (457008.0, "charge", 2)]
+    labels = derive_eis_spectrum_labels(spectra=specs, half_cycle_ends=ends)
+    assert labels["s0"] == "Before cycling · 1.67 V"
+    assert labels["s1"] == "After discharge 1 · -0.54 V"
+    assert labels["s2"] == "After charge 1 · 2.18 V"
+    assert labels["s3"] == "After discharge 2 · -0.54 V"
+    assert labels["s4"] == "After charge 2 · 2.18 V"
+    assert labels["s5"] == "After charge 2 · 2.18 V (2)"  # same state twice -> numbered
 
+
+def test_half_cycle_end_times_from_timeseries():
+    from kabal.core.analysis.eis import half_cycle_end_times
+
+    ts = pd.DataFrame(
+        {
+            "time_s": [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+            "half_cycle": [0, 1, 1, 2, 2, 3, 3],
+            "step_type": ["rest", "cc_discharge", "cc_discharge", "cc_charge", "cc_charge", "rest", "rest"],
+            "cycle": [0, 1, 1, 1, 1, 2, 2],
+        }
+    )
+    assert half_cycle_end_times(ts) == [(20.0, "discharge", 1), (40.0, "charge", 1)]
+    assert half_cycle_end_times(pd.DataFrame()) == []
+    assert half_cycle_end_times(None) == []
