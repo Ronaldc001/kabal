@@ -46,6 +46,7 @@ from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
+from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.plot_style import (
@@ -550,6 +551,7 @@ class ExperimentView:
             loading_pane=self._retention_loading,
         )
         self._eis_card = self._build_eis_card()
+        self._drt_card = DRTCard(self, EXP_PLOT_CARD_CSS, EIS_PLOT_WRAPPER_CSS)
 
         self._grid_row_top = pn.Row(
             profiles_card,
@@ -571,6 +573,7 @@ class ExperimentView:
         )
         self._grid_row_eis = pn.Row(
             self._eis_card,
+            self._drt_card.card,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
@@ -2058,6 +2061,7 @@ class ExperimentView:
             divider,
             self._exp_cycling_box,
             self._exp_eis_box,
+            self._drt_card.exp_box,
             self._expand_bridge,
             css_classes=["kabal-expanded-side-panel"],
             stylesheets=[EXPANDED_SIDE_PANEL_CSS],
@@ -2132,8 +2136,10 @@ class ExperimentView:
             def _apply():
                 self._expanded_title_pane.object = f"<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>{title} (Expanded)</h3>"
                 is_eis = (plot_key == "eis")
-                self._exp_cycling_box.visible = not is_eis
+                is_drt = (plot_key == "drt")
+                self._exp_cycling_box.visible = not (is_eis or is_drt)
                 self._exp_eis_box.visible = is_eis
+                self._drt_card.exp_box.visible = is_drt
 
                 if is_eis:
                     self._updating_view_controls = True
@@ -2159,6 +2165,13 @@ class ExperimentView:
                         "width": "min(calc(100vw - 360px), calc(100vh - 40px))",
                         "height": "min(calc(100vh - 40px), calc(100vw - 360px))",
                     })
+                elif is_drt:
+                    self._expanded_plot_wrapper.styles.update({
+                        "aspect-ratio": "1 / 1",
+                        "width": "min(calc(100vw - 360px), calc(100vh - 40px))",
+                        "height": "min(calc(100vh - 40px), calc(100vw - 360px))",
+                    })
+                    self._drt_card.fill_expanded()
                 else:
                     self._expanded_plot_wrapper.styles.update({
                         "aspect-ratio": "4 / 3",
@@ -2197,6 +2210,8 @@ class ExperimentView:
                     fig = self._retention_pane.object
                 elif plot_key == "eis":
                     fig = self._eis_pane.object
+                elif plot_key == "drt":
+                    fig = self._drt_card.pane.object
                 else:
                     fig = self._efficiency_pane.object
 
@@ -2962,6 +2977,7 @@ class ExperimentView:
             def _hide():
                 self._eis_pane.object = None
                 self._eis_card.visible = False
+                self._drt_card.card.visible = False
                 self._grid_row_eis.visible = False
             _safe_execute(_hide)
             return
@@ -3119,6 +3135,7 @@ class ExperimentView:
             self._kk_summary_pane.visible = show_kk and bool(kk_rows)
             self._kk_panel.set_evidence(kk_evidence)
         _safe_execute(_apply)
+        self._drt_card.refresh()
 
     def _ensure_eis_service(self) -> EISAnalysisService | None:
         """Return the Lin-KK/DRT service of the current catalog (created on catalog change)."""
@@ -3390,6 +3407,8 @@ class ExperimentView:
                     fig_exp = fig_ret
                 elif self.expanded_plot_key == "eis":
                     fig_exp = self._eis_pane.object
+                elif self.expanded_plot_key == "drt":
+                    fig_exp = self._drt_card.pane.object
                 else:
                     fig_exp = fig_eff
 
