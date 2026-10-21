@@ -9,7 +9,9 @@ tau = 1/(2 pi f_c) everywhere (design doc 1.1).
 from __future__ import annotations
 
 import html
+import io
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import panel as pn
@@ -17,6 +19,7 @@ import panel as pn
 from kabal.core.analysis.eis import format_measured_freq
 from kabal.core.analysis.profiles import parse_cycle_spec
 from kabal.storage.eis_analysis import DRTEntry, DRTOptions
+from kabal.storage.eis_export import build_export, export_filename, safe_name
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.eis_analysis_plots import (
     CRITERION_LABELS,
@@ -90,6 +93,48 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
     return f"<table style='font-size:12px; border-collapse:collapse;'>{body}</table>{peak_tbl}"
 
 
+class ExportButtons:
+    """"Export DRT CSV" and "Export spectrum CSV (DRTtools)" download buttons.
+
+    ``get_context`` returns ``None`` (nothing computed) or a dict with ``catalog``, ``service``,
+    ``selection`` (spectrum_id / label / dataset_id), ``entries``, ``kk_opts`` and ``stem``.
+    """
+
+    def __init__(self, get_context: Callable[[], dict[str, Any] | None]) -> None:
+        self._get_context = get_context
+        self.drt_btn = pn.widgets.FileDownload(
+            label="Export DRT CSV", filename="drt.csv", callback=lambda: self._payload("drt"),
+            button_type="default", width=140, disabled=True, margin=0,
+        )  # fmt: skip
+        self.spec_btn = pn.widgets.FileDownload(
+            label="Export spectrum CSV (DRTtools)", filename="spectrum.csv", callback=lambda: self._payload("spectrum"),
+            button_type="default", width=250, disabled=True, margin=0,
+        )  # fmt: skip
+        self.row = pn.Row(self.drt_btn, self.spec_btn, styles={"gap": "10px", "flex-wrap": "wrap"}, margin=(8, 0, 0, 0))
+
+    def update(self) -> None:
+        """Enable the buttons and set the download names from the current results."""
+        ctx = self._get_context()
+        ok = bool(ctx and ctx["entries"])
+
+        def _ui() -> None:
+            self.drt_btn.disabled = self.spec_btn.disabled = not ok
+            if ok and ctx:
+                for kind, btn in (("drt", self.drt_btn), ("spectrum", self.spec_btn)):
+                    btn.filename = export_filename(kind, ctx["selection"], ctx["entries"], ctx["stem"])
+
+        _safe_execute(_ui)
+
+    def _payload(self, kind: str) -> io.BytesIO:
+        ctx = self._get_context()
+        if not ctx or not ctx["entries"]:
+            raise ValueError("Nothing to export: compute the DRT first.")
+        _name, data = build_export(
+            kind, ctx["catalog"], ctx["service"], ctx["selection"], ctx["entries"], ctx["kk_opts"], ctx["stem"]
+        )
+        return io.BytesIO(data)
+
+
 class DRTCard:
     """Card with the DRT plot, spectrum selection, lambda controls and the expanded-view helpers."""
 
@@ -150,8 +195,30 @@ class DRTCard:
             visible=False, sizing_mode="stretch_width", styles={"gap": "10px"},
         )  # fmt: skip
 
+        self.exports = ExportButtons(self._export_context)
         self.card = self._build_card()
         self._wire()
+
+    def _export_context(self) -> dict[str, Any] | None:
+        """Data for the export buttons (None when nothing is computed for the shown spectra)."""
+        view = self.view
+        svc = view._ensure_eis_service()
+        if svc is None or view.catalog is None or not self.entries:
+            return None
+        by_id = {s.spectrum_id: s for s in view.eis_spectra}
+        selection = [
+            {"spectrum_id": sid, "label": self.label_of(by_id[sid]), "dataset_id": by_id[sid].dataset_id}
+            for sid in self.shown_ids
+            if sid in by_id and sid in self.entries
+        ]
+        return {
+            "catalog": view.catalog,
+            "service": svc,
+            "selection": selection,
+            "entries": {s["spectrum_id"]: self.entries[s["spectrum_id"]] for s in selection},
+            "kk_opts": view._kk_panel.opts,
+            "stem": f"kabal_{safe_name(str(view.active_experiment_id))}",
+        }
 
     # ------------------------------------------------------------------ layout
 
@@ -195,7 +262,7 @@ class DRTCard:
                     "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
         )  # fmt: skip
         return pn.Column(
-            header, row1, row2, wrapper,
+            header, row1, row2, wrapper, self.exports.row,
             sizing_mode="stretch_width",
             css_classes=["kabal-drt-card", "kabal-eis-card"],
             stylesheets=[self._card_css],
@@ -339,6 +406,7 @@ class DRTCard:
             self.readout.object = ""
 
         _safe_execute(_ui)
+        self.exports.update()
 
     def compute(self) -> None:
         """Compute (or fetch from cache) the DRT of the shown spectra in the background."""
@@ -374,6 +442,7 @@ class DRTCard:
             self._computing = False
             kind, payload = result
             if kind == "error":
+                self.entries = {}
                 self._show_empty(f"DRT failed: {payload}")
                 self.status.object = f"<span style='color:#b91c1c;'>DRT failed: {html.escape(str(payload))}</span>"
                 return
@@ -439,6 +508,7 @@ class DRTCard:
                 self.fill_expanded()
 
         _safe_execute(_ui)
+        self.exports.update()
 
     # ------------------------------------------------------------------ expanded view
 

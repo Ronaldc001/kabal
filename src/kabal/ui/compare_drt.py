@@ -15,7 +15,7 @@ import panel as pn
 
 from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
 from kabal.ui.busy import _safe_execute, run_busy
-from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP
+from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
 from kabal.ui.eis_analysis_plots import build_drt_figure, lambda_readout
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ class CompareDRTCard:
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip
         self.hint = pn.pane.HTML(EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to overlay the selected spectra."))
+        self.exports = ExportButtons(self._export_context)
 
         title = pn.pane.HTML(
             "<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>"
@@ -71,7 +72,7 @@ class CompareDRTCard:
             margin=0,
         )  # fmt: skip
         self.card = pn.Column(
-            title, row1, row2, wrapper,
+            title, row1, row2, wrapper, self.exports.row,
             sizing_mode="stretch_width",
             css_classes=["kabal-dashboard-card", "kabal-plot-card", "kabal-compare-drt-card"],
             stylesheets=[card_css],
@@ -100,6 +101,21 @@ class CompareDRTCard:
             self._service = EISAnalysisService(catalog)
             self._service_catalog = catalog
         return self._service
+
+    def _export_context(self) -> dict[str, Any] | None:
+        """Data for the export buttons (None when nothing is computed)."""
+        svc = self.service()
+        if svc is None or self.view.catalog is None or not self.entries:
+            return None
+        selection = [s for s in self.selection if s["spectrum_id"] in self.entries]
+        return {
+            "catalog": self.view.catalog,
+            "service": svc,
+            "selection": selection,
+            "entries": {s["spectrum_id"]: self.entries[s["spectrum_id"]] for s in selection},
+            "kk_opts": self.kk_options(),
+            "stem": "kabal_compare",
+        }
 
     def kk_options(self) -> KKOptions:
         """KK options for the DRT input (project threshold; exclusion as chosen here)."""
@@ -166,6 +182,7 @@ class CompareDRTCard:
             self.readout.object = ""
 
         _safe_execute(_ui)
+        self.exports.update()
 
     def compute(self) -> None:
         """Compute (or read from the cache) the DRT of the selected spectra in the background."""
@@ -200,6 +217,7 @@ class CompareDRTCard:
             self._computing = False
             kind, payload = result
             if kind == "error":
+                self.entries = {}
                 self._show_empty(f"DRT failed: {payload}")
                 self.status.object = f"<span style='color:#b91c1c;'>DRT failed: {html.escape(str(payload))}</span>"
                 return
@@ -253,3 +271,4 @@ class CompareDRTCard:
             self.readout.object = html.escape(text)
 
         _safe_execute(_ui)
+        self.exports.update()

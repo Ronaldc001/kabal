@@ -1,0 +1,211 @@
+"""CSV exports of DRT results and of the analysed spectrum (Phase 9b.1 item 6).
+
+* ``drt_csv`` - columns ``tau_s, f_c_Hz, gamma_Ohm`` plus the sensitivity curves (gamma at lambda/10
+  and lambda*10; these are *sensitivity* curves, not confidence intervals). A ``#`` header documents
+  every parameter, the engine and its version, the KK threshold, the excluded points and the source
+  file with its SHA-256.
+* ``spectrum_csv`` - ``freq_Hz, Z'_Ohm, Z''_Ohm`` of the arrays the DRT actually used (after the
+  optional KK exclusion). ``Z''`` is the imaginary part of Z = Z' + jZ'' (negative for capacitive
+  behaviour); Kabal stores -Z'' internally. Whether a given third-party tool accepts the ``#``
+  comment lines was not tested; delete them if it does not.
+
+One spectrum gives a ``.csv``; several give a ``.zip`` with one csv per spectrum, each self-describing.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import zipfile
+from typing import Any
+
+import numpy as np
+
+from kabal.core.analysis.drt import fc_from_tau
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
+
+CRITERION_NAMES = {"gcv": "GCV", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
+
+
+def safe_name(text: str, limit: int = 60) -> str:
+    """Filesystem-safe fragment of ``text``."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
+    return (cleaned or "spectrum")[:limit]
+
+
+def source_info(catalog: CatalogManager, dataset_id: str) -> tuple[str, str]:
+    """``(source_filename, sha256)`` of the file a dataset was imported from."""
+    ds = catalog.get_dataset(dataset_id) or {}
+    return (ds.get("source_filename") or "not recorded", ds.get("file_hash") or "not recorded")
+
+
+def _fmt(x: float) -> str:
+    return f"{float(x):.10g}"
+
+
+def drt_csv(
+    entry: DRTEntry,
+    *,
+    label: str,
+    spectrum_id: str,
+    source_filename: str,
+    source_sha256: str,
+    kk_opts: KKOptions,
+) -> str:
+    """CSV text of one DRT result with a full parameter header."""
+    r = entry.result
+    c0 = "off"
+    if r.c0_used:
+        c0 = f"on (C0 = {_fmt(r.c0)} F)" if r.c0 is not None else "on"
+    lines = [
+        "# Kabal DRT export",
+        "# tau convention: tau = 1/(2*pi*f_c); f_c_Hz = 1/(2*pi*tau_s)",
+        f"# spectrum: {label}",
+        f"# spectrum_id: {spectrum_id}",
+        f"# source_file: {source_filename}",
+        f"# source_sha256: {source_sha256}",
+        (
+            "# method: TR-RBF (Gaussian RBF, FWHM coefficient 0.5, derivative order 2, non-negative, "
+            "R_inf and L0 fitted)"
+        ),
+        f"# rbf_epsilon: {_fmt(r.epsilon)}",
+        f"# lambda: {_fmt(r.lam)}",
+        f"# lambda_criterion: {CRITERION_NAMES.get(r.lambda_criterion, r.lambda_criterion)}",
+        f"# lambda_found_inside_search_range: {str(bool(r.lambda_found)).lower()}",
+        f"# series_c0: {c0}; mode {r.c0_mode}",
+        f"# R_inf_Ohm: {_fmt(r.r_inf)}",
+        f"# L0_H: {_fmt(r.l0)}",
+        f"# points_used: {r.n_points} of {entry.n_total}",
+        f"# excluded_points: {entry.excluded_count}",
+        "# kk_exclusion_threshold_pct: "
+        + (_fmt(entry.kk_threshold_pct) if entry.kk_threshold_pct is not None else "none (no exclusion)"),
+        f"# kk_settings: c = {_fmt(kk_opts.c)}, fit_type = {kk_opts.fit_type}, series_c0_mode = {kk_opts.c0_mode}",
+        f"# frequency_range_Hz: {_fmt(r.f_min_hz)} - {_fmt(r.f_max_hz)}",
+        f"# engine: {r.engine} {r.engine_version}",
+        (
+            "# bands: gamma_lambda_div10_Ohm and gamma_lambda_x10_Ohm are gamma for lambda/10 and lambda*10 "
+            "(sensitivity), not confidence intervals"
+        ),
+    ]
+    for p in r.peaks():
+        lines.append(
+            f"# peak {p.label}: tau_s = {_fmt(p.tau_s)}, f_c_Hz = {_fmt(p.f_c_Hz)}, R_Ohm = {_fmt(p.r_peak_Ohm)}"
+            + (", near measurement limit" if p.near_limit else "")
+        )
+    lo = r.gamma_div10 if r.gamma_div10 is not None else np.full_like(r.gamma, np.nan)
+    hi = r.gamma_x10 if r.gamma_x10 is not None else np.full_like(r.gamma, np.nan)
+    f_c = fc_from_tau(r.tau)
+    lines.append("tau_s,f_c_Hz,gamma_Ohm,gamma_lambda_div10_Ohm,gamma_lambda_x10_Ohm")
+    for t, fc, g, g_lo, g_hi in zip(r.tau, f_c, r.gamma, lo, hi, strict=True):
+        lines.append(",".join([_fmt(t), _fmt(fc), _fmt(g), "" if np.isnan(g_lo) else _fmt(g_lo), "" if np.isnan(g_hi) else _fmt(g_hi)]))
+    return "\n".join(lines) + "\n"
+
+
+def spectrum_csv(
+    f: np.ndarray,
+    z_re: np.ndarray,
+    z_im: np.ndarray,
+    *,
+    label: str,
+    spectrum_id: str,
+    source_filename: str,
+    source_sha256: str,
+    excluded_count: int,
+    n_total: int,
+    kk_threshold_pct: float | None,
+) -> str:
+    """CSV text ``freq_Hz, Z'_Ohm, Z''_Ohm`` of the spectrum used as DRT input."""
+    lines = [
+        "# Kabal spectrum export (DRT input)",
+        "# Z = Z' + j Z''. Z''_Ohm is negative for capacitive behaviour (Kabal stores -Z'' internally).",
+        f"# spectrum: {label}",
+        f"# spectrum_id: {spectrum_id}",
+        f"# source_file: {source_filename}",
+        f"# source_sha256: {source_sha256}",
+        f"# points: {len(f)} of {n_total}; excluded_points: {excluded_count}",
+        "# kk_exclusion_threshold_pct: " + (_fmt(kk_threshold_pct) if kk_threshold_pct is not None else "none (no exclusion)"),
+        "freq_Hz,Z'_Ohm,Z''_Ohm",
+    ]
+    for a, b, c in zip(f, z_re, z_im, strict=True):
+        lines.append(f"{_fmt(a)},{_fmt(b)},{_fmt(c)}")
+    return "\n".join(lines) + "\n"
+
+
+def package(files: dict[str, str], zip_stem: str) -> tuple[str, bytes]:
+    """One text file -> ``(name, bytes)``; several -> ``(zip_stem.zip, zip bytes)``."""
+    if len(files) == 1:
+        name, text = next(iter(files.items()))
+        return name, text.encode("utf-8")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, text in files.items():
+            zf.writestr(name, text)
+    return f"{zip_stem}.zip", buf.getvalue()
+
+
+def export_names(kind: str, selection: list[dict[str, Any]], entries: dict[str, Any], stem: str) -> dict[str, str]:
+    """``{spectrum_id: csv file name}`` for the spectra that have a result (unique names)."""
+    names: dict[str, str] = {}
+    used: set[str] = set()
+    suffix = "drt" if kind == "drt" else "spectrum"
+    for sel in selection:
+        if sel["spectrum_id"] not in entries:
+            continue
+        base = f"{stem}_{safe_name(sel['label'])}_{suffix}"
+        name, k = f"{base}.csv", 2
+        while name in used:
+            name, k = f"{base}_{k}.csv", k + 1
+        used.add(name)
+        names[sel["spectrum_id"]] = name
+    return names
+
+
+def export_filename(kind: str, selection: list[dict[str, Any]], entries: dict[str, Any], stem: str) -> str:
+    """Download name: the csv name for one spectrum, ``<stem>_<kind>.zip`` for several."""
+    names = list(export_names(kind, selection, entries, stem).values())
+    if len(names) == 1:
+        return names[0]
+    return f"{stem}_{kind}.zip"
+
+
+def build_export(
+    kind: str,
+    catalog: CatalogManager,
+    service: EISAnalysisService,
+    selection: list[dict[str, Any]],
+    entries: dict[str, DRTEntry],
+    kk_opts: KKOptions,
+    stem: str,
+) -> tuple[str, bytes]:
+    """Build the export for the shown spectra.
+
+    Args:
+        kind: ``"drt"`` or ``"spectrum"``.
+        selection: dicts with ``spectrum_id``, ``label`` and ``dataset_id`` for each shown spectrum.
+        entries: computed DRT results keyed by spectrum id.
+    """
+    if kind not in ("drt", "spectrum"):
+        raise ValueError(f"Unknown export kind {kind!r}")
+    files: dict[str, str] = {}
+    names = export_names(kind, selection, entries, stem)
+    for sel in selection:
+        sid = sel["spectrum_id"]
+        entry = entries.get(sid)
+        if entry is None:
+            continue
+        src_name, src_hash = source_info(catalog, sel["dataset_id"])
+        if kind == "drt":
+            files[names[sid]] = drt_csv(
+                entry, label=sel["label"], spectrum_id=sid, source_filename=src_name, source_sha256=src_hash, kk_opts=kk_opts
+            )
+        else:
+            di = service.drt_input(sid, kk_opts)
+            files[names[sid]] = spectrum_csv(
+                di.f, di.z_re, di.z_im, label=sel["label"], spectrum_id=sid, source_filename=src_name,
+                source_sha256=src_hash, excluded_count=di.excluded_count, n_total=di.n_total,
+                kk_threshold_pct=kk_opts.threshold_pct if kk_opts.exclude_flagged else None,
+            )  # fmt: skip
+    if not files:
+        raise ValueError("Nothing to export: compute the DRT first.")
+    return package(files, f"{stem}_{kind}")

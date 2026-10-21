@@ -1382,7 +1382,9 @@ class CompareView:
                 disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
                 spec_desc = derived.get(s.spectrum_id, f"Spectrum #{disp_idx}")
                 label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
-                entries.append({"spectrum_id": s.spectrum_id, "label": label, "color": color})
+                entries.append(
+                    {"spectrum_id": s.spectrum_id, "label": label, "color": color, "dataset_id": s.dataset_id}
+                )
         return entries
 
     def _has_eis_spectra(self) -> bool:
