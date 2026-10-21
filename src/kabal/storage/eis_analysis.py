@@ -1,0 +1,279 @@
+"""EIS analysis service: Lin-KK on read, DRT with a DuckDB cache (Phase 9b.1).
+
+UI-independent. All spectrum data comes from ``CatalogManager.get_eis_points`` through
+``engine.spectrum_arrays`` (float64), so the UI, the exports and the tests analyse identical arrays.
+
+* Lin-KK is computed on read (never stored) and memoised in memory per options.
+* The user's KK threshold may *exclude* flagged points from every downstream input (plots and DRT).
+* DRT results are cached in ``drt_results`` keyed by ``(spectrum_id, method, param_hash)``; the hash
+  covers the exact arrays analysed (so changing the KK threshold or the exclusion toggle changes
+  the DRT input and therefore the key), the series-C0 mode, the lambda settings and the engine
+  version.
+* "Same lambda for all spectra": every spectrum is first searched with its own criterion
+  (cached), then all are recomputed at the median of the optima found.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import statistics
+import threading
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from kabal.core.analysis import engine
+from kabal.core.analysis.drt import DEFAULT_N_LAMBDAS, DRTResult
+from kabal.core.analysis.lin_kk import DEFAULT_C, KKResult
+from kabal.storage.catalog import CatalogManager
+
+logger = logging.getLogger(__name__)
+
+HASH_VERSION = 1
+LAMBDA_MODES = ("gcv", "mgcv", "rgcv", "lcurve", "manual")
+
+
+@dataclass(frozen=True)
+class KKOptions:
+    """Lin-KK settings plus the user's validity threshold."""
+
+    fit_type: str = "complex"
+    c: float = DEFAULT_C
+    c0_mode: str = "auto"
+    threshold_pct: float = engine.DEFAULT_KK_THRESHOLD_PCT
+    exclude_flagged: bool = False
+
+    def kk_key(self) -> tuple[str, float, str]:
+        """Key of the Lin-KK computation (threshold and exclusion do not change the fit)."""
+        return (self.fit_type, round(float(self.c), 6), self.c0_mode)
+
+
+@dataclass(frozen=True)
+class DRTOptions:
+    """DRT settings (defaults give the one-click behaviour)."""
+
+    lambda_mode: str = "gcv"
+    lam: float | None = None
+    same_lambda: bool = True
+    method: str = "tr_rbf"
+    n_lambdas: int = DEFAULT_N_LAMBDAS
+
+
+@dataclass
+class DRTInput:
+    """The arrays actually analysed for one spectrum (after optional KK exclusion)."""
+
+    f: np.ndarray
+    z_re: np.ndarray
+    z_im: np.ndarray
+    n_total: int
+    excluded_count: int
+    digest: str
+
+
+@dataclass
+class DRTEntry:
+    """Final result for a spectrum plus, when a search was run, its own criterion curve."""
+
+    result: DRTResult
+    search: DRTResult | None = None
+    excluded_count: int = 0
+    n_total: int = 0
+    kk_threshold_pct: float | None = None
+    params: dict = field(default_factory=dict)
+
+
+class EISAnalysisService:
+    """Lin-KK and DRT for the spectra of a project, with caching."""
+
+    def __init__(self, catalog: CatalogManager, backend: str = engine.ENGINE_NAME) -> None:
+        self.catalog = catalog
+        self.backend = backend
+        self._lock = threading.RLock()
+        self._arrays: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._kk: dict[tuple, KKResult] = {}
+
+    # ------------------------------------------------------------------ input / Lin-KK
+
+    def arrays(self, spectrum_id: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Float64 ``(freq, z_re, z_im)`` of a spectrum, straight from ``get_eis_points``."""
+        with self._lock:
+            hit = self._arrays.get(spectrum_id)
+        if hit is not None:
+            return hit
+        arr = engine.spectrum_arrays(self.catalog.get_eis_points(spectrum_id))
+        with self._lock:
+            self._arrays[spectrum_id] = arr
+        return arr
+
+    def invalidate(self, spectrum_id: str | None = None) -> None:
+        """Forget memoised arrays / Lin-KK results (e.g. after a re-import)."""
+        with self._lock:
+            if spectrum_id is None:
+                self._arrays.clear()
+                self._kk.clear()
+            else:
+                self._arrays.pop(spectrum_id, None)
+                for key in [k for k in self._kk if k[0] == spectrum_id]:
+                    del self._kk[key]
+
+    def kk(self, spectrum_id: str, opts: KKOptions) -> KKResult:
+        """Lin-KK of a spectrum (full arrays), memoised per options."""
+        key = (spectrum_id, *opts.kk_key())
+        with self._lock:
+            hit = self._kk.get(key)
+        if hit is not None:
+            return hit
+        f, z_re, z_im = self.arrays(spectrum_id)
+        res = engine.run_kk(f, z_re, z_im, backend=self.backend, c=opts.c, fit_type=opts.fit_type, c0_mode=opts.c0_mode)
+        with self._lock:
+            self._kk[key] = res
+        return res
+
+    def flagged(self, spectrum_id: str, opts: KKOptions) -> np.ndarray:
+        """True where a point fails the KK threshold (|Re| or |Im| residual above it)."""
+        return ~self.kk(spectrum_id, opts).pass_mask(opts.threshold_pct)
+
+    def points_for_plot(self, spectrum_id: str, opts: KKOptions):
+        """``(points_df, flag_mask, kk)`` for Nyquist/Bode, honouring the exclusion toggle.
+
+        ``flag_mask`` is None when flagged points were removed. Raises on a failed Lin-KK.
+        """
+        df = self.catalog.get_eis_points(spectrum_id)
+        kk = self.kk(spectrum_id, opts)
+        flags = ~kk.pass_mask(opts.threshold_pct)
+        if len(flags) != len(df):
+            raise RuntimeError(f"Lin-KK length mismatch for {spectrum_id}: {len(flags)} != {len(df)}")
+        if opts.exclude_flagged:
+            return df.loc[~flags].reset_index(drop=True), None, kk
+        return df, flags, kk
+
+    # ------------------------------------------------------------------ DRT
+
+    def drt_input(self, spectrum_id: str, kk_opts: KKOptions) -> DRTInput:
+        """Arrays fed to the DRT: all points, or only KK-passing ones when excluding."""
+        f, z_re, z_im = self.arrays(spectrum_id)
+        n_total = len(f)
+        if kk_opts.exclude_flagged:
+            keep = self.kk(spectrum_id, kk_opts).pass_mask(kk_opts.threshold_pct)
+            f, z_re, z_im = f[keep], z_re[keep], z_im[keep]
+        return DRTInput(f, z_re, z_im, n_total, n_total - len(f), engine.arrays_digest(f, z_re, z_im))
+
+    def _params(self, di: DRTInput, kk_opts: KKOptions, d_opts: DRTOptions, mode: str, lam: float | None) -> dict:
+        params = {
+            "v": HASH_VERSION,
+            "method": d_opts.method,
+            "data": di.digest,
+            "c0_mode": kk_opts.c0_mode,
+            "lambda_mode": mode,
+            "engine": self.backend,
+            "engine_version": engine.get_backend(self.backend).version,
+        }
+        if kk_opts.c0_mode == "auto":
+            params["kk_c"] = round(float(kk_opts.c), 6)
+            params["kk_fit_type"] = kk_opts.fit_type
+        if mode == "manual":
+            params["lambda"] = repr(float(lam))  # type: ignore[arg-type]
+        else:
+            params["n_lambdas"] = d_opts.n_lambdas
+        return params
+
+    def _one(
+        self,
+        spectrum_id: str,
+        di: DRTInput,
+        kk_opts: KKOptions,
+        d_opts: DRTOptions,
+        mode: str,
+        lam: float | None,
+        *,
+        compute: bool,
+    ) -> tuple[DRTResult | None, dict]:
+        params = self._params(di, kk_opts, d_opts, mode, lam)
+        h = engine.param_hash(params)
+        hit = self.catalog.get_drt_result(spectrum_id, d_opts.method, h)
+        if hit is not None or not compute:
+            return hit, params
+        res = engine.run_drt(
+            di.f,
+            di.z_re,
+            di.z_im,
+            backend=self.backend,
+            c0_mode=kk_opts.c0_mode,
+            kk_c=kk_opts.c,
+            kk_fit_type=kk_opts.fit_type,
+            method=d_opts.method,
+            lambda_mode=mode,
+            lam=lam,
+            n_lambdas=d_opts.n_lambdas,
+        )
+        try:
+            self.catalog.save_drt_result(
+                spectrum_id,
+                h,
+                res,
+                params_json=json.dumps(params, sort_keys=True),
+                kk_threshold_pct=kk_opts.threshold_pct if kk_opts.exclude_flagged else None,
+                excluded_count=di.excluded_count,
+            )
+        except Exception:
+            logger.exception("Could not cache DRT result for %s", spectrum_id)
+        return res, params
+
+    def drt(
+        self,
+        spectrum_ids: list[str],
+        kk_opts: KKOptions,
+        d_opts: DRTOptions,
+        *,
+        compute: bool = True,
+    ) -> dict[str, DRTEntry]:
+        """DRT of the given spectra. With ``compute=False`` only cached results are returned.
+
+        Spectra that are not (fully) cached are simply absent from the returned dict when
+        ``compute`` is False. Errors of one spectrum are raised after the others were processed.
+        """
+        if d_opts.lambda_mode not in LAMBDA_MODES:
+            raise ValueError(f"Unknown lambda mode {d_opts.lambda_mode!r}")
+        inputs = {sid: self.drt_input(sid, kk_opts) for sid in spectrum_ids}
+        thr = kk_opts.threshold_pct if kk_opts.exclude_flagged else None
+        out: dict[str, DRTEntry] = {}
+        errors: list[str] = []
+
+        if d_opts.lambda_mode == "manual":
+            if d_opts.lam is None or not d_opts.lam > 0:
+                raise ValueError("Manual lambda needs a positive value.")
+            for sid, di in inputs.items():
+                try:
+                    res, params = self._one(sid, di, kk_opts, d_opts, "manual", d_opts.lam, compute=compute)
+                except ValueError as exc:
+                    errors.append(f"{sid}: {exc}")
+                    continue
+                if res is not None:
+                    out[sid] = DRTEntry(res, None, di.excluded_count, di.n_total, thr, params)
+        else:
+            searched: dict[str, tuple[DRTResult, dict]] = {}
+            for sid, di in inputs.items():
+                try:
+                    res, params = self._one(sid, di, kk_opts, d_opts, d_opts.lambda_mode, None, compute=compute)
+                except ValueError as exc:
+                    errors.append(f"{sid}: {exc}")
+                    continue
+                if res is not None:
+                    searched[sid] = (res, params)
+            use_common = d_opts.same_lambda and len(spectrum_ids) > 1
+            if use_common and len(searched) == len(inputs):
+                found = [r.lam for r, _ in searched.values() if r.lambda_found] or [r.lam for r, _ in searched.values()]
+                lam_common = float(statistics.median(found))
+                for sid, di in inputs.items():
+                    res, params = self._one(sid, di, kk_opts, d_opts, "manual", lam_common, compute=compute)
+                    if res is not None:
+                        out[sid] = DRTEntry(res, searched[sid][0], di.excluded_count, di.n_total, thr, params)
+            elif not use_common:
+                for sid, (res, params) in searched.items():
+                    di = inputs[sid]
+                    out[sid] = DRTEntry(res, res, di.excluded_count, di.n_total, thr, params)
+        if errors and compute:
+            raise ValueError("; ".join(errors))
+        return out

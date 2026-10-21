@@ -42,9 +42,12 @@ from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
 from kabal.storage.catalog import CatalogManager
+from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
+from kabal.ui.eis_analysis_plots import build_kk_figure
+from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.plot_style import (
     build_bode_figure,
     build_dqdv_figure,
@@ -390,6 +393,14 @@ class ExperimentView:
         self._eis_derived_labels: dict[str, str] = {}
         self.eis_freq_markers: str = "every decade"
         self.eis_show_markers: bool = True
+        # Lin-KK / DRT (Phase 9b.1): service is created per catalog in _ensure_eis_service()
+        self.eis_analysis: EISAnalysisService | None = None
+        self._eis_analysis_catalog: CatalogManager | None = None
+        self._kk_panel = KKOptionsPanel(on_change=self._on_kk_options_changed)
+        self._kk_summary_pane = pn.pane.HTML(
+            "", visible=False, margin=(0, 0, 6, 0), sizing_mode="stretch_width",
+            styles={"font-size": "12px", "color": "#1c1d1f"},
+        )  # fmt: skip
         if self.catalog:
             try:
                 saved_mode = self.catalog.get_meta("eis_freq_marker_mode")
@@ -673,6 +684,8 @@ class ExperimentView:
         """Set active experiment and re-render."""
         self.active_experiment_id = exp_id
         self.current_single_cycle = 1
+        if self.eis_analysis is not None:
+            self.eis_analysis.invalidate()
         self.refresh()
 
     def refresh(self) -> None:
@@ -1737,7 +1750,7 @@ class ExperimentView:
         # EIS Controls for expanded side panel
         self._exp_eis_type_btn = pn.widgets.RadioButtonGroup(
             name="Plot Type",
-            options=["Nyquist", "Bode"],
+            options=["Nyquist", "Bode", "KK"],
             value=self.eis_plot_type,
             button_type="default",
             sizing_mode="stretch_width",
@@ -2478,12 +2491,25 @@ class ExperimentView:
         """Initialize widgets for the EIS plot card and controls."""
         self._card_eis_type_btn = pn.widgets.RadioButtonGroup(
             name="EIS View",
-            options=["Nyquist", "Bode"],
+            options=["Nyquist", "Bode", "KK"],
             value=self.eis_plot_type,
             button_type="default",
-            width=160,
+            width=210,
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
+        self._card_eis_options_btn = pn.widgets.Toggle(
+            name="⚙ Options",
+            value=False,
+            button_type="default",
+            width=90,
+            css_classes=["kabal-btn-secondary", "kabal-kk-options-btn"],
+            margin=0,
+        )
+
+        def _on_eis_options_toggle(event: Any) -> None:
+            self._kk_panel.box.visible = bool(event.new)
+
+        self._card_eis_options_btn.param.watch(_on_eis_options_toggle, "value")
 
         def _on_eis_type(event: Any) -> None:
             if self._updating_view_controls:
@@ -2843,6 +2869,7 @@ class ExperimentView:
 
         header_controls = pn.Row(
             self._card_eis_type_btn,
+            self._card_eis_options_btn,
             expand_btn,
             styles={"align-items": "center", "gap": "10px"},
             align="center",
@@ -2904,6 +2931,8 @@ class ExperimentView:
         return pn.Column(
             card_header,
             params_row,
+            self._kk_panel.box,
+            self._kk_summary_pane,
             plot_wrapper,
             sizing_mode="stretch_width",
             css_classes=["kabal-eis-card"],
@@ -3029,7 +3058,12 @@ class ExperimentView:
                 "step_str": step_str,
                 "spectrum_index": disp_idx,
                 "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
+                "spectrum_id": s.spectrum_id,
             })
+
+        # Lin-KK on read: flags (hollow points) or exclusion for Nyquist/Bode, residuals for the KK view
+        kk_opts = self._kk_panel.opts
+        kk_items, kk_rows, kk_evidence = self._apply_lin_kk(spectra_data, kk_opts)
 
         area_cm2 = exp.get("area_cm2")
         area_confirmed = bool(exp.get("area_confirmed"))
@@ -3037,11 +3071,19 @@ class ExperimentView:
         cycle_key = (
             f"{self.eis_spectrum_mode}:{self.eis_current_single_idx}:{self.eis_pick_spec}:"
             f"{self.eis_freq_marker_mode}:{self.eis_freq_label_on}:{self.eis_max_z_re}:"
-            f"{self.eis_equal_axes}:{self.eis_exclude_negative_z_re}"
+            f"{self.eis_equal_axes}:{self.eis_exclude_negative_z_re}:"
+            f"{kk_opts.threshold_pct}:{kk_opts.exclude_flagged}:{kk_opts.fit_type}:{kk_opts.c}:{kk_opts.c0_mode}"
         )
         uirevision = f"{self.active_experiment_id}|eis|{self.eis_plot_type}|{cycle_key}|{self.eis_normalize_area}"
 
-        if self.eis_plot_type == "Nyquist":
+        if self.eis_plot_type == "KK":
+            fig = build_kk_figure(
+                items=kk_items,
+                threshold_pct=kk_opts.threshold_pct,
+                show_grid=self.show_grid,
+                uirevision=uirevision,
+            )
+        elif self.eis_plot_type == "Nyquist":
             fig = build_nyquist_figure(
                 spectra_data=spectra_data,
                 area_cm2=area_cm2,
@@ -3072,7 +3114,62 @@ class ExperimentView:
             self._grid_row_eis.visible = True
             if self.expanded_plot_key == "eis":
                 self._expanded_plot_pane.object = fig
+            show_kk = self.eis_plot_type == "KK"
+            self._kk_summary_pane.object = kk_summary_html(kk_rows, kk_opts.threshold_pct, kk_opts.exclude_flagged)
+            self._kk_summary_pane.visible = show_kk and bool(kk_rows)
+            self._kk_panel.set_evidence(kk_evidence)
         _safe_execute(_apply)
+
+    def _ensure_eis_service(self) -> EISAnalysisService | None:
+        """Return the Lin-KK/DRT service of the current catalog (created on catalog change)."""
+        if self.catalog is None:
+            self.eis_analysis = None
+            self._eis_analysis_catalog = None
+            return None
+        if self._eis_analysis_catalog is not self.catalog or self.eis_analysis is None:
+            self.eis_analysis = EISAnalysisService(self.catalog)
+            self._eis_analysis_catalog = self.catalog
+            self._kk_panel.attach_catalog(self.catalog)
+        return self.eis_analysis
+
+    def _on_kk_options_changed(self) -> None:
+        """Lin-KK options changed: re-render EIS (and anything derived from the DRT input)."""
+        run_busy(lambda: self._render_eis_plot(), label="Updating Lin-KK…")
+
+    def _apply_lin_kk(
+        self, spectra_data: list[dict[str, Any]], kk_opts: Any
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str]]]:
+        """Annotate/filter the spectra with Lin-KK and build the KK-view items, summary rows, evidence.
+
+        Errors are logged and shown in the summary (never silent); that spectrum is then plotted unflagged.
+        """
+        svc = self._ensure_eis_service()
+        kk_items: list[dict[str, Any]] = []
+        kk_rows: list[dict[str, Any]] = []
+        evidence: list[tuple[str, str]] = []
+        if svc is None:
+            return kk_items, kk_rows, evidence
+        for item in spectra_data:
+            sid = item.get("spectrum_id")
+            label = item.get("label", sid)
+            try:
+                df_pts, flags, kk = svc.points_for_plot(sid, kk_opts)
+            except Exception as exc:
+                logger.exception("Lin-KK failed for spectrum %s", sid)
+                kk_rows.append({"label": label, "error": str(exc)})
+                continue
+            item["points_df"] = df_pts
+            if flags is not None:
+                item["flag_mask"] = flags
+            passed = kk.pass_mask(kk_opts.threshold_pct)
+            kk_rows.append(
+                {"label": label, "n_pass": int(passed.sum()), "n_total": kk.n_points, "m": kk.m, "mu": kk.mu}
+            )
+            kk_items.append(
+                {"label": label, "freq": svc.arrays(sid)[0], "res_re": kk.res_re_pct, "res_im": kk.res_im_pct}
+            )
+            evidence.append((label, c0_evidence_text(kk.c0_info)))
+        return kk_items, kk_rows, evidence
 
     def _resolve_selected_cycles(self) -> list[int] | None:
         """Resolve current cycle filter based on cycle_mode."""

@@ -2100,6 +2100,14 @@ def build_efficiency_figure(
 format_freq_label = format_measured_freq
 
 
+def _eis_marker(color: str, flag_mask: Any = None, size: int = 4) -> dict[str, Any]:
+    """Marker style for EIS traces; points flagged by Lin-KK (``flag_mask`` True) are hollow."""
+    if flag_mask is None or not np.any(flag_mask):
+        return {"size": size, "color": color}
+    symbols = ["circle-open" if flagged else "circle" for flagged in np.asarray(flag_mask, dtype=bool)]
+    return {"size": size + 1, "color": color, "symbol": symbols, "line": {"width": 1.2, "color": color}}
+
+
 def build_nyquist_figure(
     spectra_data: list[dict[str, Any]],
     area_cm2: float | None = None,
@@ -2267,7 +2275,7 @@ def build_nyquist_figure(
                 mode="lines+markers",
                 name=label,
                 line={"color": color, "width": line_w},
-                marker={"size": 4, "color": color},
+                marker=_eis_marker(color, s_item.get("flag_mask")),
                 customdata=custom_data,
                 hovertemplate=hovertemp,
                 showlegend=True,
@@ -2763,7 +2771,7 @@ def build_bode_figure(
                 name=label,
                 legendgroup=label,
                 line={"color": color, "width": line_w},
-                marker={"size": 4, "color": color},
+                marker=_eis_marker(color, s_item.get("flag_mask")),
                 customdata=custom_data,
                 hovertemplate=hover_top,
                 showlegend=(n_specs > 1 or bool(s_item.get("show_legend", False))),
@@ -2786,7 +2794,7 @@ def build_bode_figure(
                 name=label,
                 legendgroup=label,
                 line={"color": color, "width": line_w},
-                marker={"size": 4, "color": color},
+                marker=_eis_marker(color, s_item.get("flag_mask")),
                 customdata=custom_data,
                 hovertemplate=hover_bot,
                 showlegend=False,
