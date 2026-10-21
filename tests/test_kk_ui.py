@@ -145,10 +145,15 @@ def test_c0_selector_and_evidence(tmp_path: Path) -> None:
 def test_options_toggle_shows_panel(tmp_path: Path) -> None:
     db, _, view, _ = _setup(tmp_path, outlier=False)
     try:
-        assert not view._kk_panel.box.visible
+        assert not view._eis_options_box.visible
         view._card_eis_options_btn.value = True
-        assert view._kk_panel.box.visible
+        assert view._eis_options_box.visible and view._kk_panel.box.visible
+        # display options and Lin-KK options live in the same panel
+        panel_items = list(view._eis_options_box.select())
+        for widget in (view._card_eis_area_checkbox, view._card_eis_equal_axes_chk, view._card_eis_exclude_neg_chk,
+                       view._card_eis_max_z_input, view._card_eis_freq_label_on_sel, view._card_eis_save_markers_btn):
+            assert widget in panel_items
         view._card_eis_options_btn.value = False
-        assert not view._kk_panel.box.visible
+        assert not view._eis_options_box.visible
     finally:
         db.close()

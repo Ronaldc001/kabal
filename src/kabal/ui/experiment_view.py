@@ -186,6 +186,10 @@ EXPANDED_PLOT_WRAPPER_CSS = """
 EXP_PLOTS_REGION_CSS = """
 :host, :host(.kabal-plots-region), .kabal-plots-region {
   flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  container-type: size;
+  container-name: kabal-region;
   min-height: 0 !important;
   height: 100% !important;
   max-height: 100% !important;
@@ -280,7 +284,8 @@ EIS_PLOT_WRAPPER_CSS = """
 :host, :host(.kabal-eis-wrapper), .kabal-eis-wrapper {
   position: relative !important;
   aspect-ratio: 1 / 1 !important;
-  width: 100% !important;
+  /* square plots: min(available width, available height); 100cqh = visible height of the plots region */
+  width: max(280px, min(100%, calc(100cqh - 24px))) !important;
   max-width: 100% !important;
   height: auto !important;
   max-height: none !important;
@@ -530,7 +535,7 @@ class ExperimentView:
                 "border-radius": "14px",
                 "padding": "10px 18px",
                 "align-items": "center",
-                "flex-wrap": "wrap",
+                "flex-wrap": "wrap", "min-width": "0",
                 "row-gap": "8px",
                 "column-gap": "14px",
                 "box-sizing": "border-box",
@@ -1116,7 +1121,7 @@ class ExperimentView:
 
         actions_row = pn.Row(
             *actions_list,
-            styles={"gap": "10px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "10px", "align-items": "center", "flex-wrap": "wrap", "min-width": "0"},
             margin=0,
         )
 
@@ -2545,7 +2550,8 @@ class ExperimentView:
             options=["Nyquist", "Bode", "KK"],
             value=self.eis_plot_type,
             button_type="default",
-            width=210,
+            width=190,
+            margin=0,
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
         self._card_eis_options_btn = pn.widgets.Toggle(
@@ -2558,7 +2564,7 @@ class ExperimentView:
         )
 
         def _on_eis_options_toggle(event: Any) -> None:
-            self._kk_panel.box.visible = bool(event.new)
+            self._eis_options_box.visible = bool(event.new)
 
         self._card_eis_options_btn.param.watch(_on_eis_options_toggle, "value")
 
@@ -2582,7 +2588,8 @@ class ExperimentView:
             options=["All", "One", "Pick..."],
             value=self.eis_spectrum_mode,
             button_type="default",
-            width=170,
+            width=150,
+            margin=0,
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
 
@@ -2745,7 +2752,7 @@ class ExperimentView:
             name="Markers",
             options=["None", "Every decade", "Semicircle tops", "Custom"],
             value=self.eis_freq_marker_mode,
-            width=135,
+            width=125,
             margin=0,
         )
 
@@ -2918,50 +2925,51 @@ class ExperimentView:
         )
         expand_btn.on_click(lambda _e: self._expand_plot("eis", "Electrochemical Impedance (EIS)"))
 
-        header_controls = pn.Row(
-            self._card_eis_type_btn,
-            self._card_eis_options_btn,
-            expand_btn,
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"},
-            align="center",
-            margin=0,
-        )
-
         card_header = pn.Row(
             title_pane,
-            pn.Spacer(sizing_mode="stretch_width"),
-            header_controls,
+            styles={"align-items": "center", "gap": "16px", "width": "100%", "min-height": "36px"},
             sizing_mode="stretch_width",
-            styles={
-                "align-items": "center",
-                "justify-content": "space-between",
-                "flex-wrap": "wrap",
-                "gap": "16px",
-                "width": "100%",
-                "min-height": "36px",
-            },
-            margin=(0, 0, 8, 0),
+            margin=(0, 0, 4, 0),
             css_classes=["kabal-plot-card-header"],
         )
 
+        # One wrapping row: plot type, spectra, markers, options, Expand
         params_row = pn.Row(
+            self._card_eis_type_btn,
             self._card_eis_mode_btn,
             self._card_eis_stepper_box,
             self._card_eis_pick_input,
-            self._card_eis_area_checkbox,
-            self._card_eis_equal_axes_chk,
-            self._card_eis_exclude_neg_chk,
-            self._card_eis_max_z_input,
             self._card_eis_freq_mode_sel,
             self._card_eis_custom_freq_input,
-            self._card_eis_freq_label_on_sel,
-            self._card_eis_save_markers_btn,
+            self._card_eis_options_btn,
+            pn.Spacer(sizing_mode="stretch_width", min_width=0),
+            expand_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "2px 0 6px 0"},
-            margin=(0, 0, 8, 0),
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "2px 0 6px 0"},
+            margin=(0, 0, 4, 0),
             css_classes=["kabal-eis-card-params-row"],
         )
 
+        # ⚙ Options: display options of the Nyquist view, then the Lin-KK options
+        self._kk_panel.box.visible = True
+        self._eis_options_box = pn.Column(
+            pn.Row(
+                self._card_eis_area_checkbox,
+                self._card_eis_equal_axes_chk,
+                self._card_eis_exclude_neg_chk,
+                self._card_eis_max_z_input,
+                self._card_eis_freq_label_on_sel,
+                self._card_eis_save_markers_btn,
+                styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0"},
+                margin=0,
+            ),
+            self._kk_panel.box,
+            visible=False,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-eis-options"],
+            styles={"gap": "8px", "padding": "8px 10px", "border": "1px solid #e3e1dc", "border-radius": "8px", "background": "#fafaf8"},
+            margin=(0, 0, 8, 0),
+        )
         plot_wrapper = pn.Column(
             self._eis_loading,
             self._eis_pane,
@@ -2983,7 +2991,7 @@ class ExperimentView:
         return pn.Column(
             card_header,
             params_row,
-            self._kk_panel.box,
+            self._eis_options_box,
             self._kk_summary_pane,
             plot_wrapper,
             sizing_mode="stretch_width",

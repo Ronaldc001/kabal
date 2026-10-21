@@ -95,9 +95,9 @@ class KKOptionsPanel:
         self.box = pn.Column(
             pn.pane.HTML(f"<div style='{label}'>Lin-KK options</div>", margin=0),
             pn.Row(pn.pane.HTML(f"<span style='{label}'>Threshold</span>", margin=(6, 4, 0, 0)), self.threshold_btn, self.custom_input,
-                   styles={"align-items": "center", "gap": "6px", "flex-wrap": "wrap"}, margin=0),
+                   styles={"align-items": "center", "gap": "6px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
             self.exclude_chk,
-            pn.Row(self.fit_sel, self.c_input, styles={"gap": "10px", "flex-wrap": "wrap"}, margin=0),
+            pn.Row(self.fit_sel, self.c_input, styles={"gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
             pn.Row(pn.pane.HTML(f"<span style='{label}'>Series C0</span>", margin=(6, 4, 0, 0)), self.c0_btn,
                    styles={"align-items": "center", "gap": "6px"}, margin=0),
             self.evidence,

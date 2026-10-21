@@ -2671,6 +2671,10 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
             f"Expected xMax >= {data_stats['max_x']:.6g} Ohm, got {aspect_info['xMax']}"
         )
 
+        # Display options (Equal axes, Exclude Z' < 0, Max Z', Label on, ...) live under ⚙ Options
+        page.locator(".kabal-eis-card button:has-text('Options')").first.click()
+        page.wait_for_timeout(300)
+
         # Test toggling Equal axes OFF: each axis fits its own data, no points outside
         equal_axes_chk = page.locator(".kabal-eis-card .kabal-eis-equal-axes-chk input[type='checkbox']").first
         expect(equal_axes_chk).to_be_visible(timeout=5000)

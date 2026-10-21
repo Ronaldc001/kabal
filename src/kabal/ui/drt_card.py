@@ -115,7 +115,7 @@ class ExportButtons:
             label="Export spectrum CSV (DRTtools)", filename="spectrum.csv", callback=lambda: self._payload("spectrum"),
             button_type="default", width=250, disabled=True, margin=0,
         )  # fmt: skip
-        self.row = pn.Row(self.drt_btn, self.spec_btn, styles={"gap": "10px", "flex-wrap": "wrap"}, margin=(8, 0, 0, 0))
+        self.row = pn.Row(self.drt_btn, self.spec_btn, styles={"gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=(8, 0, 0, 0))
 
     def update(self) -> None:
         """Enable the buttons and set the download names from the current results."""
@@ -207,10 +207,13 @@ class DRTCard:
         )  # fmt: skip
         self.exp_prev_btn = pn.widgets.Button(name="‹", width=36, height=36, css_classes=["kabal-stepper-btn"])
         self.exp_next_btn = pn.widgets.Button(name="›", width=36, height=36, css_classes=["kabal-stepper-btn"])
-        self.exp_stepper_label = pn.pane.HTML("", margin=(6, 0, 0, 0))
+        self.exp_stepper_label = pn.pane.HTML(
+            "", margin=0, sizing_mode="stretch_width",
+            styles={"min-width": "0", "white-space": "normal", "word-break": "break-word"},
+        )  # fmt: skip
         self.exp_stepper_box = pn.Row(
-            self.exp_prev_btn, self.exp_stepper_label, self.exp_next_btn, visible=False,
-            styles={"align-items": "center", "gap": "6px"}, margin=0,
+            self.exp_prev_btn, self.exp_next_btn, self.exp_stepper_label, visible=False, sizing_mode="stretch_width",
+            styles={"align-items": "center", "gap": "6px", "flex-wrap": "wrap", "min-width": "0"}, margin=0,
         )  # fmt: skip
         self.exp_pick_input = pn.widgets.TextInput(placeholder="e.g. 1, 2 or 1-3", width=250, visible=False, margin=0)
         self.exp_spectrum_sel = pn.widgets.Select(name="Details of", options=[], width=250, margin=0)
@@ -226,7 +229,7 @@ class DRTCard:
             margin=0,
         )  # fmt: skip
         self.exp_criterion_pane = pn.pane.Plotly(
-            height=240, sizing_mode="stretch_width",
+            height=300, sizing_mode="stretch_width",
             config={"responsive": True, "scrollZoom": False, "displayModeBar": False},
         )  # fmt: skip
         self.exp_params = pn.pane.HTML("", sizing_mode="stretch_width")
@@ -235,7 +238,8 @@ class DRTCard:
             self.exp_mode_btn, self.exp_stepper_box, self.exp_pick_input,
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>DRT details</div>", margin=0),
             self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params,
-            visible=False, sizing_mode="stretch_width", styles={"display": "none", "flex-direction": "column", "gap": "10px"},
+            visible=False, sizing_mode="stretch_width", css_classes=["kabal-drt-exp-box"],
+            styles={"display": "none", "flex-direction": "column", "gap": "10px"},
         )  # fmt: skip
 
         self.exports = ExportButtons(self._export_context)
@@ -280,26 +284,26 @@ class DRTCard:
         header = pn.Row(
             title, pn.Spacer(sizing_mode="stretch_width"), self.expand_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "gap": "16px", "width": "100%", "min-height": "36px"},
+            styles={"align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "min-width": "0", "gap": "16px", "width": "100%", "min-height": "36px"},
             margin=(0, 0, 8, 0), css_classes=["kabal-plot-card-header"],
         )  # fmt: skip
         row1 = pn.Row(
             self.mode_btn, self.stepper_box, self.pick_input, self.compute_btn, self.status,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "2px 0 6px 0"},
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "2px 0 6px 0"},
             margin=(0, 0, 4, 0), css_classes=["kabal-drt-card-params-row"],
         )  # fmt: skip
         row2 = pn.Row(
             self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.sens_chk, self.sens_tip, self.peaks_chk,
             self.readout,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "0 0 6px 0"},
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "0 0 6px 0"},
             margin=(0, 0, 8, 0), css_classes=["kabal-drt-card-lambda-row"],
         )  # fmt: skip
         row_kk = pn.Row(
             self.kk_thr_btn, self.kk_exclude_chk, self.kk_used, self.kk_link,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "0 0 6px 0"},
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "0 0 6px 0"},
             margin=(0, 0, 4, 0), css_classes=["kabal-drt-card-kk-row"],
         )  # fmt: skip
         wrapper = pn.Column(
@@ -500,10 +504,12 @@ class DRTCard:
             self.card.visible = has
             self.same_lambda_chk.visible = len(specs) > 1 and self.lambda_sel.value != "Manual"
             self.same_lambda_tip.visible = self.same_lambda_chk.visible
-            self.stepper_label.object = self.exp_stepper_label.object = (
+            step_html = (
                 f"<span style='font-family:\"IBM Plex Mono\", monospace; font-size:13px; font-weight:500; "
                 f"padding:0 4px;'>{idx} of {n_all}: {html.escape(label)}</span>"
             )
+            self.stepper_label.object = step_html
+            self.exp_stepper_label.object = step_html.replace("font-size:13px;", "font-size:12px; white-space:normal;")
             self.kk_used.object = self.kk_summary_text()
 
         _safe_execute(_ui)

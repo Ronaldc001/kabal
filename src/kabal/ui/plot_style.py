@@ -338,13 +338,15 @@ def choose_legend_placement(
     plot_width_px: float = 600.0,
     plot_height_px: float = 450.0,
     requested_position: str = "auto",
+    inside_only: bool = False,
 ) -> dict[str, Any]:
     """Estimate legend box size and pick the best non-overlapping placement.
 
     Supported placements:
     - 'auto' (default): Picks the first free inside corner with 0 data points
       (preference: top-right, then top-left, then bottom-right, then bottom-left).
-      If no inside corner is free, places the legend 'outside-top' horizontal.
+      If no inside corner is free, places the legend 'outside-top' horizontal
+      (with ``inside_only=True``: in the inside corner that covers the fewest data points).
     - 'top-right', 'top-left', 'bottom-right', 'bottom-left'
     - 'outside-top', 'outside-right'
     - 'hidden'
@@ -444,7 +446,11 @@ def choose_legend_placement(
                         break
 
                 if selected is None:
-                    selected = "outside-top"
+                    if inside_only:
+                        counts = [int(np.count_nonzero(m)) for _, m in corners]
+                        selected = corners[int(np.argmin(counts))][0]
+                    else:
+                        selected = "outside-top"
 
     top_margin = 48 if selected == "outside-top" else None
     right_margin = 120 if selected == "outside-right" else None
@@ -2583,6 +2589,7 @@ def build_nyquist_figure(
         plot_width_px=plot_w,
         plot_height_px=plot_h,
         requested_position=legend_position,
+        inside_only=True,
     )
 
     margin_t = 25 if not title else 40

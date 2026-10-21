@@ -58,11 +58,11 @@ class CompareDRTCard:
             "<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>"
             "Distribution of Relaxation Times (DRT)</h3>"
         )
-        row1 = pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"}, margin=(0, 0, 4, 0))
+        row1 = pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=(0, 0, 4, 0))
         row2 = pn.Row(
             self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.exclude_chk, self.peaks_chk,
             self.readout,
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"}, margin=(0, 0, 6, 0),
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=(0, 0, 6, 0),
         )  # fmt: skip
         wrapper = pn.Column(
             self.hint, self.pane,

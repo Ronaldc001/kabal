@@ -396,6 +396,8 @@ def build_criterion_figure(
         fig.update_layout(uirevision=uirevision)
     fig.update_xaxes(**_axis(show_grid, type="log", title=_title("λ")))
     fig.update_yaxes(
-        **_axis(show_grid, type="linear" if is_curv else "log", title=_title("L-curve curvature" if is_curv else crit))
+        **_axis(show_grid, type="linear" if is_curv else "log", title=_title("L-curve curvature" if is_curv else crit)),
+        nticks=5,
+        exponentformat="power",
     )
     return fig
