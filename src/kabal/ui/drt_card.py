@@ -241,7 +241,7 @@ class DRTCard:
         header = pn.Row(
             title, pn.Spacer(sizing_mode="stretch_width"), self.expand_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "justify-content": "space-between", "gap": "16px", "width": "100%", "min-height": "36px"},
+            styles={"align-items": "center", "justify-content": "space-between", "flex-wrap": "wrap", "gap": "16px", "width": "100%", "min-height": "36px"},
             margin=(0, 0, 8, 0), css_classes=["kabal-plot-card-header"],
         )  # fmt: skip
         row1 = pn.Row(

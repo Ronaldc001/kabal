@@ -577,7 +577,7 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
             visible=False,
         )
@@ -587,7 +587,7 @@ class ExperimentView:
             self._grid_row_eis,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
-            styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             visible=False,
             margin=0,
         )
@@ -2891,7 +2891,7 @@ class ExperimentView:
             self._card_eis_type_btn,
             self._card_eis_options_btn,
             expand_btn,
-            styles={"align-items": "center", "gap": "10px"},
+            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"},
             align="center",
             margin=0,
         )
@@ -2904,6 +2904,7 @@ class ExperimentView:
             styles={
                 "align-items": "center",
                 "justify-content": "space-between",
+                "flex-wrap": "wrap",
                 "gap": "16px",
                 "width": "100%",
                 "min-height": "36px",

@@ -176,6 +176,42 @@ def _big_viewport(page: Page) -> None:
     page.set_viewport_size({"width": 1700, "height": 1500})
 
 
+def _boxes(page: Page) -> dict[str, dict[str, float]]:
+    out = {}
+    for name, sel in (("eis", ".kabal-eis-card"), ("drt", ".kabal-drt-card")):
+        box = page.locator(sel).first.bounding_box()
+        assert box is not None, f"{sel} has no bounding box"
+        out[name] = box
+    return out
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1903, 960)])
+def test_visual_eis_and_drt_cards_do_not_overlap(page: Page, drt_server: str, size: tuple[int, int]) -> None:
+    """The EIS and DRT cards sit side by side without overlapping (before and after computing)."""
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _open_experiment(page, drt_server)
+    for stage in ("before compute", "after compute"):
+        if stage == "after compute":
+            page.locator(".kabal-drt-card button:has-text('Compute DRT')").first.click()
+            page.wait_for_selector(".kabal-drt-card .js-plotly-plot", timeout=20000)
+            _wait_idle(page)
+        b = _boxes(page)
+        e, d = b["eis"], b["drt"]
+        x_overlap = not (e["x"] + e["width"] <= d["x"] + 1 or d["x"] + d["width"] <= e["x"] + 1)
+        y_overlap = not (e["y"] + e["height"] <= d["y"] + 1 or d["y"] + d["height"] <= e["y"] + 1)
+        assert not (x_overlap and y_overlap), f"EIS and DRT cards overlap {stage} at {size}: eis={e} drt={d}"
+        # every header control of each card lies inside its own card (none spills under the neighbour)
+        for card_name, sel in (("eis", ".kabal-eis-card"), ("drt", ".kabal-drt-card")):
+            box = b[card_name]
+            for btn in page.locator(f"{sel} .kabal-plot-card-header button").all():
+                bb = btn.bounding_box()
+                assert bb is not None
+                assert bb["x"] >= box["x"] - 1 and bb["x"] + bb["width"] <= box["x"] + box["width"] + 1, (
+                    f"{card_name} header button {btn.inner_text()!r} spills out of its card {stage} at {size}: "
+                    f"button={bb} card={box}"
+                )
+
+
 def test_visual_kk_view_and_options(page: Page, drt_server: str) -> None:
     """KK view: residual axes, +-threshold lines, summary text, hollow flagged points, options panel."""
     _big_viewport(page)

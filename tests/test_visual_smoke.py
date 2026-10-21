@@ -2465,6 +2465,44 @@ def test_visual_compact_then_switch_experiments_no_error_toast(
                 server.join(timeout=3.0)
 
 
+#: Folders of tests/data/local_mpr tried for a real experiment with PEIS spectra, in order of preference.
+_LOCAL_PEIS_CANDIDATES = (("ZQ6", "1-3M V2S3 Li2S"), ("T02", "1-8M V2S3 Li2S"), ("XCL08", "XCL08"))
+
+
+def _import_first_local_peis_experiment(
+    db: ProjectDatabase, catalog: CatalogManager
+) -> tuple[str, str, dict[str, float]] | None:
+    """Import local_mpr folders (ZQ6, then T02, then XCL08) until an experiment with PEIS spectra exists.
+
+    Returns ``(tag, experiment_id, data_stats)`` where ``data_stats`` holds the min/max of Z' and -Z''
+    over all spectra of that experiment, or None if no folder yields PEIS spectra.
+    """
+    root = DATA_DIR / "local_mpr"
+    if not root.exists():
+        return None
+    service = ImportService(db, catalog)
+    for tag, folder_name in _LOCAL_PEIS_CANDIDATES:
+        folders = [d for d in sorted(root.iterdir()) if d.is_dir() and (d.name == folder_name or folder_name in d.name)]
+        for folder in folders:
+            mprs = sorted(folder.glob("*.mpr"))
+            if not mprs:
+                continue
+            res = service.import_files(mprs)
+            for exp_id in res.imported_experiment_ids:
+                spectra = catalog.get_experiment_eis_spectra(exp_id)
+                if not spectra:
+                    continue
+                pts = [catalog.get_eis_points(s.spectrum_id) for s in spectra]
+                z_re = np.concatenate([p["z_re_Ohm"].to_numpy(dtype=float) for p in pts])
+                minus_im = np.concatenate([p["minus_z_im_Ohm"].to_numpy(dtype=float) for p in pts])
+                stats = {
+                    "min_x": float(z_re.min()), "max_x": float(z_re.max()),
+                    "min_y": float(minus_im.min()), "max_y": float(minus_im.max()),
+                }  # fmt: skip
+                return tag, exp_id, stats
+    return None
+
+
 def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> None:
     """Verify EIS Nyquist aspect ratio 1:1, frequency markers, Expand with Real-Size, and Compare overlay."""
     db_file = tmp_path / "eis_visual_smoke.batdb"
@@ -2515,21 +2553,12 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
 
     _add_mock_eis_exp("EXP-EIS-2", "Cell EIS Beta", r_ohm=25.0, r_ct=70.0, area_cm2=2.0)
 
-    r01_dir = DATA_DIR / "local_mpr" / "1-1M V2S3 Li2S"
-    imported_r01 = False
-    active_exp_id = "EXP-EIS-1"
-    if r01_dir.exists():
-        service = ImportService(db, catalog)
-        r01_mprs = sorted(r01_dir.glob("*.mpr"))
-        if r01_mprs:
-            res = service.import_files(r01_mprs)
-            if res.imported_experiment_ids:
-                imported_r01 = True
-                active_exp_id = res.imported_experiment_ids[0]
-
-    if not imported_r01:
-        _add_mock_eis_exp("EXP-EIS-1", "Cell EIS Alpha", r_ohm=15.0, r_ct=45.0, area_cm2=1.5)
-        active_exp_id = "EXP-EIS-1"
+    picked = _import_first_local_peis_experiment(db, catalog)
+    if picked is None:
+        db.close()
+        pytest.skip("no experiment with PEIS spectra in tests/data/local_mpr (looked for ZQ6, T02, XCL08)")
+    tag, active_exp_id, data_stats = picked
+    has_negative_z_re = data_stats["min_x"] < 0.0
 
     db.set_meta("last_viewed_experiment_id", active_exp_id)
     db.close()
@@ -2553,10 +2582,7 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         # Select target experiment
-        if imported_r01:
-            exp_row = page.locator(".kabal-exp-row:has-text('T01') button, .kabal-exp-row:has-text('T01')").first
-        else:
-            exp_row = page.locator(".kabal-exp-row:has-text('Cell EIS Alpha') button, .kabal-exp-row:has-text('Cell EIS Alpha')").first
+        exp_row = page.locator(f".kabal-exp-row:has-text('{tag}') button, .kabal-exp-row:has-text('{tag}')").first
         exp_row.click()
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -2628,15 +2654,22 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         assert 0.99 <= aspect_info["ratio"] <= 1.01, f"Nyquist pixel ratio not 1:1: {aspect_info['ratio']}"
         assert aspect_info["outsideCount"] == 0, f"Found trace points outside axis ranges with Equal axes ON: {aspect_info['outsidePoints']}"
 
-        if imported_r01:
-            # T01 has negative data points in 04_PEIS, so axes start below data with small pad
-            assert aspect_info["xMin"] <= 0.0, f"Expected xMin <= 0 for T01 with negative data, got {aspect_info['xMin']}"
-            assert aspect_info["yMin"] <= 0.0, f"Expected yMin <= 0 for T01 with negative data, got {aspect_info['yMin']}"
-            # Ensure the -Z'' peak (~770 Ohm) is fully covered (not clipped at 600 Ohm)
-            assert aspect_info["yMax"] >= 770.0, f"Expected yMax >= 770 Ohm, got {aspect_info['yMax']}"
+        # Expectations come from the imported data itself (all spectra of the experiment)
+        if data_stats["min_x"] < 0.0:
+            assert aspect_info["xMin"] <= 0.0, f"Expected xMin <= 0 for {tag} with negative Z', got {aspect_info['xMin']}"
         else:
             assert aspect_info["xMin"] >= -1e-4, f"X axis does not start at 0: {aspect_info['xMin']}"
+        if data_stats["min_y"] < 0.0:
+            assert aspect_info["yMin"] <= 0.0, f"Expected yMin <= 0 for {tag} with negative -Z'', got {aspect_info['yMin']}"
+        else:
             assert aspect_info["yMin"] >= -1e-4, f"Y axis does not start at 0: {aspect_info['yMin']}"
+        # The whole data range is covered (the -Z'' peak is not clipped)
+        assert aspect_info["yMax"] >= data_stats["max_y"] - 1e-6, (
+            f"Expected yMax >= {data_stats['max_y']:.6g} Ohm, got {aspect_info['yMax']}"
+        )
+        assert aspect_info["xMax"] >= data_stats["max_x"] - 1e-6, (
+            f"Expected xMax >= {data_stats['max_x']:.6g} Ohm, got {aspect_info['xMax']}"
+        )
 
         # Test toggling Equal axes OFF: each axis fits its own data, no points outside
         equal_axes_chk = page.locator(".kabal-eis-card .kabal-eis-equal-axes-chk input[type='checkbox']").first
@@ -2688,8 +2721,8 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # Test Exclude Z' < 0 toggle if T01 is imported
-        if imported_r01:
+        # Test Exclude Z' < 0 toggle if the imported data reaches Z' < 0
+        if has_negative_z_re:
             exclude_neg_chk = page.locator(".kabal-eis-card .kabal-eis-exclude-neg-chk input[type='checkbox']").first
             expect(exclude_neg_chk).to_be_visible(timeout=5000)
             exclude_neg_chk.check()
@@ -2762,10 +2795,10 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         assert marker_info["overlapCount"] == 0, f"Found overlapping label bounding boxes: {marker_info['overlappingPairs']}"
         assert marker_info["allInside"] is True, f"Frequency markers outside plot bounds: {marker_info}"
 
-        # Save screenshot of Nyquist plot (all spectra, semicircle tops) to test-artifacts/eis_r01_all.png
+        # Save screenshot of Nyquist plot (all spectra, semicircle tops) to test-artifacts/eis_<tag>_all.png
         artifacts_dir = Path("test-artifacts")
         artifacts_dir.mkdir(parents=True, exist_ok=True)
-        screenshot_path = artifacts_dir / "eis_r01_all.png"
+        screenshot_path = artifacts_dir / f"eis_{tag.lower()}_all.png"
         plot_loc.screenshot(path=str(screenshot_path))
         assert screenshot_path.exists(), f"Failed to save screenshot to {screenshot_path}"
 
