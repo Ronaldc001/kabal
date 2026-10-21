@@ -31,7 +31,7 @@ def test_schema_v7_initialization(tmp_path: Path):
 
     # Verify version
     ver = con.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()[0]
-    assert int(ver) == CURRENT_SCHEMA_VERSION == 7
+    assert int(ver) == CURRENT_SCHEMA_VERSION == 8
 
     # Verify tables exist
     tables = [r[0] for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()]
@@ -85,7 +85,7 @@ def test_schema_v6_to_v7_migration(tmp_path: Path):
     # Open with ProjectDatabase -> triggers backup and migration
     db = ProjectDatabase.open(db_path)
     assert db.migration_message is not None
-    assert "migrated to schema v7" in db.migration_message
+    assert f"migrated to schema v{CURRENT_SCHEMA_VERSION}" in db.migration_message
 
     # Check backup file
     backups = list(tmp_path.glob("v6_project.v6_*.bak.batdb"))
@@ -94,7 +94,7 @@ def test_schema_v6_to_v7_migration(tmp_path: Path):
 
     # Check version in app_meta
     v = db.connection.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()[0]
-    assert int(v) == 7
+    assert int(v) == CURRENT_SCHEMA_VERSION
 
     # Check EIS tables were created
     tables = [r[0] for r in db.connection.execute("SELECT table_name FROM duckdb_tables()").fetchall()]

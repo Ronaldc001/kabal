@@ -16,11 +16,49 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 8
 
 
 class DatabaseVersionError(Exception):
     """Raised when the database schema version is incompatible with the application."""
+
+
+#: DRT cache (Phase 9b.1). One row per (spectrum, method, parameter hash); dense curves as FLOAT[].
+#: Lin-KK is computed on read and never stored (only the user's threshold lives in app_meta).
+DRT_RESULTS_DDL = """
+    CREATE TABLE IF NOT EXISTS drt_results (
+        spectrum_id VARCHAR NOT NULL,
+        method VARCHAR NOT NULL,
+        param_hash VARCHAR NOT NULL,
+        tau_s FLOAT[] NOT NULL,
+        gamma_Ohm FLOAT[] NOT NULL,
+        gamma_div10_Ohm FLOAT[],
+        gamma_x10_Ohm FLOAT[],
+        lambda_used DOUBLE NOT NULL,
+        lambda_criterion VARCHAR NOT NULL,
+        lambda_found BOOLEAN NOT NULL,
+        criterion_direction VARCHAR,
+        criterion_lambdas DOUBLE[],
+        criterion_values DOUBLE[],
+        r_inf_Ohm DOUBLE NOT NULL,
+        l0_H DOUBLE NOT NULL,
+        c0_F DOUBLE,
+        c0_mode VARCHAR NOT NULL,
+        c0_decision BOOLEAN NOT NULL,
+        c0_info_json VARCHAR,
+        kk_threshold_pct DOUBLE,
+        excluded_count INTEGER NOT NULL DEFAULT 0,
+        n_points INTEGER NOT NULL,
+        f_min_Hz DOUBLE NOT NULL,
+        f_max_Hz DOUBLE NOT NULL,
+        epsilon DOUBLE NOT NULL,
+        params_json VARCHAR NOT NULL,
+        engine VARCHAR NOT NULL,
+        engine_version VARCHAR NOT NULL,
+        created_at VARCHAR NOT NULL,
+        PRIMARY KEY (spectrum_id, method, param_hash)
+    );
+"""
 
 
 SCHEMA_TABLE_STATEMENTS = [
@@ -212,6 +250,8 @@ SCHEMA_TABLE_STATEMENTS = [
         PRIMARY KEY (spectrum_id, point_index)
     );
     """,
+    # 12. DRT result cache (Phase 9b.1)
+    DRT_RESULTS_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -829,6 +869,13 @@ def migrate_v6_to_v7(con: duckdb.DuckDBPyConnection) -> None:
         );
     """)
     con.execute("CREATE INDEX IF NOT EXISTS idx_eis_spectra_dataset_id ON eis_spectra(dataset_id);")
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=7)
+def migrate_v7_to_v8(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v7 to v8: add the drt_results cache table."""
+    con.execute(DRT_RESULTS_DDL)
     con.execute("CHECKPOINT;")
 
 

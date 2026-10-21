@@ -994,6 +994,7 @@ class ImportService:
 
                 # Store replacement EIS spectra if present
                 if new_meta.eis_spectra:
+                    self.catalog.delete_drt_for_dataset(dataset_id)
                     self.db.connection.execute(
                         """
                         DELETE FROM eis_points WHERE spectrum_id IN (

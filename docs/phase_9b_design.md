@@ -5,7 +5,7 @@
 Phase 9b introduces mathematical validation and physical deconvolution of electrochemical impedance spectroscopy (EIS) data into Kabal:
 1. **Lin-KK Validity Test**: Pure NumPy/SciPy implementation based on Schönleber et al. (2014) with series capacitance ($C_0$, user selector Auto / On / Off) and series inductance ($L_0$). Computed on-the-fly on read; measured cost is 25–60 ms per spectrum on the development machine (§2.3).
 2. **Distribution of Relaxation Times (DRT)**: Gaussian-RBF Tikhonov regularization with non-negative constraints (`scipy.optimize.lsq_linear`), analytical kernel integrals (Wan et al. 2015), and baseline deconvolution ($R_\infty, L_0, C_0$). No hardcoded $\tau$ cutoff. The $C_0$ decision is shared with Lin-KK (§2.4).
-3. **Storage & Caching**: Lin-KK is computed on demand. DRT results and user-edited peak labels are cached in DuckDB in a dedicated `drt_results` table keyed by `(spectrum_id, method, param_hash)` with native `FLOAT[]` arrays.
+3. **Storage & Caching**: Lin-KK is computed on demand. DRT results are cached in DuckDB in a dedicated `drt_results` table keyed by `(spectrum_id, method, param_hash)` with native `FLOAT[]` arrays.
 4. **Interactive Views**: Overlay, Cascade (waterfall), and Heatmap vs cycle / $E_{\text{dc}}$ / time (discharge and charge separated), along with peak tracking ($R_{\text{peak}}$, $\tau_{\text{peak}}$).
 
 ### 1.1 Time-constant convention (applies to the whole phase)
@@ -119,34 +119,33 @@ $$\theta = [x_1, \dots, x_M, R_\infty, L_0, c_{\text{inv}}]^T$$
 
 ## 4. DuckDB Schema & Peak Tracking Model
 
-### 4.1 Schema Migration (`drt_results`)
+### 4.1 Schema v8 (`drt_results`) — as implemented (Phase 9b.1)
+The project is migrated from v7 to v8 after an automatic timestamped backup (`<name>.v7_<ts>.bak.batdb`); the canonical DDL (`DRT_RESULTS_DDL` in `storage/schema.py`) is also used by Compact, which keeps the primary key. Lin-KK is never stored; its only persisted value is the user's residual threshold (`app_meta` key `eis_kk_threshold_pct`). Peaks are **derived on read** from the stored dense curve, so there is no `peaks_json`.
 ```sql
 CREATE TABLE IF NOT EXISTS drt_results (
-    spectrum_id       VARCHAR NOT NULL,
-    method            VARCHAR NOT NULL, -- 'rbf_tikhonov', 'bht'
-    param_hash        VARCHAR NOT NULL, -- SHA256 of canonical JSON params (includes c0_mode and resolved c0)
-    tau_grid          FLOAT[] NOT NULL, -- tau = 1/(2*pi*f_c), seconds
-    gamma             FLOAT[] NOT NULL,
-    gamma_lower       FLOAT[],          -- NULL for Tikhonov, FLOAT[] for BHT
-    gamma_upper       FLOAT[],          -- NULL for Tikhonov, FLOAT[] for BHT
-    r_inf             FLOAT NOT NULL,
-    l0                FLOAT NOT NULL,
-    c0                FLOAT,
-    lambda_used       FLOAT NOT NULL,
-    lambda_criterion  VARCHAR NOT NULL, -- 'gcv', 'mgcv', 'rgcv', 'l_curve', 'manual'
-    peaks_json        JSON NOT NULL,     -- Array of identified/named peaks
-    created_at        TIMESTAMP NOT NULL DEFAULT current_timestamp,
+    spectrum_id VARCHAR NOT NULL, method VARCHAR NOT NULL,   -- 'tr_rbf' (later 'tr_nnls', 'bht')
+    param_hash VARCHAR NOT NULL,   -- SHA-256 of canonical JSON: data digest, KK mask, C0, lambda mode/value, engine version
+    tau_s FLOAT[] NOT NULL,        -- dense grid, tau = 1/(2*pi*f_c), seconds
+    gamma_Ohm FLOAT[] NOT NULL,
+    gamma_div10_Ohm FLOAT[], gamma_x10_Ohm FLOAT[],          -- sensitivity: lambda/10 and lambda*10
+    lambda_used DOUBLE NOT NULL, lambda_criterion VARCHAR NOT NULL,  -- gcv|mgcv|rgcv|lcurve|manual
+    lambda_found BOOLEAN NOT NULL, criterion_direction VARCHAR,
+    criterion_lambdas DOUBLE[], criterion_values DOUBLE[],  -- criterion curve (L-curve: curvature)
+    r_inf_Ohm DOUBLE NOT NULL, l0_H DOUBLE NOT NULL, c0_F DOUBLE,
+    c0_mode VARCHAR NOT NULL, c0_decision BOOLEAN NOT NULL, c0_info_json VARCHAR,
+    kk_threshold_pct DOUBLE, excluded_count INTEGER NOT NULL DEFAULT 0,
+    n_points INTEGER NOT NULL, f_min_Hz DOUBLE NOT NULL, f_max_Hz DOUBLE NOT NULL, epsilon DOUBLE NOT NULL,
+    params_json VARCHAR NOT NULL, engine VARCHAR NOT NULL, engine_version VARCHAR NOT NULL,
+    created_at VARCHAR NOT NULL,
     PRIMARY KEY (spectrum_id, method, param_hash)
 );
 ```
+Deleting or re-importing a dataset deletes its cached DRT rows.
 
-### 4.2 Peak Model & User Renaming
-- Peaks are detected automatically on dense $\gamma(\ln \tau)$ evaluations via `scipy.signal.find_peaks` with prominence filtering.
-- Initial labels are assigned automatically by increasing relaxation time: `P1`, `P2`, `...`, `Pn`.
-- Users can rename peaks in the UI (e.g., `P1` $\to$ `Bulk`, `P2` $\to$ `SEI`, `P3` $\to$ `Charge Transfer`). Custom names are stored inside `peaks_json`.
-- Tracked metrics: $\tau_{\text{peak}}$ (§1.1), characteristic frequency $f_c = \frac{1}{2\pi \tau_{\text{peak}}}$, resistance $R_{\text{peak}} = \int_{\text{peak}} \gamma(\ln \tau) d\ln \tau$, and the boolean `near_limit` (§3.3).
-- `peaks_json` fields: `label`, `tau_s`, `f_c_Hz`, `R_peak_Ohm`, `near_limit`.
-
+### 4.2 Peak Model
+- Peaks are detected on the dense $\gamma(\ln \tau)$ curve via `scipy.signal.find_peaks` with a prominence of 1 % of the maximum.
+- Labels are assigned by increasing relaxation time: `P1`, `P2`, ..., `Pn`. User renaming is **not** implemented in 9b.1 (peaks are derived on read; nothing is stored per peak).
+- Metrics: $\tau_{\text{peak}}$ (§1.1), characteristic frequency $f_c = \frac{1}{2\pi \tau_{\text{peak}}}$, resistance $R_{\text{peak}} = \int \gamma(\ln \tau)\, d\ln \tau$ between the neighbouring minima, and the boolean `near_limit` (§3.3).
 ---
 
 ## 5. Benchmark Results on Real Local MPR Data

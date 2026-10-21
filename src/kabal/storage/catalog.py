@@ -26,6 +26,8 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from kabal.core.analysis.drt import DRTResult
+from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.linking import (
     format_experiment_display_name,
     parse_datetime_flexible,
@@ -103,6 +105,7 @@ class CatalogManager:
     def _delete_dataset_records(self, dataset_id: str) -> None:
         """Permanently delete timeseries, eis points, eis spectra, and dataset row for dataset_id."""
         self.con.execute("DELETE FROM timeseries WHERE dataset_id = ?", [dataset_id])
+        self.delete_drt_for_dataset(dataset_id)
         self.con.execute(
             """
             DELETE FROM eis_points WHERE spectrum_id IN (
@@ -1960,3 +1963,164 @@ class CatalogManager:
         df["phase_deg"] = np.degrees(np.arctan2(z_im, z_re))
         return df
 
+
+    # =========================================================================
+    # DRT cache and EIS preferences (Phase 9b.1)
+    # =========================================================================
+
+    def save_drt_result(
+        self,
+        spectrum_id: str,
+        param_hash: str,
+        result: DRTResult,
+        *,
+        params_json: str,
+        kk_threshold_pct: float | None,
+        excluded_count: int,
+    ) -> None:
+        """Store (or replace) a DRT result keyed by (spectrum_id, method, param_hash)."""
+
+        def _arr(a: np.ndarray | None) -> list[float] | None:
+            return None if a is None else [float(v) for v in np.asarray(a, dtype=np.float64)]
+
+        self.con.execute(
+            """
+            INSERT OR REPLACE INTO drt_results (
+                spectrum_id, method, param_hash, tau_s, gamma_Ohm, gamma_div10_Ohm, gamma_x10_Ohm,
+                lambda_used, lambda_criterion, lambda_found, criterion_direction,
+                criterion_lambdas, criterion_values, r_inf_Ohm, l0_H, c0_F, c0_mode, c0_decision,
+                c0_info_json, kk_threshold_pct, excluded_count, n_points, f_min_Hz, f_max_Hz,
+                epsilon, params_json, engine, engine_version, created_at
+            ) VALUES (?, ?, ?, ?::FLOAT[], ?::FLOAT[], ?::FLOAT[], ?::FLOAT[], ?, ?, ?, ?, ?::DOUBLE[],
+                      ?::DOUBLE[], ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                spectrum_id,
+                result.method,
+                param_hash,
+                _arr(result.tau),
+                _arr(result.gamma),
+                _arr(result.gamma_div10),
+                _arr(result.gamma_x10),
+                float(result.lam),
+                result.lambda_criterion,
+                bool(result.lambda_found),
+                result.criterion_direction,
+                _arr(result.lambda_grid),
+                _arr(result.criterion_values),
+                float(result.r_inf),
+                float(result.l0),
+                None if result.c0 is None else float(result.c0),
+                result.c0_mode,
+                bool(result.c0_used),
+                json.dumps(result.c0_info, default=_json_scalar),
+                kk_threshold_pct,
+                int(excluded_count),
+                int(result.n_points),
+                float(result.f_min_hz),
+                float(result.f_max_hz),
+                float(result.epsilon),
+                params_json,
+                result.engine,
+                result.engine_version,
+                datetime.now(UTC).isoformat(),
+            ],
+        )
+
+    def get_drt_result(self, spectrum_id: str, method: str, param_hash: str) -> DRTResult | None:
+        """Return the cached DRT result, or None on a cache miss."""
+        row = self.con.execute(
+            """
+            SELECT tau_s, gamma_Ohm, gamma_div10_Ohm, gamma_x10_Ohm, lambda_used, lambda_criterion,
+                   lambda_found, criterion_direction, criterion_lambdas, criterion_values, r_inf_Ohm,
+                   l0_H, c0_F, c0_mode, c0_decision, c0_info_json, epsilon, n_points, f_min_Hz,
+                   f_max_Hz, engine, engine_version
+            FROM drt_results
+            WHERE spectrum_id = ? AND method = ? AND param_hash = ?
+            """,
+            [spectrum_id, method, param_hash],
+        ).fetchone()
+        if row is None:
+            return None
+
+        def _np(v: Any) -> np.ndarray | None:
+            return None if v is None else np.asarray(v, dtype=np.float64)
+
+        return DRTResult(
+            method=method,
+            tau=_np(row[0]),
+            gamma=_np(row[1]),
+            gamma_div10=_np(row[2]),
+            gamma_x10=_np(row[3]),
+            lam=float(row[4]),
+            lambda_criterion=row[5],
+            lambda_found=bool(row[6]),
+            lambda_grid=_np(row[8]) if row[8] is not None else np.array([]),
+            criterion_values=_np(row[9]) if row[9] is not None else np.array([]),
+            criterion_direction=row[7] or "min",
+            r_inf=float(row[10]),
+            l0=float(row[11]),
+            c0=None if row[12] is None else float(row[12]),
+            c0_mode=row[13],
+            c0_used=bool(row[14]),
+            c0_info=_safe_json_loads(row[15], {}),
+            epsilon=float(row[16]),
+            n_points=int(row[17]),
+            f_min_hz=float(row[18]),
+            f_max_hz=float(row[19]),
+            res_re_pct=np.array([]),
+            res_im_pct=np.array([]),
+            engine=row[20],
+            engine_version=row[21],
+        )
+
+    def get_drt_provenance(self, spectrum_id: str, method: str, param_hash: str) -> dict[str, Any] | None:
+        """Stored inputs of a cached DRT result (KK threshold, excluded count, params JSON)."""
+        row = self.con.execute(
+            """
+            SELECT kk_threshold_pct, excluded_count, params_json, created_at
+            FROM drt_results WHERE spectrum_id = ? AND method = ? AND param_hash = ?
+            """,
+            [spectrum_id, method, param_hash],
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "kk_threshold_pct": row[0],
+            "excluded_count": int(row[1]),
+            "params": _safe_json_loads(row[2], {}),
+            "created_at": row[3],
+        }
+
+    def delete_drt_for_dataset(self, dataset_id: str) -> None:
+        """Delete every cached DRT result of the spectra of a dataset."""
+        self.con.execute(
+            """
+            DELETE FROM drt_results WHERE spectrum_id IN (
+                SELECT spectrum_id FROM eis_spectra WHERE dataset_id = ?
+            )
+            """,
+            [dataset_id],
+        )
+
+    def get_kk_threshold_pct(self) -> float:
+        """User's Lin-KK residual threshold in percent (the only Lin-KK value that is stored)."""
+        raw = self.get_meta("eis_kk_threshold_pct")
+        try:
+            val = float(raw) if raw is not None else DEFAULT_KK_THRESHOLD_PCT
+        except ValueError:
+            return DEFAULT_KK_THRESHOLD_PCT
+        return val if val > 0 else DEFAULT_KK_THRESHOLD_PCT
+
+    def set_kk_threshold_pct(self, value: float) -> None:
+        """Persist the Lin-KK residual threshold (percent, > 0)."""
+        if not value > 0:
+            raise ValueError("KK threshold must be positive.")
+        self.set_meta("eis_kk_threshold_pct", repr(float(value)))
+
+
+def _json_scalar(obj: Any) -> Any:
+    """JSON fallback for numpy scalars."""
+    if isinstance(obj, np.generic):
+        return obj.item()
+    raise TypeError(f"Not JSON serialisable: {type(obj)!r}")

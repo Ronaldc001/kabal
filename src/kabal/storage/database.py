@@ -50,6 +50,7 @@ CANONICAL_PRIMARY_KEYS: dict[str, list[str]] = {
     "raw_files": ["file_hash"],
     "eis_spectra": ["spectrum_id"],
     "eis_points": ["spectrum_id", "point_index"],
+    "drt_results": ["spectrum_id", "method", "param_hash"],
 }
 
 
