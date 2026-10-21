@@ -16,6 +16,7 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.analysis.drt import CRITERION_TOOLTIP, criterion_constants_note
 from kabal.core.analysis.eis import format_measured_freq
 from kabal.core.analysis.profiles import parse_cycle_spec
 from kabal.storage.eis_analysis import DRTEntry, DRTOptions
@@ -59,7 +60,11 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
         ("Spectrum", label),
         ("Method", "TR-RBF (Gaussian RBF, Tikhonov, derivative order 2, non-negative)"),
         ("λ in use", lambda_readout(r)),
-        ("λ criterion", CRITERION_LABELS.get(r.lambda_criterion, r.lambda_criterion)),
+        (
+            "λ criterion",
+            CRITERION_LABELS.get(r.lambda_criterion, r.lambda_criterion)
+            + (f" — {note}" if (note := criterion_constants_note(r.lambda_criterion)) else ""),
+        ),
         ("R∞", f"{r.r_inf:.4g} Ω"),
         ("L0", f"{r.l0:.3g} H"),
         ("Series C0", c0_txt),
@@ -167,6 +172,7 @@ class DRTCard:
 
         self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV", width=110, margin=0)
         self.lambda_input = pn.widgets.TextInput(name="λ", placeholder="e.g. 1e-4", width=90, visible=False, margin=0)
+        self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, visible=False, margin=(18, 0, 0, 0))
         self.sens_chk = pn.widgets.Checkbox(name="Sensitivity (λ/10, ×10)", value=True, margin=(18, 0, 0, 0))
@@ -245,7 +251,7 @@ class DRTCard:
             margin=(0, 0, 4, 0), css_classes=["kabal-drt-card-params-row"],
         )  # fmt: skip
         row2 = pn.Row(
-            self.lambda_sel, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.sens_chk, self.peaks_chk,
+            self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.sens_chk, self.peaks_chk,
             self.readout,
             sizing_mode="stretch_width",
             styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "padding": "0 0 6px 0"},
@@ -328,6 +334,7 @@ class DRTCard:
 
     def _on_lambda_mode(self, event: Any) -> None:
         self.lambda_input.visible = event.new == "Manual"
+        self.criterion_tip.visible = event.new in ("mGCV", "rGCV")
         self.refresh()
 
     # ------------------------------------------------------------------ options

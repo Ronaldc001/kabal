@@ -13,6 +13,7 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.analysis.drt import CRITERION_TOOLTIP
 from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
@@ -38,6 +39,7 @@ class CompareDRTCard:
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
         self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV", width=110, margin=0)
         self.lambda_input = pn.widgets.TextInput(name="λ", placeholder="e.g. 1e-4", width=90, visible=False, margin=0)
+        self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, margin=(18, 0, 0, 0))
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, margin=(18, 0, 0, 0))
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(18, 0, 0, 0))
@@ -58,7 +60,7 @@ class CompareDRTCard:
         )
         row1 = pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"}, margin=(0, 0, 4, 0))
         row2 = pn.Row(
-            self.lambda_sel, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.exclude_chk, self.peaks_chk,
+            self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.exclude_chk, self.peaks_chk,
             self.readout,
             styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap"}, margin=(0, 0, 6, 0),
         )  # fmt: skip
@@ -137,6 +139,7 @@ class CompareDRTCard:
 
     def _on_lambda_mode(self, event: Any) -> None:
         self.lambda_input.visible = event.new == "Manual"
+        self.criterion_tip.visible = event.new in ("mGCV", "rGCV")
         self.same_lambda_chk.visible = event.new != "Manual"
         self.same_lambda_tip.visible = event.new != "Manual"
         self.refresh()

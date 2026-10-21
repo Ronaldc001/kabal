@@ -5,11 +5,12 @@
   every parameter, the engine and its version, the KK threshold, the excluded points and the source
   file with its SHA-256.
 * ``spectrum_csv`` - ``freq_Hz, Z'_Ohm, Z''_Ohm`` of the arrays the DRT actually used (after the
-  optional KK exclusion). ``Z''`` is the imaginary part of Z = Z' + jZ'' (negative for capacitive
-  behaviour); Kabal stores -Z'' internally. Whether a given third-party tool accepts the ``#``
-  comment lines was not tested; delete them if it does not.
+  optional KK exclusion): plain numeric columns, ONE header row, no comment lines. The sign
+  convention (Z'' negative for capacitive behaviour; Kabal stores -Z'' internally), the source file
+  with its SHA-256 and the exclusions go to a sidecar ``<name>_meta.txt``.
 
-One spectrum gives a ``.csv``; several give a ``.zip`` with one csv per spectrum, each self-describing.
+DRT: one spectrum gives a ``.csv`` (with ``#`` header), several a ``.zip``. Spectrum: always a ``.zip``
+holding, per spectrum, the plain csv and its meta file.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from kabal.core.analysis.drt import fc_from_tau
+from kabal.core.analysis.drt import criterion_constants_note, fc_from_tau
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
 
@@ -55,6 +56,8 @@ def drt_csv(
 ) -> str:
     """CSV text of one DRT result with a full parameter header."""
     r = entry.result
+    search_crit = entry.search.lambda_criterion if entry.search is not None else r.lambda_criterion
+    note = criterion_constants_note(search_crit)
     c0 = "off"
     if r.c0_used:
         c0 = f"on (C0 = {_fmt(r.c0)} F)" if r.c0 is not None else "on"
@@ -73,6 +76,8 @@ def drt_csv(
         f"# lambda: {_fmt(r.lam)}",
         f"# lambda_criterion: {CRITERION_NAMES.get(r.lambda_criterion, r.lambda_criterion)}",
         f"# lambda_found_inside_search_range: {str(bool(r.lambda_found)).lower()}",
+        f"# lambda_search_criterion: {CRITERION_NAMES.get(search_crit, search_crit)}",
+        f"# lambda_criterion_constants: {note or 'none (GCV, L-curve and manual lambda have no tuning constant)'}",
         f"# series_c0: {c0}; mode {r.c0_mode}",
         f"# R_inf_Ohm: {_fmt(r.r_inf)}",
         f"# L0_H: {_fmt(r.l0)}",
@@ -102,11 +107,21 @@ def drt_csv(
     return "\n".join(lines) + "\n"
 
 
-def spectrum_csv(
-    f: np.ndarray,
-    z_re: np.ndarray,
-    z_im: np.ndarray,
+def spectrum_csv(f: np.ndarray, z_re: np.ndarray, z_im: np.ndarray) -> str:
+    """Plain CSV ``freq_Hz,Z'_Ohm,Z''_Ohm``: one header row, numeric columns, no comment lines.
+
+    Z = Z' + j Z''; Z''_Ohm is negative for capacitive behaviour (see the sidecar meta file).
+    """
+    lines = ["freq_Hz,Z'_Ohm,Z''_Ohm"]
+    for a, b, c in zip(f, z_re, z_im, strict=True):
+        lines.append(f"{_fmt(a)},{_fmt(b)},{_fmt(c)}")
+    return "\n".join(lines) + "\n"
+
+
+def spectrum_meta(
     *,
+    csv_name: str,
+    n_points: int,
     label: str,
     spectrum_id: str,
     source_filename: str,
@@ -115,25 +130,22 @@ def spectrum_csv(
     n_total: int,
     kk_threshold_pct: float | None,
 ) -> str:
-    """CSV text ``freq_Hz, Z'_Ohm, Z''_Ohm`` of the spectrum used as DRT input."""
+    """Sidecar text describing a spectrum csv (sign convention, source, exclusions)."""
     lines = [
-        "# Kabal spectrum export (DRT input)",
-        "# Z = Z' + j Z''. Z''_Ohm is negative for capacitive behaviour (Kabal stores -Z'' internally).",
-        f"# spectrum: {label}",
-        f"# spectrum_id: {spectrum_id}",
-        f"# source_file: {source_filename}",
-        f"# source_sha256: {source_sha256}",
-        f"# points: {len(f)} of {n_total}; excluded_points: {excluded_count}",
-        "# kk_exclusion_threshold_pct: " + (_fmt(kk_threshold_pct) if kk_threshold_pct is not None else "none (no exclusion)"),
-        "freq_Hz,Z'_Ohm,Z''_Ohm",
+        f"Kabal spectrum export (DRT input) - metadata of {csv_name}",
+        "Columns: freq_Hz, Z'_Ohm, Z''_Ohm (one header row, no comment lines in the csv).",
+        "Z = Z' + j Z''. Z''_Ohm is negative for capacitive behaviour (Kabal stores -Z'' internally).",
+        f"spectrum: {label}",
+        f"spectrum_id: {spectrum_id}",
+        f"source_file: {source_filename}",
+        f"source_sha256: {source_sha256}",
+        f"points: {n_points} of {n_total}; excluded_points: {excluded_count}",
+        "kk_exclusion_threshold_pct: " + (_fmt(kk_threshold_pct) if kk_threshold_pct is not None else "none (no exclusion)"),
     ]
-    for a, b, c in zip(f, z_re, z_im, strict=True):
-        lines.append(f"{_fmt(a)},{_fmt(b)},{_fmt(c)}")
     return "\n".join(lines) + "\n"
 
-
-def package(files: dict[str, str], zip_stem: str) -> tuple[str, bytes]:
-    """One text file -> ``(name, bytes)``; several -> ``(zip_stem.zip, zip bytes)``."""
+def package(files: dict[str, str], zip_name: str) -> tuple[str, bytes]:
+    """One text file -> ``(name, bytes)``; several -> ``(zip_name, zip bytes)``."""
     if len(files) == 1:
         name, text = next(iter(files.items()))
         return name, text.encode("utf-8")
@@ -141,7 +153,7 @@ def package(files: dict[str, str], zip_stem: str) -> tuple[str, bytes]:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, text in files.items():
             zf.writestr(name, text)
-    return f"{zip_stem}.zip", buf.getvalue()
+    return zip_name, buf.getvalue()
 
 
 def export_names(kind: str, selection: list[dict[str, Any]], entries: dict[str, Any], stem: str) -> dict[str, str]:
@@ -161,12 +173,20 @@ def export_names(kind: str, selection: list[dict[str, Any]], entries: dict[str, 
     return names
 
 
+def meta_name(csv_name: str) -> str:
+    """Sidecar file name of a spectrum csv: ``<name>_meta.txt``."""
+    return csv_name[: -len(".csv")] + "_meta.txt"
+
+
 def export_filename(kind: str, selection: list[dict[str, Any]], entries: dict[str, Any], stem: str) -> str:
-    """Download name: the csv name for one spectrum, ``<stem>_<kind>.zip`` for several."""
+    """Download name. DRT: the csv for one spectrum, ``<stem>_drt.zip`` for several.
+
+    Spectrum: always a zip (csv + ``_meta.txt`` sidecar per spectrum).
+    """
     names = list(export_names(kind, selection, entries, stem).values())
-    if len(names) == 1:
-        return names[0]
-    return f"{stem}_{kind}.zip"
+    if kind == "spectrum":
+        return (names[0][: -len(".csv")] + ".zip") if len(names) == 1 else f"{stem}_spectrum.zip"
+    return names[0] if len(names) == 1 else f"{stem}_drt.zip"
 
 
 def build_export(
@@ -201,11 +221,12 @@ def build_export(
             )
         else:
             di = service.drt_input(sid, kk_opts)
-            files[names[sid]] = spectrum_csv(
-                di.f, di.z_re, di.z_im, label=sel["label"], spectrum_id=sid, source_filename=src_name,
-                source_sha256=src_hash, excluded_count=di.excluded_count, n_total=di.n_total,
-                kk_threshold_pct=kk_opts.threshold_pct if kk_opts.exclude_flagged else None,
+            files[names[sid]] = spectrum_csv(di.f, di.z_re, di.z_im)
+            files[meta_name(names[sid])] = spectrum_meta(
+                csv_name=names[sid], n_points=len(di.f), label=sel["label"], spectrum_id=sid,
+                source_filename=src_name, source_sha256=src_hash, excluded_count=di.excluded_count,
+                n_total=di.n_total, kk_threshold_pct=kk_opts.threshold_pct if kk_opts.exclude_flagged else None,
             )  # fmt: skip
     if not files:
         raise ValueError("Nothing to export: compute the DRT first.")
-    return package(files, f"{stem}_{kind}")
+    return package(files, export_filename(kind, selection, entries, stem))

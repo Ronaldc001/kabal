@@ -73,6 +73,21 @@ MGCV_PHI = 2.0
 #: [ASSUMPTION] weight of robust GCV (Lukas 2006 suggests values around 0.3).
 RGCV_RHO = 0.3
 
+def criterion_constants_note(criterion: str) -> str | None:
+    """Text naming the tuning constant of mGCV / rGCV and that it is an assumed default (else None)."""
+    if criterion == "mgcv":
+        return f"mGCV phi = {MGCV_PHI:g} (assumed default; no verified source)"
+    if criterion == "rgcv":
+        return f"rGCV rho = {RGCV_RHO:g} (assumed default; no verified source)"
+    return None
+
+
+CRITERION_TOOLTIP = (
+    f"mGCV uses phi = {MGCV_PHI:g} and rGCV uses rho = {RGCV_RHO:g}. These are assumed defaults: "
+    "no verified source recommends them (the pyimpspec documentation gives no values). GCV and L-curve "
+    "have no such constants."
+)
+
 #: Relative prominence of a peak, as a fraction of the maximum of gamma.
 PEAK_PROMINENCE = 0.01
 #: A peak is "near measurement limit" within this many decades of f_max or f_min.

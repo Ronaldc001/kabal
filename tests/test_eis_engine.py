@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from kabal.core.analysis import drt as drt_mod
-from kabal.core.analysis import engine
+from kabal.core.analysis import engine, lin_kk
 from kabal.core.analysis.drt import derive_peaks, fc_from_tau, tau_from_freq
 
 REPO = Path(__file__).resolve().parent.parent
@@ -67,6 +67,26 @@ def test_m_rule_largest_m_with_mu_above_c() -> None:
     assert res.mean_res_pct < 0.01
     res2 = engine.run_kk(F, *synthetic("2-RC", F), c=0.85, c0_mode="off")
     assert res2.mean_res_pct < 0.01 and res2.m > 7
+
+
+@pytest.mark.parametrize("circuit", ["single-RC", "2-RC", "3-RC"])
+def test_m_selection_scans_whole_range_independently(circuit: str) -> None:
+    """The chosen M is the largest in 5..40 with mu >= c, from an independent scan of every M."""
+    if circuit == "single-RC":
+        f = np.logspace(0, 5, 51)
+        w = 2 * math.pi * f
+        z = 12.0 + 45.0 / (1.0 + 1j * w * 45.0 * 1e-5)
+        z_re, z_im = z.real, z.imag
+    else:
+        f = F
+        z_re, z_im = synthetic(circuit, F)
+    order = np.argsort(f)
+    scan = {
+        m: lin_kk._fit_model(f[order], z_re[order], z_im[order], m, False, True, "complex")[2]
+        for m in range(5, 41)
+    }
+    expected = max((m for m, mu in scan.items() if mu >= 0.85), default=5)
+    assert engine.run_kk(f, z_re, z_im, c0_mode="off").m == expected
 
 
 def test_noise_level_residuals_on_most_seeds() -> None:

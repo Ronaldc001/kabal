@@ -41,6 +41,16 @@ def _split(text: str) -> tuple[list[str], list[str], list[list[str]]]:
     return comments, body[:1], [ln.split(",") for ln in body[1:]]
 
 
+def _spectrum_zip(data: bytes) -> tuple[dict[str, str], dict[str, str]]:
+    """(csv files, meta files) of a spectrum export zip."""
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        texts = {n: zf.read(n).decode("utf-8") for n in zf.namelist()}
+    return (
+        {n: t for n, t in texts.items() if n.endswith("_spectrum.csv")},
+        {n: t for n, t in texts.items() if n.endswith("_spectrum_meta.txt")},
+    )
+
+
 def test_buttons_disabled_until_computed_then_enabled_with_names(tmp_path: Path) -> None:
     db, _, view, _ = _setup(tmp_path)
     card = view._drt_card
@@ -50,7 +60,7 @@ def test_buttons_disabled_until_computed_then_enabled_with_names(tmp_path: Path)
         assert not card.exports.drt_btn.disabled and not card.exports.spec_btn.disabled
         assert card.exports.drt_btn.label == "Export DRT CSV"
         assert card.exports.spec_btn.label == "Export spectrum CSV (DRTtools)"
-        assert card.exports.drt_btn.filename.endswith("_drt.csv") and card.exports.spec_btn.filename.endswith("_spectrum.csv")
+        assert card.exports.drt_btn.filename.endswith("_drt.csv") and card.exports.spec_btn.filename.endswith("_spectrum.zip")
     finally:
         db.close()
 
@@ -67,6 +77,7 @@ def test_drt_csv_header_and_columns(tmp_path: Path) -> None:
             "tau = 1/(2*pi*f_c)", "source_file: run_PEIS_C01.mpr", f"source_sha256: {SHA}", "lambda:", "lambda_criterion:",
             "series_c0:", "R_inf_Ohm:", "L0_H:", "excluded_points: 0", "kk_exclusion_threshold_pct: none", "kk_settings:",
             "engine: native", "sensitivity", "peak P1:", "rbf_epsilon:", "frequency_range_Hz:",
+            "lambda_search_criterion: GCV", "lambda_criterion_constants: none",
         ):  # fmt: skip
             assert needle in joined, needle
         assert header == ["tau_s,f_c_Hz,gamma_Ohm,gamma_lambda_div10_Ohm,gamma_lambda_x10_Ohm"]
@@ -80,27 +91,30 @@ def test_drt_csv_header_and_columns(tmp_path: Path) -> None:
         db.close()
 
 
-def test_spectrum_csv_drttools_columns_and_sign_convention(tmp_path: Path) -> None:
+def test_spectrum_csv_is_plain_with_sidecar_meta(tmp_path: Path) -> None:
     db, catalog, view, spectra = _setup(tmp_path)
     card = view._drt_card
     try:
         card.compute()
-        text = card.exports.spec_btn.callback().read().decode("utf-8")
-        comments, header, rows = _split(text)
-        assert header == ["freq_Hz,Z'_Ohm,Z''_Ohm"]
-        assert any("negative for capacitive" in c for c in comments)
-        assert any(f"source_sha256: {SHA}" in c for c in comments)
+        csvs, metas = _spectrum_zip(card.exports.spec_btn.callback().read())
+        assert len(csvs) == 1 and len(metas) == 1
+        (csv_name, text), (meta_name, meta) = next(iter(csvs.items())), next(iter(metas.items()))
+        assert meta_name == csv_name[:-4] + "_meta.txt"
+        lines = text.strip().split("\n")
+        assert lines[0] == "freq_Hz,Z'_Ohm,Z''_Ohm"
+        assert not any(ln.startswith("#") for ln in lines), "comment lines in the DRTtools csv"
+        rows = [ln.split(",") for ln in lines[1:]]
+        assert all(len(r) == 3 for r in rows)
         stored = catalog.get_eis_points(spectra[0].spectrum_id)
         assert len(rows) == len(stored)
         im = np.array([float(r[2]) for r in rows])
         assert np.all(im <= 0)  # capacitive spectrum: Z'' = -(-Z'') <= 0
         np.testing.assert_allclose(im, stored["z_im_Ohm"].to_numpy(dtype=np.float64), rtol=1e-9)
-        np.testing.assert_allclose(
-            [float(r[1]) for r in rows], stored["z_re_Ohm"].to_numpy(dtype=np.float64), rtol=1e-9
-        )
+        np.testing.assert_allclose([float(r[1]) for r in rows], stored["z_re_Ohm"].to_numpy(dtype=np.float64), rtol=1e-9)
+        assert "negative for capacitive" in meta and f"source_sha256: {SHA}" in meta
+        assert "source_file: run_PEIS_C01.mpr" in meta and "excluded_points: 0" in meta
     finally:
         db.close()
-
 
 def test_exported_spectrum_is_the_drt_input_after_kk_exclusion(tmp_path: Path) -> None:
     db, _, view, _ = _setup(tmp_path, outlier=True)
@@ -111,10 +125,11 @@ def test_exported_spectrum_is_the_drt_input_after_kk_exclusion(tmp_path: Path) -
         card.compute()
         entry = next(iter(card.entries.values()))
         assert entry.excluded_count >= 1
-        comments, _, rows = _split(card.exports.spec_btn.callback().read().decode("utf-8"))
-        assert len(rows) == 51 - entry.excluded_count
-        assert any(f"excluded_points: {entry.excluded_count}" in c for c in comments)
-        assert any("kk_exclusion_threshold_pct: 5" in c for c in comments)
+        csvs, metas = _spectrum_zip(card.exports.spec_btn.callback().read())
+        assert len(next(iter(csvs.values())).strip().split("\n")) - 1 == 51 - entry.excluded_count
+        meta = next(iter(metas.values()))
+        assert f"excluded_points: {entry.excluded_count}" in meta
+        assert "kk_exclusion_threshold_pct: 5" in meta
         drt_comments, _, _ = _split(card.exports.drt_btn.callback().read().decode("utf-8"))
         assert any(f"excluded_points: {entry.excluded_count}" in c for c in drt_comments)
         assert any("kk_exclusion_threshold_pct: 5" in c for c in drt_comments)
@@ -161,7 +176,28 @@ def test_compare_card_exports(tmp_path: Path) -> None:
         assert not card.exports.drt_btn.disabled and card.exports.drt_btn.filename == "kabal_compare_drt.zip"
         with zipfile.ZipFile(io.BytesIO(card.exports.drt_btn.callback().read())) as zf:
             assert len(zf.namelist()) == 2
-        with zipfile.ZipFile(io.BytesIO(card.exports.spec_btn.callback().read())) as zf:
-            assert all(n.endswith("_spectrum.csv") for n in zf.namelist())
+        csvs, metas = _spectrum_zip(card.exports.spec_btn.callback().read())
+        assert len(csvs) == 2 and len(metas) == 2
+    finally:
+        db.close()
+
+
+def test_mgcv_is_labelled_assumed_default_in_ui_and_csv(tmp_path: Path) -> None:
+    db, _, view, _ = _setup(tmp_path)
+    card = view._drt_card
+    try:
+        assert not card.criterion_tip.visible
+        card.lambda_sel.value = "mGCV"
+        assert card.criterion_tip.visible and "assumed defaults" in card.criterion_tip.value
+        assert "phi = 2" in card.criterion_tip.value and "rho = 0.3" in card.criterion_tip.value
+        card.compute()
+        comments, _, _ = _split(card.exports.drt_btn.callback().read().decode("utf-8"))
+        assert any("lambda_criterion_constants: mGCV phi = 2 (assumed default" in c for c in comments)
+        card.lambda_sel.value = "rGCV"
+        card.compute()
+        comments, _, _ = _split(card.exports.drt_btn.callback().read().decode("utf-8"))
+        assert any("rGCV rho = 0.3 (assumed default" in c for c in comments)
+        card.lambda_sel.value = "GCV"
+        assert not card.criterion_tip.visible
     finally:
         db.close()
