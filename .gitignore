@@ -36,5 +36,12 @@ tests/test_debug_click.py
 scratch_*.py
 .scratch*
 tests/scratch_*.py
+tests/test_scratch_*.py
 tests/verify_*.py
 tests/data/local_mpr/
+tests/data/*.mgr
+tests/data/*.mpr
+tests/data/*.mpt
+tests/data/*.mps
+tests/data/*.rve
+tests/data/*.mpl
