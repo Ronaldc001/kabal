@@ -1,4 +1,4 @@
-"""DRT overlay card of the Compare view (Phase 9b.1 item 5).
+"""DRT overlay of the Compare view (Phase 9b.1 item 5, Phase 9c): Dashboard card and One-plot DRT plot type.
 
 Overlays the DRT of the spectra selected for the compared experiments, by the same spectrum rule as
 the Compare Nyquist plot, with one lambda for all of them (the median of the per-spectrum optima)
@@ -23,7 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 class CompareDRTCard:
-    """Dashboard card: DRT overlay of the compared experiments."""
+    """DRT overlay of the compared experiments: a Dashboard card and the One-plot "DRT" plot type.
+
+    The controls and the export buttons are shown in exactly one place at a time (``attach``): inside the
+    Dashboard card, or in the One-plot DRT card. Both use the same state, the same spectrum rule as the
+    Compare Nyquist plot and, by default, one λ for all spectra.
+    """
 
     def __init__(self, view: Any, card_css: str, wrapper_css: str) -> None:
         self.view = view
@@ -34,6 +39,9 @@ class CompareDRTCard:
         self._computing = False
         self._service: EISAnalysisService | None = None
         self._service_catalog: Any = None
+        self.fig: Any = None  # the last DRT figure (None when not computed): drawn in One-plot mode
+        self._notify = True
+        self.where = "dash"
 
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=0)
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
@@ -73,8 +81,13 @@ class CompareDRTCard:
                     "position": "relative", "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
             margin=0,
         )  # fmt: skip
+        self.controls = pn.Column(row1, row2, sizing_mode="stretch_width", styles={"min-width": "0"}, margin=0)
+        self.dash_controls_slot = pn.Column(self.controls, sizing_mode="stretch_width", margin=0)
+        self.dash_exports_slot = pn.Column(self.exports.row, sizing_mode="stretch_width", margin=0)
+        self.one_controls_slot = pn.Column(sizing_mode="stretch_width", margin=0)
+        self.one_exports_slot = pn.Column(sizing_mode="stretch_width", margin=0)
         self.card = pn.Column(
-            title, row1, row2, wrapper, self.exports.row,
+            title, self.dash_controls_slot, wrapper, self.dash_exports_slot,
             sizing_mode="stretch_width",
             css_classes=["kabal-dashboard-card", "kabal-plot-card", "kabal-compare-drt-card"],
             stylesheets=[card_css],
@@ -93,6 +106,23 @@ class CompareDRTCard:
         self.peaks_chk.param.watch(lambda _e: self._redraw(), "value")
 
     # ------------------------------------------------------------------ helpers
+
+    def attach(self, where: str) -> None:
+        """Show the controls and exports in the Dashboard card (``"dash"``) or the One-plot card (``"one"``)."""
+        if where == self.where:
+            return
+        self.where = where
+        if where == "one":
+            self.dash_controls_slot.objects, self.dash_exports_slot.objects = [], []
+            self.one_controls_slot.objects, self.one_exports_slot.objects = [self.controls], [self.exports.row]
+        else:
+            self.one_controls_slot.objects, self.one_exports_slot.objects = [], []
+            self.dash_controls_slot.objects, self.dash_exports_slot.objects = [self.controls], [self.exports.row]
+
+    def _changed(self) -> None:
+        """Tell the Compare view that the figure changed (it redraws the One-plot DRT)."""
+        if self._notify:
+            self.view._on_drt_changed()
 
     def service(self) -> EISAnalysisService | None:
         """Lin-KK/DRT service of the current catalog."""
@@ -146,8 +176,15 @@ class CompareDRTCard:
 
     # ------------------------------------------------------------------ refresh / compute
 
-    def refresh(self) -> None:
+    def refresh(self, notify: bool = True) -> None:
         """Update visibility and show cached results if every selected spectrum is cached."""
+        self._notify = notify
+        try:
+            self._refresh()
+        finally:
+            self._notify = True
+
+    def _refresh(self) -> None:
         self.selection = self.view._eis_overlay_entries()
         has = bool(self.selection)
         _safe_execute(lambda: setattr(self.card, "visible", has))
@@ -184,8 +221,10 @@ class CompareDRTCard:
             )
             self.readout.object = ""
 
+        self.fig = None
         _safe_execute(_ui)
         self.exports.update()
+        self._changed()
 
     def compute(self) -> None:
         """Compute (or read from the cache) the DRT of the selected spectra in the background."""
@@ -273,5 +312,7 @@ class CompareDRTCard:
             self.hint.visible = False
             self.readout.object = html.escape(text)
 
+        self.fig = fig
         _safe_execute(_ui)
         self.exports.update()
+        self._changed()

@@ -112,3 +112,53 @@ def test_kk_exclusion_option_changes_input(tmp_path: Path) -> None:
         assert entry.excluded_count >= 1 and entry.kk_threshold_pct == 5.0
     finally:
         db.close()
+
+
+def test_one_plot_offers_nyquist_bode_and_drt_with_the_same_spectrum_rule(tmp_path: Path) -> None:
+    db, _, view = _setup(tmp_path)
+    try:
+        view.set_layout_mode("One plot")
+        assert list(view._one_plot_selector.options) == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "Nyquist", "Bode", "DRT"]
+        view._one_plot_selector.value = "Nyquist"
+        nyq = view._one_plot_pane.object
+        nyq_names = [t.name for t in nyq.data if t.mode == "lines+markers"]
+        view._one_plot_selector.value = "Bode"
+        bode = view._one_plot_pane.object
+        assert "yaxis2" in bode.layout  # |Z| and phase
+        bode_names = {t.name for t in bode.data if t.name}
+        assert set(nyq_names) <= bode_names and len(nyq_names) == 3  # same spectra, same labels
+        # same cycle filter as Nyquist: cycle One -> one spectrum per experiment
+        view.cycle_mode = "One"
+        view.current_single_cycle = 1
+        view._render_one_plot()
+        assert len({t.name for t in view._one_plot_pane.object.data if t.name}) == 2
+    finally:
+        db.close()
+
+
+def test_one_plot_drt_overlay_same_lambda_and_controls_move_with_the_plot_type(tmp_path: Path) -> None:
+    db, _, view = _setup(tmp_path)
+    card = view._drt_cmp
+    try:
+        view.set_layout_mode("One plot")
+        view._one_plot_selector.value = "DRT"
+        # not computed yet: a message, no curves; the controls are in the One-plot DRT card, not in the Dashboard card
+        assert not [t for t in view._one_plot_pane.object.data]
+        assert "Compute DRT" in view._one_plot_pane.object.layout.annotations[0].text
+        assert view._one_drt_card.visible and card.where == "one"
+        assert card.controls in list(card.one_controls_slot) and card.controls not in list(card.dash_controls_slot)
+        card.compute()
+        fig = view._one_plot_pane.object
+        main = [t for t in fig.data if t.mode == "lines"]
+        assert len(main) == 3 and {t.line.color for t in main} == {OKABE_ITO_PALETTE[0], OKABE_ITO_PALETTE[1]}
+        assert fig is card.fig
+        lams = {round(e.result.lam, 12) for e in card.entries.values()}
+        assert len(lams) == 1 and "median of 3 optima" in card.readout.object  # one λ for every overlaid spectrum
+        # switching the plot type hands the controls back to the Dashboard card
+        view._one_plot_selector.value = "Nyquist"
+        assert card.where == "dash" and not view._one_drt_card.visible
+        assert card.controls in list(card.dash_controls_slot) and card.controls not in list(card.one_controls_slot)
+        view.set_layout_mode("Dashboard")
+        assert card.where == "dash"
+    finally:
+        db.close()

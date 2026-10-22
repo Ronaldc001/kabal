@@ -45,6 +45,7 @@ from typing import Any
 
 import pandas as pd
 import panel as pn
+import plotly.graph_objects as go
 
 from kabal.core.analysis.dqdv import DQDVTraceData, prepare_dqdv_series
 from kabal.core.analysis.efficiency import (
@@ -68,6 +69,7 @@ from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_la
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
+    build_bode_figure,
     build_dqdv_figure,
     build_efficiency_figure,
     build_nyquist_figure,
@@ -75,6 +77,9 @@ from kabal.ui.plot_style import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: EIS plot types offered in One-plot mode (KK stays per experiment, in the Experiment view only).
+EIS_ONE_PLOT_TYPES = ["Nyquist", "Bode", "DRT"]
 
 SEGMENTED_LAYOUT_SWITCH_CSS = """
 :host {
@@ -825,12 +830,13 @@ class CompareView:
         has_eis = self._has_eis_spectra()
         target_opts = ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
         if has_eis:
-            target_opts.append("Nyquist")
+            target_opts.extend(EIS_ONE_PLOT_TYPES)
         if hasattr(self, "_one_plot_selector") and list(self._one_plot_selector.options) != target_opts:
             self._one_plot_selector.options = target_opts
-            if not has_eis and self.active_one_plot_type == "Nyquist":
+            if not has_eis and self.active_one_plot_type in EIS_ONE_PLOT_TYPES:
                 self.active_one_plot_type = "Profile"
                 self._one_plot_selector.value = "Profile"
+        self._attach_drt()
 
         if hasattr(self, "_one_plot_selector"):
             self._one_plot_selector.visible = (self.layout_mode == "One plot")
@@ -1094,7 +1100,7 @@ class CompareView:
             options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
             value=self.active_one_plot_type,
             button_type="default",
-            width=320,
+            width=470,
             height=32,
             visible=(self.layout_mode == "One plot"),
             stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
@@ -1103,6 +1109,7 @@ class CompareView:
         def on_one_plot_select(event: Any) -> None:
             def _do_select():
                 self.active_one_plot_type = event.new
+                self._attach_drt()
                 self._update_advanced_settings_visibility()
                 self._render_one_plot()
             run_busy(_do_select, label=f"Rendering {event.new} plot…")
@@ -1525,8 +1532,21 @@ class CompareView:
         settings_card.visible = False
         export_card.visible = True
 
+        # DRT overlay controls (shown when the plot type is DRT; the controls move here from the Dashboard card)
+        self._one_drt_card = pn.Column(
+            pn.pane.HTML("<div style='font-size:14px; font-weight:600; color:#1c1d1f; margin-bottom:6px;'>DRT overlay</div>"),
+            self._drt_cmp.one_controls_slot,
+            self._drt_cmp.one_exports_slot,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-one-drt-card"],
+            visible=False,
+            styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "16px", "padding": "14px 20px", "box-sizing": "border-box"},
+            margin=(0, 0, 16, 0),
+        )
+
         self._one_plot_container.extend([
             self._one_plot_card,
+            self._one_drt_card,
             settings_card,
             export_card,
         ])
@@ -1944,13 +1964,19 @@ class CompareView:
         is_eff = self.active_one_plot_type == "Capacity & CE"
         is_ret = self.active_one_plot_type == "Retention"
         is_nyquist = self.active_one_plot_type == "Nyquist"
+        is_bode = self.active_one_plot_type == "Bode"
+        is_drt = self.active_one_plot_type == "DRT"
 
         self._one_profile_row.visible = (is_profile or is_dqdv)
         self._one_dqdv_params_row.visible = is_dqdv
         self._one_cap_ce_row.visible = is_eff
         self._one_ret_row.visible = is_ret
         if hasattr(self, "_one_nyquist_row"):
-            self._one_nyquist_row.visible = is_nyquist
+            self._one_nyquist_row.visible = is_nyquist or is_bode
+            for w in (self._compare_eis_equal_axes_chk, self._compare_eis_exclude_neg_chk, self._compare_eis_max_z_input, self._compare_eis_freq_input):
+                w.visible = is_nyquist  # Nyquist-only options; the area normalisation applies to Nyquist and Bode
+        if hasattr(self, "_one_drt_card"):
+            self._one_drt_card.visible = is_drt and self.layout_mode == "One plot"
 
     def _generate_csv_download_data(self) -> io.BytesIO:
         """Produce CSV stream containing summary data of compared experiments."""
@@ -2402,6 +2428,80 @@ class CompareView:
         if has_eis and fig_eis is not None:
             self._drt_cmp.refresh()
 
+    def _attach_drt(self) -> None:
+        """Show the DRT controls where they belong: the One-plot DRT card, else the Dashboard card."""
+        if not hasattr(self, "_drt_cmp"):
+            return
+        one = self.layout_mode == "One plot" and self.active_one_plot_type == "DRT"
+        _safe_execute(lambda: self._drt_cmp.attach("one" if one else "dash"))
+        if hasattr(self, "_one_drt_card"):
+            _safe_execute(lambda: setattr(self._one_drt_card, "visible", one))
+
+    def _on_drt_changed(self) -> None:
+        """The DRT overlay changed (computed, cache read, options): redraw the One-plot DRT."""
+        if self.layout_mode == "One plot" and self.active_one_plot_type == "DRT":
+            self._render_one_plot()
+
+    def _eis_one_plot_spectra(self) -> list[dict[str, Any]]:
+        """Spectra of the compared experiments for the One-plot Nyquist and Bode (same rule as the DRT overlay)."""
+        selected_cycles = self._resolve_selected_cycles()
+        eis_spectra_data: list[dict[str, Any]] = []
+        for idx, eid in enumerate(self.selected_experiment_ids):
+            exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
+            if not exp_meta:
+                continue
+            specs = self.catalog.get_experiment_eis_spectra(eid) if self.catalog else []
+            if not specs:
+                continue
+            clean_name = format_experiment_row_label(exp_meta)
+            color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
+            area = exp_meta.get("area_cm2")
+            area_conf = bool(exp_meta.get("area_confirmed"))
+
+            # Derive timeline-based labels for this experiment's spectra
+            derived_labels = experiment_eis_labels(self.catalog, exp_meta, specs)
+            spectrum_start_times = absolute_spectrum_start_times(
+                self.catalog, exp_meta, specs, exp_meta.get("members") or self.catalog.get_experiment_members(eid)
+            )
+
+            if selected_cycles is not None:
+                filtered_specs = [
+                    s for s in specs
+                    if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
+                ]
+                if not filtered_specs and specs:
+                    filtered_specs = [specs[0]]
+            else:
+                filtered_specs = specs
+
+            has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
+            for s in filtered_specs:
+                df_pts = self.catalog.get_eis_points(s.spectrum_id)
+                if df_pts is not None and not df_pts.empty:
+                    ds = self.catalog.get_dataset(s.dataset_id)
+                    step_str = ""
+                    if ds and ds.get("source_filename"):
+                        fn_meta = extract_filename_metadata(ds["source_filename"])
+                        if fn_meta.get("sequence_index") is not None:
+                            step_str = f"{fn_meta['sequence_index']:02d}"
+
+                    disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
+                    spec_desc = derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
+                    label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
+
+                    eis_spectra_data.append({
+                        "points_df": df_pts,
+                        "label": label,
+                        "color": color,
+                        "area_cm2": area,
+                        "area_confirmed": area_conf,
+                        "show_legend": True,
+                        "step_str": step_str,
+                        "spectrum_index": disp_idx,
+                        "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
+                    })
+        return eis_spectra_data
+
     def _render_one_plot(self) -> None:
         """Render selected plot in large One-plot mode respecting figure shape and aspect ratio."""
         (
@@ -2460,65 +2560,11 @@ class CompareView:
                 is_export=False,
                 uirevision=uirevision,
             )
-        elif self.active_one_plot_type == "Nyquist":
-            selected_cycles = self._resolve_selected_cycles()
-            eis_spectra_data = []
-            for idx, eid in enumerate(self.selected_experiment_ids):
-                exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
-                if not exp_meta:
-                    continue
-                specs = self.catalog.get_experiment_eis_spectra(eid) if self.catalog else []
-                if not specs:
-                    continue
-                clean_name = format_experiment_row_label(exp_meta)
-                color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
-                area = exp_meta.get("area_cm2")
-                area_conf = bool(exp_meta.get("area_confirmed"))
-
-                # Derive timeline-based labels for this experiment's spectra
-                derived_labels = experiment_eis_labels(self.catalog, exp_meta, specs)
-                spectrum_start_times = absolute_spectrum_start_times(
-                    self.catalog, exp_meta, specs, exp_meta.get("members") or self.catalog.get_experiment_members(eid)
-                )
-
-                if selected_cycles is not None:
-                    filtered_specs = [
-                        s for s in specs
-                        if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
-                    ]
-                    if not filtered_specs and specs:
-                        filtered_specs = [specs[0]]
-                else:
-                    filtered_specs = specs
-
-                has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
-                for s in filtered_specs:
-                    df_pts = self.catalog.get_eis_points(s.spectrum_id)
-                    if df_pts is not None and not df_pts.empty:
-                        ds = self.catalog.get_dataset(s.dataset_id)
-                        step_str = ""
-                        if ds and ds.get("source_filename"):
-                            fn_meta = extract_filename_metadata(ds["source_filename"])
-                            if fn_meta.get("sequence_index") is not None:
-                                step_str = f"{fn_meta['sequence_index']:02d}"
-
-                        disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
-                        spec_desc = derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
-                        label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
-
-                        eis_spectra_data.append({
-                            "points_df": df_pts,
-                            "label": label,
-                            "color": color,
-                            "area_cm2": area,
-                            "area_confirmed": area_conf,
-                            "show_legend": True,
-                            "step_str": step_str,
-                            "spectrum_index": disp_idx,
-                            "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
-                        })
-
-            if eis_spectra_data:
+        elif self.active_one_plot_type in ("Nyquist", "Bode"):
+            eis_spectra_data = self._eis_one_plot_spectra()
+            if not eis_spectra_data:
+                fig = None
+            elif self.active_one_plot_type == "Nyquist":
                 fig = build_nyquist_figure(
                     spectra_data=eis_spectra_data,
                     normalize_area=self.eis_normalize_area,
@@ -2534,7 +2580,23 @@ class CompareView:
                     is_dashboard=False,
                 )
             else:
-                fig = None
+                fig = build_bode_figure(
+                    spectra_data=eis_spectra_data,
+                    normalize_area=self.eis_normalize_area,
+                    show_grid=self.show_grid,
+                    uirevision=f"{uirevision}|bode",
+                    is_dashboard=False,
+                )
+        elif self.active_one_plot_type == "DRT":
+            self._drt_cmp.refresh(notify=False)  # selection + cached results (the plot is drawn below)
+            fig = self._drt_cmp.fig
+            if fig is None:
+                msg = "Select spectra and click Compute DRT" if self._drt_cmp.selection else "No EIS spectra selected"
+                fig = go.Figure()
+                fig.update_layout(
+                    template="simple_white", xaxis={"visible": False}, yaxis={"visible": False},
+                    annotations=[{"text": msg, "showarrow": False, "font": {"size": 15, "color": "#5b5e64"}}],
+                )
         else:  # Retention
             fig = build_efficiency_figure(
                 datasets_summary=eff_summaries,
