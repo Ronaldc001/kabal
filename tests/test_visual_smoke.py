@@ -2469,6 +2469,20 @@ def test_visual_compact_then_switch_experiments_no_error_toast(
 _LOCAL_PEIS_CANDIDATES = (("ZQ6", "1-3M V2S3 Li2S"), ("T02", "1-8M V2S3 Li2S"), ("XCL08", "XCL08"))
 
 
+def _wait_for_annotations(page: Page, plot: Any, timeout_ms: int = 10000) -> None:
+    """Poll until the Plotly figure behind ``plot`` carries an annotation (deterministic figure state).
+
+    Uses the locator because Panel renders inside shadow roots that ``document.querySelectorAll`` cannot see.
+    """
+    waited = 0
+    while waited <= timeout_ms:
+        if plot.evaluate("gd => ((gd.layout && gd.layout.annotations) || []).length") > 0:
+            return
+        page.wait_for_timeout(100)
+        waited += 100
+    raise AssertionError(f"no figure annotations after {timeout_ms} ms")
+
+
 def _import_first_local_peis_experiment(
     db: ProjectDatabase, catalog: CatalogManager
 ) -> tuple[str, str, dict[str, float]] | None:
@@ -2748,14 +2762,14 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         # Switch frequency markers to "Semicircle tops" and label on "All shown spectra"
         marker_sel = page.locator(".kabal-eis-card select:has(option:has-text('Semicircle tops'))").first
         marker_sel.select_option("Semicircle tops")
-        page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         label_on_sel = page.locator(".kabal-eis-card select:has(option:has-text('All shown spectra'))").first
         if label_on_sel.is_visible():
             label_on_sel.select_option("All shown spectra")
-            page.wait_for_timeout(300)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        # Wait for the figure state, not for the busy overlay (it may not have started yet when a select fires).
+        _wait_for_annotations(page, plot_loc)
 
         # Verify frequency markers: <= 6 labels per spectrum, no bbox overlaps, all inside plot
         marker_info = plot_loc.evaluate(

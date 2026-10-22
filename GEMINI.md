@@ -13,7 +13,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 8. Code, comments, UI text and commit messages in **English**. Use type hints and docstrings.
 9. No silent failures: surface errors to the user and log them.
 10. When the PRD is ambiguous or marked **[ASSUMPTION]**, ask instead of deciding.
-11. Even in auto-approve mode, NEVER run without asking first: deleting files or folders (Remove-Item, rm, del), git reset, git checkout --, git clean, git push, or any command that touches paths outside this repository.
+11. Even in auto-approve mode, NEVER run without asking first: deleting files or folders (Remove-Item, rm, del), git reset, git checkout --, git clean, git push, or any command that touches paths outside this repository. Exception: you may delete files you created in the current session that were never committed (scratch/probe files). Everything else still requires asking.
 12. Never amend, rebase or rewrite commits that have already been pushed. Always create a new commit.
 13. Run related tests during development; run the full suite (including visual) once at the end.
 14. Never state numerical results (capacities, efficiencies, peak positions) in plans or reports unless they were computed from the data or copied from an approved validation report. If unknown, write 'to be computed'.
@@ -22,7 +22,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
    - NEVER run `uv run python -c` or scratch scripts that launch a browser or a Panel server. No inline -c browser scripts.
    - Browser checks ONLY as pytest tests marked `visual` (pytest-timeout 60 s applies).
    - Always close browser, context and Panel server in `finally` blocks.
-   - If any command runs longer than 90 s, stop it yourself and report.
+   - The 90 s limit applies to commands that show NO progress for 90 s (hangs). pytest runs are governed by the 60 s per-test timeout; do not stop a pytest run that is making progress.
 17. Domain rule: the user does not always import every technique of a sequence. Gaps in step numbering (e.g. 07 → 09) are normal. Linking must never require contiguous step numbers and must never warn about missing steps.
 18. Domain rule: Experiments in the same batch may share the same cell ID and even date and channel, yet be different experiments (e.g. B22 · ZQ6 with 1 M vs 1-3 M electrolyte). The varying part of the filename (concentration, composition, C-rate, ...) is free-form, may be absent, and must NEVER be interpreted or parsed into fields.
 19. Shell is Windows PowerShell 5.1: no `&&` (use `;` or separate commands), no grep/sed/cat (use Select-String, Get-Content), quote git args containing + or $ with single quotes.
