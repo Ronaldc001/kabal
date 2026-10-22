@@ -426,3 +426,41 @@ Computed by `scratch/lambda_study4.py` (exact NNLS solves, 49 values over 1e-10 
 - Peak comparison at GCV + 5 %: #0 has f_c of about 2.7e5, 4.6e4, 1.1e4, 3.1e3, 1.1e3, 272, 73, 20, 5.5, 1.6 and 0.40 Hz; #1 has 2.9e5, 4.4e4, 9.3e3, 1.2e3, 299, 70, 18, 5.0, 1.4 and 0.38 Hz. The slow peaks (below about 20 Hz) agree between the two spectra within about 10 % in f_c; the bands between 1e2 and 3e3 Hz are split differently (#0 P4 at 3.1e3 Hz is absent in #1). At 10 % the last peak sits at 0.05 Hz and is flagged "near measurement limit"; at 25 % a peak at 6e6 Hz (above the measured f_max) appears and is flagged. No physical meaning is attached to any peak.
 - Both spectra show 10-11 peaks spread over six decades, i.e. a nearly continuous distribution; the sensitivity curves (lambda/10, x10) remain the way to judge which peaks are stable.
 - Implementation: `LAMBDA_MIN = 1e-10`, `DEFAULT_N_LAMBDAS = 49`, criterion `gcvtol` ("GCV + tol") in the lambda selector, engine version 1.2 (old cached results are not reused). The criterion plot marks the GCV minimum, the lambda in use and a dashed line at min + 5 %. The default criterion stays GCV; GCV + tol is offered as a selectable option. Proposal: make it the default once confirmed.
+
+### 8.9 Decisions on 9ca473d: default GCV + 10 % and the peak robustness flag
+
+Decisions (user): the default lambda criterion is "GCV + tolerance" with a tolerance of 10 % (`GCV_TOLERANCE = 0.10`); plain GCV, mGCV, rGCV, L-curve and manual stay as options. Engine version 1.3.
+
+Robustness flag (`mark_robust`, derived on read from the stored dense curves, so no schema change): a peak is robust when, in BOTH the lambda/10 and the lambda*10 solution, a peak exists within +-0.25 decade of its tau (`ROBUST_TAU_DECADES = 0.25`) and the R of that peak is within 30 % of the peak's own R (`ROBUST_R_REL = 0.30`). Both thresholds are documented defaults, not derived values. It states stability against the regularisation only. In the plots robust peaks have solid markers and (single spectrum) labels; non-robust peaks are faded (opacity 0.35), unlabelled and say "unstable" in the hover; the near-limit marker still applies. Peak table in the card: "Robust" column; CSV: each `# peak` line ends with `robust = yes|no` and the header has a `robust_peak_rule` line.
+
+Report (computed by `scratch/robust_report.py`, default engine settings, C0 Auto resolved per spectrum; "fc" in Hz, R in Ohm):
+
+| spectrum | C0 | lambda | peaks total | robust |
+|---|---|---|---|---|
+| ZQ6 04 #0 | off | 1.8e-7 | 11 | 6 |
+| ZQ6 04 #1 | off | 1.8e-7 | 11 | 8 |
+| ZQ6 02 #0 | on | 1.0e-8 | 4 | 4 |
+| ZQ6 06 #0 | on | 1.0e-8 | 4 | 4 |
+| ZQ6 06 #1 | on | 1.0e-10 (not found: GCV minimum on the lower grid boundary) | 13 | 10 |
+| ZQ6 06 #2 | on | 1.8e-8 | 7 | 6 |
+| T02 06 #0 | on | 3.2e-7 | 11 | 6 |
+| T02 06 #1 | on | 5.6e-7 | 10 | 7 |
+| T02 06 #2 | on | 3.2e-7 | 12 | 5 |
+| T02 06 #3 | on | 1.0e-7 | 12 | 4 |
+| T02 06 #4 | on | 5.6e-8 | 8 | 6 |
+
+Robust peaks, tau/f_c/R (tau = 1/(2 pi f_c)):
+
+- ZQ6 04 #0: P1 6.11e-7 s / 2.61e5 Hz / 1.59; P2 3.64e-6 s / 4.37e4 Hz / 1.68; P3 1.49e-5 s / 1.07e4 Hz / 1.54; P8 0.0276 s / 5.77 Hz / 14.1; P9 0.103 s / 1.55 Hz / 21.4; P10 0.402 s / 0.396 Hz / 24.
+- ZQ6 04 #1: P1 5.83e-7 s / 2.73e5 Hz / 1.54; P2 3.82e-6 s / 4.17e4 Hz / 1.67; P3 1.8e-5 s / 8.83e3 Hz / 1.76; P4 1.18e-4 s / 1.35e3 Hz / 2.0; P7 0.0074 s / 21.5 Hz / 7.05; P8 0.0276 s / 5.77 Hz / 13.5; P9 0.103 s / 1.55 Hz / 23; P10 0.402 s / 0.396 Hz / 26.4.
+- ZQ6 02 #0: P1 5.85e-3 s / 27.2 Hz / 9.99; P2 0.0208 s / 7.65 Hz / 14.6; P3 0.0852 s / 1.87 Hz / 18.3; P4 0.442 s / 0.36 Hz / 40.8.
+- ZQ6 06 #0: P1 0.0118 s / 13.4 Hz / 28.6; P2 0.0383 s / 4.15 Hz / 42.7; P3 0.136 s / 1.17 Hz / 69.8; P4 0.559 s / 0.285 Hz / 125.
+- ZQ6 06 #1 (lambda on the grid boundary, read with care): P1 5.56e-7 s / 2.86e5 Hz / 2.89; P2 2.88e-6 s / 5.52e4 Hz / 3.81; P6 1.98e-4 s / 803 Hz / 8.1; P7 5.84e-4 s / 272 Hz / 9.56; P8 1.5e-3 s / 106 Hz / 10.8; P9 4.21e-3 s / 37.8 Hz / 15.8; P10 0.0124 s / 12.8 Hz / 21.7; P11 0.0402 s / 3.96 Hz / 31.7; P12 0.136 s / 1.17 Hz / 51; P13 0.559 s / 0.285 Hz / 89.5.
+- ZQ6 06 #2: P1 5.83e-7 s / 2.73e5 Hz / 3.0; P2 3.02e-6 s / 5.27e4 Hz / 4.03; P4 9.81e-3 s / 16.2 Hz / 17.7; P5 0.0318 s / 5.01 Hz / 24.8; P6 0.118 s / 1.34 Hz / 38; P7 0.509 s / 0.313 Hz / 63.5.
+- T02 06 #0: P2 5.56e-7 s / 2.86e5 Hz / 2.48; P3 2.88e-6 s / 5.52e4 Hz / 4.7; P4 1.42e-5 s / 1.12e4 Hz / 9.77; P9 0.124 s / 1.28 Hz / 21.5; P10 0.485 s / 0.328 Hz / 31.5; P11 2.64 s / 0.0604 Hz / 57.5 (near limit).
+- T02 06 #1: P2 5.56e-7 s / 2.86e5 Hz / 2.46; P4 1.03e-4 s / 1.55e3 Hz / 12; P5 4.84e-4 s / 329 Hz / 12.1; P6 2.18e-3 s / 73 Hz / 13.2; P8 0.118 s / 1.34 Hz / 21.1; P9 0.485 s / 0.328 Hz / 30.2; P10 2.52 s / 0.0633 Hz / 53.2 (near limit).
+- T02 06 #2: P2 5.3e-7 s / 3.0e5 Hz / 2.47; P3 2.75e-6 s / 5.79e4 Hz / 4.46; P10 0.136 s / 1.17 Hz / 22.3; P11 0.533 s / 0.298 Hz / 30.1; P12 2.64 s / 0.0604 Hz / 50.7 (near limit).
+- T02 06 #3: P1 5.3e-7 s / 3.0e5 Hz / 2.34; P10 0.136 s / 1.17 Hz / 23.4; P11 0.533 s / 0.298 Hz / 32.2; P12 2.9 s / 0.0549 Hz / 57.3 (near limit).
+- T02 06 #4: P1 5.06e-7 s / 3.15e5 Hz / 2.3; P2 2.5e-6 s / 6.36e4 Hz / 3.96; P4 9.81e-3 s / 16.2 Hz / 20.1; P5 0.0366 s / 4.35 Hz / 23.3; P6 0.13 s / 1.22 Hz / 26.9; P7 0.533 s / 0.298 Hz / 37.
+
+Observations (no physical interpretation attached): on ZQ6 04 #0 and #1 the 10 % tolerance gives the same lambda (1.8e-7) and the same peak count (11); robust peaks appear in both at about 0.4, 1.55 and 5.8 Hz (R within 4 %, 7 % and 10 % of each other) and at the three high-frequency peaks (about 2.7e5, 4.2e4 and 1e4 Hz). The T02 06 spectra share robust peaks near 1.2-1.3 Hz and 0.3 Hz and one flagged near-limit peak at about 0.06 Hz. ZQ6 06 #1 has the GCV minimum on the lower grid boundary, so its flag set is for the least-regularised solution of the grid.

@@ -53,7 +53,7 @@ class KKOptions:
 class DRTOptions:
     """DRT settings (defaults give the one-click behaviour)."""
 
-    lambda_mode: str = "gcv"
+    lambda_mode: str = "gcvtol"
     lam: float | None = None
     same_lambda: bool = True
     method: str = "tr_rbf"

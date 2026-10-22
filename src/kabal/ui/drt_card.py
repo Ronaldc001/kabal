@@ -36,7 +36,7 @@ from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
 
-LAMBDA_MODE_LABELS = {"GCV": "gcv", "GCV + tol": "gcvtol", "mGCV": "mgcv", "rGCV": "rgcv", "L-curve": "lcurve", "Manual": "manual"}
+LAMBDA_MODE_LABELS = {"GCV + tol": "gcvtol", "GCV": "gcv", "mGCV": "mgcv", "rGCV": "rgcv", "L-curve": "lcurve", "Manual": "manual"}
 SAME_LAMBDA_TIP = (
     "Use one regularisation parameter (the median of the per-spectrum optima) for every shown spectrum. "
     "Different lambdas smooth spectra differently, which creates apparent peak shifts between cycles."
@@ -85,13 +85,14 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
     if peaks:
         pk = "".join(
             f"<tr><td>{p.label}</td><td>{p.tau_s:.3g}</td><td>{format_measured_freq(p.f_c_Hz)}</td>"
-            f"<td>{p.r_peak_Ohm:.3g}</td><td>{'near limit' if p.near_limit else ''}</td></tr>"
+            f"<td>{p.r_peak_Ohm:.3g}</td><td>{'yes' if p.robust else 'no' if p.robust is not None else ''}</td>"
+            f"<td>{'near limit' if p.near_limit else ''}</td></tr>"
             for p in peaks
         )
         peak_tbl = (
             "<div style='font-weight:600; margin:8px 0 2px 0;'>Peaks</div>"
             "<table style='font-size:12px; border-collapse:collapse;'><tr><th>Peak</th><th>τ (s)</th>"
-            f"<th>f<sub>c</sub></th><th>R (Ω)</th><th></th></tr>{pk}</table>"
+            f"<th>f<sub>c</sub></th><th>R (Ω)</th><th>Robust</th><th></th></tr>{pk}</table>"
         )
     else:
         peak_tbl = "<div style='margin-top:8px; color:#5b5e64;'>No peaks above the prominence threshold.</div>"
@@ -173,7 +174,7 @@ class DRTCard:
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=(0, 0, 0, 0))
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
 
-        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV", width=110, margin=0)
+        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", width=110, margin=0)
         self.lambda_input = pn.widgets.TextInput(name="λ (e.g. 3e-5)", placeholder="3e-5", width=120, visible=False, margin=0)
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(18, 0, 0, 0))

@@ -37,7 +37,7 @@ class CompareDRTCard:
 
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=0)
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
-        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV", width=110, margin=0)
+        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", width=110, margin=0)
         self.lambda_input = pn.widgets.TextInput(name="λ", placeholder="e.g. 1e-4", width=90, visible=False, margin=0)
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, margin=(18, 0, 0, 0))

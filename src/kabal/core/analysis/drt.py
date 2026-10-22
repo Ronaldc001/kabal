@@ -71,7 +71,12 @@ LAMBDA_CRITERIA = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve")
 #: "GCV + tolerance": the largest lambda (above the GCV minimum) whose GCV is within this fraction of the
 #: minimum. GCV is nearly flat at small lambda, so its argmin is poorly determined; the tolerance rule
 #: takes the smoothest solution that is statistically indistinguishable from it.
-GCV_TOLERANCE = 0.05
+GCV_TOLERANCE = 0.10
+
+#: Documented defaults of the peak robustness flag: a matching peak must exist within this many decades
+#: of tau in both the lambda/10 and the lambda*10 solution, and its R must agree within this fraction.
+ROBUST_TAU_DECADES = 0.25
+ROBUST_R_REL = 0.30
 
 #: [ASSUMPTION] stabilisation parameter of modified GCV (phi > 1 favours smoother solutions).
 MGCV_PHI = 2.0
@@ -313,7 +318,7 @@ class LambdaSelection:
 
 def select_lambda(
     problem: DRTProblem,
-    criterion: str = "gcv",
+    criterion: str = "gcvtol",
     n_lambdas: int = DEFAULT_N_LAMBDAS,
     lam_min: float = LAMBDA_MIN,
     lam_max: float = LAMBDA_MAX,
@@ -367,6 +372,8 @@ class DRTPeak:
     f_c_Hz: float
     r_peak_Ohm: float
     near_limit: bool
+    #: True/False when the lambda/10 and lambda*10 curves are available (see ``mark_robust``), else None.
+    robust: bool | None = None
 
 
 def derive_peaks(
@@ -406,6 +413,36 @@ def derive_peaks(
     return out
 
 
+def mark_robust(
+    peaks: list[DRTPeak],
+    tau: np.ndarray,
+    gamma_div10: np.ndarray,
+    gamma_x10: np.ndarray,
+    f_min_hz: float,
+    f_max_hz: float,
+) -> list[DRTPeak]:
+    """Set ``robust`` on each peak from the lambda/10 and lambda*10 solutions.
+
+    A peak is robust when each of the two sensitivity curves has a peak within ``ROBUST_TAU_DECADES`` of
+    its tau and the R of that peak is within ``ROBUST_R_REL`` of the peak's own R. A statement about
+    stability against the regularisation only, not about physical meaning.
+    """
+    others = [derive_peaks(tau, g, f_min_hz, f_max_hz) for g in (gamma_div10, gamma_x10)]
+    for p in peaks:
+        ok = True
+        for cand in others:
+            near = [c for c in cand if abs(math.log10(c.tau_s / p.tau_s)) <= ROBUST_TAU_DECADES]
+            if not near:
+                ok = False
+                break
+            best = min(near, key=lambda c: abs(math.log10(c.tau_s / p.tau_s)))
+            if p.r_peak_Ohm <= 0 or abs(best.r_peak_Ohm - p.r_peak_Ohm) / p.r_peak_Ohm > ROBUST_R_REL:
+                ok = False
+                break
+        p.robust = ok
+    return peaks
+
+
 @dataclass
 class DRTResult:
     """Outcome of a DRT run. ``tau``/``gamma`` are the dense curve stored and plotted."""
@@ -438,7 +475,10 @@ class DRTResult:
 
     def peaks(self) -> list[DRTPeak]:
         """Peaks derived on read from the stored dense curve."""
-        return derive_peaks(self.tau, self.gamma, self.f_min_hz, self.f_max_hz)
+        peaks = derive_peaks(self.tau, self.gamma, self.f_min_hz, self.f_max_hz)
+        if self.gamma_div10 is not None and self.gamma_x10 is not None:
+            mark_robust(peaks, self.tau, self.gamma_div10, self.gamma_x10, self.f_min_hz, self.f_max_hz)
+        return peaks
 
 
 def _fit_residuals(problem: DRTProblem, sol: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -458,7 +498,7 @@ def run_drt(
     c0_mode: str = "auto",
     c0_info: dict[str, Any] | None = None,
     method: str = "tr_rbf",
-    lambda_mode: str = "gcv",
+    lambda_mode: str = "gcvtol",
     lam: float | None = None,
     n_lambdas: int = DEFAULT_N_LAMBDAS,
     sensitivity: bool = True,

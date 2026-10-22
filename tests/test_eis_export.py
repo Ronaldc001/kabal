@@ -77,7 +77,8 @@ def test_drt_csv_header_and_columns(tmp_path: Path) -> None:
             "tau = 1/(2*pi*f_c)", "source_file: run_PEIS_C01.mpr", f"source_sha256: {SHA}", "lambda:", "lambda_criterion:",
             "series_c0:", "R_inf_Ohm:", "L0_H:", "excluded_points: 0", "kk_exclusion_threshold_pct: none", "kk_settings:",
             "engine: native", "sensitivity", "peak P1:", "rbf_epsilon:", "frequency_range_Hz:",
-            "lambda_search_criterion: GCV", "lambda_criterion_constants: none",
+            "lambda_search_criterion: GCV + 10 % tolerance", "lambda_criterion_constants: none",
+            "robust_peak_rule:", ", robust = ",
         ):  # fmt: skip
             assert needle in joined, needle
         assert header == ["tau_s,f_c_Hz,gamma_Ohm,gamma_lambda_div10_Ohm,gamma_lambda_x10_Ohm"]

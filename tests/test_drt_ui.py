@@ -82,7 +82,7 @@ def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -
     try:
         assert card.hint.visible and not card.pane.visible
         assert "Not computed" in card.status.object
-        assert card.mode_btn.value == "All" and card.lambda_sel.value == "GCV"
+        assert card.mode_btn.value == "All" and card.lambda_sel.value == "GCV + tol"
         assert card.same_lambda_chk.value and card.same_lambda_chk.visible  # >1 spectra shown, default ON
         assert card.same_lambda_tip.visible and "median" in card.same_lambda_tip.value
 
@@ -364,3 +364,21 @@ def test_drt_ranges_come_from_the_shown_spectra_only() -> None:
     assert only_small.layout.yaxis.range[1] < 2.0 < both.layout.yaxis.range[1]
     assert only_small.layout.xaxis.range[0] > both.layout.xaxis.range[0]
     assert [t.name for t in only_small.data if t.showlegend is not False and t.name] == ["small"]
+
+
+def test_unstable_peaks_are_faded_and_labelled_in_hover() -> None:
+    from kabal.core.analysis.drt import DRTPeak
+    from kabal.ui.eis_analysis_plots import build_drt_figure, peak_hover
+
+    tau = np.logspace(-6, 0, 200)
+    gam = np.exp(-(np.log10(tau / 1e-4) ** 2) / 0.05) + np.exp(-(np.log10(tau / 1e-2) ** 2) / 0.05)
+    peaks = [
+        DRTPeak("P1", 1e-4, 1591.5, 1.0, False, robust=True),
+        DRTPeak("P2", 1e-2, 15.9, 1.0, False, robust=False),
+    ]
+    fig = build_drt_figure([{"label": "A", "tau": tau, "gamma": gam, "peaks": peaks, "color": "#0072B2"}], show_sensitivity=False)
+    pk = [t for t in fig.data if t.mode in ("markers", "markers+text") and t.x is not None and len(t.x) == 1 and t.y[0] is not None]
+    by_x = {float(t.x[0]): t for t in pk}
+    assert by_x[1e-4].opacity == 1.0 and by_x[1e-4].text == ("P1",)
+    assert by_x[1e-2].opacity < 0.5 and by_x[1e-2].text is None
+    assert "unstable" in peak_hover(peaks[1]) and "unstable" not in peak_hover(peaks[0])

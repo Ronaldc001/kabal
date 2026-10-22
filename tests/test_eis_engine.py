@@ -335,3 +335,41 @@ def test_default_lambda_grid_and_smooth_gcv_curve() -> None:
     steps = np.abs(np.diff(np.log10(sel.values)))
     assert steps.max() < 0.5, f"GCV zig-zags: largest step {steps.max():.2f} decades"
     assert sel.lam == pytest.approx(float(sel.grid[int(np.argmin(sel.values))]))
+
+def _gauss(tau: np.ndarray, centre: float, height: float, width: float = 0.15) -> np.ndarray:
+    return height * np.exp(-((np.log10(tau / centre)) ** 2) / (2 * width**2))
+
+
+def test_robust_peak_rule_thresholds() -> None:
+    tau = np.logspace(-6, 1, 400)
+    centre = _gauss(tau, 1e-4, 1.0) + _gauss(tau, 1e-2, 1.0) + _gauss(tau, 1e0, 1.0)
+    # lambda/10 and lambda*10: peak 1 shifted by 0.2 decade (kept), peak 2 missing in lambda*10 (lost),
+    # peak 3 present but with a third of the area (R differs by far more than 30 %)
+    lo = _gauss(tau, 10**-3.8, 1.0) + _gauss(tau, 1e-2, 1.0) + _gauss(tau, 1e0, 1.0)
+    hi = _gauss(tau, 10**-4.2, 1.0) + _gauss(tau, 1e0, 0.3)
+    peaks = derive_peaks(tau, centre, 1e-3, 1e8)
+    assert [p.robust for p in peaks] == [None, None, None]
+    drt_mod.mark_robust(peaks, tau, lo, hi, 1e-3, 1e8)
+    assert [p.robust for p in peaks] == [True, False, False]
+    # a shift beyond 0.25 decade is not robust
+    far = _gauss(tau, 10**-3.6, 1.0) + _gauss(tau, 1e-2, 1.0) + _gauss(tau, 1e0, 1.0)
+    p2 = drt_mod.mark_robust(derive_peaks(tau, centre, 1e-3, 1e8), tau, far, far, 1e-3, 1e8)
+    assert [p.robust for p in p2] == [False, True, True]
+    assert drt_mod.ROBUST_TAU_DECADES == 0.25 and drt_mod.ROBUST_R_REL == 0.30
+
+
+def test_result_peaks_carry_robust_flag_only_with_sensitivity() -> None:
+    f = np.logspace(-1, 6, 61)
+    z_re, z_im = synthetic("RC_plus_L", f)
+    with_sens = engine.run_drt(f, z_re, z_im, c0_used=False, lambda_mode="manual", lam=1e-4, sensitivity=True)
+    without = engine.run_drt(f, z_re, z_im, c0_used=False, lambda_mode="manual", lam=1e-4, sensitivity=False)
+    assert all(p.robust is not None for p in with_sens.peaks())
+    assert all(p.robust is None for p in without.peaks())
+
+
+def test_gcv_tolerance_default_is_ten_percent_and_default_criterion() -> None:
+    import inspect
+
+    assert drt_mod.GCV_TOLERANCE == 0.10
+    assert inspect.signature(drt_mod.select_lambda).parameters["criterion"].default == "gcvtol"
+    assert inspect.signature(drt_mod.run_drt).parameters["lambda_mode"].default == "gcvtol"

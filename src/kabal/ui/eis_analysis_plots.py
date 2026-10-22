@@ -196,6 +196,8 @@ SENSITIVITY_TOOLTIP = "Where all three curves agree the peak is robust; where th
 def peak_hover(peak: DRTPeak) -> str:
     """Hover text of one peak (tau, f_c, R, near-limit flag)."""
     flag = "<br><i>near measurement limit</i>" if peak.near_limit else ""
+    if peak.robust is False:
+        flag += "<br><i>unstable (not reproduced at λ/10 and λ×10)</i>"
     return (
         f"<b>{peak.label}</b><br>τ = {peak.tau_s:.3g} s<br>f<sub>c</sub> = {format_measured_freq(peak.f_c_Hz)}"
         f"<br>R = {peak.r_peak_Ohm:.3g} Ω{flag}"
@@ -261,11 +263,13 @@ def build_drt_figure(
         if show_peaks:
             for p in it.get("peaks") or []:
                 y_p = float(np.interp(math.log10(p.tau_s), np.log10(tau), gam))
+                unstable = p.robust is False
                 fig.add_trace(
                     go.Scatter(
-                        x=[p.tau_s], y=[y_p], mode="markers+text" if single else "markers",
-                        text=[p.label] if single else None, textposition="top center",
+                        x=[p.tau_s], y=[y_p], mode="markers+text" if single and not unstable else "markers",
+                        text=[p.label] if single and not unstable else None, textposition="top center",
                         textfont={"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX, "color": color},
+                        opacity=0.35 if unstable else 1.0,
                         marker={"size": 9, "color": color, "symbol": "diamond-open" if p.near_limit else "diamond",
                                 "line": {"width": 1.6, "color": color}},
                         legendgroup=it["label"], showlegend=False,

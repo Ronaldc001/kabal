@@ -22,11 +22,17 @@ from typing import Any
 
 import numpy as np
 
-from kabal.core.analysis.drt import criterion_constants_note, fc_from_tau
+from kabal.core.analysis.drt import (
+    GCV_TOLERANCE,
+    ROBUST_R_REL,
+    ROBUST_TAU_DECADES,
+    criterion_constants_note,
+    fc_from_tau,
+)
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
 
-CRITERION_NAMES = {"gcv": "GCV", "gcvtol": "GCV + 5 % tolerance", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
+CRITERION_NAMES = {"gcv": "GCV", "gcvtol": f"GCV + {GCV_TOLERANCE * 100:g} % tolerance", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -77,6 +83,10 @@ def drt_csv(
         f"# lambda_criterion: {CRITERION_NAMES.get(r.lambda_criterion, r.lambda_criterion)}",
         f"# lambda_found_inside_search_range: {str(bool(r.lambda_found)).lower()}",
         f"# lambda_search_criterion: {CRITERION_NAMES.get(search_crit, search_crit)}",
+        (
+            f"# robust_peak_rule: a matching peak within {ROBUST_TAU_DECADES:g} decade of tau in both the lambda/10 and "
+            f"lambda*10 solutions with R within {ROBUST_R_REL * 100:g} % (documented defaults)"
+        ),
         f"# lambda_criterion_constants: {note or 'none (GCV, L-curve and manual lambda have no tuning constant)'}",
         f"# series_c0: {c0}; mode {r.c0_mode}",
         f"# R_inf_Ohm: {_fmt(r.r_inf)}",
@@ -97,6 +107,7 @@ def drt_csv(
         lines.append(
             f"# peak {p.label}: tau_s = {_fmt(p.tau_s)}, f_c_Hz = {_fmt(p.f_c_Hz)}, R_Ohm = {_fmt(p.r_peak_Ohm)}"
             + (", near measurement limit" if p.near_limit else "")
+            + f", robust = {'yes' if p.robust else 'no' if p.robust is not None else 'n/a'}"
         )
     lo = r.gamma_div10 if r.gamma_div10 is not None else np.full_like(r.gamma, np.nan)
     hi = r.gamma_x10 if r.gamma_x10 is not None else np.full_like(r.gamma, np.nan)

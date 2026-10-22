@@ -23,7 +23,7 @@ from kabal.core.analysis.drt import DRTResult
 from kabal.core.analysis.lin_kk import KKResult
 
 ENGINE_NAME = "native"
-ENGINE_VERSION = "1.2"  # 1.2: lambda grid 1e-10..1e2 (49 values), GCV + tolerance; 1.1: exact NNLS solver
+ENGINE_VERSION = "1.3"  # 1.3: GCV + tolerance (10 %) is the default; 1.2: lambda grid 1e-10..1e2 (49 values), GCV + tolerance; 1.1: exact NNLS solver
 
 KK_THRESHOLD_CHOICES = (0.5, 1.0, 2.0, 5.0)
 DEFAULT_KK_THRESHOLD_PCT = 1.0
