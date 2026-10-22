@@ -256,6 +256,30 @@ def test_criterion_figure_marks_own_minimum_and_lambda_in_use() -> None:
     assert fig2.data[-1].x[0] == pytest.approx(common)
     assert "in use" in fig2.layout.title.text and "common" in fig2.layout.title.text
 
+
+def test_criterion_figure_gcv_tolerance_marks_minimum_and_threshold() -> None:
+    from kabal.core.analysis.drt import GCV_TOLERANCE
+    from kabal.ui.eis_analysis_plots import build_criterion_figure
+
+    f = np.logspace(-1, 6, 41)
+    w = 2 * np.pi * f
+    z = 10.0 + 50.0 / (1 + 1j * w * 0.01)
+    rng = np.random.default_rng(5)
+    res = engine.run_drt(
+        f, z.real * (1 + rng.normal(0, 0.003, len(f))), z.imag * (1 + rng.normal(0, 0.003, len(f))),
+        c0_mode="off", lambda_mode="gcvtol", sensitivity=False,
+    )  # fmt: skip
+    vals = np.asarray(res.criterion_values)
+    k = int(np.argmin(vals))
+    assert res.lambda_criterion == "gcvtol" and res.lam >= float(res.lambda_grid[k])
+    fig = build_criterion_figure(res, res.lam, "tol")
+    names = [t.name for t in fig.data]
+    assert "λ in use" in names
+    if res.lam > float(res.lambda_grid[k]):
+        assert fig.data[names.index("GCV minimum")].x[0] == pytest.approx(float(res.lambda_grid[k]))
+        assert "common" not in fig.layout.title.text
+    assert fig.layout.shapes[0].y0 == pytest.approx(float(vals[k]) * (1 + GCV_TOLERANCE))
+
 def test_kk_controls_in_drt_card_share_state_with_eis_options(tmp_path: Path, count_runs) -> None:
     db, catalog, view, spectra = _setup(tmp_path, n_spectra=1, outlier=True)
     card, panel = view._drt_card, view._kk_panel

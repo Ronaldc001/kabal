@@ -31,7 +31,7 @@ from kabal.storage.catalog import CatalogManager
 logger = logging.getLogger(__name__)
 
 HASH_VERSION = 1
-LAMBDA_MODES = ("gcv", "mgcv", "rgcv", "lcurve", "manual")
+LAMBDA_MODES = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve", "manual")
 
 
 @dataclass(frozen=True)

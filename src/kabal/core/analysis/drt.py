@@ -63,10 +63,15 @@ import numpy as np
 from scipy import optimize, signal
 from scipy.linalg import toeplitz
 
-LAMBDA_MIN = 1e-8
+LAMBDA_MIN = 1e-10
 LAMBDA_MAX = 1e2
-DEFAULT_N_LAMBDAS = 41
-LAMBDA_CRITERIA = ("gcv", "mgcv", "rgcv", "lcurve")
+DEFAULT_N_LAMBDAS = 49  # 4 per decade
+LAMBDA_CRITERIA = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve")
+
+#: "GCV + tolerance": the largest lambda (above the GCV minimum) whose GCV is within this fraction of the
+#: minimum. GCV is nearly flat at small lambda, so its argmin is poorly determined; the tolerance rule
+#: takes the smoothest solution that is statistically indistinguishable from it.
+GCV_TOLERANCE = 0.05
 
 #: [ASSUMPTION] stabilisation parameter of modified GCV (phi > 1 favours smoother solutions).
 MGCV_PHI = 2.0
@@ -284,6 +289,15 @@ def _lcurve_curvature(log_lam: np.ndarray, res_norm: np.ndarray, rough: np.ndarr
     return kappa
 
 
+def gcv_tolerance_index(gcv: np.ndarray, i_min: int, tol: float = GCV_TOLERANCE) -> int:
+    """Index of the largest lambda of the contiguous run above ``i_min`` with GCV <= (1 + tol) * min."""
+    limit = gcv[i_min] * (1.0 + tol)
+    i = i_min
+    while i + 1 < len(gcv) and gcv[i + 1] <= limit:
+        i += 1
+    return i
+
+
 @dataclass
 class LambdaSelection:
     """Outcome of the lambda search on one spectrum."""
@@ -323,9 +337,12 @@ def select_lambda(
         found = bool(np.isfinite(interior[idx]) and 0 < idx < len(grid) - 1)
         direction = "max"
     else:
-        values = np.array([c[criterion] for c in crit])
+        values = np.array([c["gcv" if criterion == "gcvtol" else criterion] for c in crit])
         idx = int(np.argmin(values))
         found = 0 < idx < len(grid) - 1 and bool(np.isfinite(values[idx]))
+        if criterion == "gcvtol" and found:
+            idx = gcv_tolerance_index(values, idx, GCV_TOLERANCE)
+            found = idx < len(grid) - 1
         direction = "min"
     return LambdaSelection(criterion, float(grid[idx]), found, grid, values, direction, sols[idx])
 
@@ -453,7 +470,7 @@ def run_drt(
     Args:
         freq, z_re, z_im: spectrum (Hz, Ohm, Ohm; z_im negative for capacitive systems).
         c0_used: resolved series-capacitance decision (see ``lin_kk.run_lin_kk``).
-        lambda_mode: ``"gcv" | "mgcv" | "rgcv" | "lcurve"`` (search) or ``"manual"`` (``lam``).
+        lambda_mode: ``"gcv" | "gcvtol" | "mgcv" | "rgcv" | "lcurve"`` (search) or ``"manual"`` (``lam``).
         sensitivity: also compute gamma at lambda/10 and lambda*10.
         problem: pre-built system to reuse (must match the data and ``c0_used``).
     """

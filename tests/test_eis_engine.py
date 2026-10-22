@@ -204,6 +204,23 @@ def test_lambda_criteria_and_boundary() -> None:
         seen[crit] = sel.lam
     # modified GCV penalises dof more -> never a smaller lambda than GCV
     assert seen["mgcv"] >= seen["gcv"]
+    assert seen["gcvtol"] >= seen["gcv"]
+
+
+def test_gcv_tolerance_rule() -> None:
+    gcv = np.array([5.0, 1.0, 1.01, 1.04, 1.06, 1.02, 2.0])
+    # the run above the minimum stops at the first value outside +5 % (index 4), later dips do not count
+    assert drt_mod.gcv_tolerance_index(gcv, 1, 0.05) == 3
+    assert drt_mod.gcv_tolerance_index(gcv, 1, 0.0) == 1
+    assert drt_mod.gcv_tolerance_index(gcv, 1, 0.10) == 5
+    prob = _noisy_rc_problem()
+    sel_min = drt_mod.select_lambda(prob, "gcv")
+    sel_tol = drt_mod.select_lambda(prob, "gcvtol")
+    np.testing.assert_allclose(sel_tol.values, sel_min.values)
+    i_min = int(np.argmin(sel_min.values))
+    i_tol = int(np.argmin(np.abs(sel_tol.grid - sel_tol.lam)))
+    assert i_tol >= i_min
+    assert sel_tol.values[i_tol] <= sel_min.values[i_min] * (1 + drt_mod.GCV_TOLERANCE) + 1e-15
 
 
 def test_sensitivity_curves_and_near_limit_flag() -> None:
@@ -311,10 +328,10 @@ def test_solver_satisfies_nnls_optimality_conditions(lam: float) -> None:
 
 
 def test_default_lambda_grid_and_smooth_gcv_curve() -> None:
-    assert drt_mod.DEFAULT_N_LAMBDAS == 41 and drt_mod.LAMBDA_MIN == 1e-8 and drt_mod.LAMBDA_MAX == 1e2
+    assert drt_mod.DEFAULT_N_LAMBDAS == 49 and drt_mod.LAMBDA_MIN == 1e-10 and drt_mod.LAMBDA_MAX == 1e2
     prob = _noisy_rc_problem()
     sel = drt_mod.select_lambda(prob, "gcv")
-    assert len(sel.grid) == 41 and sel.grid[0] == pytest.approx(1e-8) and sel.grid[-1] == pytest.approx(1e2)
+    assert len(sel.grid) == 49 and sel.grid[0] == pytest.approx(1e-10) and sel.grid[-1] == pytest.approx(1e2)
     steps = np.abs(np.diff(np.log10(sel.values)))
     assert steps.max() < 0.5, f"GCV zig-zags: largest step {steps.max():.2f} decades"
     assert sel.lam == pytest.approx(float(sel.grid[int(np.argmin(sel.values))]))

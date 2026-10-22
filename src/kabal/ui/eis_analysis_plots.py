@@ -13,7 +13,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from kabal.core.analysis.drt import DRTPeak, DRTResult
+from kabal.core.analysis.drt import GCV_TOLERANCE, DRTPeak, DRTResult
 from kabal.core.analysis.eis import format_measured_freq
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
@@ -29,7 +29,7 @@ from kabal.ui.plot_style import (
 )
 
 _LOG_2PI = math.log10(2.0 * math.pi)
-CRITERION_LABELS = {"gcv": "GCV", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "Manual"}
+CRITERION_LABELS = {"gcv": "GCV", "gcvtol": "GCV + tol", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "Manual"}
 
 
 def _axis(show_grid: bool, **extra: Any) -> dict[str, Any]:
@@ -367,13 +367,21 @@ def build_criterion_figure(
         k = int(np.argmax(vals_f) if is_curv else np.argmin(vals_f))
         own_lam, own_val = float(lam_f[k]), float(vals_f[k])
         differs = abs(math.log10(chosen_lambda) - math.log10(own_lam)) > 1e-9
+        is_tol = search.lambda_criterion == "gcvtol"
         if differs:
             fig.add_trace(
                 go.Scatter(
-                    x=[own_lam], y=[own_val], mode="markers", name="own optimum",
+                    x=[own_lam], y=[own_val], mode="markers", name="GCV minimum" if is_tol else "own optimum",
                     marker={"size": 11, "symbol": "circle-open", "line": {"width": 2, "color": "#009E73"}, "color": "#009E73"},
-                    hovertemplate=f"optimum of this spectrum: λ = {own_lam:.2g}<extra></extra>",
+                    hovertemplate=(f"GCV minimum: λ = {own_lam:.2g}" if is_tol else f"optimum of this spectrum: λ = {own_lam:.2g}")
+                    + "<extra></extra>",
                 )
+            )  # fmt: skip
+        if is_tol:
+            fig.add_hline(
+                y=own_val * (1.0 + GCV_TOLERANCE), line={"color": "#6b7280", "width": 1, "dash": "dash"},
+                annotation_text=f"min + {GCV_TOLERANCE * 100:g} %", annotation_position="top left",
+                annotation_font={"size": 10, "color": "#6b7280"},
             )  # fmt: skip
         y_at = float(np.interp(math.log10(chosen_lambda), np.log10(lam_f), vals_f))
         fig.add_trace(
@@ -384,7 +392,7 @@ def build_criterion_figure(
             )
         )  # fmt: skip
     note = lambda_readout(search)
-    if differs:
+    if differs and search.lambda_criterion != "gcvtol":
         note += f" · in use: {chosen_lambda:.2g} (common)"
     fig.update_layout(
         template="simple_white", plot_bgcolor="#ffffff", paper_bgcolor="#ffffff",

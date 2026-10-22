@@ -406,3 +406,23 @@ What that lambda means for the result (#0, exact solves): 11 peaks at lambda <= 
 - **J** The DRT card has the KK threshold selector, the Exclude toggle (one shared state with the EIS card options), `N of M points used` and a `view residuals` link; changing threshold or exclusion recomputes the DRT when it has been computed (cached per input hash). The expanded view shows the KK residual plot next to the DRT plot.
 - **K** `GEMINI.md` rule 21.
 Visual evidence (all read from the DOM / figure by `tests/test_visual_drt.py`; images in `test-artifacts/`): `layout_1280_library_open.png`, `layout_1280_library_closed.png`, `layout_1903_library_open.png`, `layout_1903_library_closed.png`, `eis_controls_1903.png`, `eis_controls_1280.png`, `drt_criterion.png`, `drt_expanded_kk.png`.
+
+### 8.8 Item-A follow-up: grid to 1e-10 and "GCV + tolerance" (ZQ6 `04_PEIS` #0 and #1)
+
+Computed by `scratch/lambda_study4.py` (exact NNLS solves, 49 values over 1e-10 ... 1e2, 4 per decade; 1.2-1.3 s per spectrum, C0 off for both).
+
+- GCV is a plateau at small lambda: from 1e-10 to about 3e-8 it stays within 0.6 % of its minimum on both spectra. The argmin is therefore poorly determined: 1.8e-8 on #0 and 5.6e-10 on #1, a factor of 30 apart for a GCV difference below 0.6 %. With the 1e-8 lower bound of the previous grid, #1 would have had its optimum on or near the boundary.
+- Rule "GCV + tolerance": take the largest lambda of the contiguous run above the GCV minimum whose GCV is at most (1 + tol) times the minimum (`GCV_TOLERANCE = 0.05`).
+
+| tol | lambda #0 | lambda #1 | peaks #0 / #1 |
+|---|---|---|---|
+| 0 (GCV minimum) | 1.8e-8 | 5.6e-10 | 11 / 12 |
+| 2 % | 5.6e-8 | 3.2e-8 | 11 / 10 |
+| 5 % | 1.0e-7 | 5.6e-8 | 11 / 10 |
+| 10 % | 1.8e-7 | 1.8e-7 | 11 / 11 |
+| 25 % | 1.8e-6 | 1.0e-6 | 10 / 10 |
+
+- With the tolerance the two spectra get lambdas within a factor 2 (5 %) instead of 30, and the GCV loss is at most 5 %.
+- Peak comparison at GCV + 5 %: #0 has f_c of about 2.7e5, 4.6e4, 1.1e4, 3.1e3, 1.1e3, 272, 73, 20, 5.5, 1.6 and 0.40 Hz; #1 has 2.9e5, 4.4e4, 9.3e3, 1.2e3, 299, 70, 18, 5.0, 1.4 and 0.38 Hz. The slow peaks (below about 20 Hz) agree between the two spectra within about 10 % in f_c; the bands between 1e2 and 3e3 Hz are split differently (#0 P4 at 3.1e3 Hz is absent in #1). At 10 % the last peak sits at 0.05 Hz and is flagged "near measurement limit"; at 25 % a peak at 6e6 Hz (above the measured f_max) appears and is flagged. No physical meaning is attached to any peak.
+- Both spectra show 10-11 peaks spread over six decades, i.e. a nearly continuous distribution; the sensitivity curves (lambda/10, x10) remain the way to judge which peaks are stable.
+- Implementation: `LAMBDA_MIN = 1e-10`, `DEFAULT_N_LAMBDAS = 49`, criterion `gcvtol` ("GCV + tol") in the lambda selector, engine version 1.2 (old cached results are not reused). The criterion plot marks the GCV minimum, the lambda in use and a dashed line at min + 5 %. The default criterion stays GCV; GCV + tol is offered as a selectable option. Proposal: make it the default once confirmed.

@@ -26,7 +26,7 @@ from kabal.core.analysis.drt import criterion_constants_note, fc_from_tau
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
 
-CRITERION_NAMES = {"gcv": "GCV", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
+CRITERION_NAMES = {"gcv": "GCV", "gcvtol": "GCV + 5 % tolerance", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
 
 
 def safe_name(text: str, limit: int = 60) -> str:

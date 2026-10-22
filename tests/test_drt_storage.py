@@ -130,7 +130,7 @@ def test_criterion_curve_is_stored(tmp_path: Path) -> None:
         res = engine.run_drt(f, z_re, z_im, c0_mode="off", lambda_mode="gcv", sensitivity=False)
         catalog.save_drt_result(sid, "h", res, params_json="{}", kk_threshold_pct=None, excluded_count=0)
         got = catalog.get_drt_result(sid, "tr_rbf", "h")
-        assert got is not None and len(got.lambda_grid) == 41 == len(got.criterion_values)
+        assert got is not None and len(got.lambda_grid) == 49 == len(got.criterion_values)
         np.testing.assert_allclose(got.lambda_grid, res.lambda_grid)
         assert got.lambda_found == res.lambda_found and got.criterion_direction == "min"
         assert got.gamma_div10 is None

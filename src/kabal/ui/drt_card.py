@@ -36,7 +36,7 @@ from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
 
-LAMBDA_MODE_LABELS = {"GCV": "gcv", "mGCV": "mgcv", "rGCV": "rgcv", "L-curve": "lcurve", "Manual": "manual"}
+LAMBDA_MODE_LABELS = {"GCV": "gcv", "GCV + tol": "gcvtol", "mGCV": "mgcv", "rGCV": "rgcv", "L-curve": "lcurve", "Manual": "manual"}
 SAME_LAMBDA_TIP = (
     "Use one regularisation parameter (the median of the per-spectrum optima) for every shown spectrum. "
     "Different lambdas smooth spectra differently, which creates apparent peak shifts between cycles."

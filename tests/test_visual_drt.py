@@ -558,7 +558,7 @@ def test_visual_drt_lambda_manual_sensitivity_and_criterion(page: Page, drt_serv
     import math
 
     ys = data["y"]
-    assert len(ys) == 41
+    assert len(ys) == 49
     steps = [abs(math.log10(ys[i + 1]) - math.log10(ys[i])) for i in range(len(ys) - 1)]
     assert max(steps) < 0.5, f"criterion curve zig-zags: largest step {max(steps):.2f} decades"
     k = ys.index(min(ys))
