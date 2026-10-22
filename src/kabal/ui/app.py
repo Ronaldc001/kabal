@@ -2222,7 +2222,7 @@ class KabalApp:
                             triggerPlotResize();
                         });
                         function observeTargets() {
-                            const targets = queryAllDeep('.kabal-canvas-container, .kabal-plots-region, .kabal-exp-main-container, .kabal-compare-main-container, .kabal-plot-card, .kabal-dashboard-card, .kabal-one-plot-card');
+                            const targets = queryAllDeep('.kabal-canvas-container, .kabal-plots-region, .kabal-exp-main-container, .kabal-compare-main-container, .kabal-plot-card, .kabal-dashboard-card, .kabal-one-plot-card, .kabal-eis-wrapper, .kabal-eis-ws-wrapper');
                             targets.forEach(function(t) {
                                 try { resizeObs.observe(t); } catch (e) {}
                             });

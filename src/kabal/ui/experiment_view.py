@@ -470,6 +470,7 @@ class ExperimentView:
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+            margin=0,
         )
 
         # Loading skeleton panes

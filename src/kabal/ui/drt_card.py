@@ -182,11 +182,14 @@ class DRTCard:
         self.kk_link = pn.widgets.Button(name="view residuals (KK tab)", button_type="light", sizing_mode="stretch_width", margin=0)
 
         self.pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", visible=False,
+            sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip
-        self.hint = pn.pane.HTML(EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to analyse the shown spectra."), visible=True)
+        self.hint = pn.pane.HTML(
+            EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to analyse the shown spectra."),
+            visible=True, sizing_mode="stretch_both",
+        )
 
         # side-panel details: criterion curve of one spectrum and all its parameters
         self.exp_spectrum_sel = pn.widgets.Select(name="Details of", options=[], sizing_mode="stretch_width", margin=0)

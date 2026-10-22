@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 FIT_TYPE_LABELS = {"complex (default)": "complex", "imag (stricter)": "imag"}
 C0_LABELS = {"Auto": "auto", "On": "on", "Off": "off"}
 THRESHOLD_LABELS = [f"{t:g} %" for t in KK_THRESHOLD_CHOICES] + ["Custom"]
+#: The active button of a toggle group gets a check mark, which widens it: let the buttons shrink so the group fits its panel.
+COMPACT_BUTTONS_CSS = """
+.bk-btn-group button, .bk-btn-group .bk-btn { padding-left: 4px !important; padding-right: 4px !important; min-width: 0 !important; flex: 1 1 auto !important; }
+"""
 
 
 def c0_evidence_text(info: dict[str, Any]) -> str:
@@ -75,7 +79,7 @@ class KKOptionsPanel:
 
         self.threshold_btn = pn.widgets.RadioButtonGroup(
             name="KK threshold", options=THRESHOLD_LABELS, value="1 %", button_type="default",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS, COMPACT_BUTTONS_CSS], sizing_mode="stretch_width",
         )  # fmt: skip
         self.custom_input = pn.widgets.TextInput(placeholder="e.g. 3", width=70, visible=False, margin=0)
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))

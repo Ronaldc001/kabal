@@ -2480,7 +2480,25 @@ def _wait_for_annotations(page: Page, plot: Any, timeout_ms: int = 10000) -> Non
             return
         page.wait_for_timeout(100)
         waited += 100
-    raise AssertionError(f"no figure annotations after {timeout_ms} ms")
+    facts = plot.evaluate(
+        "gd => ({traces: gd.data.length, annotations: ((gd.layout && gd.layout.annotations) || []).length,"
+        " title: gd.layout.title ? gd.layout.title.text : null, xr: gd._fullLayout.xaxis.range})"
+    )
+    selects = page.locator(".kabal-eis-ws-side select").evaluate_all("els => els.map(e => e.value)")
+    card_ann = page.locator(".kabal-eis-card .js-plotly-plot").first.evaluate("gd => ((gd.layout && gd.layout.annotations) || []).length")
+    raise AssertionError(f"no figure annotations after {timeout_ms} ms: {facts}; workspace selects={selects}; card annotations={card_ann}")
+
+
+def _wait_until(page: Page, predicate: Any, what: str, timeout_ms: int = 10000, diag: Any = None) -> None:
+    """Poll ``predicate()`` (reads the DOM / figure) until it is true: a deterministic wait, not a fixed sleep."""
+    waited = 0
+    while waited <= timeout_ms:
+        if predicate():
+            return
+        page.wait_for_timeout(100)
+        waited += 100
+    extra = f" ({diag()})" if diag else ""
+    raise AssertionError(f"timed out after {timeout_ms} ms waiting for: {what}{extra}")
 
 
 def _import_first_local_peis_experiment(
@@ -2685,16 +2703,24 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
             f"Expected xMax >= {data_stats['max_x']:.6g} Ohm, got {aspect_info['xMax']}"
         )
 
-        # Display options (Equal axes, Exclude Z' < 0, Max Z', Label on, ...) live under ⚙ Options
-        page.locator(".kabal-eis-card button:has-text('Options')").first.click()
-        page.wait_for_timeout(300)
+        # The normal card is Nyquist only; the display options (Equal axes, Exclude Z' < 0, Max Z', Markers, ...)
+        # live in the Nyquist tab of the EIS workspace
+        card_plot = plot_loc
+        page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+        page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
+        page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot", timeout=10000)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        plot_loc = page.locator(".kabal-eis-ws-wrapper .js-plotly-plot:visible").first
+        expect(plot_loc).to_be_visible(timeout=10000)
 
         # Test toggling Equal axes OFF: each axis fits its own data, no points outside
-        equal_axes_chk = page.locator(".kabal-eis-card .kabal-eis-equal-axes-chk input[type='checkbox']").first
+        equal_axes_chk = page.locator(".kabal-eis-ws-side .kabal-eis-equal-axes-chk input[type='checkbox']").first
         expect(equal_axes_chk).to_be_visible(timeout=5000)
         equal_axes_chk.uncheck()
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        # one state: the normal card (Nyquist) follows the workspace switch
+        _wait_until(page, lambda: card_plot.evaluate("gd => !gd.layout.yaxis.scaleanchor"), "card Nyquist without 1:1 anchor")
 
         aspect_info_off = plot_loc.evaluate(
             """(gd) => {
@@ -2738,10 +2764,11 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         equal_axes_chk.check()
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        _wait_until(page, lambda: card_plot.evaluate("gd => gd.layout.yaxis.scaleanchor") == "x", "card Nyquist 1:1 again")
 
         # Test Exclude Z' < 0 toggle if the imported data reaches Z' < 0
         if has_negative_z_re:
-            exclude_neg_chk = page.locator(".kabal-eis-card .kabal-eis-exclude-neg-chk input[type='checkbox']").first
+            exclude_neg_chk = page.locator(".kabal-eis-ws-side .kabal-eis-exclude-neg-chk input[type='checkbox']").first
             expect(exclude_neg_chk).to_be_visible(timeout=5000)
             exclude_neg_chk.check()
             page.wait_for_timeout(300)
@@ -2760,14 +2787,15 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         assert default_ann_count == 0, f"Expected 0 markers by default (None), got {default_ann_count}"
 
         # Switch frequency markers to "Semicircle tops" and label on "All shown spectra"
-        marker_sel = page.locator(".kabal-eis-card select:has(option:has-text('Semicircle tops'))").first
+        marker_sel = page.locator(".kabal-eis-ws-side select:has(option:has-text('Semicircle tops'))").first
         marker_sel.select_option("Semicircle tops")
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        label_on_sel = page.locator(".kabal-eis-card select:has(option:has-text('All shown spectra'))").first
-        if label_on_sel.is_visible():
-            label_on_sel.select_option("All shown spectra")
-            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        # "Label on" only appears once a marker mode is chosen: wait for it (deterministic), do not test it once
+        label_on_sel = page.locator(".kabal-eis-ws-side select:has(option:has-text('All shown spectra'))").first
+        expect(label_on_sel).to_be_visible(timeout=5000)
+        label_on_sel.select_option("All shown spectra")
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
         # Wait for the figure state, not for the busy overlay (it may not have started yet when a select fires).
         _wait_for_annotations(page, plot_loc)
 
@@ -2820,33 +2848,15 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         plot_loc.screenshot(path=str(screenshot_path))
         assert screenshot_path.exists(), f"Failed to save screenshot to {screenshot_path}"
 
-        # Test Max Z' input in normal card and Expand synchronization
-        max_z_card = page.locator(".kabal-eis-card input[placeholder='Auto']").first
-        expect(max_z_card).to_be_visible(timeout=5000)
-        max_z_card.fill("600")
-        max_z_card.press("Enter")
+        # Max Z' typed in the workspace is view state: it survives closing and reopening the workspace
+        max_z_ws = page.locator(".kabal-eis-ws-side input[placeholder*='Auto']").first
+        expect(max_z_ws).to_be_visible(timeout=5000)
+        max_z_ws.fill("600")
+        max_z_ws.press("Enter")
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # Test Expand
-        expand_btn = page.locator(".kabal-eis-card button:has-text('Expand'), .kabal-eis-card .kabal-expand-btn button").first
-        expect(expand_btn).to_be_visible(timeout=5000)
-        expand_btn.click()
-        page.wait_for_timeout(400)
-        page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
-        page.wait_for_selector(".kabal-expanded-plot-wrapper .js-plotly-plot", timeout=10000)
-
-        # Verify expanded Max Z' input is synchronized to 600
-        max_z_exp = page.locator(".kabal-fullscreen-overlay input[placeholder*='Auto']").first
-        expect(max_z_exp).to_have_value("600")
-
-        # Change in Expand to auto (empty)
-        max_z_exp.fill("")
-        max_z_exp.press("Enter")
-        page.wait_for_timeout(300)
-        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-
-        # Toggle Real-Size Switch in expanded view
+        # Toggle Real-Size Switch in the workspace
         real_size_check = page.locator(".kabal-real-size-toggle input[type='checkbox']").first
         expect(real_size_check).to_be_visible(timeout=5000)
         real_size_check.check()
@@ -2854,15 +2864,24 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         wrapper_loc = page.locator(".kabal-expanded-plot-wrapper").first
         wrapper_width = wrapper_loc.evaluate("(el) => el.style.width")
         assert wrapper_width == "321px", f"Expected 321px real-size width, got {wrapper_width}"
+        real_size_check.uncheck()
+        page.wait_for_timeout(300)
 
-        # Close expand
-        close_btn = page.locator(".kabal-expanded-close-btn button, button:has-text('Close')").first
-        close_btn.click()
+        # Close and reopen: Max Z' is still 600 (one source of truth); then back to auto
+        page.locator(".kabal-expanded-close-btn button, button:has-text('Close')").first.click()
         page.wait_for_timeout(300)
         expect(page.locator(".kabal-fullscreen-overlay")).to_have_count(0)
-
-        # Verify card Max Z' is cleared back to empty
-        expect(max_z_card).to_have_value("")
+        page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+        page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot", timeout=10000)
+        max_z_ws = page.locator(".kabal-eis-ws-side input[placeholder*='Auto']").first
+        expect(max_z_ws).to_have_value("600", timeout=5000)
+        max_z_ws.fill("")
+        max_z_ws.press("Enter")
+        page.wait_for_timeout(300)
+        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        page.locator(".kabal-expanded-close-btn button, button:has-text('Close')").first.click()
+        page.wait_for_timeout(300)
+        expect(page.locator(".kabal-fullscreen-overlay")).to_have_count(0)
 
         # 2. Compare View: Overlay
         comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first

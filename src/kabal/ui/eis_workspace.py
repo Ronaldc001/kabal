@@ -190,7 +190,7 @@ class EISWorkspace:
         # plot panes: Nyquist / Bode / KK share ``pane``; the DRT tab uses the DRT controller's pane and hint
         self.pane = pn.pane.Plotly(
             sizing_mode="stretch_both", styles={"width": "100%", "height": "100%"},
-            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"}, margin=0,
         )  # fmt: skip
 
     # ------------------------------------------------------------------ layout
