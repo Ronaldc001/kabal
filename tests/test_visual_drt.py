@@ -523,15 +523,19 @@ def test_visual_drt_lambda_manual_sensitivity_and_criterion(page: Page, drt_serv
     # B + D: grey one-entry-each sensitivity curves; legend lists exactly the shown spectra (+ the 2 grey entries)
     plot = drt.locator(".js-plotly-plot").first
     legend_texts = plot.evaluate("gd => Array.from(gd.querySelectorAll('.legend .legendtext')).map(e => e.textContent)")
-    assert "λ/10 (less smoothing)" in legend_texts and "λ×10 (more smoothing)" in legend_texts, legend_texts
-    assert len(legend_texts) == 2 + 2, f"expected 2 spectra + 2 grey entries, got {legend_texts}"
-    greys = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.name && t.name.includes('smoothing')).map(t => t.line.color)))")
-    assert greys == ["#6b7280"], greys
+    # several spectra shown: no sensitivity curves at all (they clutter the plot and blow up the y range)
+    assert not any("smoothing" in t for t in legend_texts), legend_texts
+    assert len(legend_texts) == 2, f"expected the 2 shown spectra only, got {legend_texts}"
+    n_grey_all = plot.evaluate("gd => gd.data.filter(t => t.line && t.line.color === '#6b7280').length")
+    assert n_grey_all == 0
     drt.locator("button:has-text('One')").first.click()
     drt.locator("button:has-text('Compute DRT')").first.click()
     _wait_idle(page)
     legend_one = plot.evaluate("gd => Array.from(gd.querySelectorAll('.legend .legendtext')).map(e => e.textContent)")
+    assert "λ/10 (less smoothing)" in legend_one and "λ×10 (more smoothing)" in legend_one, legend_one
     assert len(legend_one) == 1 + 2, f"legend must list only the shown spectrum (+2 grey entries): {legend_one}"
+    greys = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.name && t.name.includes('smoothing')).map(t => t.line.color)))")
+    assert greys == ["#6b7280"], greys
     n_main = plot.evaluate("gd => gd.data.filter(t => t.mode === 'lines' && t.line.color !== '#6b7280').length")
     assert n_main == 1
     drt.locator("button:has-text('All')").first.click()

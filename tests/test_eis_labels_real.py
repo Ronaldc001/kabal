@@ -36,7 +36,8 @@ def test_label_table_matches_edc(tmp_path: Path, folder_name: str, capsys):
         after_dis, after_chg = [], []
         for s in specs:
             lab = labels[s.spectrum_id]
-            rows.append(f"{exp.get('name')} | {s.dataset_id[:8]} #{s.spectrum_index} | t={s.time_s:.0f} | {lab}")
+            src = (catalog.get_dataset(s.dataset_id) or {}).get("source_filename")
+            rows.append(f"{exp.get('name')} | {src} #{s.spectrum_index} | t={s.time_s:.0f} | {lab}")
             if s.e_dc_V is None:
                 continue
             if lab.startswith("After discharge"):

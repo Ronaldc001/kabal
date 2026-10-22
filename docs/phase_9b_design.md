@@ -1,5 +1,13 @@
 # Phase 9b — Design Specification: Lin-KK Validation and Distribution of Relaxation Times (DRT)
 
+## Phase 9b.1 summary (status 2026-10-22)
+
+**What exists.** Native Lin-KK (Schönleber, series C0 Auto/On/Off, L0) computed on read; native TR-RBF DRT (Gaussian RBF, Tikhonov, derivative order 2, exact non-negative solve) cached in `drt_results` (schema v8); KK view and options in the EIS card; DRT card in the Experiment view (Compute DRT, All / One / Pick, expanded view with criterion curve, parameters and KK residuals); DRT overlay card in Compare; DRT CSV and DRTtools-format spectrum exports (§8.2). Spectrum labels `Before cycling` / `After discharge N` / `After charge N` + ` · E V` come from one helper (`ui/eis_labels.py`, §8.10).
+
+**Defaults.** λ criterion "GCV + tolerance" with 10 % (`GCV_TOLERANCE = 0.10`), λ grid 1e-10 … 1e2 (49 values), same λ for all shown spectra ON (median of the optima found), series C0 Auto, KK threshold 1 % with exclusion OFF, engine version 1.3, sensitivity curves (λ/10, λ×10) drawn only when ONE spectrum is shown, peak prominence 1 % of the maximum, robustness rule ±0.25 decade / 30 % in R (§8.9).
+
+**Known limitations.** TR-NNLS not implemented. mGCV and rGCV constants are assumptions (§8.2). DRTtools import of the spectrum export was not tested. Peaks cannot be renamed. Only the KK threshold persists; other options are session state. When the λ criterion has its optimum on the grid boundary the result is the boundary value and is flagged "not found" (view, hover, expanded panel, CSV; §8.10). The M rule marks a perfectly clean single RC as inconsistent at 1 % (§8.4). Labels assume constant-current half-cycles; a spectrum is placed by its start time, so a spectrum started during a half-cycle is labelled by the previous completed one. Two visual tests are intermittently slow (§8.10).
+
 ## 1. Overview and Architectural Scope
 
 Phase 9b introduces mathematical validation and physical deconvolution of electrochemical impedance spectroscopy (EIS) data into Kabal:
@@ -427,6 +435,9 @@ Computed by `scratch/lambda_study4.py` (exact NNLS solves, 49 values over 1e-10 
 - Both spectra show 10-11 peaks spread over six decades, i.e. a nearly continuous distribution; the sensitivity curves (lambda/10, x10) remain the way to judge which peaks are stable.
 - Implementation: `LAMBDA_MIN = 1e-10`, `DEFAULT_N_LAMBDAS = 49`, criterion `gcvtol` ("GCV + tol") in the lambda selector, engine version 1.2 (old cached results are not reused). The criterion plot marks the GCV minimum, the lambda in use and a dashed line at min + 5 %. The default criterion stays GCV; GCV + tol is offered as a selectable option. Proposal: make it the default once confirmed.
 
+### 8.9a Pointer
+The second UI feedback round (labels, sensitivity, λ in use, λ not found) is recorded in §8.10 at the end of this file.
+
 ### 8.9 Decisions on 9ca473d: default GCV + 10 % and the peak robustness flag
 
 Decisions (user): the default lambda criterion is "GCV + tolerance" with a tolerance of 10 % (`GCV_TOLERANCE = 0.10`); plain GCV, mGCV, rGCV, L-curve and manual stay as options. Engine version 1.3.
@@ -464,3 +475,19 @@ Robust peaks, tau/f_c/R (tau = 1/(2 pi f_c)):
 - T02 06 #4: P1 5.06e-7 s / 3.15e5 Hz / 2.3; P2 2.5e-6 s / 6.36e4 Hz / 3.96; P4 9.81e-3 s / 16.2 Hz / 20.1; P5 0.0366 s / 4.35 Hz / 23.3; P6 0.13 s / 1.22 Hz / 26.9; P7 0.533 s / 0.298 Hz / 37.
 
 Observations (no physical interpretation attached): on ZQ6 04 #0 and #1 the 10 % tolerance gives the same lambda (1.8e-7) and the same peak count (11); robust peaks appear in both at about 0.4, 1.55 and 5.8 Hz (R within 4 %, 7 % and 10 % of each other) and at the three high-frequency peaks (about 2.7e5, 4.2e4 and 1e4 Hz). The T02 06 spectra share robust peaks near 1.2-1.3 Hz and 0.3 Hz and one flagged near-limit peak at about 0.06 Hz. ZQ6 06 #1 has the GCV minimum on the lower grid boundary, so its flag set is for the least-regularised solution of the grid.
+
+### 8.10 Round 2 fixes (labels, sensitivity, λ in use, λ not found) and test notes
+
+**Half-cycle labels (supersedes the rule in 8.7 E).** A spectrum is labelled by the SIGN of the mean active current (|I| > 1e-9 A, positive = charge) of the last half-cycle that ended before the spectrum start, on the absolute experiment timeline (member time offsets included). Cycle parity and the protocol's first direction are not used. Two defects were found by dumping the ZQ6 timeline (half-cycle, mean current, V at start/end, spectrum times): (1) the DRT path (`_eis_overlay_entries`) used the spectrum time without member offsets, unlike the Nyquist paths (now one helper, `ui/eis_labels.py`, used by Nyquist, Experiment and DRT); (2) a half-cycle's end was its last sample, but the first rest row of the next technique file is attached to the previous half-cycle, so every half-cycle appeared to end after the PEIS that follows it (for ZQ6 the "end" of half-cycle 1 equalled the start of half-cycle 2, 129896 s, while the spectrum is at 128215 s). The end is now the last ACTIVE sample. Cells cycle -0.6 … 2.4 V vs Li-In and start with a discharge (ZQ6: half-cycle 1 has mean current -1.24e-04 A, V from 1.61 to -0.54).
+
+Label table computed by `tests/test_eis_labels_real.py` (spectrum file, index, start time s, label):
+- ZQ6: `02_PEIS` #0 57604 Before cycling · 1.62 V; `04_PEIS` #0-#3 (128215, 292119, 459950, 628120) After discharge 1-4 · -0.54 V; `06_PEIS` #0-#2 (210388, 375770, 543751) After charge 1-3 · 1.95 / 1.98 / 2.00 V.
+- T02: `02_PEIS` #0 57604 Before cycling · 1.61 V; `04_PEIS` #0-#4 (97758 … 363432) After discharge 1-5 · -0.49 … -0.52 V; `06_PEIS` #0-#4 (129158 … 397320) After charge 1-5 · 1.54 … 1.66 V.
+The test also asserts that the median E_dc of the after-discharge spectra is below that of the after-charge spectra. T01 was not part of this check.
+
+**Sensitivity curves** only when one spectrum is shown (the checkbox is disabled otherwise). **λ in use**: the side panel row, the criterion plot title and the card readout come from `lambda_in_use_text`; with a common λ it reads "λ = X (common λ, median of the optima) · own optimum: …" in both places (the previous title used the spectrum's own search while the panel showed the recomputed manual result). **λ NOT FOUND** (optimum on the grid boundary, e.g. ZQ6 06 #1): the DRT view shows "λ criterion found no interior optimum — using boundary value; consider Manual λ" (with the spectrum names when several are shown), the expanded panel has a Warning row, the peak hover of that spectrum carries a warning, and the CSV header has `lambda_found_inside_search_range: false`, `lambda_criterion_status: NOT FOUND …` and a WARNING on each peak line. The status is read from the spectrum's own search, so it is also reported when a common λ is in use.
+
+**Test log (intermittent timeouts).**
+- 2026-10-22: `tests/test_visual_drt.py::test_visual_kk_view_and_options` was reported by the user as intermittently exceeding the 60 s pytest-timeout. Not reproduced in this session (it passed in a 5-test group of 72 s); symptom details (which wait timed out) were not captured.
+- 2026-10-22: `tests/test_visual_smoke.py::test_visual_smoke_eis_nyquist_and_compare` failed once in a 3-test group with "Expected semicircle tops annotations" (annCount 0, svgCount 0, no texts read from the DOM) and passed when run alone (46 s). Likely the plot had not finished rendering when the DOM was read; not investigated further.
+- A group of 5 smoke tests (`..._experiment_view_card_headers_...` … `..._compare_dashboard_native_grid_layout`) exceeded the 90 s command limit and was stopped; the same tests passed in groups of 3.
