@@ -32,7 +32,6 @@ import param
 
 from kabal.core.analysis.dqdv import prepare_dqdv_series
 from kabal.core.analysis.efficiency import compute_cycle_summary
-from kabal.core.analysis.eis import derive_eis_spectrum_labels, half_cycle_end_times
 from kabal.core.analysis.profiles import (
     get_default_cycle_selection,
     parse_cycle_spec,
@@ -48,6 +47,7 @@ from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
+from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.plot_style import (
     build_bode_figure,
@@ -3036,50 +3036,10 @@ class ExperimentView:
         self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, n_specs))
 
         # Derive timeline-based spectrum labels across all experiment spectra
-        members = exp.get("members") or (self.catalog.get_experiment_members(self.active_experiment_id) if self.catalog else [])
-        time_offsets = {m["dataset_id"]: float(m.get("time_offset_s") or 0.0) for m in members}
-        dataset_seqs = {m["dataset_id"]: int(m.get("sequence_order") or 0) for m in members}
-
-        cycle_end_times: dict[int, float] = {}
-        if self.catalog:
-            ts_df = self.catalog.get_experiment_timeseries(self.active_experiment_id)
-            if ts_df is not None and not ts_df.empty and "cycle" in ts_df.columns and "time_s" in ts_df.columns:
-                for c_num, grp in ts_df.groupby("cycle"):
-                    if c_num > 0:
-                        active = grp[grp["current_A"].abs() > 1e-6] if "current_A" in grp.columns else grp
-                        if not active.empty:
-                            if "half_cycle" in active.columns and len(active["half_cycle"].unique()) > 1:
-                                first_hc = active["half_cycle"].iloc[0]
-                                first_step_end = float(active[active["half_cycle"] == first_hc]["time_s"].max())
-                                cycle_end_times[int(c_num)] = first_step_end
-                            else:
-                                cycle_end_times[int(c_num)] = float(active["time_s"].max())
-                        else:
-                            cycle_end_times[int(c_num)] = float(grp["time_s"].max())
-
-        spectrum_start_times = {}
-        for s in self.eis_spectra:
-            offset = time_offsets.get(s.dataset_id, 0.0)
-            if offset == 0.0 and self.catalog:
-                ds = self.catalog.get_dataset(s.dataset_id)
-                if ds and ds.get("header_extra"):
-                    m_dt_str = ds["header_extra"].get("started") or ds["header_extra"].get("acquisition_started_on") or ds["header_extra"].get("timestamp")
-                    exp_dt_str = exp.get("start_date") or exp.get("acquisition_started_on")
-                    if m_dt_str and exp_dt_str:
-                        from kabal.core.linking import parse_datetime_flexible
-
-                        m_dt = parse_datetime_flexible(m_dt_str)
-                        exp_dt = parse_datetime_flexible(exp_dt_str)
-                        if m_dt and exp_dt and m_dt > exp_dt and float(s.time_s or 0.0) < 1000.0:
-                            offset = (m_dt - exp_dt).total_seconds()
-            spectrum_start_times[s.spectrum_id] = offset + float(s.time_s or 0.0)
-
-        self._eis_derived_labels = derive_eis_spectrum_labels(
-            spectra=self.eis_spectra,
-            cycle_end_times=cycle_end_times if cycle_end_times else None,
-            spectrum_start_times=spectrum_start_times,
-            dataset_sequences=dataset_seqs,
-            half_cycle_ends=half_cycle_end_times(ts_df),
+        self._eis_derived_labels = experiment_eis_labels(self.catalog, exp, self.eis_spectra)
+        spectrum_start_times = absolute_spectrum_start_times(
+            self.catalog, exp, self.eis_spectra,
+            exp.get("members") or self.catalog.get_experiment_members(self.active_experiment_id),
         )
         self._sync_eis_stepper_labels()
 

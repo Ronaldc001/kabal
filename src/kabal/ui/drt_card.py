@@ -24,10 +24,12 @@ from kabal.storage.eis_export import build_export, export_filename, safe_name
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.eis_analysis_plots import (
     CRITERION_LABELS,
+    NOT_FOUND_NOTE,
     SENSITIVITY_TOOLTIP,
     build_criterion_figure,
     build_drt_figure,
     build_kk_figure,
+    lambda_in_use_text,
     lambda_readout,
     peak_hover,
 )
@@ -61,11 +63,16 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
     rows = [
         ("Spectrum", label),
         ("Method", "TR-RBF (Gaussian RBF, Tikhonov, derivative order 2, non-negative)"),
-        ("λ in use", lambda_readout(r)),
+        ("λ in use", lambda_in_use_text(r, entry.search)),
         (
             "λ criterion",
             CRITERION_LABELS.get(r.lambda_criterion, r.lambda_criterion)
             + (f" — {note}" if (note := criterion_constants_note(r.lambda_criterion)) else ""),
+        ),
+        *(
+            [("⚠ Warning", NOT_FOUND_NOTE)]
+            if (own := entry.search if entry.search is not None else r).lambda_criterion != "manual" and not own.lambda_found
+            else []
         ),
         ("R∞", f"{r.r_inf:.4g} Ω"),
         ("L0", f"{r.l0:.3g} H"),
@@ -152,6 +159,7 @@ class DRTCard:
         self.entries: dict[str, DRTEntry] = {}
         self.shown_ids: list[str] = []
         self.items: list[dict[str, Any]] = []
+        self.not_found_labels: list[str] = []  # shown spectra whose λ criterion found no interior optimum
         self._token = 0
         self._computing = False
         self._has_computed = False
@@ -505,6 +513,7 @@ class DRTCard:
             self.card.visible = has
             self.same_lambda_chk.visible = len(specs) > 1 and self.lambda_sel.value != "Manual"
             self.same_lambda_tip.visible = self.same_lambda_chk.visible
+            self.sens_chk.disabled = len(specs) != 1  # sensitivity curves are drawn for a single spectrum only
             step_html = (
                 f"<span style='font-family:\"IBM Plex Mono\", monospace; font-size:13px; font-weight:500; "
                 f"padding:0 4px;'>{idx} of {n_all}: {html.escape(label)}</span>"
@@ -611,10 +620,12 @@ class DRTCard:
             if entry is None:
                 continue
             r = entry.result
+            own = entry.search if entry.search is not None else r
             items.append(
                 {
                     "label": self.label_of(eis_items[sid]) if sid in eis_items else sid,
                     "spectrum_id": sid,
+                    "lambda_not_found": own.lambda_criterion != "manual" and not own.lambda_found,
                     "tau": r.tau,
                     "gamma": r.gamma,
                     "gamma_div10": r.gamma_div10,
@@ -643,6 +654,11 @@ class DRTCard:
             readout = html.escape(text)
         else:
             readout = ""
+        flagged = [it["label"] for it in items if it["lambda_not_found"]]
+        if flagged:
+            which = f" ({html.escape('; '.join(flagged))})" if n > 1 else ""
+            readout += f"<div style='color:#b45309; font-weight:600;'>⚠ {html.escape(NOT_FOUND_NOTE)}{which}</div>"
+        self.not_found_labels = flagged
 
         def _ui() -> None:
             self.pane.object = fig
@@ -679,7 +695,7 @@ class DRTCard:
         search = entry.search
         if search is not None and len(search.criterion_values):
             self.exp_criterion_pane.object = build_criterion_figure(
-                search, entry.result.lam, label, show_grid=self.view.show_grid, uirevision=f"crit|{sid}"
+                search, entry.result.lam, label, show_grid=self.view.show_grid, uirevision=f"crit|{sid}", result=entry.result
             )
         else:
             self.exp_criterion_pane.object = None
@@ -691,5 +707,6 @@ class DRTCard:
         for it in self.items:
             for p in it["peaks"]:
                 rows.append({"label": it["label"], "peak": p.label, "tau_s": p.tau_s, "f_c_Hz": p.f_c_Hz,
-                             "R_Ohm": p.r_peak_Ohm, "near_limit": p.near_limit, "hover": peak_hover(p)})  # fmt: skip
+                             "R_Ohm": p.r_peak_Ohm, "near_limit": p.near_limit,
+                             "hover": peak_hover(p, bool(it.get("lambda_not_found")))})  # fmt: skip
         return rows

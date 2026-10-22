@@ -32,6 +32,7 @@ from kabal.core.analysis.drt import (
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
 
+NOT_FOUND_STATUS = "NOT FOUND - optimum on the grid boundary; boundary value used; peaks unreliable, consider a manual lambda"
 CRITERION_NAMES = {"gcv": "GCV", "gcvtol": f"GCV + {GCV_TOLERANCE * 100:g} % tolerance", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
 
 
@@ -64,6 +65,8 @@ def drt_csv(
     r = entry.result
     search_crit = entry.search.lambda_criterion if entry.search is not None else r.lambda_criterion
     note = criterion_constants_note(search_crit)
+    own = entry.search if entry.search is not None else r
+    not_found = own.lambda_criterion != "manual" and not own.lambda_found
     c0 = "off"
     if r.c0_used:
         c0 = f"on (C0 = {_fmt(r.c0)} F)" if r.c0 is not None else "on"
@@ -81,8 +84,9 @@ def drt_csv(
         f"# rbf_epsilon: {_fmt(r.epsilon)}",
         f"# lambda: {_fmt(r.lam)}",
         f"# lambda_criterion: {CRITERION_NAMES.get(r.lambda_criterion, r.lambda_criterion)}",
-        f"# lambda_found_inside_search_range: {str(bool(r.lambda_found)).lower()}",
+        f"# lambda_found_inside_search_range: {str(not not_found).lower()}",
         f"# lambda_search_criterion: {CRITERION_NAMES.get(search_crit, search_crit)}",
+        f"# lambda_criterion_status: {NOT_FOUND_STATUS if not_found else 'ok'}",
         (
             f"# robust_peak_rule: a matching peak within {ROBUST_TAU_DECADES:g} decade of tau in both the lambda/10 and "
             f"lambda*10 solutions with R within {ROBUST_R_REL * 100:g} % (documented defaults)"
@@ -107,6 +111,7 @@ def drt_csv(
         lines.append(
             f"# peak {p.label}: tau_s = {_fmt(p.tau_s)}, f_c_Hz = {_fmt(p.f_c_Hz)}, R_Ohm = {_fmt(p.r_peak_Ohm)}"
             + (", near measurement limit" if p.near_limit else "")
+            + (", WARNING: lambda criterion not found" if not_found else "")
             + f", robust = {'yes' if p.robust else 'no' if p.robust is not None else 'n/a'}"
         )
     lo = r.gamma_div10 if r.gamma_div10 is not None else np.full_like(r.gamma, np.nan)

@@ -193,11 +193,13 @@ SENSITIVITY_COLOR = "#6b7280"
 SENSITIVITY_TOOLTIP = "Where all three curves agree the peak is robust; where they diverge, do not interpret."
 
 
-def peak_hover(peak: DRTPeak) -> str:
-    """Hover text of one peak (tau, f_c, R, near-limit flag)."""
+def peak_hover(peak: DRTPeak, lambda_not_found: bool = False) -> str:
+    """Hover text of one peak (tau, f_c, R, near-limit flag, λ-criterion warning)."""
     flag = "<br><i>near measurement limit</i>" if peak.near_limit else ""
     if peak.robust is False:
         flag += "<br><i>unstable (not reproduced at λ/10 and λ×10)</i>"
+    if lambda_not_found:
+        flag += "<br><i>⚠ λ criterion found no interior optimum — peak position unreliable</i>"
     return (
         f"<b>{peak.label}</b><br>τ = {peak.tau_s:.3g} s<br>f<sub>c</sub> = {format_measured_freq(peak.f_c_Hz)}"
         f"<br>R = {peak.r_peak_Ohm:.3g} Ω{flag}"
@@ -247,7 +249,7 @@ def build_drt_figure(
             )
         )
         traces_pts.append((np.log10(tau), gam))
-        if show_sensitivity:
+        if show_sensitivity and single:  # with several spectra the curves clutter the plot and blow up the y range
             for key, name, dash in SENSITIVITY_CURVES:
                 if it.get(key) is not None:
                     g2 = np.asarray(it[key], dtype=float)
@@ -273,7 +275,7 @@ def build_drt_figure(
                         marker={"size": 9, "color": color, "symbol": "diamond-open" if p.near_limit else "diamond",
                                 "line": {"width": 1.6, "color": color}},
                         legendgroup=it["label"], showlegend=False,
-                        hovertemplate=peak_hover(p) + "<extra></extra>",
+                        hovertemplate=peak_hover(p, bool(it.get("lambda_not_found"))) + "<extra></extra>",
                     )
                 )  # fmt: skip
     if not items:
@@ -344,8 +346,27 @@ def lambda_readout(result: DRTResult) -> str:
     return f"λ = {result.lam:.2g} ({crit})"
 
 
+NOT_FOUND_NOTE = "λ criterion found no interior optimum — using boundary value; consider Manual λ"
+
+
+def lambda_in_use_text(result: DRTResult, search: DRTResult | None = None) -> str:
+    """The λ in use, as one text shared by the side panel and the criterion plot title.
+
+    With a common λ (``result`` recomputed as manual at the median of the optima) the spectrum's own
+    optimum (``search``) is named too, so the two readings can never disagree.
+    """
+    if search is not None and search is not result and result.lambda_criterion == "manual" and search.lambda_criterion != "manual":
+        return f"λ = {result.lam:.2g} (common λ, median of the optima) · own optimum: {lambda_readout(search)}"
+    return lambda_readout(result)
+
+
 def build_criterion_figure(
-    search: DRTResult, chosen_lambda: float, label: str, show_grid: bool = False, uirevision: Any = None
+    search: DRTResult,
+    chosen_lambda: float,
+    label: str,
+    show_grid: bool = False,
+    uirevision: Any = None,
+    result: DRTResult | None = None,
 ) -> go.Figure:
     """Criterion against lambda (log).
 
@@ -395,9 +416,12 @@ def build_criterion_figure(
                 hovertemplate=f"λ in use: {chosen_lambda:.2g}<extra></extra>",
             )
         )  # fmt: skip
-    note = lambda_readout(search)
-    if differs and search.lambda_criterion != "gcvtol":
-        note += f" · in use: {chosen_lambda:.2g} (common)"
+    if result is not None:
+        note = lambda_in_use_text(result, search)
+    else:
+        note = lambda_readout(search)
+        if differs and search.lambda_criterion != "gcvtol":
+            note += f" · in use: {chosen_lambda:.2g} (common)"
     fig.update_layout(
         template="simple_white", plot_bgcolor="#ffffff", paper_bgcolor="#ffffff",
         font={"family": PLOT_FONT_FAMILY, "color": "#000000"}, autosize=True,

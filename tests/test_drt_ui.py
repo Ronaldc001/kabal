@@ -93,13 +93,11 @@ def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -
         assert "median of 2 optima" in card.readout.object  # same lambda default
         assert fig.layout.yaxis.title.text == "γ (Ω)" and "τ (s)" in fig.layout.xaxis.title.text
         assert fig.layout.xaxis2.title.text.startswith("f<sub>c</sub>") and fig.layout.xaxis2.side == "top"
-        # per spectrum: main curve + 2 sensitivity curves (+ peaks) ; plus the invisible top-axis trace
+        # several spectra shown: main curves only, no sensitivity curves (they clutter the plot)
         solid = [t for t in fig.data if t.mode == "lines" and t.line.color != "#6b7280"]
         grey = [t for t in fig.data if t.mode == "lines" and t.line.color == "#6b7280"]
-        assert len(solid) == 2 and len(grey) == 4
-        # one legend entry per sensitivity kind, neutral grey, with the smoothing wording
-        legend_grey = [t.name for t in grey if t.showlegend]
-        assert sorted(legend_grey) == ["λ/10 (less smoothing)", "λ×10 (more smoothing)"]
+        assert len(solid) == 2 and len(grey) == 0
+        assert card.sens_chk.disabled
         assert [t.name for t in solid if t.showlegend is not False] == [t.name for t in solid]
         peak_traces = [t for t in fig.data if t.mode and "markers" in t.mode and t.hovertemplate]
         assert peak_traces and all("τ =" in t.hovertemplate and "R =" in t.hovertemplate for t in peak_traces)
@@ -382,3 +380,85 @@ def test_unstable_peaks_are_faded_and_labelled_in_hover() -> None:
     assert by_x[1e-4].opacity == 1.0 and by_x[1e-4].text == ("P1",)
     assert by_x[1e-2].opacity < 0.5 and by_x[1e-2].text is None
     assert "unstable" in peak_hover(peaks[1]) and "unstable" not in peak_hover(peaks[0])
+
+
+def test_sensitivity_curves_only_for_a_single_spectrum() -> None:
+    from kabal.ui.eis_analysis_plots import SENSITIVITY_COLOR, build_drt_figure
+
+    tau = np.logspace(-6, 0, 50)
+    gam = np.exp(-((np.log10(tau) + 3) ** 2))
+
+    def item(name: str) -> dict:
+        return {"label": name, "tau": tau, "gamma": gam, "gamma_div10": gam * 3, "gamma_x10": gam * 0.5, "peaks": []}
+
+    def n_sens(fig) -> int:
+        return sum(1 for t in fig.data if t.line is not None and t.line.color == SENSITIVITY_COLOR)
+
+    one = build_drt_figure([item("A")], show_sensitivity=True)
+    assert n_sens(one) == 2
+    # one legend entry per sensitivity kind, neutral grey, with the smoothing wording
+    legend_grey = [t.name for t in one.data if t.line is not None and t.line.color == SENSITIVITY_COLOR and t.showlegend]
+    assert sorted(legend_grey) == ["λ/10 (less smoothing)", "λ×10 (more smoothing)"]
+    fig = build_drt_figure([item("A"), item("B")], show_sensitivity=True)
+    assert n_sens(fig) == 0
+    assert fig.layout.yaxis.range[1] < 1.2 * float(gam.max()) * 1.2  # y range not blown up by the x3 curve
+
+
+def test_expanded_lambda_in_use_reads_from_one_state(tmp_path: Path) -> None:
+    """Side panel and criterion plot title show the same λ in use (common λ case included)."""
+    import html as html_mod
+
+    from kabal.ui.eis_analysis_plots import lambda_in_use_text
+
+    db, _, view, spectra = _setup(tmp_path, n_spectra=2)
+    card = view._drt_card
+    try:
+        card.compute()
+        view._expand_plot("drt", "Distribution of Relaxation Times (DRT)")
+        for spec in spectra:
+            card.exp_spectrum_sel.value = spec.spectrum_id
+            entry = card.entries[spec.spectrum_id]
+            text = lambda_in_use_text(entry.result, entry.search)
+            assert html_mod.escape(text) in card.exp_params.object
+            assert text in card.exp_criterion_pane.object.layout.title.text
+            if entry.result.lambda_criterion == "manual" and entry.search is not None:
+                assert "common" in text and f"{entry.result.lam:.2g}" in text
+        # a manual λ is described the same way in both places
+        card.lambda_sel.value = "Manual"
+        card.lambda_input.value = "1e-07"
+        card.compute()
+        entry = card.entries[spectra[0].spectrum_id]
+        assert "1e-07" in lambda_in_use_text(entry.result, entry.search) and "Manual" in lambda_in_use_text(entry.result, entry.search)
+        assert html_mod.escape(lambda_in_use_text(entry.result, entry.search)) in card.exp_params.object
+    finally:
+        db.close()
+
+
+def test_lambda_not_found_is_visible_in_view_hover_and_csv(tmp_path: Path) -> None:
+    import dataclasses
+
+    from kabal.storage.eis_analysis import DRTEntry
+    from kabal.storage.eis_export import NOT_FOUND_STATUS, drt_csv
+    from kabal.ui.eis_analysis_plots import NOT_FOUND_NOTE
+
+    db, _, view, spectra = _setup(tmp_path, n_spectra=1)
+    card = view._drt_card
+    try:
+        card.compute()
+        sid = spectra[0].spectrum_id
+        assert card.not_found_labels == [] and NOT_FOUND_NOTE not in card.readout.object
+        entry = card.entries[sid]
+        bad = dataclasses.replace(entry.result, lambda_found=False)
+        entry = DRTEntry(bad, bad, entry.excluded_count, entry.n_total, entry.kk_threshold_pct, entry.params)
+        card.entries = {sid: entry}
+        card._redraw()
+        assert NOT_FOUND_NOTE in card.readout.object and len(card.not_found_labels) == 1
+        hovers = [r["hover"] for r in card.peak_rows()]
+        assert hovers and all("no interior optimum" in h for h in hovers)
+        assert "Warning" in drt_params_html(entry, "label") and NOT_FOUND_NOTE in drt_params_html(entry, "label")
+        text = drt_csv(entry, label="x", spectrum_id=sid, source_filename="f.mpr", source_sha256="ab" * 32, kk_opts=view._kk_panel.opts)
+        assert "# lambda_found_inside_search_range: false" in text
+        assert f"# lambda_criterion_status: {NOT_FOUND_STATUS}" in text
+        assert "WARNING: lambda criterion not found" in text
+    finally:
+        db.close()

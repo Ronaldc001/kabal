@@ -339,23 +339,37 @@ def derive_eis_spectrum_labels(
 def half_cycle_end_times(timeseries: Any) -> list[tuple[float, str, int]]:
     """``(end_time_s, "charge" | "discharge", cycle)`` of every constant-current half-cycle.
 
-    Uses the ``half_cycle``, ``step_type``, ``cycle`` and ``time_s`` columns of the cycling timeseries;
-    half-cycles of other step types (rest, OCV) and half-cycle 0 are ignored. The end time is the last
-    sample of the half-cycle.
+    The direction is the sign of the mean current of the active samples (positive = charge), so it does
+    not depend on cycle parity or on which direction the protocol starts with. Without a ``current_A``
+    column the ``step_type`` column is used instead. Rest-only half-cycles and half-cycle 0 are ignored.
+    The end time is the last sample of the half-cycle.
     """
-    cols = {"half_cycle", "step_type", "cycle", "time_s"}
+    cols = {"half_cycle", "cycle", "time_s"}
     if timeseries is None or len(timeseries) == 0 or not cols.issubset(set(timeseries.columns)):
+        return []
+    has_current = "current_A" in timeseries.columns
+    if not has_current and "step_type" not in timeseries.columns:
         return []
     out: list[tuple[float, str, int]] = []
     for hc, grp in timeseries.groupby("half_cycle"):
         if hc is None or int(hc) <= 0:
             continue
-        kinds = {str(k).lower() for k in grp["step_type"].dropna().unique()}
-        if any("discharge" in k for k in kinds):
-            kind = "discharge"
-        elif any("charge" in k for k in kinds):
-            kind = "charge"
+        end_time = float(grp["time_s"].max())
+        if has_current:
+            cur = grp["current_A"].to_numpy(dtype=float)
+            active = np.abs(cur) > 1e-9
+            if not active.any():
+                continue
+            kind = "charge" if float(np.mean(cur[active])) > 0 else "discharge"
+            # Rest rows (e.g. the first row of the next technique) can trail a half-cycle: it ends at its last active sample.
+            end_time = float(grp["time_s"].to_numpy(dtype=float)[active].max())
         else:
-            continue
-        out.append((float(grp["time_s"].max()), kind, int(grp["cycle"].iloc[0])))
+            kinds = {str(k).lower() for k in grp["step_type"].dropna().unique()}
+            if any("discharge" in k for k in kinds):
+                kind = "discharge"
+            elif any("charge" in k for k in kinds):
+                kind = "charge"
+            else:
+                continue
+        out.append((end_time, kind, int(grp["cycle"].iloc[0])))
     return sorted(out)

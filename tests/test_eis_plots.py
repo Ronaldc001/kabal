@@ -569,3 +569,34 @@ def test_half_cycle_end_times_from_timeseries():
     assert half_cycle_end_times(ts) == [(20.0, "discharge", 1), (40.0, "charge", 1)]
     assert half_cycle_end_times(pd.DataFrame()) == []
     assert half_cycle_end_times(None) == []
+
+
+def test_half_cycle_direction_from_current_sign_discharge_first():
+    """Direction is the current sign, not step_type or parity: a discharge-first protocol (-0.6..2.4 V)."""
+    from kabal.core.analysis.eis import half_cycle_end_times
+
+    t = np.arange(0.0, 100.0, 10.0)
+    ts = pd.DataFrame(
+        {
+            "time_s": t,
+            "half_cycle": [0, 1, 1, 2, 2, 3, 3, 4, 4, 4],
+            "current_A": [0.0, -1e-3, -1e-3, 1e-3, 1e-3, -1e-3, -1e-3, 1e-3, 1e-3, 0.0],
+            # step_type deliberately wrong/uninformative: the current sign must win
+            "step_type": ["rest"] * 10,
+            "cycle": [0, 1, 1, 1, 1, 2, 2, 2, 2, 2],
+        }
+    )
+    ends = half_cycle_end_times(ts)
+    assert ends == [(20.0, "discharge", 1), (40.0, "charge", 1), (60.0, "discharge", 2), (80.0, "charge", 2)]  # trailing rest row at t=90 is not part of the end
+
+    specs = [
+        EISSpectrum(spectrum_id="a", dataset_id="d", spectrum_index=0, cycle=1, time_s=5.0, e_dc_V=1.9, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="b", dataset_id="d", spectrum_index=1, cycle=1, time_s=25.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="c", dataset_id="d", spectrum_index=2, cycle=1, time_s=45.0, e_dc_V=2.0, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(spectrum_id="e", dataset_id="d", spectrum_index=3, cycle=2, time_s=65.0, e_dc_V=-0.55, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+    ]
+    labels = derive_eis_spectrum_labels(spectra=specs, half_cycle_ends=ends)
+    assert labels["a"] == "Before cycling · 1.90 V"
+    assert labels["b"] == "After discharge 1 · -0.54 V"
+    assert labels["c"] == "After charge 1 · 2.00 V"
+    assert labels["e"] == "After discharge 2 · -0.55 V"
