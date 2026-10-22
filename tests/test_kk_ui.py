@@ -58,9 +58,10 @@ def test_kk_summary_text() -> None:
 def test_kk_view_shows_residuals_and_summary(tmp_path: Path) -> None:
     db, _, view, _ = _setup(tmp_path)
     try:
-        view._card_eis_type_btn.value = "KK"
-        fig = view._eis_pane.object
-        assert view.eis_plot_type == "KK"
+        ws = view._eis_ws
+        ws.open("KK")
+        fig = ws.pane.object
+        assert view.eis_tab == "KK" and ws.section_kk.visible
         assert fig.layout.yaxis.title.text == "Re residual (%)" and fig.layout.yaxis2.title.text == "Im residual (%)"
         # two spectra x (Re, Im) traces
         assert len([t for t in fig.data if t.mode == "lines+markers"]) == 4
@@ -71,8 +72,9 @@ def test_kk_view_shows_residuals_and_summary(tmp_path: Path) -> None:
         assert "of 51 points pass" in view._kk_summary_pane.object
         # the outlier of spectrum 1 is hollow in the KK view
         assert "circle-open" in _marker_symbols(fig, 0)
-        view._card_eis_type_btn.value = "Nyquist"
-        assert not view._kk_summary_pane.visible
+        ws.select_tab("Nyquist")
+        assert not ws.section_kk.visible  # the summary lives in the KK section, hidden on the other tabs
+        assert view._eis_pane.object.layout.yaxis.scaleanchor == "x"  # the card is always Nyquist
     finally:
         db.close()
 
@@ -112,8 +114,8 @@ def test_flagged_points_hollow_then_excluded(tmp_path: Path) -> None:
         assert len(fig2.data[0].x) == 51 - n_hollow
         assert _marker_symbols(fig2, 0) == [] and len(fig2.data[1].x) == 51
         assert "excluded" in view._kk_summary_pane.object or not view._kk_summary_pane.visible
-        view._card_eis_type_btn.value = "Bode"
-        assert len(view._eis_pane.object.data[0].x) == 51 - n_hollow  # exclusion applies to Bode too
+        view._eis_ws.open("Bode")
+        assert len(view._eis_ws.pane.object.data[0].x) == 51 - n_hollow  # exclusion applies to Bode too
         view._kk_panel.exclude_chk.value = False
         assert len(view._eis_pane.object.data[0].x) == 51
     finally:
@@ -123,7 +125,7 @@ def test_flagged_points_hollow_then_excluded(tmp_path: Path) -> None:
 def test_c0_selector_and_evidence(tmp_path: Path) -> None:
     db, _, view, _ = _setup(tmp_path, outlier=False)
     try:
-        view._card_eis_type_btn.value = "KK"
+        view._eis_ws.open("KK")
         ev = view._kk_panel.evidence.object
         assert "Series C0 decision" in ev and "phase ratio" in ev  # Auto shows why
         view._kk_panel.c0_btn.value = "On"
@@ -137,23 +139,32 @@ def test_c0_selector_and_evidence(tmp_path: Path) -> None:
         assert view._kk_panel.opts.c == pytest.approx(0.75)
         view._kk_panel.c_input.value = "1.5"  # invalid
         assert view._kk_panel.error.visible and view._kk_panel.opts.c == pytest.approx(0.75)
-        assert np.isfinite(view._eis_pane.object.layout.yaxis.range[0])
+        assert np.isfinite(view._eis_ws.pane.object.layout.yaxis.range[0])
     finally:
         db.close()
 
 
-def test_options_toggle_shows_panel(tmp_path: Path) -> None:
+def test_workspace_sections_hold_the_controls(tmp_path: Path) -> None:
+    """Shared controls, the per-tab sections and the KK options live in the workspace side panel."""
     db, _, view, _ = _setup(tmp_path, outlier=False)
     try:
-        assert not view._eis_options_box.visible
-        view._card_eis_options_btn.value = True
-        assert view._eis_options_box.visible and view._kk_panel.box.visible
-        # display options and Lin-KK options live in the same panel
-        panel_items = list(view._eis_options_box.select())
-        for widget in (view._card_eis_area_checkbox, view._card_eis_equal_axes_chk, view._card_eis_exclude_neg_chk,
-                       view._card_eis_max_z_input, view._card_eis_freq_label_on_sel, view._card_eis_save_markers_btn):
-            assert widget in panel_items
-        view._card_eis_options_btn.value = False
-        assert not view._eis_options_box.visible
+        ws = view._eis_ws
+        shared = list(ws.shared_box.select())
+        for widget in (ws.mode_btn, ws.pick_input, ws.area_chk, view._kk_panel.threshold_btn, view._kk_panel.exclude_chk):
+            assert widget in shared
+        nyq = list(ws.section_nyquist.select())
+        for widget in (ws.equal_axes_chk, ws.exclude_neg_chk, ws.max_z_input, ws.freq_mode_sel, ws.freq_label_on_sel, ws.save_markers_btn):
+            assert widget in nyq
+        kk = list(ws.section_kk.select())
+        for widget in (view._kk_panel.fit_sel, view._kk_panel.c_input, view._kk_panel.c0_btn, view._kk_summary_pane):
+            assert widget in kk
+        drt = list(ws.section_drt.select())
+        for widget in (view._drt_card.compute_btn, view._drt_card.lambda_sel, view._drt_card.same_lambda_chk,
+                       view._drt_card.sens_chk, view._drt_card.peaks_chk, view._drt_card.exp_spectrum_sel):
+            assert widget in drt
+        # only the section of the active tab is visible
+        for tab in ("Nyquist", "Bode", "KK", "DRT"):
+            ws.open(tab)
+            assert [name for name, box in ws.sections.items() if box.visible] == [tab]
     finally:
         db.close()

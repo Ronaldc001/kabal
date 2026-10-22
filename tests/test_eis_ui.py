@@ -116,18 +116,20 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     assert fig_nyquist.layout.yaxis.scaleanchor == "x"
     assert "\u03a9" in fig_nyquist.layout.xaxis.title.text
 
-    # 2. Toggle to Bode
-    exp_view._card_eis_type_btn.value = "Bode"
-    exp_view._render_eis_plot()
-    fig_bode = exp_view._eis_pane.object
+    # 2. The workspace Bode tab (the card always stays Nyquist)
+    ws = exp_view._eis_ws
+    ws.open("Bode")
+    fig_bode = ws.pane.object
     assert fig_bode is not None
     # Bode has 2 rows (subaxes yaxis and yaxis2)
     assert "yaxis" in fig_bode.layout
     assert "yaxis2" in fig_bode.layout
+    assert exp_view._eis_pane.object.layout.yaxis.scaleanchor == "x"  # card: still Nyquist
 
-    # Switch back to Nyquist
-    exp_view._card_eis_type_btn.value = "Nyquist"
-    exp_view._render_eis_plot()
+    # Switch back to Nyquist and close
+    ws.select_tab("Nyquist")
+    exp_view.collapse_expanded_plot()
+    assert exp_view.expanded_plot_key is None
 
     # 3. Spectrum mode: One (stepping)
     exp_view._card_eis_mode_btn.value = "One"
@@ -141,33 +143,33 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     assert len(curve_traces) == 1
 
     # 4. Area normalization
-    exp_view._card_eis_area_checkbox.value = True
+    ws.area_chk.value = True
     exp_view._render_eis_plot()
     fig_norm = exp_view._eis_pane.object
     assert "Ω·cm²" in fig_norm.layout.xaxis.title.text
 
     # 5. Frequency markers selectors & save defaults
-    exp_view._card_eis_freq_mode_sel.value = "Custom"
-    assert exp_view._card_eis_custom_freq_input.visible is True
-    exp_view._card_eis_custom_freq_input.value = "10 kHz, 100 Hz"
-    exp_view._card_eis_freq_label_on_sel.value = "All shown spectra"
-    exp_view._card_eis_save_markers_btn.clicks += 1
+    ws.freq_mode_sel.value = "Custom"
+    assert ws.custom_freq_input.visible is True
+    ws.custom_freq_input.value = "10 kHz, 100 Hz"
+    ws.freq_label_on_sel.value = "All shown spectra"
+    ws.save_markers_btn.clicks += 1
     exp_view._on_save_markers(None)
 
     assert catalog.get_meta("eis_freq_marker_mode") == "Custom"
     assert catalog.get_meta("eis_freq_custom_list") == "10 kHz, 100 Hz"
     assert catalog.get_meta("eis_freq_label_on") == "All shown spectra"
 
-    # 6. Expanded view
-    exp_view._expand_plot("eis", "Electrochemical Impedance (EIS)")
+    # 6. Expanded view = the EIS workspace
+    ws.open("Nyquist")
     assert exp_view.expanded_plot_key == "eis"
-    assert exp_view._exp_eis_box.visible is True
-    assert exp_view._exp_cycling_box.visible is False
+    assert list(exp_view._expanded_container.objects) == [ws.layout]
+    assert ws.section_nyquist.visible is True and ws.section_bode.visible is False
 
-    # Max Z' zoom in expanded view
-    exp_view._exp_eis_max_z_input.value = "35"
+    # Max Z' zoom in the workspace
+    ws.max_z_input.value = "35"
     exp_view._render_eis_plot()
-    fig_zoomed = exp_view._expanded_plot_pane.object
+    fig_zoomed = ws.pane.object
     assert fig_zoomed.layout.xaxis.range[1] == 35.0
 
     # Pick... mode filters spectra
@@ -179,10 +181,10 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     assert len(picked_traces) == 2
 
     # Real-size toggle
-    exp_view._exp_real_size_toggle.value = True
-    assert exp_view._expanded_plot_wrapper.styles["width"] == "321px"
-    exp_view._exp_real_size_toggle.value = False
-    assert "321px" not in exp_view._expanded_plot_wrapper.styles["width"]
+    ws.real_size_toggle.value = True
+    assert ws.wrapper.styles["width"] == "321px"
+    ws.real_size_toggle.value = False
+    assert "321px" not in ws.wrapper.styles["width"]
 
     # Close expanded view
     exp_view.collapse_expanded_plot()

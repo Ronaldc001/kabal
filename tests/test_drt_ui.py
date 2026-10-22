@@ -15,7 +15,7 @@ from kabal.ui.experiment_view import ExperimentView
 from tests.test_eis_ui import _create_mock_eis_experiment
 
 
-def _setup(tmp_path: Path, n_spectra: int = 2, outlier: bool = False):
+def _setup(tmp_path: Path, n_spectra: int = 2, outlier: bool = False, drt_tab: bool = True):
     db = ProjectDatabase.create_new(tmp_path / "drt_ui.batdb")
     catalog = CatalogManager(db)
     _, spectra = _create_mock_eis_experiment(catalog, "EXP-D", "Cell D", n_spectra=n_spectra)
@@ -26,6 +26,8 @@ def _setup(tmp_path: Path, n_spectra: int = 2, outlier: bool = False):
         )
     view = ExperimentView(catalog=catalog)
     view.set_active_experiment("EXP-D")
+    if drt_tab:
+        view._eis_ws.open("DRT")  # the DRT plot is shown in the workspace DRT tab
     return db, catalog, view, spectra
 
 
@@ -59,21 +61,22 @@ def test_top_axis_ticks_are_fc_of_the_tau_coordinate() -> None:
     assert [_short_hz(f) for f in (2e6, 5e3, 20.0, 0.1)] == ["2M", "5k", "20", "100m"]
 
 
-def test_card_hidden_without_spectra_and_visible_with(tmp_path: Path) -> None:
+def test_eis_card_hidden_without_spectra_and_no_drt_card_in_grid(tmp_path: Path) -> None:
     db = ProjectDatabase.create_new(tmp_path / "none.batdb")
     catalog = CatalogManager(db)
     catalog.create_experiment(experiment_id="EXP-1", name="Cell 1")
     view = ExperimentView(catalog=catalog)
     view.set_active_experiment("EXP-1")
-    assert view._drt_card.card.visible is False
+    assert view._eis_card.visible is False and view._grid_row_eis.visible is False
     db.close()
 
-    db2, _, view2, _ = _setup(tmp_path)
+    db2, _, view2, _ = _setup(tmp_path, drt_tab=False)
     try:
-        assert view2._drt_card.card.visible is True
-        assert view2._drt_card.card in list(view2._grid_row_eis)
+        assert view2._eis_card.visible is True
+        assert list(view2._grid_row_eis) == [view2._eis_card]  # the separate DRT card is gone from the grid
     finally:
         db2.close()
+
 
 
 def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -> None:
@@ -82,12 +85,14 @@ def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -
     try:
         assert card.hint.visible and not card.pane.visible
         assert "Not computed" in card.status.object
-        assert card.mode_btn.value == "All" and card.lambda_sel.value == "GCV + tol"
+        assert view._eis_drt_status_btn.name == "DRT: not computed"
+        assert view.eis_spectrum_mode == "All" and card.lambda_sel.value == "GCV + tol"
         assert card.same_lambda_chk.value and card.same_lambda_chk.visible  # >1 spectra shown, default ON
         assert card.same_lambda_tip.visible and "median" in card.same_lambda_tip.value
 
         card.compute_btn.clicks += 1  # one click, defaults only
         assert card.pane.visible and not card.hint.visible
+        assert view._eis_drt_status_btn.name == "DRT: computed (cached)"
         fig = card.pane.object
         assert "2 of 2 computed" in card.status.object
         assert "median of 2 optima" in card.readout.object  # same lambda default
@@ -111,6 +116,7 @@ def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -
         db.close()
 
 
+
 def test_cache_hit_on_new_view_does_not_recompute(tmp_path: Path, count_runs) -> None:
     db, catalog, view, _ = _setup(tmp_path, n_spectra=1)
     try:
@@ -119,12 +125,15 @@ def test_cache_hit_on_new_view_does_not_recompute(tmp_path: Path, count_runs) ->
         assert n_first >= 1 and view._drt_card.pane.visible
         view2 = ExperimentView(catalog=catalog)
         view2.set_active_experiment("EXP-D")
+        assert view2._eis_drt_status_btn.name == "DRT: computed (cached)"  # known on the normal card, before any expand
+        view2._eis_ws.open("DRT")
         assert view2._drt_card.pane.visible and "cached" in view2._drt_card.status.object
         assert len(count_runs) == n_first  # shown from the cache, nothing recomputed
         view2._drt_card.compute()
         assert len(count_runs) == n_first
     finally:
         db.close()
+
 
 
 def test_manual_lambda_and_invalid_input(tmp_path: Path) -> None:
@@ -147,23 +156,27 @@ def test_manual_lambda_and_invalid_input(tmp_path: Path) -> None:
 
 
 def test_selection_modes_and_stepper(tmp_path: Path) -> None:
+    """The DRT follows the view's EIS selection; the card and the workspace show the same state."""
     db, _, view, spectra = _setup(tmp_path, n_spectra=3)
-    card = view._drt_card
+    card, ws = view._drt_card, view._eis_ws
     try:
         assert len(card.shown_specs()) == 3
-        card.mode_btn.value = "One"
-        assert card.stepper_box.visible and [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id]
+        view._card_eis_mode_btn.value = "One"  # changed in the normal card ...
+        assert ws.mode_btn.value == "One" and ws.stepper_box.visible and view._card_eis_stepper_box.visible  # ... shown in the workspace
+        assert [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id]
         assert not card.same_lambda_chk.visible  # a single spectrum: nothing to share
-        card._step(1)
+        ws.next_btn.clicks += 1  # changed in the workspace ...
         assert [s.spectrum_id for s in card.shown_specs()] == [spectra[1].spectrum_id]
-        assert "2 of 3" in card.stepper_label.object
-        card.mode_btn.value = "Pick..."
-        card.pick_input.value = "1, 3"
+        assert "2 of 3" in ws.stepper_label.object and "2 of 3" in view._card_eis_stepper_label.object  # ... shown in the card
+        ws.mode_btn.value = "Pick..."
+        ws.pick_input.value = "1, 3"
+        assert view._card_eis_mode_btn.value == "Pick..." and view._card_eis_pick_input.value == "1, 3"
         assert [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id, spectra[2].spectrum_id]
-        # physical labels are those of the EIS card
+        # physical labels are those of the EIS plots
         assert card.label_of(spectra[0]) == view._eis_derived_labels[spectra[0].spectrum_id]
     finally:
         db.close()
+
 
 
 def test_kk_exclusion_changes_the_drt_input_and_cache_key(tmp_path: Path, count_runs) -> None:
@@ -187,15 +200,15 @@ def test_kk_exclusion_changes_the_drt_input_and_cache_key(tmp_path: Path, count_
         db.close()
 
 
-def test_expand_shows_criterion_curve_and_parameters(tmp_path: Path) -> None:
-    db, _, view, spectra = _setup(tmp_path, n_spectra=2)
-    card = view._drt_card
+def test_workspace_drt_tab_shows_criterion_curve_and_parameters(tmp_path: Path) -> None:
+    db, _, view, spectra = _setup(tmp_path, n_spectra=2, drt_tab=False)
+    card, ws = view._drt_card, view._eis_ws
     try:
         card.compute()
-        view._expand_plot("drt", "Distribution of Relaxation Times (DRT)")
-        assert view.expanded_plot_key == "drt" and card.exp_box.visible
-        assert not view._exp_cycling_box.visible and not view._exp_eis_box.visible
-        assert view._expanded_plot_pane.object is card.pane.object
+        ws.open("DRT")
+        assert view.expanded_plot_key == "eis" and ws.is_open_on("DRT")
+        assert [name for name, box in ws.sections.items() if box.visible] == ["DRT"]
+        assert card.pane.visible and not ws.pane.visible
         crit = card.exp_criterion_pane.object
         assert crit is not None and len(crit.data) == 2  # curve + marked lambda in use
         assert crit.data[1].x[0] == pytest.approx(card.entries[spectra[0].spectrum_id].result.lam)
@@ -207,9 +220,10 @@ def test_expand_shows_criterion_curve_and_parameters(tmp_path: Path) -> None:
             card.entries[spectra[1].spectrum_id].result.lam
         )
         view.collapse_expanded_plot()
-        assert view.expanded_plot_key is None
+        assert view.expanded_plot_key is None and not ws.is_open
     finally:
         db.close()
+
 
 
 def test_params_table_reports_near_limit_and_exclusion(tmp_path: Path) -> None:
@@ -278,28 +292,26 @@ def test_criterion_figure_gcv_tolerance_marks_minimum_and_threshold() -> None:
         assert "common" not in fig.layout.title.text
     assert fig.layout.shapes[0].y0 == pytest.approx(float(vals[k]) * (1 + GCV_TOLERANCE))
 
-def test_kk_controls_in_drt_card_share_state_with_eis_options(tmp_path: Path, count_runs) -> None:
+def test_kk_controls_are_one_shared_state_across_tabs(tmp_path: Path, count_runs) -> None:
     db, catalog, view, spectra = _setup(tmp_path, n_spectra=1, outlier=True)
-    card, panel = view._drt_card, view._kk_panel
+    card, panel, ws = view._drt_card, view._kk_panel, view._eis_ws
     try:
-        # shared state, both directions
-        assert card.kk_thr_btn.value == panel.threshold_btn.value == "1 %" and not card.kk_exclude_chk.value
-        card.kk_thr_btn.value = "5 %"
-        assert panel.threshold_btn.value == "5 %" and panel.opts.threshold_pct == 5.0
-        assert catalog.get_kk_threshold_pct() == 5.0
-        panel.threshold_btn.value = "2 %"
-        assert card.kk_thr_btn.value == "2 %"
-        card.kk_thr_btn.value = "5 %"
+        # the threshold / exclusion widgets are the shared section of the workspace (one set of widgets, one state)
+        assert panel.threshold_btn in list(ws.shared_box.select()) and panel.exclude_chk in list(ws.shared_box.select())
+        assert panel.threshold_btn.value == "1 %" and not panel.exclude_chk.value
+        panel.threshold_btn.value = "5 %"
+        assert panel.opts.threshold_pct == 5.0 and catalog.get_kk_threshold_pct() == 5.0
 
-        # "N of M points used"
+        # "N of M points used" (DRT tab) and the normal-card status line follow
         assert "51 of 51 points used" in card.kk_used.object and "KK-flagged, not excluded" in card.kk_used.object
+        assert "(5 %)" in view._eis_kk_status_btn.name and view._eis_kk_status_btn.name.startswith("KK: ")
         card.compute()
         n_runs = len(count_runs)
         assert card._has_computed and n_runs >= 1
 
-        # excluding from the DRT card: EIS card option follows and the DRT is recomputed (new input hash)
-        card.kk_exclude_chk.value = True
-        assert panel.exclude_chk.value and panel.opts.exclude_flagged
+        # excluding: the DRT is recomputed (new input hash)
+        panel.exclude_chk.value = True
+        assert panel.opts.exclude_flagged
         entry = card.entries[spectra[0].spectrum_id]
         assert entry.excluded_count >= 1 and len(count_runs) > n_runs
         assert f"{51 - entry.excluded_count} of 51 points used" in card.kk_used.object
@@ -307,48 +319,52 @@ def test_kk_controls_in_drt_card_share_state_with_eis_options(tmp_path: Path, co
 
         # back to the previous input: cache hit, nothing recomputed
         panel.exclude_chk.value = False
-        assert not card.kk_exclude_chk.value and card.entries[spectra[0].spectrum_id].excluded_count == 0
+        assert card.entries[spectra[0].spectrum_id].excluded_count == 0
         assert len(count_runs) == n_runs
 
-        # link: switch the EIS card to the KK view
-        view._card_eis_type_btn.value = "Nyquist"
+        # link: the DRT tab points to the KK tab
+        assert ws.tab == "DRT"
         card.kk_link.clicks += 1
-        assert view.eis_plot_type == "KK"
+        assert ws.tab == "KK" and view.eis_tab == "KK" and ws.section_kk.visible
     finally:
         db.close()
 
 
-def test_expanded_drt_has_selector_and_kk_plot_and_only_shown_spectra(tmp_path: Path) -> None:
+
+def test_drt_tab_follows_selection_and_kk_tab_shows_residuals(tmp_path: Path) -> None:
     db, _, view, spectra = _setup(tmp_path, n_spectra=3)
-    card = view._drt_card
+    card, ws = view._drt_card, view._eis_ws
     try:
         card.compute()
         assert len(card.entries) == 3 and len(card.pane.object.data) > 3
-        view._expand_plot("drt", "Distribution of Relaxation Times (DRT)")
-        assert card.exp_kk_wrapper.visible and card.exp_box.visible
-        kk_fig = card.exp_kk_pane.object
+        ws.select_tab("KK")
+        kk_fig = ws.pane.object
         assert kk_fig.layout.yaxis.title.text == "Re residual (%)"
         assert len([t for t in kk_fig.data if t.mode == "lines+markers"]) == 6  # 3 spectra x (Re, Im)
+        ws.select_tab("DRT")
+        assert card.pane.visible and not ws.pane.visible
 
-        # selector inside the expanded view drives the card (All / One / Pick)
-        card.exp_mode_btn.value = "One"
-        assert card.mode == "One" and card.mode_btn.value == "One" and card.exp_stepper_box.visible
+        # the shared selection drives the DRT (All / One / Pick); in the DRT tab changing it computes (cache first)
+        ws.mode_btn.value = "One"
         assert [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id]
-        assert set(card.entries) == {spectra[0].spectrum_id}  # computed (expanded view) for the one shown
+        assert set(card.entries) == {spectra[0].spectrum_id}  # computed for the one shown
         fig = card.pane.object
         names = [t.name for t in fig.data if t.mode == "lines" and t.showlegend is not False]
         assert len(names) == 3 - 2 + 2  # the one spectrum + the two grey sensitivity entries
         assert names.count(card.label_of(spectra[0])) == 1
-        assert len([t for t in card.exp_kk_pane.object.data if t.mode == "lines+markers"]) == 2
-        card.exp_mode_btn.value = "Pick..."
-        card.exp_pick_input.value = "2, 3"
-        assert card.pick_spec == "2, 3" and card.pick_input.value == "2, 3" and card.exp_pick_input.visible
+        ws.select_tab("KK")
+        assert len([t for t in ws.pane.object.data if t.mode == "lines+markers"]) == 2
+        ws.select_tab("DRT")
+        ws.mode_btn.value = "Pick..."
+        ws.pick_input.value = "2, 3"
+        assert view.eis_pick_spec == "2, 3" and view._card_eis_pick_input.value == "2, 3" and ws.pick_input.visible
         assert set(card.entries) == {spectra[1].spectrum_id, spectra[2].spectrum_id}
-        card.exp_next_btn.clicks += 1  # stepper only matters in One mode; must not break
+        ws.next_btn.clicks += 1  # stepper only matters in One mode; must not break
         view.collapse_expanded_plot()
-        assert not card.exp_kk_wrapper.visible
+        assert not ws.is_open
     finally:
         db.close()
+
 
 
 def test_drt_ranges_come_from_the_shown_spectra_only() -> None:

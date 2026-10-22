@@ -1,4 +1,4 @@
-"""Lin-KK options panel and summary helpers for the EIS card (Phase 9b.1 item 3)."""
+"""Lin-KK options panel and summary helpers for the EIS workspace (Phase 9b.1 item 3, Phase 9c)."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def kk_summary_html(rows: list[dict[str, Any]], threshold_pct: float, excluded: 
 
 
 class KKOptionsPanel:
-    """⚙ Options box: threshold, exclusion toggle, fit type, c and series C0 (Auto/On/Off)."""
+    """Lin-KK options: threshold + exclusion (``shared_box``), fit type, c and series C0 (``box``). One state (``opts``)."""
 
     def __init__(self, on_change: Callable[[], None]) -> None:
         self.opts = KKOptions()
@@ -75,15 +75,15 @@ class KKOptionsPanel:
 
         self.threshold_btn = pn.widgets.RadioButtonGroup(
             name="KK threshold", options=THRESHOLD_LABELS, value="1 %", button_type="default",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], width=300,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], sizing_mode="stretch_width",
         )  # fmt: skip
         self.custom_input = pn.widgets.TextInput(placeholder="e.g. 3", width=70, visible=False, margin=0)
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
-        self.fit_sel = pn.widgets.Select(name="Fit type", options=list(FIT_TYPE_LABELS), value="complex (default)", width=170, margin=0)
-        self.c_input = pn.widgets.TextInput(name="c (μ threshold)", value=f"{lin_kk.DEFAULT_C:g}", width=110, margin=0)
+        self.fit_sel = pn.widgets.Select(name="Fit type", options=list(FIT_TYPE_LABELS), value="complex (default)", sizing_mode="stretch_width", margin=0)
+        self.c_input = pn.widgets.TextInput(name="c (μ threshold)", value=f"{lin_kk.DEFAULT_C:g}", sizing_mode="stretch_width", margin=0)
         self.c0_btn = pn.widgets.RadioButtonGroup(
             name="Series C0", options=list(C0_LABELS), value="Auto", button_type="default",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], width=180,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], sizing_mode="stretch_width",
         )  # fmt: skip
         self.evidence = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", styles={"font-size": "12px", "color": "#374151"})
         self.error = pn.pane.HTML("", margin=0, visible=False, styles={"color": "#b91c1c", "font-size": "12px"})
@@ -92,21 +92,30 @@ class KKOptionsPanel:
             w.param.watch(self._changed, "value")
 
         label = "font-size:12px; font-weight:600; color:#1c1d1f;"
+        # shared controls (threshold, exclusion) live in the workspace's shared section ...
+        self.shared_box = pn.Column(
+            pn.pane.HTML(f"<div style='{label}'>Lin-KK threshold</div>", margin=0),
+            self.threshold_btn,
+            self.custom_input,
+            self.exclude_chk,
+            self.error,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-kk-shared"],
+            styles={"gap": "6px"},
+            margin=0,
+        )  # fmt: skip
+        # ... and the model options in the KK tab section
         self.box = pn.Column(
             pn.pane.HTML(f"<div style='{label}'>Lin-KK options</div>", margin=0),
-            pn.Row(pn.pane.HTML(f"<span style='{label}'>Threshold</span>", margin=(6, 4, 0, 0)), self.threshold_btn, self.custom_input,
-                   styles={"align-items": "center", "gap": "6px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
-            self.exclude_chk,
-            pn.Row(self.fit_sel, self.c_input, styles={"gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
-            pn.Row(pn.pane.HTML(f"<span style='{label}'>Series C0</span>", margin=(6, 4, 0, 0)), self.c0_btn,
-                   styles={"align-items": "center", "gap": "6px"}, margin=0),
+            self.fit_sel,
+            self.c_input,
+            pn.pane.HTML(f"<div style='{label}'>Series C0</div>", margin=(4, 0, 0, 0)),
+            self.c0_btn,
             self.evidence,
-            self.error,
-            visible=False,
             sizing_mode="stretch_width",
             css_classes=["kabal-kk-options"],
-            styles={"gap": "6px", "padding": "8px 10px", "border": "1px solid #e3e1dc", "border-radius": "8px", "background": "#fafaf8"},
-            margin=(0, 0, 8, 0),
+            styles={"gap": "6px"},
+            margin=0,
         )  # fmt: skip
 
     # -- state -----------------------------------------------------------------------------

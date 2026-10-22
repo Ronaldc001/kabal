@@ -48,6 +48,7 @@ from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
+from kabal.ui.eis_workspace import EISWorkspace
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.plot_style import (
     build_bode_figure,
@@ -149,22 +150,6 @@ EXPANDED_PLOT_AREA_CSS = """
   justify-content: center !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
-}
-"""
-
-EXPANDED_DRT_WRAPPER_CSS = """
-:host, :host(.kabal-expanded-plot-wrapper), .kabal-expanded-plot-wrapper, .kabal-drt-kk-wrapper {
-  aspect-ratio: 1 / 1 !important;
-  width: min(calc((100vw - 400px) / 2), calc(100vh - 40px)) !important;
-  height: min(calc((100vw - 400px) / 2), calc(100vh - 40px)) !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-  flex: 0 0 auto !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  box-sizing: border-box !important;
-  margin: 0 !important;
 }
 """
 
@@ -401,7 +386,7 @@ class ExperimentView:
 
         # EIS State
         self.eis_spectra: list[EISSpectrum] = []
-        self.eis_plot_type: str = "Nyquist"  # "Nyquist", "Bode"
+        self.eis_tab: str = "Nyquist"  # last tab of the EIS workspace: "Nyquist", "Bode", "KK", "DRT"
         self.eis_spectrum_mode: str = "All"  # "All", "One", "Pick..."
         self.eis_current_single_idx: int = 1
         self.eis_pick_spec: str = ""
@@ -572,7 +557,8 @@ class ExperimentView:
             loading_pane=self._retention_loading,
         )
         self._eis_card = self._build_eis_card()
-        self._drt_card = DRTCard(self, EXP_PLOT_CARD_CSS, EIS_PLOT_WRAPPER_CSS)
+        self._drt_card = DRTCard(self)
+        self._eis_ws = EISWorkspace(self)
 
         self._grid_row_top = pn.Row(
             profiles_card,
@@ -594,7 +580,6 @@ class ExperimentView:
         )
         self._grid_row_eis = pn.Row(
             self._eis_card,
-            self._drt_card.card,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
@@ -1771,318 +1756,11 @@ class ExperimentView:
             margin=0,
         )
 
-        # EIS Controls for expanded side panel
-        self._exp_eis_type_btn = pn.widgets.RadioButtonGroup(
-            name="Plot Type",
-            options=["Nyquist", "Bode", "KK"],
-            value=self.eis_plot_type,
-            button_type="default",
-            sizing_mode="stretch_width",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-        self._exp_eis_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Spectra",
-            options=["All", "One", "Pick..."],
-            value=self.eis_spectrum_mode,
-            button_type="default",
-            sizing_mode="stretch_width",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-        self._exp_eis_prev_btn = pn.widgets.Button(name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
-        self._exp_eis_next_btn = pn.widgets.Button(name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
-        self._exp_eis_stepper_label = pn.pane.HTML("<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>#1</span>", margin=(6, 0, 0, 0))
-        self._exp_eis_prev_btn.on_click(self._on_eis_prev)
-        self._exp_eis_next_btn.on_click(self._on_eis_next)
-        self._exp_eis_stepper_box = pn.Row(
-            self._exp_eis_prev_btn,
-            self._exp_eis_stepper_label,
-            self._exp_eis_next_btn,
-            visible=(self.eis_spectrum_mode == "One"),
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "justify-content": "space-between"},
-            margin=0,
-        )
-        self._exp_eis_pick_input = pn.widgets.TextInput(
-            placeholder="e.g. 1, 2 or 1-3",
-            value=self.eis_pick_spec,
-            sizing_mode="stretch_width",
-            visible=(self.eis_spectrum_mode == "Pick..."),
-            margin=0,
-        )
-        self._exp_eis_area_checkbox = pn.widgets.Checkbox(
-            name="Normalize by area (Ω·cm²)",
-            value=self.eis_normalize_area,
-            margin=0,
-        )
-        self._exp_eis_equal_axes_chk = pn.widgets.Checkbox(
-            name="Equal axes (1:1)",
-            value=self.eis_equal_axes,
-            margin=0,
-            css_classes=["kabal-eis-equal-axes-chk"],
-        )
-        self._exp_eis_exclude_neg_chk = pn.widgets.Checkbox(
-            name="Exclude Z′ < 0 points",
-            value=self.eis_exclude_negative_z_re,
-            margin=0,
-            css_classes=["kabal-eis-exclude-neg-chk"],
-        )
-        self._exp_eis_max_z_input = pn.widgets.TextInput(
-            name="Max Z′ (Ω)",
-            value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
-            placeholder="Auto (Full Range)",
-            sizing_mode="stretch_width",
-            margin=0,
-        )
-        self._exp_eis_freq_mode_sel = pn.widgets.Select(
-            name="Frequency labels",
-            options=["None", "Every decade", "Semicircle tops", "Custom"],
-            value=self.eis_freq_marker_mode,
-            sizing_mode="stretch_width",
-            margin=0,
-        )
-        self._exp_eis_custom_freq_input = pn.widgets.TextInput(
-            name="Custom frequencies",
-            placeholder="e.g. 1 MHz, 1 kHz, 1 Hz, 0.1 Hz",
-            value=self.eis_freq_custom_list,
-            sizing_mode="stretch_width",
-            visible=(self.eis_freq_marker_mode == "Custom"),
-            margin=0,
-        )
-        self._exp_eis_freq_label_on_sel = pn.widgets.Select(
-            name="Label on",
-            options=["First spectrum only", "All shown spectra"],
-            value=self.eis_freq_label_on,
-            sizing_mode="stretch_width",
-            margin=0,
-        )
-        self._exp_eis_save_markers_btn = pn.widgets.Button(
-            name="Save defaults",
-            button_type="default",
-            sizing_mode="stretch_width",
-            css_classes=["kabal-btn-secondary"],
-            margin=0,
-        )
-        self._exp_eis_save_markers_btn.on_click(self._on_save_markers)
-
-        def _on_exp_eis_type_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_plot_type = e.new
-            self._updating_view_controls = True
-            try:
-                self._card_eis_type_btn.value = e.new
-            finally:
-                self._updating_view_controls = False
-            self._sync_eis_freq_visibility()
-            run_busy(lambda: self._render_eis_plot(), label=f"Rendering {e.new} plot…")
-
-        def _on_exp_eis_mode_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_spectrum_mode = e.new
-            self._updating_view_controls = True
-            try:
-                self._card_eis_mode_btn.value = e.new
-            finally:
-                self._updating_view_controls = False
-            is_one = (self.eis_spectrum_mode == "One")
-            is_pick = (self.eis_spectrum_mode == "Pick...")
-            self._card_eis_stepper_box.visible = is_one
-            self._card_eis_pick_input.visible = is_pick
-            self._exp_eis_stepper_box.visible = is_one
-            self._exp_eis_pick_input.visible = is_pick
-            self._sync_eis_stepper_labels()
-            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
-
-        def _on_exp_eis_pick_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_pick_spec = e.new.strip()
-            self._updating_view_controls = True
-            try:
-                self._card_eis_pick_input.value = self.eis_pick_spec
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
-
-        def _on_exp_eis_area_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_normalize_area = bool(e.new)
-            self._updating_view_controls = True
-            try:
-                self._card_eis_area_checkbox.value = self.eis_normalize_area
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating area normalization…")
-
-        def _on_exp_eis_max_z_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            raw_str = (e.new or "").strip()
-            try:
-                val = float(raw_str) if raw_str else None
-                self.eis_max_z_re = val if (val is not None and val > 0) else None
-            except ValueError:
-                self.eis_max_z_re = None
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_card_eis_max_z_input"):
-                    self._card_eis_max_z_input.value = raw_str
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating Zoom…")
-
-        def _on_exp_eis_freq_mode_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_freq_marker_mode = e.new
-            self._updating_view_controls = True
-            try:
-                self._card_eis_freq_mode_sel.value = e.new
-            finally:
-                self._updating_view_controls = False
-            self._sync_eis_freq_visibility()
-            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
-
-        def _on_exp_eis_custom_freq_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_freq_custom_list = e.new.strip()
-            self._updating_view_controls = True
-            try:
-                self._card_eis_custom_freq_input.value = self.eis_freq_custom_list
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
-
-        def _on_exp_eis_freq_label_on_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_freq_label_on = e.new
-            self._updating_view_controls = True
-            try:
-                self._card_eis_freq_label_on_sel.value = e.new
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
-
-        def _on_exp_eis_equal_axes_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_equal_axes = bool(e.new)
-            self._updating_view_controls = True
-            try:
-                self._card_eis_equal_axes_chk.value = self.eis_equal_axes
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating axis scaling…")
-
-        def _on_exp_eis_exclude_neg_val(e: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_exclude_negative_z_re = bool(e.new)
-            self._updating_view_controls = True
-            try:
-                self._card_eis_exclude_neg_chk.value = self.eis_exclude_negative_z_re
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating range filtering…")
-
-        self._exp_eis_type_btn.param.watch(_on_exp_eis_type_val, "value")
-        self._exp_eis_mode_btn.param.watch(_on_exp_eis_mode_val, "value")
-        self._exp_eis_pick_input.param.watch(_on_exp_eis_pick_val, "value")
-        self._exp_eis_area_checkbox.param.watch(_on_exp_eis_area_val, "value")
-        self._exp_eis_equal_axes_chk.param.watch(_on_exp_eis_equal_axes_val, "value")
-        self._exp_eis_exclude_neg_chk.param.watch(_on_exp_eis_exclude_neg_val, "value")
-        self._exp_eis_max_z_input.param.watch(_on_exp_eis_max_z_val, "value")
-        self._exp_eis_freq_mode_sel.param.watch(_on_exp_eis_freq_mode_val, "value")
-        self._exp_eis_custom_freq_input.param.watch(_on_exp_eis_custom_freq_val, "value")
-        self._exp_eis_freq_label_on_sel.param.watch(_on_exp_eis_freq_label_on_val, "value")
-
-        self._exp_real_size_toggle = pn.widgets.Checkbox(
-            name="Real-size (8.5 cm)",
-            value=False,
-            css_classes=["kabal-real-size-toggle"],
-            margin=0,
-        )
-        real_size_row = pn.Row(
-            self._exp_real_size_toggle,
-            styles={"align-items": "center"},
-            sizing_mode="stretch_width",
-            margin=0,
-        )
-
-        def _on_real_size(event: Any) -> None:
-            if event.new:
-                self._expanded_plot_wrapper.styles = {
-                    "width": "321px",
-                    "height": "321px",
-                    "aspect-ratio": "1 / 1",
-                    "max-width": "100%",
-                    "max-height": "100%",
-                    "display": "flex",
-                    "align-items": "center",
-                    "justify-content": "center",
-                    "box-sizing": "border-box",
-                    "margin": "auto",
-                }
-            else:
-                is_eis_exp = (self.expanded_plot_key == "eis")
-                ratio = "1 / 1" if is_eis_exp else "4 / 3"
-                if is_eis_exp:
-                    w_str = "min(calc(100vw - 360px), calc(100vh - 40px))"
-                    h_str = "min(calc(100vh - 40px), calc(100vw - 360px))"
-                else:
-                    w_str = "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))"
-                    h_str = "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))"
-                self._expanded_plot_wrapper.styles = {
-                    "aspect-ratio": ratio,
-                    "width": w_str,
-                    "height": h_str,
-                    "max-width": "100%",
-                    "max-height": "100%",
-                    "display": "flex",
-                    "align-items": "center",
-                    "justify-content": "center",
-                    "box-sizing": "border-box",
-                    "margin": "auto",
-                }
-            if self.expanded_plot_key == "eis":
-                run_busy(lambda: self._render_eis_plot(), label="Updating layout…")
-            else:
-                run_busy(lambda: self._rerender_active_plots(), label="Updating layout…")
-
-        self._exp_real_size_toggle.param.watch(_on_real_size, "value")
-
-        self._exp_eis_box = pn.Column(
-            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>EIS Options</div>"),
-            self._exp_eis_type_btn,
-            self._exp_eis_mode_btn,
-            self._exp_eis_stepper_box,
-            self._exp_eis_pick_input,
-            self._exp_eis_area_checkbox,
-            self._exp_eis_equal_axes_chk,
-            self._exp_eis_exclude_neg_chk,
-            self._exp_eis_max_z_input,
-            self._exp_eis_freq_mode_sel,
-            self._exp_eis_custom_freq_input,
-            self._exp_eis_freq_label_on_sel,
-            self._exp_eis_save_markers_btn,
-            pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"),
-            real_size_row,
-            visible=False,
-            sizing_mode="stretch_width",
-            styles={"display": "flex", "flex-direction": "column", "gap": "10px"},
-        )
-
         side_panel = pn.Column(
             self._expanded_close_btn,
             self._expanded_title_pane,
             divider,
             self._exp_cycling_box,
-            self._exp_eis_box,
-            self._drt_card.exp_box,
             self._expand_bridge,
             css_classes=["kabal-expanded-side-panel"],
             stylesheets=[EXPANDED_SIDE_PANEL_CSS],
@@ -2126,7 +1804,6 @@ class ExperimentView:
         )
         plot_area = pn.Column(
             self._expanded_plot_wrapper,
-            self._drt_card.exp_kk_wrapper,
             css_classes=["kabal-expanded-plot-area"],
             stylesheets=[EXPANDED_PLOT_AREA_CSS],
             styles={
@@ -2144,99 +1821,108 @@ class ExperimentView:
         )
 
         self._expanded_plot_area = plot_area
+        self._generic_expanded = [side_panel, plot_area]
         self._expanded_container.clear()
-        self._expanded_container.extend([
-            side_panel,
-            plot_area,
-        ])
+        self._expanded_container.extend(self._generic_expanded)
+
+    def _show_expanded_container(self, children: list[Any]) -> None:
+        """Show the full-screen overlay with ``children`` and hide the grid (one overlay mechanism for every Expand)."""
+        if list(self._expanded_container.objects) != list(children):
+            self._expanded_container.clear()
+            self._expanded_container.extend(children)
+        self._expanded_container.styles = {
+            "position": "fixed",
+            "top": "0",
+            "left": "0",
+            "width": "100vw",
+            "height": "100vh",
+            "z-index": "10000",
+            "background": "#ffffff",
+            "box-sizing": "border-box",
+            "padding": "20px",
+            "margin": "0",
+            "overflow": "hidden",
+            "display": "flex",
+            "flex-direction": "row",
+            "gap": "20px",
+            "pointer-events": "auto",
+            "visibility": "visible",
+        }
+        self._expanded_container.css_classes = ["kabal-fullscreen-overlay"]
+        self._grid_flex.visible = False
+        self._actions_bar_pane.visible = False
+        self._control_bar_pane.visible = False
+        self._summary_card_pane.visible = False
+        self._expanded_container.visible = True
+
+    def _hide_expanded_container(self) -> None:
+        self._expanded_container.visible = False
+        self._expanded_container.css_classes = ["kabal-expanded-container-hidden"]
+        self._expanded_container.styles = {
+            "display": "none",
+            "position": "static",
+            "width": "0px",
+            "height": "0px",
+            "z-index": "-10000",
+            "pointer-events": "none",
+            "visibility": "hidden",
+        }
+        self._grid_flex.visible = True
+        self._actions_bar_pane.visible = True
+        self._control_bar_pane.visible = True
+        self._summary_card_pane.visible = True
+
+    def _open_eis_workspace(self) -> None:
+        """Show the EIS workspace in the overlay (called by ``EISWorkspace.open``)."""
+        def _apply() -> None:
+            self.expanded_plot_key = "eis"
+            self._show_expanded_container([self._eis_ws.layout])
+
+        _safe_execute(_apply)
 
     def _expand_plot(self, plot_key: str, title: str) -> None:
-        """Switch to full screen expanded single-plot view for the chosen plot."""
+        """Switch to full screen expanded single-plot view for the chosen plot (EIS and DRT open the workspace)."""
+        if plot_key in ("eis", "drt"):
+            self._eis_ws.open("DRT" if plot_key == "drt" else None)
+            return
+
         def _do_expand() -> None:
             self.expanded_plot_key = plot_key
             self._expand_bridge.active = True
 
             def _apply():
                 self._expanded_title_pane.object = f"<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>{title} (Expanded)</h3>"
-                is_eis = (plot_key == "eis")
-                is_drt = (plot_key == "drt")
-                # these boxes set an inline display:flex, which would override visible=False
-                for box, show in (
-                    (self._exp_cycling_box, not (is_eis or is_drt)),
-                    (self._exp_eis_box, is_eis),
-                    (self._drt_card.exp_box, is_drt),
-                ):
-                    box.visible = show
-                    box.styles = {**box.styles, "display": "flex" if show else "none"}
+                self._exp_cycling_box.visible = True
+                self._exp_cycling_box.styles = {**self._exp_cycling_box.styles, "display": "flex"}
+                self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
+                self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
+                self._expanded_plot_wrapper.styles.update({
+                    "aspect-ratio": "4 / 3",
+                    "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
+                    "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
+                })
+                self._updating_view_controls = True
+                try:
+                    self._exp_cycle_mode_btn.value = self.cycle_mode
+                    self._exp_direction_mode_btn.value = self.direction_mode
+                    unit_val = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+                    self._exp_unit_mode_btn.value = unit_val
+                    self._exp_pick_input.value = self.pick_cycle_spec
+                    self._exp_show_peaks_toggle.value = self.show_dqdv_peaks
+                    self._exp_prom_slider.value = self.dqdv_peak_prominence
+                    self._exp_max_peaks_slider.value = self.dqdv_max_peaks
+                finally:
+                    self._updating_view_controls = False
 
-                if is_eis:
-                    self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
-                    self._drt_card.exp_kk_wrapper.visible = False
-                    self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "none"}
-                    self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
-                    self._updating_view_controls = True
-                    try:
-                        self._exp_eis_type_btn.value = self.eis_plot_type
-                        self._exp_eis_mode_btn.value = self.eis_spectrum_mode
-                        self._exp_eis_pick_input.value = self.eis_pick_spec
-                        self._exp_eis_area_checkbox.value = self.eis_normalize_area
-                        self._exp_eis_equal_axes_chk.value = self.eis_equal_axes
-                        self._exp_eis_exclude_neg_chk.value = self.eis_exclude_negative_z_re
-                        self._exp_eis_max_z_input.value = "" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}"
-                        self._exp_eis_freq_mode_sel.value = self.eis_freq_marker_mode
-                        self._exp_eis_custom_freq_input.value = self.eis_freq_custom_list
-                        self._exp_eis_freq_label_on_sel.value = self.eis_freq_label_on
-                    finally:
-                        self._updating_view_controls = False
-                    self._exp_eis_stepper_box.visible = (self.eis_spectrum_mode == "One")
-                    self._exp_eis_pick_input.visible = (self.eis_spectrum_mode == "Pick...")
-                    self._sync_eis_freq_visibility()
-                    self._sync_eis_stepper_labels()
-                    self._expanded_plot_wrapper.styles.update({
-                        "aspect-ratio": "1 / 1",
-                        "width": "min(calc(100vw - 360px), calc(100vh - 40px))",
-                        "height": "min(calc(100vh - 40px), calc(100vw - 360px))",
-                    })
-                elif is_drt:
-                    # DRT plot and Lin-KK residual plot side by side, both square
-                    self._expanded_plot_wrapper.stylesheets = [EXPANDED_DRT_WRAPPER_CSS]
-                    self._drt_card.exp_kk_wrapper.stylesheets = [EXPANDED_DRT_WRAPPER_CSS]
-                    self._drt_card.exp_kk_wrapper.visible = True
-                    self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "flex"}
-                    self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "row", "gap": "16px"}
-                    self._drt_card.fill_expanded()
-                else:
-                    self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
-                    self._drt_card.exp_kk_wrapper.visible = False
-                    self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "none"}
-                    self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
-                    self._expanded_plot_wrapper.styles.update({
-                        "aspect-ratio": "4 / 3",
-                        "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
-                        "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
-                    })
-                    self._updating_view_controls = True
-                    try:
-                        self._exp_cycle_mode_btn.value = self.cycle_mode
-                        self._exp_direction_mode_btn.value = self.direction_mode
-                        unit_val = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
-                        self._exp_unit_mode_btn.value = unit_val
-                        self._exp_pick_input.value = self.pick_cycle_spec
-                        self._exp_show_peaks_toggle.value = self.show_dqdv_peaks
-                        self._exp_prom_slider.value = self.dqdv_peak_prominence
-                        self._exp_max_peaks_slider.value = self.dqdv_max_peaks
-                    finally:
-                        self._updating_view_controls = False
+                self._exp_stepper_box.visible = (self.cycle_mode == "One")
+                self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
+                self._sync_stepper_labels()
+                self._exp_grid_checkbox.value = self.show_grid
 
-                    self._exp_stepper_box.visible = (self.cycle_mode == "One")
-                    self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
-                    self._sync_stepper_labels()
-                    self._exp_grid_checkbox.value = self.show_grid
-
-                    self._exp_peaks_box.visible = (plot_key == "dqdv")
-                    self._exp_prom_slider.visible = self.show_dqdv_peaks
-                    self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
-                    self._exp_peaks_card.visible = self.show_dqdv_peaks
+                self._exp_peaks_box.visible = (plot_key == "dqdv")
+                self._exp_prom_slider.visible = self.show_dqdv_peaks
+                self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
+                self._exp_peaks_card.visible = self.show_dqdv_peaks
 
                 # Copy current figure
                 if plot_key == "profiles":
@@ -2245,10 +1931,6 @@ class ExperimentView:
                     fig = self._dqdv_pane.object
                 elif plot_key == "retention":
                     fig = self._retention_pane.object
-                elif plot_key == "eis":
-                    fig = self._eis_pane.object
-                elif plot_key == "drt":
-                    fig = self._drt_card.pane.object
                 else:
                     fig = self._efficiency_pane.object
 
@@ -2256,30 +1938,7 @@ class ExperimentView:
                     fig.update_layout(autosize=True)
                     self._expanded_plot_pane.object = fig
 
-                self._expanded_container.styles = {
-                    "position": "fixed",
-                    "top": "0",
-                    "left": "0",
-                    "width": "100vw",
-                    "height": "100vh",
-                    "z-index": "10000",
-                    "background": "#ffffff",
-                    "box-sizing": "border-box",
-                    "padding": "20px",
-                    "margin": "0",
-                    "overflow": "hidden",
-                    "display": "flex",
-                    "flex-direction": "row",
-                    "gap": "20px",
-                    "pointer-events": "auto",
-                    "visibility": "visible",
-                }
-                self._expanded_container.css_classes = ["kabal-fullscreen-overlay"]
-                self._grid_flex.visible = False
-                self._actions_bar_pane.visible = False
-                self._control_bar_pane.visible = False
-                self._summary_card_pane.visible = False
-                self._expanded_container.visible = True
+                self._show_expanded_container(self._generic_expanded)
 
             _safe_execute(_apply)
             self._rerender_active_plots()
@@ -2287,31 +1946,16 @@ class ExperimentView:
         run_busy(_do_expand, label="Expanding plot…")
 
     def collapse_expanded_plot(self) -> None:
-        """Collapse full screen expanded plot back to 3-plot grid."""
+        """Collapse the full screen expanded plot or the EIS workspace back to the grid."""
         def _do_collapse() -> None:
             self.expanded_plot_key = None
             self._expand_bridge.active = False
+            self._eis_ws.close()
 
             def _apply():
-                self._drt_card.exp_kk_wrapper.visible = False
-                self._drt_card.exp_kk_wrapper.styles = {**self._drt_card.exp_kk_wrapper.styles, "display": "none"}
                 self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
                 self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
-                self._expanded_container.visible = False
-                self._expanded_container.css_classes = ["kabal-expanded-container-hidden"]
-                self._expanded_container.styles = {
-                    "display": "none",
-                    "position": "static",
-                    "width": "0px",
-                    "height": "0px",
-                    "z-index": "-10000",
-                    "pointer-events": "none",
-                    "visibility": "hidden",
-                }
-                self._grid_flex.visible = True
-                self._actions_bar_pane.visible = True
-                self._control_bar_pane.visible = True
-                self._summary_card_pane.visible = True
+                self._hide_expanded_container()
 
             _safe_execute(_apply)
             self._rerender_active_plots()
@@ -2544,45 +2188,7 @@ class ExperimentView:
         )
 
     def _init_eis_widgets(self) -> None:
-        """Initialize widgets for the EIS plot card and controls."""
-        self._card_eis_type_btn = pn.widgets.RadioButtonGroup(
-            name="EIS View",
-            options=["Nyquist", "Bode", "KK"],
-            value=self.eis_plot_type,
-            button_type="default",
-            width=190,
-            margin=0,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-        self._card_eis_options_btn = pn.widgets.Toggle(
-            name="⚙ Options",
-            value=False,
-            button_type="default",
-            width=90,
-            css_classes=["kabal-btn-secondary", "kabal-kk-options-btn"],
-            margin=0,
-        )
-
-        def _on_eis_options_toggle(event: Any) -> None:
-            self._eis_options_box.visible = bool(event.new)
-
-        self._card_eis_options_btn.param.watch(_on_eis_options_toggle, "value")
-
-        def _on_eis_type(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_plot_type = event.new
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_type_btn"):
-                    self._exp_eis_type_btn.value = event.new
-            finally:
-                self._updating_view_controls = False
-            self._sync_eis_freq_visibility()
-            run_busy(lambda: self._render_eis_plot(), label=f"Rendering {event.new} plot…")
-
-        self._card_eis_type_btn.param.watch(_on_eis_type, "value")
-
+        """Widgets of the normal EIS card: spectrum selection and the status line (everything else is in the workspace)."""
         self._card_eis_mode_btn = pn.widgets.RadioButtonGroup(
             name="Spectra",
             options=["All", "One", "Pick..."],
@@ -2592,27 +2198,7 @@ class ExperimentView:
             margin=0,
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
-
-        def _on_eis_mode(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_spectrum_mode = event.new
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_mode_btn"):
-                    self._exp_eis_mode_btn.value = event.new
-            finally:
-                self._updating_view_controls = False
-            is_one = (self.eis_spectrum_mode == "One")
-            is_pick = (self.eis_spectrum_mode == "Pick...")
-            self._card_eis_stepper_box.visible = is_one
-            self._card_eis_pick_input.visible = is_pick
-            if hasattr(self, "_exp_eis_stepper_box"):
-                self._exp_eis_stepper_box.visible = is_one
-                self._exp_eis_pick_input.visible = is_pick
-            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
-
-        self._card_eis_mode_btn.param.watch(_on_eis_mode, "value")
+        self._card_eis_mode_btn.param.watch(lambda e: self._set_eis_mode(e.new), "value")
 
         self._card_eis_prev_btn = pn.widgets.Button(
             name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
@@ -2624,10 +2210,8 @@ class ExperimentView:
             "<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>#1</span>",
             margin=(6, 0, 0, 0),
         )
-
         self._card_eis_prev_btn.on_click(self._on_eis_prev)
         self._card_eis_next_btn.on_click(self._on_eis_next)
-
         self._card_eis_stepper_box = pn.Row(
             self._card_eis_prev_btn,
             self._card_eis_stepper_label,
@@ -2636,7 +2220,6 @@ class ExperimentView:
             styles={"align-items": "center", "gap": "6px"},
             margin=0,
         )
-
         self._card_eis_pick_input = pn.widgets.TextInput(
             placeholder="e.g. 1, 2 or 1-3",
             value=self.eis_pick_spec,
@@ -2644,209 +2227,83 @@ class ExperimentView:
             visible=False,
             margin=0,
         )
+        self._card_eis_pick_input.param.watch(lambda e: self._set_eis_pick(e.new), "value")
 
-        def _on_eis_pick(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_pick_spec = event.new.strip()
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_pick_input"):
-                    self._exp_eis_pick_input.value = self.eis_pick_spec
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
-
-        self._card_eis_pick_input.param.watch(_on_eis_pick, "value")
-
-        self._card_eis_area_checkbox = pn.widgets.Checkbox(
-            name="Area (Ω·cm²)",
-            value=self.eis_normalize_area,
-            margin=(4, 0, 0, 0),
+        # one-line status: clicking KK or DRT opens the workspace on that tab
+        link_style = {"font-size": "12px"}
+        self._eis_kk_status_btn = pn.widgets.Button(
+            name="KK: n/a", button_type="light", css_classes=["kabal-eis-status-kk"], margin=0, styles=link_style
         )
-
-        def _on_eis_area(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_normalize_area = bool(event.new)
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_area_checkbox"):
-                    self._exp_eis_area_checkbox.value = self.eis_normalize_area
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating area normalization…")
-
-        self._card_eis_area_checkbox.param.watch(_on_eis_area, "value")
-
-        self._card_eis_equal_axes_chk = pn.widgets.Checkbox(
-            name="Equal axes",
-            value=self.eis_equal_axes,
-            margin=(4, 0, 0, 0),
-            css_classes=["kabal-eis-equal-axes-chk"],
+        self._eis_drt_status_btn = pn.widgets.Button(
+            name="DRT: not computed", button_type="light", css_classes=["kabal-eis-status-drt"], margin=0, styles=link_style
         )
+        self._eis_kk_status_btn.on_click(lambda _e: self._eis_ws.open("KK"))
+        self._eis_drt_status_btn.on_click(lambda _e: self._eis_ws.open("DRT"))
+        self._kk_status_text = ""
 
-        def _on_eis_equal_axes(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_equal_axes = bool(event.new)
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_equal_axes_chk"):
-                    self._exp_eis_equal_axes_chk.value = self.eis_equal_axes
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating axis scaling…")
+    def _chosen_eis_specs(self) -> list[EISSpectrum]:
+        """Spectra shown by the All / One / Pick selection (shared by every EIS plot and the DRT)."""
+        specs = list(self.eis_spectra)
+        n = len(specs)
+        if n == 0:
+            return []
+        if self.eis_spectrum_mode == "All":
+            return specs
+        if self.eis_spectrum_mode == "One":
+            self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, n))
+            return [specs[self.eis_current_single_idx - 1]]
+        if not self.eis_pick_spec:
+            return specs[: min(5, n)]
+        indices = parse_cycle_spec(self.eis_pick_spec, list(range(1, n + 1)))
+        chosen = [specs[i - 1] for i in indices if 1 <= i <= n]
+        return chosen or specs[:1]
 
-        self._card_eis_equal_axes_chk.param.watch(_on_eis_equal_axes, "value")
+    def _set_eis_mode(self, value: str) -> None:
+        """Spectrum mode changed (card or workspace): update the state and every widget, then re-render."""
+        if self._updating_view_controls:
+            return
+        self.eis_spectrum_mode = value
+        self._sync_eis_selection_widgets()
+        run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
 
-        self._card_eis_exclude_neg_chk = pn.widgets.Checkbox(
-            name="Exclude Z′ < 0",
-            value=self.eis_exclude_negative_z_re,
-            margin=(4, 0, 0, 0),
-            css_classes=["kabal-eis-exclude-neg-chk"],
-        )
+    def _set_eis_pick(self, value: str) -> None:
+        if self._updating_view_controls:
+            return
+        self.eis_pick_spec = value.strip()
+        self._sync_eis_selection_widgets()
+        run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
 
-        def _on_eis_exclude_neg(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_exclude_negative_z_re = bool(event.new)
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_exclude_neg_chk"):
-                    self._exp_eis_exclude_neg_chk.value = self.eis_exclude_negative_z_re
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating range filtering…")
+    def _sync_eis_selection_widgets(self) -> None:
+        """Show the selection state (mode, pick text, stepper) in the card and in the workspace."""
+        ws = getattr(self, "_eis_ws", None)
+        is_one = self.eis_spectrum_mode == "One"
+        is_pick = self.eis_spectrum_mode == "Pick..."
+        self._updating_view_controls = True
+        try:
+            self._card_eis_mode_btn.value = self.eis_spectrum_mode
+            self._card_eis_pick_input.value = self.eis_pick_spec
+            if ws is not None:
+                ws.mode_btn.value = self.eis_spectrum_mode
+                ws.pick_input.value = self.eis_pick_spec
+        finally:
+            self._updating_view_controls = False
+        self._card_eis_stepper_box.visible = is_one
+        self._card_eis_pick_input.visible = is_pick
+        if ws is not None:
+            ws.stepper_box.visible = is_one
+            ws.pick_input.visible = is_pick
+        self._sync_eis_stepper_labels()
 
-        self._card_eis_exclude_neg_chk.param.watch(_on_eis_exclude_neg, "value")
+    def _update_eis_status(self) -> None:
+        """Refresh the one-line ``KK: N of M pass (1 %) · DRT: not computed | computed (cached)`` status."""
+        kk = self._kk_status_text or "KK: n/a"
+        drt = f"DRT: {self._drt_card.status_text()}" if hasattr(self, "_drt_card") else "DRT: not computed"
 
-        self._card_eis_max_z_input = pn.widgets.TextInput(
-            name="Max Z′ (Ω)",
-            value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
-            placeholder="Auto",
-            width=90,
-            margin=0,
-        )
+        def _ui() -> None:
+            self._eis_kk_status_btn.name = kk
+            self._eis_drt_status_btn.name = drt
 
-        def _on_card_eis_max_z(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            val_str = (event.new or "").strip()
-            try:
-                val = float(val_str) if val_str else None
-                self.eis_max_z_re = val if (val is not None and val > 0) else None
-            except ValueError:
-                self.eis_max_z_re = None
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_max_z_input"):
-                    self._exp_eis_max_z_input.value = val_str
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating Zoom…")
-
-        self._card_eis_max_z_input.param.watch(_on_card_eis_max_z, "value")
-
-        self._card_eis_freq_mode_sel = pn.widgets.Select(
-            name="Markers",
-            options=["None", "Every decade", "Semicircle tops", "Custom"],
-            value=self.eis_freq_marker_mode,
-            width=125,
-            margin=0,
-        )
-
-        def _on_eis_freq_mode(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_freq_marker_mode = event.new
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_freq_mode_sel"):
-                    self._exp_eis_freq_mode_sel.value = event.new
-            finally:
-                self._updating_view_controls = False
-            self._sync_eis_freq_visibility()
-            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
-
-        self._card_eis_freq_mode_sel.param.watch(_on_eis_freq_mode, "value")
-
-        self._card_eis_custom_freq_input = pn.widgets.TextInput(
-            placeholder="e.g. 1 MHz, 1 kHz, 1 Hz, 0.1 Hz",
-            value=self.eis_freq_custom_list,
-            width=155,
-            visible=(self.eis_freq_marker_mode == "Custom"),
-            margin=0,
-        )
-
-        def _on_eis_custom_freq(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_freq_custom_list = event.new.strip()
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_custom_freq_input"):
-                    self._exp_eis_custom_freq_input.value = self.eis_freq_custom_list
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
-
-        self._card_eis_custom_freq_input.param.watch(_on_eis_custom_freq, "value")
-
-        self._card_eis_freq_label_on_sel = pn.widgets.Select(
-            name="Label on",
-            options=["First spectrum only", "All shown spectra"],
-            value=self.eis_freq_label_on,
-            width=135,
-            margin=0,
-        )
-
-        def _on_eis_freq_label_on(event: Any) -> None:
-            if self._updating_view_controls:
-                return
-            self.eis_freq_label_on = event.new
-            self._updating_view_controls = True
-            try:
-                if hasattr(self, "_exp_eis_freq_label_on_sel"):
-                    self._exp_eis_freq_label_on_sel.value = event.new
-            finally:
-                self._updating_view_controls = False
-            run_busy(lambda: self._render_eis_plot(), label="Updating frequency markers…")
-
-        self._card_eis_freq_label_on_sel.param.watch(_on_eis_freq_label_on, "value")
-
-        self._card_eis_save_markers_btn = pn.widgets.Button(
-            name="Save defaults",
-            button_type="default",
-            width=95,
-            css_classes=["kabal-btn-secondary"],
-            margin=(18, 0, 0, 0),
-        )
-        self._card_eis_save_markers_btn.on_click(self._on_save_markers)
-
-    def _sync_eis_freq_visibility(self) -> None:
-        """Sync visibility of frequency marker controls based on plot type and mode."""
-        is_nyquist = (self.eis_plot_type == "Nyquist")
-        is_custom = (self.eis_freq_marker_mode == "Custom")
-        has_markers = (self.eis_freq_marker_mode != "None")
-
-        if hasattr(self, "_card_eis_freq_mode_sel"):
-            self._card_eis_equal_axes_chk.visible = is_nyquist
-            self._card_eis_exclude_neg_chk.visible = is_nyquist
-            self._card_eis_max_z_input.visible = is_nyquist
-            self._card_eis_freq_mode_sel.visible = is_nyquist
-            self._card_eis_custom_freq_input.visible = is_nyquist and is_custom
-            self._card_eis_freq_label_on_sel.visible = is_nyquist and has_markers
-            self._card_eis_save_markers_btn.visible = is_nyquist
-
-        if hasattr(self, "_exp_eis_freq_mode_sel"):
-            self._exp_eis_equal_axes_chk.visible = is_nyquist
-            self._exp_eis_exclude_neg_chk.visible = is_nyquist
-            self._exp_eis_freq_mode_sel.visible = is_nyquist
-            self._exp_eis_custom_freq_input.visible = is_nyquist and is_custom
-            self._exp_eis_freq_label_on_sel.visible = is_nyquist and has_markers
-            self._exp_eis_save_markers_btn.visible = is_nyquist
-            self._exp_eis_max_z_input.visible = is_nyquist
+        _safe_execute(_ui)
 
     def _on_eis_prev(self, _e: Any) -> None:
         if self.eis_current_single_idx > 1:
@@ -2871,7 +2328,7 @@ class ExperimentView:
                 logger.warning("Could not save eis frequency defaults: %s", e)
 
     def _sync_eis_stepper_labels(self) -> None:
-        """Update EIS stepper label text across card and expanded view."""
+        """Update EIS stepper label text across card and workspace."""
         n_specs = len(self.eis_spectra)
         if n_specs == 0:
             lbl = "No spectra"
@@ -2894,11 +2351,11 @@ class ExperimentView:
         html_text = f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>{lbl}</span>"
         if hasattr(self, "_card_eis_stepper_label"):
             self._card_eis_stepper_label.object = html_text
-        if hasattr(self, "_exp_eis_stepper_label"):
-            self._exp_eis_stepper_label.object = html_text
+        if hasattr(self, "_eis_ws"):
+            self._eis_ws.stepper_label.object = html_text
 
     def _build_eis_card(self) -> pn.Column:
-        """Build the Electrochemical Impedance (EIS) plot card."""
+        """Build the normal EIS card: Nyquist only, spectrum selection, Expand and the KK / DRT status line."""
         title_pane = pn.pane.HTML(
             "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>Electrochemical Impedance (EIS)</h2>",
             align="center",
@@ -2923,7 +2380,7 @@ class ExperimentView:
             align="center",
             margin=0,
         )
-        expand_btn.on_click(lambda _e: self._expand_plot("eis", "Electrochemical Impedance (EIS)"))
+        expand_btn.on_click(lambda _e: self._eis_ws.open())
 
         card_header = pn.Row(
             title_pane,
@@ -2933,15 +2390,11 @@ class ExperimentView:
             css_classes=["kabal-plot-card-header"],
         )
 
-        # One wrapping row: plot type, spectra, markers, options, Expand
+        # One wrapping row: spectra selection and Expand
         params_row = pn.Row(
-            self._card_eis_type_btn,
             self._card_eis_mode_btn,
             self._card_eis_stepper_box,
             self._card_eis_pick_input,
-            self._card_eis_freq_mode_sel,
-            self._card_eis_custom_freq_input,
-            self._card_eis_options_btn,
             pn.Spacer(sizing_mode="stretch_width", min_width=0),
             expand_btn,
             sizing_mode="stretch_width",
@@ -2949,26 +2402,13 @@ class ExperimentView:
             margin=(0, 0, 4, 0),
             css_classes=["kabal-eis-card-params-row"],
         )
-
-        # ⚙ Options: display options of the Nyquist view, then the Lin-KK options
-        self._kk_panel.box.visible = True
-        self._eis_options_box = pn.Column(
-            pn.Row(
-                self._card_eis_area_checkbox,
-                self._card_eis_equal_axes_chk,
-                self._card_eis_exclude_neg_chk,
-                self._card_eis_max_z_input,
-                self._card_eis_freq_label_on_sel,
-                self._card_eis_save_markers_btn,
-                styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0"},
-                margin=0,
-            ),
-            self._kk_panel.box,
-            visible=False,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-eis-options"],
-            styles={"gap": "8px", "padding": "8px 10px", "border": "1px solid #e3e1dc", "border-radius": "8px", "background": "#fafaf8"},
-            margin=(0, 0, 8, 0),
+        status_row = pn.Row(
+            self._eis_kk_status_btn,
+            pn.pane.HTML("<span style='color:#5b5e64;'>·</span>", margin=(6, 0, 0, 0)),
+            self._eis_drt_status_btn,
+            styles={"align-items": "center", "gap": "4px", "flex-wrap": "nowrap", "min-width": "0", "padding": "0 0 6px 0"},
+            margin=(0, 0, 4, 0),
+            css_classes=["kabal-eis-status-row"],
         )
         plot_wrapper = pn.Column(
             self._eis_loading,
@@ -2991,8 +2431,7 @@ class ExperimentView:
         return pn.Column(
             card_header,
             params_row,
-            self._eis_options_box,
-            self._kk_summary_pane,
+            status_row,
             plot_wrapper,
             sizing_mode="stretch_width",
             css_classes=["kabal-eis-card"],
@@ -3017,12 +2456,11 @@ class ExperimentView:
         )
 
     def _render_eis_plot(self, exp: dict[str, Any] | None = None) -> None:
-        """Render Electrochemical Impedance Spectroscopy (EIS) plot."""
+        """Render the EIS plots: the Nyquist card, and the workspace tab when the workspace is open."""
         if not self.active_experiment_id or not self.catalog or not self.eis_spectra:
             def _hide():
                 self._eis_pane.object = None
                 self._eis_card.visible = False
-                self._drt_card.card.visible = False
                 self._grid_row_eis.visible = False
             _safe_execute(_hide)
             return
@@ -3043,19 +2481,7 @@ class ExperimentView:
         )
         self._sync_eis_stepper_labels()
 
-        # Select spectra to plot
-        if self.eis_spectrum_mode == "All":
-            chosen_specs = self.eis_spectra
-        elif self.eis_spectrum_mode == "One":
-            chosen_specs = [self.eis_spectra[self.eis_current_single_idx - 1]]
-        else:  # "Pick..."
-            if not self.eis_pick_spec:
-                chosen_specs = self.eis_spectra[:min(5, n_specs)]
-            else:
-                indices = parse_cycle_spec(self.eis_pick_spec, list(range(1, n_specs + 1)))
-                chosen_specs = [self.eis_spectra[i - 1] for i in indices if 1 <= i <= n_specs]
-                if not chosen_specs:
-                    chosen_specs = self.eis_spectra[:1]
+        chosen_specs = self._chosen_eis_specs()
 
         spectra_data: list[dict[str, Any]] = []
         has_zero_idx = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
@@ -3083,9 +2509,16 @@ class ExperimentView:
                 "spectrum_id": s.spectrum_id,
             })
 
-        # Lin-KK on read: flags (hollow points) or exclusion for Nyquist/Bode, residuals for the KK view
+        # Lin-KK on read: flags (hollow points) or exclusion for Nyquist/Bode, residuals for the KK tab
         kk_opts = self._kk_panel.opts
         kk_items, kk_rows, kk_evidence = self._apply_lin_kk(spectra_data, kk_opts)
+        ok_rows = [r for r in kk_rows if not r.get("error")]
+        if ok_rows:
+            self._kk_status_text = (
+                f"KK: {sum(r['n_pass'] for r in ok_rows)} of {sum(r['n_total'] for r in ok_rows)} pass ({kk_opts.threshold_pct:g} %)"
+            )
+        else:
+            self._kk_status_text = "KK: unavailable" if kk_rows else "KK: n/a"
 
         area_cm2 = exp.get("area_cm2")
         area_confirmed = bool(exp.get("area_confirmed"))
@@ -3096,51 +2529,56 @@ class ExperimentView:
             f"{self.eis_equal_axes}:{self.eis_exclude_negative_z_re}:"
             f"{kk_opts.threshold_pct}:{kk_opts.exclude_flagged}:{kk_opts.fit_type}:{kk_opts.c}:{kk_opts.c0_mode}"
         )
-        uirevision = f"{self.active_experiment_id}|eis|{self.eis_plot_type}|{cycle_key}|{self.eis_normalize_area}"
+        uirevision = f"{self.active_experiment_id}|eis|{cycle_key}|{self.eis_normalize_area}"
 
-        if self.eis_plot_type == "KK":
-            fig = build_kk_figure(
-                items=kk_items,
-                threshold_pct=kk_opts.threshold_pct,
-                show_grid=self.show_grid,
-                uirevision=uirevision,
-            )
-        elif self.eis_plot_type == "Nyquist":
-            fig = build_nyquist_figure(
-                spectra_data=spectra_data,
-                area_cm2=area_cm2,
-                area_confirmed=area_confirmed,
-                normalize_area=self.eis_normalize_area,
-                frequency_marker_mode=self.eis_freq_marker_mode,
-                custom_frequency_markers=self.eis_freq_custom_list,
-                frequency_label_on=self.eis_freq_label_on,
-                max_z_re=self.eis_max_z_re,
-                equal_axes=self.eis_equal_axes,
-                exclude_negative_z_re=self.eis_exclude_negative_z_re,
-                show_grid=self.show_grid,
-                uirevision=uirevision,
-            )
-        else:
-            fig = build_bode_figure(
-                spectra_data=spectra_data,
-                area_cm2=area_cm2,
-                area_confirmed=area_confirmed,
-                normalize_area=self.eis_normalize_area,
-                show_grid=self.show_grid,
-                uirevision=uirevision,
-            )
+        fig_nyq = build_nyquist_figure(
+            spectra_data=spectra_data,
+            area_cm2=area_cm2,
+            area_confirmed=area_confirmed,
+            normalize_area=self.eis_normalize_area,
+            frequency_marker_mode=self.eis_freq_marker_mode,
+            custom_frequency_markers=self.eis_freq_custom_list,
+            frequency_label_on=self.eis_freq_label_on,
+            max_z_re=self.eis_max_z_re,
+            equal_axes=self.eis_equal_axes,
+            exclude_negative_z_re=self.eis_exclude_negative_z_re,
+            show_grid=self.show_grid,
+            uirevision=f"{uirevision}|Nyquist",
+        )
+        ws = self._eis_ws
+        tab = ws.tab
+        fig_tab = None
+        if ws.is_open and tab != "DRT":
+            if tab == "Nyquist":
+                fig_tab = fig_nyq
+            elif tab == "Bode":
+                fig_tab = build_bode_figure(
+                    spectra_data=spectra_data,
+                    area_cm2=area_cm2,
+                    area_confirmed=area_confirmed,
+                    normalize_area=self.eis_normalize_area,
+                    show_grid=self.show_grid,
+                    uirevision=f"{uirevision}|Bode",
+                )
+            else:
+                fig_tab = build_kk_figure(
+                    items=kk_items,
+                    threshold_pct=kk_opts.threshold_pct,
+                    show_grid=self.show_grid,
+                    uirevision=f"{uirevision}|KK",
+                )
 
         def _apply():
-            self._eis_pane.object = fig
+            self._eis_pane.object = fig_nyq
             self._eis_card.visible = True
             self._grid_row_eis.visible = True
-            if self.expanded_plot_key == "eis":
-                self._expanded_plot_pane.object = fig
-            show_kk = self.eis_plot_type == "KK"
+            if fig_tab is not None:
+                ws.pane.object = fig_tab
             self._kk_summary_pane.object = kk_summary_html(kk_rows, kk_opts.threshold_pct, kk_opts.exclude_flagged)
-            self._kk_summary_pane.visible = show_kk and bool(kk_rows)
+            self._kk_summary_pane.visible = bool(kk_rows)
             self._kk_panel.set_evidence(kk_evidence)
         _safe_execute(_apply)
+        self._update_eis_status()
         self._drt_card.refresh()
 
     def _ensure_eis_service(self) -> EISAnalysisService | None:
@@ -3416,9 +2854,7 @@ class ExperimentView:
                 elif self.expanded_plot_key == "retention":
                     fig_exp = fig_ret
                 elif self.expanded_plot_key == "eis":
-                    fig_exp = self._eis_pane.object
-                elif self.expanded_plot_key == "drt":
-                    fig_exp = self._drt_card.pane.object
+                    fig_exp = None  # the EIS workspace has its own plot area
                 else:
                     fig_exp = fig_eff
 
