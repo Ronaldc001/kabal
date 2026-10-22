@@ -604,6 +604,62 @@ def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_ser
     page.screenshot(path=str(ARTIFACTS / "drt_compare_one_plot.png"))
 
 
+_ZOOM_JS = """gd => { const xa = gd._fullLayout.xaxis, ya = gd._fullLayout.yaxis;
+    return { xmax: xa.range[1], xmin: xa.range[0], eq: !!ya.scaleanchor,
+             ratio: (xa._length / Math.abs(xa.range[1] - xa.range[0])) / (ya._length / Math.abs(ya.range[1] - ya.range[0])) }; }"""
+
+
+def _wait_zoom(page: Page, plot: Any, max_z: float, what: str) -> dict[str, Any]:
+    """Wait until the rendered x range ends at Max Z' (+-1 %) with 1:1 pixel aspect; return the final facts."""
+    waited, info = 0, {}
+    while waited <= 15000:
+        info = plot.evaluate(_ZOOM_JS)
+        if abs(info["xmax"] / max_z - 1.0) <= 0.01 and abs(info["ratio"] - 1.0) <= 0.01:
+            return info
+        page.wait_for_timeout(150)
+        waited += 150
+    raise AssertionError(f"{what}: Max Z' = {max_z} not rendered at 1:1 after 15 s: {info}")
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1903, 960)])
+def test_visual_max_z_zoom_with_equal_axes_in_card_and_workspace(page: Page, drt_server: str, size: tuple[int, int]) -> None:
+    """Max Z' zooms for real with Equal axes ON: x ends at Max Z' (+-1 %), 1:1 pixel aspect, also after a resize."""
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _open_experiment(page, drt_server)
+    card_plot = page.locator(".kabal-eis-card .js-plotly-plot").first
+    # before any zoom: 1:1 for the measured plot area (the probe corrects the first estimate)
+    waited = 0
+    while waited <= 15000 and abs(card_plot.evaluate(_ZOOM_JS)["ratio"] - 1.0) > 0.01:
+        page.wait_for_timeout(150)
+        waited += 150
+    assert abs(card_plot.evaluate(_ZOOM_JS)["ratio"] - 1.0) <= 0.01, card_plot.evaluate(_ZOOM_JS)
+
+    _open_ws(page, "expand")
+    max_z = page.locator(f"{SIDE} input[placeholder*='Auto']").first
+    max_z.fill("40")
+    max_z.press("Enter")
+    _wait_idle(page)
+    info = _wait_zoom(page, _ws_plot(page), 40.0, "workspace")
+    assert info["eq"] and info["xmin"] <= 0.0 + 1e-9, info
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / f"eis_ws_maxz_{size[0]}.png"))
+
+    # real-size switch changes the plot size: ranges are recomputed for it
+    page.locator(".kabal-real-size-toggle input[type='checkbox']").first.check()
+    _wait_zoom(page, _ws_plot(page), 40.0, "workspace, real size")
+    page.locator(".kabal-real-size-toggle input[type='checkbox']").first.uncheck()
+    _wait_zoom(page, _ws_plot(page), 40.0, "workspace, back to full size")
+    _close_with_escape(page)
+
+    # the normal card follows, for its own size, also after the Library collapses (a resize)
+    _wait_zoom(page, card_plot, 40.0, "card")
+    page.locator(".kabal-library-collapse-btn, button:has-text('◀')").first.click()
+    page.wait_for_timeout(700)
+    _wait_idle(page)
+    _wait_zoom(page, card_plot, 40.0, "card, Library closed")
+    page.screenshot(path=str(ARTIFACTS / f"eis_card_maxz_{size[0]}.png"))
+
+
 def _card_layout(page: Page) -> dict[str, Any]:
     return page.evaluate(
         "() => {" + _DEEP + """
@@ -611,7 +667,8 @@ def _card_layout(page: Page) -> dict[str, Any]:
   const card = deep(document, '.kabal-eis-card')[0];
   const wrap = within(card, '.kabal-eis-wrapper')[0]; const gd = within(card, '.js-plotly-plot')[0];
   const cr = card.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), rr = region.getBoundingClientRect();
-  return { vw: window.innerWidth, cardW: cr.width, w: wr.width, h: wr.height, regionClientH: region.clientHeight,
+  const grid = deep(document, '.kabal-exp-grid')[0]; const gr = grid.getBoundingClientRect();
+  return { vw: window.innerWidth, cardW: cr.width, cardLeft: cr.left, gridW: gr.width, gridLeft: gr.left, w: wr.width, h: wr.height, regionClientH: region.clientHeight,
            docScrollW: document.documentElement.scrollWidth, regionScrollW: region.scrollWidth, regionClientW: region.clientWidth,
            gdW: gd && gd._fullLayout ? gd._fullLayout.width : null, gdH: gd && gd._fullLayout ? gd._fullLayout.height : null,
            regionRight: rr.right, cardRight: cr.right };
@@ -624,6 +681,9 @@ def _check_card_layout(page: Page, tag: str, size: tuple[int, int]) -> None:
     where = f"{tag} at {size}: {m}"
     assert m["docScrollW"] <= m["vw"] + 1, f"page scrolls horizontally, {where}"
     assert m["regionScrollW"] <= m["regionClientW"] + 1, f"plots region scrolls horizontally, {where}"
+    # the EIS card is half of its row (the right half stays empty, reserved for the CV card): no stretching
+    assert abs(m["cardW"] - (m["gridW"] - 14) / 2) <= 2, f"EIS card is not half of its row, {where}"
+    assert abs(m["cardLeft"] - m["gridLeft"]) <= 1, f"EIS card is not at the left of its row, {where}"
     inner = m["cardW"] - 24
     assert abs(m["w"] - m["h"]) <= 3, f"Nyquist plot not square, {where}"
     assert m["w"] <= inner + 1, f"Nyquist plot wider than its card, {where}"

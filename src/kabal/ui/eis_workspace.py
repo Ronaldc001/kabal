@@ -13,6 +13,7 @@ from typing import Any
 import panel as pn
 
 from kabal.ui.busy import _safe_execute, run_busy
+from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 TABS = ["Nyquist", "Bode", "KK", "DRT"]
@@ -119,6 +120,8 @@ class EISWorkspace:
             sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
         self.bridge = _make_bridge(v)
+        self.probe = PlotSizeProbe(wrapper_class="kabal-eis-ws-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self.probe.param.watch(lambda e: v._on_plot_size("ws", e.new), "size")
 
         # tabs
         self.tab_btn = pn.widgets.RadioButtonGroup(
@@ -230,7 +233,7 @@ class EISWorkspace:
         side = pn.Column(
             self.close_btn, self.title, divider, self.shared_box,
             pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"),
-            self.section_nyquist, self.section_bode, self.section_kk, self.section_drt, self.bridge,
+            self.section_nyquist, self.section_bode, self.section_kk, self.section_drt, self.bridge, self.probe,
             css_classes=["kabal-expanded-side-panel", "kabal-eis-ws-side"], stylesheets=[EIS_WS_SIDE_CSS],
             styles={"flex": "0 0 300px", "min-width": "280px", "max-width": "320px", "width": "300px", "height": "100%",
                     "display": "flex", "flex-direction": "column", "border-right": "1px solid #e3e1dc", "padding-right": "16px",

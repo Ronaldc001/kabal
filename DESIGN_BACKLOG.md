@@ -61,4 +61,5 @@ This document tracks visual, styling, and UX improvements identified during Phas
     - **Row Count Note**: The Parquet benchmark scanned raw member rows directly (`WHERE dataset_id IN (...)`, 121,682 rows for EXP-0003 and 366,400 rows for 3 experiments), whereas DuckDB's unified experiment query dynamic merge on read deduplicates boundary points across sequential member files (producing 115,921 and 349,117 unified points respectively).
     - **Decision**: Parquet timeseries storage is **deferred**. DuckDB v6 (without ART index, using physical float32 V/I and zone-map filter skipping on ordered storage) matches Parquet load speed (170 ms vs 158 ms) while bringing project size to 11.26 MB (within ~1 MB of raw table data) and maintaining strict ACID transactions and single-file portable `.batdb` project integrity without managing external sidecar files.
 
-
+## 9. Cyclic voltammetry
+- [ ] **Cyclic voltammetry (CV) card** — will occupy the right half of the EIS row in the Experiment view; CV workspace with tabs like EIS (to be designed). Until then the right half of that row stays empty (no placeholder); the EIS card keeps its half width.

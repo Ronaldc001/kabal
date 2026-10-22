@@ -2152,6 +2152,13 @@ def test_visual_smoke_auto_legend_placement(
         for (let pIdx = 0; pIdx < plots.length; pIdx++) {
             const gd = plots[pIdx];
             if (gd.offsetParent === null) continue;
+            let cardCls = '';
+            { let e = gd, hops = 0;
+              while (e && hops++ < 60) {
+                  if (e.classList && (e.classList.contains('kabal-dashboard-card') || e.classList.contains('kabal-plot-card') ||
+                                      e.classList.contains('kabal-one-plot-card') || e.classList.contains('kabal-eis-card'))) { cardCls = e.className.toString(); break; }
+                  e = e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
+              } }
             const legend = gd.querySelector('.legend');
             if (!legend) continue;
             const lRect = legend.getBoundingClientRect();
@@ -2165,7 +2172,7 @@ def test_visual_smoke_auto_legend_placement(
                 const xOverlap = !(lRect.right <= tRect.left + 1 || tRect.right <= lRect.left + 1);
                 const yOverlap = !(lRect.bottom <= tRect.top + 1 || tRect.bottom <= lRect.top + 1);
                 if (xOverlap && yOverlap) {
-                    issues.push(`Plot ${pIdx}: Legend overlaps tick label '${tick.textContent.trim()}'`);
+                    issues.push(`Plot ${pIdx} [${cardCls}]: Legend overlaps tick label '${tick.textContent.trim()}'`);
                 }
             }
 
@@ -2178,7 +2185,7 @@ def test_visual_smoke_auto_legend_placement(
                 const cy = (mRect.top + mRect.bottom) / 2;
                 if (cx >= lRect.left + 2 && cx <= lRect.right - 2 &&
                     cy >= lRect.top + 2 && cy <= lRect.bottom - 2) {
-                    issues.push(`Plot ${pIdx}: Legend overlaps marker point at (${Math.round(cx)}, ${Math.round(cy)})`);
+                    issues.push(`Plot ${pIdx} [${cardCls}]: Legend overlaps marker point at (${Math.round(cx)}, ${Math.round(cy)})`);
                     break;
                 }
             }
@@ -2203,7 +2210,7 @@ def test_visual_smoke_auto_legend_placement(
                     const sp = p.matrixTransform(ctm);
                     if (sp.x >= lRect.left + 2 && sp.x <= lRect.right - 2 &&
                         sp.y >= lRect.top + 2 && sp.y <= lRect.bottom - 2) {
-                        issues.push(`Plot ${pIdx}: Legend overlaps line curve point at (${Math.round(sp.x)}, ${Math.round(sp.y)})`);
+                        issues.push(`Plot ${pIdx} [${cardCls}]: Legend overlaps line curve point at (${Math.round(sp.x)}, ${Math.round(sp.y)})`);
                         collided = true;
                         break;
                     }
@@ -2221,7 +2228,7 @@ def test_visual_smoke_auto_legend_placement(
                     const xOverlap = !(lRect.right <= hRect.left + 1 || hRect.right <= lRect.left + 1);
                     const yOverlap = !(lRect.bottom <= hRect.top + 1 || hRect.bottom <= lRect.top + 1);
                     if (xOverlap && yOverlap) {
-                        issues.push(`Plot ${pIdx}: Legend collides with plot card header`);
+                        issues.push(`Plot ${pIdx} [${cardCls}]: Legend collides with plot card header`);
                     }
                 }
             }
@@ -2234,7 +2241,7 @@ def test_visual_smoke_auto_legend_placement(
                     const xOverlap = !(lRect.right <= eRect.left + 1 || eRect.right <= lRect.left + 1);
                     const yOverlap = !(lRect.bottom <= eRect.top + 1 || eRect.bottom <= lRect.top + 1);
                     if (xOverlap && yOverlap) {
-                        issues.push(`Plot ${pIdx}: Legend collides with export bar`);
+                        issues.push(`Plot ${pIdx} [${cardCls}]: Legend collides with export bar`);
                     }
                 }
             }
@@ -2487,6 +2494,17 @@ def _wait_for_annotations(page: Page, plot: Any, timeout_ms: int = 10000) -> Non
     selects = page.locator(".kabal-eis-ws-side select").evaluate_all("els => els.map(e => e.value)")
     card_ann = page.locator(".kabal-eis-card .js-plotly-plot").first.evaluate("gd => ((gd.layout && gd.layout.annotations) || []).length")
     raise AssertionError(f"no figure annotations after {timeout_ms} ms: {facts}; workspace selects={selects}; card annotations={card_ann}")
+
+
+_ZOOM_JS = """gd => { const xa = gd._fullLayout.xaxis, ya = gd._fullLayout.yaxis;
+    return { xmax: xa.range[1], xmin: xa.range[0],
+             ratio: (xa._length / Math.abs(xa.range[1] - xa.range[0])) / (ya._length / Math.abs(ya.range[1] - ya.range[0])) }; }"""
+
+
+def _zoom_ok(plot: Any, max_z: float) -> bool:
+    """Rendered x range ends at Max Z' (+-1 %) and the pixel aspect is 1:1 (Ohm per pixel equal on both axes)."""
+    info = plot.evaluate(_ZOOM_JS)
+    return abs(info["xmax"] / max_z - 1.0) <= 0.01 and abs(info["ratio"] - 1.0) <= 0.01
 
 
 def _wait_until(page: Page, predicate: Any, what: str, timeout_ms: int = 10000, diag: Any = None) -> None:
@@ -2855,6 +2873,11 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         max_z_ws.press("Enter")
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        # the rendered x range ends at Max Z' with 1:1 pixel aspect (both ranges are computed from the measured plot area)
+        _wait_until(
+            page, lambda: _zoom_ok(plot_loc, 600.0), "workspace plot zoomed to Max Z' = 600 at 1:1",
+            timeout_ms=15000, diag=lambda: plot_loc.evaluate(_ZOOM_JS),
+        )
 
         # Toggle Real-Size Switch in the workspace
         real_size_check = page.locator(".kabal-real-size-toggle input[type='checkbox']").first
@@ -2871,6 +2894,11 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.locator(".kabal-expanded-close-btn button, button:has-text('Close')").first.click()
         page.wait_for_timeout(300)
         expect(page.locator(".kabal-fullscreen-overlay")).to_have_count(0)
+        # the normal card follows: same zoom, 1:1 for its own plot-area size
+        _wait_until(
+            page, lambda: _zoom_ok(card_plot, 600.0), "card plot zoomed to Max Z' = 600 at 1:1",
+            timeout_ms=15000, diag=lambda: card_plot.evaluate(_ZOOM_JS),
+        )
         page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
         page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot", timeout=10000)
         max_z_ws = page.locator(".kabal-eis-ws-side input[placeholder*='Auto']").first

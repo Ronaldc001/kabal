@@ -2134,8 +2134,12 @@ def build_nyquist_figure(
     uirevision: Any = None,
     is_dashboard: bool = False,
     legend_position: str = "auto",
+    inner_px: tuple[float, float] | None = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Nyquist impedance plots.
+
+    ``inner_px`` is the measured pixel size (width, height) of the plot area inside the axes; when given, both
+    axis ranges are computed from it, so 1:1 (equal Ohm per pixel) holds exactly, also for a Max Z' zoom.
 
     Per Phase 9a specifications & feedback round 2 & 3:
     1. Plot fills the card's plot area (square 1:1 wrapper).
@@ -2162,6 +2166,10 @@ def build_nyquist_figure(
     else:
         plot_h = 500 if not is_dashboard else 340
         plot_w = plot_h
+        if inner_px is not None and inner_px[0] > 50 and inner_px[1] > 50:
+            # figure size consistent with the measured plot area (margins: l 65, r 25, t 25 (+15 with a title), b 55)
+            plot_w = round(inner_px[0] + 65 + 25)
+            plot_h = round(inner_px[1] + (40 if title else 25) + 55)
 
     # Typography & lines
     if is_export:
@@ -2322,6 +2330,11 @@ def build_nyquist_figure(
         else:
             x_start = 0.0
 
+        margin_t_est = 25 if not title else 40
+        margin_r_est = 25
+        w_inner = max(100.0, float(plot_w) - 65.0 - float(margin_r_est))
+        h_inner = max(100.0, float(plot_h) - float(margin_t_est) - 55.0)
+
         if max_z_re is not None and max_z_re > 0:
             x_target_max = float(max_z_re)
             zoom_y = [y for x, y in valid_pts if x <= max_z_re * 1.05]
@@ -2336,9 +2349,13 @@ def build_nyquist_figure(
             else:
                 y_start = 0.0
 
-            y_pad_pos = max(1.0, (zoom_y_max - y_start) * 0.03)
             x_range = [x_start, x_target_max]
-            y_range = [y_start, zoom_y_max + y_pad_pos]
+            if equal_axes:
+                # zoom: x ends exactly at Max Z'; y spans the same Ohm per pixel from its start (data above is cut)
+                y_range = [y_start, y_start + (x_target_max - x_start) / w_inner * h_inner]
+            else:
+                y_pad_pos = max(1.0, (zoom_y_max - y_start) * 0.03)
+                y_range = [y_start, zoom_y_max + y_pad_pos]
         else:
             x_target_max = raw_x_max
             if raw_y_min < 0:
@@ -2352,11 +2369,6 @@ def build_nyquist_figure(
             y_pad_pos = max(1.0, (raw_y_max - y_start) * 0.03)
             x_span_req = max(1e-6, (x_target_max - x_start) + x_pad_pos)
             y_span_req = max(1e-6, (raw_y_max - y_start) + y_pad_pos)
-
-            margin_t_est = 25 if not title else 40
-            margin_r_est = 25
-            w_inner = max(100.0, float(plot_w) - 65.0 - float(margin_r_est))
-            h_inner = max(100.0, float(plot_h) - float(margin_t_est) - 55.0)
 
             if equal_axes:
                 # Equal units per pixel on both axes (1:1)

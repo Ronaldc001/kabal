@@ -50,6 +50,7 @@ from kabal.ui.eis_analysis_plots import build_kk_figure
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
 from kabal.ui.eis_workspace import EISWorkspace
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
+from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.plot_style import (
     build_bode_figure,
     build_dqdv_figure,
@@ -232,6 +233,15 @@ EXP_PLOT_CARD_CSS = """
   padding: 8px 12px 10px 12px !important;
   overflow: visible !important;
   box-sizing: border-box !important;
+}
+"""
+
+#: The EIS card is half of its row (the right half is reserved for the cyclic voltammetry card): it must not stretch.
+EIS_CARD_HALF_CSS = """
+:host, :host(.kabal-eis-card), .kabal-eis-card {
+  flex: 0 0 calc(50% - 7px) !important;
+  width: calc(50% - 7px) !important;
+  max-width: calc(50% - 7px) !important;
 }
 """
 
@@ -2241,6 +2251,11 @@ class ExperimentView:
         self._eis_kk_status_btn.on_click(lambda _e: self._eis_ws.open("KK"))
         self._eis_drt_status_btn.on_click(lambda _e: self._eis_ws.open("DRT"))
         self._kk_status_text = ""
+        # measured plot-area size (px) of the Nyquist plot in the card ("card") and in the workspace ("ws"):
+        # both axis ranges are computed from it, so 1:1 and the Max Z' zoom hold in the browser
+        self._inner_px: dict[str, tuple[float, float]] = {}
+        self._probe_card = PlotSizeProbe(wrapper_class="kabal-eis-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self._probe_card.param.watch(lambda e: self._on_plot_size("card", e.new), "size")
 
     def _chosen_eis_specs(self) -> list[EISSpectrum]:
         """Spectra shown by the All / One / Pick selection (shared by every EIS plot and the DRT)."""
@@ -2294,6 +2309,22 @@ class ExperimentView:
             ws.stepper_box.visible = is_one
             ws.pick_input.visible = is_pick
         self._sync_eis_stepper_labels()
+
+    def _on_plot_size(self, kind: str, size: Any) -> None:
+        """The probe measured the plot area of the Nyquist plot ("card" or "ws"): redraw with ranges for that size."""
+        if kind == "ws" and not self._eis_ws.is_open_on("Nyquist"):
+            return  # the workspace shows another plot: its size is not the Nyquist plot size
+        try:
+            new = (float(size[0]), float(size[1]))
+        except (TypeError, ValueError, IndexError):
+            return
+        if new[0] < 50 or new[1] < 50:
+            return
+        old = self._inner_px.get(kind)
+        if old is not None and abs(old[0] - new[0]) <= 2 and abs(old[1] - new[1]) <= 2:
+            return
+        self._inner_px[kind] = new
+        run_busy(lambda: self._render_eis_plot(), label="Fitting plot…")
 
     def _update_eis_status(self) -> None:
         """Refresh the one-line ``KK: N of M pass (1 %) · DRT: not computed | computed (cached)`` status."""
@@ -2414,6 +2445,7 @@ class ExperimentView:
         plot_wrapper = pn.Column(
             self._eis_loading,
             self._eis_pane,
+            self._probe_card,
             sizing_mode="stretch_width",
             css_classes=["kabal-plot-wrapper", "kabal-eis-wrapper"],
             stylesheets=[EIS_PLOT_WRAPPER_CSS],
@@ -2436,12 +2468,12 @@ class ExperimentView:
             plot_wrapper,
             sizing_mode="stretch_width",
             css_classes=["kabal-eis-card"],
-            stylesheets=[EXP_PLOT_CARD_CSS],
+            stylesheets=[EXP_PLOT_CARD_CSS, EIS_CARD_HALF_CSS],
             visible=False,
             styles={
-                "flex": "1 1 0",
-                "flex-shrink": "0",
+                "flex": "0 0 calc(50% - 7px)",
                 "width": "calc(50% - 7px)",
+                "max-width": "calc(50% - 7px)",
                 "min-width": "0",
                 "display": "flex",
                 "flex-direction": "column",
@@ -2531,6 +2563,8 @@ class ExperimentView:
             f"{kk_opts.threshold_pct}:{kk_opts.exclude_flagged}:{kk_opts.fit_type}:{kk_opts.c}:{kk_opts.c0_mode}"
         )
         uirevision = f"{self.active_experiment_id}|eis|{cycle_key}|{self.eis_normalize_area}"
+        card_px = self._inner_px.get("card")
+        ws_px = self._inner_px.get("ws")
 
         fig_nyq = build_nyquist_figure(
             spectra_data=spectra_data,
@@ -2544,14 +2578,30 @@ class ExperimentView:
             equal_axes=self.eis_equal_axes,
             exclude_negative_z_re=self.eis_exclude_negative_z_re,
             show_grid=self.show_grid,
-            uirevision=f"{uirevision}|Nyquist",
+            uirevision=f"{uirevision}|Nyquist|{card_px}",
+            inner_px=card_px,
         )
         ws = self._eis_ws
         tab = ws.tab
         fig_tab = None
         if ws.is_open and tab != "DRT":
             if tab == "Nyquist":
-                fig_tab = fig_nyq
+                # its own figure: the workspace plot has another pixel size than the card plot
+                fig_tab = build_nyquist_figure(
+                    spectra_data=spectra_data,
+                    area_cm2=area_cm2,
+                    area_confirmed=area_confirmed,
+                    normalize_area=self.eis_normalize_area,
+                    frequency_marker_mode=self.eis_freq_marker_mode,
+                    custom_frequency_markers=self.eis_freq_custom_list,
+                    frequency_label_on=self.eis_freq_label_on,
+                    max_z_re=self.eis_max_z_re,
+                    equal_axes=self.eis_equal_axes,
+                    exclude_negative_z_re=self.eis_exclude_negative_z_re,
+                    show_grid=self.show_grid,
+                    uirevision=f"{uirevision}|Nyquist-ws|{ws_px}",
+                    inner_px=ws_px,
+                )
             elif tab == "Bode":
                 fig_tab = build_bode_figure(
                     spectra_data=spectra_data,

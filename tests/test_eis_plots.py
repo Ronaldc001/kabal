@@ -286,11 +286,40 @@ def test_nyquist_max_z_zoom():
     assert fig.layout.xaxis.range[0] == 0.0
     assert fig.layout.xaxis.range[1] == 40.0
 
-    # Y-axis adapts to visible points where z_re <= 40.0
+    # Equal axes (default): y is extended so that Ohm per pixel is equal on both axes (500 px figure: 410 x 420 px plot area)
+    x_span = fig.layout.xaxis.range[1] - fig.layout.xaxis.range[0]
+    y_span = fig.layout.yaxis.range[1] - fig.layout.yaxis.range[0]
+    assert fig.layout.yaxis.range[0] == 0.0
+    assert x_span / 410.0 == pytest.approx(y_span / 420.0, rel=1e-9)
+
+    # Equal axes OFF: y adapts to the visible points where z_re <= 40.0
     visible_mask = z_re <= 40.0
     max_visible_y = float(np.max(minus_z_im[visible_mask]))
-    assert fig.layout.yaxis.range[0] == 0.0
-    assert max_visible_y <= fig.layout.yaxis.range[1] <= max_visible_y * 1.05
+    fig_free = build_nyquist_figure(spectra_data, max_z_re=40.0, equal_axes=False)
+    assert fig_free.layout.xaxis.range[1] == 40.0 and fig_free.layout.yaxis.range[0] == 0.0
+    assert max_visible_y <= fig_free.layout.yaxis.range[1] <= max_visible_y * 1.05
+
+
+def test_nyquist_ranges_follow_the_measured_plot_area_exactly():
+    """With the measured plot-area size both ranges give equal Ohm per pixel, also for a Max Z' zoom (x ends at Max Z')."""
+    f_arr = np.logspace(5, -1, 61)
+    z = 10.0 + 100.0 / (1.0 + 1j * 2 * math.pi * f_arr * 100.0 * 1e-5)
+    df = pd.DataFrame({
+        "point_index": range(len(f_arr)),
+        "freq_Hz": f_arr.astype(np.float32),
+        "z_re_Ohm": np.real(z).astype(np.float32),
+        "minus_z_im_Ohm": (-np.imag(z)).astype(np.float32),
+    })
+    data = [{"label": "a", "points_df": df, "color": "#E69F00"}]
+    for inner in ((410.0, 420.0), (700.0, 650.0), (300.0, 520.0)):
+        for max_z in (None, 40.0):
+            fig = build_nyquist_figure(data, max_z_re=max_z, inner_px=inner)
+            xr, yr = fig.layout.xaxis.range, fig.layout.yaxis.range
+            assert (xr[1] - xr[0]) / inner[0] == pytest.approx((yr[1] - yr[0]) / inner[1], rel=1e-6), (inner, max_z)
+            if max_z is not None:
+                assert xr[0] == 0.0 and xr[1] == 40.0
+            else:
+                assert xr[1] >= float(np.max(np.real(z)))  # all data covered
 
 
 def test_apex_detection_synthetic_two_rc():
