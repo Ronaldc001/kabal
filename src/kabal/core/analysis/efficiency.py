@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.analysis.filter import compute_active_current_mask
+from kabal.core.analysis.memo import LRUMemo, frame_fingerprint
 from kabal.core.model import (
     C_RATE_COL,
     CURRENT_COL,
@@ -430,3 +431,39 @@ def compute_cycle_summary(
 
     summary_df = pd.DataFrame(table_records)
     return summary_df, rows
+
+
+#: The columns ``compute_cycle_summary`` reads; the cache key is the exact content of these.
+_SUMMARY_COLUMNS = (CYCLE_COL, STEP_TYPE_COL, CURRENT_COL, HALF_CYCLE_COL, TIME_COL, VOLTAGE_COL, C_RATE_COL)
+_SUMMARY_MEMO = LRUMemo(48)
+
+
+def compute_cycle_summary_cached(
+    df: pd.DataFrame,
+    first_half_cycle: str = "discharge",
+    mode: str = "nominal",
+    active_mass_g: float | None = None,
+    area_cm2: float | None = None,
+    reference_mass_g: float | None = None,
+    reference_cycle: int = 1,
+    retention_basis: str = "discharge",
+    rest_threshold_A: float = 1e-9,
+    capacity_mode: str | None = None,
+) -> tuple[pd.DataFrame, list[CycleSummaryRow]]:
+    """``compute_cycle_summary`` with an exact cache: the same data and parameters are computed once.
+
+    The key is the SHA of the columns the function reads plus every parameter, so changed data (re-import, merge
+    rebuild) or changed metadata (mass, area, first half-cycle) can never hit an old entry. Callers get their own copy.
+    Errors (for example a missing active mass) are raised every time and never cached.
+    """
+    key = (
+        frame_fingerprint(df, _SUMMARY_COLUMNS), first_half_cycle, mode, active_mass_g, area_cm2, reference_mass_g,
+        reference_cycle, retention_basis, rest_threshold_A, capacity_mode,
+    )  # fmt: skip
+    return _SUMMARY_MEMO.get_or_compute(
+        key,
+        lambda: compute_cycle_summary(
+            df, first_half_cycle, mode, active_mass_g, area_cm2, reference_mass_g, reference_cycle, retention_basis,
+            rest_threshold_A, capacity_mode,
+        ),
+    )  # fmt: skip

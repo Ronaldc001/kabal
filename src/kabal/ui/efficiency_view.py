@@ -22,7 +22,7 @@ import panel as pn
 from kabal.core.analysis.efficiency import (
     CRateBlock,
     CycleSummaryRow,
-    compute_cycle_summary,
+    compute_cycle_summary_cached,
     detect_c_rate_blocks,
 )
 from kabal.core.model import DatasetMetadata
@@ -328,7 +328,7 @@ class EfficiencyView:
                 continue
 
             try:
-                sum_df, rows = compute_cycle_summary(
+                sum_df, rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_dir,
                     mode=self.capacity_mode,
@@ -490,7 +490,7 @@ class EfficiencyView:
                 continue
 
             try:
-                _sum_df, rows = compute_cycle_summary(
+                _sum_df, rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_dir,
                     mode=self.capacity_mode,

@@ -25,7 +25,7 @@ from typing import Any
 import pandas as pd
 import panel as pn
 
-from kabal.core.analysis.efficiency import compute_cycle_summary
+from kabal.core.analysis.efficiency import compute_cycle_summary_cached
 from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
 from kabal.logging import get_log_dir, open_log_folder, setup_logging, start_ioloop_heartbeat
@@ -1331,7 +1331,7 @@ class KabalApp:
                         act_mass = exp.get("active_mass_g")
                         area = exp.get("area_cm2")
 
-                sum_df, _rows = compute_cycle_summary(
+                sum_df, _rows = compute_cycle_summary_cached(
                     df,
                     first_half_cycle=first_hc,
                     capacity_mode="nominal",

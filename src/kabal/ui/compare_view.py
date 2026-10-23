@@ -51,7 +51,7 @@ from kabal.core.analysis.dqdv import DQDVTraceData, prepare_dqdv_series
 from kabal.core.analysis.efficiency import (
     CRateBlock,
     CycleSummaryRow,
-    compute_cycle_summary,
+    compute_cycle_summary_cached,
     detect_c_rate_blocks,
 )
 from kabal.core.analysis.profiles import (
@@ -2168,7 +2168,7 @@ class CompareView:
             # 3. Efficiency & Retention summary
             try:
                 first_dir = str(exp.get("first_half_cycle") or "discharge")
-                sum_df, rows = compute_cycle_summary(
+                sum_df, rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_dir,
                     mode=self.capacity_mode,

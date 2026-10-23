@@ -31,7 +31,7 @@ import panel as pn
 import param
 
 from kabal.core.analysis.dqdv import prepare_dqdv_series
-from kabal.core.analysis.efficiency import compute_cycle_summary
+from kabal.core.analysis.efficiency import compute_cycle_summary_cached
 from kabal.core.analysis.eis_select import (
     DEFAULT_WINDOW_TOL_V,
     SpectrumFilter,
@@ -860,7 +860,7 @@ class ExperimentView:
         first_hc = exp.get("first_half_cycle") or "discharge"
 
         try:
-            _, rows = compute_cycle_summary(
+            _, rows = compute_cycle_summary_cached(
                 df,
                 first_half_cycle=first_hc,
                 mode=self.capacity_mode,
@@ -2894,7 +2894,7 @@ class ExperimentView:
         if not (needs_mass or eff_check.status == "BLOCKED" or df is None or df.empty):
             try:
                 first_hc = exp.get("first_half_cycle") or "discharge"
-                _sum_df, eff_rows = compute_cycle_summary(
+                _sum_df, eff_rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_hc,
                     mode=self.capacity_mode,
@@ -3041,7 +3041,7 @@ class ExperimentView:
 
         notice: str | None = None
         try:
-            sum_df, _rows = compute_cycle_summary(
+            sum_df, _rows = compute_cycle_summary_cached(
                 df=df,
                 first_half_cycle=first_hc,
                 mode=self.capacity_mode,
@@ -3052,7 +3052,7 @@ class ExperimentView:
         except ValueError:
             # Fallback to nominal mode if active mass / area is missing
             try:
-                sum_df, _rows = compute_cycle_summary(
+                sum_df, _rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_hc,
                     mode="nominal",
