@@ -33,7 +33,7 @@ from kabal.core.analysis.drt_tracking import (
     display_name,
     track_series,
 )
-from kabal.storage.eis_export import build_tracks_export
+from kabal.storage.eis_export import build_heatmap_export, build_tracks_export
 from kabal.ui.busy import _safe_execute
 from kabal.ui.drt_evolution_plots import (
     HEATMAP_NOTE,
@@ -131,6 +131,7 @@ class EvolutionControls:
         self.compare = compare
         self.last_gts: list[GroupTracks] = []
         self.last_params: dict[str, Any] = {}
+        self.last_heatmap: list[dict[str, Any]] = []
         self._suspend = False
         self._reset_handler: Callable[[], None] | None = None
 
@@ -183,12 +184,15 @@ class EvolutionControls:
         self.tracks_zip_btn = pn.widgets.FileDownload(label="Export one CSV per track (.zip)", filename="tracks_per_track.zip",
                                                       callback=lambda: self._payload(True), button_type="default",
                                                       sizing_mode="stretch_width", disabled=True, margin=0)  # fmt: skip
+        self.heatmap_btn = pn.widgets.FileDownload(label="Export heatmap CSV", filename="heatmap.zip", callback=self._heatmap_payload,
+                                                   button_type="default", sizing_mode="stretch_width", disabled=True, margin=0,
+                                                   css_classes=["kabal-export-heatmap"])  # fmt: skip
         self._stem = "kabal"
 
         head = "font-size:13px; font-weight:600; color:#1c1d1f;"
         self.section_cascade = pn.Column(self.offset_input, self.normalize_chk, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False)
         self.section_heatmap = pn.Column(
-            self.x_sel, self.true_spacing_chk, self.color_sel, self.normalize_spec_chk, self.scale_note,
+            self.x_sel, self.true_spacing_chk, self.color_sel, self.normalize_spec_chk, self.scale_note, self.heatmap_btn,
             sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False,
         )  # fmt: skip
         self.section_tracking = pn.Column(
@@ -258,6 +262,7 @@ class EvolutionControls:
         """Figure of the chosen non-overlay view for the given groups (also updates the note and the track list)."""
         v = self.view
         self.last_gts = []
+        self.last_heatmap = []
         note = ""
         tau_min, tau_max, tau_msg = parse_tau_range(self.tau_min_input.value, self.tau_max_input.value)
         if v == "Cascade":
@@ -274,7 +279,7 @@ class EvolutionControls:
             fig = build_heatmap_figure(
                 groups, x_mode=self.x_sel.value, true_spacing=true_sp, color_scale=self.color_sel.value,
                 normalize=bool(self.normalize_spec_chk.value), tau_min=tau_min, tau_max=tau_max,
-                show_peaks=show_peaks, show_grid=show_grid, uirevision=uirevision,
+                show_peaks=show_peaks, show_grid=show_grid, uirevision=uirevision, collect=self.last_heatmap,
             )  # fmt: skip
             meta = fig.layout.meta or {}
             fb = list(meta.get("ordinal_fallback") or []) if true_sp else []
@@ -381,6 +386,8 @@ class EvolutionControls:
 
         def _ui() -> None:
             self.tracks_btn.disabled = self.tracks_zip_btn.disabled = not ok
+            self.heatmap_btn.disabled = not self.last_heatmap
+            self.heatmap_btn.filename = f"{stem}_heatmap.zip"
             self.tracks_btn.filename = f"{stem}_tracks.csv" if len(self.last_gts) <= 1 else f"{stem}_tracks.zip"
             self.tracks_zip_btn.filename = f"{stem}_tracks_per_track.zip"
 
@@ -390,6 +397,12 @@ class EvolutionControls:
         if not self.last_gts:
             raise ValueError("Nothing to export: open the Peak tracking view with computed DRT first.")
         _name, data = build_tracks_export(self.last_gts, self.last_params, per_track, self._stem)
+        return io.BytesIO(data)
+
+    def _heatmap_payload(self) -> io.BytesIO:
+        if not self.last_heatmap:
+            raise ValueError("Nothing to export: open the Heatmap view with computed DRT first.")
+        _name, data = build_heatmap_export(self.last_heatmap, self._stem)
         return io.BytesIO(data)
 
     def display_names(self) -> dict[str, list[str]]:

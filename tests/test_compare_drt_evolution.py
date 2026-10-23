@@ -109,3 +109,15 @@ def test_tracking_match_by_name_and_per_experiment(cmp_view) -> None:
         assert all(zf.read(n).decode().startswith("# Kabal DRT peak tracks export") for n in zf.namelist())
     # names are untouched by Compare
     assert [n.name for n in catalog.get_drt_track_names("EXP-B")] == ["se BULK"]
+
+
+def test_heatmap_csv_export_one_file_per_experiment_and_direction(cmp_view) -> None:
+    import io
+    import zipfile
+
+    _db, _cat, _view, card = cmp_view
+    card.evo.view_sel.value = "Heatmap"
+    assert not card.evo.heatmap_btn.disabled
+    with zipfile.ZipFile(io.BytesIO(card.evo.heatmap_btn.callback().getvalue())) as zf:
+        names = sorted(zf.namelist())
+    assert len(names) == 4 and sum("Cell_A" in n for n in names) == 2 and sum("Cell_B" in n for n in names) == 2, names

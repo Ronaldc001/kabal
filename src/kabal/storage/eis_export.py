@@ -373,6 +373,29 @@ def build_tracks_export(gts: list[GroupTracks], params: dict[str, Any], per_trac
     return package(files, f"{stem}_tracks_per_track.zip" if per_track else f"{stem}_tracks.zip")
 
 
+def heatmap_files(panels: list[dict[str, Any]], stem: str) -> dict[str, str]:
+    """File name -> csv text: one matrix per heatmap panel (experiment x direction).
+
+    ``panels`` are the dicts collected by ``build_heatmap_figure`` (``group``, ``direction``, ``spectra``, ``grid``, ``z``).
+    """
+    files: dict[str, str] = {}
+    many = len({p["group"].experiment_id for p in panels}) > 1
+    for p in panels:
+        g = p["group"]
+        base = f"{stem}_{safe_name(g.name or g.experiment_id)}" if many else stem
+        meta = [f"experiment: {g.name or g.experiment_id}", *g.meta]
+        files[f"{base}_heatmap_{p['direction']}.csv"] = heatmap_csv(p["direction"], p["spectra"], p["grid"], p["z"], meta)
+    return files
+
+
+def build_heatmap_export(panels: list[dict[str, Any]], stem: str) -> tuple[str, bytes]:
+    """Heatmap export: one csv per panel, zipped when there are several."""
+    files = heatmap_files(panels, stem)
+    if not files:
+        raise ValueError("Nothing to export: open the Heatmap view with computed DRT first.")
+    return package(files, f"{stem}_heatmap.zip")
+
+
 def heatmap_csv(direction: str, spectra: list[SeriesSpectrum], grid: np.ndarray, z: np.ndarray, meta: list[str]) -> str:
     """Matrix CSV of one heatmap panel: rows = common log10(tau) grid, columns = spectra; blank where undefined."""
     lines = [

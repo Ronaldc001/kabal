@@ -210,3 +210,28 @@ def test_heatmap_controls_scale_normalize_and_note(evo) -> None:
     ev.normalize_spec_chk.value = True
     meta = card.pane.object.layout.meta
     assert meta["normalized"] and meta["color_limit"] <= 1.0 + 1e-9
+
+
+def test_heatmap_csv_export_button(evo) -> None:
+    import io
+    import zipfile
+
+    _db, _cat, _view, card, _t = evo
+    ev = card.evo
+    assert ev.heatmap_btn.disabled  # nothing to export in the overlay
+    ev.view_sel.value = "Heatmap"
+    assert not ev.heatmap_btn.disabled and ev.heatmap_btn.filename.endswith("_heatmap.zip")
+    with zipfile.ZipFile(io.BytesIO(ev.heatmap_btn.callback().getvalue())) as zf:
+        names = sorted(zf.namelist())
+        assert [n.rsplit("_heatmap_", 1)[1] for n in names] == ["charge.csv", "discharge.csv"]
+        text = zf.read(next(n for n in names if n.endswith("discharge.csv"))).decode()
+    header = next(ln for ln in text.splitlines() if ln.startswith("log10_tau")).split(",")
+    assert header[:3] == ["log10_tau", "tau_s", "f_c_Hz"] and len(header) == 3 + 4  # Before cycling + 3 discharge spectra
+    assert "# experiment: EXP-E" in text and any(ln.startswith("# lambda_used") for ln in text.splitlines())
+    # the export is the data (gamma in Ohm), not the display scaling: normalising the view does not change it
+    raw_before = text
+    ev.normalize_spec_chk.value = True
+    with zipfile.ZipFile(io.BytesIO(ev.heatmap_btn.callback().getvalue())) as zf:
+        assert zf.read(next(n for n in zf.namelist() if n.endswith("discharge.csv"))).decode() == raw_before
+    ev.view_sel.value = "Cascade"
+    assert ev.heatmap_btn.disabled

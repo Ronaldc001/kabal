@@ -316,6 +316,7 @@ def build_heatmap_figure(
     include_before: bool = True,
     show_grid: bool = False,
     uirevision: Any = None,
+    collect: list[dict[str, Any]] | None = None,
 ) -> go.Figure:
     """gamma(log10 tau) per spectrum column; discharge over charge, one column of panels per group.
 
@@ -367,6 +368,9 @@ def build_heatmap_figure(
             cols.append((sp.tau, g_arr))
         _, z = heatmap_grid(cols, grid=grid)  # type: ignore[misc]
         scaled = scale_z(z, limit, color_scale)
+        if collect is not None:  # the data behind the panel (raw gamma in Ohm, whatever the display scaling) for the CSV export
+            raw = heatmap_grid([(sp.tau, sp.gamma) for sp in ordered], grid=grid)[1] if normalize else z  # type: ignore[misc]
+            collect.append({"group": groups[c - 1], "direction": d, "spectra": ordered, "grid": grid, "z": raw})
         clipped_total += scaled.clipped_cells
         labels = np.array([[s.label for s in ordered]] * len(grid), dtype=object)
         colorbar: dict[str, Any] = {
