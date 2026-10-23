@@ -63,3 +63,6 @@ This document tracks visual, styling, and UX improvements identified during Phas
 
 ## 9. Cyclic voltammetry
 - [ ] **Cyclic voltammetry (CV) card** — will occupy the right half of the EIS row in the Experiment view; CV workspace with tabs like EIS (to be designed). Until then the right half of that row stays empty (no placeholder); the EIS card keeps its half width.
+
+## 10. Known intermittent test (revisit in Phase 10 — Dashboard redesign)
+- [ ] `tests/test_visual_smoke.py::test_visual_smoke_auto_legend_placement` fails intermittently with `Legend overlaps line curve point at (560, 808)` on a standard Compare Dashboard card. Measured alone (2026-10-23): with the plot-size probe active 3 of 5 and 1 of 10 runs failed; with the probe's polling disabled 1 of 6 and 2 of 10 failed; one failure in 4 runs of a 4-test group and one in 3 group runs. Not caused by the probe or by EIS/DRT; cause not found. Revisit when the Dashboard is redesigned (Phase 10); until then it is a known intermittent failure, not a regression.

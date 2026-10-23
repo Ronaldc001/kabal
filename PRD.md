@@ -45,20 +45,21 @@ Battery researchers generate many files per week (galvanostatic cycling, CV, EIS
 
 ### In scope (MVP)
 - Import: BioLogic EC-Lab `.mpr` and `.mpt`, Maccor `.txt`, generic `.csv`/`.txt` via a column mapper.
-- Technique detection (GCPL/cycling, CV, EIS, OCV). Only **cycling** gets analyses in the MVP.
+- Technique detection (GCPL/cycling, CV, EIS, OCV). **Cycling** and, since Phases 9a–9c, **EIS** (PEIS) get analyses; CV and OCV do not yet.
+- *(Phase 9a–9c)* EIS analysis: Nyquist and Bode plots, Lin-KK validation, and DRT (TR-RBF), shown per experiment in the EIS card and the EIS workspace (Section 11.1.1), and as Nyquist / Bode / DRT overlays in Compare "One plot". Computation lives in `core/analysis/` (UI-free); DRT results are cached in the project file (`drt_results`).
 - Local catalog in a single project file.
 - Analyses: charge/discharge profiles (nominal, specific, areal), dQ/dV, coulombic and energy efficiency, capacity retention.
 - Requirements-and-warnings system for all plots.
 - Figure export (PNG, SVG) and data export (CSV).
 
 ### Out of scope (MVP) — do not build
-- EIS analysis (Nyquist, fitting, DRT), CV analysis (peaks, b-value, Dunn), GITT.
+- ~~EIS analysis (Nyquist, DRT)~~ **superseded by Phases 9a–9c** (see "In scope"). Still out of scope: equivalent-circuit fitting, CV analysis (peaks, b-value, Dunn), GITT.
 - Cloud sync, multi-user, authentication.
 - Native binary formats other than `.mpr` (Maccor `.raw`, Neware `.nda`, Arbin `.res`).
 - Web/Pyodide build and `.exe` packaging (future phases; see Section 4.3).
 - Control cell background subtraction: subtracting a control cell's capacity contribution from an active cell (same electrolyte, matched current) to isolate the active material's capacity (future feature).
 
-EIS, CV and OCV files **must still import** into the catalog (labeled by technique), showing the message: *"Analysis for this technique is not available yet."*
+CV and OCV files **must still import** into the catalog (labeled by technique), showing the message: *"Analysis for this technique is not available yet."* (EIS files get their analysis since Phase 9; a CV card is planned, see `DESIGN_BACKLOG.md`.)
 
 ---
 
@@ -114,17 +115,21 @@ kabal/
 │  │  ├─ analysis/
 │  │  │  ├─ profiles.py
 │  │  │  ├─ dqdv.py
-│  │  │  └─ efficiency.py
+│  │  │  ├─ efficiency.py
+│  │  │  ├─ eis.py, lin_kk.py, drt.py      # Phase 9a/9b: EIS spectra, Lin-KK, DRT
+│  │  │  └─ engine.py, filter.py           # shared analysis helpers
 │  │  └─ requirements.py   # readiness checks and warnings
-│  ├─ storage/
-│  │  ├─ db.py             # DuckDB project file, schema, migrations
-│  │  └─ catalog.py        # CRUD operations
-│  └─ ui/
-│     ├─ app.py
-│     ├─ catalog_view.py
-│     ├─ import_dialog.py
-│     ├─ plots.py          # shared plot styling
-│     └─ tabs/ (profiles.py, dqdv.py, efficiency.py, data.py)
+│  ├─ storage/             # (as built; Phase 3+)
+│  │  ├─ database.py, schema.py, session.py, service.py   # DuckDB project file, schema, migrations
+│  │  ├─ catalog.py        # CRUD operations
+│  │  └─ eis_analysis.py, eis_export.py                   # Phase 9b: DRT cache, EIS/DRT CSV exports
+│  └─ ui/                  # (as built; the original "tabs/" layout was replaced in Phase 8, see 11.1)
+│     ├─ app.py, template.py, kabal.css/html   # shell: Library, Experiment/Compare mode switch
+│     ├─ catalog_sidebar.py, import_dialog.py, metadata_editor.py, dialogs.py, banners.py
+│     ├─ experiment_view.py, compare_view.py   # the two modes (11.1)
+│     ├─ profiles_view.py, dqdv_view.py, efficiency_view.py, properties_sidebar.py
+│     ├─ plot_style.py                         # shared plot styling
+│     ├─ eis_workspace.py, eis_analysis_plots.py, eis_labels.py, kk_panel.py, drt_card.py, compare_drt.py, plot_probe.py   # Phase 9
 └─ tests/
    ├─ data/                # small, approved sample files only
    └─ test_*.py
@@ -267,7 +272,9 @@ Linking uses a **composite confidence score** from several cues — never a sing
 - The user can **manually link or unlink** datasets at any time via the catalog UI.
 
 #### 6.5.5 PEIS and OCV files in experiments
-PEIS and OCV files are imported and attached to the experiment with their absolute time, so a future EIS phase can associate each spectrum with its cycle position and state (after charge / after discharge), and OCV rest periods are documented. **No EIS or OCV analysis in the MVP** — only import, time-stamp, and attachment to the experiment.
+PEIS and OCV files are imported and attached to the experiment with their absolute time, so a future EIS phase can associate each spectrum with its cycle position and state (after charge / after discharge), and OCV rest periods are documented. **No OCV analysis in the MVP** — only import, time-stamp, and attachment to the experiment.
+
+*(Superseded for PEIS by Phases 9a–9c.)* PEIS spectra now get Nyquist, Bode, Lin-KK and DRT analysis. Each spectrum is placed on the experiment timeline by its absolute start time and labelled from the current sign of the last completed half-cycle: `Before cycling`, `After discharge N`, `After charge N` (+ ` · E V`) (Phase 9b.1, `ui/eis_labels.py`). Gaps in step numbering stay normal (GEMINI.md rule 17).
 
 ---
 
@@ -451,10 +458,20 @@ Additional rules:
 ## 11. User interface (English)
 
 ### 11.1 Layout
+> **Superseded (Phase 8 / 9c) — the layout below is the original MVP plan; the current layout is described in 11.1.1.** The tab bar `Profiles · dQ/dV · Efficiency · Data` and the single right-hand Parameters panel no longer describe the Experiment and Compare views.
+
 - **Left sidebar — Catalog:** search box, filters (technique, tag, sample, experiment), dataset list with checkboxes for selection (datasets with missing required fields show a ⚠ icon with hover tooltip), import button, project menu. **Experiment display:** show the merged dataset by default; its source datasets appear collapsed under the experiment, so the same data cannot be selected twice by accident. Allows manual linking/unlinking of datasets to experiments.
 - **Main area — Tabs:** `Profiles` · `dQ/dV` · `Efficiency` · `Data` (raw table preview + summary table).
 - **Right panel — Parameters:** context-sensitive controls for the active tab (cycle selector, units, smoothing, ΔV, reference cycle, charge/discharge toggles).
 - **Warning banners** appear above the plot area.
+
+### 11.1.1 Current layout (as built; Phases 8–9c)
+- **Library (left, collapsible):** the catalog as in 11.1. **Mode switch:** `Experiment` · `Compare` (Phase 8c).
+- **Experiment mode** (one experiment): a grid of plot cards with a Properties panel (Phase 8): row 1 *Voltage profile* and *dQ/dV*; row 2 *Capacity & efficiency* and *Retention vs cycle 1*; row 3 (only when the experiment has EIS spectra, Phase 9c) the **EIS card at half the row width**. The right half of that row stays empty (reserved for a future CV card, `DESIGN_BACKLOG.md` section 9). Every card has an Expand button (full-screen overlay, Esc closes).
+- **EIS card (Phase 9c):** only the Nyquist plot, the spectrum selection (All / One / Pick… with a stepper), Expand and one status line `KK: N of M pass (t %) · DRT: not computed | computed (cached)`; clicking `KK` or `DRT` opens the workspace on that tab.
+- **EIS workspace (Phase 9c, `ui/eis_workspace.py`):** full-screen overlay with tabs `Nyquist | Bode | KK | DRT` (the last tab is remembered for the session) and a left side panel: shared controls (spectra, Lin-KK threshold and "Exclude KK-flagged points", Area Ω·cm², Real-size) plus the section of the active tab — Nyquist: Equal axes, Exclude Z′<0, Max Z′, Markers, Label on, Save defaults (Phase 9a); Bode: none; KK: fit type, c, series C0 Auto/On/Off with evidence, residuals (Phase 9b.1); DRT: Compute DRT, λ selection (GCV + tolerance default, Manual), Same λ, Sensitivity (one spectrum only), Peaks, criterion plot, details table, exports (Phase 9b.1). The plot is a square sized to the available space. The Experiment view holds the single source of truth for all EIS state; the card and every tab only display and change it.
+- **Max Z′ with Equal axes (Phase 9c review):** both axis ranges are computed in Python from the measured plot-area pixel size (`PlotSizeProbe`, event-driven), so the zoom really ends at Max Z′ at 1:1 Ω/px.
+- **Compare mode:** shared controls bar (cycles, direction, units) and two layouts, `Dashboard` (4-plot grid; also a DRT overlay card for EIS) and `One plot` (plot type selector Profile · dQ/dV · Capacity & CE · Retention, and for experiments with EIS also Nyquist · Bode · DRT overlays, Phase 9c; DRT uses one λ for all spectra; KK stays per experiment). The Dashboard is to be redesigned in Phase 10.
 
 ### 11.2 Plot behavior
 - Axes auto-scale to the selected data; the user can zoom, pan and toggle traces in the legend.
