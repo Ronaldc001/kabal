@@ -536,6 +536,7 @@ def test_end_to_end_folder_import_with_dialog_and_data_tab(tmp_path: Path):
 
     # 5. Verify Data tab renders preview and cycle summary
     app._on_dataset_selection_changed([canonical_ds["dataset_id"]])
+    app._flush_legacy()  # the Data tab is built when it is shown (Phase 9d.1); showing it flushes the pending update
     assert len(app._data_raw_table_pane) > 0
     assert len(app._data_summary_pane) > 0
 

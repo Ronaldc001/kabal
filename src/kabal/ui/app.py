@@ -71,6 +71,8 @@ pn.config.respect_explicit_sizing = True
 setup_logging()
 logger = logging.getLogger(__name__)
 
+_UNSET: Any = object()  # "no request" marker (None is a real request: clear the Data tab)
+
 CANVAS_CONTAINER_CSS = """
 :host, :host(.kabal-canvas-container), .kabal-canvas-container {
   flex: 1 1 auto !important;
@@ -463,9 +465,7 @@ class KabalApp:
             self.sidebar.set_active_experiment(target_eid)
             self.editor.set_selection(target_eid, "experiment")
             self.properties_sidebar.set_active_experiment(target_eid)
-            self.profiles_view.set_comparison_experiments([target_eid])
-            self.dqdv_view.set_comparison_experiments([target_eid])
-            self.efficiency_view.set_comparison_experiments([target_eid])
+            self._legacy_update(compare_eids=[target_eid])
             self.experiment_view.set_active_experiment(target_eid)
         else:
             # Do NOT auto-select the first experiment; keep unselected for empty state
@@ -502,7 +502,7 @@ class KabalApp:
             merged_id = target_exp.get("merged_dataset_id") if target_exp else None
             if merged_id:
                 self.sidebar.selected_dataset_ids = [merged_id]
-                self._update_data_tab(merged_id)
+                self._legacy_update(data_dataset_id=merged_id)
         else:
             self.editor.set_selection("", "")
 
@@ -1059,14 +1059,10 @@ class KabalApp:
 
             active_tab_type = self._get_active_tab_plot_type()
             self.banner.update_evaluation(active_tab_type, datasets)
-            self._update_data_tab(selected_ids[0] if selected_ids else None)
-
-            # Update comparison experiments in Profiles, dQ/dV and Efficiency tabs
+            # Data, Profiles, dQ/dV and Efficiency tabs: built when they are shown (see _legacy_update)
             comp_eids = self.sidebar.selected_comparison_experiment_ids
             legacy_eids = comp_eids if comp_eids else ([self.editor.selected_id] if self.editor.selected_id else [])
-            self.profiles_view.set_comparison_experiments(legacy_eids)
-            self.dqdv_view.set_comparison_experiments(legacy_eids)
-            self.efficiency_view.set_comparison_experiments(legacy_eids)
+            self._legacy_update(data_dataset_id=selected_ids[0] if selected_ids else None, compare_eids=legacy_eids)
             self.compare_view.set_selected_experiments(comp_eids)
             self._save_current_session()
         except Exception as e:
@@ -1084,19 +1080,17 @@ class KabalApp:
                 self.experiment_view.set_active_experiment(item_id)
                 comp_eids = self.sidebar.selected_comparison_experiment_ids
                 if not comp_eids:
-                    self.profiles_view.set_comparison_experiments([item_id])
-                    self.dqdv_view.set_comparison_experiments([item_id])
-                    self.efficiency_view.set_comparison_experiments([item_id])
+                    self._legacy_update(compare_eids=[item_id])
                 exp = self.catalog.get_experiment(item_id) if self.catalog else None
                 if exp and exp.get("merged_dataset_id"):
-                    self._update_data_tab(exp["merged_dataset_id"])
+                    self._legacy_update(data_dataset_id=exp["merged_dataset_id"])
                 else:
                     members = self.catalog.get_experiment_members(item_id) if self.catalog else []
                     if members:
-                        self._update_data_tab(members[0]["dataset_id"])
+                        self._legacy_update(data_dataset_id=members[0]["dataset_id"])
                 self._save_current_session()
             elif item_type == "dataset":
-                self._update_data_tab(item_id)
+                self._legacy_update(data_dataset_id=item_id)
                 self._save_current_session()
         except Exception as e:
             logger.exception("Error inspecting item %s", item_id)
@@ -1143,7 +1137,7 @@ class KabalApp:
                         merged_id = experiments[0].get("merged_dataset_id")
                         if merged_id:
                             self.sidebar.selected_dataset_ids = [merged_id]
-                            self._update_data_tab(merged_id)
+                            self._legacy_update(data_dataset_id=merged_id)
 
                 if summary_msg:
                     if getattr(import_res, "failed_files", None):
@@ -1256,8 +1250,43 @@ class KabalApp:
                     self.dqdv_view.set_comparison_experiments(comp_eids)
                 elif current_tab == "Efficiency":
                     self.efficiency_view.set_comparison_experiments(comp_eids)
+            self._flush_legacy()
 
         self.main_tabs.param.watch(on_tab_switch, "active")
+
+    # ------------------------------------------------------------------ legacy analysis tabs (Phase 9d.1)
+
+    def _legacy_tabs_shown(self) -> bool:
+        """True when the legacy tabs (Metadata, Profiles, dQ/dV, Efficiency, Data) are part of the canvas.
+
+        The canvas shows the Experiment or the Compare view; the legacy tabs are built but not placed in it, so
+        rebuilding their figures and tables on every open or tick was wasted work (about a quarter of an open).
+        """
+        canvas = getattr(self, "_canvas_container", None)
+        return canvas is not None and any(o is self.main_tabs for o in canvas.objects)
+
+    def _legacy_update(self, data_dataset_id: Any = _UNSET, compare_eids: list[str] | None = None) -> None:
+        """Update the Data tab and the legacy views now when shown, else remember the latest request until a tab is shown."""
+        if data_dataset_id is not _UNSET:
+            self._legacy_pending_data = data_dataset_id
+            self._legacy_has_data = True
+        if compare_eids is not None:
+            self._legacy_pending_eids = list(compare_eids)
+        if self._legacy_tabs_shown():
+            self._flush_legacy()
+
+    def _flush_legacy(self) -> None:
+        """Apply the pending Data tab / legacy view updates (called when a legacy tab is shown, and by tests)."""
+        eids = getattr(self, "_legacy_pending_eids", None)
+        if eids is not None:
+            self._legacy_pending_eids = None
+            self.profiles_view.set_comparison_experiments(eids)
+            self.dqdv_view.set_comparison_experiments(eids)
+            self.efficiency_view.set_comparison_experiments(eids)
+        if getattr(self, "_legacy_has_data", False):
+            self._legacy_has_data = False
+            ds, self._legacy_pending_data = getattr(self, "_legacy_pending_data", None), None
+            self._update_data_tab(ds)
 
     def _update_data_tab(self, dataset_id: str | None) -> None:
         """Render raw data preview and cycle summary table in Data tab."""
