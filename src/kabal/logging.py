@@ -153,8 +153,13 @@ def _install_ioloop_timing() -> None:
 
 
 def log_plotly_figure_metrics(fig: Any, figure_name: str = "") -> None:
-    """Log the serialized size in bytes and points per trace for a Plotly figure."""
-    if fig is None:
+    """Log the serialized size in bytes and points per trace for a Plotly figure (DEBUG level only).
+
+    Measuring the size serialises the whole figure (a deep copy of every trace), which cost about a tenth of opening an
+    experiment: nothing is computed unless the ``kabal.figure`` logger is at DEBUG.
+    """
+    fig_logger = logging.getLogger("kabal.figure")
+    if fig is None or not fig_logger.isEnabledFor(logging.DEBUG):
         return
     try:
         pts_per_trace: list[int] = []
@@ -178,7 +183,7 @@ def log_plotly_figure_metrics(fig: Any, figure_name: str = "") -> None:
             if len(pts_per_trace) <= 12
             else pts_per_trace[:10] + ["..."]
         )
-        logging.getLogger("kabal.figure").info(
+        fig_logger.debug(
             "Plotly figure [%s]: serialized size %d bytes (%.2f MB), %d traces, total %d points, points/trace: %s",
             figure_name or "unnamed",
             size_bytes,
