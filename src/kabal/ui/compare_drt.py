@@ -14,9 +14,11 @@ from typing import Any
 import panel as pn
 
 from kabal.core.analysis.drt import CRITERION_TOOLTIP
+from kabal.core.analysis.drt_tracking import EvoGroup, TrackName
 from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
+from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
 from kabal.ui.eis_analysis_plots import build_drt_figure, lambda_readout
 
 logger = logging.getLogger(__name__)
@@ -39,7 +41,8 @@ class CompareDRTCard:
         self._computing = False
         self._service: EISAnalysisService | None = None
         self._service_catalog: Any = None
-        self.fig: Any = None  # the last DRT figure (None when not computed): drawn in One-plot mode
+        self.fig: Any = None  # the last DRT overlay figure (None when not computed): the Dashboard card and Overlay view
+        self.evo_fig: Any = None  # the last Cascade / Heatmap / Peak tracking figure (One plot only)
         self._notify = True
         self.where = "dash"
 
@@ -61,6 +64,8 @@ class CompareDRTCard:
         )  # fmt: skip
         self.hint = pn.pane.HTML(EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to overlay the selected spectra."))
         self.exports = ExportButtons(self._export_context)
+        self.evo = EvolutionControls(self._on_evo_change, compare=True)
+        self.evo.controls.visible = False  # the evolution views live in the One-plot card only
 
         title = pn.pane.HTML(
             "<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>"
@@ -81,7 +86,7 @@ class CompareDRTCard:
                     "position": "relative", "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
             margin=0,
         )  # fmt: skip
-        self.controls = pn.Column(row1, row2, sizing_mode="stretch_width", styles={"min-width": "0"}, margin=0)
+        self.controls = pn.Column(row1, row2, self.evo.controls, sizing_mode="stretch_width", styles={"min-width": "0"}, margin=0)
         self.dash_controls_slot = pn.Column(self.controls, sizing_mode="stretch_width", margin=0)
         self.dash_exports_slot = pn.Column(self.exports.row, sizing_mode="stretch_width", margin=0)
         self.one_controls_slot = pn.Column(sizing_mode="stretch_width", margin=0)
@@ -112,12 +117,56 @@ class CompareDRTCard:
         if where == self.where:
             return
         self.where = where
+        self.evo.controls.visible = where == "one"
+        if where != "one" and not self.evo.is_overlay:
+            self.evo.view_sel.value = "Overlay"  # the Dashboard card shows the overlay only
         if where == "one":
             self.dash_controls_slot.objects, self.dash_exports_slot.objects = [], []
             self.one_controls_slot.objects, self.one_exports_slot.objects = [self.controls], [self.exports.row]
         else:
             self.one_controls_slot.objects, self.one_exports_slot.objects = [], []
             self.dash_controls_slot.objects, self.dash_exports_slot.objects = [self.controls], [self.exports.row]
+
+    def one_plot_figure(self) -> Any:
+        """Figure of the One-plot DRT: the overlay, or the chosen evolution view (None when not computed)."""
+        return self.fig if self.evo.is_overlay else self.evo_fig
+
+    def _on_evo_change(self) -> None:
+        """The view or one of its options changed."""
+        need = self.evo.needs_same_lambda
+        if need and not self.same_lambda_chk.value:
+            self.same_lambda_chk.value = True
+        self.same_lambda_chk.disabled = need
+        self.same_lambda_tip.disabled = need
+        if self.entries:
+            self._redraw()
+        else:
+            self._changed()
+
+    def _names_for(self, experiment_id: str) -> list[TrackName]:
+        catalog = self.view.catalog
+        return catalog.get_drt_track_names(experiment_id) if catalog is not None else []
+
+    def evo_groups(self) -> list[EvoGroup]:
+        """One group per compared experiment, in the order of the selection (colour = experiment colour)."""
+        from types import SimpleNamespace
+
+        groups: list[EvoGroup] = []
+        by_exp: dict[str, list[dict[str, Any]]] = {}
+        for sel in self.selection:
+            by_exp.setdefault(sel["experiment_id"], []).append(sel)
+        kk = self.kk_options()
+        for eid, sels in by_exp.items():
+            sels = [s for s in sels if s["spectrum_id"] in self.entries]
+            specs = [SimpleNamespace(spectrum_id=s["spectrum_id"], time_s=s["time_s"], e_dc_V=s["e_dc_V"], spectrum_index=s["spectrum_index"]) for s in sels]
+            entries = {s["spectrum_id"]: self.entries[s["spectrum_id"]] for s in sels}
+            labels = {s["spectrum_id"]: s["spec_desc"] for s in sels}
+            shown = {s["spectrum_id"]: s["label"] for s in sels}
+            groups.append(
+                EvoGroup(eid, sels[0]["experiment_name"] if sels else eid, build_series(specs, labels, entries, shown),
+                         sels[0]["color"] if sels else None, group_meta(entries, kk))
+            )
+        return groups
 
     def _changed(self) -> None:
         """Tell the Compare view that the figure changed (it redraws the One-plot DRT)."""
@@ -222,6 +271,7 @@ class CompareDRTCard:
             self.readout.object = ""
 
         self.fig = None
+        self.evo_fig = None
         _safe_execute(_ui)
         self.exports.update()
         self._changed()
@@ -313,6 +363,15 @@ class CompareDRTCard:
             self.readout.object = html.escape(text)
 
         self.fig = fig
+        if self.where == "one" and not self.evo.is_overlay:
+            self.evo_fig = self.evo.figure(
+                self.evo_groups(), self._names_for,
+                show_peaks=bool(self.peaks_chk.value), show_grid=self.view.show_grid,
+                uirevision=f"{exp_key}|drt-evo|{self.evo.view}|{len(items)}|{self.evo.track_x_sel.value}|{self.evo.x_sel.value}",
+            )  # fmt: skip
+            self.evo.update_exports("kabal_compare")
+        else:
+            self.evo_fig = None
         _safe_execute(_ui)
         self.exports.update()
         self._changed()

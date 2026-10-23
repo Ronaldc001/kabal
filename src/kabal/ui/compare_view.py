@@ -1365,6 +1365,9 @@ class CompareView:
             clean_name = format_experiment_row_label(exp_meta)
             color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
             derived = experiment_eis_labels(self.catalog, exp_meta, specs)
+            derived_times = absolute_spectrum_start_times(
+                self.catalog, exp_meta, specs, exp_meta.get("members") or self.catalog.get_experiment_members(eid)
+            )
             if selected_cycles is not None:
                 chosen = [s for s in specs if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)]
                 if not chosen:
@@ -1377,7 +1380,12 @@ class CompareView:
                 spec_desc = derived.get(s.spectrum_id, f"Spectrum #{disp_idx}")
                 label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
                 entries.append(
-                    {"spectrum_id": s.spectrum_id, "label": label, "color": color, "dataset_id": s.dataset_id}
+                    {
+                        "spectrum_id": s.spectrum_id, "label": label, "color": color, "dataset_id": s.dataset_id,
+                        "experiment_id": eid, "experiment_name": clean_name, "spec_desc": spec_desc,
+                        "time_s": float(derived_times.get(s.spectrum_id, s.time_s)),
+                        "e_dc_V": s.e_dc_V, "spectrum_index": s.spectrum_index,
+                    }
                 )
         return entries
 
@@ -2589,7 +2597,7 @@ class CompareView:
                 )
         elif self.active_one_plot_type == "DRT":
             self._drt_cmp.refresh(notify=False)  # selection + cached results (the plot is drawn below)
-            fig = self._drt_cmp.fig
+            fig = self._drt_cmp.one_plot_figure()
             if fig is None:
                 msg = "Select spectra and click Compute DRT" if self._drt_cmp.selection else "No EIS spectra selected"
                 fig = go.Figure()

@@ -17,10 +17,12 @@ from typing import Any
 import panel as pn
 
 from kabal.core.analysis.drt import CRITERION_TOOLTIP, criterion_constants_note
+from kabal.core.analysis.drt_tracking import BOTH, EvoGroup, Track, TrackName
 from kabal.core.analysis.eis import format_measured_freq
 from kabal.storage.eis_analysis import DRTEntry, DRTOptions
 from kabal.storage.eis_export import build_export, export_filename, safe_name
 from kabal.ui.busy import _safe_execute, run_busy
+from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
 from kabal.ui.eis_analysis_plots import (
     CRITERION_LABELS,
     NOT_FOUND_NOTE,
@@ -200,6 +202,9 @@ class DRTCard:
         self.exp_params = pn.pane.HTML("", sizing_mode="stretch_width")
 
         self.exports = ExportButtons(self._export_context)
+        self.evo = EvolutionControls(self._on_evo_change)
+        self.evo.set_rename_handler(self._rename_track)
+        self.evo.set_reset_handler(self._reset_track_names)
         self.controls = self._build_controls()
         self._wire()
 
@@ -231,6 +236,7 @@ class DRTCard:
         head = "font-size:13px; font-weight:600; color:#1c1d1f;"
         return pn.Column(
             pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
+            self.evo.controls,
             self.method_sel,
             pn.Row(self.lambda_sel, self.criterion_tip, sizing_mode="stretch_width", styles={"align-items": "flex-end", "gap": "4px", "min-width": "0"}, margin=0),
             self.lambda_input,
@@ -315,6 +321,54 @@ class DRTCard:
             text += f" ({flagged} KK-flagged, not excluded)"
         return text + f" · threshold {opts.threshold_pct:g} %"
 
+    def _apply_view_state(self) -> None:
+        """Heatmap and Peak tracking need the same λ for every spectrum: force the checkbox ON and lock it."""
+        need = self.evo.needs_same_lambda
+        if need and not self.same_lambda_chk.value:
+            self.same_lambda_chk.value = True
+        self.same_lambda_chk.disabled = need
+        self.same_lambda_tip.disabled = need
+
+    def _on_evo_change(self) -> None:
+        """The view or one of its options changed."""
+        _safe_execute(self._apply_view_state)
+        self._redraw()
+
+    def _names_for(self, experiment_id: str) -> list[TrackName]:
+        catalog = self.view.catalog
+        return catalog.get_drt_track_names(experiment_id) if catalog is not None else []
+
+    def _rename_track(self, experiment_id: str, direction: str, track: Track, band: TrackName | None, new_name: str, only_dir: bool) -> None:
+        """Store (or clear) the user's name of a track; names are kept per experiment."""
+        catalog = self.view.catalog
+        if catalog is None:
+            return
+        try:
+            catalog.set_drt_track_name(
+                experiment_id, track.median_log10_tau, new_name, direction if only_dir else BOTH, replaces=band
+            )
+        except Exception:
+            logger.exception("Could not store the track name")
+            self._set(self.status, "object", "<span style='color:#b91c1c;'>Could not store the track name.</span>")
+            return
+        self._redraw()
+
+    def _reset_track_names(self) -> None:
+        catalog = self.view.catalog
+        if catalog is not None and self.view.active_experiment_id:
+            catalog.clear_drt_track_names(str(self.view.active_experiment_id))
+            self._redraw()
+
+    def evo_groups(self) -> list[EvoGroup]:
+        """The shown spectra as one group (this experiment) for the evolution views."""
+        view = self.view
+        entries = {sid: self.entries[sid] for sid in self.shown_ids if sid in self.entries}
+        labels = {s.spectrum_id: self.label_of(s) for s in view.eis_spectra}
+        specs = [s for s in view.eis_spectra if s.spectrum_id in entries]
+        meta = group_meta(entries, view._kk_panel.opts)
+        eid = str(view.active_experiment_id)
+        return [EvoGroup(eid, eid, build_series(specs, labels, entries), None, meta)]
+
     def _on_lambda_mode(self, event: Any) -> None:
         self.lambda_input.visible = event.new == "Manual"
         self.criterion_tip.visible = event.new in ("mGCV", "rGCV")
@@ -351,7 +405,8 @@ class DRTCard:
         def _ui() -> None:
             self.same_lambda_chk.visible = len(specs) > 1 and self.lambda_sel.value != "Manual"
             self.same_lambda_tip.visible = self.same_lambda_chk.visible
-            self.sens_chk.disabled = len(specs) != 1  # sensitivity curves are drawn for a single spectrum only
+            self.sens_chk.disabled = len(specs) != 1 or not self.evo.is_overlay  # sensitivity: Overlay of ONE spectrum only
+            self._apply_view_state()
             self.kk_used.object = self.kk_summary_text()
 
         _safe_execute(_ui)
@@ -471,13 +526,23 @@ class DRTCard:
         self.items = items
         n = len(items)
         uirev = f"{self.view.active_experiment_id}|drt|{','.join(self.shown_ids)}|{self.lambda_sel.value}|{n}"
-        fig = build_drt_figure(
-            items,
-            show_sensitivity=bool(self.sens_chk.value),
-            show_peaks=bool(self.peaks_chk.value),
-            show_grid=self.view.show_grid,
-            uirevision=uirev,
-        )
+        if self.evo.is_overlay:
+            fig = build_drt_figure(
+                items,
+                show_sensitivity=bool(self.sens_chk.value),
+                show_peaks=bool(self.peaks_chk.value),
+                show_grid=self.view.show_grid,
+                uirevision=uirev,
+            )
+            self.evo.last_gts = []
+            _safe_execute(lambda: setattr(self.evo.note, "object", ""))
+        else:
+            fig = self.evo.figure(
+                self.evo_groups(), self._names_for,
+                show_peaks=bool(self.peaks_chk.value), show_grid=self.view.show_grid,
+                uirevision=f"{uirev}|{self.evo.view}|{self.evo.x_sel.value}|{self.evo.track_x_sel.value}|{self.evo.y_sel.value}",
+            )  # fmt: skip
+        self.evo.update_exports(f"kabal_{safe_name(str(self.view.active_experiment_id))}")
         first = self.entries[self.shown_ids[0]].result if self.shown_ids and self.shown_ids[0] in self.entries else None
         if first is not None:
             if n > 1 and all(e.result.lambda_criterion == "manual" for e in self.entries.values()) and self.lambda_sel.value != "Manual":

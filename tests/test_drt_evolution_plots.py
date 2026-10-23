@@ -99,7 +99,7 @@ def test_heatmap_true_spacing_uses_real_values_and_blank_outside_range():
     assert np.isnan(z).any()  # the narrow spectrum is blank outside its own tau range
     col = list(dis.x).index(-0.5)
     assert np.isnan(z[0, col]) and not np.isnan(z[len(z) // 2, col])
-    ordered, xs, texts = heatmap_x(g.spectra, "Time", True)
+    _ordered, xs, texts = heatmap_x(g.spectra, "Time", True)
     assert xs == sorted(xs) and texts[0] == f"{xs[0]:.3g}"
     _o, xs_ord, tx = heatmap_x(g.spectra, "Cycle", False)
     assert xs_ord == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0][: len(xs_ord)] and tx[0] == "Before"
@@ -158,11 +158,11 @@ def test_near_limit_exclamation_marker():
 
 def test_names_shared_across_directions_and_matched_across_experiments():
     g1, g2 = _group("A", "E1", color="#0072B2"), _group("B", "E2", shift=1.15, color="#D55E00")
-    band = lambda e: [TrackName(np.log10(1.3e-1 * e), "SE bulk")]  # noqa: E731
+    band = lambda e: [TrackName(np.log10(1.3e-1 * e), "SE bulk")]
     gts = [_tracked(g1, band(1.0)), _tracked(g2, band(1.15))]
     for gt in gts:
         for d in ("discharge", "charge"):
-            _s, tracks, assigned = gt.by_direction[d]
+            _s, _tracks, assigned = gt.by_direction[d]
             assert any(a.name == "SE bulk" for a in assigned.values()), (gt.group.name, d)
     fig, unnamed = build_tracking_by_name_figure(gts)
     assert unnamed > 0  # the fast track is unnamed and is not matched
