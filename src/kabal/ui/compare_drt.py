@@ -161,7 +161,7 @@ class CompareDRTCard:
             specs = [SimpleNamespace(spectrum_id=s["spectrum_id"], time_s=s["time_s"], e_dc_V=s["e_dc_V"], spectrum_index=s["spectrum_index"]) for s in sels]
             entries = {s["spectrum_id"]: self.entries[s["spectrum_id"]] for s in sels}
             labels = {s["spectrum_id"]: s["spec_desc"] for s in sels}
-            shown = {s["spectrum_id"]: s["label"] for s in sels}
+            shown = labels  # the panel / track title names the experiment: labels stay short
             groups.append(
                 EvoGroup(eid, sels[0]["experiment_name"] if sels else eid, build_series(specs, labels, entries, shown),
                          sels[0]["color"] if sels else None, group_meta(entries, kk))

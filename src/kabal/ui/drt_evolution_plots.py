@@ -30,6 +30,7 @@ from kabal.ui.eis_analysis_plots import _axis, _fc_ticks, _title
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
     PLOT_FONT_FAMILY,
+    SCREEN_AXIS_FONT_PX,
     SCREEN_LINE_WIDTH,
     SCREEN_TICK_FONT_PX,
 )
@@ -84,6 +85,24 @@ def _layout(fig: go.Figure, uirevision: Any, margin: dict[str, int] | None = Non
     )  # fmt: skip
     if uirevision is not None:
         fig.update_layout(uirevision=uirevision)
+
+
+def _axis_fixed(show_grid: bool, **extra: Any) -> dict[str, Any]:
+    """Axis style with explicit margins: Cascade and Heatmap fix their margins, so no automargin."""
+    return _axis(show_grid, **{"automargin": False, **extra})
+
+
+def _x_title_annotation(fig: go.Figure, subplot: int, text: str) -> None:
+    """x-axis title as an annotation under the plot domain of subplot number ``subplot`` (1-based).
+
+    Plotly placed the title of a bottom axis from a stale size when the plot card was resized after the first draw
+    (it ended up in the middle of the plot); an annotation anchored to the paper bottom cannot go stale.
+    """
+    ref = f"x{subplot if subplot > 1 else ''} domain"
+    fig.add_annotation(
+        text=text, x=0.5, y=0, xref=ref, yref="paper", xanchor="center", yanchor="top", yshift=-34, showarrow=False,
+        font={"family": PLOT_FONT_FAMILY, "size": SCREEN_AXIS_FONT_PX, "color": "#000000"},
+    )  # fmt: skip
 
 
 def _nice(x: float) -> float:
@@ -173,7 +192,7 @@ def build_cascade_figure(
                     )  # fmt: skip
             fig.add_annotation(
                 x=x_range[1], y=base, xref=f"x{c if c > 1 else ''}", yref=f"y{c if c > 1 else ''}",
-                text=s.label, showarrow=False, xanchor="right", yanchor="bottom", yshift=2,
+                text=s.label, showarrow=False, xanchor="right", yanchor="bottom", yshift=2, bgcolor="rgba(255,255,255,0.78)",
                 font={"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX, "color": color},
             )  # fmt: skip
     y_top = y_top * 1.08
@@ -186,11 +205,16 @@ def build_cascade_figure(
                        textfont={"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX}),
             row=1, col=c,
         )  # fmt: skip
-    _layout(fig, uirevision, {"l": 25, "r": 25, "t": 90 if n_cols == 1 else 100, "b": 55})
+    # no auto-expanding margins: in the two-panel layout Plotly pushed the bottom margin to ~300 px and squeezed the plots
+    _layout(fig, uirevision, {"l": 25, "r": 25, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
+    for a in fig.layout.annotations:
+        if n_cols > 1 and a.text in {g.name for g in groups}:
+            a.yshift = 44  # the panel title sits above the f_c axis title
     fc_ticks = _fc_ticks(x_range)
     for c in range(1, n_cols + 1):
-        fig.update_xaxes(**_axis(show_grid, type="log", range=x_range, title=_title("τ (s)"), mirror=False), row=1, col=c)
-        fig.update_yaxes(**_axis(False, range=[-0.04 * y_top, y_top], showticklabels=False, ticks="",
+        fig.update_xaxes(**_axis_fixed(show_grid, type="log", range=x_range, mirror=False), row=1, col=c)
+        _x_title_annotation(fig, c, "τ (s)")
+        fig.update_yaxes(**_axis_fixed(False, range=[-0.04 * y_top, y_top], showticklabels=False, ticks="",
                                  title=_title("γ (Ω), offset by spectrum") if c == 1 else None), row=1, col=c)  # fmt: skip
         ref = f"x{c if c > 1 else ''}"
         # an axis without a trace is dropped by Plotly: attach an invisible one to the f_c axis
@@ -200,7 +224,8 @@ def build_cascade_figure(
         )  # fmt: skip
         fig.update_layout({
             f"xaxis{n_cols + c}": {
-                **_axis(False, type="log", range=x_range, mirror=False, title={**_title("f<sub>c</sub> (Hz)"), "standoff": 6}),
+                **_axis_fixed(False, type="log", range=x_range, mirror=False, title={**_title("f<sub>c</sub> (Hz)"), "standoff": 6}),
+                "automargin": False, "anchor": f"y{c if c > 1 else ''}",
                 "overlaying": ref, "matches": ref, "side": "top", "showgrid": False, "tickmode": "array",
                 "tickvals": [t for t, _ in fc_ticks], "ticktext": [lbl for _, lbl in fc_ticks],
             }
@@ -297,7 +322,7 @@ def build_heatmap_figure(
         zmax_plot = math.sqrt(zmax) if sqrt else zmax
         labels = np.array([[s.label for s in ordered]] * len(grid), dtype=object)
         colorbar: dict[str, Any] = {"title": {"text": "γ (Ω)", "font": {"family": PLOT_FONT_FAMILY, "size": 12}},
-                                    "thickness": 12, "len": 0.9}  # fmt: skip
+                                    "thickness": 12, "len": 0.9, "xref": "container", "x": 1.0, "xanchor": "right"}  # fmt: skip
         if sqrt:
             vals = np.linspace(0.0, zmax, 5)
             colorbar.update({"tickmode": "array", "tickvals": [math.sqrt(v) for v in vals], "ticktext": [f"{v:.2g}" for v in vals]})
@@ -328,9 +353,9 @@ def build_heatmap_figure(
         x_axis: dict[str, Any] = {"tickmode": "array", "tickvals": xs, "ticktext": texts}
         if not panel_true:
             x_axis["range"] = [min(xs) - 0.6, max(xs) + 0.6]
-        fig.update_xaxes(
-            **_axis(False, title=_title(x_title(x_mode)) if row == 2 else None, mirror=False, **x_axis), row=row, col=c
-        )
+        fig.update_xaxes(**_axis_fixed(False, mirror=False, **x_axis), row=row, col=c)
+        if row == 2:
+            _x_title_annotation(fig, (row - 1) * n_cols + c, x_title(x_mode))
         # f_c axis on the right (secondary y): same range, f_c = 1/(2 pi tau)
         fc_lo, fc_hi = -hi - _LOG_2PI, -lo - _LOG_2PI
         ticks = [k for k in range(math.ceil(fc_lo), math.floor(fc_hi) + 1)]
@@ -339,16 +364,16 @@ def build_heatmap_figure(
             row=row, col=c, secondary_y=True,
         )  # fmt: skip
         fig.update_yaxes(
-            **_axis(False, range=[fc_hi, fc_lo], tickmode="array", tickvals=ticks,
+            **_axis_fixed(False, range=[fc_hi, fc_lo], tickmode="array", tickvals=ticks,
                     ticktext=[f"1e{k}" if abs(k) > 2 else f"{10.0**k:g}" for k in ticks], mirror=False,
                     title=_title("f<sub>c</sub> (Hz)") if c == n_cols else None),
             row=row, col=c, secondary_y=True,
         )  # fmt: skip
         fig.update_yaxes(
-            **_axis(False, range=[lo, hi], title=_title("log<sub>10</sub> τ (s)") if c == 1 else None, mirror=False),
+            **_axis_fixed(False, range=[lo, hi], title=_title("log<sub>10</sub> τ (s)") if c == 1 else None, mirror=False),
             row=row, col=c, secondary_y=False,
         )  # fmt: skip
-    _layout(fig, uirevision, {"l": 65, "r": 60, "t": 40, "b": 55})
+    _layout(fig, uirevision, {"l": 65, "r": 150, "t": 40, "b": 55, "autoexpand": False})
     fig.update_layout(meta={"ordinal_fallback": fallback})
     fig.update_annotations(font={"family": PLOT_FONT_FAMILY, "size": 13, "color": "#000000"})
     return fig

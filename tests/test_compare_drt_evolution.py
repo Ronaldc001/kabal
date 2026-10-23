@@ -53,7 +53,7 @@ def test_cascade_one_panel_per_experiment(cmp_view) -> None:
     card.evo.view_sel.value = "Cascade"
     fig: go.Figure = view._one_plot_pane.object
     labels = [a.text for a in fig.layout.annotations if a.text and ("After" in a.text or "Before" in a.text)]
-    assert len(labels) == 14 and any(t.startswith("Cell A") for t in labels) and any(t.startswith("Cell B") for t in labels)
+    assert len(labels) == 14 and not any("Cell" in t for t in labels)  # the panel title names the experiment
     titles = [a.text for a in fig.layout.annotations if a.text in ("Cell A", "Cell B")]
     assert titles == ["Cell A", "Cell B"]  # one panel per experiment
     colors = {t.line.color for t in fig.data if t.mode == "lines" and t.line.color != "#d1d5db"}

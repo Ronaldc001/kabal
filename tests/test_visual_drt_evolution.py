@@ -360,6 +360,41 @@ def _cmp_plot(page: Page) -> Any:
     return page.locator(".kabal-compare-main-container .js-plotly-plot").first
 
 
+_FILL_JS = """() => {
+    const deep = (root, sel) => { const res = []; const walk = (r) => { for (const el of r.querySelectorAll(sel)) res.push(el);
+        for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); } }; walk(root); return res; };
+    const rect = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+    const plots = deep(document, '.js-plotly-plot').filter(g => g.getBoundingClientRect().width > 0);
+    const wraps = deep(document, '.kabal-one-plot-wrapper').filter(g => g.getBoundingClientRect().width > 0);
+    if (!plots.length || !wraps.length) return null;
+    const gd = plots[0];
+    const area = Array.from(gd.querySelectorAll('.nsewdrag')).map(rect).reduce((a, [w, h]) => a + w * h, 0);
+    return { plot: rect(gd), wrap: rect(wraps[0]), plotArea: area, margins: gd._fullLayout._size };
+}"""
+
+
+def _cmp_plot_fills_card(page: Page, what: str) -> None:
+    """The One-plot figure fills its wrapper and the axes (plot areas) take a real share of it.
+
+    The second condition guards a Plotly effect seen with two panels: automatic margins grew the bottom margin to
+    ~360 px and squeezed the plot areas to a few percent of the card.
+    """
+    last: dict[str, Any] = {}
+
+    def probe() -> Any:
+        nonlocal last
+        last = page.evaluate(_FILL_JS) or {}
+        if not last:
+            return None
+        (pw, ph), (ww, wh) = last["plot"], last["wrap"]
+        return (ph >= 0.9 * wh and pw >= 0.9 * ww and last["plotArea"] >= 0.25 * ww * wh) or None
+
+    try:
+        _wait_for(page, probe, f"{what}: the plot fills its card", timeout_ms=8000)
+    except AssertionError as exc:
+        raise AssertionError(f"{exc}; facts: {last}") from exc
+
+
 def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_server: str) -> None:
     """Compare One plot DRT: cascade panels and heatmap grid per experiment; tracks matched by name across experiments."""
     # name the slowest track of each experiment in the Experiment view (stored per experiment)
@@ -384,6 +419,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
     _cmp_view(page, card, "Cascade")
     labels = _wait_for(page, lambda: [t for t in plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text)") if t and ("After" in t or "Before" in t)] or None, "compare cascade")
     assert len(labels) == 14
+    _cmp_plot_fills_card(page, "cascade")
     titles = plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t === 'Cell EVO A' || t === 'Cell EVO B')")
     assert titles == ["Cell EVO A", "Cell EVO B"]
     page.screenshot(path=str(ARTIFACTS / "drt_compare_cascade.png"))
@@ -391,6 +427,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
     _cmp_view(page, card, "Heatmap")
     n_hm = _wait_for(page, lambda: plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") or None, "compare heatmaps")
     assert n_hm == 4
+    _cmp_plot_fills_card(page, "heatmap")
     zmax = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.type === 'heatmap').map(t => t.zmax)))")
     assert len(zmax) == 1, "shared colour scale across experiments"
     chk = card.locator(".kabal-same-lambda input[type='checkbox']").first
@@ -403,6 +440,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
         lambda: plot.evaluate("gd => gd.data.filter(t => t.showlegend && t.name && t.name.startsWith('Cell')).map(t => t.name)") or None,
         "tracks matched by name",
     )
+    _cmp_plot_fills_card(page, "tracking")
     assert set(series) == {"Cell EVO A · discharge", "Cell EVO A · charge", "Cell EVO B · discharge", "Cell EVO B · charge"}, series
     panel_titles = plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text)")
     assert "<b>SE bulk</b>" in panel_titles, panel_titles  # case-insensitive, trimmed match of "se bulk "
