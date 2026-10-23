@@ -204,7 +204,7 @@ def test_migration_v3_to_v4_backfill(tmp_path: Path):
     catalog = CatalogManager(db)
 
     assert db.get_meta("schema_version") == str(CURRENT_SCHEMA_VERSION)
-    assert CURRENT_SCHEMA_VERSION == 8
+    assert CURRENT_SCHEMA_VERSION == 9
 
     # EXP-1: User-confirmed active mass MUST NOT be overwritten
     exp1 = catalog.get_experiment("EXP-1")
