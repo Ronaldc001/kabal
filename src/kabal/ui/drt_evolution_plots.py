@@ -193,6 +193,11 @@ def build_cascade_figure(
         fig.update_yaxes(**_axis(False, range=[-0.04 * y_top, y_top], showticklabels=False, ticks="",
                                  title=_title("γ (Ω), offset by spectrum") if c == 1 else None), row=1, col=c)  # fmt: skip
         ref = f"x{c if c > 1 else ''}"
+        # an axis without a trace is dropped by Plotly: attach an invisible one to the f_c axis
+        fig.add_trace(
+            go.Scatter(x=[10 ** x_range[0], 10 ** x_range[1]], y=[None, None], xaxis=f"x{n_cols + c}", yaxis=f"y{c if c > 1 else ''}",
+                       showlegend=False, hoverinfo="skip", mode="markers")
+        )  # fmt: skip
         fig.update_layout({
             f"xaxis{n_cols + c}": {
                 **_axis(False, type="log", range=x_range, mirror=False, title={**_title("f<sub>c</sub> (Hz)"), "standoff": 6}),

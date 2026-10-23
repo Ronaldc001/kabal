@@ -86,7 +86,7 @@ def test_heatmap_view_forces_same_lambda_and_draws_discrete_columns(evo) -> None
 
 
 def test_tracking_view_tracks_names_and_persistence(evo) -> None:
-    _db, catalog, view, card, _t = evo
+    _db, catalog, _view, card, _t = evo
     card.evo.view_sel.value = "Peak tracking"
     assert card.same_lambda_chk.disabled and card.same_lambda_chk.value
     gt = card.evo.last_gts[0]
