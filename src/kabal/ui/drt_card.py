@@ -175,7 +175,7 @@ class DRTCard:
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
         self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(4, 0, 0, 0), css_classes=["kabal-same-lambda"])
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, visible=False, margin=(4, 0, 0, 0))
-        self.sens_chk = pn.widgets.Checkbox(name="Sensitivity (λ/10, ×10)", value=True, margin=(4, 0, 0, 0))
+        self.sens_chk = pn.widgets.Checkbox(name="Sensitivity (λ/10, ×10)", value=True, margin=(4, 0, 0, 0), css_classes=["kabal-sensitivity"])
         self.sens_tip = pn.widgets.TooltipIcon(value=SENSITIVITY_TOOLTIP, margin=(4, 0, 0, 0))
         self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=True, margin=(4, 0, 0, 0))
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})

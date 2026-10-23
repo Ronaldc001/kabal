@@ -1,5 +1,7 @@
 # Phase 9b — Design Specification: Lin-KK Validation and Distribution of Relaxation Times (DRT)
 
+> Phase 9b.2 (DRT evolution: cascade, heatmap, peak tracking) is in `docs/phase_9b2_design.md`.
+
 ## Phase 9b.1 summary (status 2026-10-22)
 
 **What exists.** Native Lin-KK (Schönleber, series C0 Auto/On/Off, L0) computed on read; native TR-RBF DRT (Gaussian RBF, Tikhonov, derivative order 2, exact non-negative solve) cached in `drt_results` (schema v8); KK view and options in the EIS card; DRT card in the Experiment view (Compute DRT, All / One / Pick, expanded view with criterion curve, parameters and KK residuals); DRT overlay card in Compare; DRT CSV and DRTtools-format spectrum exports (§8.2). Spectrum labels `Before cycling` / `After discharge N` / `After charge N` + ` · E V` come from one helper (`ui/eis_labels.py`, §8.10).

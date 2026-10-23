@@ -745,7 +745,7 @@ def test_visual_drt_lambda_manual_sensitivity_and_criterion(page: Page, drt_serv
     assert not any("smoothing" in t for t in legend_texts), legend_texts
     assert len(legend_texts) == 2, f"expected the 2 shown spectra only, got {legend_texts}"
     assert plot.evaluate("gd => gd.data.filter(t => t.line && t.line.color === '#6b7280').length") == 0
-    sens = page.locator(".kabal-drt-controls input[type='checkbox']").nth(1)  # same lambda, sensitivity, peaks
+    sens = page.locator(".kabal-sensitivity input[type='checkbox']").first
     expect(sens).to_be_disabled()  # sensitivity curves exist for one spectrum only
     # One spectrum (shared selection): sensitivity curves appear with the grey one-entry-each legend
     side.locator("button:has-text('One')").first.click()

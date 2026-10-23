@@ -261,3 +261,46 @@ Linking only robust peaks (first variant) gave, for ZQ6 discharge, tracks presen
 5. **Heatmap x spacing:** ordinal columns by default with the optional "True x spacing" at ≥ 12 spectra (proposed), or always true spacing?
 6. **Compare tracking default:** *Match by name* when names exist (proposed).
 7. Schema v9 for the names table: confirm (a schema change needs your approval).
+
+---
+
+## 9. Implementation record (Phase 9b.2, 2026-10-23)
+
+Approved with these decisions (user): (1) cascade earliest at the bottom; (2) track names direction-agnostic by default; (3) `Before cycling` is a reference by default plus the toggle "Include as cycle 0" in tracking; (4) single-spectrum tracks shown faded; (5) heatmap columns ordinal by default, "True x spacing" at any spectrum count; (6) Compare tracking matched by name, unnamed tracks not matched across experiments; (7) schema v9 (`drt_track_names`) with backup before migrating, canonical DDL, constraints kept after Compact. Also: tracks with a robust share at or below the threshold (the 50 % borderline ones included) are shown faded, never hidden; near-limit flag verified and shown.
+
+### 9.1 Modules
+
+- `core/analysis/drt_tracking.py` (UI-free): `classify_label`, `SeriesSpectrum`, `split_series`, `link_tracks` (Hungarian, gate 0.25 decade measured from the last position, gap tolerance 1), `Track` (`robust_share`, `near_limit`, `single`, `gaps`, `faded(fade_share)`), `track_series`, `TrackName` / `assign_names` / `display_name`, `heatmap_grid`, `EvoGroup`, `GroupTracks`.
+- `storage/schema.py` v9: table `drt_track_names(experiment_id, direction, log10_tau_center, half_width_decade, name, updated_at)`, primary key `(experiment_id, direction, log10_tau_center)`; the table is in the canonical DDL (`SCHEMA_TABLE_STATEMENTS`) and in `CANONICAL_PRIMARY_KEYS`, so Compact and the open-time repair keep the constraint. Migration v8 -> v9 runs behind the existing automatic backup (`<name>.v8_<timestamp>.bak.batdb`). Catalog: `get_drt_track_names`, `set_drt_track_name(..., replaces=)`, `clear_drt_track_names`; deleting an experiment deletes its names.
+- `storage/eis_export.py`: `tracks_csv`, `tracks_files`, `build_tracks_export` (combined csv per experiment, or one csv per track in a zip), `heatmap_csv`.
+- `ui/drt_evolution_plots.py` (figures), `ui/drt_evolution.py` (`EvolutionControls`: widgets, figure dispatch, track list with rename, export buttons), wired into `DRTCard` (DRT tab of the EIS workspace) and `CompareDRTCard` (Compare One plot, DRT plot type; the Dashboard card keeps the plain overlay).
+
+### 9.2 Deviations from sections 1-5 of this document (and why)
+
+- **Direction sentinel:** `direction` is `'both'` (not NULL) so that it can be part of the primary key.
+- **Fade rule:** a track is faded when it is present in one spectrum only or when its robust share is **up to** the threshold (default 50 %, user-settable as "Fade tracks with robust share up to (%)"), so the borderline 50 % cases are faded. Section 3.1 step 5 said "keep a track at >= 50 %"; the counts of section 6 are unchanged because they count tracks by robust share (>= 50 %), see 9.3.
+- **Heatmap:** `Before cycling` is drawn as the first column of both panels (reference); true spacing falls back to order, with a note, for a panel whose x values repeat (for example identical E_dc); the colour bar is pinned to the right edge of the card.
+- **Margins and axis titles of Cascade and Heatmap** are fixed (no automatic margins) and their x titles are annotations: with two panels Plotly pushed the bottom margin to about 364 px and placed the x title from a stale size when the card was resized after the first draw (both seen in the Compare screenshots). A visual test asserts that the plot areas take at least 25 % of the card.
+- **Compare labels** inside a panel are the plain spectrum labels (the panel title names the experiment).
+- **Heatmap CSV** (`heatmap_csv`) exists in the storage module and is tested; no button is wired to it yet.
+
+### 9.3 Tracks on the real data (test `test_real_track_counts_match_the_design_doc`, computed)
+
+Tracks linked / with robust share >= 50 % / not faded (robust share > 50 % and more than one spectrum):
+
+| | linked | share >= 50 % | not faded |
+|---|---|---|---|
+| ZQ6 discharge (4 spectra) | 12 | 9 | 7 |
+| ZQ6 charge (3) | 7 | 5 | 5 |
+| T02 discharge (5) | 11 | 9 | 7 |
+| T02 charge (5) | 12 | 6 | 5 |
+
+The first two columns equal section 6.4. Near-limit flag (`near_limit`, a peak within half a decade of the measured frequency limits): only the slowest charge track of each experiment carries it (ZQ6 charge: tau 2.90-3.04 s; T02 charge: tau 2.76-2.90 s); none of the other 40 of the 42 tracks does. The fastest tracks (tau about 5e-7 s) are **not** flagged; section 6.5's guess that they might be was wrong.
+
+### 9.4 Tests
+
+Unit: `test_drt_tracking.py` (synthetic series with known moving peaks: drift inside and beyond the gate, appearing, disappearing, gap of 1 bridged and gap of 2 not, split, cycle 0, names, heatmap grid), `test_drt_evolution_plots.py` (figures and exports), `test_drt_track_names_storage.py` (schema v9, migration with backup, Compact, CRUD, experiment deletion), `test_drt_evolution_ui.py` (all views through the real `DRTCard`, rename, persistence), `test_compare_drt_evolution.py`, `test_drt_tracking_real.py` (ZQ6 / T02, skipped without local data). Visual (`test_visual_drt_evolution.py`, synthetic experiments from `tests/evolution_fixtures.py`): Cascade, Heatmap and Peak tracking at 1280x720 and 1903x960 with PNGs (`drt_cascade[_1280].png`, `drt_heatmap[_1280].png`, `drt_tracking[_1280].png`, `drt_tracking_exports[_1280].png`), "Before cycling as cycle 0", and Compare One plot (`drt_compare_cascade.png`, `drt_compare_heatmap.png`, `drt_compare_tracking.png`). The side-panel overlap assertion (`_no_overlap_in_side_panel`) came from a real bug: Panel gives every Column `max-height: 100%`, which capped the long DRT controls at the panel height and drew the export buttons over the next widget at 1280x720; the DRT and evolution columns now set `max-height: none`.
+
+### 9.5 Limits
+
+Track names are matched by tau band (+-0.25 decade of the median log10 tau of the track), so a track that drifts far or splits can lose its name; "Reset track names" clears them. The tracking parameters (gate, gap tolerance, fade share) are session state and are written into the exports. Compare does not edit names. The Peaks checkbox applies to Cascade and Heatmap; Sensitivity only to the Overlay of one spectrum.
