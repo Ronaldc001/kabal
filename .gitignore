@@ -45,3 +45,6 @@ tests/data/*.mpt
 tests/data/*.mps
 tests/data/*.rve
 tests/data/*.mpl
+
+# Phase 9d.1: golden snapshots written from the real data (never committed)
+tests/_golden_local/

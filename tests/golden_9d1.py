@@ -3,7 +3,7 @@
 Every performance step must leave these results IDENTICAL: active masks, cycle summaries, prepared series and the
 data of every figure the Experiment and Compare views build (compared through the SHA-256 of each array and of the
 whole figure JSON; on a mismatch the first differing trace / field is named). The snapshots are written from the real
-data, so they live in ``tests/data/local_mpr/_golden_9d1`` (git-ignored: real experimental data is never committed).
+data, so they live in ``tests/_golden_local`` (git-ignored: real experimental data is never committed).
 Write them with ``KABAL_GOLDEN=write``; without that the tests compare against the stored files and skip when absent.
 """
 
@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-GOLDEN_DIR = Path(__file__).parent / "data" / "local_mpr" / "_golden_9d1"
+GOLDEN_DIR = Path(__file__).parent / "_golden_local"
 DATA_DIR = Path(__file__).parent / "data"
 LOCAL_MPR_DIR = DATA_DIR / "local_mpr"
 FOLDERS = {"ZQ6": "1-3M V2S3 Li2S", "T02": "1-8M V2S3 Li2S", "XCL08": ""}
