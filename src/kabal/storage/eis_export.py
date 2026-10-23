@@ -29,6 +29,17 @@ from kabal.core.analysis.drt import (
     criterion_constants_note,
     fc_from_tau,
 )
+from kabal.core.analysis.drt_tracking import (
+    DIRECTIONS,
+    FADE_ROBUST_SHARE,
+    LINK_GATE_DECADES,
+    MAX_GAP,
+    TRACKING_VERSION,
+    GroupTracks,
+    SeriesSpectrum,
+    Track,
+    display_name,
+)
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
 
@@ -246,3 +257,137 @@ def build_export(
     if not files:
         raise ValueError("Nothing to export: compute the DRT first.")
     return package(files, export_filename(kind, selection, entries, stem))
+
+# ---------------------------------------------------------------------------------------------------- evolution (Phase 9b.2)
+
+TRACK_COLUMNS = (
+    "experiment,direction,track_id,track_name,spectrum_label,cycle,time_s,E_dc_V,tau_s,f_c_Hz,R_peak_Ohm,"
+    "robust,near_limit,after_bridged_gap"
+)
+
+
+def _track_header(gt: GroupTracks, params: dict[str, Any]) -> list[str]:
+    g = gt.group
+    lines = [
+        "# Kabal DRT peak tracks export",
+        "# tau convention: tau = 1/(2*pi*f_c); f_c_Hz = 1/(2*pi*tau_s)",
+        f"# experiment: {g.name} ({g.experiment_id})",
+        f"# tracking rule version: {TRACKING_VERSION}",
+        (
+            "# tracking rule: peaks of consecutive spectra of one direction are linked one-to-one by |log10(tau)| "
+            "distance to the last position of the track"
+        ),
+        f"# link_gate_decades: {params.get('gate', LINK_GATE_DECADES):g}",
+        f"# max_gap_spectra: {params.get('max_gap', MAX_GAP)}",
+        f"# faded_robust_share_up_to: {params.get('fade_share', FADE_ROBUST_SHARE):g}",
+        f"# before_cycling_as_cycle_0: {'yes' if params.get('include_before') else 'no'}",
+        f"# robust peak: reproduced at lambda/10 and lambda*10 within +-{ROBUST_TAU_DECADES:g} decade and {ROBUST_R_REL * 100:g} % in R",
+        "# no physical meaning is attached to any track; names are the user's",
+        *[f"# {m}" for m in g.meta],
+    ]
+    return lines
+
+
+def _track_rows(gt: GroupTracks, direction: str, track: Track) -> list[str]:
+    series, _tracks, assigned = gt.by_direction[direction]
+    name = display_name(track, assigned)
+    rows = []
+    prev = None
+    for pos in track.positions:
+        p = track.members[pos]
+        s = series[pos]
+        e = "" if s.e_dc_V is None else _fmt(s.e_dc_V)
+        bridged = prev is not None and pos != prev + 1
+        rows.append(
+            ",".join(
+                [
+                    safe_csv(gt.group.name), direction, str(track.track_id), safe_csv(name), safe_csv(s.label), str(s.cycle),
+                    _fmt(s.time_s), e, _fmt(p.tau_s), _fmt(p.f_c_Hz), _fmt(p.r_peak_Ohm),
+                    "yes" if p.robust else "no", "yes" if p.near_limit else "no", "yes" if bridged else "no",
+                ]
+            )
+        )
+        prev = pos
+    return rows
+
+
+def safe_csv(text: str) -> str:
+    """A CSV-safe text field (quoted when it holds a comma or a quote)."""
+    if any(ch in text for ch in ',"\n'):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+def tracks_csv(gt: GroupTracks, params: dict[str, Any], only: tuple[str, int] | None = None) -> str:
+    """Long-format CSV of the tracks of one experiment (all, or only ``(direction, track_id)``).
+
+    One row per (track, spectrum); a spectrum where a track is absent has no row (nothing is zero-filled).
+    """
+    lines = _track_header(gt, params)
+    if only is not None:
+        d, tid = only
+        track = next(t for t in gt.by_direction[d][1] if t.track_id == tid)
+        lines.append(
+            f"# track: {d} T{tid}; spectra present: {track.n}; robust share: {track.robust_share * 100:.0f} %; "
+            f"faded: {'yes' if track.faded(params.get('fade_share', FADE_ROBUST_SHARE)) else 'no'}"
+        )
+    lines.append(TRACK_COLUMNS)
+    for d in DIRECTIONS:
+        if d not in gt.by_direction:
+            continue
+        for t in gt.by_direction[d][1]:
+            if only is not None and (d, t.track_id) != only:
+                continue
+            lines.extend(_track_rows(gt, d, t))
+    return "\n".join(lines) + "\n"
+
+
+def tracks_files(gts: list[GroupTracks], params: dict[str, Any], per_track: bool, stem: str) -> dict[str, str]:
+    """File name -> csv text: one combined file per experiment, or one file per track."""
+    files: dict[str, str] = {}
+    for gt in gts:
+        base = f"{stem}_{safe_name(gt.group.name or gt.group.experiment_id)}" if len(gts) > 1 else stem
+        if not per_track:
+            if any(tracks for (_s, tracks, _a) in gt.by_direction.values()):
+                files[f"{base}_tracks.csv"] = tracks_csv(gt, params)
+            continue
+        for d in DIRECTIONS:
+            if d not in gt.by_direction:
+                continue
+            _series, tracks, assigned = gt.by_direction[d]
+            for t in tracks:
+                name = f"{base}_{d}_{safe_name(display_name(t, assigned))}.csv"
+                k = 2
+                while name in files:
+                    name = f"{base}_{d}_{safe_name(display_name(t, assigned))}_{k}.csv"
+                    k += 1
+                files[name] = tracks_csv(gt, params, only=(d, t.track_id))
+    return files
+
+
+def build_tracks_export(gts: list[GroupTracks], params: dict[str, Any], per_track: bool, stem: str) -> tuple[str, bytes]:
+    """Tracks export: the combined csv (one experiment) or a zip (several files)."""
+    files = tracks_files(gts, params, per_track, stem)
+    if not files:
+        raise ValueError("Nothing to export: no tracks (compute the DRT of at least two spectra of one direction).")
+    return package(files, f"{stem}_tracks_per_track.zip" if per_track else f"{stem}_tracks.zip")
+
+
+def heatmap_csv(direction: str, spectra: list[SeriesSpectrum], grid: np.ndarray, z: np.ndarray, meta: list[str]) -> str:
+    """Matrix CSV of one heatmap panel: rows = common log10(tau) grid, columns = spectra; blank where undefined."""
+    lines = [
+        "# Kabal DRT heatmap export",
+        f"# panel: {direction}",
+        "# gamma in Ohm; each column is one measured spectrum, nothing is interpolated between spectra",
+        "# a cell is blank outside the tau range of its own spectrum",
+        *[f"# {m}" for m in meta],
+        "# cycle: " + "; ".join(f"{s.cycle}" for s in spectra),
+        "# time_s: " + "; ".join(_fmt(s.time_s) for s in spectra),
+        "# E_dc_V: " + "; ".join("" if s.e_dc_V is None else _fmt(s.e_dc_V) for s in spectra),
+        "log10_tau,tau_s,f_c_Hz," + ",".join(safe_csv(s.label) for s in spectra),
+    ]
+    for i, lt in enumerate(grid):
+        tau = 10.0**float(lt)
+        cells = ["" if not np.isfinite(v) else _fmt(v) for v in z[i]]
+        lines.append(",".join([_fmt(lt), _fmt(tau), _fmt(float(fc_from_tau(tau))), *cells]))
+    return "\n".join(lines) + "\n"

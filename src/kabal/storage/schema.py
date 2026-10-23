@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 class DatabaseVersionError(Exception):
@@ -60,6 +60,20 @@ DRT_RESULTS_DDL = """
     );
 """
 
+
+#: User names of DRT peak tracks (Phase 9b.2). One row per named band of an experiment: the band is
+#: ``log10_tau_center`` +- ``half_width_decade``; ``direction`` is 'both', 'discharge' or 'charge'.
+DRT_TRACK_NAMES_DDL = """
+    CREATE TABLE IF NOT EXISTS drt_track_names (
+        experiment_id VARCHAR NOT NULL,
+        direction VARCHAR NOT NULL DEFAULT 'both',
+        log10_tau_center DOUBLE NOT NULL,
+        half_width_decade DOUBLE NOT NULL DEFAULT 0.25,
+        name VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL,
+        PRIMARY KEY (experiment_id, direction, log10_tau_center)
+    );
+    """
 
 SCHEMA_TABLE_STATEMENTS = [
     # 1. Application metadata (key-value store)
@@ -252,6 +266,8 @@ SCHEMA_TABLE_STATEMENTS = [
     """,
     # 12. DRT result cache (Phase 9b.1)
     DRT_RESULTS_DDL,
+    # 13. DRT track names (Phase 9b.2)
+    DRT_TRACK_NAMES_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -876,6 +892,13 @@ def migrate_v6_to_v7(con: duckdb.DuckDBPyConnection) -> None:
 def migrate_v7_to_v8(con: duckdb.DuckDBPyConnection) -> None:
     """Migrate schema from v7 to v8: add the drt_results cache table."""
     con.execute(DRT_RESULTS_DDL)
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=8)
+def migrate_v8_to_v9(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v8 to v9: add the drt_track_names table."""
+    con.execute(DRT_TRACK_NAMES_DDL)
     con.execute("CHECKPOINT;")
 
 

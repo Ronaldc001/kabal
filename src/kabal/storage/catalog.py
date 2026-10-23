@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.analysis.drt import DRTResult
+from kabal.core.analysis.drt_tracking import BOTH, NAME_BAND_DECADES, TrackName
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.linking import (
     format_experiment_display_name,
@@ -739,6 +740,7 @@ class CatalogManager:
             self.con.execute(
                 "DELETE FROM experiments WHERE experiment_id = ?", [experiment_id]
             )
+            self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [experiment_id])
 
             # 5. Clean up orphan raw files
             self.con.execute(
@@ -2102,6 +2104,59 @@ class CatalogManager:
             """,
             [dataset_id],
         )
+
+    # ----------------------------------------------------------------------------- DRT track names (Phase 9b.2)
+
+    def get_drt_track_names(self, experiment_id: str) -> list[TrackName]:
+        """Stored track-name bands of an experiment."""
+        rows = self.con.execute(
+            """
+            SELECT log10_tau_center, name, direction, half_width_decade
+            FROM drt_track_names WHERE experiment_id = ? ORDER BY log10_tau_center, direction
+            """,
+            [experiment_id],
+        ).fetchall()
+        return [TrackName(float(r[0]), str(r[1]), str(r[2]), float(r[3])) for r in rows]
+
+    def set_drt_track_name(
+        self,
+        experiment_id: str,
+        log10_tau_center: float,
+        name: str,
+        direction: str = BOTH,
+        half_width: float = NAME_BAND_DECADES,
+        replaces: TrackName | None = None,
+    ) -> None:
+        """Name (or rename) the track band at ``log10_tau_center``. An empty name removes the band.
+
+        ``replaces`` is the band the track already carries: it is updated in place (its centre moves to the
+        track's current median), so renaming never leaves two bands for one track.
+        """
+        if direction not in (BOTH, "discharge", "charge"):
+            raise ValueError(f"Unknown direction {direction!r}")
+        name = name.strip()
+        if replaces is not None:
+            self.con.execute(
+                "DELETE FROM drt_track_names WHERE experiment_id = ? AND direction = ? AND log10_tau_center = ?",
+                [experiment_id, replaces.direction, replaces.log10_tau_center],
+            )
+        self.con.execute(
+            "DELETE FROM drt_track_names WHERE experiment_id = ? AND direction = ? AND log10_tau_center = ?",
+            [experiment_id, direction, float(log10_tau_center)],
+        )
+        if name:
+            self.con.execute(
+                """
+                INSERT INTO drt_track_names
+                    (experiment_id, direction, log10_tau_center, half_width_decade, name, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [experiment_id, direction, float(log10_tau_center), float(half_width), name, datetime.now(UTC).isoformat()],
+            )
+
+    def clear_drt_track_names(self, experiment_id: str) -> None:
+        """Remove every track name of an experiment."""
+        self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [experiment_id])
 
     def get_kk_threshold_pct(self) -> float:
         """User's Lin-KK residual threshold in percent (the only Lin-KK value that is stored)."""

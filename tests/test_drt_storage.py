@@ -55,8 +55,8 @@ def _run(catalog: CatalogManager, spectrum_id: str):
 def test_new_database_has_drt_results_with_primary_key(tmp_path: Path) -> None:
     db = ProjectDatabase.create_new(tmp_path / "new.batdb")
     con = db.connection
-    assert CURRENT_SCHEMA_VERSION == 8
-    assert int(con.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 8
+    assert CURRENT_SCHEMA_VERSION == 9
+    assert int(con.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 9
     cols = {r[0]: r[1] for r in con.execute("DESCRIBE drt_results").fetchall()}
     assert cols["tau_s"] == "FLOAT[]" and cols["gamma_Ohm"] == "FLOAT[]"
     for name in (
@@ -92,7 +92,7 @@ def test_migration_v7_to_v8_backs_up_and_adds_table(tmp_path: Path) -> None:
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         tables = {r[0] for r in db.connection.execute("SELECT table_name FROM duckdb_tables()").fetchall()}
         assert "drt_results" in tables
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 8
+        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 9
     finally:
         db.close()
 
