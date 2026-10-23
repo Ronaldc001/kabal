@@ -69,10 +69,10 @@ def test_heatmap_grid_two_directions_by_two_experiments_shared_scale(cmp_view) -
     fig: go.Figure = view._one_plot_pane.object
     hms = [t for t in fig.data if isinstance(t, go.Heatmap)]
     assert len(hms) == 4
-    assert len({h.zmax for h in hms}) == 1 and hms[0].zmax > 0  # shared colour scale
-    card.evo.shared_scale_chk.value = False
-    hms2 = [t for t in view._one_plot_pane.object.data if isinstance(t, go.Heatmap)]
-    assert len({round(h.zmax, 6) for h in hms2}) > 1  # per-panel scale
+    assert len({(h.zmin, h.zmax) for h in hms}) == 1 and hms[0].zmax > 0  # ONE colour scale for all four panels
+    assert not hasattr(card.evo, "shared_scale_chk")  # no per-panel option any more ...
+    assert "all panels of all experiments" in card.evo.scale_note.object  # ... and the UI says so
+    assert fig.layout.meta["color_scale"] == "sqrt" and fig.layout.meta["color_limit"] > 0
 
 
 def test_tracking_match_by_name_and_per_experiment(cmp_view) -> None:

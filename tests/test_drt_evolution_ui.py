@@ -166,3 +166,47 @@ def test_tracking_with_one_spectrum_per_direction_says_so(tmp_path: Path) -> Non
     ann = card.pane.object.layout.annotations
     assert ann and "at least two spectra" in ann[0].text
     db.close()
+
+
+def test_cascade_controls_normalize_and_tau_crop(evo) -> None:
+    _db, _cat, _view, card, _t = evo
+    ev = card.evo
+    ev.view_sel.value = "Cascade"
+    assert ev.tau_row.visible and ev.normalize_chk.visible
+    auto = card.pane.object.layout.meta["offset"]
+    ev.normalize_chk.value = True
+    fig = card.pane.object
+    assert fig.layout.meta["normalized"] and fig.layout.meta["offset"] == 0.6 and "divided by its own maximum" in ev.note.object
+    ev.normalize_chk.value = False
+    ev.tau_min_input.value = "1e-5"
+    ev.tau_max_input.value = "1"
+    fig = card.pane.object
+    assert list(fig.layout.meta["tau_window"]) == [1e-5, 1.0]
+    assert -5.2 < fig.layout.xaxis.range[0] and fig.layout.xaxis.range[1] < 0.2
+    assert auto > 0
+    ev.tau_min_input.value = "abc"  # invalid bound: full range, and the note says why
+    assert list(card.pane.object.layout.meta["tau_window"]) == [None, None] and "Invalid" in ev.note.object
+    ev.tau_min_input.value = ""
+    ev.tau_max_input.value = ""
+    ev.view_sel.value = "Heatmap"
+    assert ev.tau_row.visible  # shared by Cascade and Heatmap
+    ev.view_sel.value = "Peak tracking"
+    assert not ev.tau_row.visible
+
+
+def test_heatmap_controls_scale_normalize_and_note(evo) -> None:
+    _db, _cat, _view, card, _t = evo
+    ev = card.evo
+    ev.view_sel.value = "Heatmap"
+    assert ev.color_sel.value == "sqrt" and list(ev.color_sel.options) == ["linear", "sqrt", "log"]
+    meta = card.pane.object.layout.meta
+    assert meta["color_scale"] == "sqrt" and meta["color_limit"] > 0
+    if meta["clip_note"]:
+        assert meta["clip_note"] in ev.note.object
+    assert "One colour scale for both panels" in ev.scale_note.object
+    ev.color_sel.value = "log"
+    hm = next(t for t in card.pane.object.data if isinstance(t, go.Heatmap))
+    assert card.pane.object.layout.meta["color_scale"] == "log" and hm.zmax > hm.zmin
+    ev.normalize_spec_chk.value = True
+    meta = card.pane.object.layout.meta
+    assert meta["normalized"] and meta["color_limit"] <= 1.0 + 1e-9

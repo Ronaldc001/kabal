@@ -15,6 +15,15 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from kabal.core.analysis.drt_display import (
+    CurveLimits,
+    cascade_offset,
+    clipped_note,
+    heatmap_color_limit,
+    log10_window,
+    robust_peak_gamma,
+    scale_z,
+)
 from kabal.core.analysis.drt_tracking import (
     DIRECTIONS,
     FADE_ROBUST_SHARE,
@@ -119,12 +128,23 @@ def _nice(x: float) -> float:
 # ---------------------------------------------------------------------------------------------------- cascade
 
 
-def cascade_step(groups: list[EvoGroup], offset: float | None) -> float:
-    """Vertical offset between curves: the user's value, else 0.6 x the largest gamma shown."""
+def _limits(s: SeriesSpectrum) -> CurveLimits:
+    return CurveLimits(s.f_min_hz, s.f_max_hz)
+
+
+def cascade_step(
+    groups: list[EvoGroup], offset: float | None, normalize: bool = False,
+    tau_min: float | None = None, tau_max: float | None = None,
+) -> float:
+    """Vertical offset between curves: the user's value, else 0.6 x the largest curve maximum.
+
+    The automatic value ignores the near-measurement-limit ends of the curves (a spike there would inflate it) and
+    is 0.6 when every curve is normalised to its own maximum.
+    """
     if offset is not None and offset > 0:
         return float(offset)
-    g_max = max((float(np.max(s.gamma)) for g in groups for s in g.spectra if s.gamma is not None), default=0.0)
-    return 0.6 * g_max if g_max > 0 else 1.0
+    curves = [(s.tau, s.gamma, _limits(s)) for g in groups for s in g.spectra if s.gamma is not None]
+    return cascade_offset(curves, normalize, tau_min, tau_max)
 
 
 def build_cascade_figure(
@@ -133,21 +153,24 @@ def build_cascade_figure(
     show_peaks: bool = True,
     show_grid: bool = False,
     uirevision: Any = None,
+    normalize: bool = False,
+    tau_min: float | None = None,
+    tau_max: float | None = None,
 ) -> go.Figure:
-    """Stacked DRT curves, earliest at the bottom, one panel per group, labelled with the spectrum labels."""
+    """Stacked DRT curves, earliest at the bottom, one panel per group.
+
+    Curve labels stand right of the plot area in the colour of their curve (never over a curve). ``normalize`` divides
+    each curve by its own maximum (near-limit ends left out); ``tau_min`` / ``tau_max`` crop the shown tau range.
+    """
     groups = [g for g in groups if any(s.tau is not None for s in g.spectra)]
     if not groups:
         return message_figure("Compute the DRT to draw the cascade.")
     n_cols = len(groups)
-    step = cascade_step(groups, offset)
-    fig = make_subplots(rows=1, cols=n_cols, shared_yaxes=False, horizontal_spacing=0.04 if n_cols > 1 else 0.0,
+    step = cascade_step(groups, offset, normalize, tau_min, tau_max)
+    fig = make_subplots(rows=1, cols=n_cols, shared_yaxes=False, horizontal_spacing=0.2 if n_cols > 1 else 0.0,
                         subplot_titles=[g.name for g in groups] if n_cols > 1 else None)  # fmt: skip
-    t_lo, t_hi = math.inf, -math.inf
-    for g in groups:
-        for s in g.spectra:
-            if s.tau is not None:
-                t_lo, t_hi = min(t_lo, float(np.min(s.tau))), max(t_hi, float(np.max(s.tau)))
-    lo, hi = math.log10(t_lo), math.log10(t_hi)
+    all_tau = [float(v) for g in groups for s in g.spectra if s.tau is not None for v in (np.min(s.tau), np.max(s.tau))]
+    lo, hi = log10_window(all_tau, tau_min, tau_max)
     pad = 0.02 * max(hi - lo, 1e-9)
     x_range = [lo - pad, hi + pad]
     y_top = 1.0
@@ -157,12 +180,15 @@ def build_cascade_figure(
         for k, s in enumerate(spectra):
             base = k * step
             tau = np.asarray(s.tau, dtype=float)
-            gam = np.asarray(s.gamma, dtype=float)
+            gam_raw = np.asarray(s.gamma, dtype=float)
+            robust = robust_peak_gamma(tau, gam_raw, s.f_min_hz, s.f_max_hz, tau_min, tau_max)
+            gam = gam_raw / robust if normalize and robust > 0 else gam_raw
+            robust_top = 1.0 if normalize else robust
             hue = g.color or KIND_COLORS.get(s.kind, KIND_COLORS["other"])
             color = hue if s.kind == "before" else _blend(hue, 0.55 * (1.0 - (k / (n - 1) if n > 1 else 1.0)))
             if s.kind == "before":
                 color = KIND_COLORS["before"]
-            y_top = max(y_top, base + float(gam.max()))
+            y_top = max(y_top, base + robust_top)  # a spike at a measurement limit does not set the axis
             fig.add_trace(
                 go.Scatter(x=[tau.min(), tau.max()], y=[base, base], mode="lines", hoverinfo="skip", showlegend=False,
                            line={"color": "#d1d5db", "width": 0.8, "dash": "dot"}),
@@ -173,7 +199,7 @@ def build_cascade_figure(
                 go.Scatter(
                     x=tau, y=gam + base, mode="lines", name=s.label, showlegend=False,
                     line={"color": color, "width": SCREEN_LINE_WIDTH, "dash": "dash" if (g.color and s.kind == "charge") else "solid"},
-                    customdata=np.column_stack([gam, fc_txt]),
+                    customdata=np.column_stack([gam_raw, fc_txt]),
                     hovertemplate=(f"<b>{s.label}</b><br>τ: %{{x:.3g}} s<br>f<sub>c</sub>: %{{customdata[1]}} Hz"
                                    "<br>γ: %{customdata[0]:.3g} Ω<extra></extra>"),
                 ),
@@ -190,23 +216,29 @@ def build_cascade_figure(
                                    hovertemplate=f"<b>{s.label}</b><br>τ = {p.tau_s:.3g} s<br>R = {p.r_peak_Ohm:.3g} Ω<extra></extra>"),
                         row=1, col=c,
                     )  # fmt: skip
+            # label right of the plot area (outside the data), same colour as its curve, at the curve's baseline
             fig.add_annotation(
-                x=x_range[1], y=base, xref=f"x{c if c > 1 else ''}", yref=f"y{c if c > 1 else ''}",
-                text=s.label, showarrow=False, xanchor="right", yanchor="bottom", yshift=2, bgcolor="rgba(255,255,255,0.78)",
+                x=1.0, xref=f"x{c if c > 1 else ''} domain", xanchor="left", xshift=8,
+                y=base, yref=f"y{c if c > 1 else ''}", yanchor="bottom", yshift=1,
+                text=s.label, showarrow=False, align="left",
                 font={"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX, "color": color},
             )  # fmt: skip
     y_top = y_top * 1.08
     bar = _nice(0.5 * step)
+    bar_text = "0.5" if normalize else f"{bar:g} Ω"
+    if normalize:
+        bar = 0.5 * step
     for c in range(1, n_cols + 1):
         xs = 10 ** (x_range[0] + 0.03 * (x_range[1] - x_range[0]))
         fig.add_trace(
             go.Scatter(x=[xs, xs], y=[0, bar], mode="lines+text", showlegend=False, hoverinfo="skip",
-                       line={"color": "#000000", "width": 2}, text=["", f"{bar:g} Ω"], textposition="middle right",
+                       line={"color": "#000000", "width": 2}, text=["", bar_text], textposition="middle right",
                        textfont={"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX}),
             row=1, col=c,
         )  # fmt: skip
     # no auto-expanding margins: in the two-panel layout Plotly pushed the bottom margin to ~300 px and squeezed the plots
-    _layout(fig, uirevision, {"l": 25, "r": 25, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
+    _layout(fig, uirevision, {"l": 25, "r": 190, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
+    fig.update_layout(meta={"offset": step, "normalized": normalize, "tau_window": [tau_min, tau_max]})
     for a in fig.layout.annotations:
         if n_cols > 1 and a.text in {g.name for g in groups}:
             a.yshift = 44  # the panel title sits above the f_c axis title
@@ -215,7 +247,7 @@ def build_cascade_figure(
         fig.update_xaxes(**_axis_fixed(show_grid, type="log", range=x_range, mirror=False), row=1, col=c)
         _x_title_annotation(fig, c, "τ (s)")
         fig.update_yaxes(**_axis_fixed(False, range=[-0.04 * y_top, y_top], showticklabels=False, ticks="",
-                                 title=_title("γ (Ω), offset by spectrum") if c == 1 else None), row=1, col=c)  # fmt: skip
+                                 title=_title("γ / γ<sub>max</sub>, offset by spectrum" if normalize else "γ (Ω), offset by spectrum") if c == 1 else None), row=1, col=c)  # fmt: skip
         ref = f"x{c if c > 1 else ''}"
         # an axis without a trace is dropped by Plotly: attach an invisible one to the f_c axis
         fig.add_trace(
@@ -269,8 +301,10 @@ def build_heatmap_figure(
     groups: list[EvoGroup],
     x_mode: str = "Cycle",
     true_spacing: bool = False,
-    color_scale: str = "linear",
-    shared_scale: bool = True,
+    color_scale: str = "sqrt",
+    normalize: bool = False,
+    tau_min: float | None = None,
+    tau_max: float | None = None,
     show_peaks: bool = False,
     include_before: bool = True,
     show_grid: bool = False,
@@ -278,8 +312,10 @@ def build_heatmap_figure(
 ) -> go.Figure:
     """gamma(log10 tau) per spectrum column; discharge over charge, one column of panels per group.
 
-    Colour = gamma (Ohm), one scale for all panels (``shared_scale``). Columns are drawn as rectangles, nothing is
-    interpolated between spectra; a spectrum's cells outside its own tau range are blank.
+    Colour = gamma (Ohm) on ONE scale for all panels (and all experiments). Its upper end is the robust limit: the
+    99th percentile of gamma outside the near-measurement-limit bands; larger values saturate and the figure says so
+    (``▲ clipped above X Ω``). ``normalize`` divides each spectrum by its own robust maximum. Columns are drawn as
+    rectangles, nothing is interpolated between spectra; a spectrum's cells outside its own tau range are blank.
     """
     panels: list[tuple[int, str, list[SeriesSpectrum]]] = []
     curves: list[tuple[np.ndarray, np.ndarray]] = []
@@ -294,18 +330,17 @@ def build_heatmap_figure(
         for s in sel:
             curves.append((s.tau, s.gamma))  # type: ignore[arg-type]
     grid, _ = heatmap_grid(curves)
-    lo, hi = float(grid[0]), float(grid[-1])
+    lo, hi = log10_window(10.0 ** grid, tau_min, tau_max)
+    every = [s for _c, _d, sel in panels for s in sel]
+    limit = heatmap_color_limit([(x.tau, x.gamma, _limits(x)) for x in every], normalize, tau_min, tau_max)  # type: ignore[arg-type]
+    unit = "" if normalize else "Ω"
+    clipped_total = 0
     n_cols = len(groups)
     specs = [[{"secondary_y": True} for _ in range(n_cols)] for _ in range(2)]
     titles = [f"{(g.name + ' · ') if n_cols > 1 else ''}{d}" for d in DIRECTIONS for g in groups]
     fig = make_subplots(rows=2, cols=n_cols, specs=specs, subplot_titles=titles, shared_yaxes=False,
                         vertical_spacing=0.14, horizontal_spacing=0.08 if n_cols > 1 else 0.0)  # fmt: skip
 
-    def _zmax(sel: list[SeriesSpectrum]) -> float:
-        return max((float(np.max(s.gamma)) for s in sel), default=0.0)  # type: ignore[arg-type]
-
-    zmax_all = max((_zmax(p[2]) for p in panels), default=1.0) or 1.0
-    sqrt = color_scale == "sqrt"
     first = True
     fallback: list[str] = []  # panels drawn by order because their x values are not unique
     for c, d, sel in panels:
@@ -316,21 +351,27 @@ def build_heatmap_figure(
         ordered, xs, texts = heatmap_x(sel, x_mode, panel_true)
         if not ordered:
             continue
-        _, z = heatmap_grid([(s.tau, s.gamma) for s in ordered], grid=grid)  # type: ignore[misc]
-        zmax = zmax_all if shared_scale else (_zmax(ordered) or 1.0)
-        zplot = np.sqrt(np.clip(z, 0, None)) if sqrt else z
-        zmax_plot = math.sqrt(zmax) if sqrt else zmax
+        cols = []
+        for sp in ordered:
+            g_arr = np.asarray(sp.gamma, dtype=float)
+            if normalize:
+                peak = robust_peak_gamma(sp.tau, g_arr, sp.f_min_hz, sp.f_max_hz, tau_min, tau_max)  # type: ignore[arg-type]
+                g_arr = g_arr / peak if peak > 0 else g_arr
+            cols.append((sp.tau, g_arr))
+        _, z = heatmap_grid(cols, grid=grid)  # type: ignore[misc]
+        scaled = scale_z(z, limit, color_scale)
+        clipped_total += scaled.clipped_cells
         labels = np.array([[s.label for s in ordered]] * len(grid), dtype=object)
-        colorbar: dict[str, Any] = {"title": {"text": "γ (Ω)", "font": {"family": PLOT_FONT_FAMILY, "size": 12}},
-                                    "thickness": 12, "len": 0.9, "xref": "container", "x": 1.0, "xanchor": "right"}  # fmt: skip
-        if sqrt:
-            vals = np.linspace(0.0, zmax, 5)
-            colorbar.update({"tickmode": "array", "tickvals": [math.sqrt(v) for v in vals], "ticktext": [f"{v:.2g}" for v in vals]})
+        colorbar: dict[str, Any] = {
+            "title": {"text": "γ / γ<sub>max</sub>" if normalize else "γ (Ω)", "font": {"family": PLOT_FONT_FAMILY, "size": 12}},
+            "thickness": 12, "len": 0.9, "xref": "container", "x": 1.0, "xanchor": "right",
+            "tickmode": "array", "tickvals": scaled.tickvals, "ticktext": scaled.ticktext,
+        }  # fmt: skip
         fig.add_trace(
             go.Heatmap(
-                x=xs, y=grid, z=zplot, zmin=0.0, zmax=zmax_plot, colorscale="Viridis", xgap=1, zsmooth=False,
+                x=xs, y=grid, z=scaled.z, zmin=scaled.zmin, zmax=scaled.zmax, colorscale="Viridis", xgap=1, zsmooth=False,
                 hoverongaps=False, customdata=labels,
-                hovertemplate="<b>%{customdata}</b><br>log10 τ = %{y:.2f}<br>γ = %{text} Ω<extra></extra>",
+                hovertemplate="<b>%{customdata}</b><br>log10 τ = %{y:.2f}<br>" + ("γ/γmax = %{text}" if normalize else "γ = %{text} Ω") + "<extra></extra>",
                 text=np.char.mod("%.3g", z),
                 showscale=first, colorbar=colorbar,
             ),
@@ -374,8 +415,16 @@ def build_heatmap_figure(
             row=row, col=c, secondary_y=False,
         )  # fmt: skip
     _layout(fig, uirevision, {"l": 65, "r": 150, "t": 40, "b": 55, "autoexpand": False})
-    fig.update_layout(meta={"ordinal_fallback": fallback})
     fig.update_annotations(font={"family": PLOT_FONT_FAMILY, "size": 13, "color": "#000000"})
+    note = clipped_note(limit, unit) if clipped_total else ""
+    if note:  # right-aligned to the figure edge (the right margin is fixed), above the colour bar
+        fig.add_annotation(
+            text=note, x=1.0, xref="paper", xanchor="right", xshift=148, y=1.0, yref="paper", yanchor="bottom", yshift=6,
+            showarrow=False, font={"family": PLOT_FONT_FAMILY, "size": 12, "color": "#5b5e64"},
+        )  # fmt: skip
+    fig.update_layout(meta={"ordinal_fallback": fallback, "color_limit": limit, "clipped_cells": clipped_total,
+                            "color_scale": color_scale, "normalized": normalize, "clip_note": note,
+                            "tau_window": [tau_min, tau_max]})  # fmt: skip
     return fig
 
 

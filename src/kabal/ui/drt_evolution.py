@@ -17,6 +17,7 @@ from typing import Any
 import panel as pn
 import plotly.graph_objects as go
 
+from kabal.core.analysis.drt_display import COLOR_SCALES, parse_tau_range
 from kabal.core.analysis.drt_tracking import (
     DIRECTIONS,
     FADE_ROBUST_SHARE,
@@ -54,6 +55,8 @@ SAME_LAMBDA_REQUIRED_NOTE = (
     "columns would mix sample changes with regularisation changes."
 )
 MATCH_MODES = ["Match by name", "Per experiment"]
+SCALE_NOTE = "One colour scale for both panels. Its upper end is the 99th percentile of γ outside the near-measurement-limit bands; larger values saturate."
+SCALE_NOTE_COMPARE = "One colour scale for all panels of all experiments (so colours are comparable). Its upper end is the 99th percentile of γ outside the near-measurement-limit bands; larger values saturate."
 _SMALL = "font-size:12px; color:#5b5e64;"
 #: The side panel is a scrolling flex column: without this its sections shrink and overlap the next widget.
 #: Panel gives every Column ``max-height: 100%``, which caps a long section at the panel height and draws its overflow
@@ -88,6 +91,7 @@ def build_series(
             SeriesSpectrum(
                 s.spectrum_id, (display_labels or {}).get(s.spectrum_id, lab), kind, cycle, float(s.time_s),
                 None if s.e_dc_V is None else float(s.e_dc_V), r.peaks(), r.tau, r.gamma,
+                float(r.f_min_hz), float(r.f_max_hz),
             )
         )  # fmt: skip
     return out
@@ -146,9 +150,20 @@ class EvolutionControls:
         self.track_x_sel = pn.widgets.Select(name="x axis", options=list(X_MODES), value="Cycle",
                                              sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
         self.true_spacing_chk = pn.widgets.Checkbox(name="True x spacing", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-true-spacing"])
-        self.color_sel = pn.widgets.Select(name="Colour scale", options=["linear", "sqrt"], value="linear",
+        self.color_sel = pn.widgets.Select(name="Colour scale", options=list(COLOR_SCALES), value="sqrt",
                                            sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
-        self.shared_scale_chk = pn.widgets.Checkbox(name="Shared colour scale", value=True, margin=(4, 0, 0, 0), visible=compare, css_classes=["kabal-shared-scale"])
+        self.normalize_spec_chk = pn.widgets.Checkbox(name="Normalize per spectrum", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-spectrum"])
+        self.scale_note = pn.pane.HTML(
+            f"<div style='{_SMALL}'>" + _esc(SCALE_NOTE_COMPARE if compare else SCALE_NOTE) + "</div>", margin=0, css_classes=["kabal-colour-scale-note"],
+        )  # fmt: skip
+        # cascade + heatmap: tau range crop and curve normalisation
+        self.normalize_chk = pn.widgets.Checkbox(name="Normalize each curve", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-curves"])
+        self.tau_min_input = pn.widgets.TextInput(name="τ min (s)", value="", placeholder="auto", css_classes=["kabal-tau-min"],
+                                                  sizing_mode="stretch_width" if not compare else None, width=100 if compare else None, margin=0)  # fmt: skip
+        self.tau_max_input = pn.widgets.TextInput(name="τ max (s)", value="", placeholder="auto", css_classes=["kabal-tau-max"],
+                                                  sizing_mode="stretch_width" if not compare else None, width=100 if compare else None, margin=0)  # fmt: skip
+        self.tau_row = pn.Row(self.tau_min_input, self.tau_max_input, sizing_mode="stretch_width" if not compare else None,
+                              styles={"gap": "8px"}, margin=0, visible=False, css_classes=["kabal-tau-range"])  # fmt: skip
         # tracking
         self.y_sel = pn.widgets.Select(name="y axis", options=["τ", "f_c"], value="τ",
                                        sizing_mode="stretch_width" if not compare else None, width=90 if compare else None, margin=0)  # fmt: skip
@@ -171,9 +186,9 @@ class EvolutionControls:
         self._stem = "kabal"
 
         head = "font-size:13px; font-weight:600; color:#1c1d1f;"
-        self.section_cascade = pn.Column(self.offset_input, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False)
+        self.section_cascade = pn.Column(self.offset_input, self.normalize_chk, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False)
         self.section_heatmap = pn.Column(
-            self.x_sel, self.true_spacing_chk, self.color_sel, self.shared_scale_chk,
+            self.x_sel, self.true_spacing_chk, self.color_sel, self.normalize_spec_chk, self.scale_note,
             sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False,
         )  # fmt: skip
         self.section_tracking = pn.Column(
@@ -186,13 +201,13 @@ class EvolutionControls:
             self.track_box, self.reset_names_btn, self.tracks_btn, self.tracks_zip_btn,
             sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False,
         )  # fmt: skip
-        self.controls = pn.Column(self.view_sel, self.lambda_note, self.section_cascade, self.section_heatmap, self.section_tracking, self.note,
+        self.controls = pn.Column(self.view_sel, self.lambda_note, self.tau_row, self.section_cascade, self.section_heatmap, self.section_tracking, self.note,
                                   sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, css_classes=["kabal-evo-controls"])  # fmt: skip
 
         self.view_sel.param.watch(self._view_changed, "value")
         self.reset_names_btn.on_click(lambda _e: self._reset())
-        for w in (self.offset_input, self.x_sel, self.true_spacing_chk, self.color_sel, self.shared_scale_chk, self.y_sel,
-                  self.before_chk, self.fade_input, self.gate_input, self.gap_input, self.match_sel, self.track_x_sel):  # fmt: skip
+        for w in (self.offset_input, self.x_sel, self.true_spacing_chk, self.color_sel, self.normalize_spec_chk, self.normalize_chk,
+                  self.tau_min_input, self.tau_max_input, self.y_sel, self.before_chk, self.fade_input, self.gate_input, self.gap_input, self.match_sel, self.track_x_sel):  # fmt: skip
             w.param.watch(lambda _e: self._changed(), "value")
 
     # ------------------------------------------------------------------ state
@@ -225,6 +240,7 @@ class EvolutionControls:
         self.section_cascade.visible = v == "Cascade"
         self.section_heatmap.visible = v == "Heatmap"
         self.section_tracking.visible = v == "Peak tracking"
+        self.tau_row.visible = v in ("Cascade", "Heatmap")
         self.lambda_note.visible = self.needs_same_lambda
         self._changed()
 
@@ -243,22 +259,31 @@ class EvolutionControls:
         v = self.view
         self.last_gts = []
         note = ""
+        tau_min, tau_max, tau_msg = parse_tau_range(self.tau_min_input.value, self.tau_max_input.value)
         if v == "Cascade":
-            fig = build_cascade_figure(groups, self.offset_input.value, show_peaks, show_grid, uirevision)
-            step = cascade_step(groups, self.offset_input.value)
-            note = f"Spectra in time order, earliest at the bottom. Offset {step:.3g} Ω per spectrum."
+            norm = bool(self.normalize_chk.value)
+            fig = build_cascade_figure(groups, self.offset_input.value, show_peaks, show_grid, uirevision, norm, tau_min, tau_max)
+            step = cascade_step(groups, self.offset_input.value, norm, tau_min, tau_max)
+            if norm:
+                note = f"Spectra in time order, earliest at the bottom. Each curve divided by its own maximum; offset {step:.3g} per spectrum."
+            else:
+                note = f"Spectra in time order, earliest at the bottom. Offset {step:.3g} Ω per spectrum (near-measurement-limit ends not counted)."
+            note = _esc(note + (" " + tau_msg if tau_msg else ""))
         elif v == "Heatmap":
             true_sp = bool(self.true_spacing_chk.value)
             fig = build_heatmap_figure(
                 groups, x_mode=self.x_sel.value, true_spacing=true_sp, color_scale=self.color_sel.value,
-                shared_scale=bool(self.shared_scale_chk.value) if self.compare else True,
+                normalize=bool(self.normalize_spec_chk.value), tau_min=tau_min, tau_max=tau_max,
                 show_peaks=show_peaks, show_grid=show_grid, uirevision=uirevision,
             )  # fmt: skip
-            fb = list((fig.layout.meta or {}).get("ordinal_fallback") or []) if true_sp else []
+            meta = fig.layout.meta or {}
+            fb = list(meta.get("ordinal_fallback") or []) if true_sp else []
             note = HEATMAP_NOTE + ("" if true_sp and not fb else ORDINAL_NOTE)
             if fb:
                 note += f" True spacing needs distinct {self.x_sel.value} values: the {', '.join(fb)} panel is drawn by order."
-            note = _esc(note)
+            if meta.get("clip_note"):
+                note += f" Colour scale: {self.color_sel.value}; {meta['clip_note']}."
+            note = _esc(note + (" " + tau_msg if tau_msg else ""))
         elif v == "Peak tracking":
             fig, note = self._tracking_figure(groups, names_for, show_grid, uirevision)
         else:

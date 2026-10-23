@@ -73,6 +73,9 @@ class SeriesSpectrum:
     #: Dense DRT curve (tau in s, gamma in Ohm) for Cascade / Heatmap; not needed for tracking.
     tau: np.ndarray | None = None
     gamma: np.ndarray | None = None
+    #: Measured frequency range (Hz) of the spectrum; the ends of the curve near it are "near the measurement limit".
+    f_min_hz: float | None = None
+    f_max_hz: float | None = None
 
 
 def split_series(spectra: list[SeriesSpectrum], include_before: bool = False) -> dict[str, list[SeriesSpectrum]]:
