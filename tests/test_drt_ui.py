@@ -161,16 +161,17 @@ def test_selection_modes_and_stepper(tmp_path: Path) -> None:
     card, ws = view._drt_card, view._eis_ws
     try:
         assert len(card.shown_specs()) == 3
-        view._card_eis_mode_btn.value = "One"  # changed in the normal card ...
-        assert ws.mode_btn.value == "One" and ws.stepper_box.visible and view._card_eis_stepper_box.visible  # ... shown in the workspace
+        ws.open("DRT")
+        ws.mode_btn.value = "One"  # the selection lives in the workspace
+        assert ws.stepper_box.visible
         assert [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id]
         assert not card.same_lambda_chk.visible  # a single spectrum: nothing to share
-        ws.next_btn.clicks += 1  # changed in the workspace ...
+        ws.next_btn.clicks += 1
         assert [s.spectrum_id for s in card.shown_specs()] == [spectra[1].spectrum_id]
-        assert "2 of 3" in ws.stepper_label.object and "2 of 3" in view._card_eis_stepper_label.object  # ... shown in the card
+        assert "2 of 3" in ws.stepper_label.object
         ws.mode_btn.value = "Pick..."
         ws.pick_input.value = "1, 3"
-        assert view._card_eis_mode_btn.value == "Pick..." and view._card_eis_pick_input.value == "1, 3"
+        assert view.eis_spectrum_mode == "Pick..." and view.eis_pick_spec == "1, 3"
         assert [s.spectrum_id for s in card.shown_specs()] == [spectra[0].spectrum_id, spectra[2].spectrum_id]
         # physical labels are those of the EIS plots
         assert card.label_of(spectra[0]) == view._eis_derived_labels[spectra[0].spectrum_id]
@@ -357,7 +358,7 @@ def test_drt_tab_follows_selection_and_kk_tab_shows_residuals(tmp_path: Path) ->
         ws.select_tab("DRT")
         ws.mode_btn.value = "Pick..."
         ws.pick_input.value = "2, 3"
-        assert view.eis_pick_spec == "2, 3" and view._card_eis_pick_input.value == "2, 3" and ws.pick_input.visible
+        assert view.eis_pick_spec == "2, 3" and ws.pick_input.visible
         assert set(card.entries) == {spectra[1].spectrum_id, spectra[2].spectrum_id}
         ws.next_btn.clicks += 1  # stepper only matters in One mode; must not break
         view.collapse_expanded_plot()

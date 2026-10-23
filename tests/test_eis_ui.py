@@ -131,16 +131,25 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     exp_view.collapse_expanded_plot()
     assert exp_view.expanded_plot_key is None
 
-    # 3. Spectrum mode: One (stepping)
-    exp_view._card_eis_mode_btn.value = "One"
-    assert exp_view._card_eis_stepper_box.visible is True
+    # 3. The compact card has no selection of its own: it follows Cycles / Direction (all 3 spectra here)
+    assert not hasattr(exp_view, "_card_eis_mode_btn")
+    card_traces = [t for t in exp_view._eis_pane.object.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
+    assert len(card_traces) == 3 and exp_view._card_eis_status.object.startswith("3 spectra")
+
+    # Spectrum mode One (stepping) is a workspace control
+    ws.open("Nyquist")
+    ws.mode_btn.value = "One"
+    assert ws.stepper_box.visible is True
     exp_view._on_eis_next(None)
     assert exp_view.eis_current_single_idx == 2
-    assert "2 of 3" in exp_view._card_eis_stepper_label.object
+    assert "2 of 3" in ws.stepper_label.object
     # In One mode, exactly 1 spectrum line trace is plotted
     fig_one = exp_view._eis_pane.object
     curve_traces = [t for t in fig_one.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
     assert len(curve_traces) == 1
+    exp_view.collapse_expanded_plot()
+    card_traces = [t for t in exp_view._eis_pane.object.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
+    assert len(card_traces) == 3  # closed workspace: the card follows Cycles / Direction again
 
     # 4. Area normalization
     ws.area_chk.value = True
@@ -173,8 +182,8 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     assert fig_zoomed.layout.xaxis.range[1] == 35.0
 
     # Pick... mode filters spectra
-    exp_view._card_eis_mode_btn.value = "Pick..."
-    exp_view._card_eis_pick_input.value = "1, 3"
+    ws.mode_btn.value = "Pick..."
+    ws.pick_input.value = "1, 3"
     exp_view._render_eis_plot()
     fig_picked = exp_view._eis_pane.object
     picked_traces = [t for t in fig_picked.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]

@@ -32,6 +32,15 @@ import param
 
 from kabal.core.analysis.dqdv import prepare_dqdv_series
 from kabal.core.analysis.efficiency import compute_cycle_summary
+from kabal.core.analysis.eis_select import (
+    DEFAULT_WINDOW_TOL_V,
+    SpectrumFilter,
+    card_spectra,
+    card_status_text,
+    filter_spectra,
+    select_from_filtered,
+    workspace_init_from_card,
+)
 from kabal.core.analysis.profiles import (
     get_default_cycle_selection,
     parse_cycle_spec,
@@ -400,6 +409,9 @@ class ExperimentView:
         self.eis_spectrum_mode: str = "All"  # "All", "One", "Pick..."
         self.eis_current_single_idx: int = 1
         self.eis_pick_spec: str = ""
+        # Phase 9b.3: workspace spectrum filter (saved per project); the compact card follows Cycles / Direction
+        self.eis_filter: SpectrumFilter = SpectrumFilter()
+        self._eis_follow_key: tuple | None = None  # Cycles / Direction state of the last EIS render
         self.eis_normalize_area: bool = False
         self.eis_freq_marker_mode: str = "None"  # "None", "Every decade", "Semicircle tops", "Custom"
         self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
@@ -432,6 +444,7 @@ class ExperimentView:
                 saved_m = self.catalog.get_meta("eis_frequency_markers")
                 if saved_m:
                     self.eis_freq_markers = str(saved_m)
+                self.eis_filter = self._load_eis_filter()
             except Exception as e:  # noqa: BLE001
                 logger.debug("Could not load eis preferences: %s", e)
 
@@ -749,6 +762,8 @@ class ExperimentView:
             if self.catalog
             else []
         )
+        self._eis_follow_key = None
+        self._eis_ws_init_key = None
         self._sync_eis_stepper_labels()
 
         # 3. Compute first discharge capacity dynamically
@@ -2199,46 +2214,11 @@ class ExperimentView:
         )
 
     def _init_eis_widgets(self) -> None:
-        """Widgets of the normal EIS card: spectrum selection and the status line (everything else is in the workspace)."""
-        self._card_eis_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Spectra",
-            options=["All", "One", "Pick..."],
-            value=self.eis_spectrum_mode,
-            button_type="default",
-            width=150,
-            margin=0,
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-        )
-        self._card_eis_mode_btn.param.watch(lambda e: self._set_eis_mode(e.new), "value")
-
-        self._card_eis_prev_btn = pn.widgets.Button(
-            name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
-        )
-        self._card_eis_next_btn = pn.widgets.Button(
-            name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
-        )
-        self._card_eis_stepper_label = pn.pane.HTML(
-            "<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>#1</span>",
-            margin=(6, 0, 0, 0),
-        )
-        self._card_eis_prev_btn.on_click(self._on_eis_prev)
-        self._card_eis_next_btn.on_click(self._on_eis_next)
-        self._card_eis_stepper_box = pn.Row(
-            self._card_eis_prev_btn,
-            self._card_eis_stepper_label,
-            self._card_eis_next_btn,
-            visible=False,
-            styles={"align-items": "center", "gap": "6px"},
-            margin=0,
-        )
-        self._card_eis_pick_input = pn.widgets.TextInput(
-            placeholder="e.g. 1, 2 or 1-3",
-            value=self.eis_pick_spec,
-            width=120,
-            visible=False,
-            margin=0,
-        )
-        self._card_eis_pick_input.param.watch(lambda e: self._set_eis_pick(e.new), "value")
+        """Widgets of the normal EIS card: the status line of what is shown (it follows Cycles and Direction)."""
+        self._card_eis_status = pn.pane.HTML(
+            "", margin=0, css_classes=["kabal-eis-card-selection"],
+            styles={"font-size": "12px", "color": "#5b5e64", "white-space": "normal"},
+        )  # fmt: skip
 
         # one-line status: clicking KK or DRT opens the workspace on that tab
         link_style = {"font-size": "12px"}
@@ -2257,25 +2237,105 @@ class ExperimentView:
         self._probe_card = PlotSizeProbe(wrapper_class="kabal-eis-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
         self._probe_card.param.watch(lambda e: self._on_plot_size("card", e.new), "size")
 
+    # ------------------------------------------------------------------ which spectra are shown (Phase 9b.3)
+
+    def _eis_cycles_and_direction(self) -> tuple[list[int] | None, str]:
+        """The Experiment view's Cycles (None = All) and Direction, which the compact card follows."""
+        return self._resolve_selected_cycles(), self.direction_mode
+
+    def _card_eis_specs(self) -> list[EISSpectrum]:
+        """Spectra of the compact card: adjacent to the selected cycles, in the selected direction."""
+        cycles, direction = self._eis_cycles_and_direction()
+        return card_spectra(self.eis_spectra, self._eis_derived_labels, cycles, direction)
+
+    def _ws_filtered_specs(self) -> list[EISSpectrum]:
+        """Spectra passing the workspace filter (before the All / One / Pick selection)."""
+        return filter_spectra(self.eis_spectra, self._eis_derived_labels, self.eis_filter)
+
+    def _ws_active(self) -> bool:
+        ws = getattr(self, "_eis_ws", None)
+        return ws is not None and ws.is_open
+
     def _chosen_eis_specs(self) -> list[EISSpectrum]:
-        """Spectra shown by the All / One / Pick selection (shared by every EIS plot and the DRT)."""
-        specs = list(self.eis_spectra)
-        n = len(specs)
-        if n == 0:
+        """Spectra shown by every EIS plot and the DRT.
+
+        Workspace open: the filter first, then its All / One / Pick selection. Otherwise (compact card): the spectra
+        that follow the Cycles and Direction controls.
+        """
+        if not self.eis_spectra:
             return []
-        if self.eis_spectrum_mode == "All":
-            return specs
-        if self.eis_spectrum_mode == "One":
-            self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, n))
-            return [specs[self.eis_current_single_idx - 1]]
-        if not self.eis_pick_spec:
-            return specs[: min(5, n)]
-        indices = parse_cycle_spec(self.eis_pick_spec, list(range(1, n + 1)))
-        chosen = [specs[i - 1] for i in indices if 1 <= i <= n]
-        return chosen or specs[:1]
+        if not self._ws_active():
+            return self._card_eis_specs()
+        filtered = self._ws_filtered_specs()
+        self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, max(1, len(filtered))))
+        return select_from_filtered(filtered, self.eis_spectrum_mode, self.eis_current_single_idx, self.eis_pick_spec)
+
+    def _load_eis_filter(self) -> SpectrumFilter:
+        """The filter saved with the project (default: All)."""
+        mode = self.catalog.get_meta("eis_filter_mode") or "All"
+        try:
+            target = float(self.catalog.get_meta("eis_filter_target_V") or "")
+        except ValueError:
+            target = None
+        try:
+            tol = float(self.catalog.get_meta("eis_filter_tol_V") or DEFAULT_WINDOW_TOL_V)
+        except ValueError:
+            tol = DEFAULT_WINDOW_TOL_V
+        try:
+            return SpectrumFilter(mode, target, tol)
+        except ValueError:
+            return SpectrumFilter()
+
+    def _save_eis_filter(self) -> None:
+        if not self.catalog:
+            return
+        f = self.eis_filter
+        try:
+            self.catalog.set_meta("eis_filter_mode", f.mode)
+            self.catalog.set_meta("eis_filter_target_V", "" if f.target_V is None else repr(f.target_V))
+            self.catalog.set_meta("eis_filter_tol_V", repr(f.tol_V))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not save the EIS spectrum filter: %s", e)
+
+    def _set_eis_filter(self, flt: SpectrumFilter) -> None:
+        """Filter changed in the workspace: save it per project and redraw every EIS tab."""
+        if self._updating_view_controls:
+            return
+        self.eis_filter = flt
+        self._save_eis_filter()
+        self._sync_eis_selection_widgets()
+        run_busy(lambda: self._render_eis_plot(), label="Filtering spectra…")
+
+    def _init_workspace_from_card(self) -> None:
+        """Opening the workspace: start from what the card shows when Cycles / Direction changed since the last open.
+
+        The first open keeps the filter saved with the project while Cycles = All and Direction = Both (nothing to
+        carry over); afterwards the workspace is re-initialised only when the card's state changed.
+        """
+        key = self._eis_follow_state()
+        previous = getattr(self, "_eis_ws_init_key", None)
+        self._eis_ws_init_key = key
+        if key == previous or (previous is None and key == (None, "Both")):
+            return
+        cycles, direction = self._eis_cycles_and_direction()
+        mode, sel, pick = workspace_init_from_card(self.eis_spectra, self._eis_derived_labels, cycles, direction)
+        self.eis_filter = SpectrumFilter(mode, self.eis_filter.target_V, self.eis_filter.tol_V)
+        self.eis_spectrum_mode, self.eis_pick_spec, self.eis_current_single_idx = sel, pick, 1
+        self._save_eis_filter()
+
+    def _eis_follow_state(self) -> tuple:
+        cycles, direction = self._eis_cycles_and_direction()
+        return (tuple(cycles) if cycles is not None else None, direction)
+
+    def _refresh_card_selection(self) -> None:
+        """Cycles / Direction changed: redraw the EIS card when it follows them and the state really changed."""
+        if self._eis_follow_key is None or not self.eis_spectra or self._ws_active():
+            return
+        if self._eis_follow_state() != self._eis_follow_key:
+            self._render_eis_plot()
 
     def _set_eis_mode(self, value: str) -> None:
-        """Spectrum mode changed (card or workspace): update the state and every widget, then re-render."""
+        """Workspace spectrum mode changed: update the state and every widget, then re-render."""
         if self._updating_view_controls:
             return
         self.eis_spectrum_mode = value
@@ -2290,24 +2350,21 @@ class ExperimentView:
         run_busy(lambda: self._render_eis_plot(), label="Updating spectra…")
 
     def _sync_eis_selection_widgets(self) -> None:
-        """Show the selection state (mode, pick text, stepper) in the card and in the workspace."""
+        """Show the selection state (filter, mode, pick text, stepper) in the workspace."""
         ws = getattr(self, "_eis_ws", None)
+        if ws is None:
+            return
         is_one = self.eis_spectrum_mode == "One"
         is_pick = self.eis_spectrum_mode == "Pick..."
         self._updating_view_controls = True
         try:
-            self._card_eis_mode_btn.value = self.eis_spectrum_mode
-            self._card_eis_pick_input.value = self.eis_pick_spec
-            if ws is not None:
-                ws.mode_btn.value = self.eis_spectrum_mode
-                ws.pick_input.value = self.eis_pick_spec
+            ws.mode_btn.value = self.eis_spectrum_mode
+            ws.pick_input.value = self.eis_pick_spec
+            ws.sync_filter_widgets()
         finally:
             self._updating_view_controls = False
-        self._card_eis_stepper_box.visible = is_one
-        self._card_eis_pick_input.visible = is_pick
-        if ws is not None:
-            ws.stepper_box.visible = is_one
-            ws.pick_input.visible = is_pick
+        ws.stepper_box.visible = is_one
+        ws.pick_input.visible = is_pick
         self._sync_eis_stepper_labels()
 
     def _on_plot_size(self, kind: str, size: Any) -> None:
@@ -2344,7 +2401,7 @@ class ExperimentView:
             run_busy(lambda: self._render_eis_plot(), label="Updating spectrum…")
 
     def _on_eis_next(self, _e: Any) -> None:
-        if self.eis_current_single_idx < len(self.eis_spectra):
+        if self.eis_current_single_idx < len(self._ws_filtered_specs()):
             self.eis_current_single_idx += 1
             self._sync_eis_stepper_labels()
             run_busy(lambda: self._render_eis_plot(), label="Updating spectrum…")
@@ -2361,12 +2418,13 @@ class ExperimentView:
 
     def _sync_eis_stepper_labels(self) -> None:
         """Update EIS stepper label text across card and workspace."""
-        n_specs = len(self.eis_spectra)
+        shown = self._ws_filtered_specs()
+        n_specs = len(shown)
         if n_specs == 0:
             lbl = "No spectra"
         else:
             idx = max(1, min(self.eis_current_single_idx, n_specs))
-            s = self.eis_spectra[idx - 1]
+            s = shown[idx - 1]
             label = self._eis_derived_labels.get(s.spectrum_id)
             if not label:
                 ds = self.catalog.get_dataset(s.dataset_id) if self.catalog else None
@@ -2381,13 +2439,11 @@ class ExperimentView:
             lbl = f"{idx} of {n_specs}: {label}"
 
         html_text = f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>{lbl}</span>"
-        if hasattr(self, "_card_eis_stepper_label"):
-            self._card_eis_stepper_label.object = html_text
         if hasattr(self, "_eis_ws"):
             self._eis_ws.stepper_label.object = html_text
 
     def _build_eis_card(self) -> pn.Column:
-        """Build the normal EIS card: Nyquist only, spectrum selection, Expand and the KK / DRT status line."""
+        """Build the normal EIS card: Nyquist only, what is shown (follows Cycles / Direction), Expand and the KK / DRT status."""
         title_pane = pn.pane.HTML(
             "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>Electrochemical Impedance (EIS)</h2>",
             align="center",
@@ -2424,9 +2480,7 @@ class ExperimentView:
 
         # One wrapping row: spectra selection and Expand
         params_row = pn.Row(
-            self._card_eis_mode_btn,
-            self._card_eis_stepper_box,
-            self._card_eis_pick_input,
+            self._card_eis_status,
             pn.Spacer(sizing_mode="stretch_width", min_width=0),
             expand_btn,
             sizing_mode="stretch_width",
@@ -2503,11 +2557,10 @@ class ExperimentView:
         if not exp:
             return
 
-        n_specs = len(self.eis_spectra)
-        self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, n_specs))
-
         # Derive timeline-based spectrum labels across all experiment spectra
         self._eis_derived_labels = experiment_eis_labels(self.catalog, exp, self.eis_spectra)
+        self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, max(1, len(self._ws_filtered_specs()))))
+        self._eis_follow_key = self._eis_follow_state()
         spectrum_start_times = absolute_spectrum_start_times(
             self.catalog, exp, self.eis_spectra,
             exp.get("members") or self.catalog.get_experiment_members(self.active_experiment_id),
@@ -2515,6 +2568,11 @@ class ExperimentView:
         self._sync_eis_stepper_labels()
 
         chosen_specs = self._chosen_eis_specs()
+        cycles, direction = self._eis_cycles_and_direction()
+        card_count = len(self._card_eis_specs())
+        card_text = card_status_text(card_count, cycles, direction) if card_count else (
+            "No spectra for the selected cycles / direction"
+        )
 
         spectra_data: list[dict[str, Any]] = []
         has_zero_idx = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
@@ -2558,6 +2616,7 @@ class ExperimentView:
 
         cycle_key = (
             f"{self.eis_spectrum_mode}:{self.eis_current_single_idx}:{self.eis_pick_spec}:"
+            f"{self.eis_filter}:{self._ws_active()}:{self._eis_follow_key}:"
             f"{self.eis_freq_marker_mode}:{self.eis_freq_label_on}:{self.eis_max_z_re}:"
             f"{self.eis_equal_axes}:{self.eis_exclude_negative_z_re}:"
             f"{kk_opts.threshold_pct}:{kk_opts.exclude_flagged}:{kk_opts.fit_type}:{kk_opts.c}:{kk_opts.c0_mode}"
@@ -2620,6 +2679,7 @@ class ExperimentView:
                 )
 
         def _apply():
+            self._card_eis_status.object = card_text
             self._eis_pane.object = fig_nyq
             self._eis_card.visible = True
             self._grid_row_eis.visible = True
@@ -2916,6 +2976,7 @@ class ExperimentView:
                     self._update_expanded_peaks_table(dq_traces or [])
 
         _safe_execute(_apply_panes)
+        self._refresh_card_selection()
 
     def _update_expanded_peaks_table(self, traces: list[Any]) -> None:
         """Populate the Peak Tracking Table in the expanded side panel."""
