@@ -54,6 +54,7 @@ from kabal.core.analysis.efficiency import (
     compute_cycle_summary_cached,
     detect_c_rate_blocks,
 )
+from kabal.core.analysis.memo import frame_fingerprint, meta_fingerprint
 from kabal.core.analysis.profiles import (
     ProfileTraceData,
     parse_cycle_spec,
@@ -62,6 +63,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
+from kabal.ui import figure_cache
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
@@ -2082,6 +2084,7 @@ class CompareView:
         datasets_summary: list[tuple[str, str, list[CycleSummaryRow], list[CRateBlock]]] = []
         excluded_names: list[str] = []
         self._last_cycle_summaries = []
+        self._bundle_keys: list[Any] = []
 
         selected_cycles = self._resolve_selected_cycles()
 
@@ -2110,6 +2113,7 @@ class CompareView:
             df = self._get_timeseries(exp_id)
             if df is None or df.empty:
                 comparison_info.append({"experiment_id": exp_id, "display_name": exp_name, "has_traces": False})
+                self._bundle_keys.append(("no-data", exp_id, exp_name))
                 continue
 
             cell_role = exp.get("cell_role", "active")
@@ -2122,67 +2126,82 @@ class CompareView:
             if self.capacity_mode == "specific" and not active_m and not ref_m:
                 excluded_names.append(f"{exp_name} (missing active mass)")
                 comparison_info.append({"experiment_id": exp_id, "display_name": exp_name, "has_traces": False})
+                self._bundle_keys.append(("excluded-mass", exp_id, exp_name))
                 continue
             if self.capacity_mode == "areal" and not area_cm2:
                 excluded_names.append(f"{exp_name} (missing area)")
                 comparison_info.append({"experiment_id": exp_id, "display_name": exp_name, "has_traces": False})
+                self._bundle_keys.append(("excluded-area", exp_id, exp_name))
                 continue
 
-            # 1. Profiles traces
-            try:
-                p_traces = prepare_profile_series(
-                    df=df,
-                    exp_metadata=exp,
-                    mode=self.capacity_mode,
-                    cycle_filter=selected_cycles,
-                    step_types=step_types,
-                    reference_mass_g=ref_m,
-                )
-                all_profile_traces.extend(p_traces)
-            except (ValueError, KeyError, RuntimeError, TypeError) as e:
-                logger.warning("Error preparing profiles for %s: %s", exp_id, e)
-                p_traces = []
+            # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A tick that adds or removes
+            # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
+            first_dir = str(exp.get("first_half_cycle") or "discharge")
+            bundle_key = (
+                frame_fingerprint(df, list(df.columns)), meta_fingerprint(exp), exp_name, self.capacity_mode,
+                tuple(selected_cycles) if selected_cycles is not None else None, step_types, ref_m, self.delta_v_mv,
+                self.smoothing_window_mv, self.savgol_order, self.show_dqdv_peaks, self.peak_prominence, self.dqdv_max_peaks,
+                self.retention_ref_cycle, self.retention_basis, first_dir,
+            )  # fmt: skip
 
-            # 2. dQ/dV traces
-            try:
-                dq_traces = prepare_dqdv_series(
-                    df=df,
-                    exp_metadata=exp,
-                    mode=self.capacity_mode,
-                    cycle_filter=selected_cycles,
-                    step_types=step_types,
-                    delta_V_V=self.delta_v_mv * 1e-3,
-                    apply_smoothing=True,
-                    smoothing_window_mV=self.smoothing_window_mv,
-                    savgol_order=self.savgol_order,
-                    find_peaks_enabled=self.show_dqdv_peaks,
-                    peak_prominence=self.peak_prominence,
-                    max_peaks_per_trace=self.dqdv_max_peaks,
-                    reference_mass_g=ref_m,
-                )
-                all_dqdv_traces.extend(dq_traces)
-            except (ValueError, KeyError, RuntimeError, TypeError) as e:
-                logger.warning("Error preparing dQ/dV for %s: %s", exp_id, e)
-                dq_traces = []
+            def _build_bundle(df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir) -> dict[str, Any]:
+                try:
+                    p_traces = prepare_profile_series(
+                        df=df,
+                        exp_metadata=exp,
+                        mode=self.capacity_mode,
+                        cycle_filter=selected_cycles,
+                        step_types=step_types,
+                        reference_mass_g=ref_m,
+                    )
+                except (ValueError, KeyError, RuntimeError, TypeError) as e:
+                    logger.warning("Error preparing profiles for %s: %s", exp_id, e)
+                    p_traces = []
+                try:
+                    dq_traces = prepare_dqdv_series(
+                        df=df,
+                        exp_metadata=exp,
+                        mode=self.capacity_mode,
+                        cycle_filter=selected_cycles,
+                        step_types=step_types,
+                        delta_V_V=self.delta_v_mv * 1e-3,
+                        apply_smoothing=True,
+                        smoothing_window_mV=self.smoothing_window_mv,
+                        savgol_order=self.savgol_order,
+                        find_peaks_enabled=self.show_dqdv_peaks,
+                        peak_prominence=self.peak_prominence,
+                        max_peaks_per_trace=self.dqdv_max_peaks,
+                        reference_mass_g=ref_m,
+                    )
+                except (ValueError, KeyError, RuntimeError, TypeError) as e:
+                    logger.warning("Error preparing dQ/dV for %s: %s", exp_id, e)
+                    dq_traces = []
+                summary = None
+                try:
+                    sum_df, rows = compute_cycle_summary_cached(
+                        df=df,
+                        first_half_cycle=first_dir,
+                        mode=self.capacity_mode,
+                        active_mass_g=active_m,
+                        area_cm2=area_cm2,
+                        reference_mass_g=ref_m,
+                        reference_cycle=self.retention_ref_cycle,
+                        retention_basis=self.retention_basis,
+                    )
+                    summary = (sum_df, rows, detect_c_rate_blocks(rows))
+                except (ValueError, KeyError, RuntimeError, TypeError) as e:
+                    logger.warning("Error computing cycle summary for %s: %s", exp_id, e)
+                return {"p": p_traces, "dq": dq_traces, "summary": summary}
 
-            # 3. Efficiency & Retention summary
-            try:
-                first_dir = str(exp.get("first_half_cycle") or "discharge")
-                sum_df, rows = compute_cycle_summary_cached(
-                    df=df,
-                    first_half_cycle=first_dir,
-                    mode=self.capacity_mode,
-                    active_mass_g=active_m,
-                    area_cm2=area_cm2,
-                    reference_mass_g=ref_m,
-                    reference_cycle=self.retention_ref_cycle,
-                    retention_basis=self.retention_basis,
-                )
-                blocks = detect_c_rate_blocks(rows)
+            bundle = figure_cache.cached("compare-bundle", bundle_key, _build_bundle)
+            p_traces, dq_traces = bundle["p"], bundle["dq"]
+            all_profile_traces.extend(p_traces)
+            all_dqdv_traces.extend(dq_traces)
+            if bundle["summary"] is not None:
+                sum_df, rows, blocks = bundle["summary"]
                 datasets_summary.append((exp_id, exp_name, rows, blocks))
-                self._last_cycle_summaries.append((exp_name, sum_df))
-            except (ValueError, KeyError, RuntimeError, TypeError) as e:
-                logger.warning("Error computing cycle summary for %s: %s", exp_id, e)
+                self._last_cycle_summaries.append((exp_name, sum_df.copy()))
+            self._bundle_keys.append(bundle_key)
 
             comparison_info.append({
                 "experiment_id": exp_id,
@@ -2261,6 +2280,22 @@ class CompareView:
         refs.discard("")
         return next(iter(refs)) if len(refs) == 1 else ""
 
+    def _figure_context(self, ref_el: str, cycle_lbl: str | None, uirevision: str) -> tuple[Any, ...]:
+        """Everything the plain figures (profile, dQ/dV, capacity & CE, retention) are built from, besides their data.
+
+        The data side is ``self._bundle_keys`` (one SHA-carrying key per compared experiment, in order); the rest is every
+        view option and display value handed to the builders.
+        """
+        return (
+            tuple(self._bundle_keys), ref_el, cycle_lbl, uirevision, self.capacity_mode, self.direction_mode, self.show_grid,
+            self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
+            self.retention_ref_cycle, self.retention_basis, self.figure_shape, self.layout_mode,
+        )  # fmt: skip
+
+    def _cached_figure(self, kind: str, build: Any) -> Any:
+        """The figure of ``kind`` for the current context from the figure cache, built by ``build`` on the first request."""
+        return figure_cache.cached(kind, self._fig_ctx, build)
+
     def _render_dashboard(self) -> None:
         """Render all four plots together in the dashboard respecting figure shape and aspect ratio."""
         (
@@ -2280,8 +2315,9 @@ class CompareView:
         uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
         cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick…" else None)
 
+        self._fig_ctx = self._figure_context(ref_el, cycle_lbl, uirevision)
         # 1. Profiles
-        fig_p = build_profile_figure(
+        fig_p = self._cached_figure("compare-dash-build_profile_figure", lambda: build_profile_figure(
             traces=profile_traces,
             is_single_exp=False,
             mode=self.capacity_mode,
@@ -2292,10 +2328,10 @@ class CompareView:
             cycle_label=cycle_lbl,
             uirevision=uirevision,
             is_dashboard=True,
-        )
+        ))
 
         # 2. dQ/dV
-        fig_dq = build_dqdv_figure(
+        fig_dq = self._cached_figure("compare-dash-build_dqdv_figure", lambda: build_dqdv_figure(
             traces=dqdv_traces,
             is_single_exp=False,
             mode=self.capacity_mode,
@@ -2307,10 +2343,10 @@ class CompareView:
             cycle_label=cycle_lbl,
             uirevision=uirevision,
             is_dashboard=True,
-        )
+        ))
 
         # 3. Capacity & CE
-        fig_eff = build_efficiency_figure(
+        fig_eff = self._cached_figure("compare-dash-build_efficiency_figure-capacity_ce", lambda: build_efficiency_figure(
             datasets_summary=eff_summaries,
             view_type="capacity_ce",
             mode=self.capacity_mode,
@@ -2323,10 +2359,10 @@ class CompareView:
             is_export=False,
             uirevision=uirevision,
             is_dashboard=True,
-        )
+        ))
 
         # 4. Retention
-        fig_ret = build_efficiency_figure(
+        fig_ret = self._cached_figure("compare-dash-build_efficiency_figure-retention", lambda: build_efficiency_figure(
             datasets_summary=eff_summaries,
             view_type="retention",
             mode=self.capacity_mode,
@@ -2337,7 +2373,7 @@ class CompareView:
             is_export=False,
             uirevision=uirevision,
             is_dashboard=True,
-        )
+        ))
 
         # 5. EIS Nyquist (if any selected experiment has EIS spectra)
         has_eis = self._has_eis_spectra()
@@ -2546,8 +2582,9 @@ class CompareView:
         uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
         cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick…" else None)
 
+        self._fig_ctx = self._figure_context(ref_el, cycle_lbl, uirevision)
         if self.active_one_plot_type == "Profile":
-            fig = build_profile_figure(
+            fig = self._cached_figure("compare-one-build_profile_figure", lambda: build_profile_figure(
                 traces=profile_traces,
                 is_single_exp=False,
                 mode=self.capacity_mode,
@@ -2557,9 +2594,9 @@ class CompareView:
                 is_export=False,
                 cycle_label=cycle_lbl,
                 uirevision=uirevision,
-            )
+            ))
         elif self.active_one_plot_type == "dQ/dV":
-            fig = build_dqdv_figure(
+            fig = self._cached_figure("compare-one-build_dqdv_figure", lambda: build_dqdv_figure(
                 traces=dqdv_traces,
                 is_single_exp=False,
                 mode=self.capacity_mode,
@@ -2570,9 +2607,9 @@ class CompareView:
                 is_export=False,
                 cycle_label=cycle_lbl,
                 uirevision=uirevision,
-            )
+            ))
         elif self.active_one_plot_type == "Capacity & CE":
-            fig = build_efficiency_figure(
+            fig = self._cached_figure("compare-one-build_efficiency_figure-capacity_ce", lambda: build_efficiency_figure(
                 datasets_summary=eff_summaries,
                 view_type="capacity_ce",
                 mode=self.capacity_mode,
@@ -2584,7 +2621,7 @@ class CompareView:
                 ce_range=(self.ce_range_min, self.ce_range_max),
                 is_export=False,
                 uirevision=uirevision,
-            )
+            ))
         elif self.active_one_plot_type in ("Nyquist", "Bode"):
             eis_spectra_data = self._eis_one_plot_spectra()
             if not eis_spectra_data:
@@ -2623,7 +2660,7 @@ class CompareView:
                     annotations=[{"text": msg, "showarrow": False, "font": {"size": 15, "color": "#5b5e64"}}],
                 )
         else:  # Retention
-            fig = build_efficiency_figure(
+            fig = self._cached_figure("compare-one-build_efficiency_figure-retention", lambda: build_efficiency_figure(
                 datasets_summary=eff_summaries,
                 view_type="retention",
                 mode=self.capacity_mode,
@@ -2633,7 +2670,7 @@ class CompareView:
                 show_grid=self.show_grid,
                 is_export=False,
                 uirevision=uirevision,
-            )
+            ))
 
         def _apply_one_pane() -> None:
             self._one_plot_pane.object = fig

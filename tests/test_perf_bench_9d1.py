@@ -47,6 +47,18 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Any
     os.environ.pop("KABAL_SESSION_FILE", None)
 
 
+def _clear_derived_caches() -> None:
+    """Cold means cold: the process-wide caches of Phase 9d.1 (figures, cycle summaries) start empty, as in a new session."""
+    try:
+        from kabal.core.analysis.efficiency import _SUMMARY_MEMO
+        from kabal.ui import figure_cache
+
+        _SUMMARY_MEMO.clear()
+        figure_cache.clear()
+    except ImportError:  # steps before 3 / 5 do not have them yet
+        pass
+
+
 def _timed(fn: Any) -> float:
     t = time.perf_counter()
     fn()
@@ -65,6 +77,7 @@ def test_bench_open(project: dict[str, Any], name: str, capsys: Any) -> None:
                 app._on_item_inspected(eid, "experiment")
 
             app.catalog.clear_timeseries_cache()
+            _clear_derived_caches()
             cold.append(_timed(click))
             warm.append(_timed(click))
         finally:
@@ -83,6 +96,7 @@ def test_bench_compare(project: dict[str, Any], capsys: Any) -> None:
             app.sidebar.set_active_experiment(ids["ZQ6"])
             app._on_item_inspected(ids["ZQ6"], "experiment")
             app.catalog.clear_timeseries_cache()
+            _clear_derived_caches()
             steps = [
                 ("switch to Compare", lambda: setattr(app.mode_switch, "value", "Compare")),
                 ("tick ZQ6", lambda: setattr(app.sidebar._checkbox_map[ids["ZQ6"]], "value", True)),

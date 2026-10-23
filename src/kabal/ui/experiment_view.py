@@ -41,6 +41,7 @@ from kabal.core.analysis.eis_select import (
     select_from_filtered,
     workspace_init_from_card,
 )
+from kabal.core.analysis.memo import frame_fingerprint, meta_fingerprint
 from kabal.core.analysis.profiles import (
     get_default_cycle_selection,
     parse_cycle_spec,
@@ -51,6 +52,7 @@ from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
+from kabal.ui import figure_cache
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
@@ -2806,6 +2808,9 @@ class ExperimentView:
         clean_exp_meta["name"] = dname
 
         dataset_tuples = [(df, clean_exp_meta)] if df is not None else []
+        has_data = df is not None and not df.empty
+        data_fp = frame_fingerprint(df, list(df.columns)) if has_data else ""
+        meta_fp = meta_fingerprint(clean_exp_meta)
 
         # Determine half-cycle step types from direction selector
         if self.direction_mode == "Discharge":
@@ -2815,13 +2820,19 @@ class ExperimentView:
         else:
             step_types = ("charge", "discharge")
 
+        # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
+        base_key = (
+            data_fp, meta_fp, self.capacity_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
+            active_ref_mass, self.show_grid, uirevision,
+        )  # fmt: skip
+
         # 1. Profiles plot
         p_check = self.profiles_banner.update_evaluation(
             req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_p = None
         if not (needs_mass or p_check.status == "BLOCKED" or df is None or df.empty):
-            try:
+            def _build_profile() -> Any:
                 traces = prepare_profile_series(
                     df=df,
                     exp_metadata=clean_exp_meta,
@@ -2830,7 +2841,7 @@ class ExperimentView:
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
                 )
-                fig_p = build_profile_figure(
+                return build_profile_figure(
                     traces=traces,
                     is_single_exp=True,
                     mode=self.capacity_mode,
@@ -2839,6 +2850,9 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
+
+            try:
+                fig_p = figure_cache.cached("profile", base_key, _build_profile)
             except ValueError:
                 fig_p = None
 
@@ -2853,9 +2867,10 @@ class ExperimentView:
             dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_dq = None
+        dq_traces: list[Any] = []
         if not (needs_mass or dq_check.status == "BLOCKED" or df is None or df.empty):
-            try:
-                dq_traces = prepare_dqdv_series(
+            def _build_dqdv() -> Any:
+                series = prepare_dqdv_series(
                     df=df,
                     exp_metadata=clean_exp_meta,
                     mode=self.capacity_mode,
@@ -2866,8 +2881,8 @@ class ExperimentView:
                     peak_prominence=self.dqdv_peak_prominence,
                     max_peaks_per_trace=self.dqdv_max_peaks,
                 )
-                fig_dq = build_dqdv_figure(
-                    traces=dq_traces,
+                figure = build_dqdv_figure(
+                    traces=series,
                     is_single_exp=True,
                     mode=self.capacity_mode,
                     reference_electrode=ref_electrode,
@@ -2875,6 +2890,12 @@ class ExperimentView:
                     show_peaks=self.show_dqdv_peaks,
                     is_export=False,
                     uirevision=uirevision,
+                )
+                return figure, series  # the series also fill the expanded peaks table
+
+            try:
+                fig_dq, dq_traces = figure_cache.cached(
+                    "dqdv", (*base_key, self.show_dqdv_peaks, self.dqdv_peak_prominence, self.dqdv_max_peaks), _build_dqdv
                 )
             except ValueError:
                 fig_dq = None
@@ -2892,8 +2913,9 @@ class ExperimentView:
         fig_eff = None
         fig_ret = None
         if not (needs_mass or eff_check.status == "BLOCKED" or df is None or df.empty):
-            try:
-                first_hc = exp.get("first_half_cycle") or "discharge"
+            first_hc = exp.get("first_half_cycle") or "discharge"
+
+            def _build_efficiency() -> Any:
                 _sum_df, eff_rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_hc,
@@ -2902,7 +2924,7 @@ class ExperimentView:
                     area_cm2=exp.get("area_cm2"),
                     reference_mass_g=active_ref_mass,
                 )
-                fig_eff = build_efficiency_figure(
+                capacity_ce = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, [])],
                     view_type="capacity_ce",
                     mode=self.capacity_mode,
@@ -2913,7 +2935,7 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
-                fig_ret = build_efficiency_figure(
+                retention = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, [])],
                     view_type="retention",
                     mode=self.capacity_mode,
@@ -2925,6 +2947,10 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
+                return capacity_ce, retention
+
+            try:
+                fig_eff, fig_ret = figure_cache.cached("efficiency", (*base_key, first_hc, self.direction_mode), _build_efficiency)
             except ValueError:
                 fig_eff = None
                 fig_ret = None

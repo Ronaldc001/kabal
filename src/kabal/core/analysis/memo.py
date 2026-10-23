@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Hashable, Sequence
@@ -40,6 +41,11 @@ def frame_fingerprint(df: pd.DataFrame, columns: Sequence[str]) -> str:
     return h.hexdigest()
 
 
+def meta_fingerprint(obj: Any) -> str:
+    """Fingerprint of a metadata dictionary (any edit of any field changes it)."""
+    return hashlib.blake2b(json.dumps(obj, sort_keys=True, default=str).encode(), digest_size=16).hexdigest()
+
+
 class LRUMemo:
     """Thread-safe least-recently-used cache of results; hits and misses are counted (tests, diagnostics)."""
 
@@ -64,6 +70,24 @@ class LRUMemo:
             while len(self._data) > self.maxsize:
                 self._data.popitem(last=False)
         return value
+
+    def peek(self, key: Hashable) -> Any | None:
+        """The stored value (not a copy) or None; counts a hit and refreshes the entry when present."""
+        with self._lock:
+            if key in self._data:
+                self._data.move_to_end(key)
+                self.hits += 1
+                return self._data[key]
+            return None
+
+    def put(self, key: Hashable, value: Any) -> None:
+        """Store ``value`` (the object itself) under ``key``; counts a miss."""
+        with self._lock:
+            self.misses += 1
+            self._data[key] = value
+            self._data.move_to_end(key)
+            while len(self._data) > self.maxsize:
+                self._data.popitem(last=False)
 
     def clear(self) -> None:
         with self._lock:
