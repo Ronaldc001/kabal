@@ -78,9 +78,13 @@ def test_heatmap_view_forces_same_lambda_and_draws_discrete_columns(evo) -> None
     assert "by order, not by value" in card.evo.note.object
     card.evo.true_spacing_chk.value = True
     assert "by order" not in card.evo.note.object
-    card.evo.x_sel.value = "E_dc"
+    card.evo.x_sel.value = "E_dc"  # identical E_dc values: columns would collide, so they are drawn by order
     hms2 = [t for t in card.pane.object.data if isinstance(t, go.Heatmap)]
-    assert sorted(hms2[0].x) == pytest.approx([0.9, 0.9, 0.9, 1.6], abs=1e-5)
+    assert list(hms2[0].x) == [0.0, 1.0, 2.0, 3.0] and "drawn by order" in card.evo.note.object
+    card.evo.x_sel.value = "Time"
+    hms3 = [t for t in card.pane.object.data if isinstance(t, go.Heatmap)]
+    assert list(hms3[0].x) == pytest.approx([50 / 3600, 1010 / 3600, 3010 / 3600, 5010 / 3600])
+    assert "drawn by order" not in card.evo.note.object
     card.evo.view_sel.value = "Overlay"
     assert not card.same_lambda_chk.disabled
 

@@ -233,6 +233,13 @@ def heatmap_x(spectra: list[SeriesSpectrum], mode: str, true_spacing: bool) -> t
     return ordered, [float(i) for i in range(len(ordered))], texts
 
 
+def x_values_not_unique(spectra: list[SeriesSpectrum], mode: str) -> bool:
+    """True when two columns of a panel would sit at the same x (e.g. identical E_dc): true spacing cannot draw them."""
+    xs = [x_value(s, mode) for s in spectra]
+    xs = [round(float(v), 9) for v in xs if v is not None]
+    return len(set(xs)) < len(xs)
+
+
 def build_heatmap_figure(
     groups: list[EvoGroup],
     x_mode: str = "Cycle",
@@ -275,9 +282,13 @@ def build_heatmap_figure(
     zmax_all = max((_zmax(p[2]) for p in panels), default=1.0) or 1.0
     sqrt = color_scale == "sqrt"
     first = True
+    fallback: list[str] = []  # panels drawn by order because their x values are not unique
     for c, d, sel in panels:
         row = DIRECTIONS.index(d) + 1
-        ordered, xs, texts = heatmap_x(sel, x_mode, true_spacing)
+        panel_true = true_spacing and not x_values_not_unique(sel, x_mode)
+        if true_spacing and not panel_true:
+            fallback.append(f"{d}")
+        ordered, xs, texts = heatmap_x(sel, x_mode, panel_true)
         if not ordered:
             continue
         _, z = heatmap_grid([(s.tau, s.gamma) for s in ordered], grid=grid)  # type: ignore[misc]
@@ -315,7 +326,7 @@ def build_heatmap_figure(
                     row=row, col=c,
                 )  # fmt: skip
         x_axis: dict[str, Any] = {"tickmode": "array", "tickvals": xs, "ticktext": texts}
-        if not true_spacing:
+        if not panel_true:
             x_axis["range"] = [min(xs) - 0.6, max(xs) + 0.6]
         fig.update_xaxes(
             **_axis(False, title=_title(x_title(x_mode)) if row == 2 else None, mirror=False, **x_axis), row=row, col=c
@@ -328,7 +339,7 @@ def build_heatmap_figure(
             row=row, col=c, secondary_y=True,
         )  # fmt: skip
         fig.update_yaxes(
-            **_axis(False, range=[fc_lo, fc_hi], tickmode="array", tickvals=ticks,
+            **_axis(False, range=[fc_hi, fc_lo], tickmode="array", tickvals=ticks,
                     ticktext=[f"1e{k}" if abs(k) > 2 else f"{10.0**k:g}" for k in ticks], mirror=False,
                     title=_title("f<sub>c</sub> (Hz)") if c == n_cols else None),
             row=row, col=c, secondary_y=True,
@@ -338,6 +349,7 @@ def build_heatmap_figure(
             row=row, col=c, secondary_y=False,
         )  # fmt: skip
     _layout(fig, uirevision, {"l": 65, "r": 60, "t": 40, "b": 55})
+    fig.update_layout(meta={"ordinal_fallback": fallback})
     fig.update_annotations(font={"family": PLOT_FONT_FAMILY, "size": 13, "color": "#000000"})
     return fig
 

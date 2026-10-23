@@ -93,16 +93,38 @@ def test_heatmap_true_spacing_uses_real_values_and_blank_outside_range():
     g = _group()
     narrow = np.logspace(-4, 0, 80)
     g.spectra[1] = _spec("d1", "After discharge 1 · -0.5 V", 200, -0.5, [(1e-1, 11, True)], tau=narrow)
-    fig = build_heatmap_figure([g], x_mode="E_dc", true_spacing=True)
+    fig = build_heatmap_figure([g], x_mode="Time", true_spacing=True)
     dis = next(t for t in fig.data if isinstance(t, go.Heatmap))
     z = np.asarray(dis.z, dtype=float)
     assert np.isnan(z).any()  # the narrow spectrum is blank outside its own tau range
-    col = list(dis.x).index(-0.5)
+    col = list(dis.x).index(200 / 3600.0)
     assert np.isnan(z[0, col]) and not np.isnan(z[len(z) // 2, col])
+    assert list(fig.layout.meta["ordinal_fallback"]) == []
     _ordered, xs, texts = heatmap_x(g.spectra, "Time", True)
     assert xs == sorted(xs) and texts[0] == f"{xs[0]:.3g}"
     _o, xs_ord, tx = heatmap_x(g.spectra, "Cycle", False)
     assert xs_ord == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0][: len(xs_ord)] and tx[0] == "Before"
+
+
+def test_heatmap_true_spacing_falls_back_to_order_when_x_values_repeat():
+    """Identical E_dc values would put several columns at one x: that panel is drawn by order and says so."""
+    fig = build_heatmap_figure([_group()], x_mode="E_dc", true_spacing=True)
+    dis, chg = [t for t in fig.data if isinstance(t, go.Heatmap)]
+    assert list(dis.x) == [0.0, 1.0, 2.0, 3.0, 4.0] and list(chg.x) == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert list(fig.layout.meta["ordinal_fallback"]) == ["discharge", "charge"]
+
+
+def test_heatmap_fc_axis_runs_opposite_to_tau():
+    """f_c = 1/(2 pi tau): the right axis is reversed, so the largest tau (top) shows the smallest f_c."""
+    fig = build_heatmap_figure([_group()])
+    prim = fig.layout.yaxis
+    sec = [ax for name, ax in fig.layout.to_plotly_json().items() if name.startswith("yaxis") and ax.get("overlaying")]
+    assert sec, "no f_c axis"
+    lo, hi = prim.range
+    L = np.log10(2 * np.pi)
+    for ax in sec:
+        assert ax["range"][0] > ax["range"][1]
+        assert abs(ax["range"][0] - (-lo - L)) < 1e-9 and abs(ax["range"][1] - (-hi - L)) < 1e-9
 
 
 def test_heatmap_sqrt_scale_has_actual_value_ticks():

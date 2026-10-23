@@ -194,23 +194,31 @@ def test_visual_heatmap_view(page: Page, evo_server: str, size: tuple[int, int])
     expect(side.get_by_text("same λ").first).to_be_visible()  # the explanation
     expect(side.get_by_text("nothing is interpolated", exact=False).first).to_be_visible()
     expect(side.get_by_text("Column spacing is by order, not by value", exact=False).first).to_be_visible()
-    chk = page.locator(f"{SIDE} label:has-text('Same λ') input[type='checkbox']").first
+    chk = page.locator(f"{SIDE} .kabal-same-lambda input[type='checkbox']").first
     assert chk.is_checked() and chk.is_disabled()
     # true x spacing (any number of spectra): columns at their real x; the "by order" note disappears
-    page.locator(f"{SIDE} label:has-text('True x spacing') input[type='checkbox']").first.check()
-    _wait_for(page, lambda: _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap')[0].x.length === 4 && gd.data.filter(t => t.type === 'heatmap')[0].x[3] === 3") and None or True, "true spacing drawn")
+    page.locator(f"{SIDE} .kabal-true-spacing input[type='checkbox']").first.check()
+    js_x = "gd => gd.data.filter(t => t.type === 'heatmap')[0].x.slice().sort((a,b)=>a-b).map(v => Math.round(v*100)/100)"
+    page.locator(f"{SIDE} .kabal-evo-controls select").nth(1).select_option("Time")
+    _wait_for(page, lambda: _fig(page, js_x) == [0.01, 0.28, 0.84, 1.39] or None, "columns at their real time (h)")
+    # identical E_dc values cannot be spread: the panel falls back to order and says so
     page.locator(f"{SIDE} .kabal-evo-controls select").nth(1).select_option("E_dc")
-    xs = _wait_for(page, lambda: _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap')[0].x.slice().sort((a,b)=>a-b).map(v => Math.round(v*100)/100)") or None, "E_dc positions")
-    assert xs == [0.9, 0.9, 0.9, 1.6], xs
+    _wait_for(page, lambda: _fig(page, js_x) == [0, 1, 2, 3] or None, "E_dc fallback to order")
+    expect(side.get_by_text("drawn by order", exact=False).first).to_be_visible()
+    page.locator(f"{SIDE} .kabal-evo-controls select").nth(1).select_option("Time")
+    _wait_for(page, lambda: _fig(page, js_x) == [0.01, 0.28, 0.84, 1.39] or None, "back to real time")
+    # the right axis is f_c, reversed with respect to tau (largest tau at the top = smallest f_c)
+    rng = _fig(page, r"gd => { const l = gd._fullLayout; return { tau: l.yaxis.range, fc: Object.keys(l).filter(k => /^yaxis\d+$/.test(k) && l[k].overlaying).map(k => l[k].range) }; }")
+    assert rng["fc"] and all(r[0] > r[1] for r in rng["fc"]), rng
     expect(side.get_by_text("Column spacing is by order", exact=False)).to_have_count(0)
-    _controls_inside_side(page, [".kabal-evo-controls select", "label:has-text('True x spacing')", "label:has-text('Same λ')"])
+    _controls_inside_side(page, [".kabal-evo-controls select", ".kabal-true-spacing", ".kabal-same-lambda"])
     _plot_inside_wrapper(page)
     _no_page_scroll(page)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / f"drt_heatmap{_suffix(size)}.png"))
     # leaving the heatmap releases the lock
     _select_view(page, "Overlay")
-    chk = page.locator(f"{SIDE} label:has-text('Same λ') input[type='checkbox']").first
+    chk = page.locator(f"{SIDE} .kabal-same-lambda input[type='checkbox']").first
     assert chk.is_enabled()
 
 
@@ -237,7 +245,7 @@ def test_visual_tracking_view(page: Page, evo_server: str, size: tuple[int, int]
     assert 3 in series
     side = page.locator(SIDE).first
     expect(side.get_by_text("No physical meaning is attached to a track", exact=False).first).to_be_visible()
-    chk = page.locator(f"{SIDE} label:has-text('Same λ') input[type='checkbox']").first
+    chk = page.locator(f"{SIDE} .kabal-same-lambda input[type='checkbox']").first
     assert chk.is_checked() and chk.is_disabled()
     # rename the first track of the first list: shown in the legend, stored per experiment
     first = inputs.first
@@ -286,7 +294,7 @@ def test_visual_tracking_before_cycling_as_cycle_zero(page: Page, evo_server: st
     _wait_for(page, lambda: _track_inputs(page).count() or None, "tracks")
     xs_before = _fig(page, "gd => Math.min(...gd.data.filter(t => (t.mode || '').includes('markers')).flatMap(t => t.x))")
     assert xs_before == 1  # without the toggle the first spectrum is cycle 1
-    page.locator(f"{SIDE} label:has-text('Before cycling') input[type='checkbox']").first.check()
+    page.locator(f"{SIDE} .kabal-before-cycle input[type='checkbox']").first.check()
     _wait_for(page, lambda: _fig(page, "gd => Math.min(...gd.data.filter(t => (t.mode || '').includes('markers')).flatMap(t => t.x)) === 0") or None, "cycle 0 drawn")
 
 
@@ -352,7 +360,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
     assert n_hm == 4
     zmax = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.type === 'heatmap').map(t => t.zmax)))")
     assert len(zmax) == 1, "shared colour scale across experiments"
-    chk = card.locator("label:has-text('Same λ') input[type='checkbox']").first
+    chk = card.locator(".kabal-same-lambda input[type='checkbox']").first
     assert chk.is_checked() and chk.is_disabled()
     page.screenshot(path=str(ARTIFACTS / "drt_compare_heatmap.png"))
 

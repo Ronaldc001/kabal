@@ -139,14 +139,14 @@ class EvolutionControls:
                                        sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
         self.track_x_sel = pn.widgets.Select(name="x axis", options=list(X_MODES), value="Cycle",
                                              sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
-        self.true_spacing_chk = pn.widgets.Checkbox(name="True x spacing", value=False, margin=(4, 0, 0, 0))
+        self.true_spacing_chk = pn.widgets.Checkbox(name="True x spacing", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-true-spacing"])
         self.color_sel = pn.widgets.Select(name="Colour scale", options=["linear", "sqrt"], value="linear",
                                            sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
-        self.shared_scale_chk = pn.widgets.Checkbox(name="Shared colour scale", value=True, margin=(4, 0, 0, 0), visible=compare)
+        self.shared_scale_chk = pn.widgets.Checkbox(name="Shared colour scale", value=True, margin=(4, 0, 0, 0), visible=compare, css_classes=["kabal-shared-scale"])
         # tracking
         self.y_sel = pn.widgets.Select(name="y axis", options=["τ", "f_c"], value="τ",
                                        sizing_mode="stretch_width" if not compare else None, width=90 if compare else None, margin=0)  # fmt: skip
-        self.before_chk = pn.widgets.Checkbox(name="Include Before cycling as cycle 0", value=False, margin=(4, 0, 0, 0))
+        self.before_chk = pn.widgets.Checkbox(name="Include Before cycling as cycle 0", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-before-cycle"])
         self.fade_input = pn.widgets.FloatInput(name="Fade tracks with robust share up to (%)", value=FADE_ROBUST_SHARE * 100.0, start=0.0, end=100.0, step=5.0,
                                                 sizing_mode="stretch_width" if not compare else None, width=120 if compare else None, margin=0)  # fmt: skip
         self.gate_input = pn.widgets.FloatInput(name="Link gate (decades)", value=LINK_GATE_DECADES, start=0.01, end=2.0, step=0.05,
@@ -248,7 +248,11 @@ class EvolutionControls:
                 shared_scale=bool(self.shared_scale_chk.value) if self.compare else True,
                 show_peaks=show_peaks, show_grid=show_grid, uirevision=uirevision,
             )  # fmt: skip
-            note = _esc(HEATMAP_NOTE + ("" if true_sp else ORDINAL_NOTE))
+            fb = list((fig.layout.meta or {}).get("ordinal_fallback") or []) if true_sp else []
+            note = HEATMAP_NOTE + ("" if true_sp and not fb else ORDINAL_NOTE)
+            if fb:
+                note += f" True spacing needs distinct {self.x_sel.value} values: the {', '.join(fb)} panel is drawn by order."
+            note = _esc(note)
         elif v == "Peak tracking":
             fig, note = self._tracking_figure(groups, names_for, show_grid, uirevision)
         else:

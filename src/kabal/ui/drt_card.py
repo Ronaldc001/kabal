@@ -173,7 +173,7 @@ class DRTCard:
         self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", sizing_mode="stretch_width", margin=0)
         self.lambda_input = pn.widgets.TextInput(name="λ (e.g. 3e-5)", placeholder="3e-5", sizing_mode="stretch_width", visible=False, margin=0)
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
-        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(4, 0, 0, 0))
+        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(4, 0, 0, 0), css_classes=["kabal-same-lambda"])
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, visible=False, margin=(4, 0, 0, 0))
         self.sens_chk = pn.widgets.Checkbox(name="Sensitivity (λ/10, ×10)", value=True, margin=(4, 0, 0, 0))
         self.sens_tip = pn.widgets.TooltipIcon(value=SENSITIVITY_TOOLTIP, margin=(4, 0, 0, 0))
