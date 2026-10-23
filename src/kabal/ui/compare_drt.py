@@ -131,14 +131,33 @@ class CompareDRTCard:
         """Figure of the One-plot DRT: the overlay, or the chosen evolution view (None when not computed)."""
         return self.fig if self.evo.is_overlay else self.evo_fig
 
+    def _build_evo_fig(self) -> None:
+        """Figure of the chosen evolution view (One plot only; None for the overlay)."""
+        if self.where == "one" and not self.evo.is_overlay:
+            exp_key = ",".join(sorted(self.view.selected_experiment_ids))
+            self.evo_fig = self.evo.figure(
+                self.evo_groups(), self._names_for,
+                show_peaks=bool(self.peaks_chk.value), show_grid=self.view.show_grid,
+                uirevision=f"{exp_key}|drt-evo|{self.evo.view}|{len(self.items)}|{self.evo.track_x_sel.value}|{self.evo.x_sel.value}",
+            )  # fmt: skip
+            self.evo.update_exports("kabal_compare")
+        else:
+            self.evo_fig = None
+
     def set_plot_width(self, width_px: float) -> None:
-        """The measured width of the plot domain of the One-plot figure: redraw the multi-panel views with matching spacing."""
+        """The measured width of the plot domain of the One-plot figure: redraw the multi-panel views with matching spacing.
+
+        Only the evolution figure is rebuilt and handed to the plot pane (a full redraw of the One plot is far slower
+        with real data and nothing else depends on the width).
+        """
         old = self.evo.plot_width_px
         if old is not None and abs(old - width_px) <= 2:
             return
         self.evo.plot_width_px = float(width_px)
         if self.where == "one" and self.evo.view in ("Cascade", "Heatmap") and self.entries:
-            self._redraw()
+            self._build_evo_fig()
+            if self.evo_fig is not None:
+                self.view._show_one_plot_figure(self.evo_fig)
 
     def _on_evo_change(self) -> None:
         """The view or one of its options changed."""
@@ -372,15 +391,7 @@ class CompareDRTCard:
             self.readout.object = html.escape(text)
 
         self.fig = fig
-        if self.where == "one" and not self.evo.is_overlay:
-            self.evo_fig = self.evo.figure(
-                self.evo_groups(), self._names_for,
-                show_peaks=bool(self.peaks_chk.value), show_grid=self.view.show_grid,
-                uirevision=f"{exp_key}|drt-evo|{self.evo.view}|{len(items)}|{self.evo.track_x_sel.value}|{self.evo.x_sel.value}",
-            )  # fmt: skip
-            self.evo.update_exports("kabal_compare")
-        else:
-            self.evo_fig = None
+        self._build_evo_fig()
         _safe_execute(_ui)
         self.exports.update()
         self._changed()

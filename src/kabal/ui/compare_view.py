@@ -2450,6 +2450,18 @@ class CompareView:
         if hasattr(self, "_one_drt_card"):
             _safe_execute(lambda: setattr(self._one_drt_card, "visible", one))
 
+    def _show_one_plot_figure(self, fig: Any) -> None:
+        """Put an already built figure into the One-plot pane (only when the One-plot DRT is what is shown)."""
+        if self.layout_mode != "One plot" or self.active_one_plot_type != "DRT":
+            return
+
+        def _apply() -> None:
+            # applied on the event loop, possibly after the user switched view: never put a stale figure over a newer one
+            if self._drt_cmp.one_plot_figure() is fig:
+                self._one_plot_pane.object = fig
+
+        _safe_execute(_apply)
+
     def _on_drt_changed(self) -> None:
         """The DRT overlay changed (computed, cache read, options): redraw the One-plot DRT."""
         if self.layout_mode == "One plot" and self.active_one_plot_type == "DRT":

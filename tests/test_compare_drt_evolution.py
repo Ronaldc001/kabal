@@ -121,3 +121,19 @@ def test_heatmap_csv_export_one_file_per_experiment_and_direction(cmp_view) -> N
     with zipfile.ZipFile(io.BytesIO(card.evo.heatmap_btn.callback().getvalue())) as zf:
         names = sorted(zf.namelist())
     assert len(names) == 4 and sum("Cell_A" in n for n in names) == 2 and sum("Cell_B" in n for n in names) == 2, names
+
+
+def test_stale_figure_never_replaces_a_newer_one(cmp_view) -> None:
+    """A figure built for the previous view (width change) must not overwrite the view the user switched to meanwhile."""
+    _db, _cat, view, card = cmp_view
+    card.evo.view_sel.value = "Cascade"
+    stale = card.evo_fig
+    assert stale is not None
+    card.evo.view_sel.value = "Heatmap"
+    current = view._one_plot_pane.object
+    assert any(isinstance(t, go.Heatmap) for t in current.data)
+    view._show_one_plot_figure(stale)  # a late width-change redraw of the Cascade
+    assert view._one_plot_pane.object is current
+    card.set_plot_width(640.0)  # the width-change path itself: rebuilds the Heatmap, not the Cascade
+    assert card.evo.plot_width_px == 640.0
+    assert any(isinstance(t, go.Heatmap) for t in view._one_plot_pane.object.data)
