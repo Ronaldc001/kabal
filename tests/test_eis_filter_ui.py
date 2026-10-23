@@ -163,3 +163,35 @@ def test_filter_is_loaded_when_the_project_is_attached_later(tmp_path: Path) -> 
         assert late.eis_filter.mode == "All"
     finally:
         db.close()
+
+
+def test_marker_preferences_are_loaded_when_the_project_is_attached_later(tmp_path: Path) -> None:
+    """Saved frequency-marker defaults reach views built before the project is attached (Experiment and Compare)."""
+    from kabal.ui.compare_view import CompareView
+
+    db, catalog, _view, _ = _setup(tmp_path)
+    try:
+        catalog.set_meta("eis_freq_marker_mode", "Custom")
+        catalog.set_meta("eis_freq_custom_list", "10 kHz, 100 Hz")
+        catalog.set_meta("eis_freq_label_on", "All shown spectra")
+        catalog.set_meta("eis_frequency_markers", "1 kHz, 1 Hz")
+        late = ExperimentView(catalog=None)
+        assert late.eis_freq_marker_mode == "None" and late.eis_freq_label_on == "First spectrum only"
+        late.set_catalog(catalog)
+        assert (late.eis_freq_marker_mode, late.eis_freq_custom_list, late.eis_freq_label_on, late.eis_freq_markers) == (
+            "Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
+        ws = late._eis_ws  # the workspace widgets show the loaded state
+        assert ws.freq_mode_sel.value == "Custom" and ws.custom_freq_input.value == "10 kHz, 100 Hz"
+        assert ws.freq_label_on_sel.value == "All shown spectra" and ws.custom_freq_input.visible
+        late.set_catalog(None)  # another project without saved defaults: back to the defaults
+        assert late.eis_freq_marker_mode == "None" and ws.freq_mode_sel.value == "None"
+
+        cmp_view = CompareView(catalog=None)
+        assert cmp_view.eis_freq_marker_mode == "None"
+        cmp_view.catalog = catalog
+        cmp_view.load_eis_preferences()
+        assert (cmp_view.eis_freq_marker_mode, cmp_view.eis_freq_custom_list, cmp_view.eis_freq_label_on, cmp_view.eis_freq_markers) == (
+            "Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
+        assert cmp_view._compare_eis_freq_input.value == "1 kHz, 1 Hz"
+    finally:
+        db.close()

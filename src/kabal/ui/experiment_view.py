@@ -57,6 +57,7 @@ from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
+from kabal.ui.eis_prefs import load_marker_prefs
 from kabal.ui.eis_workspace import EISWorkspace
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
@@ -430,23 +431,7 @@ class ExperimentView:
             "", visible=False, margin=(0, 0, 6, 0), sizing_mode="stretch_width",
             styles={"font-size": "12px", "color": "#1c1d1f"},
         )  # fmt: skip
-        if self.catalog:
-            try:
-                saved_mode = self.catalog.get_meta("eis_freq_marker_mode")
-                if saved_mode:
-                    self.eis_freq_marker_mode = str(saved_mode)
-                saved_custom = self.catalog.get_meta("eis_freq_custom_list")
-                if saved_custom:
-                    self.eis_freq_custom_list = str(saved_custom)
-                saved_on = self.catalog.get_meta("eis_freq_label_on")
-                if saved_on:
-                    self.eis_freq_label_on = str(saved_on)
-                saved_m = self.catalog.get_meta("eis_frequency_markers")
-                if saved_m:
-                    self.eis_freq_markers = str(saved_m)
-                self.eis_filter = self._load_eis_filter()
-            except Exception as e:  # noqa: BLE001
-                logger.debug("Could not load eis preferences: %s", e)
+        self._load_eis_preferences()
 
         # Requirement banners for each plot
         self.profiles_banner = RequirementsBanner()
@@ -711,11 +696,25 @@ class ExperimentView:
     def set_catalog(self, catalog: CatalogManager | None) -> None:
         """Update the active catalog manager."""
         self.catalog = catalog
-        try:
-            self.eis_filter = self._load_eis_filter() if catalog else SpectrumFilter()  # saved per project
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Could not load the EIS spectrum filter: %s", e)
+        self._load_eis_preferences()
         self.refresh()
+
+    def _load_eis_preferences(self) -> None:
+        """Frequency-marker preferences and the spectrum filter saved with the project (defaults without one).
+
+        Called at construction and whenever the project is attached: the app builds the view first.
+        """
+        for attr, value in load_marker_prefs(self.catalog).items():
+            setattr(self, attr, value)
+        self.eis_filter = SpectrumFilter()
+        if self.catalog:
+            try:
+                self.eis_filter = self._load_eis_filter()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Could not load the EIS spectrum filter: %s", e)
+        ws = getattr(self, "_eis_ws", None)
+        if ws is not None:  # the widgets were built from the previous state
+            ws.sync_from_state()
 
     def set_active_experiment(self, exp_id: str | None) -> None:
         """Set active experiment and re-render."""

@@ -66,6 +66,7 @@ from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
+from kabal.ui.eis_prefs import load_marker_prefs
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
@@ -513,29 +514,10 @@ class CompareView:
 
         # EIS State
         self.eis_normalize_area: bool = False
-        self.eis_freq_marker_mode: str = "None"
-        self.eis_freq_custom_list: str = "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz"
-        self.eis_freq_label_on: str = "First spectrum only"
-        self.eis_freq_markers: str = "every decade"
         self.eis_equal_axes: bool = True
         self.eis_exclude_negative_z_re: bool = False
         self.eis_max_z_re: float | None = None
-        if self.catalog:
-            try:
-                saved_mode = self.catalog.get_meta("eis_freq_marker_mode")
-                if saved_mode:
-                    self.eis_freq_marker_mode = str(saved_mode)
-                saved_custom = self.catalog.get_meta("eis_freq_custom_list")
-                if saved_custom:
-                    self.eis_freq_custom_list = str(saved_custom)
-                saved_on = self.catalog.get_meta("eis_freq_label_on")
-                if saved_on:
-                    self.eis_freq_label_on = str(saved_on)
-                saved_m = self.catalog.get_meta("eis_frequency_markers")
-                if saved_m:
-                    self.eis_freq_markers = str(saved_m)
-            except Exception as e:  # noqa: BLE001
-                logger.debug("Could not load eis preferences: %s", e)
+        self.load_eis_preferences()
 
         # Cache of cycle summaries for CSV export
         self._last_cycle_summaries: list[tuple[str, pd.DataFrame]] = []
@@ -774,6 +756,14 @@ class CompareView:
     def panel(self) -> pn.Column:
         """Return root panel layout."""
         return self._main_column
+
+    def load_eis_preferences(self) -> None:
+        """Frequency-marker preferences saved with the project (defaults without one); call when the project is attached."""
+        for attr, value in load_marker_prefs(self.catalog).items():
+            setattr(self, attr, value)
+        box = getattr(self, "_compare_eis_freq_input", None)
+        if box is not None and box.value != self.eis_freq_markers:
+            box.value = self.eis_freq_markers
 
     def set_selected_experiments(self, experiment_ids: list[str]) -> None:
         """Update selected comparison experiments and re-render."""

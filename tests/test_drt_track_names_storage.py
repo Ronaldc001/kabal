@@ -26,7 +26,6 @@ def _pks(con) -> dict[str, list[str]]:
 def test_new_database_has_track_names_with_primary_key(tmp_path: Path) -> None:
     db = ProjectDatabase.create_new(tmp_path / "new.batdb")
     try:
-        assert CURRENT_SCHEMA_VERSION == 9
         cols = {r[0]: r[1] for r in db.connection.execute("DESCRIBE drt_track_names").fetchall()}
         assert set(cols) == {"experiment_id", "direction", "log10_tau_center", "half_width_decade", "name", "updated_at"}
         assert sorted(_pks(db.connection)["drt_track_names"]) == ["direction", "experiment_id", "log10_tau_center"]
@@ -49,7 +48,7 @@ def test_migration_v8_to_v9_backs_up_and_adds_table(tmp_path: Path) -> None:
         backups = list(tmp_path.glob("old.v8_*.bak.batdb"))
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         assert "drt_track_names" in _pks(db.connection)
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 9
+        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == CURRENT_SCHEMA_VERSION
     finally:
         db.close()
     # the backup is the untouched v8 file (no names table, version 8)

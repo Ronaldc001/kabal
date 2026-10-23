@@ -475,6 +475,7 @@ class KabalApp:
             self.experiment_view.set_active_experiment(None)
 
         self.compare_view.catalog = self.catalog
+        self.compare_view.load_eis_preferences()
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
 
         # Update header project title matching mockup 1 & 2

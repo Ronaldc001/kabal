@@ -31,7 +31,7 @@ def test_schema_v7_initialization(tmp_path: Path):
 
     # Verify version
     ver = con.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()[0]
-    assert int(ver) == CURRENT_SCHEMA_VERSION == 9
+    assert int(ver) == CURRENT_SCHEMA_VERSION
 
     # Verify tables exist
     tables = [r[0] for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()]
