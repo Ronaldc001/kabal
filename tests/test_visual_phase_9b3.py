@@ -269,6 +269,18 @@ def test_visual_compare_cascade_labels_outside_plot_areas(page: Page, evo_server
     facts = _wait_for(page, lambda: plot.evaluate(_LABELS_JS) or None, "label geometry")
     assert len(facts["areas"]) == 2
     _assert_labels_outside(facts, 14)
+    # the panel spacing was chosen from the measured plot width (plot probe), not from an assumed one
+    sp = _wait_for(
+        page,
+        lambda: plot.evaluate(
+            "gd => (gd.layout.meta && gd.layout.meta.measured_width && Math.abs(gd.layout.meta.plot_width_px - gd._fullLayout._size.w) <= 3)"
+            " ? { meta: gd.layout.meta, w: gd._fullLayout._size.w, gap: gd._fullLayout.xaxis2.domain[0] - gd._fullLayout.xaxis.domain[1] } : null"
+        ),
+        "figure redrawn with the width measured on this very figure",
+    )
+    assert sp["meta"]["measured_width"], sp
+    assert abs(sp["gap"] * sp["w"] - (sp["meta"]["label_px"] + 14)) <= 0.03 * sp["w"] or abs(sp["gap"] - 0.34) < 1e-6, sp
+    _assert_labels_outside(plot.evaluate(_LABELS_JS), 14)  # and the labels still clear the plot areas after that redraw
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "drt_compare_cascade_labels.png"))
 

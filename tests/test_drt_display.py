@@ -244,3 +244,22 @@ def test_heatmap_compare_panels_share_one_colour_scale() -> None:
     # the limit is set by both experiments together, not by each: it is larger than the one of experiment A alone
     assert fig.layout.meta["color_limit"] > build_heatmap_figure([a]).layout.meta["color_limit"]
     assert sum(1 for h in hms if h.showscale) == 1  # one colour bar
+
+
+def test_panel_spacing_follows_the_measured_plot_width() -> None:
+    groups = [_group(eid="A", name="A"), _group(eid="B", name="B")]
+    narrow = build_cascade_figure(groups, plot_width_px=500.0)
+    wide = build_cascade_figure(groups, plot_width_px=1500.0)
+    unknown = build_cascade_figure(groups)
+
+    def gap(fig) -> float:
+        return fig.layout.xaxis2.domain[0] - fig.layout.xaxis.domain[1]
+
+    label_px = narrow.layout.meta["label_px"]
+    assert narrow.layout.meta["measured_width"] and not unknown.layout.meta["measured_width"]
+    assert math.isclose(gap(narrow) * 500.0, label_px + 14, rel_tol=0.02) or gap(narrow) == 0.34 * 1.0
+    assert math.isclose(gap(wide) * 1500.0, label_px + 14, rel_tol=0.02)  # the same pixel gap on a wide plot ...
+    assert gap(wide) < gap(narrow)  # ... which is a smaller share of it
+    hm_narrow = build_heatmap_figure(groups, plot_width_px=500.0)
+    hm_wide = build_heatmap_figure(groups, plot_width_px=1500.0)
+    assert hm_wide.layout.xaxis2.domain[0] - hm_wide.layout.xaxis.domain[1] < hm_narrow.layout.xaxis2.domain[0] - hm_narrow.layout.xaxis.domain[1]

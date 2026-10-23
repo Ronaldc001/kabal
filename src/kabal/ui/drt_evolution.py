@@ -132,6 +132,8 @@ class EvolutionControls:
         self.last_gts: list[GroupTracks] = []
         self.last_params: dict[str, Any] = {}
         self.last_heatmap: list[dict[str, Any]] = []
+        #: Measured width (px) of the plot domain of the figure shown, when the owner knows it (sets the panel spacing)
+        self.plot_width_px: float | None = None
         self._suspend = False
         self._reset_handler: Callable[[], None] | None = None
 
@@ -267,7 +269,7 @@ class EvolutionControls:
         tau_min, tau_max, tau_msg = parse_tau_range(self.tau_min_input.value, self.tau_max_input.value)
         if v == "Cascade":
             norm = bool(self.normalize_chk.value)
-            fig = build_cascade_figure(groups, self.offset_input.value, show_peaks, show_grid, uirevision, norm, tau_min, tau_max)
+            fig = build_cascade_figure(groups, self.offset_input.value, show_peaks, show_grid, uirevision, norm, tau_min, tau_max, self.plot_width_px)
             step = cascade_step(groups, self.offset_input.value, norm, tau_min, tau_max)
             if norm:
                 note = f"Spectra in time order, earliest at the bottom. Each curve divided by its own maximum; offset {step:.3g} per spectrum."
@@ -279,7 +281,7 @@ class EvolutionControls:
             fig = build_heatmap_figure(
                 groups, x_mode=self.x_sel.value, true_spacing=true_sp, color_scale=self.color_sel.value,
                 normalize=bool(self.normalize_spec_chk.value), tau_min=tau_min, tau_max=tau_max,
-                show_peaks=show_peaks, show_grid=show_grid, uirevision=uirevision, collect=self.last_heatmap,
+                show_peaks=show_peaks, show_grid=show_grid, uirevision=uirevision, collect=self.last_heatmap, plot_width_px=self.plot_width_px,
             )  # fmt: skip
             meta = fig.layout.meta or {}
             fb = list(meta.get("ordinal_fallback") or []) if true_sp else []

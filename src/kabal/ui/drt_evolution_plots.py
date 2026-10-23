@@ -156,6 +156,7 @@ def build_cascade_figure(
     normalize: bool = False,
     tau_min: float | None = None,
     tau_max: float | None = None,
+    plot_width_px: float | None = None,
 ) -> go.Figure:
     """Stacked DRT curves, earliest at the bottom, one panel per group.
 
@@ -168,10 +169,16 @@ def build_cascade_figure(
     n_cols = len(groups)
     step = cascade_step(groups, offset, normalize, tau_min, tau_max)
     # the labels stand right of each panel: room for the longest one (~6.5 px per character), in the gap between panels
-    # and in the right margin (the figure is about 800 px wide in the Compare One plot)
-    label_px = int(6.5 * max((len(s.label) for g in groups for s in g.spectra), default=10)) + 14
+    # and in the right margin. ``plot_width_px`` is the measured width of the plot domain (all panels and gaps);
+    # without a measurement the figure is assumed to be about 800 px wide
+    # several panels: the label is the cycling position only (the E_dc suffix stays in the hover), so the gaps stay narrow
+    def _short(label: str) -> str:
+        return label.split(" · ")[0] if n_cols > 1 else label
+
+    label_px = int(6.5 * max((len(_short(s.label)) for g in groups for s in g.spectra), default=10)) + 14
     r_margin = max(150, label_px + 20)
-    spacing = min(0.34, (label_px + 14) / max(300.0, 800.0 - 25 - r_margin)) if n_cols > 1 else 0.0
+    avail = max(150.0, plot_width_px) if plot_width_px else max(300.0, 800.0 - 25 - r_margin)
+    spacing = min(0.34, (label_px + 14) / avail) if n_cols > 1 else 0.0
     fig = make_subplots(rows=1, cols=n_cols, shared_yaxes=False, horizontal_spacing=spacing,
                         subplot_titles=[g.name for g in groups] if n_cols > 1 else None)  # fmt: skip
     all_tau = [float(v) for g in groups for s in g.spectra if s.tau is not None for v in (np.min(s.tau), np.max(s.tau))]
@@ -225,7 +232,7 @@ def build_cascade_figure(
             fig.add_annotation(
                 x=1.0, xref=f"x{c if c > 1 else ''} domain", xanchor="left", xshift=8,
                 y=base, yref=f"y{c if c > 1 else ''}", yanchor="bottom", yshift=1,
-                text=s.label, showarrow=False, align="left",
+                text=_short(s.label), showarrow=False, align="left",
                 font={"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX, "color": color},
             )  # fmt: skip
     y_top = y_top * 1.08
@@ -243,7 +250,8 @@ def build_cascade_figure(
         )  # fmt: skip
     # no auto-expanding margins: in the two-panel layout Plotly pushed the bottom margin to ~300 px and squeezed the plots
     _layout(fig, uirevision, {"l": 25, "r": r_margin, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
-    fig.update_layout(meta={"offset": step, "normalized": normalize, "tau_window": [tau_min, tau_max]})
+    fig.update_layout(meta={"offset": step, "normalized": normalize, "tau_window": [tau_min, tau_max],
+                            "label_px": label_px, "plot_width_px": avail, "measured_width": bool(plot_width_px), "spacing": spacing})
     for a in fig.layout.annotations:
         if n_cols > 1 and a.text in {g.name for g in groups}:
             a.yshift = 56  # the panel title sits above the f_c axis (ticks + title)
@@ -317,6 +325,7 @@ def build_heatmap_figure(
     show_grid: bool = False,
     uirevision: Any = None,
     collect: list[dict[str, Any]] | None = None,
+    plot_width_px: float | None = None,
 ) -> go.Figure:
     """gamma(log10 tau) per spectrum column; discharge over charge, one column of panels per group.
 
@@ -345,9 +354,12 @@ def build_heatmap_figure(
     clipped_total = 0
     n_cols = len(groups)
     specs = [[{"secondary_y": True} for _ in range(n_cols)] for _ in range(2)]
+    # room for the f_c labels of one panel next to the tau labels of the next (~95 px); measured plot width if known
+    avail = max(150.0, plot_width_px) if plot_width_px else 800.0 - 65 - 150
+    spacing = min(0.3, 95.0 / avail) if n_cols > 1 else 0.0
     titles = [f"{(g.name + ' · ') if n_cols > 1 else ''}{d}" for d in DIRECTIONS for g in groups]
     fig = make_subplots(rows=2, cols=n_cols, specs=specs, subplot_titles=titles, shared_yaxes=False,
-                        vertical_spacing=0.14, horizontal_spacing=0.16 if n_cols > 1 else 0.0)  # room for the f_c labels of one panel next to the tau labels of the next  # fmt: skip
+                        vertical_spacing=0.14, horizontal_spacing=spacing)  # fmt: skip
 
     first = True
     fallback: list[str] = []  # panels drawn by order because their x values are not unique

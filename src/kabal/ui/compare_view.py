@@ -68,6 +68,7 @@ from kabal.ui.compare_drt import CompareDRTCard
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
 from kabal.ui.eis_prefs import load_marker_prefs
 from kabal.ui.experiment_view import create_plot_skeleton
+from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
     build_bode_figure,
@@ -746,6 +747,9 @@ class CompareView:
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._one_plot_loading = create_plot_skeleton("Rendering Plot...")
+        # measured width of the plot domain: the multi-panel DRT views choose their panel spacing from it
+        self._one_plot_probe = PlotSizeProbe(wrapper_class="kabal-one-plot-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self._one_plot_probe.param.watch(lambda e: self._on_one_plot_size(e.new), "size")
 
         # Build subcomponents
         self._init_shared_controls()
@@ -756,6 +760,16 @@ class CompareView:
     def panel(self) -> pn.Column:
         """Return root panel layout."""
         return self._main_column
+
+    def _on_one_plot_size(self, size: Any) -> None:
+        """The probe measured the One-plot figure: tell the DRT card (it redraws Cascade / Heatmap when the width changed)."""
+        try:
+            width = float(size[0])
+        except (TypeError, ValueError, IndexError):
+            return
+        drt = getattr(self, "_drt_cmp", None)
+        if width >= 150 and drt is not None:
+            run_busy(lambda: drt.set_plot_width(width), label="Fitting plot…")
 
     def load_eis_preferences(self) -> None:
         """Frequency-marker preferences saved with the project (defaults without one); call when the project is attached."""
@@ -1489,6 +1503,7 @@ class CompareView:
         shape_cls = "kabal-shape-1-1" if self.figure_shape == "1:1" else "kabal-shape-4-3"
         self._one_plot_wrapper = pn.Column(
             self._one_plot_pane,
+            self._one_plot_probe,
             sizing_mode="stretch_width",
             css_classes=["kabal-one-plot-wrapper", shape_cls],
             stylesheets=[ONE_PLOT_WRAPPER_CSS],

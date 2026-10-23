@@ -45,14 +45,17 @@ pytestmark = [pytest.mark.visual]
 SIZES = [(1280, 720), (1903, 960)]
 
 
-@pytest.fixture()
-def evo_server(tmp_path: Path) -> Generator[str, None, None]:
-    """App server with two synthetic cycling + PEIS experiments (7 spectra each); fresh per test."""
+def _serve_evo(tmp_path: Path, named: bool) -> Generator[str, None, None]:
+    """App server with two synthetic cycling + PEIS experiments (7 spectra each); ``named`` stores track names first."""
     db_file = tmp_path / "evo_visual.batdb"
     db = ProjectDatabase.create_new(db_file)
     catalog = CatalogManager(db)
     create_evolution_experiment(catalog, "EXP-EVO-A", "Cell EVO A", drift=0.08)
     create_evolution_experiment(catalog, "EXP-EVO-B", "Cell EVO B", drift=0.15, r_scale=1.3)
+    if named:
+        # the slow synthetic peak sits at tau ~ 0.035 s (A) and ~ 0.04 s (B): log10 ~ -1.4, inside the +-0.25 decade band
+        catalog.set_drt_track_name("EXP-EVO-A", -1.4, "SE bulk")
+        catalog.set_drt_track_name("EXP-EVO-B", -1.4, "se bulk ")
     db.set_meta("last_viewed_experiment_id", "EXP-EVO-A")
     db.close()
     port = _free_port()
@@ -69,6 +72,18 @@ def evo_server(tmp_path: Path) -> Generator[str, None, None]:
             server.stop()
             if hasattr(server, "join"):
                 server.join(timeout=3.0)
+
+
+@pytest.fixture()
+def evo_server(tmp_path: Path) -> Generator[str, None, None]:
+    """Two synthetic experiments, no track names; fresh per test."""
+    yield from _serve_evo(tmp_path, named=False)
+
+
+@pytest.fixture()
+def evo_server_named(tmp_path: Path) -> Generator[str, None, None]:
+    """The same two experiments with the slow track already named in both (stored per experiment)."""
+    yield from _serve_evo(tmp_path, named=True)
 
 
 def _suffix(size: tuple[int, int]) -> str:
@@ -395,24 +410,38 @@ def _cmp_plot_fills_card(page: Page, what: str) -> None:
         raise AssertionError(f"{exc}; facts: {last}") from exc
 
 
-def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_server: str) -> None:
-    """Compare One plot DRT: cascade panels and heatmap grid per experiment; tracks matched by name across experiments."""
-    # name the slowest track of each experiment in the Experiment view (stored per experiment)
-    page.set_viewport_size({"width": 1903, "height": 960})
-    for name, label in (("Cell EVO A", "SE bulk"), ("Cell EVO B", "se bulk ")):
-        _open_experiment(page, evo_server, name)
-        _open_ws(page, "drt")
-        _compute_drt(page)
-        _select_view(page, "Peak tracking")
-        _wait_for(page, lambda: _track_inputs(page).count() or None, "tracks")
-        # the slowest discharge track is the last "Discharge ..." entry of the track list
-        slowest = page.locator(f"{SIDE} .kabal-track-name:has-text('Discharge')").last.locator("input")
-        slowest.fill(label)
-        slowest.press("Enter")
-        _wait_for(page, lambda: _fig(page, "gd => gd.data.some(t => t.name && t.name.toLowerCase().startsWith('se bulk'))") or None, "name drawn")
-        _close_with_escape(page)
+class _Marks:
+    """Wall-clock marks of the steps of a long visual test; printed (pytest -s) so slow steps can be found."""
 
+    def __init__(self) -> None:
+        self.t0 = self.last = time.perf_counter()
+        self.rows: list[tuple[str, float]] = []
+
+    def mark(self, what: str) -> None:
+        now = time.perf_counter()
+        self.rows.append((what, now - self.last))
+        self.last = now
+
+    def report(self, title: str) -> None:
+        total = time.perf_counter() - self.t0
+        lines = [f"[timing] {title}: total {total:.1f} s"]
+        lines += [f"[timing]   {w:<46s} {d:6.1f} s" for w, d in self.rows]
+        print("\n" + "\n".join(lines))
+
+
+def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_server_named: str) -> None:
+    """Compare One plot DRT: cascade panels and heatmap grid per experiment; tracks matched by name across experiments."""
+    marks = _Marks()
+    try:
+        _compare_evolution_steps(page, evo_server_named, marks)
+    finally:
+        marks.report("compare evolution test")
+
+
+def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None:
+    # the slow track is named in both experiments by the fixture; naming through the UI is covered by the tracking test
     card = _compare_drt(page, evo_server)
+    marks.mark("Compare: open, One plot, DRT, Compute (14 spectra)")
     plot = _cmp_plot(page)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
 
@@ -423,6 +452,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
     titles = plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t === 'Cell EVO A' || t === 'Cell EVO B')")
     assert titles == ["Cell EVO A", "Cell EVO B"]
     page.screenshot(path=str(ARTIFACTS / "drt_compare_cascade.png"))
+    marks.mark("Compare: Cascade view + checks + PNG")
 
     _cmp_view(page, card, "Heatmap")
     n_hm = _wait_for(page, lambda: plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") or None, "compare heatmaps")
@@ -433,6 +463,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
     chk = card.locator(".kabal-same-lambda input[type='checkbox']").first
     assert chk.is_checked() and chk.is_disabled()
     page.screenshot(path=str(ARTIFACTS / "drt_compare_heatmap.png"))
+    marks.mark("Compare: Heatmap view + checks + PNG")
 
     _cmp_view(page, card, "Peak tracking")
     series = _wait_for(
@@ -446,6 +477,7 @@ def test_visual_compare_one_plot_cascade_heatmap_and_tracking(page: Page, evo_se
     assert "<b>SE bulk</b>" in panel_titles, panel_titles  # case-insensitive, trimmed match of "se bulk "
     expect(card.get_by_text("unnamed tracks are not matched", exact=False).first).to_be_visible()
     page.screenshot(path=str(ARTIFACTS / "drt_compare_tracking.png"))
+    marks.mark("Compare: Peak tracking view + checks + PNG")
     card.locator("select").filter(has_text="Per experiment").first.select_option("Per experiment")
     _wait_idle(page)
     per = _wait_for(page, lambda: plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t && t.includes('Cell EVO'))") or None, "per experiment")

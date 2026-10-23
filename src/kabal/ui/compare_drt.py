@@ -131,6 +131,15 @@ class CompareDRTCard:
         """Figure of the One-plot DRT: the overlay, or the chosen evolution view (None when not computed)."""
         return self.fig if self.evo.is_overlay else self.evo_fig
 
+    def set_plot_width(self, width_px: float) -> None:
+        """The measured width of the plot domain of the One-plot figure: redraw the multi-panel views with matching spacing."""
+        old = self.evo.plot_width_px
+        if old is not None and abs(old - width_px) <= 2:
+            return
+        self.evo.plot_width_px = float(width_px)
+        if self.where == "one" and self.evo.view in ("Cascade", "Heatmap") and self.entries:
+            self._redraw()
+
     def _on_evo_change(self) -> None:
         """The view or one of its options changed."""
         need = self.evo.needs_same_lambda
