@@ -34,10 +34,13 @@ def absolute_spectrum_start_times(catalog: Any, exp_meta: dict[str, Any], specs:
     """Absolute start time (s) of each spectrum: member time offset + spectrum time within its dataset."""
     time_offsets = {m["dataset_id"]: float(m.get("time_offset_s") or 0.0) for m in members}
     out: dict[str, float] = {}
+    datasets: dict[str, Any] = {}  # all spectra of a dataset share its row: fetched once, not once per spectrum
     for s in specs:
         offset = time_offsets.get(s.dataset_id, 0.0)
         if offset == 0.0 and catalog is not None:
-            ds = catalog.get_dataset(s.dataset_id)
+            if s.dataset_id not in datasets:
+                datasets[s.dataset_id] = catalog.get_dataset(s.dataset_id)
+            ds = datasets[s.dataset_id]
             if ds and ds.get("header_extra"):
                 hx = ds["header_extra"]
                 m_dt_str = hx.get("started") or hx.get("acquisition_started_on") or hx.get("timestamp")

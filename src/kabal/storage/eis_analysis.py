@@ -22,10 +22,12 @@ import threading
 from dataclasses import dataclass, field
 
 import numpy as np
+import pandas as pd
 
 from kabal.core.analysis import engine
 from kabal.core.analysis.drt import DEFAULT_N_LAMBDAS, DRTResult
 from kabal.core.analysis.lin_kk import DEFAULT_C, KKResult
+from kabal.core.analysis.memo import LRUMemo
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,12 @@ class DRTEntry:
     params: dict = field(default_factory=dict)
 
 
+#: Lin-KK results shared by every service of the process (the Experiment view and the Compare view each own one):
+#: key = SHA-256 of the exact arrays fitted + backend + its version + the fit parameters, so equal data is fitted once
+#: and a re-imported or edited spectrum (other bytes) can never get an old result. Results are never modified.
+_KK_SHARED = LRUMemo(256)
+
+
 class EISAnalysisService:
     """Lin-KK and DRT for the spectra of a project, with caching."""
 
@@ -92,6 +100,7 @@ class EISAnalysisService:
         self.backend = backend
         self._lock = threading.RLock()
         self._arrays: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._points: dict[str, pd.DataFrame] = {}
         self._kk: dict[tuple, KKResult] = {}
 
     # ------------------------------------------------------------------ input / Lin-KK
@@ -102,19 +111,34 @@ class EISAnalysisService:
             hit = self._arrays.get(spectrum_id)
         if hit is not None:
             return hit
-        arr = engine.spectrum_arrays(self.catalog.get_eis_points(spectrum_id))
+        arr = engine.spectrum_arrays(self.points(spectrum_id))
         with self._lock:
             self._arrays[spectrum_id] = arr
         return arr
+
+    def points(self, spectrum_id: str) -> pd.DataFrame:
+        """The points of a spectrum (``catalog.get_eis_points``), read once per service and handed out as copies.
+
+        Same lifetime as the arrays: ``invalidate`` forgets them (re-import, edit).
+        """
+        with self._lock:
+            hit = self._points.get(spectrum_id)
+        if hit is None:
+            hit = self.catalog.get_eis_points(spectrum_id)
+            with self._lock:
+                self._points[spectrum_id] = hit
+        return hit.copy()
 
     def invalidate(self, spectrum_id: str | None = None) -> None:
         """Forget memoised arrays / Lin-KK results (e.g. after a re-import)."""
         with self._lock:
             if spectrum_id is None:
                 self._arrays.clear()
+                self._points.clear()
                 self._kk.clear()
             else:
                 self._arrays.pop(spectrum_id, None)
+                self._points.pop(spectrum_id, None)
                 for key in [k for k in self._kk if k[0] == spectrum_id]:
                     del self._kk[key]
 
@@ -126,7 +150,11 @@ class EISAnalysisService:
         if hit is not None:
             return hit
         f, z_re, z_im = self.arrays(spectrum_id)
-        res = engine.run_kk(f, z_re, z_im, backend=self.backend, c=opts.c, fit_type=opts.fit_type, c0_mode=opts.c0_mode)
+        shared_key = (engine.arrays_digest(f, z_re, z_im), self.backend, engine.get_backend(self.backend).version, *opts.kk_key())
+        res = _KK_SHARED.peek(shared_key)
+        if res is None:
+            res = engine.run_kk(f, z_re, z_im, backend=self.backend, c=opts.c, fit_type=opts.fit_type, c0_mode=opts.c0_mode)
+            _KK_SHARED.put(shared_key, res)
         with self._lock:
             self._kk[key] = res
         return res
@@ -140,7 +168,7 @@ class EISAnalysisService:
 
         ``flag_mask`` is None when flagged points were removed. Raises on a failed Lin-KK.
         """
-        df = self.catalog.get_eis_points(spectrum_id)
+        df = self.points(spectrum_id)
         kk = self.kk(spectrum_id, opts)
         flags = ~kk.pass_mask(opts.threshold_pct)
         if len(flags) != len(df):

@@ -2581,12 +2581,16 @@ class ExperimentView:
 
         spectra_data: list[dict[str, Any]] = []
         has_zero_idx = any(sp.spectrum_index == 0 for sp in self.eis_spectra)
+        eis_svc = self._ensure_eis_service()  # reads each spectrum's points once for the plot and the Lin-KK
+        datasets: dict[str, Any] = {}  # the spectra of a dataset share its row: fetched once
         for s in chosen_specs:
-            df_pts = self.catalog.get_eis_points(s.spectrum_id)
+            df_pts = eis_svc.points(s.spectrum_id) if eis_svc is not None else self.catalog.get_eis_points(s.spectrum_id)
             if df_pts is None or df_pts.empty:
                 continue
 
-            ds = self.catalog.get_dataset(s.dataset_id)
+            if s.dataset_id not in datasets:
+                datasets[s.dataset_id] = self.catalog.get_dataset(s.dataset_id)
+            ds = datasets[s.dataset_id]
             step_str = ""
             if ds and ds.get("source_filename"):
                 fn_meta = extract_filename_metadata(ds["source_filename"])

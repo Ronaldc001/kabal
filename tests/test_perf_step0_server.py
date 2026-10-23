@@ -105,8 +105,10 @@ def _callers_text(title: str, p: Any) -> str:
     out = []
     for what, rx in (("copy.deepcopy", r"copy\.py:\d+\(deepcopy\)"), ("compute_cycle_summary", r"\(compute_cycle_summary\)"),
                      ("compute_active_current_mask", r"\(compute_active_current_mask\)"), ("log_plotly_figure_metrics", r"\(log_plotly_figure_metrics\)"),
-                     ("go.Figure/Scatter constructors", r"plotly/basedatatypes\.py:\d+\(__init__\)")):  # fmt: skip
-        rows = [(f"{c * 1e3:9.1f}", n, k[:100]) for k, n, c in callers_of(p, rx, 4)]
+                     ("go.Figure/Scatter constructors", r"plotly/basedatatypes\.py:\d+\(__init__\)"),
+                     ("catalog.get_experiment_members", r"catalog\.py:\d+\(get_experiment_members\)"), ("catalog.get_experiment", r"catalog\.py:\d+\(get_experiment\)"),
+                     ("catalog.get_dataset", r"catalog\.py:\d+\(get_dataset\)"), ("catalog.get_eis_points", r"catalog\.py:\d+\(get_eis_points\)")):  # fmt: skip
+        rows = [(f"{c * 1e3:9.1f}", n, k[:100]) for k, n, c in callers_of(p, rx, 6)]
         if rows:
             out.append(fmt_table(f"{title}: who calls {what} (cumulative ms attributed to each caller)", rows, ("cum ms", "calls", "caller")))
     return "\n".join(out)
