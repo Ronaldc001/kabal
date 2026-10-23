@@ -119,6 +119,34 @@ def _controls_inside_side(page: Page, locators: list[str]) -> None:
         _inside(box, side_box, loc)
 
 
+_OVERLAP_JS = """(sideSel) => {
+    const deep = (root, sel) => { const res = []; const walk = (r) => { for (const el of r.querySelectorAll(sel)) res.push(el);
+        for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); } }; walk(root); return res; };
+    const side = deep(document, sideSel)[0];
+    const scope = side.shadowRoot || side;
+    const bad = [];
+    for (const sel of ['.kabal-drt-controls', '.kabal-evo-controls', '.kabal-track-list']) {
+        const host = deep(scope, sel)[0];
+        if (!host) { bad.push(sel + ': not found'); continue; }
+        const kids = Array.from((host.shadowRoot || host).children).filter(c => !['STYLE', 'LINK'].includes(c.tagName) && getComputedStyle(c).display !== 'none');
+        let prev = null;
+        for (const c of kids) {
+            const r = c.getBoundingClientRect();
+            if (r.height === 0) continue;
+            if (prev && r.top < prev.bottom - 1) bad.push(sel + ': ' + c.className.toString().slice(0, 40) + ' starts at ' + Math.round(r.top) + ' above the end ' + Math.round(prev.bottom) + ' of the previous widget');
+            prev = r;
+        }
+    }
+    return bad;
+}"""
+
+
+def _no_overlap_in_side_panel(page: Page) -> None:
+    """Every widget of the DRT / evolution / track sections starts below the end of the previous one."""
+    bad = page.evaluate(_OVERLAP_JS, SIDE)
+    assert not bad, f"widgets drawn on top of each other in the side panel: {bad}"
+
+
 def _no_page_scroll(page: Page) -> None:
     sizes = page.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth, document.documentElement.scrollHeight, window.innerHeight]")
     assert sizes[0] <= sizes[1] + 1 and sizes[2] <= sizes[3] + 1, f"page scrolls: {sizes}"
@@ -161,6 +189,7 @@ def test_visual_cascade_view(page: Page, evo_server: str, size: tuple[int, int])
     off.press("Enter")
     _wait_for(page, lambda: [a["y"] for a in _fig(page, _ANN_JS) if a["text"] and a["text"].startswith("After discharge 1")] == [4.0] or None, "offset applied")
     _controls_inside_side(page, [".kabal-evo-controls select", ".kabal-evo-controls input:visible"])
+    _no_overlap_in_side_panel(page)
     _plot_inside_wrapper(page)
     _no_page_scroll(page)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -212,6 +241,7 @@ def test_visual_heatmap_view(page: Page, evo_server: str, size: tuple[int, int])
     assert rng["fc"] and all(r[0] > r[1] for r in rng["fc"]), rng
     expect(side.get_by_text("Column spacing is by order", exact=False)).to_have_count(0)
     _controls_inside_side(page, [".kabal-evo-controls select", ".kabal-true-spacing", ".kabal-same-lambda"])
+    _no_overlap_in_side_panel(page)
     _plot_inside_wrapper(page)
     _no_page_scroll(page)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -261,11 +291,14 @@ def test_visual_tracking_view(page: Page, evo_server: str, size: tuple[int, int]
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / f"drt_tracking{_suffix(size)}.png"))
     # exports: combined csv with the header and the name; per-track zip
+    _no_overlap_in_side_panel(page)
     with page.expect_download(timeout=15000) as dl:
         page.locator(f"{SIDE} button:has-text('Export tracks CSV')").first.click()
     text = Path(dl.value.path()).read_text(encoding="utf-8")
     assert text.startswith("# Kabal DRT peak tracks export") and ",SE bulk," in text and "# lambda_used:" in text
     assert "tracks.csv" in dl.value.suggested_filename
+    page.locator(f"{SIDE} button:has-text('per track')").first.scroll_into_view_if_needed()
+    page.screenshot(path=str(ARTIFACTS / f"drt_tracking_exports{_suffix(size)}.png"))
     with page.expect_download(timeout=15000) as dl2:
         page.locator(f"{SIDE} button:has-text('per track')").first.click()
     assert dl2.value.suggested_filename.endswith("_tracks_per_track.zip")

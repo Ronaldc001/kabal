@@ -254,7 +254,7 @@ class DRTCard:
             self.exports.row,
             sizing_mode="stretch_width",
             css_classes=["kabal-drt-controls"],
-            styles={"gap": "10px", "min-width": "0"},
+            styles={"gap": "10px", "min-width": "0", "flex-shrink": "0", "max-height": "none"},
             margin=0,
         )  # fmt: skip
 

@@ -55,6 +55,12 @@ SAME_LAMBDA_REQUIRED_NOTE = (
 )
 MATCH_MODES = ["Match by name", "Per experiment"]
 _SMALL = "font-size:12px; color:#5b5e64;"
+#: The side panel is a scrolling flex column: without this its sections shrink and overlap the next widget.
+#: Panel gives every Column ``max-height: 100%``, which caps a long section at the panel height and draws its overflow
+#: on top of the next widget: sections that can be long must not be capped.
+NO_SHRINK = {"flex-shrink": "0", "max-height": "none"}
+#: A track's label is a long line of facts: let it wrap instead of being cut off.
+TRACK_LABEL_CSS = ":host label, label { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.25; font-size: 12px; }"
 
 
 def _esc(text: str) -> str:
@@ -155,7 +161,7 @@ class EvolutionControls:
                                              sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
         self.match_sel = pn.widgets.Select(name="Tracks", options=MATCH_MODES, value=MATCH_MODES[0], width=150, margin=0, visible=compare)
         self.only_dir_chk = pn.widgets.Checkbox(name="Rename applies to this direction only", value=False, margin=(4, 0, 0, 0), visible=not compare)
-        self.track_box = pn.Column(sizing_mode="stretch_width", styles={"gap": "6px", "min-width": "0"}, margin=0, css_classes=["kabal-track-list"])
+        self.track_box = pn.Column(sizing_mode="stretch_width", styles={"gap": "6px", "min-width": "0", **NO_SHRINK}, margin=0, css_classes=["kabal-track-list"])
         self.reset_names_btn = pn.widgets.Button(name="Reset track names", button_type="light", sizing_mode="stretch_width", margin=0, visible=not compare)
         self.tracks_btn = pn.widgets.FileDownload(label="Export tracks CSV", filename="tracks.csv", callback=lambda: self._payload(False),
                                                   button_type="default", sizing_mode="stretch_width", disabled=True, margin=0)  # fmt: skip
@@ -165,10 +171,10 @@ class EvolutionControls:
         self._stem = "kabal"
 
         head = "font-size:13px; font-weight:600; color:#1c1d1f;"
-        self.section_cascade = pn.Column(self.offset_input, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, margin=0, visible=False)
+        self.section_cascade = pn.Column(self.offset_input, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False)
         self.section_heatmap = pn.Column(
             self.x_sel, self.true_spacing_chk, self.color_sel, self.shared_scale_chk,
-            sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, margin=0, visible=False,
+            sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False,
         )  # fmt: skip
         self.section_tracking = pn.Column(
             pn.Row(self.track_x_sel, self.y_sel, sizing_mode="stretch_width", styles={"gap": "8px"}, margin=0),
@@ -178,10 +184,10 @@ class EvolutionControls:
             self.only_dir_chk,
             pn.pane.HTML(f"<div style='{head}'>Tracks</div>", margin=0, visible=not compare),
             self.track_box, self.reset_names_btn, self.tracks_btn, self.tracks_zip_btn,
-            sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, margin=0, visible=False,
+            sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False,
         )  # fmt: skip
         self.controls = pn.Column(self.view_sel, self.lambda_note, self.section_cascade, self.section_heatmap, self.section_tracking, self.note,
-                                  sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, margin=0, css_classes=["kabal-evo-controls"])  # fmt: skip
+                                  sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, css_classes=["kabal-evo-controls"])  # fmt: skip
 
         self.view_sel.param.watch(self._view_changed, "value")
         self.reset_names_btn.on_click(lambda _e: self._reset())
@@ -328,7 +334,7 @@ class EvolutionControls:
                     ti = pn.widgets.TextInput(
                         name=label, value=band.name if band else "", placeholder=f"T{t.track_id}",
                         sizing_mode="stretch_width", margin=0, css_classes=["kabal-track-name"],
-                        styles={"opacity": "0.55"} if faded else {},
+                        styles={"opacity": "0.55"} if faded else {}, stylesheets=[TRACK_LABEL_CSS],
                     )  # fmt: skip
                     ti.param.watch(self._make_watcher(gt.group.experiment_id, d, t, band), "value")
                     rows.append(ti)
