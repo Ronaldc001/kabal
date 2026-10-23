@@ -142,7 +142,7 @@ class EvolutionControls:
         )
 
         # cascade
-        self.offset_input = pn.widgets.FloatInput(name="Offset (Ω, empty = auto)", value=None, start=0.0, step=1.0,
+        self.offset_input = pn.widgets.FloatInput(name="Offset (Ω, empty = auto)", value=None, start=0.0, step=1.0, css_classes=["kabal-offset"],
                                                   sizing_mode="stretch_width" if not compare else None, width=170 if compare else None, margin=0)  # fmt: skip
         # heatmap + tracking x axis
         self.x_sel = pn.widgets.Select(name="x axis", options=list(X_MODES), value="Cycle",

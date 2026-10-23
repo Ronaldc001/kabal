@@ -711,6 +711,10 @@ class ExperimentView:
     def set_catalog(self, catalog: CatalogManager | None) -> None:
         """Update the active catalog manager."""
         self.catalog = catalog
+        try:
+            self.eis_filter = self._load_eis_filter() if catalog else SpectrumFilter()  # saved per project
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Could not load the EIS spectrum filter: %s", e)
         self.refresh()
 
     def set_active_experiment(self, exp_id: str | None) -> None:

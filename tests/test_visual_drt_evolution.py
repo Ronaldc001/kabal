@@ -184,7 +184,7 @@ def test_visual_cascade_view(page: Page, evo_server: str, size: tuple[int, int])
     side = page.locator(SIDE).first
     expect(side.get_by_text("earliest at the bottom").first).to_be_visible()
     # the offset control: a value spreads the curves exactly by it
-    off = page.locator(f"{SIDE} .kabal-evo-controls input:visible").first
+    off = page.locator(f"{SIDE} .kabal-offset input").first
     off.fill("4")
     off.press("Enter")
     _wait_for(page, lambda: [a["y"] for a in _fig(page, _ANN_JS) if a["text"] and a["text"].startswith("After discharge 1")] == [4.0] or None, "offset applied")

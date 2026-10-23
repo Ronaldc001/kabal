@@ -250,15 +250,22 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(page: Page, drt_s
         assert card.locator(f"button:has-text('{absent}')").count() == 0, f"unexpected control {absent!r} in the normal card"
         _not_see(card, absent, exact=False)
 
-    # minimal controls on the first row, in order: spectra [All|One|Pick...] ... Expand
-    wanted = ["All", "One", "Pick...", "Expand"]
+    # Phase 9b.3: the card has no spectrum selector of its own; the first row is what it shows (it follows Cycles /
+    # Direction) on the left and Expand on the right
+    for gone in ("All", "One", "Pick..."):
+        assert card.locator(f"button:has-text('{gone}')").count() == 0, f"the card must not have its own {gone!r} selector"
+    sel_label = card.locator(".kabal-eis-card-selection").first
+    expect(sel_label).to_be_visible()
+    sel_text = str(sel_label.evaluate("e => Array.from((e.shadowRoot || e).children).filter(c => !['STYLE', 'LINK'].includes(c.tagName)).map(c => c.textContent || '').join('').trim()"))
+    assert "spectra" in sel_text and "all cycles" in sel_text, sel_text
+    wanted = ["Expand"]
     boxes = {text: card.locator(f"button:has-text('{text}')").first.bounding_box() for text in wanted}
+    boxes["status"] = sel_label.bounding_box()
     assert all(b is not None for b in boxes.values()), boxes
-    ref = boxes["All"]
+    ref = boxes["status"]
     for name, b in boxes.items():
         assert b["y"] < ref["y"] + ref["height"] and b["y"] + b["height"] > ref["y"], f"{name} is not on the first row at {size}: {boxes}"
-    order = [boxes[x]["x"] for x in wanted]
-    assert order == sorted(order), f"unexpected control order {order}"
+    assert boxes["status"]["x"] < boxes["Expand"]["x"], f"unexpected control order {boxes}"
     cb = card.bounding_box()
     assert cb is not None
     for text, bb in boxes.items():
@@ -278,7 +285,7 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(page: Page, drt_s
     assert drt_txt == "DRT: not computed", drt_txt
     kb, db = kk.bounding_box(), drt.bounding_box()
     assert kb and db and abs(kb["y"] - db["y"]) <= 6, f"status is not one line: {kb} {db}"
-    assert kb["y"] > boxes["All"]["y"] + boxes["All"]["height"] - 2, "status line must sit below the controls"
+    assert kb["y"] > boxes["status"]["y"] + boxes["status"]["height"] - 2, "status line must sit below the controls"
 
     # Nyquist legend is inside the plot area, not above it
     geo = card.locator(".js-plotly-plot").first.evaluate(

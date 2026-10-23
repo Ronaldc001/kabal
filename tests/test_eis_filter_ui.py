@@ -146,3 +146,20 @@ def test_potential_window_and_combination_with_selection_and_persistence(tmp_pat
         assert view2.eis_filter.mode == "Potential window" and view2.eis_filter.target_V == 1.25 and view2.eis_filter.tol_V == 0.4
     finally:
         db.close()
+
+
+def test_filter_is_loaded_when_the_project_is_attached_later(tmp_path: Path) -> None:
+    """The app creates the view first and attaches the project afterwards: the saved filter must still be found."""
+    db, catalog, _view, _ = _setup(tmp_path)
+    try:
+        catalog.set_meta("eis_filter_mode", "Potential window")
+        catalog.set_meta("eis_filter_target_V", "1.25")
+        catalog.set_meta("eis_filter_tol_V", "0.4")
+        late = ExperimentView(catalog=None)
+        assert late.eis_filter.mode == "All"
+        late.set_catalog(catalog)
+        assert (late.eis_filter.mode, late.eis_filter.target_V, late.eis_filter.tol_V) == ("Potential window", 1.25, 0.4)
+        late.set_catalog(None)
+        assert late.eis_filter.mode == "All"
+    finally:
+        db.close()
