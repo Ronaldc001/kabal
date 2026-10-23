@@ -15,10 +15,29 @@ Per PRD Section 9 and Phase 8 specifications:
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
 from kabal.core.model import CURRENT_COL, HALF_CYCLE_COL, STEP_TYPE_COL
+
+_REST_RE = re.compile("rest|ocv")
+_CV_RE = re.compile("cv")
+
+
+def _step_type_matches(step_types: pd.Series, pattern: re.Pattern[str]) -> np.ndarray:
+    """True where the lower-cased ``step_type`` text matches ``pattern`` (a search, like ``str.contains``).
+
+    The distinct step types of a segment are few (a handful of instrument modes), so each distinct text is matched
+    once and the answer is looked up per row: the former per-row regex over hundreds of thousands of strings was the
+    main cost of the mask. A missing step type matches nothing.
+    """
+    codes, uniques = pd.factorize(step_types, use_na_sentinel=False)
+    table = np.fromiter(
+        (False if pd.isna(u) else pattern.search(str(u).lower()) is not None for u in uniques), dtype=bool, count=len(uniques)
+    )
+    return table[codes]
 
 
 def _compute_single_segment_mask(
@@ -51,8 +70,7 @@ def _compute_single_segment_mask(
     # If instrument step_type is available, also refine candidates using non-rest points
     not_rest = None
     if STEP_TYPE_COL in df_segment.columns:
-        st_series = df_segment[STEP_TYPE_COL].astype(str).str.lower()
-        not_rest = ~st_series.str.contains("rest|ocv", regex=True).to_numpy()
+        not_rest = ~_step_type_matches(df_segment[STEP_TYPE_COL], _REST_RE)
         candidate_mask = candidate_mask & not_rest
 
     candidate_curr = abs_curr[candidate_mask]
@@ -73,8 +91,7 @@ def _compute_single_segment_mask(
         active_mask = active_mask & not_rest
 
     if exclude_cv and STEP_TYPE_COL in df_segment.columns:
-        st_series = df_segment[STEP_TYPE_COL].astype(str).str.lower()
-        not_cv = ~st_series.str.contains("cv", regex=True).to_numpy()
+        not_cv = ~_step_type_matches(df_segment[STEP_TYPE_COL], _CV_RE)
         active_mask = active_mask & not_cv
 
     return active_mask
