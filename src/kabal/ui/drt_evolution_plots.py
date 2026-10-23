@@ -167,7 +167,12 @@ def build_cascade_figure(
         return message_figure("Compute the DRT to draw the cascade.")
     n_cols = len(groups)
     step = cascade_step(groups, offset, normalize, tau_min, tau_max)
-    fig = make_subplots(rows=1, cols=n_cols, shared_yaxes=False, horizontal_spacing=0.2 if n_cols > 1 else 0.0,
+    # the labels stand right of each panel: room for the longest one (~6.5 px per character), in the gap between panels
+    # and in the right margin (the figure is about 800 px wide in the Compare One plot)
+    label_px = int(6.5 * max((len(s.label) for g in groups for s in g.spectra), default=10)) + 14
+    r_margin = max(150, label_px + 20)
+    spacing = min(0.34, (label_px + 14) / max(300.0, 800.0 - 25 - r_margin)) if n_cols > 1 else 0.0
+    fig = make_subplots(rows=1, cols=n_cols, shared_yaxes=False, horizontal_spacing=spacing,
                         subplot_titles=[g.name for g in groups] if n_cols > 1 else None)  # fmt: skip
     all_tau = [float(v) for g in groups for s in g.spectra if s.tau is not None for v in (np.min(s.tau), np.max(s.tau))]
     lo, hi = log10_window(all_tau, tau_min, tau_max)
@@ -237,12 +242,14 @@ def build_cascade_figure(
             row=1, col=c,
         )  # fmt: skip
     # no auto-expanding margins: in the two-panel layout Plotly pushed the bottom margin to ~300 px and squeezed the plots
-    _layout(fig, uirevision, {"l": 25, "r": 190, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
+    _layout(fig, uirevision, {"l": 25, "r": r_margin, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
     fig.update_layout(meta={"offset": step, "normalized": normalize, "tau_window": [tau_min, tau_max]})
     for a in fig.layout.annotations:
         if n_cols > 1 and a.text in {g.name for g in groups}:
-            a.yshift = 44  # the panel title sits above the f_c axis title
+            a.yshift = 56  # the panel title sits above the f_c axis (ticks + title)
     fc_ticks = _fc_ticks(x_range)
+    if n_cols > 1:
+        fc_ticks = fc_ticks[::2]  # narrow panels: every other tick, horizontal labels (rotated ones collided with the panel title)
     for c in range(1, n_cols + 1):
         fig.update_xaxes(**_axis_fixed(show_grid, type="log", range=x_range, mirror=False), row=1, col=c)
         _x_title_annotation(fig, c, "τ (s)")
@@ -258,7 +265,7 @@ def build_cascade_figure(
             f"xaxis{n_cols + c}": {
                 **_axis_fixed(False, type="log", range=x_range, mirror=False, title={**_title("f<sub>c</sub> (Hz)"), "standoff": 6}),
                 "automargin": False, "anchor": f"y{c if c > 1 else ''}",
-                "overlaying": ref, "matches": ref, "side": "top", "showgrid": False, "tickmode": "array",
+                "overlaying": ref, "matches": ref, "side": "top", "showgrid": False, "tickmode": "array", "tickangle": 0,
                 "tickvals": [t for t, _ in fc_ticks], "ticktext": [lbl for _, lbl in fc_ticks],
             }
         })  # fmt: skip
@@ -339,7 +346,7 @@ def build_heatmap_figure(
     specs = [[{"secondary_y": True} for _ in range(n_cols)] for _ in range(2)]
     titles = [f"{(g.name + ' · ') if n_cols > 1 else ''}{d}" for d in DIRECTIONS for g in groups]
     fig = make_subplots(rows=2, cols=n_cols, specs=specs, subplot_titles=titles, shared_yaxes=False,
-                        vertical_spacing=0.14, horizontal_spacing=0.08 if n_cols > 1 else 0.0)  # fmt: skip
+                        vertical_spacing=0.14, horizontal_spacing=0.16 if n_cols > 1 else 0.0)  # room for the f_c labels of one panel next to the tau labels of the next  # fmt: skip
 
     first = True
     fallback: list[str] = []  # panels drawn by order because their x values are not unique
@@ -363,7 +370,7 @@ def build_heatmap_figure(
         clipped_total += scaled.clipped_cells
         labels = np.array([[s.label for s in ordered]] * len(grid), dtype=object)
         colorbar: dict[str, Any] = {
-            "title": {"text": "γ / γ<sub>max</sub>" if normalize else "γ (Ω)", "font": {"family": PLOT_FONT_FAMILY, "size": 12}},
+            "title": {"text": "γ / γ<sub>max</sub>" if normalize else "γ (Ω)", "side": "right", "font": {"family": PLOT_FONT_FAMILY, "size": 12}},
             "thickness": 12, "len": 0.9, "xref": "container", "x": 1.0, "xanchor": "right",
             "tickmode": "array", "tickvals": scaled.tickvals, "ticktext": scaled.ticktext,
         }  # fmt: skip
