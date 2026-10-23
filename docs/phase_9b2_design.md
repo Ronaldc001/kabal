@@ -304,3 +304,12 @@ Unit: `test_drt_tracking.py` (synthetic series with known moving peaks: drift in
 ### 9.5 Limits
 
 Track names are matched by tau band (+-0.25 decade of the median log10 tau of the track), so a track that drifts far or splits can lose its name; "Reset track names" clears them. The tracking parameters (gate, gap tolerance, fade share) are session state and are written into the exports. Compare does not edit names. The Peaks checkbox applies to Cascade and Heatmap; Sensitivity only to the Overlay of one spectrum.
+
+## 10. Phase 9b.3 changes (display options and spectrum selection)
+
+- **Spectrum filter** (`core/analysis/eis_select.py`, tests `test_eis_select.py`, `test_eis_filter_ui.py`): see PRD section 11.1.1. The filter (All | Before cycling | After discharge | After charge | Potential window) applies to every EIS tab including Cascade, Heatmap and Peak tracking; filter first, then All / One / Pick.
+- **Compact EIS card** has no selector of its own; it follows Cycles and Direction (`card_spectra`, status line from `card_status_text`).
+- **Cascade** (`core/analysis/drt_display.py`): the automatic offset (0.6 x the largest curve maximum) ignores the near-measurement-limit ends of the curves (same band as the `near_limit` flag of a peak: f_c within half a decade of the measured f_max / f_min), and so does the y range; "Normalize each curve" divides each curve by its own maximum in that valid band (offset 0.6); tau min / tau max crop the tau axis; curve labels stand right of the plot area in the colour of their curve (annotations at x = 1 of the plot domain, never over a curve). In the two-panel Compare figure the f_c ticks are thinned (every other tick, horizontal) and the panel spacing leaves room for the labels.
+- **Heatmap colour scale:** one scale for all panels (and all experiments in Compare; the per-panel option was removed). Default `sqrt`; options `linear | sqrt | log` (log spans three decades below the limit). The upper limit is the 99th percentile of gamma outside the near-limit bands; larger values saturate and the figure says `▲ clipped above X Ω` (also kept in `layout.meta`). "Normalize per spectrum" divides each spectrum by its own robust maximum; tau min / tau max crop the y axes.
+- Known limits: the near-limit band needs the measured frequency range of the spectrum (`f_min_hz`, `f_max_hz` of the DRT result); without it the whole curve counts. The percentile counts every grid cell with data, so a spectrum with a very wide tau range weighs more than one with a narrow range.
+
