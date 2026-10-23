@@ -10,6 +10,7 @@ Figures are shared objects: the views only hand them to Plotly panes (the single
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -37,6 +38,8 @@ def cached(kind: str, key_parts: tuple[Any, ...], build: Callable[[], Any]) -> A
 
     Nothing is stored when ``build`` returns None, and exceptions propagate (a failed build is never cached).
     """
+    if os.environ.get("KABAL_FIGURE_CACHE") == "off":  # diagnostics: compare behaviour with and without the cache
+        return build()
     key = (kind, ENGINE_VERSION, *key_parts)
     hit = FIGURES.peek(key)
     if hit is not None:

@@ -1,0 +1,83 @@
+"""Shared waiting helper of the visual tests (Phase 9d.1 step 8).
+
+The old pattern ``page.wait_for_timeout(300)`` + ``wait_for_selector("body:not(.kabal-busy)")`` has a race: the busy flag
+appears a moment *after* the click (the request goes to the server first) and drops between queued server blocks
+("latest wins"), so a check could run while a redraw was still on its way. Measured on the legend test: at the last
+overlap check of every run a server block was in flight and the page still showed the busy flag.
+
+``idle`` waits for the busy flag to START (tolerating actions that never become busy), then to END, then until Plotly has
+drawn nothing for a quiet period (the probe below counts ``Plotly.react`` / ``newPlot`` calls still in flight and the
+time of the last draw), and finally re-checks that the app did not become busy again meanwhile.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+
+from playwright.sync_api import Page
+
+#: Installed before the first navigation: counts Plotly draws in flight and remembers when the last one finished.
+PROBE_JS = """
+(() => {
+  window.__kabalDraw = { inflight: 0, last: 0, count: 0 };
+  const wrap = (P) => {
+    if (!P || P.__kabalWaitWrapped) return;
+    P.__kabalWaitWrapped = true;
+    for (const fn of ['react', 'newPlot']) {
+      const orig = P[fn];
+      if (typeof orig !== 'function') continue;
+      P[fn] = function () {
+        const d = window.__kabalDraw;
+        d.inflight++; d.count++;
+        const done = () => { d.inflight--; d.last = performance.now(); };
+        const r = orig.apply(this, arguments);
+        if (r && r.then) r.then((x) => { done(); return x; }, (e) => { done(); throw e; }); else done();
+        return r;
+      };
+    }
+  };
+  let _P;
+  Object.defineProperty(window, 'Plotly', { configurable: true, get() { return _P; }, set(v) { _P = v; wrap(v); } });
+})();
+"""
+
+_STATE_JS = """() => ({
+  busy: document.body.classList.contains('kabal-busy'),
+  inflight: window.__kabalDraw ? window.__kabalDraw.inflight : 0,
+  quiet: window.__kabalDraw ? performance.now() - window.__kabalDraw.last : 1e9,
+})"""
+
+
+def install(page: Page) -> None:
+    """Install the Plotly probe; call before the first ``page.goto`` of the page (idempotent per page)."""
+    if getattr(page, "_kabal_probe_installed", False):
+        return
+    page.add_init_script(PROBE_JS)
+    page._kabal_probe_installed = True  # type: ignore[attr-defined]
+
+
+def idle(
+    page: Page,
+    start_timeout_ms: int = 2500,
+    end_timeout_ms: int = 60_000,
+    quiet_ms: int = 400,
+    settle_timeout_ms: int = 10_000,
+) -> None:
+    """Wait until the app has started and finished the work of the last action and the plots have stopped redrawing."""
+    with contextlib.suppress(Exception):  # an action may never become busy (cached, or too short to catch)
+        page.wait_for_selector("body.kabal-busy", state="attached", timeout=start_timeout_ms)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=end_timeout_ms)
+    deadline = time.monotonic() + settle_timeout_ms / 1000.0
+    stable = 0
+    while time.monotonic() < deadline:
+        st = page.evaluate(_STATE_JS)
+        if not st["busy"] and st["inflight"] == 0 and st["quiet"] >= quiet_ms:
+            stable += 1
+            if stable >= 2:  # two consecutive quiet readings: not between two queued blocks
+                return
+        else:
+            stable = 0
+            if st["busy"]:  # the next queued block started: wait for it as well
+                page.wait_for_selector("body:not(.kabal-busy)", timeout=end_timeout_ms)
+        page.wait_for_timeout(120)

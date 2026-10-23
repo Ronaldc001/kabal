@@ -40,6 +40,7 @@ from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
 from kabal.ui.app import KabalApp
 from kabal.ui.busy import get_busy_controller, run_busy
+from tests import visual_wait
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -2132,6 +2133,7 @@ def test_visual_smoke_auto_legend_placement(
 ) -> None:
     """Verify that auto legend placement prevents legends from covering curves
     and tick labels in Experiment, Compare One plot, and Compare Dashboard."""
+    visual_wait.install(page)
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
@@ -2252,8 +2254,7 @@ def test_visual_smoke_auto_legend_placement(
     # 1. Experiment View
     exp_btn = page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first
     exp_btn.click()
-    page.wait_for_timeout(300)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    visual_wait.idle(page)  # busy start, busy end, plots quiet (not a fixed 300 ms)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
 
     issues_exp = page.evaluate(check_overlap_js)
@@ -2262,7 +2263,7 @@ def test_visual_smoke_auto_legend_placement(
     # 2. Compare One plot
     comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
     comp_btn.click()
-    page.wait_for_timeout(300)
+    visual_wait.idle(page)
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
 
     # Configure multiple experiments checked for Compare view
@@ -2271,13 +2272,11 @@ def test_visual_smoke_auto_legend_placement(
         chk = checkboxes.nth(idx)
         if not chk.is_checked():
             chk.check()
-            page.wait_for_timeout(100)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+            visual_wait.idle(page)
 
     one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
     one_plot_btn.click()
-    page.wait_for_timeout(300)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    visual_wait.idle(page)
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
 
     issues_one = page.evaluate(check_overlap_js)
@@ -2286,11 +2285,27 @@ def test_visual_smoke_auto_legend_placement(
     # 3. Compare Dashboard
     dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
     dash_btn.click()
-    page.wait_for_timeout(300)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    visual_wait.idle(page)
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
 
     issues_dash = page.evaluate(check_overlap_js)
+    if issues_dash:
+        info = page.evaluate("""() => {
+            const deep = (root, sel) => { const res = []; const walk = (r) => { for (const el of r.querySelectorAll(sel)) res.push(el);
+                for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); } }; walk(root); return res; };
+            return deep(document, '.js-plotly-plot').map((gd, i) => {
+                const l = gd.querySelector('.legend'); const r = l ? l.getBoundingClientRect() : null;
+                const g = gd.getBoundingClientRect();
+                return { i, visible: gd.offsetParent !== null, plot: [Math.round(g.left), Math.round(g.top), Math.round(g.width), Math.round(g.height)],
+                         legend: r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] : null,
+                         traces: (gd.data || []).map(t => t.name).slice(0, 6), ytitle: gd.layout && gd.layout.yaxis && gd.layout.yaxis.title ? gd.layout.yaxis.title.text : null,
+                         legendLayout: gd.layout && gd.layout.legend ? { x: gd.layout.legend.x, y: gd.layout.legend.y, xanchor: gd.layout.legend.xanchor, yanchor: gd.layout.legend.yanchor } : null };
+            });
+        }""")
+        issues_dash = [*issues_dash, f"plots: {info}"]  # which plots exist, their legend boxes and traces: the evidence
+    if issues_dash:  # keep what the browser showed: the evidence for a failing overlap check
+        Path("test-artifacts").mkdir(exist_ok=True)
+        page.screenshot(path="test-artifacts/legend_overlap_dashboard_failure.png")
     assert len(issues_dash) == 0, f"Legend overlaps found in Compare Dashboard: {issues_dash}"
 
 

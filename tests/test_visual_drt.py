@@ -23,6 +23,7 @@ from playwright.sync_api import Page, expect
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.ui.app import KabalApp
+from tests import visual_wait
 from tests.test_eis_ui import _create_mock_eis_experiment
 
 pytestmark = [pytest.mark.visual]
@@ -52,6 +53,7 @@ def enforce_test_timeout() -> Generator[None, None, None]:
 def configure_page_timeouts(page: Page) -> None:
     page.set_default_timeout(10000)
     page.set_default_navigation_timeout(10000)
+    visual_wait.install(page)  # before the first navigation: counts Plotly draws for the shared wait
 
 
 @pytest.fixture()
@@ -111,8 +113,8 @@ def _open_experiment(page: Page, url: str, name: str = "Cell DRT A") -> None:
 
 
 def _wait_idle(page: Page) -> None:
-    page.wait_for_timeout(300)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=15000)
+    """After an action: wait for the busy flag to start (briefly: not every call follows an action), end, and the plots to go quiet."""
+    visual_wait.idle(page, start_timeout_ms=800, end_timeout_ms=60_000)
 
 
 #: Plotly figure facts + clipping checks read from the DOM (axis titles and plot inside the wrapper).
