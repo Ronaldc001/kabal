@@ -331,7 +331,7 @@ def test_visual_status_links_open_the_right_tab_esc_closes_and_last_tab_is_remem
 
 
 #: controls (visible text) that must be present and inside the side panel, per tab; the first group is shared by every tab
-_SHARED_CONTROLS = ["All", "One", "Pick...", "Lin-KK threshold", "0.5 %", "1 %", "Custom", "Exclude KK-flagged points", "Area", "Real-size"]
+_SHARED_CONTROLS = ["Filter", "One", "Pick...", "Lin-KK threshold", "0.5 %", "1 %", "Custom", "Exclude KK-flagged points", "Area", "Real-size"]
 _TAB_CONTROLS = {
     "Nyquist": ["Nyquist options", "Equal axes", "Exclude Z", "Max Z", "Markers", "Save defaults"],
     "Bode": ["Bode options", "No extra options"],
@@ -846,7 +846,7 @@ def test_visual_shared_state_kk_threshold_updates_the_drt_tab(page: Page, drt_se
     _close_with_escape(page)
     assert re.fullmatch(r"KK: \d+ of \d+ pass \(5 %\)", status_kk.inner_text().strip()), status_kk.inner_text()
 
-    # the spectrum selection is shared as well: One in the workspace -> the card's selector and the DRT follow
+    # One in the workspace -> the DRT follows (the card does not: it follows Cycles / Direction)
     _open_ws(page, "drt")
     side.locator("button:has-text('One')").first.click()
     _wait_idle(page)
@@ -855,6 +855,7 @@ def test_visual_shared_state_kk_threshold_updates_the_drt_tab(page: Page, drt_se
     n_main = _ws_plot(page).evaluate("gd => gd.data.filter(t => t.mode === 'lines' && t.line.color !== '#6b7280').length")
     assert n_main == 1, "selecting One in the workspace must show one spectrum in the DRT"
     _close_with_escape(page)
+    # Phase 9b.3: the workspace selection is the workspace's own; the closed card follows Cycles / Direction (all here)
     card = page.locator(".kabal-eis-card").first
-    assert card.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').length") == 1
+    assert card.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').length") == 2
     page.screenshot(path=str(ARTIFACTS / "drt_expanded_kk.png"))
