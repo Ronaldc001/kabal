@@ -38,6 +38,10 @@ logger = logging.getLogger(__name__)
 CYCLING_FIGURE_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 
 
+class _NotWanted(Exception):
+    """Internal: a part of the bundle that the caller did not ask for."""
+
+
 @dataclass(frozen=True)
 class CyclingInputs:
     """Every option the data preparation reads. ``direction`` is the view's display string (Both / Charge / Discharge)."""
@@ -53,6 +57,9 @@ class CyclingInputs:
     max_peaks: int = 3
     reference_cycle: int = 1
     retention_basis: str = "discharge"
+    #: What to prepare: "profile", "dqdv", "summary" (cycle summary for capacity & CE and retention). A single dashboard
+    #: panel asks for the one part it plots; the Compare view prepares all three.
+    parts: tuple[str, ...] = ("profile", "dqdv", "summary")
 
 
 @dataclass(frozen=True)
@@ -217,43 +224,49 @@ def prepare_cycling_data(
             frame_fingerprint(df, list(df.columns)), meta_fingerprint(exp), exp_name, inputs.capacity_mode,
             tuple(selected_cycles) if selected_cycles is not None else None, step_types, ref_m, inputs.delta_v_mV,
             inputs.smoothing_window_mV, inputs.savgol_order, inputs.show_peaks, inputs.peak_prominence, inputs.max_peaks,
-            inputs.reference_cycle, inputs.retention_basis, first_dir,
+            inputs.reference_cycle, inputs.retention_basis, first_dir, inputs.parts,
         )  # fmt: skip
 
         def _build_bundle(df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir) -> dict[str, Any]:
+            p_traces: list[ProfileTraceData] = []
+            dq_traces: list[DQDVTraceData] = []
             try:
-                p_traces = prepare_profile_series(
-                    df=df,
-                    exp_metadata=exp,
-                    mode=inputs.capacity_mode,
-                    cycle_filter=selected_cycles,
-                    step_types=step_types,
-                    reference_mass_g=ref_m,
-                )
+                if "profile" in inputs.parts:
+                    p_traces = prepare_profile_series(
+                        df=df,
+                        exp_metadata=exp,
+                        mode=inputs.capacity_mode,
+                        cycle_filter=selected_cycles,
+                        step_types=step_types,
+                        reference_mass_g=ref_m,
+                    )
             except (ValueError, KeyError, RuntimeError, TypeError) as e:
                 logger.warning("Error preparing profiles for %s: %s", exp_id, e)
                 p_traces = []
             try:
-                dq_traces = prepare_dqdv_series(
-                    df=df,
-                    exp_metadata=exp,
-                    mode=inputs.capacity_mode,
-                    cycle_filter=selected_cycles,
-                    step_types=step_types,
-                    delta_V_V=inputs.delta_v_mV * 1e-3,
-                    apply_smoothing=True,
-                    smoothing_window_mV=inputs.smoothing_window_mV,
-                    savgol_order=inputs.savgol_order,
-                    find_peaks_enabled=inputs.show_peaks,
-                    peak_prominence=inputs.peak_prominence,
-                    max_peaks_per_trace=inputs.max_peaks,
-                    reference_mass_g=ref_m,
-                )
+                if "dqdv" in inputs.parts:
+                    dq_traces = prepare_dqdv_series(
+                        df=df,
+                        exp_metadata=exp,
+                        mode=inputs.capacity_mode,
+                        cycle_filter=selected_cycles,
+                        step_types=step_types,
+                        delta_V_V=inputs.delta_v_mV * 1e-3,
+                        apply_smoothing=True,
+                        smoothing_window_mV=inputs.smoothing_window_mV,
+                        savgol_order=inputs.savgol_order,
+                        find_peaks_enabled=inputs.show_peaks,
+                        peak_prominence=inputs.peak_prominence,
+                        max_peaks_per_trace=inputs.max_peaks,
+                        reference_mass_g=ref_m,
+                    )
             except (ValueError, KeyError, RuntimeError, TypeError) as e:
                 logger.warning("Error preparing dQ/dV for %s: %s", exp_id, e)
                 dq_traces = []
             summary = None
             try:
+                if "summary" not in inputs.parts:
+                    raise _NotWanted
                 sum_df, rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_dir,
@@ -265,6 +278,8 @@ def prepare_cycling_data(
                     retention_basis=inputs.retention_basis,
                 )
                 summary = (sum_df, rows, detect_c_rate_blocks(rows))
+            except _NotWanted:
+                summary = None
             except (ValueError, KeyError, RuntimeError, TypeError) as e:
                 logger.warning("Error computing cycle summary for %s: %s", exp_id, e)
             return {"p": p_traces, "dq": dq_traces, "summary": summary}

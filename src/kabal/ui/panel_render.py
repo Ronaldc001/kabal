@@ -1,0 +1,205 @@
+"""Dashboard panel renderer: PlotSpec -> figure (Phase 10, ``docs/phase_10_dashboard_design.md``).
+
+``render_spec`` turns a validated spec into a Plotly figure through the same code and caches as the Compare view
+(``ui/cycling_render.py``), and ``render_record`` does the whole panel job: parse the stored spec, check the project,
+render, and compare the provenance stamps for the badges. Nothing here shows UI; it returns a :class:`RenderResult` the
+panel widget displays. A panel that cannot be drawn (bad spec, missing experiments, a kind not implemented yet) comes back
+with ``figure=None`` and a message, never an exception.
+
+Kinds: the four cycling kinds are implemented (step 10.3); the EIS kinds follow in steps 10.6 / 10.7 and answer with an
+explicit "not available yet" message until then.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+import plotly.graph_objects as go
+
+from kabal.core import plotspec as ps
+from kabal.core.analysis.drt_tracking import TRACKING_VERSION
+from kabal.core.analysis.engine import ENGINE_NAME, ENGINE_VERSION
+from kabal.core.plotspec import Badge, Issue, PlotSpec
+from kabal.storage.catalog import CatalogManager
+from kabal.ui import figure_cache
+from kabal.ui.cycling_render import (
+    CyclingDisplay,
+    CyclingInputs,
+    build_cycling_figure,
+    common_reference_electrode,
+    compare_uirevision,
+    max_cycle_of,
+    prepare_cycling_data,
+    resolve_cycle_filter,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Experiment fields whose edit changes computed numbers (the "metadata changed" badge); names and notes do not.
+META_STAMP_FIELDS = (
+    "active_mass_g", "composite_mass_g", "active_fraction", "characteristic_mass_g", "area_cm2",
+    "theoretical_capacity_mAh_g", "nominal_capacity_mAh", "cell_role", "first_half_cycle", "reference_electrode",
+)  # fmt: skip
+
+_PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
+_CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick…"}  # the strings the Compare view uses in its keys and labels
+_DIRECTION_VIEW = {"both": "Both", "charge": "Charge", "discharge": "Discharge"}
+
+
+@dataclass
+class RenderResult:
+    """What a panel shows: the figure (or None with ``message``), notes for the footer, problems and badges."""
+
+    kind: str
+    figure: go.Figure | None = None
+    message: str | None = None
+    notes: list[str] = field(default_factory=list)
+    excluded: list[str] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
+    badges: list[Badge] = field(default_factory=list)
+    spec: PlotSpec | None = None
+
+
+# ------------------------------------------------------------------------------------------------------------ provenance
+
+
+def _app_version() -> str:
+    return str(figure_cache._APP_VERSION)
+
+
+def experiment_stamps(catalog: CatalogManager, experiment_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """``{id: (data_stamp, meta_stamp)}`` of the experiments that exist.
+
+    ``data_stamp`` covers the member datasets' ids and file hashes (a re-import or a replaced file changes it; re-parsing the
+    same file does not), ``meta_stamp`` the :data:`META_STAMP_FIELDS` of the experiment.
+    """
+    out: dict[str, tuple[str, str]] = {}
+    for eid in experiment_ids:
+        exp = catalog.get_experiment(eid)
+        if not exp:
+            continue
+        parts: list[str] = []
+        for m in sorted(catalog.get_experiment_members(eid), key=lambda r: str(r.get("dataset_id"))):
+            ds_id = m.get("dataset_id")
+            ds = catalog.get_dataset(ds_id) if ds_id else None
+            parts.append(f"{ds_id}:{(ds or {}).get('file_hash') or ''}")
+        if exp.get("merged_dataset_id"):
+            parts.append(f"merged:{exp['merged_dataset_id']}")
+        meta = [f"{k}={exp.get(k)!r}" for k in META_STAMP_FIELDS]
+        out[eid] = (ps.stamp(parts), ps.stamp(meta))
+    return out
+
+
+def current_provenance(catalog: CatalogManager, experiment_ids: list[str]) -> dict[str, Any]:
+    """The provenance block describing the code and data as they are now (saved with a spec; compared when it is opened)."""
+    return ps.make_provenance(
+        app_version=_app_version(),
+        engine=ENGINE_NAME,
+        engine_version=ENGINE_VERSION,
+        tracking_version=TRACKING_VERSION,
+        figure_builder_revision=figure_cache.FIGURE_BUILDER_REVISION,
+        experiment_stamps=experiment_stamps(catalog, experiment_ids),
+    )
+
+
+# -------------------------------------------------------------------------------------------------------------- rendering
+
+
+def render_record(spec_json: str, catalog: CatalogManager, *, title: str | None = None, is_dashboard: bool = True) -> RenderResult:
+    """Parse a stored spec and render it. Never raises."""
+    parsed = ps.parse(spec_json)
+    if parsed.spec is None:
+        kind = parsed.raw.get("kind") if isinstance(parsed.raw, dict) else None
+        first = next((i for i in parsed.issues if i.level == "error"), None)
+        return RenderResult(kind=str(kind or "?"), message=first.message if first else "This panel cannot be read.", issues=parsed.issues)
+    spec = parsed.spec
+    if title and not spec.title:
+        spec = ps.PlotSpec(**{**spec.__dict__, "title": title})
+    result = render_spec(spec, catalog, is_dashboard=is_dashboard)
+    result.issues = parsed.issues + result.issues
+    return result
+
+
+def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool = True) -> RenderResult:
+    """Render a validated spec. Experiments that no longer exist are skipped with a note; with none left there is a message."""
+    result = RenderResult(kind=spec.kind, spec=spec)
+    try:
+        issues = ps.validate_against(spec, lambda eid: catalog.get_experiment(eid) is not None)
+        result.issues += issues
+        present = [e.id for e in spec.experiments if catalog.get_experiment(e.id) is not None]
+        result.notes += [i.message for i in issues if i.code == "missing_experiment"]
+        if not present:
+            result.message = "The experiments of this plot no longer exist."
+            return result
+        result.badges = ps.compare_provenance(spec.provenance, current_provenance(catalog, present), spec)
+
+        if spec.kind in ps.CYCLING_KINDS:
+            _render_cycling(spec, catalog, present, is_dashboard, result)
+        else:
+            result.message = f"The {spec.kind.replace('_', ' ')} plot is not available in dashboards yet."
+    except Exception as exc:
+        logger.exception("Could not render a %s panel", spec.kind)
+        result.figure = None
+        result.message = f"This plot could not be drawn: {exc}"
+        result.issues.append(Issue("error", "render_failed", "", str(exc)))
+    return result
+
+
+def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment_ids: list[str]) -> CyclingInputs:
+    """The data-preparation options of a cycling spec (only the part it plots is prepared)."""
+    _min_c, max_c = max_cycle_of(catalog, experiment_ids)
+    cycle_filter = resolve_cycle_filter(spec.cycles.mode, spec.cycles.one, spec.cycles.pick, max_c)
+    ana = ps.default_analysis("dqdv") | (spec.analysis if spec.kind == "dqdv" else {})
+    ret = ps.default_analysis("retention") | (spec.analysis if spec.kind == "retention" else {})
+    return CyclingInputs(
+        capacity_mode=spec.capacity_mode,
+        direction=_DIRECTION_VIEW[spec.direction],
+        cycle_filter=cycle_filter,
+        delta_v_mV=ana["delta_v_mV"],
+        smoothing_window_mV=ana["smoothing_window_mV"],
+        savgol_order=ana["savgol_order"],
+        show_peaks=bool(spec.display.get("show_peaks", False)) if spec.kind == "dqdv" else False,
+        peak_prominence=ana["peak_prominence"],
+        max_peaks=ana["max_peaks"],
+        reference_cycle=ret["reference_cycle"],
+        retention_basis=ret["retention_basis"],
+        parts=_PARTS_OF_KIND[spec.kind],
+    )
+
+
+def cycling_display_from_spec(spec: PlotSpec) -> CyclingDisplay:
+    d = ps.default_display("capacity_ce") | {k: v for k, v in spec.display.items()}
+    return CyclingDisplay(
+        show_grid=bool(spec.display.get("show_grid", False)),
+        show_ce=bool(d["show_ce"]),
+        show_incomplete_cycles=bool(d["show_incomplete_cycles"]),
+        ce_autoscale=bool(d["ce_autoscale"]),
+        ce_range=(float(d["ce_range"][0]), float(d["ce_range"][1])),
+    )
+
+
+def _render_cycling(spec: PlotSpec, catalog: CatalogManager, ids: list[str], is_dashboard: bool, result: RenderResult) -> None:
+    inputs = cycling_inputs_from_spec(spec, catalog, ids)
+    display = cycling_display_from_spec(spec)
+    data = prepare_cycling_data(catalog, ids, inputs)
+    result.excluded = list(data.excluded_names)
+    if data.excluded_names:
+        result.notes.append(f"Excluded from {spec.capacity_mode} display: " + ", ".join(data.excluded_names))
+    uirevision, cycle_label = compare_uirevision(
+        ids, _CYCLE_MODE_VIEW[spec.cycles.mode], spec.cycles.one, spec.cycles.pick, _DIRECTION_VIEW[spec.direction], spec.capacity_mode
+    )
+    ref_el = common_reference_electrode(catalog, ids)
+    has_data = bool(data.profile_traces) if spec.kind == "profile" else bool(data.dqdv_traces) if spec.kind == "dqdv" else bool(data.datasets_summary)
+    if not has_data:
+        result.message = "No data to plot for this selection."
+        if spec.kind in ("capacity_ce", "retention"):
+            result.message = "No complete cycles to summarise for this selection."
+        return
+    ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display)
+    result.figure = build_cycling_figure(
+        spec.kind, data, inputs, display,
+        reference_electrode=ref_el, cycle_label=cycle_label, uirevision=uirevision, is_dashboard=is_dashboard,
+        cache_kind=f"panel-{spec.kind}", cache_ctx=ctx,
+    )  # fmt: skip
