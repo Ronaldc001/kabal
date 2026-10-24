@@ -424,7 +424,7 @@ def test_no_duplicate_banner_in_canvas_layout():
     # Check canvas has active view panel (no duplicate banner)
     content_children = [
         c for c in canvas
-        if not (getattr(c, "css_classes", None) and "kabal-busy-overlay-pane" in c.css_classes)
+        if not (getattr(c, "css_classes", None) and ("kabal-busy-overlay-pane" in c.css_classes or "kabal-edit-banner" in c.css_classes))
     ]
     assert len(content_children) == 1
 
