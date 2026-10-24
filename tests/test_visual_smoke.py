@@ -1795,6 +1795,7 @@ def test_visual_smoke_view_switching_and_plot_resizing(
 def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server: str) -> None:
     """Verify plots region scroll, summary card height, and no clipping across viewports (1903x960, 1280x720)."""
     viewports = [(1903, 960), (1280, 720)]
+    visual_wait.install(page)
 
     for width, height in viewports:
         page.set_viewport_size({"width": width, "height": height})
@@ -1970,7 +1971,7 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
         # -------------------------------------------------------------
         page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
         page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
-        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        visual_wait.idle(page)  # busy start, busy end, plots quiet: the ticks below are read from the settled plot
 
         # Controls strip is visible
         expect(compare_controls).to_be_visible(timeout=5000)
