@@ -56,6 +56,7 @@ X_MODES = ("cycle", "e_dc", "time")
 Y_MODES = ("tau", "f_c")
 COLOR_SCALES = ("linear", "sqrt", "log")
 TRACK_MATCH = ("by_name", "per_experiment")
+COLOR_BY = ("experiment", "cycle")  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
 VIEW_ENUMS: dict[str, dict[str, str]] = {
@@ -161,8 +162,8 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "drt_tracking": {**_KK, **_DRT, "tracking": _f("group", fields=TRACKING_FIELDS)},
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
-    "profile": {**_GRID, **_LEGEND},
-    "dqdv": {**_GRID, "show_peaks": _f("bool", False), **_LEGEND},
+    "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
+    "dqdv": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, "show_peaks": _f("bool", False), **_LEGEND},
     "capacity_ce": {
         "show_ce": _f("bool", True),
         "ce_autoscale": _f("bool", False),
@@ -538,7 +539,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
 
     analysis = _check_group(ANALYSIS_FIELDS[kind], raw.get("analysis"), "analysis", issues)
     display = _check_group(DISPLAY_FIELDS[kind], raw.get("display"), "display", issues)
-    _cross_check(kind, analysis, display, issues)
+    _cross_check(kind, analysis, display, issues, len(experiments))
 
     title = raw.get("title")
     if title is not None and not isinstance(title, str):
@@ -660,8 +661,10 @@ def _parse_spectra(raw: Any, issues: list[Issue]) -> SpectraSpec:
     return SpectraSpec(by, SpectrumFilterSpec(mode, target, tol), SpectrumSelect(smode, one, pick))
 
 
-def _cross_check(kind: str, analysis: dict[str, Any], display: dict[str, Any], issues: list[Issue]) -> None:
+def _cross_check(kind: str, analysis: dict[str, Any], display: dict[str, Any], issues: list[Issue], n_experiments: int = 1) -> None:
     """Rules that involve several fields."""
+    if display.get("color_by") == "cycle" and n_experiments != 1:
+        issues.append(Issue("error", "invalid_value", "display.color_by", "colouring by cycle needs exactly one experiment"))
     drt = analysis.get("drt")
     if drt and drt.get("lambda_mode") == "manual" and not (drt.get("lam") and drt["lam"] > 0):
         issues.append(Issue("error", "invalid_value", "analysis.drt.lam", "a manual lambda needs a positive analysis.drt.lam"))

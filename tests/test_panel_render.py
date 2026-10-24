@@ -315,3 +315,17 @@ def test_changed_stored_numbers_raise_the_badge_but_renaming_does_not(imported) 
     assert panel_render.render_spec(spec, catalog).badges == []
     catalog.con.execute("UPDATE timeseries SET voltage_V = voltage_V + 0.001 WHERE dataset_id = ?", [ds_ids[0]])
     assert [b.code for b in panel_render.render_spec(spec, catalog).badges] == ["data_updated"]
+
+
+def test_color_by_cycle_gives_the_single_experiment_look_with_a_colour_bar(project) -> None:
+    by_cycle = _spec("profile", ["EXP-A"], display={"color_by": "cycle"})
+    by_experiment = _spec("profile", ["EXP-A"])
+    a = panel_render.render_spec(by_cycle, project).figure
+    b = panel_render.render_spec(by_experiment, project).figure
+    assert a is not None and b is not None and a.to_json() != b.to_json()
+    def has_colorbar(fig) -> bool:
+        return any(getattr(getattr(t, "marker", None), "colorbar", None) is not None and t.marker.colorbar.to_plotly_json() for t in fig.data)
+
+    assert has_colorbar(a) and not has_colorbar(b)  # one experiment coloured by cycle gets the colour bar
+    dq = panel_render.render_spec(_spec("dqdv", ["EXP-A"], display={"color_by": "cycle"}), project).figure
+    assert dq is not None

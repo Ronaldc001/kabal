@@ -249,6 +249,7 @@ def cycling_display_from_spec(spec: PlotSpec) -> CyclingDisplay:
         show_incomplete_cycles=bool(d["show_incomplete_cycles"]),
         ce_autoscale=bool(d["ce_autoscale"]),
         ce_range=(float(d["ce_range"][0]), float(d["ce_range"][1])),
+        color_by_cycle=spec.display.get("color_by") == "cycle" and len(spec.experiments) == 1,
     )
 
 

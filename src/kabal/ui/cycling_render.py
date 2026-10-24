@@ -71,6 +71,9 @@ class CyclingDisplay:
     show_incomplete_cycles: bool = False
     ce_autoscale: bool = False
     ce_range: tuple[float, float] = (80.0, 102.0)
+    #: Profile / dQ/dV of ONE experiment coloured by cycle with a colour bar (the Experiment view's look) instead of one
+    #: colour per experiment (Compare).
+    color_by_cycle: bool = False
 
 
 @dataclass
@@ -324,6 +327,30 @@ def build_cycling_figure(
         raise ValueError(f"Not a cycling plot kind: {kind!r}")
 
     def _build() -> go.Figure:
+        single = display.color_by_cycle
+        if kind == "profile" and single:
+            return build_profile_figure(
+                traces=data.profile_traces,
+                is_single_exp=True,
+                mode=inputs.capacity_mode,
+                show_grid=display.show_grid,
+                reference_electrode=reference_electrode,
+                is_export=False,
+                uirevision=uirevision,
+                is_dashboard=is_dashboard,
+            )
+        if kind == "dqdv" and single:
+            return build_dqdv_figure(
+                traces=data.dqdv_traces,
+                is_single_exp=True,
+                mode=inputs.capacity_mode,
+                show_grid=display.show_grid,
+                show_peaks=inputs.show_peaks,
+                reference_electrode=reference_electrode,
+                is_export=False,
+                uirevision=uirevision,
+                is_dashboard=is_dashboard,
+            )
         if kind == "profile":
             return build_profile_figure(
                 traces=data.profile_traces,

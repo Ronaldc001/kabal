@@ -27,13 +27,13 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "profile": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
         "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"}, "direction": "both", "units": {"capacity_mode": "specific"},
-        "analysis": {}, "display": {"show_grid": False, "legend_position": "auto"},
+        "analysis": {}, "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "dqdv": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
         "cycles": {"mode": "one", "one": 2, "pick": ""}, "direction": "discharge", "units": {"capacity_mode": "specific"},
         "analysis": {"delta_v_mV": 2.0, "smoothing_window_mV": 10.0, "savgol_order": 3, "peak_prominence": 0.05, "max_peaks": 3},
-        "display": {"show_grid": False, "show_peaks": True, "legend_position": "auto"},
+        "display": {"color_by": "experiment", "show_grid": False, "show_peaks": True, "legend_position": "auto"},
     },
     "capacity_ce": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
@@ -428,3 +428,15 @@ def test_core_module_does_not_import_ui_or_storage_libraries() -> None:
     code = "import sys, kabal.core.plotspec; bad = [m for m in ('panel', 'duckdb', 'plotly', 'kabal.ui', 'kabal.storage') if m in sys.modules]; assert not bad, bad"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def test_color_by_cycle_needs_exactly_one_experiment() -> None:
+    raw = _full("profile")
+    raw["display"]["color_by"] = "cycle"
+    assert "display.color_by" in ps.bad_paths(ps.parse(raw))  # two experiments in the example
+    raw["experiments"] = [{"id": "EXP-0003", "name": "B23 · T02"}]
+    ok = ps.parse(raw)
+    assert ok.ok and ok.spec is not None and ok.spec.display["color_by"] == "cycle"
+    raw["display"]["color_by"] = "rainbow"
+    assert "display.color_by" in ps.bad_paths(ps.parse(raw))
+    assert "color_by" not in ps.default_display("retention") and ps.default_display("dqdv")["color_by"] == "experiment"

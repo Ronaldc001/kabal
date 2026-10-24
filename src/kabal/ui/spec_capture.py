@@ -1,0 +1,248 @@
+"""Capturing a plot's PlotSpec from a view and loading a spec back into a view (Phase 10 step 10.5).
+
+``experiment_spec`` / ``compare_spec`` read the state of the Experiment / Compare view (the values the figure was built
+with, resolved: a default is written out) and return a validated :class:`~kabal.core.plotspec.PlotSpec` with fresh
+provenance stamps. ``apply_experiment`` / ``apply_compare`` do the reverse for the Edit → Update panel round trip: they put
+the spec's values into the view's state and into every control that shows them, silently (no widget watchers run, so the
+caller renders once).
+
+The Experiment view can express only part of what a spec can say (it has no ΔV control, always draws CE, colours by
+cycle, ...). :func:`experiment_edit_problem` says whether a spec is exactly reproducible there; when it is not, the app
+opens the Compare view's One plot instead, so an edited panel never silently changes what it plots.
+"""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any
+
+import param
+
+from kabal.core import plotspec as ps
+from kabal.core.analysis.dqdv import prepare_dqdv_series
+from kabal.core.linking import format_base_experiment_label
+from kabal.core.plotspec import PlotSpec, to_spec_enum, to_view_enum
+from kabal.storage.catalog import CatalogManager
+from kabal.ui import panel_render
+
+#: Cycling kinds <-> the plot-type labels of the Compare One-plot selector.
+ONE_PLOT_LABEL = {"profile": "Profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention"}
+KIND_OF_ONE_PLOT = {v: k for k, v in ONE_PLOT_LABEL.items()}
+
+_DQDV_DEFAULTS = {n: p.default for n, p in inspect.signature(prepare_dqdv_series).parameters.items()}
+#: What the Experiment view's dQ/dV uses besides its peak controls: the defaults of ``prepare_dqdv_series`` (ΔV in mV).
+EXPERIMENT_DQDV = {
+    "delta_v_mV": float(_DQDV_DEFAULTS["delta_V_V"]) * 1e3,
+    "smoothing_window_mV": float(_DQDV_DEFAULTS["smoothing_window_mV"]),
+    "savgol_order": int(_DQDV_DEFAULTS["savgol_order"]),
+}
+
+
+class SpecCaptureError(Exception):
+    """The current view state cannot be turned into a valid spec (the message is for the user)."""
+
+
+def _silent(widget: Any, value: Any) -> None:
+    """Set a widget value without running its watchers."""
+    if widget is None or getattr(widget, "value", object()) == value:
+        return
+    with param.parameterized.discard_events(widget):
+        widget.value = value
+
+
+def _finish(spec: PlotSpec) -> PlotSpec:
+    """Validate by a JSON round trip; a problem becomes a SpecCaptureError naming the field."""
+    result = ps.parse(ps.to_json(spec))
+    errors = [i for i in result.issues if i.level == "error"]
+    if result.spec is None or errors:
+        detail = "; ".join(i.message for i in errors) or "unknown problem"
+        raise SpecCaptureError(f"This plot's options cannot be saved: {detail}")
+    return PlotSpec(**{**result.spec.__dict__, "title": spec.title})
+
+
+def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    return ps.default_analysis(kind), ps.default_display(kind)
+
+
+# --------------------------------------------------------------------------------------------------------- Experiment view
+
+
+def experiment_spec(view: Any, kind: str) -> PlotSpec:
+    """The spec of one of the Experiment view's cycling cards (``kind``: profile, dqdv, capacity_ce, retention)."""
+    if kind not in ps.CYCLING_KINDS:
+        raise SpecCaptureError(f"The {kind} plot cannot be added to a dashboard from here yet.")
+    catalog: CatalogManager | None = view.catalog
+    eid = view.active_experiment_id
+    exp = catalog.get_experiment(eid) if (catalog and eid) else None
+    if not exp:
+        raise SpecCaptureError("Open an experiment first.")
+    analysis, display = _defaults_for(kind)
+    if kind == "dqdv":
+        analysis.update(EXPERIMENT_DQDV)
+        analysis["peak_prominence"] = float(view.dqdv_peak_prominence)
+        analysis["max_peaks"] = int(view.dqdv_max_peaks)
+        display["show_peaks"] = bool(view.show_dqdv_peaks)
+    display["show_grid"] = bool(view.show_grid)
+    if kind in ("profile", "dqdv"):
+        display["color_by"] = "cycle"  # the Experiment cards colour one experiment by cycle, with a colour bar
+    spec = PlotSpec(
+        kind=kind,
+        experiments=(ps.ExperimentRef(eid, format_base_experiment_label(exp, eid)),),
+        cycles=ps.CycleSelection(to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")),
+        direction=to_spec_enum("direction", view.direction_mode),
+        capacity_mode=view.capacity_mode,
+        analysis=analysis,
+        display=display,
+        provenance=panel_render.current_provenance(catalog, [eid]),
+    )
+    return _finish(spec)
+
+
+def experiment_edit_problem(spec: PlotSpec) -> str | None:
+    """Why the Experiment view cannot reproduce ``spec`` exactly (None when it can)."""
+    if spec.kind not in ps.CYCLING_KINDS:
+        return f"the {spec.kind} plot is not an Experiment card"
+    if len(spec.experiments) != 1:
+        return "it compares several experiments"
+    d = spec.display
+    if spec.kind == "dqdv":
+        for key, value in EXPERIMENT_DQDV.items():
+            if spec.analysis.get(key) != value:
+                return f"the Experiment view always uses {key.replace('_', ' ')} = {value:g}"
+    if spec.kind == "capacity_ce" and (not d.get("show_ce", True) or d.get("ce_autoscale") or d.get("show_incomplete_cycles") or list(d.get("ce_range", [80.0, 102.0])) != [80.0, 102.0]):
+        return "it uses CE options the Experiment view does not have"
+    if spec.kind == "retention" and (d.get("show_incomplete_cycles") or spec.analysis.get("reference_cycle", 1) != 1 or spec.analysis.get("retention_basis", "discharge") != "discharge"):
+        return "it uses retention options the Experiment view does not have"
+    if spec.kind in ("profile", "dqdv") and d.get("color_by") != "cycle":
+        return "it colours by experiment, the Experiment view colours by cycle"
+    return None
+
+
+def apply_experiment(view: Any, spec: PlotSpec) -> None:
+    """Load a cycling spec into the Experiment view's state and controls (no rendering; the caller refreshes once)."""
+    view.capacity_mode = spec.capacity_mode
+    view.cycle_mode = to_view_enum("cycle_mode", spec.cycles.mode)
+    view.current_single_cycle = int(spec.cycles.one)
+    view.pick_cycle_spec = spec.cycles.pick
+    view.direction_mode = to_view_enum("direction", spec.direction)
+    view.show_grid = bool(spec.display.get("show_grid", False))
+    if spec.kind == "dqdv":
+        view.show_dqdv_peaks = bool(spec.display.get("show_peaks", False))
+        view.dqdv_peak_prominence = float(spec.analysis.get("peak_prominence", view.dqdv_peak_prominence))
+        view.dqdv_max_peaks = int(spec.analysis.get("max_peaks", view.dqdv_max_peaks))
+
+    units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
+    for name, value in (
+        ("_unit_mode_btn", units), ("_exp_unit_mode_btn", units),
+        ("_direction_mode_btn", view.direction_mode), ("_exp_direction_mode_btn", view.direction_mode),
+        ("_cycle_mode_btn", view.cycle_mode), ("_exp_cycle_mode_btn", view.cycle_mode),
+        ("_pick_input", view.pick_cycle_spec), ("_exp_pick_input", view.pick_cycle_spec),
+        ("_exp_grid_checkbox", view.show_grid),
+        ("_exp_show_peaks_toggle", view.show_dqdv_peaks), ("_card_dqdv_peaks_toggle", view.show_dqdv_peaks),
+        ("_exp_prom_slider", view.dqdv_peak_prominence), ("_card_dqdv_prom_slider", view.dqdv_peak_prominence),
+        ("_exp_max_peaks_slider", view.dqdv_max_peaks), ("_card_dqdv_max_peaks_slider", view.dqdv_max_peaks),
+    ):
+        _silent(getattr(view, name, None), value)
+    view._update_cycle_stepper_visibility()
+    view._update_cycle_stepper_label()
+    if hasattr(view, "_exp_stepper_box"):
+        view._exp_stepper_box.visible = view.cycle_mode == "One"
+    peaks_on = bool(view.show_dqdv_peaks)
+    for name in ("_exp_prom_slider", "_exp_max_peaks_slider", "_exp_peaks_card", "_card_dqdv_prom_slider", "_card_dqdv_max_peaks_slider", "_card_dqdv_params_row"):
+        w = getattr(view, name, None)
+        if w is not None:
+            w.visible = peaks_on
+
+
+# ------------------------------------------------------------------------------------------------------------- Compare view
+
+
+def compare_spec(view: Any, kind: str) -> PlotSpec:
+    """The spec of one of the Compare view's cycling plots (``kind``: profile, dqdv, capacity_ce, retention)."""
+    if kind not in ps.CYCLING_KINDS:
+        raise SpecCaptureError(f"The {kind} plot cannot be added to a dashboard from here yet.")
+    catalog: CatalogManager | None = view.catalog
+    ids = list(view.selected_experiment_ids)
+    refs: list[ps.ExperimentRef] = []
+    for eid in ids:
+        exp = catalog.get_experiment(eid) if catalog else None
+        if exp:
+            refs.append(ps.ExperimentRef(eid, view._format_experiment_name(exp, eid)))
+    if not refs:
+        raise SpecCaptureError("Select at least one experiment to compare first.")
+    analysis, display = _defaults_for(kind)
+    if kind == "dqdv":
+        analysis.update(
+            delta_v_mV=float(view.delta_v_mv), smoothing_window_mV=float(view.smoothing_window_mv), savgol_order=int(view.savgol_order),
+            peak_prominence=float(view.peak_prominence), max_peaks=int(view.dqdv_max_peaks),
+        )  # fmt: skip
+        display["show_peaks"] = bool(view.show_dqdv_peaks)
+    if kind == "capacity_ce":
+        display.update(
+            show_ce=bool(view.show_ce), ce_autoscale=bool(view.ce_autoscale), ce_range=[float(view.ce_range_min), float(view.ce_range_max)],
+            show_incomplete_cycles=bool(view.show_incomplete_cycles),
+        )  # fmt: skip
+    if kind == "retention":
+        analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
+        display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
+    display["show_grid"] = bool(view.show_grid)
+    spec = PlotSpec(
+        kind=kind,
+        experiments=tuple(refs),
+        cycles=ps.CycleSelection(to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")),
+        direction=to_spec_enum("direction", view.direction_mode),
+        capacity_mode=view.capacity_mode,
+        analysis=analysis,
+        display=display,
+        provenance=panel_render.current_provenance(catalog, [r.id for r in refs]),
+    )
+    return _finish(spec)
+
+
+def apply_compare(view: Any, spec: PlotSpec) -> list[str]:
+    """Load a cycling spec into the Compare view as a One plot (no rendering). Returns notes about what Compare cannot show."""
+    notes: list[str] = []
+    if spec.display.get("color_by") == "cycle":
+        notes.append("This plot was coloured by cycle; Compare colours by experiment.")
+    view.capacity_mode = spec.capacity_mode
+    view.cycle_mode = to_view_enum("cycle_mode", spec.cycles.mode).replace("...", "…")
+    view.current_single_cycle = int(spec.cycles.one)
+    view.pick_cycle_spec = spec.cycles.pick
+    view.direction_mode = to_view_enum("direction", spec.direction)
+    view.show_grid = bool(spec.display.get("show_grid", False))
+    a, d = spec.analysis, spec.display
+    if spec.kind == "dqdv":
+        view.delta_v_mv = float(a.get("delta_v_mV", view.delta_v_mv))
+        view.smoothing_window_mv = float(a.get("smoothing_window_mV", view.smoothing_window_mv))
+        view.savgol_order = int(a.get("savgol_order", view.savgol_order))
+        view.peak_prominence = float(a.get("peak_prominence", view.peak_prominence))
+        view.dqdv_max_peaks = int(a.get("max_peaks", view.dqdv_max_peaks))
+        view.show_dqdv_peaks = bool(d.get("show_peaks", False))
+    if spec.kind == "capacity_ce":
+        view.show_ce = bool(d.get("show_ce", True))
+        view.ce_autoscale = bool(d.get("ce_autoscale", False))
+        lo, hi = d.get("ce_range", [view.ce_range_min, view.ce_range_max])
+        view.ce_range_min, view.ce_range_max = float(lo), float(hi)
+    if spec.kind in ("capacity_ce", "retention"):
+        view.show_incomplete_cycles = bool(d.get("show_incomplete_cycles", False))
+    if spec.kind == "retention":
+        view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
+        view.retention_basis = str(a.get("retention_basis", view.retention_basis))
+
+    units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
+    for name, value in (
+        ("_cycle_mode_btn", view.cycle_mode), ("_one_cycle_mode_btn", view.cycle_mode),
+        ("_pick_input", view.pick_cycle_spec), ("_one_pick_input", view.pick_cycle_spec),
+        ("_direction_mode_btn", view.direction_mode), ("_one_direction_mode_btn", view.direction_mode), ("_one_cap_direction_btn", view.direction_mode),
+        ("_unit_mode_btn", units), ("_one_unit_mode_btn", units), ("_one_cap_unit_btn", units),
+        ("_adv_window_input", view.smoothing_window_mv), ("_adv_order_input", view.savgol_order), ("_adv_delta_v_input", view.delta_v_mv),
+        ("_adv_show_peaks_check", view.show_dqdv_peaks), ("_adv_peak_prom_input", view.peak_prominence), ("_adv_max_peaks_input", view.dqdv_max_peaks),
+        ("_adv_show_ce_check", view.show_ce), ("_adv_ce_autoscale_check", view.ce_autoscale),
+        ("_adv_ce_min_input", view.ce_range_min), ("_adv_ce_max_input", view.ce_range_max),
+        ("_adv_show_incomplete_check", view.show_incomplete_cycles), ("_adv_ret_incomplete_check", view.show_incomplete_cycles),
+        ("_adv_ret_ref_input", view.retention_ref_cycle), ("_adv_ret_basis_select", view.retention_basis), ("_adv_show_grid_check", view.show_grid),
+    ):
+        _silent(getattr(view, name, None), value)
+    view._update_cycle_stepper_visibility()
+    view._update_cycle_stepper_label()
+    return notes
