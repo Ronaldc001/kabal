@@ -13,7 +13,9 @@ Times come from ``performance.now()`` in the page (Plotly ``react`` / ``newPlot`
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 from typing import Any
 
 import pytest
@@ -69,6 +71,19 @@ _INIT_JS = """
 """
 
 
+class _BusyLog(logging.Handler):
+    """Server-side busy blocks (label, seconds) in the order they ended."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.blocks: list[tuple[str, float]] = []
+
+    def emit(self, rec: logging.LogRecord) -> None:
+        m = re.search(r"run_busy END(?: \(sync\))?: '(.*?)' \(duration=([0-9.]+)s\)", rec.getMessage())
+        if m:
+            self.blocks.append((m.group(1), float(m.group(2))))
+
+
 def _measure(page: Page, click: Any) -> dict[str, float]:
     page.evaluate("() => { window.__open.draws.length = 0; window.__open.busy.length = 0; }")
     t_click = page.evaluate("() => performance.now()")
@@ -102,11 +117,20 @@ def test_open_first_plot_times(page: Page, perf_server: tuple[str, dict[str, str
     page.wait_for_selector(".kabal-exp-row")
     visual_wait.idle(page, start_timeout_ms=1000, end_timeout_ms=120_000, settle_timeout_ms=30_000)
 
+    log = _BusyLog()
+    busy_logger = logging.getLogger("kabal.ui.busy")
+    busy_logger.addHandler(log)
+    busy_logger.setLevel(logging.INFO)
     rows: list[tuple[str, ...]] = []
+    blocks: list[str] = []
     for name in ("ZQ6", "T02", "XCL08", "ZQ6"):
         target = page.locator(f".kabal-exp-row:has-text('{name}') button").first
+        log.blocks.clear()
         m = _measure(page, lambda t=target: t.click())
+        blocks.append(f"{name}: " + ", ".join(f"{label} {sec:.2f}s" for label, sec in log.blocks))
         label = f"open {name}" + (" (again)" if name == "ZQ6" and rows and rows[-1][0] != "open ZQ6" else "")
         rows.append((label, *(f"{m[k]:6.2f}" for k in ("first plot drawn", "overlay gone", "first plot visible", "EIS plot drawn", "idle"))))
+    busy_logger.removeHandler(log)
     with capsys.disabled():
+        print("\n".join(f"[perf] server blocks {b}" for b in blocks))
         print("\n" + fmt_table("experiment open, seconds from the click", rows, ("action", "first plot drawn", "overlay gone", "first plot visible", "EIS plot drawn", "idle")))

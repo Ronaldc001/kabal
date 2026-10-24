@@ -22,6 +22,7 @@ Per Phase 8b specifications:
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -489,6 +490,8 @@ class ExperimentView:
         self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…")
         self._retention_loading = create_plot_skeleton("Computing retention…")
         self._eis_loading = create_plot_skeleton("Computing EIS spectra…")
+        self._eis_placeholder = False  # the skeleton stands in for the Nyquist plot: its probe sizes are not the plot's
+        self._eis_defer_token = 0  # identifies the open whose EIS card is still to be rendered after the cycling plots
 
         self._init_eis_widgets()
 
@@ -1995,9 +1998,42 @@ class ExperimentView:
         run_busy(_do_collapse, label="Restoring 3 plots…")
 
     def _render_all_plots(self, df: pd.DataFrame | None, exp: dict[str, Any]) -> None:
-        """Compute and render all three plots."""
+        """Render the cycling plots, then the EIS card.
+
+        Inside a busy task (a live session) the EIS card is deferred until the task ends: the overlay is gone and the
+        cycling plots are visible while the card shows a lightweight placeholder and fills in right after. Without a
+        session (unit tests) everything runs inline, in the same order as before.
+        """
         self._rerender_active_plots(df=df, exp=exp)
-        self._render_eis_plot(exp=exp)
+        self._eis_defer_token += 1
+        if not self.eis_spectra or os.environ.get("KABAL_DEFER_EIS") == "off":
+            # nothing to compute (hide the card at once, no stale card of the previous experiment), or the switch that
+            # restores the single-step render (diagnostics: compare with and without the deferral)
+            self._render_eis_plot(exp=exp)
+            return
+        token = self._eis_defer_token
+        exp_id = self.active_experiment_id
+
+        def _render_later() -> None:
+            if token != self._eis_defer_token or exp_id != self.active_experiment_id:
+                return  # another experiment was opened meanwhile: its own render is (or will be) in charge
+            self._render_eis_plot(exp=exp)
+
+        get_busy_controller().run_after_busy(_render_later, "Loading EIS spectra…", on_defer=self._show_eis_placeholder)
+
+    def _show_eis_placeholder(self) -> None:
+        """Show the skeleton in the EIS card (when the experiment has spectra) until its plot is rendered."""
+        if not self.eis_spectra:
+            return
+
+        def _apply() -> None:
+            self._eis_placeholder = True
+            self._eis_pane.object = None
+            self._eis_loading.visible = True
+            self._eis_card.visible = True
+            self._grid_row_eis.visible = True
+
+        _safe_execute(_apply)
 
     def _build_plot_card(
         self,
@@ -2376,6 +2412,8 @@ class ExperimentView:
         """The probe measured the plot area of the Nyquist plot ("card" or "ws"): redraw with ranges for that size."""
         if kind == "ws" and not self._eis_ws.is_open_on("Nyquist"):
             return  # the workspace shows another plot: its size is not the Nyquist plot size
+        if kind == "card" and self._eis_placeholder:
+            return  # the skeleton is showing: the plot is drawn right after and its own size is measured then
         try:
             new = (float(size[0]), float(size[1]))
         except (TypeError, ValueError, IndexError):
@@ -2552,6 +2590,8 @@ class ExperimentView:
         if not self.active_experiment_id or not self.catalog or not self.eis_spectra:
             def _hide():
                 self._eis_pane.object = None
+                self._eis_placeholder = False
+                self._eis_loading.visible = False
                 self._eis_card.visible = False
                 self._grid_row_eis.visible = False
             _safe_execute(_hide)
@@ -2690,6 +2730,8 @@ class ExperimentView:
         def _apply():
             self._card_eis_status.object = card_text
             self._eis_pane.object = fig_nyq
+            self._eis_placeholder = False
+            self._eis_loading.visible = False
             self._eis_card.visible = True
             self._grid_row_eis.visible = True
             if fig_tab is not None:

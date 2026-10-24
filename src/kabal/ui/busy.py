@@ -9,6 +9,10 @@ Per specifications:
 - Watchdog timer: if busy > 60 s without progress, clears busy state, logs error, and notifies user. A long task that
   reports progress (``report_progress``, e.g. one DRT spectrum finished) restarts the 60 s, so it is never aborted while
   it keeps advancing.
+- Deferred follow-up work (``run_after_busy``): part of a task that is not needed to show the main result (e.g. the EIS card
+  after the cycling plots) runs right AFTER the busy task ends, so the overlay is gone and the user sees the main result
+  sooner. It runs as a second, overlay-free (``DEFERRED_OVERLAY_DELAY_MS``) task; ``body.kabal-working`` stays on from the
+  registration until nothing more is going to run, so tests and scripts can wait for the complete result.
 - Cancellable tasks (``run_busy(..., cancellable=True)``): the overlay shows a Cancel button; the task polls
   ``cancel_requested`` between its units of work and stops after the current one.
 - Latest wins: if a trigger arrives while busy, the latest request is queued and executed once the current task ends.
@@ -32,6 +36,9 @@ _GLOBAL_CONTROLLER: BusyController | None = None
 
 #: Seconds a busy task may run without reporting progress before the watchdog clears the busy state.
 WATCHDOG_S = 60.0
+
+#: A deferred follow-up shows the overlay only if it runs longer than this (it is meant to run in the background).
+DEFERRED_OVERLAY_DELAY_MS = 8000
 
 
 def _safe_execute(
@@ -102,6 +109,7 @@ class BusyBridge(pn.reactive.ReactiveHTML):
     label = param.String(default="")
     cancellable = param.Boolean(default=False)
     cancel_clicks = param.Integer(default=0)
+    working = param.Boolean(default=False)  # deferred follow-up work pending or running (no overlay)
 
     _template = """<div id="kabal-busy-bridge" style="display:none;"></div>"""
 
@@ -132,6 +140,9 @@ class BusyBridge(pn.reactive.ReactiveHTML):
                     });
                 }
             }
+        """,
+        "working": """
+            document.body.classList.toggle('kabal-working', !!data.working);
         """,
         "cancellable": """
             document.body.classList.toggle('kabal-busy-cancellable', !!data.cancellable);
@@ -187,6 +198,8 @@ class BusyController:
         self._watchdog_timer: threading.Timer | None = None
         self._pending_task: tuple[Callable[[], Any], Callable[[Any], None] | None, str, int] | None = None
         self._cancellable: bool = False
+        self._async_running: bool = False
+        self._after_busy: list[tuple[Callable[[], Any], str]] = []
         self._pending_cancellable: bool = False
         self._cancel_event = threading.Event()
         self.bridge = BusyBridge()
@@ -295,6 +308,8 @@ class BusyController:
                 WATCHDOG_S,
             )
             self._is_busy = False
+            self._async_running = False
+            self._after_busy = []
             self._busy_since = None
             self._current_label = ""
             self._pending_task = None
@@ -303,11 +318,43 @@ class BusyController:
                 self._timer = None
 
         def _clear_ui() -> None:
+            self.bridge.working = False
             self.hide_overlay()
             if self.on_error_notification:
                 self.on_error_notification(f"Task '{label}' made no progress for {WATCHDOG_S:g} seconds and was cancelled.")
 
         _safe_execute(_clear_ui)
+
+    def run_after_busy(self, task: Callable[[], Any], label: str, on_defer: Callable[[], None] | None = None) -> bool:
+        """Run ``task`` once the current busy task has ended (returns True), or right now when there is none (False).
+
+        Call from inside a ``run_busy`` task for work that is not needed to show its main result. ``on_defer`` is called
+        (in the calling thread) only when the work really is deferred, e.g. to show a lightweight placeholder. In
+        synchronous mode (no session: unit tests) the task simply runs inline, so results are identical.
+        """
+        with self._lock:
+            defer = self._is_busy and self._async_running
+            if defer:
+                self._after_busy.append((task, label))
+        if not defer:
+            task()
+            return False
+        if on_defer is not None:
+            on_defer()
+        _safe_execute(lambda: setattr(self.bridge, "working", True))
+        return True
+
+    def _start_deferred(self, items: list[tuple[Callable[[], Any], str]]) -> None:
+        """Run the deferred follow-ups of a finished busy task as one overlay-free task (called on the event loop)."""
+
+        def _runner() -> None:
+            for fn, name in items:
+                try:
+                    fn()
+                except Exception:
+                    logger.exception("Error in deferred task '%s'", name)
+
+        self.run_busy(_runner, label=items[-1][1], delay_ms=DEFERRED_OVERLAY_DELAY_MS)
 
     def run_busy(
         self,
@@ -411,6 +458,9 @@ class BusyController:
                     self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable)
             return True
 
+        with self._lock:
+            self._async_running = True
+
         def _delayed_show() -> None:
             with self._lock:
                 if not self._is_busy:
@@ -454,6 +504,7 @@ class BusyController:
                         duration = time.time() - task_start
                         with self._lock:
                             self._is_busy = False
+                            self._async_running = False
                             self._busy_since = None
                             self._current_label = ""
                             self._cancel_watchdog()
@@ -461,12 +512,18 @@ class BusyController:
                             next_cancellable = self._pending_cancellable
                             self._pending_task = None
                             self._pending_cancellable = False
+                            deferred = self._after_busy
+                            self._after_busy = []
                         logger.info("run_busy END: '%s' (duration=%.3fs)", label, duration)
+                        if next_task is None and not deferred:
+                            self.bridge.working = False  # nothing more is going to run
 
                         if next_task is not None:
                             p_task, p_on_done, p_label, p_delay = next_task
                             logger.info("run_busy executing queued task (latest wins): '%s'", p_label)
                             self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable)
+                        if deferred:
+                            self._start_deferred(deferred)
 
                 _safe_execute(_finalize, doc=doc, loop=loop)
 

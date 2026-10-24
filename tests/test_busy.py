@@ -304,3 +304,62 @@ def test_cancel_is_ignored_for_a_task_that_is_not_cancellable() -> None:
     controller.request_cancel()
     _wait_idle(controller)
     assert seen == [False]
+
+
+def test_run_after_busy_runs_inline_without_a_session() -> None:
+    controller = BusyController(force_async=False)
+    set_busy_controller(controller)
+    order: list[str] = []
+    deferred = []
+
+    def task() -> None:
+        order.append("task start")
+        deferred.append(controller.run_after_busy(lambda: order.append("follow-up"), "Later…", on_defer=lambda: order.append("placeholder")))
+        order.append("task end")
+
+    controller.run_busy(task, label="Main…")
+    assert deferred == [False]
+    assert order == ["task start", "follow-up", "task end"]  # same order as before: no placeholder, nothing deferred
+
+
+def test_run_after_busy_defers_until_the_busy_task_ended() -> None:
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    order: list[str] = []
+    overlay_at_followup: list[bool] = []
+    working_at_followup: list[bool] = []
+
+    def follow_up() -> None:
+        order.append("follow-up")
+        overlay_at_followup.append(controller.bridge.busy)
+        working_at_followup.append(controller.bridge.working)
+
+    def task() -> str:
+        order.append("task start")
+        assert controller.run_after_busy(follow_up, "Later…", on_defer=lambda: order.append("placeholder")) is True
+        order.append("task end")
+        return "main result"
+
+    results: list[Any] = []
+    controller.run_busy(task, on_done=results.append, label="Main…", delay_ms=10)
+    _wait_idle(controller)
+    t0 = time.time()
+    while "follow-up" not in order and time.time() - t0 < 5.0:
+        time.sleep(0.02)
+    _wait_idle(controller)
+    assert order == ["task start", "placeholder", "task end", "follow-up"]
+    assert results == ["main result"]
+    assert overlay_at_followup == [False]  # the overlay of the main task was already hidden
+    assert working_at_followup == [True]  # but waiting scripts can see that more work is running
+    t0 = time.time()
+    while controller.bridge.working and time.time() - t0 < 3.0:
+        time.sleep(0.02)
+    assert controller.bridge.working is False
+
+
+def test_run_after_busy_outside_a_task_runs_inline() -> None:
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    ran: list[int] = []
+    assert controller.run_after_busy(lambda: ran.append(1), "x") is False
+    assert ran == [1]

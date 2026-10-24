@@ -7,7 +7,8 @@ overlap check of every run a server block was in flight and the page still showe
 
 ``idle`` waits for the busy flag to START (tolerating actions that never become busy), then to END, then until Plotly has
 drawn nothing for a quiet period (the probe below counts ``Plotly.react`` / ``newPlot`` calls still in flight and the
-time of the last draw), and finally re-checks that the app did not become busy again meanwhile.
+time of the last draw), and finally re-checks that the app did not become busy again meanwhile. Deferred follow-up work of a busy task (the EIS
+card after the cycling plots) keeps ``body.kabal-working`` on and is waited for as well.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ PROBE_JS = """
 
 _STATE_JS = """() => ({
   busy: document.body.classList.contains('kabal-busy'),
+  working: document.body.classList.contains('kabal-working'),
   inflight: window.__kabalDraw ? window.__kabalDraw.inflight : 0,
   quiet: window.__kabalDraw ? performance.now() - window.__kabalDraw.last : 1e9,
 })"""
@@ -72,7 +74,7 @@ def idle(
     stable = 0
     while time.monotonic() < deadline:
         st = page.evaluate(_STATE_JS)
-        if not st["busy"] and st["inflight"] == 0 and st["quiet"] >= quiet_ms:
+        if not st["busy"] and not st["working"] and st["inflight"] == 0 and st["quiet"] >= quiet_ms:
             stable += 1
             if stable >= 2:  # two consecutive quiet readings: not between two queued blocks
                 return
@@ -80,4 +82,6 @@ def idle(
             stable = 0
             if st["busy"]:  # the next queued block started: wait for it as well
                 page.wait_for_selector("body:not(.kabal-busy)", timeout=end_timeout_ms)
+            elif st["working"]:  # deferred follow-up work (e.g. the EIS card after the cycling plots)
+                page.wait_for_selector("body:not(.kabal-working)", timeout=end_timeout_ms)
         page.wait_for_timeout(120)
