@@ -178,6 +178,7 @@ def test_visual_mode_switch_empty_state_and_creating_a_dashboard(page: Page, emp
     assert collapse_before == 1  # the library is open
     _to_dashboard(page)
     assert "No dashboards yet" in _deep_text(page, ".kabal-dash-empty")
+    assert "Add panels with ☆ in Experiment or Compare" in _deep_text(page, ".kabal-dash-empty")
     expect(page.locator(".kabal-dash-empty-new button").first).to_be_visible()
     assert page.locator(".kabal-dash-panel").count() == 0
     assert page.locator(".kabal-library-collapse-btn").count() == 0 and page.locator(".kabal-library-expand-btn").count() == 1  # collapsed
@@ -195,6 +196,7 @@ def test_visual_mode_switch_empty_state_and_creating_a_dashboard(page: Page, emp
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-dash-dialog", state="hidden")
     assert "is empty" in _deep_text(page, ".kabal-dash-empty")
+    assert "Add panels with ☆ in Experiment or Compare." in _deep_text(page, ".kabal-dash-empty")
     assert "DRT evolution ZQ6" in page.locator(".kabal-dash-picker select").first.inner_text()
 
     page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()

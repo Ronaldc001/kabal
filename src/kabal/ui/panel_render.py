@@ -12,6 +12,7 @@ explicit "not available yet" message until then.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -114,11 +115,35 @@ def _app_version() -> str:
     return str(figure_cache._APP_VERSION)
 
 
+def _stored_version(dataset: dict[str, Any] | None) -> str:
+    """The ``parser_version`` a dataset was imported with ('' for datasets imported before it was recorded)."""
+    raw = (dataset or {}).get("header_extra_json")
+    try:
+        return str((json.loads(raw) or {}).get("parser_version", "")) if raw else ""
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
+def _stored_data_fingerprint(catalog: CatalogManager, dataset_id: str) -> str:
+    """Cheap identity of the stored timeseries of a dataset: row count, time span and the sums of voltage and current.
+
+    Any change of the stored data (a reprocess with a fixed parser, a rebuilt merge) changes it; renaming or editing
+    metadata does not.
+    """
+    row = catalog.con.execute(
+        "SELECT count(*), min(time_s), max(time_s), sum(voltage_V), sum(current_A) FROM timeseries WHERE dataset_id = ?",
+        [dataset_id],
+    ).fetchone()
+    return "|".join(repr(v) for v in (row or ()))
+
+
 def experiment_stamps(catalog: CatalogManager, experiment_ids: list[str]) -> dict[str, tuple[str, str]]:
     """``{id: (data_stamp, meta_stamp)}`` of the experiments that exist.
 
-    ``data_stamp`` covers the member datasets' ids and file hashes (a re-import or a replaced file changes it; re-parsing the
-    same file does not), ``meta_stamp`` the :data:`META_STAMP_FIELDS` of the experiment.
+    ``data_stamp`` covers, per member dataset (and the merged dataset): its file hash, the parser version that produced
+    the stored data and a fingerprint of the stored timeseries. A re-import or a replaced file changes the hash; a parser
+    fix applied by reprocessing changes the version and the fingerprint; renaming a dataset changes nothing.
+    ``meta_stamp`` covers the :data:`META_STAMP_FIELDS` of the experiment.
     """
     out: dict[str, tuple[str, str]] = {}
     for eid in experiment_ids:
@@ -126,12 +151,13 @@ def experiment_stamps(catalog: CatalogManager, experiment_ids: list[str]) -> dic
         if not exp:
             continue
         parts: list[str] = []
-        for m in sorted(catalog.get_experiment_members(eid), key=lambda r: str(r.get("dataset_id"))):
-            ds_id = m.get("dataset_id")
-            ds = catalog.get_dataset(ds_id) if ds_id else None
-            parts.append(f"{ds_id}:{(ds or {}).get('file_hash') or ''}")
-        if exp.get("merged_dataset_id"):
-            parts.append(f"merged:{exp['merged_dataset_id']}")
+        dataset_ids = [str(m.get("dataset_id")) for m in catalog.get_experiment_members(eid) if m.get("dataset_id")]
+        for ds_id in sorted(dataset_ids):
+            ds = catalog.get_dataset(ds_id)
+            parts.append(f"{ds_id}:{(ds or {}).get('file_hash') or ''}:parser={_stored_version(ds)}:{_stored_data_fingerprint(catalog, ds_id)}")
+        merged_id = exp.get("merged_dataset_id")
+        if merged_id:
+            parts.append(f"merged:{merged_id}:{_stored_data_fingerprint(catalog, str(merged_id))}")
         meta = [f"{k}={exp.get(k)!r}" for k in META_STAMP_FIELDS]
         out[eid] = (ps.stamp(parts), ps.stamp(meta))
     return out

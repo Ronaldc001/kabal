@@ -104,11 +104,13 @@ def test_session_remembers_the_dashboard_mode(app: KabalApp, tmp_path: Path) -> 
 def test_empty_states(app: KabalApp) -> None:
     view = _go_dashboard(app)
     assert view.empty_pane.visible and "No dashboards yet" in view.empty_pane.object and view.empty_new_btn.visible
+    assert "Add panels with ☆ in Experiment or Compare" in view.empty_pane.object
     assert not view.grid.visible and view.picker.options == {}
     assert view.rename_btn.disabled and view.delete_btn.disabled and view.duplicate_btn.disabled
     view.store.create_dashboard("Empty one")
     view.refresh()
     assert view.empty_pane.visible and "is empty" in view.empty_pane.object and not view.empty_new_btn.visible
+    assert "Add panels with ☆ in Experiment or Compare." in view.empty_pane.object
     assert not view.rename_btn.disabled and list(view.picker.options) == ["Empty one"]
     assert "0 panels · 2 columns" in view.summary.object
 

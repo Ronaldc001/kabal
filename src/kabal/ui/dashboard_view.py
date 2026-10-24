@@ -344,12 +344,12 @@ class DashboardView:
             if not dashboards:
                 self._set_empty(
                     "No dashboards yet",
-                    "Click ☆ on any plot in Experiment or Compare to start one, or create an empty dashboard.", show_new=True,
+                    "Add panels with ☆ in Experiment or Compare, or create an empty dashboard first.", show_new=True,
                 )
             elif not cards:
                 self._set_empty(
                     f"“{html.escape(active.name)}” is empty" if active else "",
-                    "Click ☆ on a plot in Experiment or Compare to add it here.", show_new=False,
+                    "Add panels with ☆ in Experiment or Compare.", show_new=False,
                 )
             else:
                 self.empty_pane.visible = False

@@ -219,3 +219,99 @@ def test_engine_badge_only_for_eis_kinds(project, monkeypatch: pytest.MonkeyPatc
 
 def test_experiment_stamps_skip_missing_experiments(project) -> None:
     assert set(panel_render.experiment_stamps(project, ["EXP-A", "EXP-GONE"])) == {"EXP-A"}
+
+
+# ------------------------------------------------------------------- data stamp: parser version and stored data
+
+
+SAMPLE = Path(__file__).parent / "data" / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
+
+
+def test_parse_file_stamps_the_parser_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kabal.core import parsers
+
+    _df, meta, _warn = parsers.parse_file(SAMPLE)
+    assert meta.header_extra["parser_version"] == parsers.PARSER_VERSION
+    monkeypatch.setattr(parsers, "PARSER_VERSION", "99")
+    assert parsers.parse_file(SAMPLE)[1].header_extra["parser_version"] == "99"
+
+
+@pytest.fixture()
+def imported(tmp_path: Path):
+    from kabal.storage.service import ImportService
+
+    figure_cache.clear()
+    db = ProjectDatabase.create_new(tmp_path / "imported.batdb")
+    catalog = CatalogManager(db)
+    res = ImportService(db, catalog).import_files([SAMPLE])
+    eid = res.imported_experiment_ids[0]
+    ds_ids = [m["dataset_id"] for m in catalog.get_experiment_members(eid)]
+    yield catalog, eid, ds_ids
+    db.close()
+    figure_cache.clear()
+
+
+def _saved_for(catalog: CatalogManager, eid: str) -> ps.PlotSpec:
+    spec = ps.default_spec("profile", [ps.ExperimentRef(eid, eid)])
+    return ps.PlotSpec(**{**spec.__dict__, "provenance": panel_render.current_provenance(catalog, [eid])})
+
+
+def test_import_records_the_parser_version_and_a_parser_fix_raises_the_data_updated_badge(imported, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from kabal.core import parsers
+
+    catalog, eid, ds_ids = imported
+    stored = {json.loads(catalog.get_dataset(d)["header_extra_json"]).get("parser_version") for d in ds_ids}
+    assert stored == {parsers.PARSER_VERSION}
+    spec = _saved_for(catalog, eid)
+    assert panel_render.render_spec(spec, catalog).badges == []
+
+    # reprocessing the same file with the same parser: the data is the same, no badge
+    catalog.reprocess_dataset(ds_ids[0], new_file_path=SAMPLE)
+    assert panel_render.render_spec(spec, catalog).badges == []
+
+    # a parser fix (new version) applied to the same file: the stored version changes -> "data updated"
+    monkeypatch.setattr(parsers, "PARSER_VERSION", "2")
+    catalog.reprocess_dataset(ds_ids[0], new_file_path=SAMPLE)
+    badges = panel_render.render_spec(spec, catalog).badges
+    assert [b.code for b in badges] == ["data_updated"] and eid in badges[0].detail
+    # accepting the new stamps clears the badge
+    accepted = ps.PlotSpec(**{**spec.__dict__, "provenance": panel_render.current_provenance(catalog, [eid])})
+    assert panel_render.render_spec(accepted, catalog).badges == []
+
+
+def test_the_data_stamp_follows_the_version_alone_when_the_numbers_are_unchanged(imported) -> None:
+    catalog, eid, ds_ids = imported
+    before = panel_render.experiment_stamps(catalog, [eid])[eid][0]
+    ds = catalog.get_dataset(ds_ids[0])
+    import json
+
+    extra = json.loads(ds["header_extra_json"])
+    extra["parser_version"] = "0.9-older"
+    catalog.con.execute("UPDATE datasets SET header_extra_json = ? WHERE dataset_id = ?", [json.dumps(extra), ds_ids[0]])
+    assert panel_render.experiment_stamps(catalog, [eid])[eid][0] != before  # same file, same rows, another parser version
+
+
+def test_a_dataset_imported_before_versions_were_recorded_is_stable_until_reprocessed(imported) -> None:
+    import json
+
+    catalog, eid, ds_ids = imported
+    for d in ds_ids:  # simulate an old project: no parser_version key
+        extra = json.loads(catalog.get_dataset(d)["header_extra_json"])
+        extra.pop("parser_version", None)
+        catalog.con.execute("UPDATE datasets SET header_extra_json = ? WHERE dataset_id = ?", [json.dumps(extra), d])
+    spec = _saved_for(catalog, eid)
+    assert panel_render.render_spec(spec, catalog).badges == []
+    catalog.reprocess_dataset(ds_ids[0], new_file_path=SAMPLE)  # now it records the version: one "data updated"
+    assert [b.code for b in panel_render.render_spec(spec, catalog).badges] == ["data_updated"]
+
+
+def test_changed_stored_numbers_raise_the_badge_but_renaming_does_not(imported) -> None:
+    catalog, eid, ds_ids = imported
+    spec = _saved_for(catalog, eid)
+    catalog.update_dataset_metadata(ds_ids[0], name="Renamed dataset", notes="a note")
+    catalog.update_experiment(eid, notes="x")
+    assert panel_render.render_spec(spec, catalog).badges == []
+    catalog.con.execute("UPDATE timeseries SET voltage_V = voltage_V + 0.001 WHERE dataset_id = ?", [ds_ids[0]])
+    assert [b.code for b in panel_render.render_spec(spec, catalog).badges] == ["data_updated"]

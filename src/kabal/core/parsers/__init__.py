@@ -13,12 +13,27 @@ from kabal.core.parsers.biologic_mpt import parse_biologic_mpt
 from kabal.core.parsers.biologic_txt import parse_biologic_txt
 from kabal.core.parsers.maccor_txt import parse_maccor_txt
 
+#: Version of the code that turns a raw file into stored data (parsers, unit handling, segmentation at import). Bump it
+#: whenever a change makes the SAME file produce different stored data. Every dataset records the version that produced
+#: it (``header_extra["parser_version"]``), so a dashboard panel can say "data updated" after such a fix is applied by
+#: re-importing / reprocessing (``panel_render.experiment_stamps``).
+PARSER_VERSION = "1"
+
 
 def parse_file(
     file_path: str | Path,
     **kwargs: Any,
 ) -> tuple[pd.DataFrame, DatasetMetadata, list[str]]:
-    """Detect format and parse an electrochemical data file into canonical form."""
+    """Detect format and parse an electrochemical data file into canonical form (stamped with ``PARSER_VERSION``)."""
+    df, metadata, warnings = _dispatch(file_path, **kwargs)
+    metadata.header_extra["parser_version"] = PARSER_VERSION
+    return df, metadata, warnings
+
+
+def _dispatch(
+    file_path: str | Path,
+    **kwargs: Any,
+) -> tuple[pd.DataFrame, DatasetMetadata, list[str]]:
     fmt = detect_file_format(file_path)
     if fmt == "biologic_loop":
         raise ValueError("BioLogic loop index helper file (_LOOP.txt) cannot be parsed as a standalone dataset.")
@@ -35,6 +50,7 @@ def parse_file(
 
 
 __all__ = [
+    "PARSER_VERSION",
     "parse_biologic_loop",
     "parse_biologic_mpr",
     "parse_biologic_mpt",
