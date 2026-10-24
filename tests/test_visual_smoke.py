@@ -182,7 +182,7 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
 
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
-    expect(page.locator("button:has-text('Dashboard')").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first).to_be_visible(timeout=10000)
 
 
 def test_visual_smoke_no_overlapping_text_in_data_rows(
@@ -1586,7 +1586,7 @@ def test_visual_smoke_compare_layout_and_sizing(
         page.wait_for_timeout(600)
 
         # 1. Dashboard 2x2: Verify fits the viewport without page scroll
-        dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
+        dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first
         dash_btn.click()
         page.wait_for_timeout(500)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -1786,7 +1786,7 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     verify_step("Compare", "One plot")
 
     # Step 6: Dashboard
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first.click()
+    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Compare", "Dashboard")
@@ -2072,7 +2072,7 @@ def test_visual_smoke_compare_dashboard_native_grid_layout(
                     page.wait_for_timeout(100)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-            dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
+            dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first
             dash_btn.click()
             page.wait_for_timeout(300)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -2284,7 +2284,7 @@ def test_visual_smoke_auto_legend_placement(
     assert len(issues_one) == 0, f"Legend overlaps found in Compare One plot: {issues_one}"
 
     # 3. Compare Dashboard
-    dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first
+    dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first
     dash_btn.click()
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)

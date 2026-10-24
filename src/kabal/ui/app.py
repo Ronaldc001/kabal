@@ -44,6 +44,7 @@ from kabal.ui.busy import (
 )
 from kabal.ui.catalog_sidebar import CatalogSidebar, format_experiment_row_label
 from kabal.ui.compare_view import CompareView
+from kabal.ui.dashboard_view import DashboardView
 from kabal.ui.dialogs import (
     DialogError,
     ask_import_files,
@@ -147,6 +148,8 @@ class KabalApp:
             on_create_figure_requested=self._open_create_figure_dialog,
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
         )
+
+        self.dashboard_view = DashboardView(catalog=None)
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
@@ -477,6 +480,7 @@ class KabalApp:
         self.compare_view.catalog = self.catalog
         self.compare_view.load_eis_preferences()
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
+        self.dashboard_view.set_catalog(self.catalog)
 
         # Update header project title matching mockup 1 & 2
         self._project_title_pane.object = (
@@ -615,6 +619,7 @@ class KabalApp:
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
+        self._leave_dashboard_mode(new_mode)
         if new_mode == "Experiment":
             self.sidebar.set_checkboxes_visible(False)
             self.sidebar.clear_comparison()
@@ -629,7 +634,24 @@ class KabalApp:
             self._canvas_container.objects = [self.compare_view.panel()]
             self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
             self.compare_view.refresh()
+        elif new_mode == "Dashboard":
+            # The panels carry their own experiments: the comparison checkboxes and the Properties panel are not used here,
+            # and the library is collapsed to give the grid the width (it comes back when leaving the Dashboard).
+            self.sidebar.set_checkboxes_visible(False)
+            self.properties_sidebar.panel().visible = False
+            if not self.sidebar.is_collapsed:
+                self._library_collapsed_for_dashboard = True
+                _safe_execute(lambda: self.sidebar.set_collapsed(True))
+            self._canvas_container.objects = [self.dashboard_view.panel()]
+            self.dashboard_view.refresh()
         self._save_current_session()
+
+    def _leave_dashboard_mode(self, new_mode: str) -> None:
+        """Give the library back its width when the Dashboard collapsed it."""
+        if new_mode != "Dashboard" and getattr(self, "_library_collapsed_for_dashboard", False):
+            self._library_collapsed_for_dashboard = False
+            if self.sidebar.is_collapsed:
+                _safe_execute(lambda: self.sidebar.set_collapsed(False))
 
     def _save_current_session(self) -> None:
         """Persist current UI session state."""
@@ -675,6 +697,7 @@ class KabalApp:
             # 3. Restore mode and comparison
             mode = state.get("mode", "experiment")
             is_compare_mode = str(mode).lower() == "compare"
+            is_dashboard_mode = str(mode).lower() == "dashboard"
 
             if is_compare_mode:
                 comp_ids = state.get("compared_experiment_ids", [])
@@ -686,6 +709,10 @@ class KabalApp:
                         self.sidebar.set_comparison(filtered_comp)
                 self.sidebar.set_checkboxes_visible(True)
                 self.mode_switch.value = "Compare"
+            elif is_dashboard_mode:
+                self.sidebar.clear_comparison()
+                self.sidebar.set_checkboxes_visible(False)
+                self.mode_switch.value = "Dashboard"
             else:
                 self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
@@ -1914,13 +1941,13 @@ class KabalApp:
 
     def _build_template(self) -> None:
         """Construct the FastListTemplate layout."""
-        # Mode switch: segmented control (Experiment / Compare)
+        # Mode switch: segmented control (Experiment / Compare / Dashboard)
         self.mode_switch = pn.widgets.RadioButtonGroup(
             name="Mode",
-            options=["Experiment", "Compare"],
+            options=["Experiment", "Compare", "Dashboard"],
             value="Experiment",
             button_type="default",
-            width=210,
+            width=330,
             css_classes=["kabal-mode-switcher"],
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )

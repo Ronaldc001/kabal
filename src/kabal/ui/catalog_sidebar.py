@@ -174,6 +174,15 @@ class CatalogSidebar(param.Parameterized):
         self.catalog = catalog
         self.rebuild_tree()
 
+    def set_collapsed(self, collapsed: bool) -> None:
+        """Collapse or expand the library programmatically (no busy check: used by the mode switch)."""
+        if collapsed == self.is_collapsed:
+            return
+        self.is_collapsed = collapsed
+        self.build_ui()
+        if self.on_collapse_toggled:
+            self.on_collapse_toggled(self.is_collapsed)
+
     def toggle_collapsed(self) -> None:
         """Toggle collapsed state between thin 44px strip and full library width."""
         if get_busy_controller().is_busy:

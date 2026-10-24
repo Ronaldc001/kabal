@@ -284,7 +284,7 @@ def test_browser_flows(page: Page, perf_server: tuple[str, dict[str, str]], caps
             details.append(_detail(meter))
         meter.action("Compare: One plot", lambda: page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click())
         details.append(_detail(meter))
-        meter.action("Compare: back to Dashboard", lambda: page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first.click())
+        meter.action("Compare: back to Dashboard", lambda: page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click())
         details.append(_detail(meter))
     finally:
         meter.close()

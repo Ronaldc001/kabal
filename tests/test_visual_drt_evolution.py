@@ -483,7 +483,7 @@ def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None
     per = _wait_for(page, lambda: plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t && t.includes('Cell EVO'))") or None, "per experiment")
     assert any("Cell EVO A" in t for t in per) and any("Cell EVO B" in t for t in per)
     # the Dashboard card keeps the plain overlay
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first.click()
+    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
     _wait_idle(page)
     expect(page.locator(".kabal-compare-drt-card").first).to_be_visible()
     assert page.locator(".kabal-compare-drt-card .kabal-evo-controls").first.is_hidden()

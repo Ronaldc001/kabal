@@ -1,0 +1,533 @@
+"""Dashboard view: the third top-level view ``[Experiment | Compare | Dashboard]`` (Phase 10, step 10.4).
+
+A project holds several dashboards; a dashboard is a flow grid of panels, each holding a PlotSpec recipe that is
+recomputed on open (``ui/panel_render.py``). This module is the shell: the picker (create / rename / duplicate / delete),
+the grid with panel sizes (1×1, 2×1, 2×2, and 3 wide on a 3-column dashboard), the panel cards (title, selection line,
+badges, notes, plot or message) and the empty states. Panels are added from the plot cards (step 10.5) and edited through
+the source views (steps 10.5 / 10.8); here a card offers its size only.
+
+Rendering follows the performance plan of ``docs/phase_10_dashboard_design.md`` section 6: the panels of the first screen
+render inside the current busy task, the rest as an overlay-free deferred follow-up (``BusyController.run_after_busy``), and
+a token drops a render that a newer one replaced.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import panel as pn
+
+from kabal.core import plotspec as ps
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.dashboards import (
+    COLUMN_CHOICES,
+    SOFT_PANEL_LIMIT,
+    DashboardError,
+    DashboardInfo,
+    DashboardStore,
+    PanelRecord,
+)
+from kabal.ui import panel_render
+from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
+from kabal.ui.experiment_view import create_plot_skeleton
+
+logger = logging.getLogger(__name__)
+
+#: Panels whose cells add up to this many are rendered inside the busy task (the first screen at 1903 × 960 with 2 columns);
+#: the rest are deferred. A starting value to be tuned with the Step 10.9 measurements.
+FIRST_SCREEN_CELLS = 4
+
+SIZE_LABELS = {(1, 1): "1×1", (2, 1): "2×1", (2, 2): "2×2", (3, 1): "3×1", (3, 2): "3×2"}
+_SIZE_OF_LABEL = {v: k for k, v in SIZE_LABELS.items()}
+
+
+def size_options(columns: int) -> list[str]:
+    """Panel sizes offered on a dashboard of ``columns`` columns."""
+    return [label for (w, _h), label in SIZE_LABELS.items() if w <= columns]
+
+
+def _grid_css(columns: int) -> str:
+    """Stylesheet of the grid container (the Panel wrappers between the grid and the cards are flattened, as in Compare)."""
+    return f"""
+:host([style*="display: none"]), :host([hidden]) {{ display: none !important; }}
+:host(:not([hidden]):not([style*="display: none"])) {{
+  display: grid !important;
+  grid-template-columns: repeat({columns}, minmax(0, 1fr)) !important;
+  gap: 14px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+  align-items: start !important;
+  position: static !important;
+}}
+:host > div, :host div {{ display: contents !important; }}
+"""
+
+
+_CARD_CSS = """
+:host, :host(.kabal-dash-panel) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  padding: 8px 12px 10px 12px !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+}
+"""
+
+_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-dash-plot-wrapper) {
+  position: relative !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 auto !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+:host > * { position: absolute !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; margin: 0 !important; box-sizing: border-box !important; }
+:host .js-plotly-plot, :host .plot-container { width: 100% !important; height: 100% !important; overflow: visible !important; }
+"""
+
+_BADGE_STYLE = "display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:10px; margin-right:6px;"
+
+
+def _badge_html(badges: list[ps.Badge]) -> str:
+    return "".join(
+        f"<span class='kabal-dash-badge' style='{_BADGE_STYLE} background:#fff7ed; color:#9a3412; border:1px solid #fed7aa;' "
+        f"title='{html.escape(b.detail, quote=True)}'>⚠ {html.escape(b.text)}</span>"
+        for b in badges
+    )
+
+
+class PanelCard:
+    """One panel of the grid: header (title, size), selection line, plot or message, footer (badges, notes)."""
+
+    def __init__(self, record: PanelRecord, columns: int, on_resize: Callable[[str, int, int], None]) -> None:
+        self.record = record
+        self.columns = columns
+        self._on_resize = on_resize
+        self._suspend = False
+
+        self.title_pane = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-panel-title"])
+        self.size_sel = pn.widgets.Select(
+            name="", options=size_options(columns), value=SIZE_LABELS.get((record.w, record.h), "1×1"),
+            width=72, margin=0, css_classes=["kabal-dash-size"],
+        )  # fmt: skip
+        self.size_sel.param.watch(self._size_changed, "value")
+        header = pn.Row(
+            self.title_pane, self.size_sel,
+            sizing_mode="stretch_width", css_classes=["kabal-dash-panel-header"], margin=0,
+            styles={"align-items": "center", "gap": "8px", "min-height": "32px"},
+        )  # fmt: skip
+        self.subtitle_pane = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-subtitle"])
+        self.skeleton = create_plot_skeleton("Rendering…")
+        self.skeleton.visible = True
+        self.plot = pn.pane.Plotly(
+            sizing_mode="stretch_both", visible=False, margin=0,
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+        )  # fmt: skip
+        self.message = pn.pane.HTML("", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-message"])
+        self.wrapper = pn.Column(
+            self.skeleton, self.plot, self.message,
+            sizing_mode="stretch_width", css_classes=["kabal-dash-plot-wrapper"], stylesheets=[_PLOT_WRAPPER_CSS],
+            styles={"aspect-ratio": self._aspect(), "width": "100%", "position": "relative", "overflow": "hidden"}, margin=0,
+        )  # fmt: skip
+        self.footer = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-footer"])
+        self.card = pn.Column(
+            header, self.subtitle_pane, self.wrapper, self.footer,
+            sizing_mode="stretch_width", css_classes=["kabal-dash-panel", "kabal-plot-card", f"kabal-dash-kind-{record.kind}"],
+            stylesheets=[_CARD_CSS], styles=self._card_styles(), margin=0,
+        )  # fmt: skip
+        self.set_title(record.title or "")
+
+    # layout -----------------------------------------------------------------------------------------------------------
+
+    def _aspect(self) -> str:
+        """Plot aspect for the size: a cell is 4:3, so w×h cells are (4w):(3h)."""
+        return f"{4 * self.record.w} / {3 * self.record.h}"
+
+    def _card_styles(self) -> dict[str, str]:
+        return {"grid-column": f"span {self.record.w}", "grid-row": f"span {1}", "min-width": "0"}
+
+    def apply_size(self, w: int, h: int) -> None:
+        """Show the new size (the grid reflows; the figure follows the wrapper through Plotly's autosize)."""
+        self.record = PanelRecord(**{**self.record.__dict__, "w": w, "h": h})
+        self._suspend = True
+        try:
+            self.size_sel.value = SIZE_LABELS.get((w, h), self.size_sel.value)
+        finally:
+            self._suspend = False
+        self.card.styles = self._card_styles()
+        self.wrapper.styles = {**self.wrapper.styles, "aspect-ratio": self._aspect()}
+
+    def _size_changed(self, event: Any) -> None:
+        if self._suspend:
+            return
+        w, h = _SIZE_OF_LABEL[event.new]
+        self._on_resize(self.record.panel_id, w, h)
+
+    # content ----------------------------------------------------------------------------------------------------------
+
+    def set_title(self, title: str, kind_label: str = "") -> None:
+        kind = f"<span style='color:#6b6e74; font-weight:500; font-size:12px; margin-left:8px;'>{html.escape(kind_label)}</span>" if kind_label else ""
+        self.title_pane.object = (
+            f"<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px; overflow:hidden; "
+            f"text-overflow:ellipsis; white-space:nowrap;' title='{html.escape(title, quote=True)}'>{html.escape(title)}{kind}</h3>"
+        )
+
+    def show_skeleton(self) -> None:
+        self.skeleton.visible, self.plot.visible, self.message.visible = True, False, False
+
+    def show_result(self, result: panel_render.RenderResult) -> None:
+        """Display a render result: the figure, or a message card; badges and notes in the footer."""
+        self.set_title(self.record.title or result.title or panel_render.KIND_LABELS.get(result.kind, result.kind))
+        self.subtitle_pane.object = (
+            f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(result.subtitle)}</div>" if result.subtitle else ""
+        )
+        if result.figure is not None:
+            self.plot.object = result.figure
+            self.skeleton.visible, self.message.visible, self.plot.visible = False, False, True
+        else:
+            text = html.escape(result.message or "Nothing to show.")
+            self.message.object = (
+                "<div class='kabal-dash-message-text' style='display:flex; align-items:center; justify-content:center; height:100%; "
+                "background:#f8fafc; border:1px dashed #cbd5e1; border-radius:6px; padding:16px; box-sizing:border-box; "
+                f"color:#475569; font-size:13px; text-align:center;'>{text}</div>"
+            )
+            self.skeleton.visible, self.plot.visible, self.message.visible = False, False, True
+        notes = "".join(f"<div class='kabal-dash-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
+        self.footer.object = _badge_html(result.badges) + notes
+
+
+class DashboardView:
+    """The Dashboard view: toolbar with the picker, the grid of panel cards, dialogs and empty states."""
+
+    def __init__(self, catalog: CatalogManager | None = None, on_dashboard_changed: Callable[[], None] | None = None) -> None:
+        self.catalog = catalog
+        self.store: DashboardStore | None = DashboardStore(catalog) if catalog else None
+        self.on_dashboard_changed = on_dashboard_changed
+        self.active_id: str | None = None
+        self.cards: dict[str, PanelCard] = {}
+        self._render_token = 0
+        self._suspend = False
+        self._dialog_mode: str | None = None
+        self._build()
+
+    # ------------------------------------------------------------------------------------------------------------ build
+
+    def _build(self) -> None:
+        btn = {"button_type": "default", "margin": 0}
+        self.picker = pn.widgets.Select(name="", options={}, width=240, margin=0, css_classes=["kabal-dash-picker"])
+        self.picker.param.watch(self._picker_changed, "value")
+        self.new_btn = pn.widgets.Button(name="+ New", css_classes=["kabal-dash-new"], **btn)
+        self.rename_btn = pn.widgets.Button(name="✎ Rename", css_classes=["kabal-dash-rename"], **btn)
+        self.duplicate_btn = pn.widgets.Button(name="⧉ Duplicate", css_classes=["kabal-dash-duplicate"], **btn)
+        self.delete_btn = pn.widgets.Button(name="🗑 Delete", css_classes=["kabal-dash-delete"], **btn)
+        self.columns_btn = pn.widgets.RadioButtonGroup(
+            name="Columns", options=[str(c) for c in COLUMN_CHOICES], value="2", button_type="default",
+            css_classes=["kabal-dash-columns"], margin=0,
+        )  # fmt: skip
+        self.columns_btn.param.watch(self._columns_changed, "value")
+        self.refresh_btn = pn.widgets.Button(name="⟳ Refresh", css_classes=["kabal-dash-refresh"], **btn)
+        self.new_btn.on_click(lambda _e: self._open_dialog("new"))
+        self.rename_btn.on_click(lambda _e: self._open_dialog("rename"))
+        self.duplicate_btn.on_click(lambda _e: self._duplicate())
+        self.delete_btn.on_click(lambda _e: self._open_dialog("delete"))
+        self.refresh_btn.on_click(lambda _e: self.refresh_in_busy())
+
+        self.toolbar = pn.Row(
+            pn.pane.HTML("<span style='font-weight:600; color:#1c1d1f;'>Dashboard:</span>", margin=(6, 4, 0, 0)),
+            self.picker, self.new_btn, self.rename_btn, self.duplicate_btn, self.delete_btn,
+            pn.Spacer(sizing_mode="stretch_width"),
+            pn.pane.HTML("<span style='color:#5b5e64; font-size:13px;'>Columns</span>", margin=(6, 4, 0, 0)),
+            self.columns_btn, self.refresh_btn,
+            sizing_mode="stretch_width", css_classes=["kabal-dash-toolbar"],
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"}, margin=0,
+        )  # fmt: skip
+        self.summary = pn.pane.HTML("", margin=(2, 0, 6, 0), css_classes=["kabal-dash-summary"], sizing_mode="stretch_width")
+
+        # inline dialog (create / rename / delete)
+        self.dialog_title = pn.pane.HTML("", margin=0)
+        self.dialog_input = pn.widgets.TextInput(name="Name", value="", width=280, margin=(4, 0), css_classes=["kabal-dash-name"])
+        self.dialog_columns = pn.widgets.RadioButtonGroup(
+            name="Columns", options=[str(c) for c in COLUMN_CHOICES], value="2", button_type="default", margin=(4, 0),
+        )  # fmt: skip
+        self.dialog_error = pn.pane.HTML("", margin=0, css_classes=["kabal-dash-dialog-error"])
+        self.dialog_ok = pn.widgets.Button(name="OK", button_type="primary", width=90, css_classes=["kabal-dash-dialog-ok"])
+        self.dialog_cancel = pn.widgets.Button(name="Cancel", button_type="default", width=90, css_classes=["kabal-dash-dialog-cancel"])
+        self.dialog_ok.on_click(lambda _e: self._dialog_confirm())
+        self.dialog_cancel.on_click(lambda _e: self._close_dialog())
+        self.dialog = pn.Column(
+            self.dialog_title, self.dialog_input, self.dialog_columns, self.dialog_error,
+            pn.Row(self.dialog_cancel, self.dialog_ok, margin=0, styles={"gap": "8px"}),
+            visible=False, css_classes=["kabal-dash-dialog"],
+            styles={"background": "#ffffff", "border": "1px solid #cbd5e1", "border-radius": "10px", "padding": "12px 16px", "max-width": "420px"},
+            margin=(0, 0, 8, 0),
+        )  # fmt: skip
+
+        self.empty_pane = pn.pane.HTML("", visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-empty"])
+        self.empty_new_btn = pn.widgets.Button(name="+ New dashboard", button_type="primary", width=160, visible=False, align="center", css_classes=["kabal-dash-empty-new"])
+        self.empty_new_btn.on_click(lambda _e: self._open_dialog("new"))
+
+        self.grid = pn.FlexBox(sizing_mode="stretch_width", css_classes=["kabal-dash-grid"], stylesheets=[_grid_css(2)], styles={"width": "100%"})
+        self._root = pn.Column(
+            self.toolbar, self.summary, self.dialog, self.empty_pane, self.empty_new_btn, self.grid,
+            sizing_mode="stretch_both", css_classes=["kabal-dashboard-view"],
+            styles={"padding": "12px 16px", "overflow-y": "auto", "min-width": "0", "flex": "1 1 auto"}, margin=0,
+        )  # fmt: skip
+
+    def panel(self) -> pn.Column:
+        return self._root
+
+    # ------------------------------------------------------------------------------------------------------------ catalog
+
+    def set_catalog(self, catalog: CatalogManager | None) -> None:
+        """Attach the project's catalog (None when no project is open) and forget the shown dashboard."""
+        self.catalog = catalog
+        self.store = DashboardStore(catalog) if catalog else None
+        self.active_id = None
+        self.cards = {}
+        self._render_token += 1
+
+    # ------------------------------------------------------------------------------------------------------------ refresh
+
+    def refresh(self) -> None:
+        """Rebuild the toolbar and the grid from the project and render the panels (call from a busy task)."""
+        if self.store is None:
+            self._show_no_project()
+            return
+        try:
+            dashboards = self.store.list_dashboards()
+        except Exception as exc:
+            logger.exception("Could not read the dashboards")
+            self._set_error(f"Could not read the dashboards: {exc}")
+            return
+        ids = [d.dashboard_id for d in dashboards]
+        if self.active_id not in ids:
+            last = self.store.get_last_dashboard_id()
+            self.active_id = last if last in ids else (ids[0] if ids else None)
+        active = next((d for d in dashboards if d.dashboard_id == self.active_id), None)
+        self._render_token += 1
+        token = self._render_token
+        panels = self.store.list_panels(active.dashboard_id) if active else []
+        self.cards = {}
+        cards = [PanelCard(p, active.columns if active else 2, self._resize_panel) for p in panels]
+        self.cards = {c.record.panel_id: c for c in cards}
+
+        def _layout() -> None:
+            self._suspend = True
+            try:
+                self.picker.options = {d.name: d.dashboard_id for d in dashboards}
+                if active:
+                    self.picker.value = active.dashboard_id
+                self.columns_btn.value = str(active.columns) if active else "2"
+            finally:
+                self._suspend = False
+            for w in (self.picker, self.rename_btn, self.duplicate_btn, self.delete_btn, self.columns_btn, self.refresh_btn):
+                w.disabled = active is None
+            self.grid.stylesheets = [_grid_css(active.columns if active else 2)]
+            self.grid.objects = [c.card for c in cards]
+            self.grid.visible = bool(cards)
+            self._set_summary(active, len(cards))
+            if not dashboards:
+                self._set_empty(
+                    "No dashboards yet",
+                    "Click ☆ on any plot in Experiment or Compare to start one, or create an empty dashboard.", show_new=True,
+                )
+            elif not cards:
+                self._set_empty(
+                    f"“{html.escape(active.name)}” is empty" if active else "",
+                    "Click ☆ on a plot in Experiment or Compare to add it here.", show_new=False,
+                )
+            else:
+                self.empty_pane.visible = False
+                self.empty_new_btn.visible = False
+
+        _safe_execute(_layout)
+        if active:
+            self.store.set_last_dashboard_id(active.dashboard_id)
+        if cards:
+            self._render_panels(cards, token)
+
+    def refresh_in_busy(self) -> None:
+        """Refresh as its own busy task (picker, columns and the Refresh button; the mode switch is already one)."""
+        if get_busy_controller().is_busy:
+            return
+        run_busy(self.refresh, label="Rendering dashboard…")
+
+    def _render_panels(self, cards: list[PanelCard], token: int) -> None:
+        """Render the first screen now (current task) and the rest as a deferred follow-up."""
+        now: list[PanelCard] = []
+        later: list[PanelCard] = []
+        used = 0
+        for card in cards:
+            if used < FIRST_SCREEN_CELLS:
+                now.append(card)
+                used += card.record.w * card.record.h
+            else:
+                later.append(card)
+        for card in now:
+            self._render_card(card, token)
+        if later:
+
+            def _rest() -> None:
+                for card in later:
+                    if token != self._render_token:
+                        return  # a newer refresh replaced this dashboard
+                    self._render_card(card, token)
+
+            get_busy_controller().run_after_busy(_rest, "Rendering dashboard…")
+
+    def _render_card(self, card: PanelCard, token: int) -> None:
+        if token != self._render_token or self.catalog is None:
+            return
+        rec = card.record
+        result = panel_render.render_record(rec.spec_json, self.catalog, title=rec.title)
+        _safe_execute(lambda: card.show_result(result))
+
+    # ----------------------------------------------------------------------------------------------------------- display
+
+    def _set_summary(self, active: DashboardInfo | None, n_panels: int) -> None:
+        if active is None:
+            self.summary.object = ""
+            return
+        warn = (
+            f" <span class='kabal-dash-warning' style='color:#9a3412;'>· more than {SOFT_PANEL_LIMIT} panels: rendering gets slower</span>"
+            if n_panels > SOFT_PANEL_LIMIT else ""
+        )
+        plural = "panel" if n_panels == 1 else "panels"
+        self.summary.object = f"<span style='color:#5b5e64; font-size:13px;'>{n_panels} {plural} · {active.columns} columns</span>{warn}"
+
+    def _set_empty(self, title: str, text: str, *, show_new: bool) -> None:
+        self.empty_pane.object = (
+            "<div style='text-align:center; padding:48px 16px; color:#475569;'>"
+            f"<div style='font-size:28px; margin-bottom:8px;'>▣</div><div style='font-size:16px; font-weight:600; color:#1c1d1f;'>{title}</div>"
+            f"<div style='font-size:13px; margin-top:6px;'>{html.escape(text)}</div></div>"
+        )
+        self.empty_pane.visible = True
+        self.empty_new_btn.visible = show_new
+
+    def _show_no_project(self) -> None:
+        def _ui() -> None:
+            self.grid.objects = []
+            self.grid.visible = False
+            self.summary.object = ""
+            self.picker.options = {}
+            for w in (self.picker, self.rename_btn, self.duplicate_btn, self.delete_btn, self.columns_btn, self.refresh_btn, self.new_btn):
+                w.disabled = True
+            self._set_empty("No project open", "Open or create a project to use dashboards.", show_new=False)
+
+        _safe_execute(_ui)
+
+    def _set_error(self, message: str) -> None:
+        _safe_execute(lambda: setattr(self.summary, "object", f"<span style='color:#b91c1c;'>{html.escape(message)}</span>"))
+
+    # ------------------------------------------------------------------------------------------------------------ actions
+
+    def _changed(self) -> None:
+        if self.on_dashboard_changed:
+            self.on_dashboard_changed()
+
+    def _picker_changed(self, event: Any) -> None:
+        if self._suspend or not event.new or event.new == self.active_id:
+            return
+        self.active_id = event.new
+        self.refresh_in_busy()
+
+    def _columns_changed(self, event: Any) -> None:
+        if self._suspend or self.store is None or self.active_id is None:
+            return
+        try:
+            self.store.set_columns(self.active_id, int(event.new))
+        except DashboardError as exc:
+            self._set_error(str(exc))
+            return
+        self.refresh_in_busy()
+
+    def _resize_panel(self, panel_id: str, w: int, h: int) -> None:
+        if self.store is None:
+            return
+        try:
+            self.store.update_panel(panel_id, w=w, h=h)
+        except DashboardError as exc:
+            self._set_error(str(exc))
+            return
+        card = self.cards.get(panel_id)
+        if card is not None:
+            card.apply_size(w, h)  # layout only: the figure is not rebuilt
+
+    def _duplicate(self) -> None:
+        if self.store is None or self.active_id is None:
+            return
+        try:
+            new = self.store.duplicate_dashboard(self.active_id)
+        except DashboardError as exc:
+            self._set_error(str(exc))
+            return
+        self.active_id = new.dashboard_id
+        self._changed()
+        self.refresh_in_busy()
+
+    # ------------------------------------------------------------------------------------------------------------ dialogs
+
+    def _open_dialog(self, mode: str) -> None:
+        if self.store is None:
+            return
+        active = self.store.get_dashboard(self.active_id) if self.active_id else None
+        self._dialog_mode = mode
+        self.dialog_error.object = ""
+        self.dialog_input.visible = mode in ("new", "rename")
+        self.dialog_columns.visible = mode == "new"
+        if mode == "new":
+            self.dialog_title.object = "<b>New dashboard</b>"
+            self.dialog_input.value = ""
+            self.dialog_ok.name = "Create"
+        elif mode == "rename" and active:
+            self.dialog_title.object = f"<b>Rename “{html.escape(active.name)}”</b>"
+            self.dialog_input.value = active.name
+            self.dialog_ok.name = "Rename"
+        elif mode == "delete" and active:
+            self.dialog_title.object = (
+                f"<b>Delete “{html.escape(active.name)}”?</b><div style='font-size:13px; color:#475569; margin-top:4px;'>"
+                f"Its {active.panel_count} panel(s) are removed. Experiments and data are not affected.</div>"
+            )
+            self.dialog_ok.name = "Delete"
+        else:
+            return
+        self.dialog.visible = True
+
+    def _close_dialog(self) -> None:
+        self.dialog.visible = False
+        self._dialog_mode = None
+
+    def _dialog_confirm(self) -> None:
+        if self.store is None or self._dialog_mode is None:
+            return
+        mode = self._dialog_mode
+        try:
+            if mode == "new":
+                info = self.store.create_dashboard(self.dialog_input.value, columns=int(self.dialog_columns.value))
+                self.active_id = info.dashboard_id
+            elif mode == "rename" and self.active_id:
+                self.store.rename_dashboard(self.active_id, self.dialog_input.value)
+            elif mode == "delete" and self.active_id:
+                self.store.delete_dashboard(self.active_id)
+                self.active_id = None
+        except DashboardError as exc:
+            self.dialog_error.object = f"<span class='kabal-dash-error-text' style='color:#b91c1c; font-size:13px;'>{html.escape(str(exc))}</span>"
+            return
+        self._close_dialog()
+        self._changed()
+        self.refresh_in_busy()

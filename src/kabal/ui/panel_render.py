@@ -43,6 +43,12 @@ META_STAMP_FIELDS = (
     "theoretical_capacity_mAh_g", "nominal_capacity_mAh", "cell_role", "first_half_cycle", "reference_electrode",
 )  # fmt: skip
 
+#: Names of the plot kinds in panel titles.
+KIND_LABELS = {
+    "profile": "Voltage profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention",
+    "nyquist": "Nyquist", "bode": "Bode", "kk": "Lin-KK residuals", "drt_overlay": "DRT",
+    "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
+}
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
 _CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick…"}  # the strings the Compare view uses in its keys and labels
 _DIRECTION_VIEW = {"both": "Both", "charge": "Charge", "discharge": "Discharge"}
@@ -60,6 +66,45 @@ class RenderResult:
     issues: list[Issue] = field(default_factory=list)
     badges: list[Badge] = field(default_factory=list)
     spec: PlotSpec | None = None
+    title: str = ""  # generated from the spec (the user's title overrides it in the panel)
+    subtitle: str = ""  # one line saying what is shown: cycles, direction, units / spectra
+
+
+# --------------------------------------------------------------------------------------------------------------- titles
+
+
+def _experiment_names(spec: PlotSpec, catalog: CatalogManager) -> list[str]:
+    from kabal.core.linking import format_base_experiment_label
+
+    names: list[str] = []
+    for ref in spec.experiments:
+        exp = catalog.get_experiment(ref.id)
+        names.append(format_base_experiment_label(exp, ref.id) if exp else (ref.name or ref.id))
+    return names
+
+
+def auto_title(spec: PlotSpec, catalog: CatalogManager) -> str:
+    """``Voltage profile · B23 · T02, B22 · ZQ6`` (names follow experiment renames; at most three, then "+ n more")."""
+    names = _experiment_names(spec, catalog)
+    shown = ", ".join(names[:3]) + (f" + {len(names) - 3} more" if len(names) > 3 else "")
+    return f"{KIND_LABELS.get(spec.kind, spec.kind)} · {shown}"
+
+
+def auto_subtitle(spec: PlotSpec) -> str:
+    """What the selection is: cycles, direction and units (cycling kinds); the spectra selection (EIS kinds)."""
+    c = spec.cycles
+    cycles = "all cycles" if c.mode == "all" else f"cycle {c.one}" if c.mode == "one" else f"cycles {c.pick or 'all'}"
+    if spec.kind in ps.EIS_KINDS:
+        sp = spec.spectra
+        if sp is None or sp.by == "cycles":
+            return f"spectra of {cycles} · {spec.direction}"
+        flt = sp.filter.mode.replace("_", " ")
+        if sp.filter.mode == "potential_window" and sp.filter.target_V is not None:
+            flt += f" {sp.filter.target_V:g} ± {sp.filter.tol_V:g} V"
+        sel = "" if sp.select.mode == "all" else f" · spectrum {sp.select.one}" if sp.select.mode == "one" else f" · spectra {sp.select.pick}"
+        return f"{flt}{sel}"
+    units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
+    return f"{cycles} · {spec.direction} · {units}"
 
 
 # ------------------------------------------------------------------------------------------------------------ provenance
@@ -124,8 +169,9 @@ def render_record(spec_json: str, catalog: CatalogManager, *, title: str | None 
 
 def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool = True) -> RenderResult:
     """Render a validated spec. Experiments that no longer exist are skipped with a note; with none left there is a message."""
-    result = RenderResult(kind=spec.kind, spec=spec)
+    result = RenderResult(kind=spec.kind, spec=spec, subtitle=auto_subtitle(spec))
     try:
+        result.title = auto_title(spec, catalog)
         issues = ps.validate_against(spec, lambda eid: catalog.get_experiment(eid) is not None)
         result.issues += issues
         present = [e.id for e in spec.experiments if catalog.get_experiment(e.id) is not None]

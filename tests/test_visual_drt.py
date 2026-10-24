@@ -522,7 +522,7 @@ def test_visual_compare_drt_overlay(page: Page, drt_server: str) -> None:
             checkboxes.nth(i).check()
             page.wait_for_timeout(100)
     _wait_idle(page)
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first.click()
+    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
     _wait_idle(page)
 
     card = page.locator(".kabal-compare-drt-card").first
@@ -573,7 +573,7 @@ def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_ser
     _big_viewport(page)
     _open_compare_with_all_experiments(page, drt_server)
     # the Dashboard keeps its DRT card until Phase 10
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard'), button:has-text('Dashboard')").first.click()
+    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
     _wait_idle(page)
     expect(page.locator(".kabal-compare-drt-card").first).to_be_visible(timeout=10000)
 
