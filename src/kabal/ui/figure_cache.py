@@ -37,7 +37,11 @@ FIGURES = LRUMemo(24)
 def _fresh(value: Any) -> Any:
     """``value`` with every figure in it (directly or in a tuple) replaced by a copy; other objects are shared."""
     if isinstance(value, go.Figure):
-        return go.Figure(value)
+        clone = go.Figure(value)  # keeps numpy arrays as arrays (deepcopy turns them into dicts: another JSON encoding)
+        for key, section in value.layout.to_plotly_json().items():
+            if section == {} and key not in clone.layout.to_plotly_json():  # explicit empty sections (title, legend) are dropped by the copy
+                clone.update_layout({key: None})
+        return clone
     if isinstance(value, tuple):
         return tuple(_fresh(v) for v in value)
     return value

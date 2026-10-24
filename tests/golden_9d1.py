@@ -92,6 +92,17 @@ def diff(a: Any, b: Any, path: str = "") -> list[str]:
     return out[:12]
 
 
+def without_json_text_hash(obj: Any) -> Any:
+    """``obj`` without the SHA of whole-figure JSON texts: it depends on the key order of the layout (a figure copy, as the
+    figure cache hands out, appends explicitly emptied sections at the end), while every trace and every layout section is
+    compared one by one (``traces``, ``layout``), which covers all the content of the figure."""
+    if isinstance(obj, dict):
+        return {k: without_json_text_hash(v) for k, v in obj.items() if not (k == "json" and isinstance(v, str))}
+    if isinstance(obj, list):
+        return [without_json_text_hash(v) for v in obj]
+    return obj
+
+
 def golden_path(name: str) -> Path:
     return GOLDEN_DIR / f"{name}.json.gz"
 
@@ -111,5 +122,5 @@ def check(name: str, current: dict[str, Any]) -> None:
         pytest.skip(f"golden snapshot {path.name} not written (KABAL_GOLDEN=write)")
     with gzip.open(path, "rt", encoding="utf-8") as f:
         golden = json.load(f)
-    problems = diff(golden, current)
+    problems = diff(without_json_text_hash(golden), without_json_text_hash(current))
     assert not problems, f"{name}: results changed against the golden snapshot:\n" + "\n".join(problems)
