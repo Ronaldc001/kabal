@@ -194,4 +194,113 @@ def test_busy_controller_watchdog_timeout() -> None:
     assert controller.is_busy is False
     assert controller.bridge.busy is False
     assert error_cb.called is True
-    assert "timed out after 60 seconds" in error_cb.call_args[0][0]
+    assert "made no progress for 60 seconds" in error_cb.call_args[0][0]
+
+
+def _wait_idle(controller: BusyController, limit_s: float = 6.0) -> None:
+    t0 = time.time()
+    while controller.is_busy:
+        if time.time() - t0 > limit_s:
+            raise TimeoutError("busy task did not finish")
+        time.sleep(0.02)
+
+
+def test_watchdog_does_not_abort_a_task_that_keeps_reporting_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task much longer than the watchdog limit survives while each step reports progress (limit shortened to 0.4 s)."""
+    monkeypatch.setattr("kabal.ui.busy.WATCHDOG_S", 0.4)
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    error_cb = MagicMock()
+    controller.on_error_notification = error_cb
+    done: list[Any] = []
+
+    def task() -> str:
+        for k in range(1, 9):  # 8 steps x 0.15 s = 1.2 s: three times the limit
+            time.sleep(0.15)
+            controller.report_progress(f"Computing DRT… {k} of 8 spectra")
+        return "finished"
+
+    controller.run_busy(task, on_done=done.append, label="Computing DRT…", delay_ms=10)
+    _wait_idle(controller)
+    assert done == ["finished"]
+    assert error_cb.called is False
+    assert controller.bridge.busy is False
+
+
+def test_watchdog_still_aborts_a_task_without_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("kabal.ui.busy.WATCHDOG_S", 0.3)
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    error_cb = MagicMock()
+    controller.on_error_notification = error_cb
+
+    def task() -> None:
+        time.sleep(0.8)  # no report_progress
+
+    controller.run_busy(task, label="Silent task…", delay_ms=10)
+    t0 = time.time()
+    while not error_cb.called and time.time() - t0 < 3.0:
+        time.sleep(0.02)
+    assert error_cb.called is True and "made no progress" in error_cb.call_args[0][0]
+
+
+def test_report_progress_updates_the_overlay_label() -> None:
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    seen: list[str] = []
+
+    def task() -> None:
+        controller.report_progress("Computing DRT… 12 of 19 spectra")
+        seen.append(controller.current_label)
+
+    controller.run_busy(task, label="Computing DRT…", delay_ms=10)
+    _wait_idle(controller)
+    assert seen == ["Computing DRT… 12 of 19 spectra"]
+    controller.report_progress("ignored when idle")  # not busy: no effect, no error
+    assert controller.current_label == ""
+
+
+def test_cancel_request_reaches_a_cancellable_task_and_is_cleared_for_the_next() -> None:
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    steps: list[int] = []
+    started = []
+
+    def task() -> str:
+        started.append(1)
+        for k in range(100):
+            if controller.cancel_requested:
+                return "cancelled"
+            steps.append(k)
+            time.sleep(0.02)
+        return "complete"
+
+    results: list[Any] = []
+    controller.run_busy(task, on_done=results.append, label="Computing DRT…", delay_ms=10, cancellable=True)
+    while not steps:
+        time.sleep(0.01)
+    controller.request_cancel()
+    assert "cancelling" in controller.current_label
+    _wait_idle(controller)
+    assert results == ["cancelled"] and len(steps) < 100
+    assert controller.bridge.cancellable is False
+
+    # next task starts with a clean flag
+    controller.run_busy(lambda: controller.cancel_requested, on_done=results.append, label="Next…", delay_ms=10, cancellable=True)
+    _wait_idle(controller)
+    assert results[-1] is False
+
+
+def test_cancel_is_ignored_for_a_task_that_is_not_cancellable() -> None:
+    controller = BusyController(force_async=True)
+    set_busy_controller(controller)
+    seen: list[bool] = []
+
+    def task() -> None:
+        time.sleep(0.1)
+        seen.append(controller.cancel_requested)
+
+    controller.run_busy(task, label="Plain task…", delay_ms=10)
+    controller.request_cancel()
+    _wait_idle(controller)
+    assert seen == [False]

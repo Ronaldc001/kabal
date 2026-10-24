@@ -861,3 +861,35 @@ def test_visual_shared_state_kk_threshold_updates_the_drt_tab(page: Page, drt_se
     card = page.locator(".kabal-eis-card").first
     assert card.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').length") == 2
     page.screenshot(path=str(ARTIFACTS / "drt_expanded_kk.png"))
+
+
+def test_visual_drt_progress_on_the_overlay_and_cancel_button(page: Page, drt_server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compute DRT with a slowed engine: the busy overlay shows "n of N spectra" and a Cancel button that stops the run."""
+    from kabal.storage import eis_analysis
+
+    real = eis_analysis.engine.run_drt
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(1.5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(eis_analysis.engine, "run_drt", slow)
+    _big_viewport(page)
+    _open_experiment(page, drt_server)
+    _open_ws(page, "drt")
+    side = page.locator(SIDE).first
+    side.locator("button:has-text('Compute DRT')").first.click()
+
+    page.wait_for_selector("body.kabal-busy #kabal-busy-cancel", state="visible", timeout=10000)
+    page.wait_for_function("document.getElementById('kabal-busy-label').textContent.includes('1 of 2 spectra')", timeout=10000)
+    label = page.evaluate("document.getElementById('kabal-busy-label').textContent")
+    assert label.startswith("Computing DRT… "), label
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / "drt_progress_cancel.png"))
+
+    page.locator("#kabal-busy-cancel").click()
+    page.wait_for_function("document.getElementById('kabal-busy-label').textContent.includes('cancelling')", timeout=5000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=20000)
+    _see(side, "Cancelled after")
+    _see(side, "Finished spectra are kept")
+    assert not page.locator("body.kabal-busy-cancellable").count(), "the Cancel button must be hidden once the task ended"

@@ -19,6 +19,7 @@ import json
 import logging
 import statistics
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -33,6 +34,19 @@ from kabal.storage.catalog import CatalogManager
 logger = logging.getLogger(__name__)
 
 HASH_VERSION = 1
+
+
+class DRTCancelled(Exception):
+    """``EISAnalysisService.drt`` stopped between two spectra because the caller asked to cancel.
+
+    Every spectrum finished before that is already stored in the DRT cache, so a later request reuses them.
+    """
+
+    def __init__(self, done: int, total: int, phase: str = "") -> None:
+        super().__init__(f"DRT cancelled after {done} of {total} spectra" + (f" ({phase})" if phase else ""))
+        self.done = done
+        self.total = total
+        self.phase = phase
 LAMBDA_MODES = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve", "manual")
 
 
@@ -256,11 +270,18 @@ class EISAnalysisService:
         d_opts: DRTOptions,
         *,
         compute: bool = True,
+        progress: Callable[[int, int, str], None] | None = None,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> dict[str, DRTEntry]:
         """DRT of the given spectra. With ``compute=False`` only cached results are returned.
 
         Spectra that are not (fully) cached are simply absent from the returned dict when
         ``compute`` is False. Errors of one spectrum are raised after the others were processed.
+
+        ``progress(done, total, phase)`` is called after each spectrum (computed or read from the cache): ``done`` of
+        ``total`` spectra of the current pass; ``phase`` is "" for the first (or only) pass and "common λ" for the
+        recomputation at the shared lambda. ``should_cancel()`` is polled before each spectrum; when it returns True the
+        call raises ``DRTCancelled`` (spectra finished so far stay in the cache).
         """
         if d_opts.lambda_mode not in LAMBDA_MODES:
             raise ValueError(f"Unknown lambda mode {d_opts.lambda_mode!r}")
@@ -268,34 +289,58 @@ class EISAnalysisService:
         thr = kk_opts.threshold_pct if kk_opts.exclude_flagged else None
         out: dict[str, DRTEntry] = {}
         errors: list[str] = []
+        two_passes = d_opts.lambda_mode != "manual" and d_opts.same_lambda and len(spectrum_ids) > 1
+        total = len(inputs)
+        done = 0
+        phase_now = ""
+
+        def _before() -> None:
+            if should_cancel is not None and should_cancel():
+                raise DRTCancelled(done, total, phase_now)
+
+        def _after(phase: str) -> None:
+            nonlocal done
+            done += 1
+            if progress is not None:
+                progress(done, total, phase)
 
         if d_opts.lambda_mode == "manual":
             if d_opts.lam is None or not d_opts.lam > 0:
                 raise ValueError("Manual lambda needs a positive value.")
             for sid, di in inputs.items():
+                _before()
                 try:
                     res, params = self._one(sid, di, kk_opts, d_opts, "manual", d_opts.lam, compute=compute)
                 except ValueError as exc:
                     errors.append(f"{sid}: {exc}")
                     continue
+                finally:
+                    _after("")
                 if res is not None:
                     out[sid] = DRTEntry(res, None, di.excluded_count, di.n_total, thr, params)
         else:
             searched: dict[str, tuple[DRTResult, dict]] = {}
             for sid, di in inputs.items():
+                _before()
                 try:
                     res, params = self._one(sid, di, kk_opts, d_opts, d_opts.lambda_mode, None, compute=compute)
                 except ValueError as exc:
                     errors.append(f"{sid}: {exc}")
                     continue
+                finally:
+                    _after("")
                 if res is not None:
                     searched[sid] = (res, params)
-            use_common = d_opts.same_lambda and len(spectrum_ids) > 1
+            use_common = two_passes
             if use_common and len(searched) == len(inputs):
+                done = 0
+                phase_now = "common λ"
                 found = [r.lam for r, _ in searched.values() if r.lambda_found] or [r.lam for r, _ in searched.values()]
                 lam_common = float(statistics.median(found))
                 for sid, di in inputs.items():
+                    _before()
                     res, params = self._one(sid, di, kk_opts, d_opts, "manual", lam_common, compute=compute)
+                    _after("common λ")
                     if res is not None:
                         out[sid] = DRTEntry(res, searched[sid][0], di.excluded_count, di.n_total, thr, params)
             elif not use_common:

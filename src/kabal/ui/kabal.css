@@ -587,7 +587,7 @@ fast-design-provider {
 #kabal-busy {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: 10001; /* above the fullscreen workspace (10000): its busy states and Cancel button must be visible */
   display: none;
   place-items: center;
   background: rgba(246, 245, 242, 0.65);
@@ -642,6 +642,30 @@ body.kabal-busy #kabal-busy {
   color: #1c1d1f;
   text-align: center;
   user-select: none;
+}
+
+/* Cancel button of cancellable busy tasks (e.g. DRT): only shown when the task allows it */
+.kabal-busy-cancel {
+  display: none;
+  margin-top: 14px;
+  padding: 6px 18px;
+  font-family: var(--kabal-font-sans, 'IBM Plex Sans', sans-serif);
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f3a5f;
+  background: #ffffff;
+  border: 1px solid #1f3a5f;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+body.kabal-busy-cancellable .kabal-busy-cancel {
+  display: inline-block;
+}
+
+.kabal-busy-cancel:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Completely Suppress Panel Busy Indicator */

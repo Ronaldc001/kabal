@@ -19,6 +19,7 @@ from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
 from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
+from kabal.ui.drt_progress import cancelled_message, compute_drt_task
 from kabal.ui.eis_analysis_plots import build_drt_figure, lambda_readout
 
 logger = logging.getLogger(__name__)
@@ -325,17 +326,16 @@ class CompareDRTCard:
         self.status.object = f"Computing {len(ids)} spectra…"
 
         def _task() -> tuple[str, Any]:
-            try:
-                return "ok", svc.drt(ids, kk_opts, d_opts, compute=True)
-            except Exception as exc:
-                logger.exception("Compare DRT computation failed")
-                return "error", str(exc)
+            return compute_drt_task(svc, ids, kk_opts, d_opts, log_name="Compare DRT computation")
 
         def _done(result: tuple[str, Any]) -> None:
             if token != self._token:
                 return
             self._computing = False
             kind, payload = result
+            if kind == "cancelled":
+                self.status.object = cancelled_message(payload)
+                return
             if kind == "error":
                 self.entries = {}
                 self._show_empty(f"DRT failed: {payload}")
@@ -345,7 +345,7 @@ class CompareDRTCard:
             self._redraw()
             self.status.object = f"{len(payload)} of {len(ids)} computed"
 
-        run_busy(_task, on_done=_done, label="Computing DRT…")
+        run_busy(_task, on_done=_done, label="Computing DRT…", cancellable=True)
 
     # ------------------------------------------------------------------ drawing
 

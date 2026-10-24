@@ -6,7 +6,11 @@ Per specifications:
 - Heavy work runs off the event loop (thread), UI updates applied on main thread (_safe_execute).
 - Overlay hidden in finally (even on exception).
 - Actions faster than ~150 ms do not show the overlay (avoids flicker).
-- Watchdog timer: if busy > 60 s, clears busy state, logs error, and notifies user.
+- Watchdog timer: if busy > 60 s without progress, clears busy state, logs error, and notifies user. A long task that
+  reports progress (``report_progress``, e.g. one DRT spectrum finished) restarts the 60 s, so it is never aborted while
+  it keeps advancing.
+- Cancellable tasks (``run_busy(..., cancellable=True)``): the overlay shows a Cancel button; the task polls
+  ``cancel_requested`` between its units of work and stops after the current one.
 - Latest wins: if a trigger arrives while busy, the latest request is queued and executed once the current task ends.
 - Detailed logging of start, end, and rejections/queueing with elapsed durations.
 """
@@ -25,6 +29,9 @@ import param
 logger = logging.getLogger(__name__)
 
 _GLOBAL_CONTROLLER: BusyController | None = None
+
+#: Seconds a busy task may run without reporting progress before the watchdog clears the busy state.
+WATCHDOG_S = 60.0
 
 
 def _safe_execute(
@@ -93,12 +100,22 @@ class BusyBridge(pn.reactive.ReactiveHTML):
 
     busy = param.Boolean(default=False)
     label = param.String(default="")
+    cancellable = param.Boolean(default=False)
+    cancel_clicks = param.Integer(default=0)
 
     _template = """<div id="kabal-busy-bridge" style="display:none;"></div>"""
 
     _scripts: ClassVar[dict[str, str]] = {
         "busy": """
             if (data.busy) {
+            const cancelBtn = document.getElementById('kabal-busy-cancel');
+            if (cancelBtn && !cancelBtn.__kabalWired) {
+                cancelBtn.__kabalWired = true;
+                cancelBtn.addEventListener('click', () => {
+                    cancelBtn.disabled = true;
+                    data.cancel_clicks = (data.cancel_clicks || 0) + 1;
+                });
+            }
                 document.body.classList.add('kabal-busy');
                 window.__kabal_overlay_shown_count = (window.__kabal_overlay_shown_count || 0) + 1;
                 window.__kabal_last_busy_label = data.label;
@@ -116,6 +133,11 @@ class BusyBridge(pn.reactive.ReactiveHTML):
                 }
             }
         """,
+        "cancellable": """
+            document.body.classList.toggle('kabal-busy-cancellable', !!data.cancellable);
+            const cb = document.getElementById('kabal-busy-cancel');
+            if (cb) cb.disabled = false;
+        """,
         "label": """
             const el = document.getElementById('kabal-busy-label');
             if (el) {
@@ -124,6 +146,14 @@ class BusyBridge(pn.reactive.ReactiveHTML):
         """,
         "render": """
             if (data.busy) {
+            const cancelBtn = document.getElementById('kabal-busy-cancel');
+            if (cancelBtn && !cancelBtn.__kabalWired) {
+                cancelBtn.__kabalWired = true;
+                cancelBtn.addEventListener('click', () => {
+                    cancelBtn.disabled = true;
+                    data.cancel_clicks = (data.cancel_clicks || 0) + 1;
+                });
+            }
                 document.body.classList.add('kabal-busy');
                 window.__kabal_overlay_shown_count = (window.__kabal_overlay_shown_count || 0) + 1;
                 window.__kabal_last_busy_label = data.label;
@@ -156,7 +186,11 @@ class BusyController:
         self._timer: threading.Timer | None = None
         self._watchdog_timer: threading.Timer | None = None
         self._pending_task: tuple[Callable[[], Any], Callable[[Any], None] | None, str, int] | None = None
+        self._cancellable: bool = False
+        self._pending_cancellable: bool = False
+        self._cancel_event = threading.Event()
         self.bridge = BusyBridge()
+        self.bridge.param.watch(lambda _e: self.request_cancel(), "cancel_clicks")
         self.on_error_notification: Callable[[str], None] | None = None
         self.active_doc: Any = getattr(pn.state, "curdoc", None)
         self.active_loop: Any = None
@@ -183,25 +217,58 @@ class BusyController:
         with self._lock:
             return self._current_label
 
+    @property
+    def cancel_requested(self) -> bool:
+        """True once the user asked to cancel the running task (it should stop after its current unit of work)."""
+        return self._cancel_event.is_set()
+
+    def request_cancel(self) -> None:
+        """Ask the running cancellable task to stop after its current unit of work (Cancel button, or code)."""
+        with self._lock:
+            if not (self._is_busy and self._cancellable) or self._cancel_event.is_set():
+                return
+            self._cancel_event.set()
+            label = f"{self._current_label} — cancelling after the current step…"
+            self._current_label = label
+        logger.info("run_busy CANCEL requested")
+        _safe_execute(lambda: setattr(self.bridge, "label", label))
+
+    def report_progress(self, label: str) -> None:
+        """Show ``label`` on the overlay and restart the watchdog: a task that keeps reporting progress is not aborted.
+
+        Call from the worker thread of a ``run_busy`` task (e.g. after each finished spectrum). Ignored when not busy.
+        """
+        with self._lock:
+            if not self._is_busy:
+                return
+            if self._cancel_event.is_set():
+                label = f"{label} — cancelling after the current step…"
+            self._current_label = label
+            self._start_watchdog()
+        _safe_execute(lambda: setattr(self.bridge, "label", label))
+
     def show_overlay(self, label: str) -> None:
         """Display the busy overlay with label via the client-side bridge."""
         with self._lock:
             self._current_label = label
+            cancellable = self._cancellable
         self.bridge.label = label
+        self.bridge.cancellable = cancellable
         self.bridge.busy = True
 
     def hide_overlay(self) -> None:
         """Hide the busy overlay via the client-side bridge."""
         self.bridge.busy = False
         self.bridge.label = ""
+        self.bridge.cancellable = False
         with self._lock:
             self._current_label = ""
 
     def _start_watchdog(self) -> None:
-        """Start 60-second watchdog timer to recover from hung tasks."""
+        """(Re)start the watchdog timer (``WATCHDOG_S``) that recovers from hung tasks."""
         if self._watchdog_timer is not None:
             self._watchdog_timer.cancel()
-        self._watchdog_timer = threading.Timer(60.0, self._on_watchdog_timeout)
+        self._watchdog_timer = threading.Timer(WATCHDOG_S, self._on_watchdog_timeout)
         self._watchdog_timer.daemon = True
         self._watchdog_timer.start()
 
@@ -214,7 +281,7 @@ class BusyController:
     def _on_watchdog_timeout(self) -> None:
         """Watchdog callback triggered when a busy task exceeds 60 seconds."""
         label = ""
-        elapsed = 60.0
+        elapsed = WATCHDOG_S
         with self._lock:
             if not self._is_busy:
                 return
@@ -222,9 +289,10 @@ class BusyController:
             if self._busy_since:
                 elapsed = time.time() - self._busy_since
             logger.error(
-                "run_busy WATCHDOG TIMEOUT: '%s' ran for %.3fs (exceeded 60s limit). Force clearing busy state.",
+                "run_busy WATCHDOG TIMEOUT: '%s' ran for %.3fs (no progress for %.0fs). Force clearing busy state.",
                 label,
                 elapsed,
+                WATCHDOG_S,
             )
             self._is_busy = False
             self._busy_since = None
@@ -237,7 +305,7 @@ class BusyController:
         def _clear_ui() -> None:
             self.hide_overlay()
             if self.on_error_notification:
-                self.on_error_notification(f"Task '{label}' timed out after 60 seconds and was cancelled.")
+                self.on_error_notification(f"Task '{label}' made no progress for {WATCHDOG_S:g} seconds and was cancelled.")
 
         _safe_execute(_clear_ui)
 
@@ -247,6 +315,7 @@ class BusyController:
         on_done: Callable[[Any], None] | None = None,
         label: str = "Loading…",
         delay_ms: int = 150,
+        cancellable: bool = False,
     ) -> bool:
         """Run heavy task off the event loop, showing overlay if it exceeds delay_ms.
 
@@ -256,6 +325,7 @@ class BusyController:
             on_done: Optional callback run on the main thread with task's return value.
             label: Text to display in the spinner overlay (e.g. 'Computing dQ/dV…').
             delay_ms: Milliseconds to wait before showing visual overlay (default 150 ms).
+            cancellable: Show a Cancel button; the task polls ``cancel_requested`` and reports ``report_progress``.
 
         Returns:
             True if task was accepted and started immediately, False if queued under latest wins.
@@ -271,8 +341,11 @@ class BusyController:
                     elapsed,
                 )
                 self._pending_task = (task, on_done, label, delay_ms)
+                self._pending_cancellable = cancellable
                 return False
 
+            self._cancellable = cancellable
+            self._cancel_event.clear()
             self._is_busy = True
             self._busy_since = now
             self._current_label = label
@@ -319,7 +392,9 @@ class BusyController:
                     self._current_label = ""
                     self._cancel_watchdog()
                     next_task = self._pending_task
+                    next_cancellable = self._pending_cancellable
                     self._pending_task = None
+                    self._pending_cancellable = False
                 duration = time.time() - task_start
                 logger.info("run_busy END (sync): '%s' (duration=%.3fs)", label, duration)
 
@@ -333,7 +408,7 @@ class BusyController:
 
                 if next_task is not None:
                     p_task, p_on_done, p_label, p_delay = next_task
-                    self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay)
+                    self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable)
             return True
 
         def _delayed_show() -> None:
@@ -383,13 +458,15 @@ class BusyController:
                             self._current_label = ""
                             self._cancel_watchdog()
                             next_task = self._pending_task
+                            next_cancellable = self._pending_cancellable
                             self._pending_task = None
+                            self._pending_cancellable = False
                         logger.info("run_busy END: '%s' (duration=%.3fs)", label, duration)
 
                         if next_task is not None:
                             p_task, p_on_done, p_label, p_delay = next_task
                             logger.info("run_busy executing queued task (latest wins): '%s'", p_label)
-                            self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay)
+                            self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable)
 
                 _safe_execute(_finalize, doc=doc, loop=loop)
 
@@ -417,6 +494,7 @@ def run_busy(
     on_done: Callable[[Any], None] | None = None,
     label: str = "Loading…",
     delay_ms: int = 150,
+    cancellable: bool = False,
 ) -> bool:
     """Convenience helper delegating to the active BusyController."""
-    return get_busy_controller().run_busy(task, on_done=on_done, label=label, delay_ms=delay_ms)
+    return get_busy_controller().run_busy(task, on_done=on_done, label=label, delay_ms=delay_ms, cancellable=cancellable)
