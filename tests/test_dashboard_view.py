@@ -159,7 +159,7 @@ def test_changing_a_size_updates_the_store_and_the_layout_without_rerendering(ap
     view = _go_dashboard(app)
     _fill(view, [(1, 1), (1, 1)])
     view.refresh()
-    first = list(view.cards.values())[0]
+    first = next(iter(view.cards.values()))
     figure_before = first.plot.object
     calls: list[Any] = []
     monkeypatch.setattr("kabal.ui.dashboard_view.panel_render.render_record", lambda *a, **k: calls.append(1))
@@ -177,7 +177,7 @@ def test_columns_toggle_narrows_wide_panels_and_reflows(app: KabalApp) -> None:
     view.columns_btn.value = "2"
     assert "repeat(2" in view.grid.stylesheets[0] and [c.record.w for c in view.cards.values()] == [2, 1]
     assert view.store.get_dashboard(view.active_id).columns == 2
-    assert "3×1" not in list(view.cards.values())[0].size_sel.options
+    assert "3×1" not in next(iter(view.cards.values())).size_sel.options
 
 
 def test_message_cards_for_missing_experiments_unreadable_and_unsupported(app: KabalApp) -> None:
@@ -206,7 +206,7 @@ def test_badges_and_notes_show_in_the_footer(app: KabalApp) -> None:
     app.catalog.con.execute("UPDATE datasets SET file_hash = 'changed' WHERE dataset_id = 'cyc_EXP-A'")
     view.store.add_panel(d.dashboard_id, spec)
     view.refresh()
-    footer = list(view.cards.values())[0].footer.object
+    footer = next(iter(view.cards.values())).footer.object
     assert "kabal-dash-badge" in footer and "data updated" in footer and "EXP-GONE" in footer and "no longer exists" in footer
 
 
