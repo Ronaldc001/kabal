@@ -148,3 +148,20 @@ def test_compare_options_and_metadata_change_the_key(cmp_view) -> None:
     misses = figure_cache.FIGURES.misses
     v.refresh()
     assert figure_cache.FIGURES.misses > misses
+
+
+def test_cached_figures_are_copies_so_a_pane_relayout_cannot_change_the_stored_one() -> None:
+    """Regression (9d.1): a Plotly pane writes browser relayout data into the figure it shows; that must never reach the cache."""
+    import plotly.graph_objects as go
+
+    figure_cache.clear()
+    built = go.Figure(go.Scatter(x=[0, 1], y=[0, 1]))
+    first = figure_cache.cached("copy-test", ("k",), lambda: built)
+    first.update_layout(xaxis_range=[0.2, 0.4], height=999)  # what the pane does when the browser reports a zoom / resize
+    second = figure_cache.cached("copy-test", ("k",), lambda: pytest.fail("must be served from the cache"))
+    assert second is not first
+    assert second.layout.height is None and second.layout.xaxis.range is None
+    pair = figure_cache.cached("copy-pair", ("k",), lambda: (go.Figure(), [1, 2]))
+    again = figure_cache.cached("copy-pair", ("k",), lambda: pytest.fail("cached"))
+    assert pair[0] is not again[0] and again[1] == [1, 2]
+    figure_cache.clear()
