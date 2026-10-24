@@ -1,0 +1,430 @@
+"""Phase 10 step 10.1: PlotSpec schema, canonical JSON, validation, migration, provenance (pure core module)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+from typing import Any
+
+import pytest
+
+from kabal.core import plotspec as ps
+from kabal.core.analysis import drt_display, eis_select, lin_kk
+from kabal.core.plotspec import ExperimentRef, PlotSpec
+
+IDS = ["EXP-0003", "EXP-0005"]
+
+
+def _refs(*ids: str) -> list[ExperimentRef]:
+    return [ExperimentRef(i, f"name of {i}") for i in ids]
+
+
+# ------------------------------------------------------------------------------------------------------ examples per kind
+
+EXAMPLES: dict[str, dict[str, Any]] = {
+    "profile": {
+        "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"}, "direction": "both", "units": {"capacity_mode": "specific"},
+        "analysis": {}, "display": {"show_grid": False, "legend_position": "auto"},
+    },
+    "dqdv": {
+        "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "one", "one": 2, "pick": ""}, "direction": "discharge", "units": {"capacity_mode": "specific"},
+        "analysis": {"delta_v_mV": 2.0, "smoothing_window_mV": 10.0, "savgol_order": 3, "peak_prominence": 0.05, "max_peaks": 3},
+        "display": {"show_grid": False, "show_peaks": True, "legend_position": "auto"},
+    },
+    "capacity_ce": {
+        "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {},
+        "display": {"show_ce": True, "ce_autoscale": False, "ce_range": [80.0, 102.0], "show_incomplete_cycles": False,
+                    "show_rate_bands": True, "show_grid": False, "legend_position": "auto"},
+    },
+    "retention": {
+        "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "discharge", "units": {"capacity_mode": "nominal"},
+        "analysis": {"reference_cycle": 1, "retention_basis": "discharge"},
+        "display": {"show_incomplete_cycles": False, "show_grid": False, "legend_position": "auto"},
+    },
+    "nyquist": {
+        "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "filter", "filter": {"mode": "potential_window", "target_V": 2.1, "tol_V": 0.05},
+                    "select": {"mode": "all", "one": 1, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}},
+        "display": {"normalize_area": False, "equal_axes": True, "exclude_negative_z_re": False, "max_z_re": None,
+                    "frequency_markers": {"mode": "none", "custom": "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz", "label_on": "first_spectrum_only"},
+                    "show_grid": False, "legend_position": "auto"},
+    },
+    "bode": {
+        "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "pick", "one": 1, "pick": "1, 10"}, "direction": "discharge", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "cycles", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": True, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}},
+        "display": {"normalize_area": True, "show_grid": False},
+    },
+    "kk": {
+        "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "filter", "filter": {"mode": "after_discharge", "target_V": None, "tol_V": 0.05},
+                    "select": {"mode": "one", "one": 2, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 2.0, "exclude_flagged": False, "c0_mode": "on", "c": 0.85, "fit_type": "complex"}},
+        "display": {"show_grid": False, "legend_position": "auto"},
+    },
+    "drt_overlay": {
+        "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "filter", "filter": {"mode": "after_discharge", "target_V": None, "tol_V": 0.05},
+                    "select": {"mode": "all", "one": 1, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True}},
+        "display": {"show_sensitivity": False, "show_peaks": True, "show_grid": False, "legend_position": "auto"},
+    },
+    "drt_cascade": {
+        "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "filter", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True}},
+        "display": {"offset": None, "normalize": False, "tau_min": None, "tau_max": None, "show_peaks": True, "show_grid": False},
+    },
+    "drt_heatmap": {
+        "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "filter", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True}},
+        "display": {"x_mode": "cycle", "true_spacing": False, "color_scale": "sqrt", "normalize_per_spectrum": False,
+                    "tau_min": None, "tau_max": None, "include_before": True, "show_peaks": False, "show_grid": False},
+    },
+    "drt_tracking": {
+        "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "spectra": {"by": "cycles", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
+        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
+                     "tracking": {"gate_decades": 0.25, "max_gap": 1, "fade_share": 0.5, "include_before": False}},
+        "display": {"y_mode": "tau", "x_mode": "cycle", "track_match": "by_name", "show_grid": False},
+    },
+}
+
+
+def _full(kind: str) -> dict[str, Any]:
+    d = {"spec_version": 1, "kind": kind, "spectra": None, "style_id": None, "provenance": {}}
+    d.update(copy.deepcopy(EXAMPLES[kind]))
+    return d
+
+
+def test_every_kind_has_an_example_and_a_schema() -> None:
+    assert set(EXAMPLES) == set(ps.KINDS) == set(ps.ANALYSIS_FIELDS) == set(ps.DISPLAY_FIELDS)
+
+
+@pytest.mark.parametrize("kind", ps.KINDS)
+def test_documented_example_parses_cleanly_and_round_trips_exactly(kind: str) -> None:
+    raw = _full(kind)
+    result = ps.parse(json.dumps(raw))
+    assert result.ok, result.issues
+    assert [i for i in result.issues if i.level != "info"] == []
+    spec = result.spec
+    assert spec is not None and spec.kind == kind
+    out = ps.to_dict(spec)
+    if kind in ps.CYCLING_KINDS:
+        assert out["spectra"] is None
+    else:  # the examples write the full spectra object for "by cycles": the filter / select parts are kept as defaults
+        assert out["spectra"] is not None
+    assert out == {**raw, "spectra": out["spectra"]}
+    # and the canonical text is a fixed point
+    again = ps.parse(ps.to_json(spec))
+    assert again.spec == spec and ps.to_json(again.spec) == ps.to_json(spec)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("kind", ps.KINDS)
+def test_default_spec_is_valid_and_complete(kind: str) -> None:
+    spec = ps.default_spec(kind, IDS)
+    result = ps.parse(ps.to_json(spec))
+    assert result.ok and result.spec == spec
+    assert set(spec.analysis) == set(ps.ANALYSIS_FIELDS[kind]) and set(spec.display) == set(ps.DISPLAY_FIELDS[kind])
+    assert (spec.spectra is not None) == (kind in ps.EIS_KINDS)
+
+
+def test_canonical_json_ignores_key_order_and_is_compact() -> None:
+    a = ps.parse(json.dumps(_full("dqdv"))).spec
+    shuffled = dict(reversed(list(_full("dqdv").items())))
+    b = ps.parse(json.dumps(shuffled)).spec
+    assert a == b and ps.to_json(a) == ps.to_json(b)  # type: ignore[arg-type]
+    assert " " not in ps.to_json(a).replace("B22 · ZQ6", "")  # type: ignore[arg-type]
+
+
+def test_title_is_only_in_the_json_when_asked_for() -> None:
+    spec = ps.default_spec("profile", IDS)
+    spec = PlotSpec(**{**spec.__dict__, "title": "My plot"})
+    assert "title" not in json.loads(ps.to_json(spec))
+    assert json.loads(ps.to_json(spec, include_title=True))["title"] == "My plot"
+    assert ps.parse(ps.to_json(spec, include_title=True)).spec.title == "My plot"  # type: ignore[union-attr]
+
+
+# ------------------------------------------------------------------------------------------------------------- bad input
+
+
+def test_invalid_json_and_non_objects_never_raise() -> None:
+    for text in ("{not json", "", "[]", "3", "null"):
+        r = ps.parse(text)
+        assert r.spec is None and not r.ok and r.issues[0].level == "error"
+    assert ps.parse(None).spec is None
+    assert ps.parse("{not json").issues[0].code == "invalid_json"
+
+
+def test_newer_version_is_unusable_but_the_stored_json_is_kept() -> None:
+    raw = _full("profile") | {"spec_version": ps.SPEC_VERSION + 1, "future_field": {"a": 1}}
+    r = ps.parse(json.dumps(raw))
+    assert r.spec is None and r.issues[0].code == "newer_version" and r.raw == raw
+
+
+@pytest.mark.parametrize("version", [0, -1, "1", None, True, 1.5])
+def test_bad_version_values(version: Any) -> None:
+    r = ps.parse(_full("profile") | {"spec_version": version})
+    assert r.spec is None and r.issues[0].code == "bad_version"
+
+
+def test_unknown_kind_is_reported_not_fatal() -> None:
+    r = ps.parse(_full("profile") | {"kind": "polar_plot"})
+    assert r.spec is None and r.issues[0].code == "unknown_kind" and r.raw is not None and r.raw["kind"] == "polar_plot"
+
+
+def test_unknown_fields_are_preserved_and_written_back() -> None:
+    raw = _full("dqdv")
+    raw["future_top"] = {"x": [1, 2]}
+    raw["analysis"]["future_param"] = 7
+    raw["display"]["frequency_markers"] = {"ignored": True}  # not a dqdv field: kept as an unknown display field
+    r = ps.parse(raw)
+    assert r.ok
+    codes = {(i.code, i.path) for i in r.issues}
+    assert ("unknown_field", "future_top") in codes and ("unknown_field", "analysis.future_param") in codes
+    out = ps.to_dict(r.spec)  # type: ignore[arg-type]
+    assert out["future_top"] == {"x": [1, 2]} and out["analysis"]["future_param"] == 7
+    assert out["display"]["frequency_markers"] == {"ignored": True}
+
+
+def test_missing_fields_take_defaults() -> None:
+    r = ps.parse({"spec_version": 1, "kind": "retention", "experiments": [{"id": "E1"}]})
+    assert r.ok
+    spec = r.spec
+    assert spec is not None
+    assert spec.analysis == ps.default_analysis("retention") and spec.display == ps.default_display("retention")
+    assert spec.cycles == ps.CycleSelection() and spec.direction == "both" and spec.capacity_mode == "nominal"
+
+
+def test_invalid_values_are_errors_reset_to_defaults_and_listed() -> None:
+    raw = _full("dqdv")
+    raw["analysis"]["savgol_order"] = 99
+    raw["analysis"]["delta_v_mV"] = "two"
+    raw["display"]["legend_position"] = "middle"
+    raw["direction"] = "sideways"
+    r = ps.parse(raw)
+    assert not r.ok and r.spec is not None
+    assert set(ps.bad_paths(r)) == {"analysis.savgol_order", "analysis.delta_v_mV", "display.legend_position", "direction"}
+    assert r.spec.analysis["savgol_order"] == 3 and r.spec.analysis["delta_v_mV"] == 2.0
+    assert r.spec.display["legend_position"] == "auto" and r.spec.direction == "both"
+    fixed = ps.reset_fields(r)
+    assert fixed is not None and fixed.analysis["savgol_order"] == 3
+
+
+def test_reset_fields_resets_only_the_requested_paths() -> None:
+    raw = _full("nyquist")
+    raw["analysis"]["kk"]["threshold_pct"] = 5.0  # valid, not to be touched
+    raw["display"]["frequency_markers"]["mode"] = "bogus"
+    r = ps.parse(raw)
+    assert ps.bad_paths(r) == ["display.frequency_markers.mode"]
+    spec = ps.reset_fields(r, ["display.frequency_markers.mode"])
+    assert spec is not None
+    assert spec.display["frequency_markers"]["mode"] == "none" and spec.analysis["kk"]["threshold_pct"] == 5.0
+
+
+def test_numbers_must_be_finite_and_in_range_and_bools_are_not_numbers() -> None:
+    for bad in (float("nan"), float("inf"), -1.0, True):
+        raw = _full("dqdv")
+        raw["analysis"]["peak_prominence"] = bad
+        assert "analysis.peak_prominence" in ps.bad_paths(ps.parse(raw)), bad
+    raw = _full("dqdv")
+    raw["analysis"]["max_peaks"] = 3.0  # an integral float is accepted as an int
+    r = ps.parse(raw)
+    assert r.ok and r.spec.analysis["max_peaks"] == 3 and isinstance(r.spec.analysis["max_peaks"], int)  # type: ignore[union-attr]
+
+
+def test_cross_field_rules() -> None:
+    raw = _full("drt_overlay")
+    raw["analysis"]["drt"]["lambda_mode"] = "manual"
+    assert "analysis.drt.lam" in ps.bad_paths(ps.parse(raw))
+    raw["analysis"]["drt"]["lam"] = 1e-4
+    assert ps.parse(raw).ok
+    raw = _full("drt_cascade")
+    raw["display"]["tau_min"], raw["display"]["tau_max"] = 1.0, 0.1
+    assert "display.tau_min" in ps.bad_paths(ps.parse(raw))
+    raw = _full("capacity_ce")
+    raw["display"]["ce_range"] = [102.0, 80.0]
+    assert "display.ce_range" in ps.bad_paths(ps.parse(raw))
+
+
+def test_experiments_are_required_validated_and_deduplicated() -> None:
+    assert ps.parse({"spec_version": 1, "kind": "profile"}).issues[-1].code == "no_experiments"
+    r = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A", "name": "x"}, {"id": "A"}, "B", {"name": "no id"}]})
+    assert [e.id for e in r.spec.experiments] == ["A", "B"]  # type: ignore[union-attr]
+    codes = [i.code for i in r.issues]
+    assert "duplicate_experiment" in codes and "invalid_value" in codes
+    assert not ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"name": "no id"}]}).ok
+
+
+def test_spectra_rules_by_kind() -> None:
+    r = ps.parse({"spec_version": 1, "kind": "nyquist", "experiments": [{"id": "A"}]})
+    assert r.ok and r.spec.spectra == ps.SpectraSpec()  # type: ignore[union-attr]
+    assert any(i.code == "spectra_default" for i in r.issues)
+    r = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A"}], "spectra": {"by": "cycles"}})
+    assert r.spec.spectra is None and any(i.code == "spectra_ignored" for i in r.issues)  # type: ignore[union-attr]
+    raw = _full("nyquist")
+    raw["spectra"]["filter"]["mode"] = "sometimes"
+    raw["spectra"]["select"]["one"] = 0
+    assert set(ps.bad_paths(ps.parse(raw))) == {"spectra.filter.mode", "spectra.select.one"}
+
+
+def test_cycles_rules() -> None:
+    raw = _full("profile")
+    raw["cycles"] = {"mode": "some", "one": -3, "pick": 5}
+    assert set(ps.bad_paths(ps.parse(raw))) == {"cycles.mode", "cycles.one", "cycles.pick"}
+    raw["cycles"] = {"mode": "pick", "pick": "1, every 5, last"}  # the expression syntax is the cycle parser's job, not the spec's
+    assert ps.parse(raw).ok
+
+
+# ----------------------------------------------------------------------------------------------------------- migrations
+
+
+def test_migration_chain_runs_in_memory_and_stamps_the_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ps, "SPEC_VERSION", 3)
+
+    def v1_to_v2(d: dict[str, Any]) -> dict[str, Any]:
+        d = dict(d)
+        d["direction"] = "discharge" if d.pop("discharge_only", False) else d.get("direction", "both")
+        return d
+
+    def v2_to_v3(d: dict[str, Any]) -> dict[str, Any]:
+        d = dict(d)
+        d.setdefault("display", {})["show_grid"] = True
+        return d
+
+    monkeypatch.setattr(ps, "SPEC_MIGRATIONS", {1: v1_to_v2, 2: v2_to_v3})
+    raw = {"spec_version": 1, "kind": "profile", "experiments": [{"id": "A"}], "discharge_only": True}
+    r = ps.parse(raw)
+    assert r.ok and r.spec is not None
+    assert r.spec.spec_version == 3 and r.spec.direction == "discharge" and r.spec.display["show_grid"] is True
+    assert [i.code for i in r.issues if i.code == "migrated"] == ["migrated", "migrated"]
+    assert raw["spec_version"] == 1 and "discharge_only" in raw  # the input is not modified
+    assert not r.spec.extra  # the migration removed the old key
+
+
+def test_missing_migration_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ps, "SPEC_VERSION", 2)
+    monkeypatch.setattr(ps, "SPEC_MIGRATIONS", {})
+    r = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A"}]})
+    assert r.spec is None and r.issues[0].code == "no_migration"
+
+
+# ----------------------------------------------------------------------------------------------- catalog and provenance
+
+
+def test_validate_against_the_project() -> None:
+    spec = ps.default_spec("profile", _refs("EXP-1", "EXP-2"))
+    assert ps.validate_against(spec, lambda eid: True) == []
+    some = ps.validate_against(spec, lambda eid: eid == "EXP-1")
+    assert [(i.level, i.code) for i in some] == [("warning", "missing_experiment")]
+    assert "EXP-2 (name of EXP-2)" in some[0].message
+    none = ps.validate_against(spec, lambda eid: False)
+    assert [i.code for i in none] == ["missing_experiment", "missing_experiment", "all_experiments_missing"] and none[-1].level == "error"
+
+
+def _prov(**over: Any) -> dict[str, Any]:
+    base = ps.make_provenance(
+        app_version="0.1.0", engine="native", engine_version="1.3", tracking_version="1", figure_builder_revision="1",
+        experiment_stamps={"EXP-1": ("d1", "m1"), "EXP-2": ("d2", "m2")},
+    )  # fmt: skip
+    base.update(over)
+    return base
+
+
+def test_stamp_is_stable_and_order_sensitive() -> None:
+    assert ps.stamp(["a", "b"]) == ps.stamp(["a", "b"]) != ps.stamp(["b", "a"]) != ps.stamp(["ab"])
+    assert len(ps.stamp(["x"])) == 24
+
+
+def test_provenance_badges() -> None:
+    stored = _prov()
+    assert ps.compare_provenance(stored, _prov()) == []
+    assert ps.compare_provenance({}, _prov(engine_version="9")) == []  # saved without provenance
+    assert ps.compare_provenance(stored, _prov(app_version="0.2.0")) == []  # informational only
+
+    cur = _prov(experiments={"EXP-1": {"data_stamp": "NEW", "meta_stamp": "m1"}, "EXP-2": {"data_stamp": "d2", "meta_stamp": "NEW"}})
+    badges = {b.code: b for b in ps.compare_provenance(stored, cur)}
+    assert set(badges) == {"data_updated", "metadata_changed"}
+    assert "EXP-1" in badges["data_updated"].detail and "EXP-2" in badges["metadata_changed"].detail
+
+    cur = _prov(engine_version="1.4")
+    engine = ps.compare_provenance(stored, cur)
+    assert [b.code for b in engine] == ["engine_changed"] and engine[0].text == "recomputed with engine v1.4"
+    cycling = ps.default_spec("profile", ["EXP-1"])
+    assert ps.compare_provenance(stored, cur, cycling) == []  # the EIS engine does not matter for a cycling plot
+    assert [b.code for b in ps.compare_provenance(stored, cur, ps.default_spec("drt_overlay", ["EXP-1"]))] == ["engine_changed"]
+
+    tracking = _prov(tracking_version="2")
+    assert [b.code for b in ps.compare_provenance(stored, tracking, ps.default_spec("drt_tracking", ["EXP-1"]))] == ["engine_changed"]
+    assert ps.compare_provenance(stored, tracking, ps.default_spec("drt_cascade", ["EXP-1"])) == []
+    assert [b.code for b in ps.compare_provenance(stored, _prov(figure_builder_revision="2"), cycling)] == ["engine_changed"]
+
+
+# ------------------------------------------------------------------------------------- consistency with the rest of the app
+
+
+def test_enumerations_match_the_modules_they_mirror() -> None:
+    from kabal.storage.eis_analysis import LAMBDA_MODES
+
+    assert ps.LAMBDA_MODES == LAMBDA_MODES
+    assert ps.COLOR_SCALES == drt_display.COLOR_SCALES
+    assert ps.KK_FIT_TYPES == lin_kk.FIT_TYPES
+    assert set(ps.VIEW_ENUMS["spectrum_filter"]) == set(eis_select.FILTERS)
+    assert {v for v in ps.VIEW_ENUMS["spectrum_filter"].values()} == set(ps.SPECTRUM_FILTER_MODES)
+    from kabal.ui.drt_evolution import MATCH_MODES
+    from kabal.ui.drt_evolution_plots import X_MODES
+
+    assert set(ps.VIEW_ENUMS["x_mode"]) == set(X_MODES) and set(ps.VIEW_ENUMS["x_mode"].values()) == set(ps.X_MODES)
+    assert set(ps.VIEW_ENUMS["track_match"]) == set(MATCH_MODES)
+
+
+def test_defaults_are_the_constants_of_the_analysis_modules() -> None:
+    from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADES, MAX_GAP
+    from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
+
+    kk = ps.default_analysis("nyquist")["kk"]
+    assert kk["c"] == lin_kk.DEFAULT_C and kk["threshold_pct"] == DEFAULT_KK_THRESHOLD_PCT
+    tr = ps.default_analysis("drt_tracking")["tracking"]
+    assert (tr["gate_decades"], tr["max_gap"], tr["fade_share"]) == (LINK_GATE_DECADES, MAX_GAP, FADE_ROBUST_SHARE)
+    from kabal.storage.eis_analysis import DRTOptions, KKOptions
+
+    drt = ps.default_analysis("drt_overlay")["drt"]
+    assert (drt["method"], drt["lambda_mode"], drt["same_lambda"]) == (DRTOptions().method, DRTOptions().lambda_mode, DRTOptions().same_lambda)
+    k = KKOptions()
+    assert (kk["fit_type"], kk["c0_mode"], kk["exclude_flagged"]) == (k.fit_type, k.c0_mode, k.exclude_flagged)
+
+
+def test_view_enum_tables_convert_both_ways() -> None:
+    for table, mapping in ps.VIEW_ENUMS.items():
+        for shown, value in mapping.items():
+            assert ps.to_spec_enum(table, shown) == value
+            assert ps.to_spec_enum(table, ps.to_view_enum(table, value)) == value
+    assert ps.to_spec_enum("cycle_mode", "Pick…") == ps.to_spec_enum("cycle_mode", "Pick...") == "pick"
+    with pytest.raises(KeyError):
+        ps.to_spec_enum("direction", "Sideways")
+
+
+def test_core_module_does_not_import_ui_or_storage_libraries() -> None:
+    code = "import sys, kabal.core.plotspec; bad = [m for m in ('panel', 'duckdb', 'plotly', 'kabal.ui', 'kabal.storage') if m in sys.modules]; assert not bad, bad"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
