@@ -2133,7 +2133,7 @@ class ExperimentView:
             right_controls = pn.Row(
                 *([star.widget] if star else []),
                 expand_btn,
-                styles={"align-items": "center"},
+                styles={"align-items": "center", "gap": "8px"},
                 align="center",
                 margin=0,
             )

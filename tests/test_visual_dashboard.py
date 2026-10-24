@@ -267,3 +267,89 @@ def test_visual_size_menu_picker_and_columns(page: Page, grid_server: str) -> No
     visual_wait.idle(page)
     _drawn(page, 4)
     assert _boxes(page)[1]["w"] < narrow
+
+
+# --------------------------------------------------------------------------------------------- step 10.5: ☆ and Edit
+
+
+def _star(page: Page, card_title: str) -> Any:
+    return page.locator(f".kabal-plot-card:has-text('{card_title}') .kabal-star-btn button").first
+
+
+def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_server: str) -> None:
+    _open_app(page, empty_server)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+
+    # the star sits in the header of the cycling cards, inside the card and clear of the Expand button
+    card = page.locator(".kabal-plot-card:has-text('Voltage profile')").first
+    star = _star(page, "Voltage profile")
+    expect(star).to_be_visible()
+    sb, eb, cb = star.bounding_box(), card.locator(".kabal-expand-btn").first.bounding_box(), card.bounding_box()
+    assert sb and eb and cb and sb["x"] >= cb["x"] and sb["x"] + sb["width"] <= eb["x"] + 1 and sb["x"] + sb["width"] <= cb["x"] + cb["width"]
+    assert star.inner_text().strip() == "☆"
+
+    star.click()
+    page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
+    assert "Voltage profile · Cell A" in _deep_text(page, ".kabal-add-dash-what")
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / "dashboard_add_dialog.png"))
+    page.locator(".kabal-add-dash-new-name input").first.fill("V2S3 cathodes")
+    page.locator(".kabal-add-dash-title input").first.fill("Cell A profile")
+    page.locator(".kabal-add-dash-ok button").first.click()
+    page.wait_for_selector(".kabal-add-dash-done", state="visible")
+    assert "Added to" in _deep_text(page, ".kabal-add-dash-done") and "V2S3 cathodes" in _deep_text(page, ".kabal-add-dash-done")
+    page.locator(".kabal-add-dash-open button").first.click()
+    page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
+    visual_wait.idle(page)
+    _drawn(page, 1)
+    assert page.locator(".kabal-dash-panel").count() == 1
+    assert "Cell A profile" in _deep_text(page, ".kabal-dash-panel >> nth=0")
+    page.screenshot(path=str(ARTIFACTS / "dashboard_added.png"))
+
+    # Edit: the Experiment view opens with the panel's state and an edit banner
+    page.locator(".kabal-dash-edit button").first.click()
+    page.wait_for_selector(".kabal-edit-banner", state="visible", timeout=15000)
+    visual_wait.idle(page)
+    assert "Editing panel" in _deep_text(page, ".kabal-edit-banner") and "Cell A profile" in _deep_text(page, ".kabal-edit-banner")
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    page.screenshot(path=str(ARTIFACTS / "dashboard_edit_banner.png"))
+    page.locator(".kabal-exp-controls-bar button:has-text('One')").first.click()  # Cycles: One
+    visual_wait.idle(page)
+    page.locator(".kabal-edit-update button").first.click()
+    page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
+    visual_wait.idle(page)
+    _drawn(page, 1)
+    assert _deep_text(page, ".kabal-edit-banner").strip() == "" or not page.locator(".kabal-edit-banner").first.is_visible()
+    assert "cycle 1" in _deep_text(page, ".kabal-dash-panel >> nth=0")  # the panel now shows one cycle
+    page.screenshot(path=str(ARTIFACTS / "dashboard_updated.png"))
+
+    # back in Experiment the card shows the filled star for the recipe that is in the dashboard (Cycles: One, as saved)
+    page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    assert _star(page, "Voltage profile").inner_text().strip() == "★"
+
+
+def test_visual_compare_cards_and_one_plot_have_a_star(page: Page, empty_server: str) -> None:
+    _open_app(page, empty_server)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    visual_wait.idle(page)
+    page.locator(".kabal-exp-row input[type='checkbox']").nth(0).check()
+    visual_wait.idle(page)
+    page.locator(".kabal-exp-row input[type='checkbox']").nth(1).check()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=20000)
+    assert page.locator(".kabal-dashboard-card .kabal-star-btn button").count() >= 4
+    first = page.locator(".kabal-dashboard-card .kabal-star-btn button").first
+    expect(first).to_be_visible()
+    card = page.locator(".kabal-dashboard-card").first
+    sb, eb, cb = first.bounding_box(), card.locator("button:has-text('Expand')").first.bounding_box(), card.bounding_box()
+    assert sb and eb and cb and sb["x"] + sb["width"] <= eb["x"] + 1 and sb["x"] >= cb["x"]
+    page.locator(".kabal-layout-mode-btn button:has-text('One plot')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=15000)
+    one_star = page.locator(".kabal-controls-card .kabal-star-btn button, .kabal-star-btn button:visible").first
+    expect(one_star).to_be_visible()
+    first_dash = page.locator(".kabal-dashboard-container .kabal-star-btn button")
+    assert first_dash.count() == 0 or not first_dash.first.is_visible()  # the Dashboard layout's stars are hidden in One plot

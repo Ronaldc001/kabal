@@ -604,3 +604,22 @@ Not decided here (need your input before Step 10.1): Q1 (numbering / order with 
 * **Q5** DRT panels are cache-only. If a result is missing the panel shows `Not computed · Compute (≈ N s)`, with N from the
   measured per-spectrum DRT time (a running value kept per project, initial value the Step 0 measurement of 1.2–1.4 s per spectrum).
 * **All other questions follow the recommendations of section 10** (listed again at the top of the Step 10.1 report).
+
+---
+
+## 12. Step 10.5 implementation notes (2026-10-24)
+
+* **`data_stamp`** covers, per member dataset: file hash, the parser version recorded in the dataset (`header_extra["parser_version"]`,
+  written by `parse_file` from `core.parsers.PARSER_VERSION`; datasets imported before it existed count as "" until reprocessed)
+  and a fingerprint of the stored timeseries (row count, time span, sums of voltage and current). A parser fix that changes the
+  data for the same file therefore raises "data updated" once the dataset is reprocessed / re-imported; renaming does not.
+  `PARSER_VERSION` must be bumped whenever a change makes the same file produce different stored data.
+* **Experiment and Compare compute dQ/dV with different defaults** (found while writing the capture): the Experiment view uses the
+  defaults of `prepare_dqdv_series` (ΔV 1 mV), Compare uses ΔV 2 mV. A spec therefore stores the values resolved at capture time
+  (`delta_v_mV` 1.0 from the Experiment view, 2.0 or what the user typed from Compare). A panel captured in Compare with ΔV 2 mV
+  cannot be shown exactly by the Experiment view, so **Edit opens Compare One plot** in that case (the banner says why).
+* **`display.color_by`** (`experiment` | `cycle`, profile and dQ/dV only): one experiment coloured by cycle with a colour bar (the
+  Experiment look, set when captured there) or one colour per experiment (the Compare look). `cycle` needs exactly one experiment.
+* **Edit rule:** a single-experiment cycling spec opens in the Experiment view only when the Experiment view can reproduce it
+  exactly (`spec_capture.experiment_edit_problem`); everything else opens in Compare One plot. EIS kinds are not editable yet
+  (their ☆ and Edit arrive with steps 10.6 / 10.7).

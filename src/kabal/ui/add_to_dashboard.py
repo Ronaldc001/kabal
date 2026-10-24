@@ -128,7 +128,7 @@ class AddToDashboardDialog:
         self.open_btn.on_click(lambda _e: self._open())
         self.form = pn.Column(self.what, self.choice, self.new_name, self.panel_title, self.size, self.error, margin=0)
         self.buttons = pn.Row(self.cancel_btn, self.add_btn, self.open_btn, self.close_btn, margin=(10, 0, 0, 0), styles={"gap": "8px", "justify-content": "flex-end"})
-        self.content = pn.Column(self.title, self.form, self.buttons, css_classes=["kabal-add-dash-dialog"], styles={"min-width": "340px"}, margin=0)
+        self.content = pn.Column(self.title, self.form, self.buttons, css_classes=["kabal-add-dash-dialog"], styles={"min-width": "360px", "padding": "18px 24px 22px 24px", "gap": "6px"}, margin=0)
 
     # ------------------------------------------------------------------------------------------------------------ open
 
