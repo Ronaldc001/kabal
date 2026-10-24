@@ -51,9 +51,11 @@ from kabal.core.analysis.profiles import (
 from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
+from kabal.core.plotspec import PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
-from kabal.ui import figure_cache
+from kabal.ui import figure_cache, spec_capture
+from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
@@ -397,6 +399,9 @@ class ExperimentView:
         self.on_create_figure_requested = on_create_figure_requested
         self.on_view_settings_changed = on_view_settings_changed
 
+        #: Set by the app: opens the "Add to dashboard" dialog and finds the dashboards holding a recipe (Phase 10).
+        self.dashboard_hooks: DashboardHooks | None = None
+        self._star_buttons: list[StarButton] = []
         self.active_experiment_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"         # "All", "One", "Pick..."
@@ -721,13 +726,29 @@ class ExperimentView:
         if ws is not None:  # the widgets were built from the previous state
             ws.sync_from_state()
 
-    def set_active_experiment(self, exp_id: str | None) -> None:
-        """Set active experiment and re-render."""
+    def set_active_experiment(self, exp_id: str | None, refresh: bool = True) -> None:
+        """Set active experiment and re-render (``refresh=False``: the caller renders, e.g. after loading a plot spec)."""
         self.active_experiment_id = exp_id
         self.current_single_cycle = 1
         if self.eis_analysis is not None:
             self.eis_analysis.invalidate()
-        self.refresh()
+        if refresh:
+            self.refresh()
+
+    # ------------------------------------------------------------------------------------------ dashboards (Phase 10)
+
+    def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
+        """The PlotSpec of one of the cycling cards (raises ``SpecCaptureError`` with a user message)."""
+        return spec_capture.experiment_spec(self, kind, with_provenance)
+
+    def apply_plot_spec(self, spec: PlotSpec) -> None:
+        """Load a cycling spec into this view's state and controls (no rendering: call ``refresh`` afterwards)."""
+        spec_capture.apply_experiment(self, spec)
+
+    def refresh_stars(self) -> None:
+        """Update every ☆ / ★ of the plot cards."""
+        for star in self._star_buttons:
+            star.refresh()
 
     def refresh(self) -> None:
         """Recompute metrics and re-render summary card, controls, and plots."""
@@ -2072,6 +2093,12 @@ class ExperimentView:
         )
         expand_btn.on_click(lambda _e, k=plot_key, t=title: self._expand_plot(k, t))
 
+        spec_kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(plot_key)
+        star = None
+        if spec_kind is not None:
+            star = StarButton(lambda with_prov, k=spec_kind: self.to_plot_spec(k, with_prov), lambda: self.dashboard_hooks)
+            self._star_buttons.append(star)
+
         if plot_key == "dqdv":
             self._card_dqdv_peaks_toggle = pn.widgets.Switch(
                 name="",
@@ -2096,6 +2123,7 @@ class ExperimentView:
             )
             right_controls = pn.Row(
                 peaks_toggle_box,
+                *([star.widget] if star else []),
                 expand_btn,
                 styles={"align-items": "center", "gap": "14px"},
                 align="center",
@@ -2103,6 +2131,7 @@ class ExperimentView:
             )
         else:
             right_controls = pn.Row(
+                *([star.widget] if star else []),
                 expand_btn,
                 styles={"align-items": "center"},
                 align="center",
@@ -3051,6 +3080,7 @@ class ExperimentView:
                     self._update_expanded_peaks_table(dq_traces or [])
 
         _safe_execute(_apply_panes)
+        self.refresh_stars()
         self._refresh_card_selection()
 
     def _update_expanded_peaks_table(self, traces: list[Any]) -> None:

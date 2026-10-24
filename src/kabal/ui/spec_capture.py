@@ -67,8 +67,11 @@ def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
 # --------------------------------------------------------------------------------------------------------- Experiment view
 
 
-def experiment_spec(view: Any, kind: str) -> PlotSpec:
-    """The spec of one of the Experiment view's cycling cards (``kind``: profile, dqdv, capacity_ce, retention)."""
+def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec:
+    """The spec of one of the Experiment view's cycling cards (``kind``: profile, dqdv, capacity_ce, retention).
+
+    ``with_provenance`` False skips the data / metadata stamps (a cheap capture for the ★ lookup: they do not take part in it).
+    """
     if kind not in ps.CYCLING_KINDS:
         raise SpecCaptureError(f"The {kind} plot cannot be added to a dashboard from here yet.")
     catalog: CatalogManager | None = view.catalog
@@ -93,7 +96,7 @@ def experiment_spec(view: Any, kind: str) -> PlotSpec:
         capacity_mode=view.capacity_mode,
         analysis=analysis,
         display=display,
-        provenance=panel_render.current_provenance(catalog, [eid]),
+        provenance=panel_render.current_provenance(catalog, [eid]) if with_provenance else {},
     )
     return _finish(spec)
 
@@ -157,7 +160,7 @@ def apply_experiment(view: Any, spec: PlotSpec) -> None:
 # ------------------------------------------------------------------------------------------------------------- Compare view
 
 
-def compare_spec(view: Any, kind: str) -> PlotSpec:
+def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec:
     """The spec of one of the Compare view's cycling plots (``kind``: profile, dqdv, capacity_ce, retention)."""
     if kind not in ps.CYCLING_KINDS:
         raise SpecCaptureError(f"The {kind} plot cannot be added to a dashboard from here yet.")
@@ -194,7 +197,7 @@ def compare_spec(view: Any, kind: str) -> PlotSpec:
         capacity_mode=view.capacity_mode,
         analysis=analysis,
         display=display,
-        provenance=panel_render.current_provenance(catalog, [r.id for r in refs]),
+        provenance=panel_render.current_provenance(catalog, [r.id for r in refs]) if with_provenance else {},
     )
     return _finish(spec)
 

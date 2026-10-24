@@ -32,6 +32,7 @@ from kabal.storage.dashboards import (
 )
 from kabal.ui import panel_render
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
+from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
 from kabal.ui.experiment_view import create_plot_skeleton
 
 logger = logging.getLogger(__name__)
@@ -40,13 +41,7 @@ logger = logging.getLogger(__name__)
 #: the rest are deferred. A starting value to be tuned with the Step 10.9 measurements.
 FIRST_SCREEN_CELLS = 4
 
-SIZE_LABELS = {(1, 1): "1×1", (2, 1): "2×1", (2, 2): "2×2", (3, 1): "3×1", (3, 2): "3×2"}
 _SIZE_OF_LABEL = {v: k for k, v in SIZE_LABELS.items()}
-
-
-def size_options(columns: int) -> list[str]:
-    """Panel sizes offered on a dashboard of ``columns`` columns."""
-    return [label for (w, _h), label in SIZE_LABELS.items() if w <= columns]
 
 
 def _grid_css(columns: int) -> str:
@@ -113,10 +108,17 @@ def _badge_html(badges: list[ps.Badge]) -> str:
 class PanelCard:
     """One panel of the grid: header (title, size), selection line, plot or message, footer (badges, notes)."""
 
-    def __init__(self, record: PanelRecord, columns: int, on_resize: Callable[[str, int, int], None]) -> None:
+    def __init__(
+        self,
+        record: PanelRecord,
+        columns: int,
+        on_resize: Callable[[str, int, int], None],
+        on_edit: Callable[[str], None] | None = None,
+    ) -> None:
         self.record = record
         self.columns = columns
         self._on_resize = on_resize
+        self._on_edit = on_edit
         self._suspend = False
 
         self.title_pane = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-panel-title"])
@@ -125,8 +127,16 @@ class PanelCard:
             width=72, margin=0, css_classes=["kabal-dash-size"],
         )  # fmt: skip
         self.size_sel.param.watch(self._size_changed, "value")
+        self.edit_btn = pn.widgets.Button(
+            name="✎ Edit", button_type="default", width=70, margin=0, css_classes=["kabal-dash-edit"],
+            description="Open this plot in Experiment or Compare, change it, then press Update panel",
+            disabled=record.kind not in ps.CYCLING_KINDS,
+        )  # fmt: skip
+        if self.edit_btn.disabled:
+            self.edit_btn.description = "Editing is available for the cycling plots; the other kinds follow in a later step"
+        self.edit_btn.on_click(lambda _e: self._on_edit(self.record.panel_id) if self._on_edit else None)
         header = pn.Row(
-            self.title_pane, self.size_sel,
+            self.title_pane, self.edit_btn, self.size_sel,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel-header"], margin=0,
             styles={"align-items": "center", "gap": "8px", "min-height": "32px"},
         )  # fmt: skip
@@ -214,10 +224,16 @@ class PanelCard:
 class DashboardView:
     """The Dashboard view: toolbar with the picker, the grid of panel cards, dialogs and empty states."""
 
-    def __init__(self, catalog: CatalogManager | None = None, on_dashboard_changed: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        catalog: CatalogManager | None = None,
+        on_dashboard_changed: Callable[[], None] | None = None,
+        on_edit_panel: Callable[[str], None] | None = None,
+    ) -> None:
         self.catalog = catalog
         self.store: DashboardStore | None = DashboardStore(catalog) if catalog else None
         self.on_dashboard_changed = on_dashboard_changed
+        self.on_edit_panel = on_edit_panel
         self.active_id: str | None = None
         self.cards: dict[str, PanelCard] = {}
         self._render_token = 0
@@ -323,7 +339,7 @@ class DashboardView:
         token = self._render_token
         panels = self.store.list_panels(active.dashboard_id) if active else []
         self.cards = {}
-        cards = [PanelCard(p, active.columns if active else 2, self._resize_panel) for p in panels]
+        cards = [PanelCard(p, active.columns if active else 2, self._resize_panel, self.on_edit_panel) for p in panels]
         self.cards = {c.record.panel_id: c for c in cards}
 
         def _layout() -> None:

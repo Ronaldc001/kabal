@@ -58,8 +58,10 @@ from kabal.core.analysis.profiles import (
 )
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
+from kabal.core.plotspec import PlotSpec
 from kabal.storage.catalog import CatalogManager
-from kabal.ui import figure_cache
+from kabal.ui import figure_cache, spec_capture
+from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
@@ -487,6 +489,9 @@ class CompareView:
         self.on_view_cycle_table_requested = on_view_cycle_table_requested
 
         # State
+        #: Set by the app: opens the "Add to dashboard" dialog and finds the dashboards holding a recipe (Phase 10).
+        self.dashboard_hooks: DashboardHooks | None = None
+        self._star_buttons: list[StarButton] = []
         self.selected_experiment_ids: list[str] = []
         self.layout_mode: str = "Dashboard"  # "Dashboard" or "One plot"
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
@@ -828,8 +833,43 @@ class CompareView:
             self._one_plot_selector.visible = (mode == "One plot")
         self.refresh()
 
+    # ------------------------------------------------------------------------------------------ dashboards (Phase 10)
+
+    def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
+        """The PlotSpec of one of the cycling plots (raises ``SpecCaptureError`` with a user message)."""
+        return spec_capture.compare_spec(self, kind, with_provenance)
+
+    def apply_plot_spec(self, spec: PlotSpec) -> list[str]:
+        """Show a cycling spec as the One plot: experiments, state, controls, plot type (the caller refreshes once).
+
+        Returns notes about what Compare cannot show of the spec.
+        """
+        self.selected_experiment_ids = [e.id for e in spec.experiments if self.catalog and self.catalog.get_experiment(e.id)]
+        self._update_chips_bar()
+        self._detect_max_available_cycle()
+        notes = spec_capture.apply_compare(self, spec)
+        label = spec_capture.ONE_PLOT_LABEL[spec.kind]
+        self.layout_mode = "One plot"
+        self.active_one_plot_type = label
+        for widget, value in ((getattr(self, "_layout_mode_btn", None), "One plot"), (getattr(self, "_one_plot_selector", None), label)):
+            spec_capture._silent(widget, value)
+        self._one_plot_selector.visible = True
+        return notes
+
+    def refresh_stars(self) -> None:
+        """Update every ☆ / ★ (dashboard cards and the One plot's) and the One plot's visibility."""
+        one = getattr(self, "_one_star", None)
+        if one is not None:
+            one.set_visible(self.layout_mode == "One plot" and self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT)
+        for star in self._star_buttons:
+            star.refresh()
+
     def refresh(self) -> None:
         """Re-render active comparison view (Dashboard or One plot)."""
+        self._refresh_impl()
+        self.refresh_stars()
+
+    def _refresh_impl(self) -> None:
         self._update_chips_bar()
         self._shared_controls_bar.visible = True
 
@@ -1246,6 +1286,12 @@ class CompareView:
         if self.on_create_figure_requested:
             self._create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
 
+        self._one_star = StarButton(
+            lambda with_prov: self.to_plot_spec(spec_capture.KIND_OF_ONE_PLOT[self.active_one_plot_type], with_prov),
+            lambda: self.dashboard_hooks,
+        )
+        self._one_star.set_visible(False)
+
         self._shared_controls_bar.clear()
         self._shared_controls_bar.extend([
             self._cycle_mode_btn,
@@ -1254,6 +1300,7 @@ class CompareView:
             self._direction_mode_btn,
             self._unit_mode_btn,
             self._one_plot_selector,
+            self._one_star.widget,
             self._shape_mode_btn,
             self._export_icon_btn,
         ])
@@ -1438,9 +1485,17 @@ class CompareView:
 
         expand_btn.on_click(on_expand_click)
 
+        star_kind = spec_capture.KIND_OF_ONE_PLOT.get(focus_target)
+        star_widgets: list[Any] = []
+        if star_kind is not None:
+            star = StarButton(lambda with_prov, k=star_kind: self.to_plot_spec(k, with_prov), lambda: self.dashboard_hooks)
+            self._star_buttons.append(star)
+            star_widgets.append(star.widget)
+
         header_row = pn.Row(
             pn.pane.HTML(f"<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>{title}</h3>"),
             pn.Spacer(),
+            *star_widgets,
             expand_btn,
             sizing_mode="stretch_width",
             css_classes=["kabal-dashboard-card-header"],

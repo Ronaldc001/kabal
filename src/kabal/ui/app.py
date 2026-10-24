@@ -19,21 +19,26 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import panel as pn
 
+from kabal.core import plotspec as ps
 from kabal.core.analysis.efficiency import compute_cycle_summary_cached
 from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
 from kabal.logging import get_log_dir, open_log_folder, setup_logging, start_ioloop_heartbeat
 from kabal.platform import disable_windows_quick_edit
 from kabal.storage.catalog import CatalogManager
+from kabal.storage.dashboards import DashboardError, DashboardStore
 from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.storage.session import load_session_state, save_session_state
+from kabal.ui import panel_render, spec_capture
+from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import (
     BusyController,
@@ -103,6 +108,18 @@ MAIN_ROW_CSS = """
 """
 
 
+@dataclass
+class _EditSession:
+    """A dashboard panel being edited in Experiment / Compare (Edit -> Update panel)."""
+
+    panel_id: str
+    dashboard_id: str
+    dashboard_name: str
+    title: str
+    kind: str
+    target: str  # "Experiment" or "Compare"
+
+
 class KabalApp:
     """Manages the full UI lifecycle, active project database, and component interactions."""
 
@@ -149,7 +166,17 @@ class KabalApp:
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
         )
 
-        self.dashboard_view = DashboardView(catalog=None)
+        self.dashboard_view = DashboardView(catalog=None, on_dashboard_changed=self._on_dashboards_changed, on_edit_panel=self._begin_edit_panel)
+        self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
+        self.experiment_view.dashboard_hooks = self._dashboard_hooks
+        self.compare_view.dashboard_hooks = self._dashboard_hooks
+        self._add_dialog = AddToDashboardDialog(
+            catalog_getter=lambda: self.catalog,
+            on_close=self._close_action_modal,
+            on_open_dashboard=self._open_dashboard_from_dialog,
+            on_added=self._on_dashboards_changed,
+        )
+        self._edit_session: _EditSession | None = None
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
@@ -481,6 +508,7 @@ class KabalApp:
         self.compare_view.load_eis_preferences()
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
         self.dashboard_view.set_catalog(self.catalog)
+        self._on_dashboards_changed()
 
         # Update header project title matching mockup 1 & 2
         self._project_title_pane.object = (
@@ -626,12 +654,12 @@ class KabalApp:
             self.compare_view.set_selected_experiments([])
             self._update_comparison_bar()
             self.properties_sidebar.panel().visible = False
-            self._canvas_container.objects = [self.experiment_view.panel()]
+            self._show_in_canvas(self.experiment_view.panel())
             self.experiment_view.refresh()
         elif new_mode == "Compare":
             self.sidebar.set_checkboxes_visible(True)
             self.properties_sidebar.panel().visible = False
-            self._canvas_container.objects = [self.compare_view.panel()]
+            self._show_in_canvas(self.compare_view.panel())
             self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
             self.compare_view.refresh()
         elif new_mode == "Dashboard":
@@ -642,9 +670,137 @@ class KabalApp:
             if not self.sidebar.is_collapsed:
                 self._library_collapsed_for_dashboard = True
                 _safe_execute(lambda: self.sidebar.set_collapsed(True))
-            self._canvas_container.objects = [self.dashboard_view.panel()]
+            self._end_edit_session()  # leaving for the Dashboard by the mode switch ends an edit
+            self._show_in_canvas(self.dashboard_view.panel())
             self.dashboard_view.refresh()
         self._save_current_session()
+
+    def _show_in_canvas(self, view_panel: Any) -> None:
+        """The edit banner (hidden unless a panel is being edited) above the view of the current mode."""
+        self._canvas_container.objects = [self._edit_banner, view_panel]
+
+    # ------------------------------------------------------------------------------------------ dashboards (Phase 10)
+
+    def _open_add_to_dashboard(self, factory: Any) -> None:
+        """The ☆ of a plot card: show the "Add to dashboard" dialog for the plot ``factory`` captures."""
+        if not self.catalog:
+            self.notify_info("Open a project first.")
+            return
+        if self.busy.is_busy:
+            return
+        content = self._add_dialog.open_for(factory)
+        self._action_modal.clear()
+        self._action_modal.extend([content])
+        self._open_action_modal()
+
+    def _dashboards_with_recipe(self, spec: Any) -> list[str]:
+        """Names of the dashboards that already hold a panel plotting what ``spec`` plots (for the ★)."""
+        if not self.catalog:
+            return []
+        store = DashboardStore(self.catalog)
+        return sorted({dash.name for dash, _panel in store.find_panels_with_recipe(spec)})
+
+    def _on_dashboards_changed(self) -> None:
+        """A dashboard or panel changed: refresh the stars of the plot cards."""
+        self.experiment_view.refresh_stars()
+        self.compare_view.refresh_stars()
+
+    def _open_dashboard_from_dialog(self, dashboard_id: str) -> None:
+        self._close_action_modal()
+        self.dashboard_view.active_id = dashboard_id
+        self.mode_switch.value = "Dashboard"
+
+    # Edit -> Update panel round trip -----------------------------------------------------------------------------------
+
+    def _begin_edit_panel(self, panel_id: str) -> None:
+        """Dashboard panel "Edit": open Experiment (when it can show the plot exactly) or Compare One plot with its spec."""
+        if not self.catalog or self.busy.is_busy:
+            return
+        store = DashboardStore(self.catalog)
+        record = store.get_panel(panel_id)
+        if record is None:
+            self.notify_error("This panel no longer exists.")
+            return
+        parsed = record.load_spec()
+        if parsed.spec is None:
+            self.notify_error("This panel cannot be edited: " + (parsed.issues[0].message if parsed.issues else "its recipe is unreadable."))
+            return
+        spec = parsed.spec
+        if spec.kind not in ps.CYCLING_KINDS:
+            self.notify_info("Editing is available for the cycling plots; the other kinds follow in a later step.")
+            return
+        present = [e.id for e in spec.experiments if self.catalog.get_experiment(e.id)]
+        if not present:
+            self.notify_error("The experiments of this panel no longer exist.")
+            return
+        spec = replace(spec, experiments=tuple(e for e in spec.experiments if e.id in present))
+        problem = spec_capture.experiment_edit_problem(spec)
+        target = "Experiment" if problem is None else "Compare"
+        dashboard = store.get_dashboard(record.dashboard_id)
+        session = _EditSession(panel_id, record.dashboard_id, dashboard.name if dashboard else "", record.title or panel_render.auto_title(spec, self.catalog), spec.kind, target)
+
+        def _do_edit() -> None:
+            self._edit_session = session
+            notes: list[str] = []
+            if target == "Experiment":
+                eid = present[0]
+                self.sidebar.set_active_experiment(eid)
+                self.editor.set_selection(eid, "experiment")
+                self.properties_sidebar.set_active_experiment(eid)
+                self.experiment_view.set_active_experiment(eid, refresh=False)
+                self.experiment_view.apply_plot_spec(spec)
+            else:
+                self.sidebar.set_comparison(present)
+                notes = self.compare_view.apply_plot_spec(spec)
+            self._show_edit_banner(session, problem, notes)
+            if self.mode_switch.value == target:
+                self._on_mode_switched(target)
+            else:
+                self.mode_switch.value = target  # inside this busy task: the switch runs at once, rendering the loaded state
+
+        run_busy(_do_edit, label="Opening the plot to edit…")
+
+    def _show_edit_banner(self, session: _EditSession, problem: str | None, notes: list[str]) -> None:
+        reason = ""
+        if problem is not None:
+            reason = f"<div style='font-size:12px; color:#475569;'>Opened in Compare: {html.escape(problem)}.</div>"
+        for note in notes:
+            reason += f"<div style='font-size:12px; color:#92400e;'>{html.escape(note)}</div>"
+        self._edit_banner_text.object = (
+            f"<div class='kabal-edit-banner-text' style='font-size:14px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
+            f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot here, then press <b>Update panel</b>.</div>{reason}"
+        )
+        self._edit_banner.visible = True
+
+    def _end_edit_session(self) -> None:
+        self._edit_session = None
+        self._edit_banner.visible = False
+
+    def _update_edited_panel(self) -> None:
+        """Write the plot as it is now back into the panel being edited, then show the dashboard."""
+        session = self._edit_session
+        if session is None or not self.catalog or self.busy.is_busy:
+            return
+        view = self.experiment_view if self.mode_switch.value == "Experiment" else self.compare_view
+        try:
+            spec = view.to_plot_spec(session.kind)
+            DashboardStore(self.catalog).update_panel(session.panel_id, spec=spec)
+        except (spec_capture.SpecCaptureError, DashboardError) as exc:
+            self.notify_error(str(exc))
+            return
+        self._end_edit_session()
+        self.dashboard_view.active_id = session.dashboard_id
+        self.notify_info("Panel updated.")
+        self.mode_switch.value = "Dashboard"
+        self._on_dashboards_changed()
+
+    def _cancel_edit_panel(self) -> None:
+        if self._edit_session is None or self.busy.is_busy:
+            return
+        dashboard_id = self._edit_session.dashboard_id
+        self._end_edit_session()
+        self.dashboard_view.active_id = dashboard_id
+        self.mode_switch.value = "Dashboard"
 
     def _leave_dashboard_mode(self, new_mode: str) -> None:
         """Give the library back its width when the Dashboard collapsed it."""
@@ -2007,8 +2163,21 @@ class KabalApp:
             margin=(0, 0, 0, 0),
         )
 
-        # Center canvas: holds ExperimentView in Experiment mode, or CompareView in Compare mode
+        # Edit banner (Phase 10): shown above the Experiment / Compare view while a dashboard panel is being edited
+        self._edit_banner_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
+        self._edit_update_btn = pn.widgets.Button(name="☆ Update panel", button_type="primary", width=140, css_classes=["kabal-edit-update"])
+        self._edit_cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90, css_classes=["kabal-edit-cancel"])
+        self._edit_update_btn.on_click(lambda _e: self._update_edited_panel())
+        self._edit_cancel_btn.on_click(lambda _e: self._cancel_edit_panel())
+        self._edit_banner = pn.Row(
+            self._edit_banner_text, self._edit_update_btn, self._edit_cancel_btn,
+            visible=False, sizing_mode="stretch_width", css_classes=["kabal-edit-banner"],
+            styles={"align-items": "center", "gap": "10px", "background": "#fffbeb", "border": "1px solid #fde68a", "border-radius": "8px", "padding": "8px 14px", "margin": "0 0 8px 0"},
+        )  # fmt: skip
+
+        # Center canvas: holds ExperimentView in Experiment mode, CompareView in Compare mode, DashboardView in Dashboard mode
         self._canvas_container = pn.Column(
+            self._edit_banner,
             self.experiment_view.panel(),
             sizing_mode="stretch_both",
             css_classes=["kabal-canvas-container"],

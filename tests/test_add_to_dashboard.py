@@ -1,0 +1,340 @@
+"""Phase 10 step 10.5: the ☆ button, the "Add to dashboard" dialog and the Edit -> Update panel round trip."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kabal.core import plotspec as ps
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.dashboards import DashboardStore
+from kabal.storage.database import ProjectDatabase
+from kabal.ui import figure_cache
+from kabal.ui.app import KabalApp
+from tests.evolution_fixtures import create_evolution_experiment
+
+IDS = ["EXP-A", "EXP-B"]
+
+
+@pytest.fixture()
+def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    figure_cache.clear()
+    os.environ["KABAL_SESSION_FILE"] = str(tmp_path / "session.json")
+    db_path = tmp_path / "star.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    catalog = CatalogManager(db)
+    create_evolution_experiment(catalog, "EXP-A", "Cell A")
+    create_evolution_experiment(catalog, "EXP-B", "Cell B", drift=0.05)
+    db.set_meta("last_viewed_experiment_id", "EXP-A")
+    db.close()
+    app = KabalApp(initial_db_path=db_path)
+    app.messages = []  # type: ignore[attr-defined]
+    for level in ("info", "warning", "error", "success"):
+        monkeypatch.setattr(app, f"notify_{level}", lambda m, _l=level: app.messages.append((_l, m)))  # type: ignore[attr-defined]
+    yield app
+    if app.db:
+        app.db.close()
+    os.environ.pop("KABAL_SESSION_FILE", None)
+    figure_cache.clear()
+
+
+def _store(app: KabalApp) -> DashboardStore:
+    return DashboardStore(app.catalog)
+
+
+def _click(widget: Any) -> None:
+    widget.clicks += 1
+
+
+def _stars(view: Any) -> list[Any]:
+    return view._star_buttons
+
+
+# ---------------------------------------------------------------------------------------------------------------- stars
+
+
+def test_experiment_cards_have_a_star_each_and_it_is_enabled_with_an_open_experiment(app: KabalApp) -> None:
+    view = app.experiment_view
+    assert len(_stars(view)) == 4 and app.experiment_view.active_experiment_id == "EXP-A"
+    view.refresh()
+    assert [s.widget.name for s in _stars(view)] == ["☆"] * 4
+    assert all(not s.widget.disabled and s.widget.description == "Add to dashboard" for s in _stars(view))
+
+
+def test_star_is_disabled_with_a_reason_when_nothing_can_be_captured(app: KabalApp) -> None:
+    app.experiment_view.set_active_experiment(None, refresh=False)
+    app.experiment_view.refresh_stars()
+    star = _stars(app.experiment_view)[0].widget
+    assert star.disabled and "Open an experiment" in star.description
+    compare_star = _stars(app.compare_view)[0].widget
+    assert compare_star.disabled and "Select at least one experiment" in compare_star.description  # nothing selected in Compare
+
+
+def test_compare_dashboard_cards_and_one_plot_have_stars(app: KabalApp) -> None:
+    app.mode_switch.value = "Compare"
+    app.sidebar.set_comparison(IDS)
+    app.compare_view.set_selected_experiments(IDS)
+    app.compare_view.refresh()
+    view = app.compare_view
+    assert len(_stars(view)) == 4 and all(not s.widget.disabled for s in _stars(view))
+    assert not view._one_star.widget.visible  # Dashboard layout: the One plot star is hidden
+    view.set_layout_mode("One plot")
+    assert view._one_star.widget.visible and not view._one_star.widget.disabled
+    view._one_plot_selector.value = "dQ/dV"
+    assert view._one_star.widget.visible
+    spec = view.to_plot_spec(spec_kind := "dqdv")
+    assert spec.kind == spec_kind and spec.experiment_ids == IDS
+
+
+# ------------------------------------------------------------------------------------------------------------- dialog
+
+
+def _open_dialog_from_experiment_star(app: KabalApp, index: int = 0) -> Any:
+    star = _stars(app.experiment_view)[index]
+    _click(star.widget)
+    assert app._action_modal.visible
+    return app._add_dialog
+
+
+def test_star_opens_the_dialog_with_a_new_dashboard_when_none_exist(app: KabalApp) -> None:
+    dialog = _open_dialog_from_experiment_star(app)
+    assert list(dialog.choice.options.values()) == ["__new__"] and dialog.choice.value == "__new__" and dialog.new_name.visible
+    assert "Voltage profile · Cell A" in dialog.what.object and "all cycles · both · mAh" in dialog.what.object
+    dialog.add_btn.clicks += 1  # no name
+    assert "Enter a name" in dialog.error.object and _store(app).list_dashboards() == []
+    dialog.new_name.value = "V2S3 cathodes"
+    dialog.panel_title.value = "  My   profile "
+    dialog.size.value = "2×1"
+    dialog.add_btn.clicks += 1
+    dash = _store(app).list_dashboards()
+    assert [d.name for d in dash] == ["V2S3 cathodes"]
+    (panel,) = _store(app).list_panels(dash[0].dashboard_id)
+    assert (panel.kind, panel.title, panel.w, panel.h) == ("profile", "My profile", 2, 1)
+    spec = panel.load_spec().spec
+    assert spec is not None and spec.experiment_ids == ["EXP-A"] and spec.display["color_by"] == "cycle" and spec.provenance["experiments"]["EXP-A"]
+    assert "Added to" in dialog.what.object and "V2S3 cathodes" in dialog.what.object and dialog.open_btn.visible and dialog.close_btn.visible
+    assert not dialog.add_btn.visible and not dialog.choice.visible
+    assert _store(app).get_last_dashboard_id() == dash[0].dashboard_id
+
+
+def test_the_star_turns_into_a_filled_star_and_lists_the_dashboard(app: KabalApp) -> None:
+    dialog = _open_dialog_from_experiment_star(app, 0)
+    dialog.new_name.value = "Board"
+    dialog.add_btn.clicks += 1
+    stars = _stars(app.experiment_view)
+    assert stars[0].widget.name == "★" and "Board" in stars[0].widget.description
+    assert [s.widget.name for s in stars[1:]] == ["☆"] * 3  # only the profile card's recipe is in a dashboard
+    # a different option of the same plot is a different recipe
+    app.experiment_view.show_grid = True
+    app.experiment_view.refresh_stars()
+    assert stars[0].widget.name == "☆"
+    app.experiment_view.show_grid = False
+    app.experiment_view.refresh_stars()
+    assert stars[0].widget.name == "★"
+
+
+def test_adding_to_an_existing_dashboard_with_its_columns_and_sizes(app: KabalApp) -> None:
+    store = _store(app)
+    two = store.create_dashboard("Two columns")
+    three = store.create_dashboard("Three columns", columns=3)
+    dialog = _open_dialog_from_experiment_star(app, 1)
+    names = list(dialog.choice.options)
+    assert names[0].startswith("Two columns  (0 panels)") and names[1].startswith("Three columns") and names[-1] == "+ New dashboard…"
+    dialog.choice.value = two.dashboard_id
+    assert dialog.size.options == ["1×1", "2×1", "2×2"] and not dialog.new_name.visible
+    dialog.choice.value = three.dashboard_id
+    assert "3×1" in dialog.size.options
+    dialog.size.value = "3×1"
+    dialog.choice.value = two.dashboard_id  # a size the dashboard cannot take falls back
+    assert dialog.size.value == "1×1"
+    dialog.choice.value = three.dashboard_id
+    dialog.size.value = "3×2"
+    dialog.add_btn.clicks += 1
+    (panel,) = store.list_panels(three.dashboard_id)
+    assert (panel.kind, panel.w, panel.h) == ("dqdv", 3, 2)
+    assert store.list_panels(two.dashboard_id) == []
+
+
+def test_the_same_plot_can_be_added_twice(app: KabalApp) -> None:
+    store = _store(app)
+    d = store.create_dashboard("Board")
+    for _ in range(2):
+        dialog = _open_dialog_from_experiment_star(app, 0)
+        dialog.choice.value = d.dashboard_id
+        dialog.add_btn.clicks += 1
+        app._close_action_modal()
+    assert len(store.list_panels(d.dashboard_id)) == 2
+
+
+def test_open_dashboard_shortcut_switches_to_the_dashboard_view(app: KabalApp) -> None:
+    dialog = _open_dialog_from_experiment_star(app)
+    dialog.new_name.value = "Shortcut"
+    dialog.add_btn.clicks += 1
+    dialog.open_btn.clicks += 1
+    assert app.mode_switch.value == "Dashboard" and not app._action_modal.visible
+    view = app.dashboard_view
+    assert view.store.get_dashboard(view.active_id).name == "Shortcut" and len(view.cards) == 1
+    assert next(iter(view.cards.values())).plot.visible
+
+
+def test_dialog_names_a_capture_problem_instead_of_failing(app: KabalApp) -> None:
+    app.experiment_view.set_active_experiment(None, refresh=False)
+    app._open_add_to_dashboard(lambda with_prov: app.experiment_view.to_plot_spec("profile", with_prov))
+    dialog = app._add_dialog
+    assert "Open an experiment" in dialog.error.object and dialog.add_btn.disabled
+
+
+def test_adding_from_compare_keeps_the_experiment_order_and_options(app: KabalApp) -> None:
+    app.mode_switch.value = "Compare"
+    app.sidebar.set_comparison(["EXP-B", "EXP-A"])
+    app.compare_view.set_selected_experiments(["EXP-B", "EXP-A"])
+    app.compare_view.delta_v_mv = 3.0
+    app.compare_view.refresh()
+    star = next(s for s in _stars(app.compare_view) if "dqdv" in s._factory(False).kind)
+    _click(star.widget)
+    dialog = app._add_dialog
+    assert "dQ/dV · Cell B, Cell A" in dialog.what.object
+    dialog.new_name.value = "From Compare"
+    dialog.add_btn.clicks += 1
+    (panel,) = _store(app).list_panels(_store(app).list_dashboards()[0].dashboard_id)
+    spec = panel.load_spec().spec
+    assert spec is not None and spec.experiment_ids == ["EXP-B", "EXP-A"] and spec.analysis["delta_v_mV"] == 3.0 and spec.display["color_by"] == "experiment"
+
+
+# ------------------------------------------------------------------------------------------------- Edit -> Update panel
+
+
+def _panel_from_experiment(app: KabalApp, **state: Any) -> str:
+    """Add a profile panel captured from the Experiment view (with ``state`` set on it) and return its id."""
+    for key, value in state.items():
+        setattr(app.experiment_view, key, value)
+    dialog = _open_dialog_from_experiment_star(app, 0)
+    dialog.new_name.value = "Board"
+    dialog.panel_title.value = "My panel"
+    dialog.add_btn.clicks += 1
+    app._close_action_modal()
+    return _store(app).list_panels(_store(app).list_dashboards()[0].dashboard_id)[0].panel_id
+
+
+def test_edit_opens_the_experiment_view_with_the_spec_and_update_writes_it_back(app: KabalApp) -> None:
+    panel_id = _panel_from_experiment(app, cycle_mode="Pick...", pick_cycle_spec="1, 2", capacity_mode="specific")
+    app.mode_switch.value = "Dashboard"
+    card = app.dashboard_view.cards[panel_id]
+    assert not card.edit_btn.disabled
+    figure_before = card.plot.object
+    _click(card.edit_btn)
+
+    assert app.mode_switch.value == "Experiment" and app._edit_banner.visible
+    assert "Editing panel" in app._edit_banner_text.object and "My panel" in app._edit_banner_text.object and "Board" in app._edit_banner_text.object
+    view = app.experiment_view
+    assert (view.cycle_mode, view.pick_cycle_spec, view.capacity_mode) == ("Pick...", "1, 2", "specific")
+    assert view._pick_input.value == "1, 2" and view._unit_mode_btn.value == "mAh/g"
+    assert app._canvas_container.objects[0] is app._edit_banner
+
+    view._pick_input.value = "3"  # the user changes the plot with the view's own controls
+    _click(app._edit_update_btn)
+    assert app.mode_switch.value == "Dashboard" and not app._edit_banner.visible and app._edit_session is None
+    spec = _store(app).get_panel(panel_id).load_spec().spec  # type: ignore[union-attr]
+    assert spec is not None and spec.cycles.pick == "3" and spec.capacity_mode == "specific"
+    assert _store(app).get_panel(panel_id).title == "My panel"  # type: ignore[union-attr]
+    assert ("info", "Panel updated.") in app.messages
+    updated = app.dashboard_view.cards[panel_id]
+    assert updated.plot.visible and updated.plot.object is not None and updated.plot.object.to_json() != figure_before.to_json()
+    assert "cycles 3" in updated.subtitle_pane.object
+
+
+def test_edit_without_changes_keeps_the_recipe_and_refreshes_the_stamps(app: KabalApp) -> None:
+    panel_id = _panel_from_experiment(app, cycle_mode="One", current_single_cycle=2)
+    before = _store(app).get_panel(panel_id).spec_json  # type: ignore[union-attr]
+    app.mode_switch.value = "Dashboard"
+    _click(app.dashboard_view.cards[panel_id].edit_btn)
+    assert app.experiment_view.cycle_mode == "One" and app.experiment_view.current_single_cycle == 2 and app.experiment_view._stepper_box.visible
+    _click(app._edit_update_btn)
+    after = _store(app).get_panel(panel_id).spec_json  # type: ignore[union-attr]
+    assert ps.recipe_key(ps.parse(after).spec) == ps.recipe_key(ps.parse(before).spec)  # type: ignore[arg-type]
+
+
+def test_cancel_returns_to_the_dashboard_without_changing_the_panel(app: KabalApp) -> None:
+    panel_id = _panel_from_experiment(app)
+    before = _store(app).get_panel(panel_id).spec_json  # type: ignore[union-attr]
+    app.mode_switch.value = "Dashboard"
+    _click(app.dashboard_view.cards[panel_id].edit_btn)
+    app.experiment_view.direction_mode = "Charge"  # a change that is thrown away
+    _click(app._edit_cancel_btn)
+    assert app.mode_switch.value == "Dashboard" and not app._edit_banner.visible and app._edit_session is None
+    assert _store(app).get_panel(panel_id).spec_json == before  # type: ignore[union-attr]
+
+
+def test_leaving_for_the_dashboard_by_the_mode_switch_ends_the_edit(app: KabalApp) -> None:
+    panel_id = _panel_from_experiment(app)
+    app.mode_switch.value = "Dashboard"
+    _click(app.dashboard_view.cards[panel_id].edit_btn)
+    assert app._edit_banner.visible
+    app.mode_switch.value = "Dashboard"
+    assert not app._edit_banner.visible and app._edit_session is None
+
+
+def test_a_compare_panel_that_the_experiment_view_cannot_show_opens_in_compare(app: KabalApp) -> None:
+    app.mode_switch.value = "Compare"
+    app.sidebar.set_comparison(["EXP-B", "EXP-A"])
+    app.compare_view.set_selected_experiments(["EXP-B", "EXP-A"])
+    app.compare_view.cycle_mode, app.compare_view.pick_cycle_spec, app.compare_view.direction_mode = "Pick…", "1, 2", "Both"
+    app.compare_view.refresh()
+    star = next(s for s in _stars(app.compare_view) if s._factory(False).kind == "profile")
+    _click(star.widget)
+    app._add_dialog.new_name.value = "Compare board"
+    app._add_dialog.add_btn.clicks += 1
+    app._close_action_modal()
+    panel_id = _store(app).list_panels(_store(app).list_dashboards()[0].dashboard_id)[0].panel_id
+
+    app.mode_switch.value = "Dashboard"
+    _click(app.dashboard_view.cards[panel_id].edit_btn)
+    assert app.mode_switch.value == "Compare" and app._edit_banner.visible
+    assert "Opened in Compare: it compares several experiments" in app._edit_banner_text.object
+    view = app.compare_view
+    assert view.layout_mode == "One plot" and view.active_one_plot_type == "Profile" and view.selected_experiment_ids == ["EXP-B", "EXP-A"]
+    assert (view.cycle_mode, view.pick_cycle_spec, view.direction_mode) == ("Pick…", "1, 2", "Both") and view._one_plot_selector.value == "Profile"
+    view.show_grid = True
+    _click(app._edit_update_btn)
+    spec = _store(app).get_panel(panel_id).load_spec().spec  # type: ignore[union-attr]
+    assert app.mode_switch.value == "Dashboard" and spec is not None and spec.display["show_grid"] is True and spec.experiment_ids == ["EXP-B", "EXP-A"]
+
+
+def test_a_single_experiment_panel_with_options_the_experiment_view_lacks_opens_in_compare(app: KabalApp) -> None:
+    store = _store(app)
+    d = store.create_dashboard("D")
+    spec = ps.default_spec("dqdv", [ps.ExperimentRef("EXP-A", "Cell A")])
+    spec = ps.PlotSpec(**{**spec.__dict__, "direction": "discharge"})  # delta_v 2 mV (Compare's) and colour by experiment
+    panel = store.add_panel(d.dashboard_id, spec)
+    app.mode_switch.value = "Dashboard"
+    _click(app.dashboard_view.cards[panel.panel_id].edit_btn)
+    assert app.mode_switch.value == "Compare"
+    assert "Opened in Compare:" in app._edit_banner_text.object and "delta v mV" in app._edit_banner_text.object
+    assert app.compare_view._adv_delta_v_input.value == 2.0
+
+
+def test_edit_problems_are_messages(app: KabalApp) -> None:
+    store = _store(app)
+    d = store.create_dashboard("D")
+    gone = store.add_panel(d.dashboard_id, ps.default_spec("profile", [ps.ExperimentRef("EXP-GONE", "x")]))
+    broken = store.add_panel(d.dashboard_id, ps.default_spec("profile", ["EXP-A"]))
+    store._con.execute("UPDATE dashboard_panels SET spec_json = '{broken' WHERE panel_id = ?", [broken.panel_id])
+    nyquist = store.add_panel(d.dashboard_id, ps.default_spec("nyquist", ["EXP-A"]))
+    app.mode_switch.value = "Dashboard"
+    cards = app.dashboard_view.cards
+    assert cards[nyquist.panel_id].edit_btn.disabled  # EIS kinds: not yet
+    _click(cards[gone.panel_id].edit_btn)
+    assert app.messages[-1][0] == "error" and "no longer exist" in app.messages[-1][1] and app.mode_switch.value == "Dashboard"
+    _click(cards[broken.panel_id].edit_btn)
+    assert app.messages[-1][0] == "error" and "cannot be edited" in app.messages[-1][1]
+    assert app._edit_session is None and not app._edit_banner.visible
+
+
+def test_edit_banner_is_hidden_by_default_and_sits_above_every_view(app: KabalApp) -> None:
+    assert not app._edit_banner.visible
+    for mode, view in (("Compare", app.compare_view), ("Experiment", app.experiment_view), ("Dashboard", app.dashboard_view)):
+        app.mode_switch.value = mode
+        assert app._canvas_container.objects == [app._edit_banner, view.panel()]
