@@ -48,3 +48,6 @@ tests/data/*.mpl
 
 # Phase 9d.1: golden snapshots written from the real data (never committed)
 tests/_golden_local/
+
+# Screenshots written by the visual tests
+test-artifacts/
