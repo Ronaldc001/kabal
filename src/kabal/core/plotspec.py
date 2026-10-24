@@ -445,6 +445,19 @@ def to_json(spec: PlotSpec, *, include_title: bool = False) -> str:
     return json.dumps(to_dict(spec, include_title=include_title), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def recipe_key(spec: PlotSpec) -> str:
+    """Canonical text of what a spec *plots*: provenance stamps, title, experiment display names and unknown fields are left
+    out, so two captures of the same view give the same key (used for the "already in a dashboard" star)."""
+    d = to_dict(spec)
+    for key in ("provenance", "title", "style_id"):
+        d.pop(key, None)
+    d["experiments"] = [e["id"] for e in d["experiments"]]
+    for key in list(d):
+        if key not in _ENVELOPE_KEYS:
+            d.pop(key)
+    return json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 # ------------------------------------------------------------------------------------------------------------- migrations
 
 #: ``SPEC_MIGRATIONS[n]`` turns a spec dict of version n into version n + 1 (pure function on a copy). Empty while v1 is current.

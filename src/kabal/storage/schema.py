@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 9
+CURRENT_SCHEMA_VERSION = 10
 
 
 class DatabaseVersionError(Exception):
@@ -74,6 +74,40 @@ DRT_TRACK_NAMES_DDL = """
         PRIMARY KEY (experiment_id, direction, log10_tau_center)
     );
     """
+
+#: Dashboards (Phase 10). A dashboard is an ordered flow grid of panels; a panel holds a PlotSpec (the recipe of one plot,
+#: ``core/plotspec.py``) as canonical JSON text. ``kind`` and ``spec_version`` copy the JSON's fields so panels can be listed
+#: and migrated without parsing; the panel title lives only in the ``title`` column. No foreign keys (like the rest of the
+#: schema): ``DashboardStore.delete_dashboard`` removes the panels of a dashboard in one transaction.
+DASHBOARDS_DDL = """
+    CREATE TABLE IF NOT EXISTS dashboards (
+        dashboard_id VARCHAR PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        description VARCHAR DEFAULT '',
+        columns INTEGER NOT NULL DEFAULT 2,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL
+    );
+"""
+
+DASHBOARD_PANELS_DDL = """
+    CREATE TABLE IF NOT EXISTS dashboard_panels (
+        panel_id VARCHAR PRIMARY KEY,
+        dashboard_id VARCHAR NOT NULL,
+        position INTEGER NOT NULL,
+        w INTEGER NOT NULL DEFAULT 1,
+        h INTEGER NOT NULL DEFAULT 1,
+        title VARCHAR,
+        kind VARCHAR NOT NULL,
+        spec_version INTEGER NOT NULL,
+        spec_json VARCHAR NOT NULL,
+        created_at VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL
+    );
+"""
+
+DASHBOARD_PANELS_INDEX = "CREATE INDEX IF NOT EXISTS idx_dashboard_panels_dashboard_id ON dashboard_panels(dashboard_id);"
 
 SCHEMA_TABLE_STATEMENTS = [
     # 1. Application metadata (key-value store)
@@ -268,6 +302,9 @@ SCHEMA_TABLE_STATEMENTS = [
     DRT_RESULTS_DDL,
     # 13. DRT track names (Phase 9b.2)
     DRT_TRACK_NAMES_DDL,
+    # 14. Dashboards and their panels (Phase 10)
+    DASHBOARDS_DDL,
+    DASHBOARD_PANELS_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -281,6 +318,7 @@ SCHEMA_INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_exp_members_dataset_id ON experiment_members(dataset_id);",
     "CREATE INDEX IF NOT EXISTS idx_experiments_notebook_id ON experiments(notebook_id);",
     "CREATE INDEX IF NOT EXISTS idx_eis_spectra_dataset_id ON eis_spectra(dataset_id);",
+    DASHBOARD_PANELS_INDEX,
 ]
 
 
@@ -899,6 +937,15 @@ def migrate_v7_to_v8(con: duckdb.DuckDBPyConnection) -> None:
 def migrate_v8_to_v9(con: duckdb.DuckDBPyConnection) -> None:
     """Migrate schema from v8 to v9: add the drt_track_names table."""
     con.execute(DRT_TRACK_NAMES_DDL)
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=9)
+def migrate_v9_to_v10(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v9 to v10: add the dashboards and dashboard_panels tables."""
+    con.execute(DASHBOARDS_DDL)
+    con.execute(DASHBOARD_PANELS_DDL)
+    con.execute(DASHBOARD_PANELS_INDEX)
     con.execute("CHECKPOINT;")
 
 
