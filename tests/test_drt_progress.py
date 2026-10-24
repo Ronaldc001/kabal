@@ -7,7 +7,7 @@ shortened, so the "longer than 60 s" cases run in about a second.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -42,6 +42,15 @@ def _points(tau: float, r: float) -> pd.DataFrame:
             "minus_z_we_ce_im": -z.imag,
         }
     )
+
+
+@pytest.fixture(autouse=True)
+def restore_global_busy_controller() -> Generator[None, None, None]:
+    """The tests install asynchronous controllers; later tests expect the default synchronous one."""
+    try:
+        yield
+    finally:
+        set_busy_controller(BusyController(force_async=False))
 
 
 @pytest.fixture()
