@@ -1,0 +1,367 @@
+"""Shared preparation and figures of the four cycling plots (Phase 10 step 10.3).
+
+The Compare view (Dashboard and One plot) and the dashboard panel renderer (``ui/panel_render.py``) both turn a list of
+experiments plus a handful of options into the profile, dQ/dV, capacity & CE and retention figures. This module is that
+one implementation: :func:`prepare_cycling_data` reads the experiments (one cached bundle per experiment, key: data SHA,
+metadata SHA and every option read) and :func:`build_cycling_figure` builds the figure of one kind through the figure
+cache. Extracted unchanged from ``CompareView._prepare_experiment_data`` and its figure calls; the Phase 9d.1 golden
+snapshots (``tests/golden_9d1.py``) guard that the output is identical.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import pandas as pd
+import plotly.graph_objects as go
+
+from kabal.core.analysis.dqdv import DQDVTraceData, prepare_dqdv_series
+from kabal.core.analysis.efficiency import (
+    CRateBlock,
+    CycleSummaryRow,
+    compute_cycle_summary_cached,
+    detect_c_rate_blocks,
+)
+from kabal.core.analysis.memo import frame_fingerprint, meta_fingerprint
+from kabal.core.analysis.profiles import ProfileTraceData, parse_cycle_spec, prepare_profile_series
+from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+from kabal.core.model import CYCLE_COL
+from kabal.storage.catalog import CatalogManager
+from kabal.ui import figure_cache
+from kabal.ui.plot_style import build_dqdv_figure, build_efficiency_figure, build_profile_figure
+
+logger = logging.getLogger(__name__)
+
+CYCLING_FIGURE_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
+
+
+@dataclass(frozen=True)
+class CyclingInputs:
+    """Every option the data preparation reads. ``direction`` is the view's display string (Both / Charge / Discharge)."""
+
+    capacity_mode: str = "nominal"
+    direction: str = "Discharge"
+    cycle_filter: tuple[int, ...] | None = None
+    delta_v_mV: float = 2.0
+    smoothing_window_mV: float = 10.0
+    savgol_order: int = 3
+    show_peaks: bool = False
+    peak_prominence: float = 0.05
+    max_peaks: int = 3
+    reference_cycle: int = 1
+    retention_basis: str = "discharge"
+
+
+@dataclass(frozen=True)
+class CyclingDisplay:
+    """Display options of the figures (they do not change the prepared data)."""
+
+    show_grid: bool = False
+    show_ce: bool = True
+    show_incomplete_cycles: bool = False
+    ce_autoscale: bool = False
+    ce_range: tuple[float, float] = (80.0, 102.0)
+
+
+@dataclass
+class CyclingData:
+    """The prepared traces and summaries of the compared experiments, in experiment order."""
+
+    comparison_info: list[dict[str, Any]] = field(default_factory=list)
+    profile_traces: list[ProfileTraceData] = field(default_factory=list)
+    dqdv_traces: list[DQDVTraceData] = field(default_factory=list)
+    datasets_summary: list[tuple[str, str, list[CycleSummaryRow], list[CRateBlock]]] = field(default_factory=list)
+    excluded_names: list[str] = field(default_factory=list)
+    bundle_keys: list[Any] = field(default_factory=list)
+    cycle_summaries: list[tuple[str, pd.DataFrame]] = field(default_factory=list)
+    label_map: dict[str, str] = field(default_factory=dict)
+
+
+def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.DataFrame | None:
+    """The timeseries of an experiment: its merged dataset, else the first member that has data."""
+    if not catalog:
+        return None
+    exp = catalog.get_experiment(exp_id)
+    if not exp:
+        return None
+    merged_id = exp.get("merged_dataset_id")
+    if merged_id:
+        return catalog.get_timeseries(merged_id)
+    for m in catalog.get_experiment_members(exp_id):
+        ds_id = m.get("dataset_id")
+        if ds_id:
+            df = catalog.get_timeseries(ds_id)
+            if df is not None and not df.empty:
+                return df
+    return None
+
+
+def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> tuple[int, int]:
+    """(lowest, highest) cycle number over the experiments' timeseries; (1, 1) without data."""
+    max_c = 1
+    min_c = 1
+    for eid in experiment_ids:
+        df = experiment_timeseries(catalog, eid)
+        if df is not None and not df.empty and CYCLE_COL in df.columns:
+            c_series = df[CYCLE_COL].dropna()
+            if not c_series.empty:
+                max_c = max(max_c, int(c_series.max()))
+                min_c = min(min_c, int(c_series.min()))
+    return min(1, min_c), max(1, max_c)
+
+
+def resolve_cycle_filter(mode: str, one: int, pick: str, max_cycle: int) -> tuple[int, ...] | None:
+    """The cycle filter of the shared controls: ``mode`` is the spec enumeration (all / one / pick); None = every cycle."""
+    if mode == "one":
+        return (one,)
+    if mode == "pick":
+        if not pick:
+            return None
+        return tuple(parse_cycle_spec(pick, list(range(1, max_cycle + 1))))
+    return None
+
+
+def common_reference_electrode(catalog: CatalogManager | None, experiment_ids: list[str]) -> str:
+    """The reference electrode text when all compared experiments share one, else ''."""
+    if not catalog:
+        return ""
+    refs = {
+        str(exp["reference_electrode"]).strip()
+        for eid in experiment_ids
+        if (exp := catalog.get_experiment(eid)) and exp.get("reference_electrode")
+    }
+    refs.discard("")
+    return next(iter(refs)) if len(refs) == 1 else ""
+
+
+def compare_uirevision(experiment_ids: list[str], cycle_mode_view: str, one: int, pick: str, direction_view: str, capacity_mode: str) -> tuple[str, str | None]:
+    """(uirevision, cycle label) exactly as the Compare view builds them (view display strings for the modes)."""
+    exp_key = ",".join(sorted(experiment_ids))
+    cycle_key = f"{cycle_mode_view}:{one}:{pick}"
+    uirevision = f"{exp_key}|{cycle_key}|{direction_view}|{capacity_mode}"
+    cycle_label = str(one) if cycle_mode_view == "One" else (pick if cycle_mode_view == "Pick…" else None)
+    return uirevision, cycle_label
+
+
+def prepare_cycling_data(
+    catalog: CatalogManager | None,
+    experiment_ids: list[str],
+    inputs: CyclingInputs,
+    *,
+    get_timeseries: Callable[[str], pd.DataFrame | None] | None = None,
+) -> CyclingData:
+    """Process the timeseries of every experiment into canonical traces and cycle summaries.
+
+    Experiments without data, or that cannot satisfy the capacity mode (specific needs a mass, areal needs an area), are
+    left out of the traces and reported in ``excluded_names`` / ``comparison_info`` (``has_traces`` False).
+    """
+    out = CyclingData()
+    if not catalog:
+        return out
+    get_ts = get_timeseries or (lambda eid: experiment_timeseries(catalog, eid))
+    selected_cycles = list(inputs.cycle_filter) if inputs.cycle_filter is not None else None
+
+    if inputs.direction == "Discharge":
+        step_types: tuple[str, ...] = ("discharge",)
+    elif inputs.direction == "Charge":
+        step_types = ("charge",)
+    else:
+        step_types = ("charge", "discharge")
+
+    compared_exps = [e for eid in experiment_ids if (e := catalog.get_experiment(eid))]
+    out.label_map = disambiguate_experiment_labels(compared_exps)
+
+    def _name(exp: dict[str, Any] | None, exp_id: str) -> str:
+        if not exp:
+            return exp_id
+        if exp_id in out.label_map:
+            return out.label_map[exp_id]
+        return format_base_experiment_label(exp, exp_id)
+
+    for exp_id in experiment_ids:
+        exp = catalog.get_experiment(exp_id)
+        if not exp:
+            continue
+
+        exp_name = _name(exp, exp_id)
+        df = get_ts(exp_id)
+        if df is None or df.empty:
+            out.comparison_info.append({"experiment_id": exp_id, "display_name": exp_name, "has_traces": False})
+            out.bundle_keys.append(("no-data", exp_id, exp_name))
+            continue
+
+        cell_role = exp.get("cell_role", "active")
+        active_m = exp.get("active_mass_g")
+        area_cm2 = exp.get("area_cm2")
+        ref_m = exp.get("active_mass_g") if cell_role == "control" else None
+
+        # Rule 1: exclude experiments that cannot satisfy specific or areal mode
+        if inputs.capacity_mode == "specific" and not active_m and not ref_m:
+            out.excluded_names.append(f"{exp_name} (missing active mass)")
+            out.comparison_info.append({"experiment_id": exp_id, "display_name": exp_name, "has_traces": False})
+            out.bundle_keys.append(("excluded-mass", exp_id, exp_name))
+            continue
+        if inputs.capacity_mode == "areal" and not area_cm2:
+            out.excluded_names.append(f"{exp_name} (missing area)")
+            out.comparison_info.append({"experiment_id": exp_id, "display_name": exp_name, "has_traces": False})
+            out.bundle_keys.append(("excluded-area", exp_id, exp_name))
+            continue
+
+        # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A change that adds or removes
+        # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
+        first_dir = str(exp.get("first_half_cycle") or "discharge")
+        bundle_key = (
+            frame_fingerprint(df, list(df.columns)), meta_fingerprint(exp), exp_name, inputs.capacity_mode,
+            tuple(selected_cycles) if selected_cycles is not None else None, step_types, ref_m, inputs.delta_v_mV,
+            inputs.smoothing_window_mV, inputs.savgol_order, inputs.show_peaks, inputs.peak_prominence, inputs.max_peaks,
+            inputs.reference_cycle, inputs.retention_basis, first_dir,
+        )  # fmt: skip
+
+        def _build_bundle(df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir) -> dict[str, Any]:
+            try:
+                p_traces = prepare_profile_series(
+                    df=df,
+                    exp_metadata=exp,
+                    mode=inputs.capacity_mode,
+                    cycle_filter=selected_cycles,
+                    step_types=step_types,
+                    reference_mass_g=ref_m,
+                )
+            except (ValueError, KeyError, RuntimeError, TypeError) as e:
+                logger.warning("Error preparing profiles for %s: %s", exp_id, e)
+                p_traces = []
+            try:
+                dq_traces = prepare_dqdv_series(
+                    df=df,
+                    exp_metadata=exp,
+                    mode=inputs.capacity_mode,
+                    cycle_filter=selected_cycles,
+                    step_types=step_types,
+                    delta_V_V=inputs.delta_v_mV * 1e-3,
+                    apply_smoothing=True,
+                    smoothing_window_mV=inputs.smoothing_window_mV,
+                    savgol_order=inputs.savgol_order,
+                    find_peaks_enabled=inputs.show_peaks,
+                    peak_prominence=inputs.peak_prominence,
+                    max_peaks_per_trace=inputs.max_peaks,
+                    reference_mass_g=ref_m,
+                )
+            except (ValueError, KeyError, RuntimeError, TypeError) as e:
+                logger.warning("Error preparing dQ/dV for %s: %s", exp_id, e)
+                dq_traces = []
+            summary = None
+            try:
+                sum_df, rows = compute_cycle_summary_cached(
+                    df=df,
+                    first_half_cycle=first_dir,
+                    mode=inputs.capacity_mode,
+                    active_mass_g=active_m,
+                    area_cm2=area_cm2,
+                    reference_mass_g=ref_m,
+                    reference_cycle=inputs.reference_cycle,
+                    retention_basis=inputs.retention_basis,
+                )
+                summary = (sum_df, rows, detect_c_rate_blocks(rows))
+            except (ValueError, KeyError, RuntimeError, TypeError) as e:
+                logger.warning("Error computing cycle summary for %s: %s", exp_id, e)
+            return {"p": p_traces, "dq": dq_traces, "summary": summary}
+
+        bundle = figure_cache.cached("compare-bundle", bundle_key, _build_bundle)
+        p_traces, dq_traces = bundle["p"], bundle["dq"]
+        out.profile_traces.extend(p_traces)
+        out.dqdv_traces.extend(dq_traces)
+        if bundle["summary"] is not None:
+            sum_df, rows, blocks = bundle["summary"]
+            out.datasets_summary.append((exp_id, exp_name, rows, blocks))
+            out.cycle_summaries.append((exp_name, sum_df.copy()))
+        out.bundle_keys.append(bundle_key)
+
+        out.comparison_info.append({
+            "experiment_id": exp_id,
+            "display_name": exp_name,
+            "has_traces": bool(p_traces or dq_traces),
+        })
+    return out
+
+
+def build_cycling_figure(
+    kind: str,
+    data: CyclingData,
+    inputs: CyclingInputs,
+    display: CyclingDisplay,
+    *,
+    reference_electrode: str,
+    cycle_label: str | None,
+    uirevision: str,
+    is_dashboard: bool,
+    cache_kind: str,
+    cache_ctx: tuple[Any, ...],
+) -> go.Figure:
+    """The figure of ``kind`` (profile, dqdv, capacity_ce, retention) through the figure cache.
+
+    ``cache_kind`` / ``cache_ctx`` are the figure-cache key parts besides the engine version (the caller says which view
+    and every option the figure depends on); an identical request is served from the cache as a copy.
+    """
+    if kind not in CYCLING_FIGURE_KINDS:
+        raise ValueError(f"Not a cycling plot kind: {kind!r}")
+
+    def _build() -> go.Figure:
+        if kind == "profile":
+            return build_profile_figure(
+                traces=data.profile_traces,
+                is_single_exp=False,
+                mode=inputs.capacity_mode,
+                comparison_info=data.comparison_info,
+                show_grid=display.show_grid,
+                reference_electrode=reference_electrode,
+                is_export=False,
+                cycle_label=cycle_label,
+                uirevision=uirevision,
+                is_dashboard=is_dashboard,
+            )
+        if kind == "dqdv":
+            return build_dqdv_figure(
+                traces=data.dqdv_traces,
+                is_single_exp=False,
+                mode=inputs.capacity_mode,
+                comparison_info=data.comparison_info,
+                show_grid=display.show_grid,
+                show_peaks=inputs.show_peaks,
+                reference_electrode=reference_electrode,
+                is_export=False,
+                cycle_label=cycle_label,
+                uirevision=uirevision,
+                is_dashboard=is_dashboard,
+            )
+        if kind == "capacity_ce":
+            return build_efficiency_figure(
+                datasets_summary=data.datasets_summary,
+                view_type="capacity_ce",
+                mode=inputs.capacity_mode,
+                capacity_direction=inputs.direction,
+                show_ce=display.show_ce,
+                show_incomplete_cycles=display.show_incomplete_cycles,
+                show_grid=display.show_grid,
+                ce_autoscale=display.ce_autoscale,
+                ce_range=display.ce_range,
+                is_export=False,
+                uirevision=uirevision,
+                is_dashboard=is_dashboard,
+            )
+        return build_efficiency_figure(
+            datasets_summary=data.datasets_summary,
+            view_type="retention",
+            mode=inputs.capacity_mode,
+            reference_cycle=inputs.reference_cycle,
+            retention_basis=inputs.retention_basis,
+            show_incomplete_cycles=display.show_incomplete_cycles,
+            show_grid=display.show_grid,
+            is_export=False,
+            uirevision=uirevision,
+            is_dashboard=is_dashboard,
+        )
+
+    return figure_cache.cached(cache_kind, cache_ctx, _build)
