@@ -89,7 +89,7 @@ def diff(a: Any, b: Any, path: str = "") -> list[str]:
             out += diff(x, y, f"{path}[{i}]")
     elif a != b:
         out.append(f"{path}: {a!r} vs {b!r}")
-    return out[:12]
+    return out[:400]
 
 
 def without_json_text_hash(obj: Any) -> Any:

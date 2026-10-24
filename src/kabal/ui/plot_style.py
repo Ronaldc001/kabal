@@ -328,6 +328,19 @@ def _format_half_cycle_style_key(traces: Sequence[Any]) -> str | None:
     return None
 
 
+def _densify(u: np.ndarray, v: np.ndarray, step: float = 0.01) -> tuple[np.ndarray, np.ndarray]:
+    """Points along the polyline through (u, v) in normalised coordinates, at most ``step`` apart (both ends included)."""
+    seg = np.hypot(np.diff(u), np.diff(v))
+    n = np.maximum(1, np.ceil(seg / step).astype(int))
+    us = [u[:1]]
+    vs = [v[:1]]
+    for i in range(len(seg)):
+        t = np.arange(1, n[i] + 1) / n[i]
+        us.append(u[i] + (u[i + 1] - u[i]) * t)
+        vs.append(v[i] + (v[i + 1] - v[i]) * t)
+    return np.concatenate(us), np.concatenate(vs)
+
+
 def choose_legend_placement(
     traces_pts: list[tuple[Sequence[float] | np.ndarray, Sequence[float] | np.ndarray]],
     x_range: tuple[float, float] | list[float],
@@ -339,8 +352,19 @@ def choose_legend_placement(
     plot_height_px: float = 450.0,
     requested_position: str = "auto",
     inside_only: bool = False,
+    traces_pts_y2: list[tuple[Sequence[float] | np.ndarray, Sequence[float] | np.ndarray]] | None = None,
+    y2_range: tuple[float, float] | list[float] | None = None,
+    margin_lr_px: float = 95.0,
+    margin_tb_px: float = 70.0,
+    interpolate_segments: bool = False,
 ) -> dict[str, Any]:
     """Estimate legend box size and pick the best non-overlapping placement.
+
+    ``traces_pts`` are normalised with ``x_range`` / ``y_range``; ``traces_pts_y2`` (traces on a secondary y axis) with
+    ``x_range`` / ``y2_range``: every trace is tested in the coordinates of its own axis, then all are tested together
+    against the four corners. ``margin_lr_px`` / ``margin_tb_px`` are the layout margins (left + right, top + bottom) that
+    shrink the plot area the legend box is a fraction of. ``interpolate_segments`` also tests the straight segments between
+    consecutive points (a line can cross a corner without any data point inside it).
 
     Supported placements:
     - 'auto' (default): Picks the first free inside corner with 0 data points
@@ -365,8 +389,8 @@ def choose_legend_placement(
     box_w_px = 36.0 + max(4, longest_label_len) * (font_size_px * 0.65) + 20.0
 
     # Effective subplot dimensions inside layout margins (Plotly paper coordinate reference)
-    subplot_w = max(100.0, plot_width_px - 95.0)
-    subplot_h = max(100.0, plot_height_px - 70.0)
+    subplot_w = max(100.0, plot_width_px - margin_lr_px)
+    subplot_h = max(100.0, plot_height_px - margin_tb_px)
 
     # Convert to axis fractions with buffer for marker radii and padding
     w_frac = min(0.65, max(0.12, (box_w_px + 12.0) / subplot_w))
@@ -413,24 +437,36 @@ def choose_legend_placement(
         x_span = max(1e-9, x1 - x0)
         y_span = max(1e-9, y1 - y0)
 
-        xs_list: list[np.ndarray] = []
-        ys_list: list[np.ndarray] = []
-        for x_arr, y_arr in traces_pts:
-            if len(x_arr) > 0 and len(y_arr) > 0:
-                xs_list.append(np.asarray(x_arr, dtype=float))
-                ys_list.append(np.asarray(y_arr, dtype=float))
+        us_list: list[np.ndarray] = []
+        vs_list: list[np.ndarray] = []
+        axes = [(traces_pts, y0, y_span, False)]
+        if traces_pts_y2 and y2_range is not None:
+            y2_0, y2_1 = min(y2_range[0], y2_range[1]), max(y2_range[0], y2_range[1])
+            axes.append((traces_pts_y2, y2_0, max(1e-9, y2_1 - y2_0), True))  # out-of-range points are drawn at the axis edge
+        for pts, ax_y0, ax_span, clip in axes:
+            for x_arr, y_arr in pts:
+                if len(x_arr) > 0 and len(y_arr) > 0:
+                    u_t = (np.asarray(x_arr, dtype=float) - x0) / x_span
+                    v_t = (np.asarray(y_arr, dtype=float) - ax_y0) / ax_span
+                    if clip:
+                        v_t = np.clip(v_t, 0.0, 1.0)
+                    ok = np.isfinite(u_t) & np.isfinite(v_t)
+                    if interpolate_segments and int(np.count_nonzero(ok)) > 1:
+                        u_t, v_t = _densify(u_t[ok], v_t[ok])
+                    us_list.append(u_t)
+                    vs_list.append(v_t)
 
-        if not xs_list:
+        if not us_list:
             selected = "top-right"
         else:
-            all_x = np.concatenate(xs_list)
-            all_y = np.concatenate(ys_list)
-            valid = np.isfinite(all_x) & np.isfinite(all_y)
+            u_all = np.concatenate(us_list)
+            v_all = np.concatenate(vs_list)
+            valid = np.isfinite(u_all) & np.isfinite(v_all)
             if not np.any(valid):
                 selected = "top-right"
             else:
-                u = (all_x[valid] - x0) / x_span
-                v = (all_y[valid] - y0) / y_span
+                u = u_all[valid]
+                v = v_all[valid]
 
                 corners = [
                     ("top-right", (u >= 1.0 - w_frac - 0.02) & (u <= 1.0) & (v >= 1.0 - h_frac - 0.02) & (v <= 1.0)),
@@ -1749,6 +1785,7 @@ def build_efficiency_figure(
 
     total_out_of_range_ce = 0
     all_cap_pts: list[tuple[Sequence[float], Sequence[float]]] = []
+    all_ce_pts: list[tuple[Sequence[float], Sequence[float]]] = []  # on the secondary axis: tested in its own coordinates
 
     for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
         col = get_dataset_color(exp_idx)
@@ -1832,19 +1869,10 @@ def build_efficiency_figure(
                 line_x: list[int] = []
                 line_y: list[float | None] = []
 
-                # Map CE points to primary y-range for collision checking
-                ce_mapped_xs: list[float] = []
-                ce_mapped_ys: list[float] = []
-                y2_span = max(1e-3, y2_range[1] - y2_range[0])
-                cap_y_span = max(1e-3, cap_y_range[1] - cap_y_range[0])
 
                 for r in ce_rows:
                     cyc = r.cycle
                     val = r.coulombic_efficiency_pct
-                    norm_y2 = (val - y2_range[0]) / y2_span
-                    mapped_y = cap_y_range[0] + norm_y2 * cap_y_span
-                    ce_mapped_xs.append(cyc)
-                    ce_mapped_ys.append(mapped_y)
 
                     if ce_min is not None and val < ce_min:
                         below_x.append(cyc)
@@ -1870,8 +1898,7 @@ def build_efficiency_figure(
                         line_x.append(cyc)
                         line_y.append(val)
 
-                if ce_mapped_xs:
-                    all_cap_pts.append((ce_mapped_xs, ce_mapped_ys))
+                all_ce_pts.append(([r.cycle for r in ce_rows], [r.coulombic_efficiency_pct for r in ce_rows]))
 
                 # Connecting line only connects consecutive in-range points without leaving the plot
                 if len(datasets_summary) == 1 and any(v is not None for v in line_y):
@@ -1986,6 +2013,7 @@ def build_efficiency_figure(
     n_entries = len(legend_traces)
     longest_label = max((len(str(getattr(tr, "name", ""))) for tr in legend_traces), default=0)
 
+    # Layout margins of this figure (l 75 + r 85 with the CE axis, t 15 + b 55) and the card measured in the smoke app (389 x 297 px)
     placement = choose_legend_placement(
         traces_pts=all_cap_pts,
         x_range=x_range,
@@ -1993,9 +2021,14 @@ def build_efficiency_figure(
         n_entries=n_entries,
         longest_label_len=longest_label,
         font_size_px=legend_font_px,
-        plot_width_px=plot_w if is_export else (450.0 if is_dashboard else 650.0),
-        plot_height_px=plot_h if is_export else (340.0 if is_dashboard else 450.0),
+        plot_width_px=plot_w if is_export else (390.0 if is_dashboard else 650.0),
+        plot_height_px=plot_h if is_export else (300.0 if is_dashboard else 450.0),
         requested_position=legend_position,
+        traces_pts_y2=all_ce_pts if show_ce else None,
+        y2_range=y2_range,
+        margin_lr_px=75.0 + (85.0 if show_ce else 25.0),
+        margin_tb_px=70.0,
+        interpolate_segments=True,
     )
 
     right_margin = 85 if show_ce else 25

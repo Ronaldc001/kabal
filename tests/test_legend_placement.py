@@ -255,3 +255,54 @@ def test_dashboard_mode_legend_only_contains_style_items():
     leg_names = [t.name for t in fig_p.data if getattr(t, "showlegend", False)]
     assert "Discharge" in leg_names
     assert "Cell 1" not in leg_names
+
+
+def _auto(**kwargs):
+    base = {
+        "x_range": [0.0, 10.0],
+        "y_range": [0.0, 100.0],
+        "n_entries": 2,
+        "longest_label_len": 10,
+        "font_size_px": 11.0,
+        "plot_width_px": 600.0,
+        "plot_height_px": 450.0,
+        "requested_position": "auto",
+    }
+    base.update(kwargs)
+    return choose_legend_placement(**base)
+
+
+def test_legend_placement_secondary_axis_trace_occupies_corner():
+    """Dual axis: the primary trace sits mid-plot, only the y2 trace (own range 90-110) is in the top-right corner."""
+    primary = [([4.0, 5.0, 6.0], [50.0, 50.0, 50.0])]
+    ce_top_right = [([9.0, 9.5, 10.0], [109.0, 109.5, 110.0])]  # normalised on y2: v ~ 0.95-1.0, u ~ 0.9-1.0
+    assert _auto(traces_pts=primary)["position"] == "top-right"  # without the y2 trace the corner is free
+    placement = _auto(traces_pts=primary, traces_pts_y2=ce_top_right, y2_range=[90.0, 110.0])
+    assert placement["position"] == "top-left"
+    # Mapping those y2 values with the PRIMARY range would put them far above the plot (v >> 1) and miss the corner.
+    wrong = _auto(traces_pts=primary + ce_top_right)
+    assert wrong["position"] == "top-right"
+
+
+def test_legend_placement_secondary_axis_points_outside_range_are_drawn_at_the_edge():
+    """CE markers above the y2 range are clamped to the axis edge, so they still occupy the top corner."""
+    placement = _auto(
+        traces_pts=[([4.0, 5.0], [50.0, 50.0])],
+        traces_pts_y2=[([9.5, 10.0], [150.0, 160.0])],
+        y2_range=[90.0, 110.0],
+    )
+    assert placement["position"] == "top-left"
+
+
+def test_legend_placement_segment_crossing_a_corner_without_a_point_inside():
+    """Two points outside the top-right box whose connecting segment crosses it (u 0.5 -> 0.9, v 0.95 -> 0.70)."""
+    sparse = [([5.0, 9.0], [95.0, 70.0])]
+    assert _auto(traces_pts=sparse)["position"] == "top-right"  # points only: the corner looks free
+    assert _auto(traces_pts=sparse, interpolate_segments=True)["position"] == "top-left"
+
+
+def test_legend_placement_margins_make_the_box_a_larger_fraction():
+    """Wide layout margins shrink the plot area: the same legend takes a larger fraction of it."""
+    narrow = _auto(traces_pts=[([5.0], [50.0])], margin_lr_px=95.0)
+    wide = _auto(traces_pts=[([5.0], [50.0])], margin_lr_px=260.0)
+    assert wide["box_frac"][0] > narrow["box_frac"][0]
