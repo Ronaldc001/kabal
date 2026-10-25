@@ -623,3 +623,51 @@ Not decided here (need your input before Step 10.1): Q1 (numbering / order with 
 * **Edit rule:** a single-experiment cycling spec opens in the Experiment view only when the Experiment view can reproduce it
   exactly (`spec_capture.experiment_edit_problem`); everything else opens in Compare One plot. EIS kinds are not editable yet
   (their ☆ and Edit arrive with steps 10.6 / 10.7).
+
+---
+
+## 13. Step 10.5b – dQ/dV settings (plan, not implemented)
+
+Status: planned for the next round. Written 2026-10-25; no code or tests were run for it. Facts below were read in the code.
+
+### 13.1 Decisions
+* **Default ΔV = 1 mV**, as in PRD 9.2 ("default 1 mV, adjustable 0.5–10 mV"). Compare's current 2 mV is the exception.
+* **Smoothing window and polynomial order join ΔV** in one shared group, "dQ/dV settings", exposed in both views.
+* **One value per project.** Saved panels keep their own values in the spec.
+* **Before the default changes, show the 1 mV vs 2 mV comparison on ZQ6 and T02** (peak positions and curves). Its numbers are
+  **to be computed** from the real data; none are stated here.
+
+### 13.2 What the code does today
+* Experiment view: no ΔV control; its dQ/dV uses the default of `prepare_dqdv_series` (`delta_V_V = 0.001`, i.e. 1 mV).
+* Compare view: `delta_v_mv = 2.0` at start, with an input in the advanced settings (`_adv_delta_v_input`).
+* Properties sidebar (`_dqdv_delta_v_input`, default 1.0 mV) and the legacy `dqdv_view.py` (`delta_V_V = 0.001`): a third, separate control.
+* PlotSpec schema: `delta_v_mV` default 2.0, only required to be ≥ 0 (`core/plotspec.py`).
+* Experiment's dQ/dV figure-cache key does not contain ΔV (it was fixed until now); Compare's per-experiment bundle key does.
+* The session file stores only cycles, direction and units, so no saved ΔV exists to migrate.
+
+### 13.3 Plan
+1. **One constant** for the default and the range (0.5–10 mV) in `core/analysis/dqdv.py`, used by the spec schema, Compare, the
+   Properties sidebar, the legacy tab and the renderer. The spec field gets the 0.5–10 mV range.
+2. **One project setting** in `app_meta`, with catalog getter/setter in the style of `get_kk_threshold_pct` / `set_kk_threshold_pct`:
+   ΔV, smoothing window, polynomial order. Editing in any view updates the other controls and persists immediately; it survives
+   close / reopen and Compact.
+3. **Visible and editable everywhere:** a ΔV (and window, order) field on the Experiment dQ/dV card and its expanded panel; Compare
+   keeps its advanced inputs; the Properties sidebar input is bound to the same setting.
+4. **In the spec:** capture writes the view's current values (as today). The special case `EXPERIMENT_DQDV` and the dQ/dV branch of
+   `experiment_edit_problem` ("the Experiment view always uses …") are removed, so Edit opens the Experiment view for every
+   single-experiment panel. Spec version stays 1 (the fields already exist); saved panels keep their own values.
+5. **Edit sessions never rewrite the project default:** loading a panel's values into a view applies them to that view only;
+   changing a field during an edit affects only the session and goes into the spec on Update; the banner says when the panel's
+   values differ from the project default.
+6. **Cache keys:** add ΔV, window and order to the Experiment dQ/dV figure key (otherwise a changed setting would serve a stale figure).
+7. **Order of work:** (a) the 1 mV vs 2 mV comparison on ZQ6 / T02, shown to the user; (b) constant, project setting and cache key
+   (backend); (c) UI controls and spec cleanup; PRD 9.2 and 11.1 updated.
+
+### 13.4 Expected effects and tests (for the next test round)
+* Compare dQ/dV output changes when its default becomes 1 mV: the Compare dQ/dV golden snapshots are regenerated with the diff
+  listed. The Experiment snapshots should not change (**to be verified**).
+* Unit tests: one constant everywhere; the setting persists across reopen and Compact; editing in one view updates the others;
+  the Experiment figure and its cache key change with ΔV / window / order; capture → apply → capture is the identity; an edit
+  session leaves the project default untouched; the 0.5–10 mV range is enforced in the spec and in the inputs.
+* Visual test: the new ΔV fields in the Experiment view (card and expanded panel) and in Compare.
+* Two commits: backend first, then UI and spec cleanup.
