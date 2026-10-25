@@ -333,3 +333,191 @@ def test_visual_a4_present_one_panel_per_screen(page: Page, server_grid: str) ->
     page.wait_for_selector(".kabal-dash-overlay", state="hidden", timeout=10000)
     page.wait_for_function("document.fullscreenElement === null", timeout=5000)
     assert not _overlay_visible(page)
+
+
+def _to_compare(page: Page) -> None:
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    visual_wait.idle(page)
+    page.locator(".kabal-exp-row input[type='checkbox']").nth(0).check()
+    visual_wait.idle(page)
+    page.locator(".kabal-exp-row input[type='checkbox']").nth(1).check()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
+    visual_wait.idle(page)
+
+
+def test_visual_a6_a7_probe(page: Page, server_empty: str) -> None:
+    _open_app(page, server_empty)
+    _to_compare(page)
+    ARTIFACTS.mkdir(exist_ok=True)
+    for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
+        page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+        visual_wait.idle(page)
+        page.wait_for_timeout(500)
+        page.screenshot(path=str(ARTIFACTS / f"a6_probe_{name}.png"))
+
+
+# ------------------------------------------------------------------------------------- real data: Compare legend (A7)
+
+LOCAL_MPR_DIR = Path(__file__).parent / "data" / "local_mpr"
+REAL_FOLDERS = ("1-3M V2S3 Li2S", "1-8M V2S3 Li2S")
+
+_LEGEND_JS = """(plots) => {
+  const out = [];
+  plots.forEach((gd) => {
+    const g = gd.getBoundingClientRect();
+    const legend = gd.querySelector('.legend');
+    if (!legend || g.width < 50) return;
+    const l = legend.getBoundingClientRect();
+    const texts = Array.from(legend.querySelectorAll('text')).map((t) => {
+      const r = t.getBoundingClientRect();
+      return {text: t.textContent, right: r.right, left: r.left};
+    });
+    out.push({plot: [g.left, g.top, g.right, g.bottom], legend: [l.left, l.top, l.right, l.bottom], texts: texts,
+              clippedRight: texts.filter((t) => t.right > g.right - 1).map((t) => t.text)});
+  });
+  return out;
+}"""  # evaluated on the located plots: a locator pierces the shadow roots, document.querySelectorAll does not
+
+
+@pytest.fixture(scope="module")
+def real_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None, None]:
+    for name in REAL_FOLDERS:
+        if not (LOCAL_MPR_DIR / name).exists():
+            pytest.skip(f"{name} not present")
+    from kabal.storage.service import ImportService
+
+    db_file = tmp_path_factory.mktemp("a7") / "real.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    service = ImportService(db, CatalogManager(db))
+    for name in REAL_FOLDERS:
+        files = [f for f in (LOCAL_MPR_DIR / name).rglob("*.*") if f.is_file()]
+        assert len(service.import_files(files, skip_hash_duplicates=True, skip_format_duplicates=True).imported_experiment_ids) == 1
+    db.close()
+    server, url = _serve(db_file)
+    try:
+        yield url
+    finally:
+        _stop(server)
+
+
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
+def test_visual_a7_compare_legend_fits_with_real_experiment_names(page: Page, real_server: str, size: tuple[int, int]) -> None:
+    """Real ZQ6 / T02 names, every plot type, Discharge and Both, two window sizes: the legend is whole and inside the plot."""
+    timer = threading.Timer(220.0, lambda: _thread.interrupt_main())
+    timer.daemon = True
+    timer.start()
+    try:
+        page.set_default_timeout(30000)
+        _open_app(page, real_server, size)
+        _to_compare(page)
+        ARTIFACTS.mkdir(exist_ok=True)
+        problems: list[str] = []
+        for direction in ("Discharge", "Both"):
+            page.locator(f".kabal-compare-controls-bar button:has-text('{direction}')").first.click()
+            visual_wait.idle(page)
+            for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
+                page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+                visual_wait.idle(page)
+                page.wait_for_timeout(600)
+                tag = f"{name}_{direction.lower()}_{size[0]}"
+                page.screenshot(path=str(ARTIFACTS / f"a7_legend_{tag}.png"))
+                info = page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_LEGEND_JS)
+                if not info:
+                    problems.append(f"{tag}: no legend found")
+                for item in info:
+                    if item["clippedRight"]:
+                        problems.append(f"{tag}: clipped {item['clippedRight']} plot={item['plot']} legend={item['legend']}")
+                    lx = item["legend"]
+                    if lx[0] < item["plot"][0] - 1 or lx[2] > item["plot"][2] + 1 or lx[1] < item["plot"][1] - 1 or lx[3] > item["plot"][3] + 1:
+                        problems.append(f"{tag}: legend box {lx} leaves the plot {item['plot']}")
+        assert not problems, problems
+    finally:
+        timer.cancel()
+
+
+_FIT_JS = """(plots) => plots.filter((gd) => gd.getBoundingClientRect().width > 50).map((gd) => {
+  const up = (el) => { let n = el; while (n) { if (n.classList && n.classList.contains('kabal-one-plot-wrapper')) return n;
+    n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null; } return null; };
+  const wrap = up(gd);
+  const w = wrap ? wrap.getBoundingClientRect() : null;
+  const g = gd.getBoundingClientRect();
+  const svg = gd.querySelector('.main-svg');
+  const s = svg ? svg.getBoundingClientRect() : null;
+  const ticks = Array.from(gd.querySelectorAll('.xtick text')).map((t) => t.getBoundingClientRect()).filter((r) => r.width > 0);
+  return {wrapper: w && [w.left, w.top, w.right, w.bottom], plot: [g.left, g.top, g.right, g.bottom], svg: s && [s.left, s.top, s.right, s.bottom],
+          tickBottom: ticks.length ? Math.max(...ticks.map((r) => r.bottom)) : null, layoutH: gd._fullLayout ? gd._fullLayout.height : null,
+          layoutW: gd._fullLayout ? gd._fullLayout.width : null};
+})"""
+
+
+@pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
+def test_visual_a6_compare_plot_fits_its_wrapper(page: Page, server_empty: str, size: tuple[int, int]) -> None:
+    """The Compare figure is exactly as big as its wrapper after arriving from Experiment, for every plot type."""
+    _open_app(page, server_empty, size)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    _to_compare(page)
+    ARTIFACTS.mkdir(exist_ok=True)
+    problems: list[str] = []
+    for label in ("Profile", "dQ/dV", "Capacity & CE", "Retention", "Profile"):
+        page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+        visual_wait.idle(page)
+        page.wait_for_timeout(600)
+        info = page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_FIT_JS)
+        assert info, f"no plot at {size}"
+        for item in info:
+            w, g, t = item["wrapper"], item["plot"], item["tickBottom"]
+            if w is None:
+                problems.append(f"{label}: no wrapper")
+                continue
+            if g[3] > w[3] + 1.5 or g[2] > w[2] + 1.5 or g[0] < w[0] - 1.5 or g[1] < w[1] - 1.5:
+                problems.append(f"{label}: plot {g} outside wrapper {w}")
+            if t is not None and t > w[3] + 0.5:
+                problems.append(f"{label}: tick labels reach {t}, wrapper bottom {w[3]}")
+            if item["layoutH"] and abs(item["layoutH"] - (g[3] - g[1])) > 3:
+                problems.append(f"{label}: figure height {item['layoutH']} vs plot box {g[3] - g[1]}")
+        page.screenshot(path=str(ARTIFACTS / f"a6_fit_{size[0]}_{label.split()[0].replace('/', '')}.png"))
+    assert not problems, problems
+
+
+def test_visual_a6_resizing_the_window_refits_the_compare_plot(page: Page, server_empty: str) -> None:
+    """Make the window smaller and larger again with Compare open: the page keeps answering and the plot refits its wrapper."""
+    page.set_default_timeout(20000)
+    _open_app(page, server_empty, (1903, 960))
+    _to_compare(page)
+    ARTIFACTS.mkdir(exist_ok=True)
+    problems: list[str] = []
+    for size in ((1280, 720), (1903, 960), (1100, 700)):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        page.wait_for_timeout(1500)
+        assert page.evaluate("1 + 1") == 2  # the page main thread still answers
+        visual_wait.idle(page)
+        page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click()
+        visual_wait.idle(page)
+        page.wait_for_timeout(800)
+        page.screenshot(path=str(ARTIFACTS / f"a6_resize_{size[0]}.png"))
+        for legend in page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_LEGEND_JS):
+            if legend["clippedRight"]:
+                problems.append(f"{size}: legend text clipped on the right: {legend['clippedRight']}")
+        for item in page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_FIT_JS):
+            w, g, t = item["wrapper"], item["plot"], item["tickBottom"]
+            if g[3] > w[3] + 1.5 or g[2] > w[2] + 1.5:
+                problems.append(f"{size}: plot {g} outside wrapper {w}")
+            if t is not None and t > w[3] + 0.5:
+                problems.append(f"{size}: tick labels reach {t}, wrapper bottom {w[3]}")
+            if item["layoutH"] and abs(item["layoutH"] - (g[3] - g[1])) > 3:
+                problems.append(f"{size}: figure height {item['layoutH']} vs plot box {g[3] - g[1]}")
+    # collapsing and opening the library changes the width of the plot area: the plot follows
+    for _ in range(2):
+        page.locator(".kabal-library-collapse-btn button, .kabal-library-expand-btn button").first.click()
+        page.wait_for_timeout(1500)
+        visual_wait.idle(page)
+        for legend in page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_LEGEND_JS):
+            if legend["clippedRight"]:
+                problems.append(f"library toggle: legend text clipped on the right: {legend['clippedRight']}")
+        for item in page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_FIT_JS):
+            w, g = item["wrapper"], item["plot"]
+            if g[2] > w[2] + 1.5 or g[3] > w[3] + 1.5 or (item["layoutW"] and abs(item["layoutW"] - (g[2] - g[0])) > 14):
+                problems.append(f"library toggle: plot {g} / figure width {item['layoutW']} vs wrapper {w}")
+    assert not problems, problems

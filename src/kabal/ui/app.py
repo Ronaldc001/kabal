@@ -2424,6 +2424,10 @@ class KabalApp:
                                 plots.forEach(function(el) {
                                     if (el.offsetParent !== null && window.Plotly && window.Plotly.Plots) {
                                         try {
+                                            // Panel's own resize_layout() gives the figure an explicit pixel size (the size its element had when
+                                            // the window changed). Plots.resize() returns at once for a figure with an explicit width AND height,
+                                            // so the figure would keep that size when the layout settled a moment later: clear it first.
+                                            if (el.layout && !el.layout.autosize) { delete el.layout.width; delete el.layout.height; }
                                             window.Plotly.Plots.resize(el);
                                         } catch (err) {}
                                     }
