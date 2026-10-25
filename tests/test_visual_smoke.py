@@ -293,8 +293,7 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
 
-    # Switch to One plot mode
-    page.locator("button:has-text('One plot')").first.click()
+    # Compare is one plot area (the Profile plot is shown first)
     page.wait_for_timeout(1000)
 
     # Verify Plotly graph is rendered on screen
@@ -378,8 +377,7 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
         ses_chk.check()
         page.wait_for_timeout(300)
 
-    # Switch to One plot mode and select dQ/dV
-    page.locator("button:has-text('One plot')").first.click()
+    # Select dQ/dV in the Compare side panel
     page.wait_for_timeout(500)
     page.locator("button:has-text('dQ/dV')").first.click()
     page.wait_for_timeout(1000)
@@ -421,8 +419,7 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
         ses_chk.check()
         page.wait_for_timeout(300)
 
-    # Switch to One plot mode and select Capacity & CE
-    page.locator("button:has-text('One plot')").first.click()
+    # Select Capacity & CE in the Compare side panel
     page.wait_for_timeout(500)
     page.locator("button:has-text('Capacity & CE')").first.click()
     page.wait_for_timeout(1000)
