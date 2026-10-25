@@ -38,18 +38,17 @@ def _spec(kind: str, ids: list[str] = IDS, **fields: Any) -> ps.PlotSpec:
 
 
 def _compare_figures(catalog: CatalogManager, **state: Any) -> dict[str, Any]:
-    """The four figures the current Compare Dashboard shows for ``state`` (attributes of the view)."""
+    """The four figures the Compare One plot shows for ``state`` (attributes of the view), one per plot type."""
     view = CompareView(catalog=catalog)
     for key, value in state.items():
         setattr(view, key, value)
     view.set_selected_experiments(list(IDS))
-    view.refresh()
-    return {
-        "profile": view._dash_profile_pane.object,
-        "dqdv": view._dash_dqdv_pane.object,
-        "capacity_ce": view._dash_efficiency_pane.object,
-        "retention": view._dash_retention_pane.object,
-    }
+    figures = {}
+    for kind, label in (("profile", "Profile"), ("dqdv", "dQ/dV"), ("capacity_ce", "Capacity & CE"), ("retention", "Retention")):
+        view._one_plot_selector.value = label
+        view.refresh()
+        figures[kind] = view._one_plot_pane.object
+    return figures
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -71,12 +70,12 @@ CASES = {
 
 @pytest.mark.parametrize("case", list(CASES))
 @pytest.mark.parametrize("kind", ps.CYCLING_KINDS)
-def test_panel_figure_equals_the_compare_dashboard_figure(project, case: str, kind: str) -> None:
+def test_panel_figure_equals_the_compare_one_plot_figure(project, case: str, kind: str) -> None:
     state, spec_fields = CASES[case]
     expected = _compare_figures(project, **state)[kind]
-    got = panel_render.render_spec(_spec(kind, **spec_fields), project)
+    got = panel_render.render_spec(_spec(kind, **spec_fields), project, is_dashboard=False)
     assert got.message is None and got.figure is not None, got.message
-    assert _same(got.figure, expected), f"{kind} / {case}: the panel figure differs from the Compare Dashboard figure"
+    assert _same(got.figure, expected), f"{kind} / {case}: the panel figure differs from the Compare One plot figure"
 
 
 def test_option_fields_reach_the_figures_like_the_compare_controls(project) -> None:
@@ -91,7 +90,7 @@ def test_option_fields_reach_the_figures_like_the_compare_controls(project) -> N
                 display={"show_incomplete_cycles": True, "show_grid": True})  # fmt: skip
     prof = _spec("profile", display={"show_grid": True})
     for kind, spec in (("dqdv", dq), ("capacity_ce", cap), ("retention", ret), ("profile", prof)):
-        got = panel_render.render_spec(spec, project)
+        got = panel_render.render_spec(spec, project, is_dashboard=False)
         assert _same(got.figure, expected[kind]), kind
     # and the options really change the output (the comparison above is not vacuous)
     plain = panel_render.render_spec(_spec("dqdv"), project).figure

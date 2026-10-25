@@ -139,8 +139,7 @@ def _experiment_panes(view: Any) -> dict[str, Any]:
 
 
 def _compare_panes(view: Any) -> dict[str, Any]:
-    return {"dash profile": view._dash_profile_pane, "dash dqdv": view._dash_dqdv_pane, "dash efficiency": view._dash_efficiency_pane,
-            "dash retention": view._dash_retention_pane, "dash eis": view._dash_eis_pane, "one plot": view._one_plot_pane}  # fmt: skip
+    return {"one plot": view._one_plot_pane}
 
 
 CATALOG_SPANS = ("get_timeseries", "get_experiment_timeseries", "get_experiment_eis_spectra", "get_eis_points", "get_experiment",
@@ -238,8 +237,8 @@ def test_compare_flow(project: dict[str, Any], capsys: Any) -> None:
         for name in ("ZQ6", "T02", "XCL08"):
             chk = app.sidebar._checkbox_map[ids[name]]
             out.append((f"tick {name}", runner(lambda c=chk: setattr(c, "value", True))))
-        out.append(("layout: One plot", runner(lambda: app.compare_view.set_layout_mode("One plot"))))
-        out.append(("layout: Dashboard", runner(lambda: app.compare_view.set_layout_mode("Dashboard"))))
+        out.append(("plot type: dQ/dV", runner(lambda: setattr(app.compare_view._one_plot_selector, "value", "dQ/dV"))))
+        out.append(("plot type: Profile", runner(lambda: setattr(app.compare_view._one_plot_selector, "value", "Profile"))))
         return out
 
     app = KabalApp(initial_db_path=project["db"])

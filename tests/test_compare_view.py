@@ -174,25 +174,18 @@ def test_compare_view_chips_and_selection(tmp_path: Path):
     db.close()
 
 
-def test_compare_view_layout_switching_and_focus(tmp_path: Path):
-    """Verify switching between Dashboard and One plot, and 'Focus' buttons."""
+def test_compare_view_is_one_plot_area_with_a_plot_type_selector(tmp_path: Path):
+    """Compare shows one plot at a time (the old four-plot Dashboard layout is gone) and the plot type selects which."""
     db, catalog, exp1, exp2 = _setup_test_project_with_two_experiments(tmp_path)
 
     view = CompareView(catalog=catalog)
     view.set_selected_experiments([exp1, exp2])
 
-    # Default is Dashboard
-    assert view.layout_mode == "Dashboard"
-    assert view._dashboard_container.visible is True
-    assert view._one_plot_container.visible is False
-
-    # Focus on Profile
-    view.active_one_plot_type = "Profile"
-    view.set_layout_mode("One plot")
+    # One plot area, no layout toggle
     assert view.layout_mode == "One plot"
-    assert view._dashboard_container.visible is False
-    assert view._one_plot_container.visible is True
-    assert view._one_plot_selector.value == "Profile"
+    assert not hasattr(view, "_layout_mode_btn") and not hasattr(view, "_dashboard_container")
+    assert view._one_plot_container.visible is True and view._one_plot_selector.visible is True
+    assert view._one_plot_selector.value == "Profile" and view._one_plot_pane.object is not None
 
     # Focus on dQ/dV
     view.active_one_plot_type = "dQ/dV"
@@ -211,12 +204,6 @@ def test_compare_view_layout_switching_and_focus(tmp_path: Path):
     view._one_plot_selector.value = "Retention"
     view.refresh()
     assert view._one_plot_pane.object is not None
-
-    # Switch back to Dashboard
-    view._layout_mode_btn.value = "Dashboard"
-    assert view.layout_mode == "Dashboard"
-    assert view._dashboard_container.visible is True
-    assert view._one_plot_container.visible is False
 
     db.close()
 
@@ -276,7 +263,6 @@ def test_compare_view_advanced_settings_and_csv_export(tmp_path: Path):
 
     view = CompareView(catalog=catalog)
     view.set_selected_experiments([exp1, exp2])
-    view.set_layout_mode("One plot")
 
     # Advanced settings controls (Savitzky-Golay parameters)
     view._adv_window_input.value = 25.0

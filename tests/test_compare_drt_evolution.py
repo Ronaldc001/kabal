@@ -23,7 +23,6 @@ def cmp_view(tmp_path: Path):
     create_evolution_experiment(catalog, "EXP-B", "Cell B", drift=0.15, r_scale=1.3)
     view = CompareView(catalog=catalog)
     view.set_selected_experiments(["EXP-A", "EXP-B"])
-    view.set_layout_mode("One plot")
     view._one_plot_selector.value = "DRT"
     card = view._drt_cmp
     card.compute()
@@ -40,12 +39,12 @@ def test_overlay_entries_carry_experiment_and_label_details(cmp_view) -> None:
     assert all(s["label"].startswith(s["experiment_name"]) for s in sel)  # two experiments: the name prefixes the label
 
 
-def test_view_selector_only_in_one_plot_and_default_is_overlay(cmp_view) -> None:
+def test_view_selector_is_in_the_one_plot_and_default_is_overlay(cmp_view) -> None:
     _db, _cat, view, card = cmp_view
     assert card.where == "one" and card.evo.controls.visible and card.evo.is_overlay
     assert view._one_plot_pane.object is card.fig
-    view.set_layout_mode("Dashboard")
-    assert not card.evo.controls.visible and card.evo.is_overlay
+    view._one_plot_selector.value = "Nyquist"  # another plot type: the DRT controls are handed back
+    assert card.where == "dash" and card.evo.is_overlay
 
 
 def test_cascade_one_panel_per_experiment(cmp_view) -> None:

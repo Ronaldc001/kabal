@@ -381,10 +381,6 @@ def test_compare_mode_unconfirmed_mass_summary_line(tmp_path: Path):
     view.set_selected_experiments([exp3])
     assert view._unconfirmed_mass_summary.visible is False
 
-    # Also check dashboard cards never contain banners
-    for card in view._dashboard_container:
-        assert not any("RequirementsBanner" in type(child).__name__ for child in card)
-
     db.close()
 
 

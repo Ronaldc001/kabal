@@ -493,7 +493,7 @@ class CompareView:
         self.dashboard_hooks: DashboardHooks | None = None
         self._star_buttons: list[StarButton] = []
         self.selected_experiment_ids: list[str] = []
-        self.layout_mode: str = "Dashboard"  # "Dashboard" or "One plot"
+        self.layout_mode: str = "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"  # "All", "One", "Pick…"
@@ -532,21 +532,6 @@ class CompareView:
         self._last_excluded_experiments: list[str] = []
 
         # UI Containers
-        self._layout_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Layout",
-            options=["One plot", "Dashboard"],
-            value="Dashboard",
-            button_type="default",
-            width=180,
-            stylesheets=[SEGMENTED_LAYOUT_SWITCH_CSS],
-            css_classes=["kabal-layout-mode-btn"],
-        )
-
-        def on_layout_change(event: Any) -> None:
-            run_busy(lambda: self.set_layout_mode(event.new), label=f"Switching to {event.new}…")
-
-        self._layout_mode_btn.param.watch(on_layout_change, "value")
-
         # Chips Bar (contains individual chip badges and actions)
         self._chips_bar = pn.FlexBox(
             styles={
@@ -561,7 +546,6 @@ class CompareView:
         # Top bar card hosting chips and persistent layout switcher (Row 1)
         self._top_bar = pn.FlexBox(
             self._chips_bar,
-            self._layout_mode_btn,
             css_classes=["kabal-compare-top-bar"],
             styles={
                 "display": "flex",
@@ -631,22 +615,6 @@ class CompareView:
         )
         self.unconfirmed_mass_experiments: list[tuple[str, str, float]] = []
 
-        # Dashboard 4-plot 2x2 grid container (browser-native CSS grid layout)
-        self._dashboard_container = pn.FlexBox(
-            sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-container", "kabal-dashboard-grid"],
-            stylesheets=[DASHBOARD_CONTAINER_CSS],
-            styles={
-                "width": "100%",
-                "height": "auto",
-                "min-height": "0",
-                "box-sizing": "border-box",
-                "flex": "0 0 auto",
-                "flex-shrink": "0",
-                "overflow": "visible",
-            },
-        )
-
         # One-plot container
         self._one_plot_container = pn.Column(
             sizing_mode="stretch_width",
@@ -662,14 +630,13 @@ class CompareView:
                 "box-sizing": "border-box",
             },
             css_classes=["kabal-one-plot", "kabal-one-plot-container"],
-            visible=False,
         )
 
         # Row (b): plots region (fits remaining height without page scroll)
         self._plots_region = pn.Column(
             self._exclusion_banner,
             self._unconfirmed_mass_summary,
-            self._dashboard_container,
+            self._one_plot_container,
             sizing_mode="stretch_both",
             css_classes=["kabal-plots-region", "kabal-plots-scroll-container"],
             stylesheets=[PLOTS_REGION_CSS],
@@ -709,43 +676,7 @@ class CompareView:
             },
         )
 
-        # Plot Panes & Loading Skeletons
-        # Dashboard:
-        self._dash_profile_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
-            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
-        )
-        self._dash_profile_loading = create_plot_skeleton("Loading Voltage Profiles...")
-
-        self._dash_dqdv_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
-            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
-        )
-        self._dash_dqdv_loading = create_plot_skeleton("Computing dQ/dV...")
-
-        self._dash_efficiency_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
-            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
-        )
-        self._dash_efficiency_loading = create_plot_skeleton("Processing Capacity & CE...")
-
-        self._dash_retention_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
-            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
-        )
-        self._dash_retention_loading = create_plot_skeleton("Computing Retention...")
-
-        self._dash_eis_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
-            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
-            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
-        )
-        self._dash_eis_loading = create_plot_skeleton("Computing EIS spectra…")
-
+        # Plot pane & loading skeleton
         # One plot:
         self._one_plot_pane = pn.pane.Plotly(
             css_classes=["kabal-one-plot"],
@@ -760,7 +691,7 @@ class CompareView:
 
         # Build subcomponents
         self._init_shared_controls()
-        self._init_dashboard_grid()
+        self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()
         self._update_chips_bar()
 
@@ -824,15 +755,6 @@ class CompareView:
         from kabal.core.linking import format_base_experiment_label
         return format_base_experiment_label(exp, exp_id)
 
-    def set_layout_mode(self, mode: str) -> None:
-        """Set layout mode ('Dashboard' or 'One plot') and sync widget."""
-        self.layout_mode = mode
-        if hasattr(self, "_layout_mode_btn") and self._layout_mode_btn.value != mode:
-            self._layout_mode_btn.value = mode
-        if hasattr(self, "_one_plot_selector"):
-            self._one_plot_selector.visible = (mode == "One plot")
-        self.refresh()
-
     # ------------------------------------------------------------------------------------------ dashboards (Phase 10)
 
     def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
@@ -849,23 +771,22 @@ class CompareView:
         self._detect_max_available_cycle()
         notes = spec_capture.apply_compare(self, spec)
         label = spec_capture.ONE_PLOT_LABEL[spec.kind]
-        self.layout_mode = "One plot"
         self.active_one_plot_type = label
-        for widget, value in ((getattr(self, "_layout_mode_btn", None), "One plot"), (getattr(self, "_one_plot_selector", None), label)):
-            spec_capture._silent(widget, value)
-        self._one_plot_selector.visible = True
+        spec_capture._silent(self._one_plot_selector, label)
         return notes
 
     def refresh_stars(self) -> None:
-        """Update every ☆ / ★ (dashboard cards and the One plot's) and the One plot's visibility."""
+        """Update the ☆ / ★ of the plot (hidden for the plot types that have no dashboard recipe yet)."""
         one = getattr(self, "_one_star", None)
         if one is not None:
-            one.set_visible(self.layout_mode == "One plot" and self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT)
+            one.set_visible(self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT)
+            if self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT or not self.selected_experiment_ids:
+                one.refresh()
         for star in self._star_buttons:
             star.refresh()
 
     def refresh(self) -> None:
-        """Re-render active comparison view (Dashboard or One plot)."""
+        """Re-render the plot of the comparison."""
         self._refresh_impl()
         self.refresh_stars()
 
@@ -884,33 +805,10 @@ class CompareView:
                 self._one_plot_selector.value = "Profile"
         self._attach_drt()
 
-        if hasattr(self, "_one_plot_selector"):
-            self._one_plot_selector.visible = (self.layout_mode == "One plot")
-
-        if self.layout_mode == "Dashboard":
-            self._dashboard_container.visible = True
-            self._one_plot_container.visible = False
-            self._plots_region.objects = [
-                self._exclusion_banner,
-                self._unconfirmed_mass_summary,
-                self._dashboard_container,
-            ]
-            if not self.selected_experiment_ids:
-                self._clear_all_plots()
-                return
-            self._render_dashboard()
-        else:
-            self._dashboard_container.visible = False
-            self._one_plot_container.visible = True
-            self._plots_region.objects = [
-                self._exclusion_banner,
-                self._unconfirmed_mass_summary,
-                self._one_plot_container,
-            ]
-            if not self.selected_experiment_ids:
-                self._clear_all_plots()
-                return
-            self._render_one_plot()
+        if not self.selected_experiment_ids:
+            self._clear_all_plots()
+            return
+        self._render_one_plot()
 
     # =========================================================================
     # Chips Bar
@@ -1140,7 +1038,7 @@ class CompareView:
             stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
 
-        # 4. Plot Type Selector (visible only when layout_mode == 'One plot')
+        # 4. Plot Type Selector
         self._one_plot_selector = pn.widgets.RadioButtonGroup(
             name="Plot Type",
             options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
@@ -1148,7 +1046,6 @@ class CompareView:
             button_type="default",
             width=470,
             height=32,
-            visible=(self.layout_mode == "One plot"),
             stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
 
@@ -1172,7 +1069,6 @@ class CompareView:
             height=32,
             stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
         )
-        self._dash_shape_mode_btn = self._shape_mode_btn
 
         # 6. Export icon (hidden until Phase 8d)
         self._export_icon_btn = pn.widgets.Button(
@@ -1231,14 +1127,7 @@ class CompareView:
             ratio_css = "1 / 1" if val == "1:1" else "4 / 3"
             if hasattr(self, "_one_plot_wrapper"):
                 self._one_plot_wrapper.styles["aspect-ratio"] = ratio_css
-            for pane in [
-                self._dash_profile_pane,
-                self._dash_dqdv_pane,
-                self._dash_efficiency_pane,
-                self._dash_retention_pane,
-                self._one_plot_pane,
-            ]:
-                pane.aspect_ratio = self.aspect_ratio
+            self._one_plot_pane.aspect_ratio = self.aspect_ratio
             run_busy(lambda: self.refresh(), label="Updating shape…")
 
         self._direction_mode_btn.param.watch(on_sync_direction, "value")
@@ -1349,58 +1238,6 @@ class CompareView:
         self.current_single_cycle = max(self.min_available_cycle, min(self.current_single_cycle, self.max_available_cycle))
         self._update_cycle_stepper_label()
 
-    # =========================================================================
-    # Dashboard Grid (4 Plots)
-    # =========================================================================
-
-    def _init_dashboard_grid(self) -> None:
-        """Initialize the 4-plot 2x2 dashboard grid using browser-native grid layout."""
-        self._dashboard_container.clear()
-
-        card_profiles = self._build_dashboard_plot_card(
-            title="Voltage profile",
-            plot_pane=self._dash_profile_pane,
-            loading_pane=self._dash_profile_loading,
-            focus_target="Profile",
-        )
-
-        card_dqdv = self._build_dashboard_plot_card(
-            title="dQ/dV",
-            plot_pane=self._dash_dqdv_pane,
-            loading_pane=self._dash_dqdv_loading,
-            focus_target="dQ/dV",
-        )
-
-        card_efficiency = self._build_dashboard_plot_card(
-            title="Discharge capacity & CE",
-            plot_pane=self._dash_efficiency_pane,
-            loading_pane=self._dash_efficiency_loading,
-            focus_target="Capacity & CE",
-        )
-
-        card_retention = self._build_dashboard_plot_card(
-            title="Retention vs cycle 1",
-            plot_pane=self._dash_retention_pane,
-            loading_pane=self._dash_retention_loading,
-            focus_target="Retention",
-        )
-
-        self._dashboard_container.extend([
-            card_profiles,
-            card_dqdv,
-            card_efficiency,
-            card_retention,
-        ])
-        self._card_eis = self._build_dashboard_plot_card(
-            title="Electrochemical Impedance (EIS)",
-            plot_pane=self._dash_eis_pane,
-            loading_pane=self._dash_eis_loading,
-            focus_target="Nyquist",
-        )
-        self._card_eis.visible = False
-        self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
-        self._card_drt = self._drt_cmp.card
-
     def _eis_overlay_entries(self) -> list[dict[str, Any]]:
         """Spectra shown in the DRT overlay: same rule and labels as the Compare Nyquist plot.
 
@@ -1451,103 +1288,6 @@ class CompareView:
             if specs:
                 return True
         return False
-
-    def _build_dashboard_plot_card(
-        self,
-        title: str,
-        plot_pane: pn.pane.Plotly,
-        loading_pane: pn.pane.HTML,
-        focus_target: str,
-    ) -> pn.Column:
-        """Build an individual responsive card for the 4-plot 2x2 dashboard."""
-        expand_btn = pn.widgets.Button(
-            name="⤢ Expand",
-            button_type="default",
-            width=85,
-            height=30,
-            styles={
-                "font-size": "13px",
-                "font-weight": "500",
-                "color": "#1f3a5f",
-                "background": "transparent",
-                "border": "none",
-                "cursor": "pointer",
-                "padding": "2px 6px",
-            },
-        )
-
-        def on_expand_click(_e: Any) -> None:
-            def _do_expand():
-                self.active_one_plot_type = focus_target
-                self._one_plot_selector.value = focus_target
-                self.set_layout_mode("One plot")
-            run_busy(_do_expand, label="Expanding plot…")
-
-        expand_btn.on_click(on_expand_click)
-
-        star_kind = spec_capture.KIND_OF_ONE_PLOT.get(focus_target)
-        star_widgets: list[Any] = []
-        if star_kind is not None:
-            star = StarButton(lambda with_prov, k=star_kind: self.to_plot_spec(k, with_prov), lambda: self.dashboard_hooks)
-            self._star_buttons.append(star)
-            star_widgets.append(star.widget)
-
-        header_row = pn.Row(
-            pn.pane.HTML(f"<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>{title}</h3>"),
-            pn.Spacer(),
-            *star_widgets,
-            expand_btn,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-card-header"],
-            styles={"align-items": "center", "height": "32px", "min-height": "32px"},
-            margin=0,
-        )
-
-        aspect_ratio_str = "1 / 1" if focus_target == "Nyquist" else "4 / 3"
-        plot_wrapper = pn.Column(
-            loading_pane,
-            plot_pane,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-plot-wrapper"],
-            stylesheets=[DASHBOARD_PLOT_WRAPPER_CSS],
-            styles={
-                "aspect-ratio": aspect_ratio_str,
-                "width": "100%",
-                "max-width": "100%",
-                "height": "auto",
-                "margin": "0 auto",
-                "position": "relative",
-                "overflow": "hidden",
-                "box-sizing": "border-box",
-                "flex-shrink": "0",
-            },
-            margin=0,
-        )
-
-        card = pn.Column(
-            header_row,
-            plot_wrapper,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-dashboard-card", "kabal-plot-card"],
-            stylesheets=[DASHBOARD_CARD_CSS],
-            styles={
-                "flex": "0 0 auto",
-                "flex-shrink": "0",
-                "width": "100%",
-                "min-width": "0",
-                "box-sizing": "border-box",
-                "background": "#ffffff",
-                "border": "1px solid #e3e1dc",
-                "border-radius": "12px",
-                "padding": "8px 12px 10px 12px",
-                "overflow": "visible",
-                "height": "auto",
-                "display": "flex",
-                "flex-direction": "column",
-            },
-            margin=0,
-        )
-        return card
 
     # =========================================================================
     # One Plot View with Full Available Space
@@ -2108,21 +1848,8 @@ class CompareView:
         return None
 
     def _clear_all_plots(self) -> None:
-        """Clear all plot panes when no experiments are selected."""
+        """Clear the plot when no experiments are selected."""
         self._exclusion_banner.visible = False
-        self._dash_profile_pane.object = None
-        self._dash_dqdv_pane.object = None
-        self._dash_efficiency_pane.object = None
-        self._dash_retention_pane.object = None
-        self._dash_eis_pane.object = None
-        if hasattr(self, "_card_eis") and self._card_eis in self._dashboard_container.objects:
-            self._dashboard_container.remove(self._card_eis)
-        if hasattr(self, "_card_eis"):
-            self._card_eis.visible = False
-        if hasattr(self, "_card_drt"):
-            if self._card_drt in self._dashboard_container.objects:
-                self._dashboard_container.remove(self._card_drt)
-            self._card_drt.visible = False
         self._one_plot_pane.object = None
 
     def _prepare_experiment_data(self) -> tuple[
@@ -2264,151 +1991,6 @@ class CompareView:
     def _cached_figure(self, kind: str, build: Any) -> Any:
         """The figure of ``kind`` for the current context from the figure cache, built by ``build`` on the first request."""
         return figure_cache.cached(kind, self._fig_ctx, build)
-
-    def _render_dashboard(self) -> None:
-        """Render all four plots together in the dashboard respecting figure shape and aspect ratio."""
-        (
-            comp_info,
-            profile_traces,
-            dqdv_traces,
-            eff_summaries,
-            excluded,
-        ) = self._prepare_experiment_data()
-
-        self._update_exclusion_banner(excluded)
-        self._update_unconfirmed_mass_summary()
-        ref_el = self._get_common_reference_electrode()
-
-        exp_key = ",".join(sorted(self.selected_experiment_ids))
-        cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
-        uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
-        cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick…" else None)
-
-        self._fig_ctx = self._figure_context(ref_el, cycle_lbl, uirevision)
-        # 1. Profiles
-        args = (comp_info, profile_traces, dqdv_traces, eff_summaries)
-        fig_p = self._cycling_figure(
-            "profile", args, "compare-dash-build_profile_figure", ref_el=ref_el, cycle_lbl=cycle_lbl, uirevision=uirevision, is_dashboard=True
-        )
-
-        # 2. dQ/dV
-        fig_dq = self._cycling_figure(
-            "dqdv", args, "compare-dash-build_dqdv_figure", ref_el=ref_el, cycle_lbl=cycle_lbl, uirevision=uirevision, is_dashboard=True
-        )
-
-        # 3. Capacity & CE
-        fig_eff = self._cycling_figure(
-            "capacity_ce", args, "compare-dash-build_efficiency_figure-capacity_ce",
-            ref_el=ref_el, cycle_lbl=cycle_lbl, uirevision=uirevision, is_dashboard=True,
-        )  # fmt: skip
-
-        # 4. Retention
-        fig_ret = self._cycling_figure(
-            "retention", args, "compare-dash-build_efficiency_figure-retention",
-            ref_el=ref_el, cycle_lbl=cycle_lbl, uirevision=uirevision, is_dashboard=True,
-        )  # fmt: skip
-
-        # 5. EIS Nyquist (if any selected experiment has EIS spectra)
-        has_eis = self._has_eis_spectra()
-        fig_eis = None
-        if has_eis:
-            selected_cycles = self._resolve_selected_cycles()
-            eis_spectra_data = []
-            for idx, eid in enumerate(self.selected_experiment_ids):
-                exp_meta = self.catalog.get_experiment(eid) if self.catalog else None
-                if not exp_meta:
-                    continue
-                specs = self.catalog.get_experiment_eis_spectra(eid) if self.catalog else []
-                if not specs:
-                    continue
-                clean_name = format_experiment_row_label(exp_meta)
-                color = OKABE_ITO_PALETTE[idx % len(OKABE_ITO_PALETTE)]
-                area = exp_meta.get("area_cm2")
-                area_conf = bool(exp_meta.get("area_confirmed"))
-
-                # Derive timeline-based labels for this experiment's spectra
-                derived_labels = experiment_eis_labels(self.catalog, exp_meta, specs)
-                spectrum_start_times = absolute_spectrum_start_times(
-                    self.catalog, exp_meta, specs, exp_meta.get("members") or self.catalog.get_experiment_members(eid)
-                )
-
-                if selected_cycles is not None:
-                    filtered_specs = [
-                        s for s in specs
-                        if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
-                    ]
-                    if not filtered_specs and specs:
-                        filtered_specs = [specs[0]]
-                else:
-                    filtered_specs = specs
-
-                has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
-                for s in filtered_specs:
-                    df_pts = self.catalog.get_eis_points(s.spectrum_id)
-                    if df_pts is not None and not df_pts.empty:
-                        ds = self.catalog.get_dataset(s.dataset_id)
-                        step_str = ""
-                        if ds and ds.get("source_filename"):
-                            fn_meta = extract_filename_metadata(ds["source_filename"])
-                            if fn_meta.get("sequence_index") is not None:
-                                step_str = f"{fn_meta['sequence_index']:02d}"
-
-                        disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
-                        spec_desc = derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
-                        label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
-
-                        eis_spectra_data.append({
-                            "points_df": df_pts,
-                            "label": label,
-                            "color": color,
-                            "area_cm2": area,
-                            "area_confirmed": area_conf,
-                            "show_legend": True,
-                            "step_str": step_str,
-                            "spectrum_index": disp_idx,
-                            "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
-                        })
-
-            if eis_spectra_data:
-                fig_eis = build_nyquist_figure(
-                    spectra_data=eis_spectra_data,
-                    normalize_area=self.eis_normalize_area,
-                    frequency_marker_mode=self.eis_freq_marker_mode,
-                    custom_frequency_markers=self.eis_freq_custom_list,
-                    frequency_label_on=self.eis_freq_label_on,
-                    max_z_re=self.eis_max_z_re,
-                    equal_axes=self.eis_equal_axes,
-                    exclude_negative_z_re=self.eis_exclude_negative_z_re,
-                    show_markers=False,
-                    show_grid=self.show_grid,
-                    uirevision=f"{uirevision}|eis",
-                    is_dashboard=True,
-                )
-
-        def _apply_dash_panes() -> None:
-            self._dash_profile_pane.object = fig_p
-            self._dash_dqdv_pane.object = fig_dq
-            self._dash_efficiency_pane.object = fig_eff
-            self._dash_retention_pane.object = fig_ret
-            if has_eis and fig_eis is not None:
-                if self._card_eis not in self._dashboard_container.objects:
-                    self._dashboard_container.append(self._card_eis)
-                self._card_eis.visible = True
-                self._dash_eis_pane.object = fig_eis
-                if self._card_drt not in self._dashboard_container.objects:
-                    self._dashboard_container.append(self._card_drt)
-            else:
-                if self._card_eis in self._dashboard_container.objects:
-                    self._dashboard_container.remove(self._card_eis)
-                self._card_eis.visible = False
-                self._dash_eis_pane.object = None
-                if self._card_drt in self._dashboard_container.objects:
-                    self._dashboard_container.remove(self._card_drt)
-                self._card_drt.visible = False
-
-        _safe_execute(_apply_dash_panes)
-        if has_eis and fig_eis is not None:
-            self._drt_cmp.refresh()
 
     def _attach_drt(self) -> None:
         """Show the DRT controls where they belong: the One-plot DRT card, else the Dashboard card."""

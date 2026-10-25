@@ -70,20 +70,18 @@ def test_star_is_disabled_with_a_reason_when_nothing_can_be_captured(app: KabalA
     app.experiment_view.refresh_stars()
     star = _stars(app.experiment_view)[0].widget
     assert star.disabled and "Open an experiment" in star.description
-    compare_star = _stars(app.compare_view)[0].widget
+    compare_star = app.compare_view._one_star.widget
     assert compare_star.disabled and "Select at least one experiment" in compare_star.description  # nothing selected in Compare
 
 
-def test_compare_dashboard_cards_and_one_plot_have_stars(app: KabalApp) -> None:
+def test_compare_one_plot_has_a_star_that_follows_the_plot_type(app: KabalApp) -> None:
     app.mode_switch.value = "Compare"
     app.sidebar.set_comparison(IDS)
     app.compare_view.set_selected_experiments(IDS)
     app.compare_view.refresh()
     view = app.compare_view
-    assert len(_stars(view)) == 4 and all(not s.widget.disabled for s in _stars(view))
-    assert not view._one_star.widget.visible  # Dashboard layout: the One plot star is hidden
-    view.set_layout_mode("One plot")
     assert view._one_star.widget.visible and not view._one_star.widget.disabled
+    assert not hasattr(view, "_dashboard_container")  # no four-plot layout any more: the One plot's star is the one
     view._one_plot_selector.value = "dQ/dV"
     assert view._one_star.widget.visible
     spec = view.to_plot_spec(spec_kind := "dqdv")
@@ -194,7 +192,8 @@ def test_adding_from_compare_keeps_the_experiment_order_and_options(app: KabalAp
     app.compare_view.set_selected_experiments(["EXP-B", "EXP-A"])
     app.compare_view.delta_v_mv = 3.0
     app.compare_view.refresh()
-    star = next(s for s in _stars(app.compare_view) if "dqdv" in s._factory(False).kind)
+    app.compare_view._one_plot_selector.value = "dQ/dV"
+    star = app.compare_view._one_star
     _click(star.widget)
     dialog = app._add_dialog
     assert "dQ/dV · Cell B, Cell A" in dialog.what.object
@@ -284,7 +283,7 @@ def test_a_compare_panel_that_the_experiment_view_cannot_show_opens_in_compare(a
     app.compare_view.set_selected_experiments(["EXP-B", "EXP-A"])
     app.compare_view.cycle_mode, app.compare_view.pick_cycle_spec, app.compare_view.direction_mode = "Pick…", "1, 2", "Both"
     app.compare_view.refresh()
-    star = next(s for s in _stars(app.compare_view) if s._factory(False).kind == "profile")
+    star = app.compare_view._one_star  # the One plot shows the Profile
     _click(star.widget)
     app._add_dialog.new_name.value = "Compare board"
     app._add_dialog.add_btn.clicks += 1

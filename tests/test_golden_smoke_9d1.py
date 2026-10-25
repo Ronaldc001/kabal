@@ -36,16 +36,12 @@ def test_golden_smoke_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         for eid in ids:
             app.sidebar._checkbox_map[eid].value = True
         view = app.compare_view
-        out = {
-            "ids": ids,
-            "dash": {k: figure_canon(getattr(view, f"_dash_{k}_pane").object) for k in ("profile", "dqdv", "efficiency", "retention")},
-            "summaries": canon([(n, df) for n, df in view._last_cycle_summaries]),
-        }
-        view.set_layout_mode("One plot")
+        out = {"ids": ids, "summaries": canon([(n, df) for n, df in view._last_cycle_summaries])}
         for kind in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
             view._one_plot_selector.value = kind
             out[f"one_{kind}"] = figure_canon(view._one_plot_pane.object)
-        out["efficiency_traces"] = [t.name for t in view._dash_efficiency_pane.object.data] if view._dash_efficiency_pane.object else None
+        view._one_plot_selector.value = "Capacity & CE"
+        out["efficiency_traces"] = [t.name for t in view._one_plot_pane.object.data] if view._one_plot_pane.object else None
         check("smoke_compare", out)
     finally:
         if app.db:

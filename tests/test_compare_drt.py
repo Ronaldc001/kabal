@@ -27,13 +27,14 @@ def test_drt_card_present_with_eis_and_absent_without(tmp_path: Path) -> None:
     catalog.create_experiment(experiment_id="EXP-9", name="Cycling only")
     view = CompareView(catalog=catalog)
     view.set_selected_experiments(["EXP-9"])
-    assert view._card_drt not in view._dashboard_container.objects
+    assert "DRT" not in view._one_plot_selector.options  # no spectra: no DRT plot type
     db.close()
 
     db2, _, view2 = _setup(tmp_path)
     try:
-        assert view2._card_drt in view2._dashboard_container.objects and view2._card_drt.visible
+        assert "DRT" in view2._one_plot_selector.options
         assert view2._drt_cmp.hint.visible and not view2._drt_cmp.pane.visible
+        view2._one_plot_selector.value = "DRT"
         assert "Not computed" in view2._drt_cmp.status.object
     finally:
         db2.close()
@@ -117,7 +118,6 @@ def test_kk_exclusion_option_changes_input(tmp_path: Path) -> None:
 def test_one_plot_offers_nyquist_bode_and_drt_with_the_same_spectrum_rule(tmp_path: Path) -> None:
     db, _, view = _setup(tmp_path)
     try:
-        view.set_layout_mode("One plot")
         assert list(view._one_plot_selector.options) == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "Nyquist", "Bode", "DRT"]
         view._one_plot_selector.value = "Nyquist"
         nyq = view._one_plot_pane.object
@@ -140,7 +140,6 @@ def test_one_plot_drt_overlay_same_lambda_and_controls_move_with_the_plot_type(t
     db, _, view = _setup(tmp_path)
     card = view._drt_cmp
     try:
-        view.set_layout_mode("One plot")
         view._one_plot_selector.value = "DRT"
         # not computed yet: a message, no curves; the controls are in the One-plot DRT card, not in the Dashboard card
         assert not [t for t in view._one_plot_pane.object.data]
@@ -158,7 +157,5 @@ def test_one_plot_drt_overlay_same_lambda_and_controls_move_with_the_plot_type(t
         view._one_plot_selector.value = "Nyquist"
         assert card.where == "dash" and not view._one_drt_card.visible
         assert card.controls in list(card.dash_controls_slot) and card.controls not in list(card.one_controls_slot)
-        view.set_layout_mode("Dashboard")
-        assert card.where == "dash"
     finally:
         db.close()

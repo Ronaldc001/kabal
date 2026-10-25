@@ -166,24 +166,26 @@ def test_reference_capacities_of_ec_lab(project: dict[str, Any]) -> None:
 
 
 def _cmp_figs(view: Any) -> dict[str, Any]:
-    return {
-        "dash_profile": figure_canon(view._dash_profile_pane.object),
-        "dash_dqdv": figure_canon(view._dash_dqdv_pane.object),
-        "dash_efficiency": figure_canon(view._dash_efficiency_pane.object),
-        "dash_retention": figure_canon(view._dash_retention_pane.object),
-        "dash_eis": figure_canon(view._dash_eis_pane.object),
-    }
+    """The One plot figure of every plot type (Compare has no four-plot layout any more), Nyquist when the selection has spectra."""
+    out: dict[str, Any] = {}
+    kinds = (("profile", "Profile"), ("dqdv", "dQ/dV"), ("efficiency", "Capacity & CE"), ("retention", "Retention"), ("nyquist", "Nyquist"))
+    for key, label in kinds:
+        if label not in view._one_plot_selector.options:
+            out[f"one_{key}"] = figure_canon(None)
+            continue
+        view._one_plot_selector.value = label
+        out[f"one_{key}"] = figure_canon(view._one_plot_pane.object)
+    view._one_plot_selector.value = "Profile"
+    return out
 
 
 def _cmp_one_plots(app: Any) -> dict[str, Any]:
     view = app.compare_view
     out: dict[str, Any] = {}
-    view.set_layout_mode("One plot")
     for kind in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
         view._one_plot_selector.value = kind
         out[kind] = figure_canon(view._one_plot_pane.object)
     view._one_plot_selector.value = "Profile"
-    view.set_layout_mode("Dashboard")
     return out
 
 

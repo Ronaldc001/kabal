@@ -204,7 +204,7 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
 
 
 def test_compare_view_eis_overlay(tmp_path: Path):
-    """Verify CompareView EIS overlay in Dashboard and One-plot modes with Okabe-Ito colors."""
+    """Verify CompareView EIS overlay in the One plot with Okabe-Ito colors."""
     db_path = tmp_path / "test_cmp_eis.batdb"
     db = ProjectDatabase.create_new(db_path)
     catalog = CatalogManager(db)
@@ -221,23 +221,17 @@ def test_compare_view_eis_overlay(tmp_path: Path):
     cmp_view.set_selected_experiments(["EXP-1", "EXP-2"])
     assert cmp_view._has_eis_spectra() is True
 
-    # 3. Dashboard mode has EIS card
-    assert cmp_view.layout_mode == "Dashboard"
-    assert cmp_view._card_eis.visible is True
-    assert cmp_view._card_eis in cmp_view._dashboard_container.objects
-    assert cmp_view._dash_eis_pane.object is not None
-
-    fig_dash = cmp_view._dash_eis_pane.object
-    assert fig_dash.layout.yaxis.scaleanchor == "x"
+    # 3. The plot types offer Nyquist; its figure overlays both experiments
+    assert "Nyquist" in cmp_view._one_plot_selector.options
+    cmp_view._one_plot_selector.value = "Nyquist"
+    fig_dash = cmp_view._one_plot_pane.object
+    assert fig_dash is not None and fig_dash.layout.yaxis.scaleanchor == "x"
     # Should contain traces for both experiments with distinct Okabe-Ito colors
     trace_names = [t.name for t in fig_dash.data]
     assert any("Cell 1" in name for name in trace_names)
     assert any("Cell 2" in name for name in trace_names)
 
-    # 4. One plot mode includes 'Nyquist'
-    assert "Nyquist" in cmp_view._one_plot_selector.options
-    cmp_view._one_plot_selector.value = "Nyquist"
-    cmp_view.set_layout_mode("One plot")
+    # 4. The Nyquist options row is shown
     assert cmp_view.active_one_plot_type == "Nyquist"
     assert cmp_view._one_plot_pane.object is not None
     assert cmp_view._one_nyquist_row.visible is True

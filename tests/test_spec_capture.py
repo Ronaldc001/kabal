@@ -192,10 +192,11 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
         assert spec.analysis == {"reference_cycle": 2, "retention_basis": "charge"}
     if kind in ("profile", "dqdv"):
         assert spec.display["color_by"] == "experiment"
-    # the plot the Compare view shows (its Dashboard) and the panel built from the spec plot the same data
+    # the plot the Compare view shows (its One plot) and the panel built from the spec plot the same data
+    view._one_plot_selector.value = spec_capture.ONE_PLOT_LABEL[kind]
     view.refresh()
-    shown = {"profile": view._dash_profile_pane, "dqdv": view._dash_dqdv_pane, "capacity_ce": view._dash_efficiency_pane, "retention": view._dash_retention_pane}[kind].object
-    panel = panel_render.render_spec(spec, catalog).figure
+    shown = view._one_plot_pane.object
+    panel = panel_render.render_spec(spec, catalog, is_dashboard=False).figure
     assert panel is not None and shown is not None and panel.to_json() == shown.to_json()
 
 

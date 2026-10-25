@@ -128,21 +128,21 @@ def test_compare_tick_prepares_only_the_added_experiment(cmp_view) -> None:
     n2, hits2 = _bundle_stats()
     assert n2 == 2  # one new bundle (B); A's came from the cache
     assert hits2 > hits
-    two = [p.object.to_json() for p in (v._dash_profile_pane, v._dash_dqdv_pane, v._dash_efficiency_pane, v._dash_retention_pane)]
-    # removing B and adding it back gives the same figures from the cache (Dashboard figures of that selection)
+    two = v._one_plot_pane.object.to_json()
+    # removing B and adding it back gives the same figure from the cache (the One plot of that selection)
     v.set_selected_experiments(["EXP-A"])
     hits3 = figure_cache.FIGURES.hits
     v.set_selected_experiments(["EXP-A", "EXP-B"])
     assert figure_cache.FIGURES.hits > hits3
-    assert [p.object.to_json() for p in (v._dash_profile_pane, v._dash_dqdv_pane, v._dash_efficiency_pane, v._dash_retention_pane)] == two
+    assert v._one_plot_pane.object.to_json() == two
 
 
 def test_compare_options_and_metadata_change_the_key(cmp_view) -> None:
     v, catalog = cmp_view
     v.set_selected_experiments(["EXP-A", "EXP-B"])
-    base = v._dash_profile_pane.object.to_json()
+    base = v._one_plot_pane.object.to_json()
     v._direction_mode_btn.value = "Charge"
-    assert v._dash_profile_pane.object.to_json() != base
+    assert v._one_plot_pane.object.to_json() != base
     v._direction_mode_btn.value = "Discharge"
     catalog.update_experiment("EXP-B", name="Cell B renamed")
     misses = figure_cache.FIGURES.misses

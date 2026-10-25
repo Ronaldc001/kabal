@@ -102,8 +102,8 @@ def test_bench_compare(project: dict[str, Any], capsys: Any) -> None:
                 ("tick ZQ6", lambda: setattr(app.sidebar._checkbox_map[ids["ZQ6"]], "value", True)),
                 ("tick T02", lambda: setattr(app.sidebar._checkbox_map[ids["T02"]], "value", True)),
                 ("tick XCL08", lambda: setattr(app.sidebar._checkbox_map[ids["XCL08"]], "value", True)),
-                ("One plot", lambda: app.compare_view.set_layout_mode("One plot")),
-                ("Dashboard", lambda: app.compare_view.set_layout_mode("Dashboard")),
+                ("plot type dQ/dV", lambda: setattr(app.compare_view._one_plot_selector, "value", "dQ/dV")),
+                ("plot type Profile", lambda: setattr(app.compare_view._one_plot_selector, "value", "Profile")),
             ]
             for label, fn in steps:
                 runs.setdefault(label, []).append(_timed(fn))
