@@ -346,15 +346,23 @@ def _to_compare(page: Page) -> None:
     visual_wait.idle(page)
 
 
-def test_visual_a6_a7_probe(page: Page, server_empty: str) -> None:
+def test_visual_a5_a6_compare_is_one_plot_area_with_a_side_panel(page: Page, server_empty: str) -> None:
+    """No One plot | Dashboard toggle and no four-plot layout; the controls sit in a side panel like the expanded Experiment plot."""
     _open_app(page, server_empty)
     _to_compare(page)
     ARTIFACTS.mkdir(exist_ok=True)
+    assert page.locator(".kabal-layout-mode-btn").count() == 0 and page.locator(".kabal-dashboard-card").count() == 0
+    panel = page.locator(".kabal-compare-controls-card").first.bounding_box()
+    wrapper = page.locator(".kabal-one-plot-wrapper").first.bounding_box()
+    assert panel and wrapper and panel["x"] + panel["width"] <= wrapper["x"] + 2 and panel["height"] > 400
+    buttons = [t.strip() for t in page.locator(".kabal-compare-controls-bar button").all_inner_texts()]
+    for expected in ("All", "Discharge", "mAh", "Profile", "dQ/dV", "Capacity & CE", "Retention", "4:3"):
+        assert expected in buttons, (expected, buttons)
     for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
         page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
         visual_wait.idle(page)
         page.wait_for_timeout(500)
-        page.screenshot(path=str(ARTIFACTS / f"a6_probe_{name}.png"))
+        page.screenshot(path=str(ARTIFACTS / f"a5_a6_compare_{name}.png"))
 
 
 # ------------------------------------------------------------------------------------- real data: Compare legend (A7)
