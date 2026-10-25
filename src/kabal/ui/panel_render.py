@@ -56,6 +56,21 @@ _DIRECTION_VIEW = {"both": "Both", "charge": "Charge", "discharge": "Discharge"}
 
 
 @dataclass
+class ComputeRequest:
+    """A panel that shows nothing until a computation ran (the DRT kinds): what to compute and what it is expected to take."""
+
+    spectrum_ids: list[str]
+    kk: Any  # storage.eis_analysis.KKOptions
+    drt: Any  # storage.eis_analysis.DRTOptions
+    n_to_compute: int
+    seconds: float  # estimate: spectra still to compute x the project's running seconds per spectrum
+
+    @property
+    def button_label(self) -> str:
+        return f"Compute (≈ {max(1, round(self.seconds))} s)"
+
+
+@dataclass
 class RenderResult:
     """What a panel shows: the figure (or None with ``message``), notes for the footer, problems and badges."""
 
@@ -69,6 +84,7 @@ class RenderResult:
     spec: PlotSpec | None = None
     title: str = ""  # generated from the spec (the user's title overrides it in the panel)
     subtitle: str = ""  # one line saying what is shown: cycles, direction, units / spectra
+    compute: ComputeRequest | None = None  # set when the panel waits for a computation (never started by opening a dashboard)
 
 
 # --------------------------------------------------------------------------------------------------------------- titles
@@ -215,6 +231,10 @@ def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool =
             )
 
             render_eis_spec(spec, catalog, present, result, is_dashboard=is_dashboard)
+        elif spec.kind == "drt_overlay":
+            from kabal.ui.eis_render import render_drt_overlay
+
+            render_drt_overlay(spec, catalog, present, result)
         else:
             result.message = f"The {spec.kind.replace('_', ' ')} plot is not available in dashboards yet."
     except Exception as exc:

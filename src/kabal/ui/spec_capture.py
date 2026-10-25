@@ -100,8 +100,8 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
     return _finish(spec)
 
 
-#: EIS kinds that have a renderer (``ui/eis_render.py``); the DRT kinds follow in step 10.7.
-EIS_PLOT_KINDS = ("nyquist", "bode", "kk")
+#: EIS kinds that have a renderer (``ui/eis_render.py``); of the DRT views only the overlay so far (step 10.7).
+EIS_PLOT_KINDS = ("nyquist", "bode", "kk", "drt_overlay")
 
 
 def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool = True) -> PlotSpec:
@@ -125,6 +125,16 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
     }
     display = ps.default_display(kind)
     display["show_grid"] = bool(view.show_grid)
+    if kind == "drt_overlay":
+        card = view._drt_card
+        if not card.evo.is_overlay:
+            raise SpecCaptureError("Only the DRT Overlay can be added to a dashboard yet; Cascade, Heatmap and Peak tracking follow.")
+        try:
+            d_opts = card.options()
+        except ValueError as exc:
+            raise SpecCaptureError(f"The DRT options are not valid: {exc}") from exc
+        analysis["drt"] = {"method": d_opts.method, "lambda_mode": d_opts.lambda_mode, "lam": d_opts.lam, "same_lambda": bool(d_opts.same_lambda)}
+        display.update(show_sensitivity=bool(card.sens_chk.value), show_peaks=bool(card.peaks_chk.value))
     if kind in ("nyquist", "bode"):
         display["normalize_area"] = bool(view.eis_normalize_area)
     if kind == "nyquist":

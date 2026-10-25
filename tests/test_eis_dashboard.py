@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from kabal.core import plotspec as ps
@@ -82,7 +83,7 @@ def test_workspace_capture_uses_the_filter_and_the_selection_not_the_cycles(proj
 def test_the_drt_kinds_and_an_experiment_without_spectra_are_refused_with_a_reason(project, tmp_path: Path) -> None:
     view = _view(project)
     with pytest.raises(spec_capture.SpecCaptureError, match="cannot be added"):
-        view.to_plot_spec("drt_overlay", source="workspace")
+        view.to_plot_spec("drt_cascade", source="workspace")  # cascade / heatmap / peak tracking follow
     project.create_experiment(experiment_id="EXP-NONE", name="No EIS")
     view.set_active_experiment("EXP-NONE", refresh=False)
     view.eis_spectra = []
@@ -206,7 +207,10 @@ def test_the_stars_of_the_card_and_the_workspace(project) -> None:
         assert ws.star._factory(False).kind == kind
     ws.tab = "DRT"
     ws.star.refresh()
-    assert ws.star.widget.disabled and "cannot be added" in ws.star.widget.description  # DRT: the next step
+    assert not ws.star.widget.disabled  # the DRT overlay has a recipe now
+    view._drt_card.evo.view_sel.value = "Heatmap"
+    ws.star.refresh()
+    assert ws.star.widget.disabled and "Only the DRT Overlay" in ws.star.widget.description  # the other DRT views: a later step
 
 
 # ------------------------------------------------------------------------------------------------------------ the app
@@ -256,3 +260,96 @@ def test_add_the_eis_card_to_a_dashboard_and_see_it_there(app) -> None:
     card = app.dashboard_view.cards[panel.panel_id]
     assert card.plot.visible and card.plot.object is not None
     assert card.edit_btn.disabled
+
+
+# ------------------------------------------------------------------------------------------------------------ DRT overlay (10.7)
+
+
+def _drt_spec(ids: list[str] | None = None, **analysis: Any) -> ps.PlotSpec:
+    sel = ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("pick", 1, "1-2"))
+    base = _spec("drt_overlay", ids=ids, spectra=sel)
+    drt = {**ps.default_analysis("drt_overlay")["drt"], **analysis.pop("drt", {})}
+    return ps.PlotSpec(**{**base.__dict__, "analysis": {**base.analysis, "drt": drt, **analysis}})
+
+
+def test_the_workspace_capture_of_the_drt_overlay_has_the_drt_options(project) -> None:
+    view = _view(project)
+    view.eis_filter = type(view.eis_filter)(mode="After discharge")
+    card = view._drt_card
+    card.lambda_sel.value = "Manual"
+    card.lambda_input.value = "1e-3"
+    card.same_lambda_chk.value = False
+    card.peaks_chk.value = False
+    spec = view.to_plot_spec("drt_overlay", source="workspace")
+    assert spec.kind == "drt_overlay" and spec.spectra.by == "filter" and spec.spectra.filter.mode == "after_discharge"
+    assert spec.analysis["drt"] == {"method": "tr_rbf", "lambda_mode": "manual", "lam": 1e-3, "same_lambda": False}
+    assert spec.display["show_peaks"] is False and ps.parse(ps.to_json(spec)).ok
+    card.lambda_input.value = "oops"
+    with pytest.raises(spec_capture.SpecCaptureError, match="not valid"):
+        view.to_plot_spec("drt_overlay", source="workspace")
+
+
+def test_a_drt_overlay_view_other_than_overlay_is_refused_with_a_reason(project) -> None:
+    view = _view(project)
+    view._drt_card.evo.view_sel.value = "Cascade"
+    with pytest.raises(spec_capture.SpecCaptureError, match="Only the DRT Overlay"):
+        view.to_plot_spec("drt_overlay", source="workspace")
+
+
+def test_opening_a_drt_panel_never_computes_and_offers_the_estimated_compute(project, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kabal.core.analysis import engine
+
+    def _no_compute(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("the DRT engine ran while a panel was drawn")
+
+    monkeypatch.setattr(engine, "run_drt", _no_compute)
+    result = panel_render.render_spec(_drt_spec(), project)
+    assert result.figure is None and result.message is not None and result.message.startswith("Not computed")
+    req = result.compute
+    assert req is not None and req.n_to_compute == 2 and len(req.spectrum_ids) == 2
+    assert req.seconds == pytest.approx(2 * 1.3) and req.button_label == "Compute (≈ 3 s)"  # 2 x the initial 1.3 s per spectrum
+
+
+def test_computing_then_drawing_gives_the_cached_curves_and_records_the_time(project) -> None:
+    from kabal.storage.eis_analysis import EISAnalysisService
+    from kabal.ui.eis_render import compute_drt_for_panel, drt_options_of, kk_options_of
+
+    spec = _drt_spec(drt={"lambda_mode": "gcvtol", "same_lambda": True})
+    first = panel_render.render_spec(spec, project)
+    assert first.compute is not None
+    kind, entries = compute_drt_for_panel(project, first.compute)
+    assert kind == "ok" and len(entries) == 2
+    assert project.get_meta("drt_seconds_samples") == "2" and project.get_drt_seconds_per_spectrum() != 1.3  # measured now
+    drawn = panel_render.render_spec(spec, project)
+    assert drawn.compute is None and drawn.figure is not None, drawn.message
+    cached = EISAnalysisService(project).drt(first.compute.spectrum_ids, kk_options_of(spec), drt_options_of(spec), compute=False)
+    curves = [t for t in drawn.figure.data if t.mode == "lines" and t.name]
+    main = [(list(t.x), list(t.y)) for t in curves if "λ" not in (t.name or "")]
+    for sid, (x, y) in zip(first.compute.spectrum_ids, main[: len(first.compute.spectrum_ids)], strict=False):
+        assert np.allclose(x, cached[sid].result.tau) and np.allclose(y, cached[sid].result.gamma)
+    assert any("λ" in n for n in drawn.notes)  # the λ in use is stated
+
+
+def test_the_running_seconds_per_spectrum(project) -> None:
+    assert project.get_drt_seconds_per_spectrum() == 1.3
+    assert project.record_drt_time(6.0, 3) == pytest.approx(2.0)  # the first measurement replaces the initial value
+    assert project.record_drt_time(4.0, 1) == pytest.approx(2.5)  # the mean over the 4 spectra measured so far
+    assert project.record_drt_time(0.0, 3) == pytest.approx(2.5) and project.record_drt_time(5.0, 0) == pytest.approx(2.5)  # nothing measured
+    assert project.get_drt_seconds_per_spectrum() == pytest.approx(2.5)
+    panel = panel_render.render_spec(_drt_spec(), project)
+    assert panel.compute is not None and panel.compute.seconds == pytest.approx(5.0) and panel.compute.button_label == "Compute (≈ 5 s)"
+
+
+def test_the_compute_button_of_a_dashboard_panel(app) -> None:
+    from kabal.storage.dashboards import DashboardStore
+
+    store = DashboardStore(app.catalog)
+    d = store.create_dashboard("DRT board")
+    panel = store.add_panel(d.dashboard_id, _drt_spec(ids=["EXP-A"]))
+    app.mode_switch.value = "Dashboard"
+    card = app.dashboard_view.cards[panel.panel_id]
+    assert not card.plot.visible and card.message.visible and "Not computed" in card.message.object
+    assert card.compute_btn.visible and card.compute_btn.name.startswith("Compute (≈ ")
+    card.compute_btn.clicks += 1
+    assert card.plot.visible and card.plot.object is not None and not card.compute_btn.visible
+    assert app.catalog.get_meta("drt_seconds_samples") == "2"

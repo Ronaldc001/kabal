@@ -31,9 +31,10 @@ from kabal.core.analysis.eis_select import (
 from kabal.core.linking import extract_filename_metadata, format_base_experiment_label
 from kabal.core.plotspec import PlotSpec
 from kabal.storage.catalog import CatalogManager
-from kabal.storage.eis_analysis import EISAnalysisService, KKOptions
-from kabal.ui.eis_analysis_plots import build_kk_figure
+from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
+from kabal.ui.eis_analysis_plots import NOT_FOUND_NOTE, build_drt_figure, build_kk_figure
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
+from kabal.ui.panel_render import ComputeRequest
 from kabal.ui.plot_style import OKABE_ITO_PALETTE, build_bode_figure, build_nyquist_figure
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,90 @@ def build_spectra_data(
                 item["show_legend"] = True
             items.append(item)
     return items, n_with
+
+
+def drt_options_of(spec: PlotSpec) -> DRTOptions:
+    """The DRT options stored in the spec (``analysis.drt``)."""
+    d = ps.default_analysis(spec.kind).get("drt", {}) | dict(spec.analysis.get("drt", {}))
+    return DRTOptions(lambda_mode=str(d["lambda_mode"]), lam=d.get("lam"), same_lambda=bool(d["same_lambda"]), method=str(d["method"]))
+
+
+def render_drt_overlay(spec: PlotSpec, catalog: CatalogManager, ids: list[str], result: Any) -> None:
+    """The DRT overlay of a spec from the **cache only**: opening a dashboard never starts a computation (a cold run takes tens of
+    seconds). Spectra without a cached result give ``result.compute`` (what the panel's *Compute* button runs) and a message."""
+    from kabal.ui.cycling_render import max_cycle_of, resolve_cycle_filter
+
+    service = EISAnalysisService(catalog)
+    _min_c, max_c = max_cycle_of(catalog, ids)
+    cycle_filter = resolve_cycle_filter(spec.cycles.mode, spec.cycles.one, spec.cycles.pick, max_c)
+    items, n_with = build_spectra_data(spec, catalog, ids, service, list(cycle_filter) if cycle_filter is not None else None)
+    if n_with == 0:
+        result.message = "These experiments have no EIS spectra."
+        return
+    if not items:
+        result.message = "No spectra match this selection."
+        return
+    kk_opts = kk_options_of(spec)
+    d_opts = drt_options_of(spec)
+    sids = [it["spectrum_id"] for it in items]
+    try:
+        entries = service.drt(sids, kk_opts, d_opts, compute=False)
+    except ValueError as exc:
+        result.message = f"The DRT options of this panel are not valid: {exc}"
+        return
+    if len(entries) < len(sids):
+        n_todo = len(sids) - len(entries)
+        seconds = n_todo * catalog.get_drt_seconds_per_spectrum()
+        result.compute = ComputeRequest(sids, kk_opts, d_opts, n_todo, seconds)
+        result.message = f"Not computed · {n_todo} of {len(sids)} spectra to compute"
+        return
+    d = {**ps.default_display(spec.kind), **spec.display}
+    drt_items: list[dict[str, Any]] = []
+    for it in items:
+        entry = entries[it["spectrum_id"]]
+        r = entry.result
+        own = entry.search if entry.search is not None else r
+        drt_items.append(
+            {
+                "label": it["label"], "spectrum_id": it["spectrum_id"], "tau": r.tau, "gamma": r.gamma,
+                "gamma_div10": r.gamma_div10, "gamma_x10": r.gamma_x10, "peaks": r.peaks(),
+                "lambda_not_found": own.lambda_criterion != "manual" and not own.lambda_found,
+                **({"color": it["color"]} if "color" in it else {}),
+            }
+        )  # fmt: skip
+    flagged = [x["label"] for x in drt_items if x["lambda_not_found"]]
+    if flagged:
+        result.notes.append(f"{NOT_FOUND_NOTE} ({'; '.join(flagged)})" if len(drt_items) > 1 else NOT_FOUND_NOTE)
+    first = entries[sids[0]].result
+    if len(sids) > 1 and all(e.result.lambda_criterion == "manual" for e in entries.values()) and d_opts.lambda_mode != "manual":
+        result.notes.append(f"λ = {first.lam:.2g} (median of {len(sids)} optima, one for every spectrum)")
+    elif len(sids) == 1:
+        result.notes.append(f"λ = {first.lam:.2g}")
+    result.figure = build_drt_figure(
+        drt_items,
+        show_sensitivity=bool(d["show_sensitivity"]) and len(drt_items) == 1,
+        show_peaks=bool(d["show_peaks"]),
+        show_grid=bool(d["show_grid"]),
+        uirevision=f"{','.join(ids)}|drt|{','.join(sids)}|{d_opts.lambda_mode}",
+    )
+
+
+def compute_drt_for_panel(catalog: CatalogManager, request: Any) -> tuple[str, Any]:
+    """Run the computation a panel waits for (inside a cancellable busy task) and fold its duration into the project's running
+    seconds per spectrum. Returns ``("ok", entries)``, ``("cancelled", exc)`` or ``("error", message)`` (see ``compute_drt_task``)."""
+    import time
+
+    from kabal.ui.drt_progress import compute_drt_task
+
+    service = EISAnalysisService(catalog)
+    t0 = time.perf_counter()
+    outcome = compute_drt_task(service, list(request.spectrum_ids), request.kk, request.drt, log_name="Dashboard DRT computation")
+    if outcome[0] == "ok":
+        try:
+            catalog.record_drt_time(time.perf_counter() - t0, int(request.n_to_compute))
+        except Exception:
+            logger.exception("Could not record the DRT computation time")
+    return outcome
 
 
 def render_eis_spec(spec: PlotSpec, catalog: CatalogManager, ids: list[str], result: Any, *, is_dashboard: bool = True) -> None:

@@ -30,7 +30,7 @@ from kabal.storage.dashboards import (
     DashboardStore,
     PanelRecord,
 )
-from kabal.ui import panel_render
+from kabal.ui import eis_render, panel_render
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.dashboard_present import PanelOverlay, PresentBridge
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
@@ -116,12 +116,15 @@ class PanelCard:
         on_resize: Callable[[str, int, int], None],
         on_edit: Callable[[str], None] | None = None,
         on_expand: Callable[[str], None] | None = None,
+        on_compute: Callable[[str], None] | None = None,
     ) -> None:
         self.record = record
         self.columns = columns
         self._on_resize = on_resize
         self._on_edit = on_edit
         self._on_expand = on_expand
+        self._on_compute = on_compute
+        self.compute_request: panel_render.ComputeRequest | None = None
         self._suspend = False
 
         self.title_pane = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-panel-title"])
@@ -162,9 +165,15 @@ class PanelCard:
             sizing_mode="stretch_width", css_classes=["kabal-dash-plot-wrapper"], stylesheets=[_PLOT_WRAPPER_CSS],
             styles={"aspect-ratio": self._aspect(), "width": "100%", "position": "relative", "overflow": "hidden"}, margin=0,
         )  # fmt: skip
+        # the DRT panels never compute on open: this button runs the computation (its estimate comes from the project's timings)
+        self.compute_btn = pn.widgets.Button(
+            name="Compute", button_type="primary", visible=False, width=170, margin=(6, 0, 0, 0), css_classes=["kabal-dash-compute"],
+            description="Compute the DRT of the spectra of this panel (results are cached; Cancel keeps what was finished)",
+        )  # fmt: skip
+        self.compute_btn.on_click(lambda _e: self._on_compute(self.record.panel_id) if self._on_compute else None)
         self.footer = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-footer"])
         self.card = pn.Column(
-            header, self.subtitle_pane, self.wrapper, self.footer,
+            header, self.subtitle_pane, self.wrapper, self.compute_btn, self.footer,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel", "kabal-plot-card", f"kabal-dash-kind-{record.kind}"],
             stylesheets=[_CARD_CSS], styles=self._card_styles(), margin=0,
         )  # fmt: skip
@@ -227,6 +236,14 @@ class PanelCard:
             self.skeleton.visible, self.plot.visible, self.message.visible = False, False, True
         notes = "".join(f"<div class='kabal-dash-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
         self.footer.object = _badge_html(result.badges) + notes
+        self.compute_request = result.compute
+        self.compute_btn.visible = result.compute is not None
+        if result.compute is not None:
+            self.compute_btn.name = result.compute.button_label
+
+    def show_note(self, text: str, color: str = "#92400e") -> None:
+        """A line in the footer (what a cancelled or failed computation left)."""
+        self.footer.object = f"<div class='kabal-dash-note' style='font-size:12px; color:{color};'>{html.escape(text)}</div>"
 
 
 class DashboardView:
@@ -358,7 +375,10 @@ class DashboardView:
         panels = self.store.list_panels(active.dashboard_id) if active else []
         self.cards = {}
         self._hide_overlay()
-        cards = [PanelCard(p, active.columns if active else 2, self._resize_panel, self.on_edit_panel, self._expand_panel) for p in panels]
+        cards = [
+            PanelCard(p, active.columns if active else 2, self._resize_panel, self.on_edit_panel, self._expand_panel, self._compute_panel)
+            for p in panels
+        ]
         self.cards = {c.record.panel_id: c for c in cards}
 
         def _layout() -> None:
@@ -433,6 +453,34 @@ class DashboardView:
         result = panel_render.render_record(rec.spec_json, self.catalog, title=rec.title)
         _safe_execute(lambda: card.show_result(result))
 
+    # ------------------------------------------------------------------------------------------------ DRT computation
+
+    def _compute_panel(self, panel_id: str) -> None:
+        """The *Compute* button of a DRT panel: a cancellable busy task with progress; the panel is drawn when it finishes."""
+        card = self.cards.get(panel_id)
+        if card is None or card.compute_request is None or self.catalog is None or get_busy_controller().is_busy:
+            return
+        request, catalog, token = card.compute_request, self.catalog, self._render_token
+
+        def _task() -> tuple[str, Any]:
+            return eis_render.compute_drt_for_panel(catalog, request)
+
+        def _done(outcome: tuple[str, Any]) -> None:
+            kind, payload = outcome
+            if token != self._render_token:
+                return  # another dashboard was shown meanwhile
+            if kind == "ok":
+                self._render_card(card, token)  # the results are cached now: this draws the panel
+                self._changed()
+            elif kind == "cancelled":
+                card.show_note(
+                    f"Cancelled after {payload.done} of {payload.total} spectra. Finished spectra are kept: press Compute to continue."
+                )
+            else:
+                card.show_note(f"The DRT computation failed: {payload}", "#b91c1c")
+
+        run_busy(_task, on_done=_done, label="Computing DRT…", cancellable=True)
+
     # ------------------------------------------------------------------------------------------- Expand and Present
 
     def _expand_panel(self, panel_id: str) -> None:
@@ -476,6 +524,8 @@ class DashboardView:
             title = rec.title or result.title or panel_render.KIND_LABELS.get(result.kind, result.kind)
             notes = "".join(f"<div style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
             footer = _badge_html(result.badges) + notes
+            if result.compute is not None:
+                footer += "<div style='font-size:12px; color:#475569;'>Not computed yet: close this view and press Compute on the panel.</div>"
             _safe_execute(lambda: self.overlay.show(title, result.subtitle, result.figure, result.message, position, total, footer))
 
         run_busy(_render, label="Opening the panel…")

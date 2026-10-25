@@ -73,6 +73,9 @@ from kabal.storage.database import ProjectDatabase
 
 logger = logging.getLogger(__name__)
 
+#: Seconds one DRT spectrum takes before the project has measured its own (middle of the 1.2-1.4 s of Phase 9d Step 0).
+DEFAULT_DRT_SECONDS_PER_SPECTRUM = 1.3
+
 
 def _safe_json_loads(val: Any, default: Any) -> Any:
     """Safely parse a JSON string or return default on decode error or empty."""
@@ -2179,6 +2182,36 @@ class CatalogManager:
         if not value > 0:
             raise ValueError("KK threshold must be positive.")
         self.set_meta("eis_kk_threshold_pct", repr(float(value)))
+
+    def get_drt_seconds_per_spectrum(self) -> float:
+        """Running value of the time one DRT spectrum takes in this project (s), for the "Compute (≈ N s)" estimate.
+
+        Starts at ``DEFAULT_DRT_SECONDS_PER_SPECTRUM`` (the middle of the 1.2-1.4 s measured in Phase 9d Step 0) and follows
+        what the computations of the project really took.
+        """
+        raw = self.get_meta("drt_seconds_per_spectrum")
+        try:
+            val = float(raw) if raw is not None else DEFAULT_DRT_SECONDS_PER_SPECTRUM
+        except ValueError:
+            return DEFAULT_DRT_SECONDS_PER_SPECTRUM
+        return val if val > 0 else DEFAULT_DRT_SECONDS_PER_SPECTRUM
+
+    def record_drt_time(self, seconds: float, n_spectra: int) -> float:
+        """Fold a measured computation (``n_spectra`` computed in ``seconds``) into the running value; returns the new value.
+
+        The running value is the mean over all spectra measured so far in the project (the default counts as no measurement).
+        """
+        if not (seconds > 0 and n_spectra > 0):
+            return self.get_drt_seconds_per_spectrum()
+        try:
+            n_before = int(self.get_meta("drt_seconds_samples") or 0)
+        except ValueError:
+            n_before = 0
+        old = self.get_drt_seconds_per_spectrum() if n_before > 0 else 0.0
+        new = (old * n_before + float(seconds)) / (n_before + n_spectra)
+        self.set_meta("drt_seconds_per_spectrum", repr(new))
+        self.set_meta("drt_seconds_samples", str(n_before + n_spectra))
+        return new
 
     def get_dqdv_settings(self) -> tuple[float, float, int]:
         """The project's dQ/dV settings ``(delta_v_mV, smoothing_window_mV, savgol_order)``; defaults for what is not stored or invalid."""
