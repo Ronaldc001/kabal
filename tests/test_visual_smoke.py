@@ -182,7 +182,7 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
 
     page.locator("button:has-text('Compare')").first.click()
     page.wait_for_timeout(500)
-    expect(page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-compare-controls-card").first).to_be_visible(timeout=10000)
 
 
 def test_visual_smoke_no_overlapping_text_in_data_rows(
@@ -748,42 +748,13 @@ def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
         assert current_plot_box["x"] >= current_card_box["x"] - 2
         assert current_plot_box["x"] + current_plot_box["width"] <= current_card_box["x"] + current_card_box["width"] + 2
 
-    # 2. Compare Dashboard View
+    # 2. Compare One plot (Compare is one plot area)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
-    page.wait_for_timeout(600)
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
-    page.wait_for_selector(".kabal-dashboard-container .kabal-plot-card .js-plotly-plot", timeout=10000)
-    page.wait_for_timeout(600)
-
-    dash_card = page.locator(".kabal-dashboard-container .kabal-plot-card").first
-    expect(dash_card).to_be_visible(timeout=10000)
-    dash_plot = dash_card.locator(".js-plotly-plot").first
-    expect(dash_plot).to_be_visible(timeout=10000)
-
-    dash_plot_box = dash_plot.bounding_box()
-    dash_card_box = dash_card.bounding_box()
-    assert dash_plot_box is not None, "Dashboard plot missing bounding box"
-    assert dash_card_box is not None, "Dashboard card missing bounding box"
-
-    dash_ratio = dash_plot_box["width"] / dash_plot_box["height"]
-    print(f"[MEASURED RATIO] Dashboard plot: {dash_ratio:.4f} (w={dash_plot_box['width']:.1f}, h={dash_plot_box['height']:.1f})")
-    assert abs(dash_ratio - (4.0 / 3.0)) / (4.0 / 3.0) <= 0.05, (
-        f"Dashboard plot aspect ratio {dash_ratio:.3f} outside 4/3 ± 5% (w={dash_plot_box['width']}, h={dash_plot_box['height']})"
-    )
-    assert dash_plot_box["y"] >= dash_card_box["y"] - 2
-    assert dash_plot_box["y"] + dash_plot_box["height"] <= dash_card_box["y"] + dash_card_box["height"] + 2
-    assert dash_plot_box["x"] >= dash_card_box["x"] - 2
-    assert dash_plot_box["x"] + dash_plot_box["width"] <= dash_card_box["x"] + dash_card_box["width"] + 2
-
-    # Save Dashboard screenshot
-    page.screenshot(path=str(screenshots_dir / "app_compare.png"))
-    page.screenshot(path=str(screenshots_dir / "app_compare_dashboard.png"))
-
-    # 3. Compare One Plot View
-    page.locator(".kabal-layout-mode-btn button:has-text('One plot')").first.click()
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
     page.wait_for_timeout(600)
+    page.screenshot(path=str(screenshots_dir / "app_compare.png"))
 
+    # 3. Compare One Plot View
     one_card = page.locator(".kabal-one-plot.kabal-plot-card, .kabal-one-plot .kabal-plot-card").first
     expect(one_card).to_be_visible(timeout=10000)
     one_plot = page.locator(".kabal-one-plot .js-plotly-plot").first
@@ -1559,8 +1530,8 @@ def test_visual_smoke_compare_layout_and_sizing(
     page: Page, app_server: str
 ) -> None:
     """Verify Compare view sizing and layout at 1920x1080 and 1280x800:
-    - One plot 4:3 ±2 % fits without page scroll.
-    - Dashboard 2x2 fits the viewport without page scroll.
+    - The side panel with the controls and the plot area sit side by side.
+    - One plot 4:3 ±3 % fits without page scroll.
     """
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -1578,44 +1549,24 @@ def test_visual_smoke_compare_layout_and_sizing(
     assert checkboxes.count() >= 1
     checkboxes.first.check()
     page.wait_for_timeout(300)
-    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
 
     resolutions = [(1920, 1080), (1280, 800)]
     for width, height in resolutions:
         page.set_viewport_size({"width": width, "height": height})
         page.wait_for_timeout(600)
 
-        # 1. Dashboard 2x2: Verify fits the viewport without page scroll
-        dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first
-        dash_btn.click()
-        page.wait_for_timeout(500)
-        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-        page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
-
-        # Assert no vertical page scroll
-        has_page_scroll = page.evaluate("""() => {
-            return document.documentElement.scrollHeight > (document.documentElement.clientHeight + 5);
-        }""")
-        assert not has_page_scroll, f"Dashboard mode has vertical page scroll at {width}x{height}"
-
-        # Assert 4 cards in Dashboard 2x2 are visible and fit within horizontal bounds
-        cards = page.locator(".kabal-dashboard-card")
-        assert cards.count() == 4, f"Expected 4 dashboard cards, found {cards.count()}"
-        for i in range(4):
-            card = cards.nth(i)
-            expect(card).to_be_visible()
-            box = card.bounding_box()
-            assert box is not None
-            assert box["x"] >= 0, f"Card {i} has negative x: {box} at resolution {width}x{height}"
-            assert (box["x"] + box["width"]) <= width + 5
+        # 1. The side panel is left of the plot area and inside the viewport
+        panel_box = page.locator(".kabal-compare-controls-card").first.bounding_box()
+        region_box = page.locator(".kabal-plots-region").first.bounding_box()
+        assert panel_box is not None and region_box is not None
+        assert panel_box["x"] + panel_box["width"] <= region_box["x"] + 2, f"Side panel overlaps the plot area at {width}x{height}"
+        assert region_box["x"] + region_box["width"] <= width + 2
 
         # 2. One plot: Verify plot uses available space at 4:3 ±2 % without page scroll
-        one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
-        one_plot_btn.click()
-        page.wait_for_timeout(500)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
         page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(500)
 
         has_page_scroll_one = page.evaluate("""() => {
             return document.documentElement.scrollHeight > (document.documentElement.clientHeight + 5);
@@ -1642,7 +1593,7 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     page: Page, app_server: str
 ) -> None:
     """Verify sequence:
-    Experiment -> Compare(Dashboard) -> Experiment -> Compare(Dashboard) -> One plot -> Dashboard
+    Experiment -> Compare -> Experiment -> Compare -> dQ/dV -> Profile
     After EACH step:
     - Every visible plot's bounding box fills >= 90% of its card body width
     - Axis titles are fully visible
@@ -1665,7 +1616,7 @@ def test_visual_smoke_view_switching_and_plot_resizing(
 
 
 
-    def verify_step(expected_mode: str, expected_layout: str = "Dashboard") -> None:
+    def verify_step(expected_mode: str, expected_layout: str = "One plot") -> None:
         page.wait_for_timeout(500)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
@@ -1750,16 +1701,16 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     # Step 1: Experiment (initial)
     verify_step("Experiment")
 
-    # Step 2: Compare (Dashboard)
+    # Step 2: Compare
     page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
     ses_chk = page.locator(".kabal-exp-row:has-text('XCL08') input[type='checkbox']").first
     if not ses_chk.is_checked():
         ses_chk.check()
         page.wait_for_timeout(300)
-    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-    verify_step("Compare", "Dashboard")
+    verify_step("Compare")
 
     # Step 3: Experiment
     page.locator(".kabal-mode-switcher button:has-text('Experiment'), button:has-text('Experiment')").first.click()
@@ -1768,28 +1719,28 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Experiment")
 
-    # Step 4: Compare (Dashboard)
+    # Step 4: Compare
     page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
     ses_chk = page.locator(".kabal-exp-row:has-text('XCL08') input[type='checkbox']").first
     if not ses_chk.is_checked():
         ses_chk.check()
         page.wait_for_timeout(300)
-    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
-    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-    verify_step("Compare", "Dashboard")
-
-    # Step 5: One plot
-    page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-    verify_step("Compare", "One plot")
+    verify_step("Compare")
 
-    # Step 6: Dashboard
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
-    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+    # Step 5: dQ/dV
+    page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click()
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-    verify_step("Compare", "Dashboard")
+    verify_step("Compare")
+
+    # Step 6: Profile
+    page.locator(".kabal-compare-controls-bar button:has-text('Profile')").first.click()
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    verify_step("Compare")
 
 
 def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server: str) -> None:
@@ -1922,7 +1873,7 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
         assert len(clip_issues_exp) == 0, f"Plot SVGs clipped in Experiment view ({width}x{height}): {clip_issues_exp}"
 
         # -------------------------------------------------------------
-        # 2. Compare View (Dashboard)
+        # 2. Compare View (One plot)
         # -------------------------------------------------------------
         page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click()
         page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
@@ -1933,43 +1884,16 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
             page.wait_for_timeout(300)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
+        page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         # Controls strip is visible
         compare_controls = page.locator(".kabal-compare-controls-card").first
         expect(compare_controls).to_be_visible(timeout=5000)
 
-        # Verify Dashboard plots are 4:3 ±3 %
-        dash_plots = page.locator(".kabal-dashboard-card .js-plotly-plot")
-        assert dash_plots.count() == 4, f"Expected 4 dashboard plots, got {dash_plots.count()} at {width}x{height}"
-        for i in range(4):
-            dp_box = dash_plots.nth(i).bounding_box()
-            assert dp_box is not None
-            dash_ratio = dp_box["width"] / dp_box["height"]
-            target_ratio = 4.0 / 3.0
-            diff = abs(dash_ratio - target_ratio) / target_ratio
-            assert diff <= 0.03, (
-                f"Dashboard plot {i} aspect ratio {dash_ratio:.3f} deviates by {diff*100:.1f}% from 4:3 at {width}x{height}"
-            )
-
-        # Scroll check if content exceeds viewport
-        comp_plots_region = page.locator(".kabal-plots-region").first
-        can_scroll = comp_plots_region.evaluate("el => el.scrollHeight > el.clientHeight")
-        if can_scroll:
-            comp_plots_region.hover()
-            page.mouse.wheel(0, 1000)
-            page.wait_for_timeout(300)
-            c_scroll = comp_plots_region.evaluate("el => el.scrollTop")
-            assert c_scroll > 0, f"Expected scrollTop > 0 in Compare Dashboard ({width}x{height})"
-
-        clip_issues_dash = page.evaluate(clipping_check_js)
-        assert len(clip_issues_dash) == 0, f"Plot SVGs clipped in Compare Dashboard ({width}x{height}): {clip_issues_dash}"
-
         # -------------------------------------------------------------
-        # 3. Compare View (One plot)
+        # 3. Compare View: the settled One plot
         # -------------------------------------------------------------
-        page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
         page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
         visual_wait.idle(page)  # busy start, busy end, plots quiet: the ticks below are read from the settled plot
 
@@ -2014,9 +1938,13 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
                 const isPlotOrTick = el.closest('.js-plotly-plot') !== null || ['text', 'tspan', 'svg', 'g', 'rect'].includes(el.tagName.toLowerCase());
                 return { covered: isOverlay || !isPlotOrTick, tag: el.tagName, cls: el.className };
             }""", [cx, cy])
+            if covered_info["covered"]:  # keep what the browser showed: the evidence for a failing check
+                Path("test-artifacts").mkdir(exist_ok=True)
+                page.screenshot(path="test-artifacts/compare_tick_covered_failure.png")
             assert not covered_info["covered"], f"Tick {i} at ({cx}, {cy}) is covered by {covered_info['tag']}.{covered_info['cls']} at {width}x{height}"
 
         # Scroll check if content exceeds viewport
+        comp_plots_region = page.locator(".kabal-plots-region").first
         can_scroll_one = comp_plots_region.evaluate("el => el.scrollHeight > el.clientHeight")
         if can_scroll_one:
             comp_plots_region.hover()
@@ -2030,15 +1958,11 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
 
 
 @pytest.mark.visual
-def test_visual_smoke_compare_dashboard_native_grid_layout(
+def test_visual_smoke_compare_one_plot_with_one_and_three_experiments(
     page: Page, app_server: str
 ) -> None:
-    """Verify Dashboard with 1 and 3 experiments at 1903x960 and 1280x720:
-    - After switching Experiment -> Compare -> Dashboard
-    - Assert no two plot cards' bounding boxes intersect
-    - Assert each bottom-row card top >= top-row card bottom + gap
-    - Assert every plot is 4:3 ±3 %
-    """
+    """Verify the Compare plot with 1 and 3 experiments at 1903x960 and 1280x720: the plot is 4:3 ±3 %, the side panel and
+    the plot area do not overlap and the page does not scroll sideways."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
@@ -2054,16 +1978,15 @@ def test_visual_smoke_compare_dashboard_native_grid_layout(
         page.wait_for_timeout(300)
 
         for n_exp in [1, 3]:
-            # 1. Switch to Compare -> Dashboard
             comp_btn = page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first
             comp_btn.click()
             page.wait_for_timeout(300)
             page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
 
-            # 2. Configure checkbox selection (uncheck all, check first n_exp)
+            # configure the checkbox selection (uncheck all, check the first n_exp)
             for idx in range(total_chk):
                 chk = checkboxes.nth(idx)
-                should_check = (idx < n_exp)
+                should_check = idx < n_exp
                 if chk.is_checked() != should_check:
                     if should_check:
                         chk.check()
@@ -2071,61 +1994,17 @@ def test_visual_smoke_compare_dashboard_native_grid_layout(
                         chk.uncheck()
                     page.wait_for_timeout(100)
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+            page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+            page.wait_for_timeout(500)
 
-            dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first
-            dash_btn.click()
-            page.wait_for_timeout(300)
-            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-            page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
-
-            # 4. Assert 4 dashboard cards exist and are visible
-            cards = page.locator(".kabal-dashboard-card")
-            assert cards.count() == 4, f"Expected 4 dashboard cards at {width}x{height} with {n_exp} exps, got {cards.count()}"
-
-            boxes = []
-            for i in range(4):
-                card = cards.nth(i)
-                expect(card).to_be_visible()
-                b = card.bounding_box()
-                assert b is not None, f"Card {i} missing bounding box at {width}x{height} with {n_exp} exps"
-                boxes.append(b)
-
-            # 5. Assert no two plot cards' bounding boxes intersect
-            for i in range(4):
-                for j in range(i + 1, 4):
-                    b1 = boxes[i]
-                    b2 = boxes[j]
-                    x_overlap = not (b1["x"] + b1["width"] <= b2["x"] + 1 or b2["x"] + b2["width"] <= b1["x"] + 1)
-                    y_overlap = not (b1["y"] + b1["height"] <= b2["y"] + 1 or b2["y"] + b2["height"] <= b1["y"] + 1)
-                    assert not (x_overlap and y_overlap), (
-                        f"Cards {i} and {j} overlap at {width}x{height} with {n_exp} exps:\n"
-                        f"card {i} = {b1}\ncard {j} = {b2}"
-                    )
-
-            # 6. Assert each bottom-row card top >= top-row card bottom + gap (gap=14px, allow 2px subpixel)
-            # Row 1: Card 0 (top-left) and Card 1 (top-right)
-            # Row 2: Card 2 (bottom-left) and Card 3 (bottom-right)
-            assert boxes[2]["y"] >= boxes[0]["y"] + boxes[0]["height"] + 12, (
-                f"Bottom-left card 2 top ({boxes[2]['y']}) < top-left card 0 bottom ({boxes[0]['y'] + boxes[0]['height']}) + gap "
-                f"at {width}x{height} with {n_exp} exps"
-            )
-            assert boxes[3]["y"] >= boxes[1]["y"] + boxes[1]["height"] + 12, (
-                f"Bottom-right card 3 top ({boxes[3]['y']}) < top-right card 1 bottom ({boxes[1]['y'] + boxes[1]['height']}) + gap "
-                f"at {width}x{height} with {n_exp} exps"
-            )
-
-            # 7. Assert every plot is 4:3 ±3 %
-            plot_wrappers = page.locator(".kabal-dashboard-plot-wrapper")
-            assert plot_wrappers.count() == 4, f"Expected 4 plot wrappers, got {plot_wrappers.count()}"
-            for idx in range(4):
-                pw_box = plot_wrappers.nth(idx).bounding_box()
-                assert pw_box is not None
-                plot_ratio = pw_box["width"] / pw_box["height"]
-                rel_diff = abs(plot_ratio - (4.0 / 3.0)) / (4.0 / 3.0)
-                assert rel_diff <= 0.03, (
-                    f"Dashboard plot {idx} aspect ratio {plot_ratio:.3f} deviates by {rel_diff*100:.1f}% "
-                    f"from 4:3 at {width}x{height} with {n_exp} exps (box: {pw_box})"
-                )
+            panel_box = page.locator(".kabal-compare-controls-card").first.bounding_box()
+            wrapper_box = page.locator(".kabal-one-plot-wrapper").first.bounding_box()
+            assert panel_box is not None and wrapper_box is not None
+            assert panel_box["x"] + panel_box["width"] <= wrapper_box["x"] + 2, f"Side panel overlaps the plot at {width}x{height}, {n_exp} exps"
+            assert wrapper_box["x"] + wrapper_box["width"] <= width + 2
+            ratio = wrapper_box["width"] / wrapper_box["height"]
+            assert abs(ratio - 4.0 / 3.0) / (4.0 / 3.0) <= 0.03, f"One plot ratio {ratio:.3f} at {width}x{height} with {n_exp} exps"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), f"Horizontal page scroll at {width}x{height}"
 
 
 @pytest.mark.visual
@@ -2133,7 +2012,7 @@ def test_visual_smoke_auto_legend_placement(
     page: Page, app_server: str
 ) -> None:
     """Verify that auto legend placement prevents legends from covering curves
-    and tick labels in Experiment, Compare One plot, and Compare Dashboard."""
+    and tick labels in Experiment and Compare One plot."""
     visual_wait.install(page)
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -2275,45 +2154,23 @@ def test_visual_smoke_auto_legend_placement(
             chk.check()
             visual_wait.idle(page)
 
-    one_plot_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
-    one_plot_btn.click()
-    visual_wait.idle(page)
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
-
-    issues_one = page.evaluate(check_overlap_js)
-    assert len(issues_one) == 0, f"Legend overlaps found in Compare One plot: {issues_one}"
-
-    # 3. Compare Dashboard
-    dash_btn = page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first
-    dash_btn.click()
     visual_wait.idle(page)
-    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=10000)
 
-    issues_dash = page.evaluate(check_overlap_js)
-    if issues_dash:
-        info = page.evaluate("""() => {
-            const deep = (root, sel) => { const res = []; const walk = (r) => { for (const el of r.querySelectorAll(sel)) res.push(el);
-                for (const el of r.querySelectorAll('*')) { if (el.shadowRoot) walk(el.shadowRoot); } }; walk(root); return res; };
-            return deep(document, '.js-plotly-plot').map((gd, i) => {
-                const l = gd.querySelector('.legend'); const r = l ? l.getBoundingClientRect() : null;
-                const g = gd.getBoundingClientRect();
-                return { i, visible: gd.offsetParent !== null, plot: [Math.round(g.left), Math.round(g.top), Math.round(g.width), Math.round(g.height)],
-                         legend: r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] : null,
-                         traces: (gd.data || []).map(t => t.name).slice(0, 6), ytitle: gd.layout && gd.layout.yaxis && gd.layout.yaxis.title ? gd.layout.yaxis.title.text : null,
-                         legendLayout: gd.layout && gd.layout.legend ? { x: gd.layout.legend.x, y: gd.layout.legend.y, xanchor: gd.layout.legend.xanchor, yanchor: gd.layout.legend.yanchor } : null };
-            });
-        }""")
-        issues_dash = [*issues_dash, f"plots: {info}"]  # which plots exist, their legend boxes and traces: the evidence
-    if issues_dash:  # keep what the browser showed: the evidence for a failing overlap check
-        Path("test-artifacts").mkdir(exist_ok=True)
-        page.screenshot(path="test-artifacts/legend_overlap_dashboard_failure.png")
-    assert len(issues_dash) == 0, f"Legend overlaps found in Compare Dashboard: {issues_dash}"
+    # every plot type of the Compare side panel
+    for label in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
+        page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+        visual_wait.idle(page)
+        page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
+        issues_one = page.evaluate(check_overlap_js)
+        assert len(issues_one) == 0, f"Legend overlaps found in Compare One plot ({label}): {issues_one}"
+
 
 
 def test_visual_compare_selection_sync_and_toggle_fit(
     page: Page, app_server: str
 ) -> None:
-    """Verify selection sync, checkbox visibility only in Compare, clear on leave, and layout toggle fit."""
+    """Verify selection sync, checkbox visibility only in Compare, clear on leave, and the side panel fit."""
     page.set_viewport_size({"width": 1903, "height": 960})
     page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -2392,21 +2249,14 @@ def test_visual_compare_selection_sync_and_toggle_fit(
     page.wait_for_timeout(400)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-    # 10. Verify "One plot | Dashboard" toggle fits fully inside viewport at 1903 px
-    toggle = page.locator(".kabal-layout-mode-btn").first
-    expect(toggle).to_be_visible()
-    box = toggle.bounding_box()
-    assert box is not None, "Toggle missing bounding box"
-    viewport_width = 1903
-    right_edge = box["x"] + box["width"]
-    assert box["x"] >= 0, f"Toggle left edge {box['x']} is outside left boundary"
-    assert right_edge <= viewport_width, (
-        f"Toggle right edge {right_edge:.1f}px overflows 1903px viewport by {right_edge - viewport_width:.1f}px"
-    )
-    # Ensure comfortable margin inside viewport (at least 15px)
-    assert viewport_width - right_edge >= 15.0, (
-        f"Toggle right edge {right_edge:.1f}px has insufficient margin to viewport {viewport_width}px"
-    )
+    # 10. Verify the side panel with the controls fits fully inside the viewport at 1903 px
+    panel = page.locator(".kabal-compare-controls-card").first
+    expect(panel).to_be_visible()
+    box = panel.bounding_box()
+    assert box is not None, "Side panel missing bounding box"
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 1903
+    bar_box = page.locator(".kabal-compare-controls-bar").first.bounding_box()
+    assert bar_box is not None and bar_box["x"] + bar_box["width"] <= box["x"] + box["width"] + 1, "Controls overflow the side panel"
 
 
 def test_visual_compact_then_switch_experiments_no_error_toast(
@@ -2943,14 +2793,8 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
                 page.wait_for_timeout(100)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # In Dashboard mode, Nyquist card is visible
-        dash_eis_card = page.locator(".kabal-dashboard-card:has-text('Electrochemical Impedance')").first
-        expect(dash_eis_card).to_be_visible(timeout=10000)
-
-        # Switch to One plot mode and verify Nyquist plot option
-        one_btn = page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first
-        one_btn.click()
-        page.wait_for_timeout(300)
+        # The plot types offer Nyquist when the selection has spectra
+        page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         nyquist_tab = page.locator("button:has-text('Nyquist')").first

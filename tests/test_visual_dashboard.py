@@ -307,20 +307,20 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
     assert "Cell A profile" in _deep_text(page, ".kabal-dash-panel >> nth=0")
     page.screenshot(path=str(ARTIFACTS / "dashboard_added.png"))
 
-    # Edit: the Experiment view opens with the panel's state and an edit banner
+    # Edit: the expanded view of the card opens with the panel's state and the edit box in its side panel
     page.locator(".kabal-dash-edit button").first.click()
-    page.wait_for_selector(".kabal-edit-banner", state="visible", timeout=15000)
+    page.wait_for_selector(".kabal-expanded-edit-box", state="visible", timeout=15000)
     visual_wait.idle(page)
-    assert "Editing panel" in _deep_text(page, ".kabal-edit-banner") and "Cell A profile" in _deep_text(page, ".kabal-edit-banner")
-    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    assert "Editing panel" in _deep_text(page, ".kabal-expanded-edit-box") and "Cell A profile" in _deep_text(page, ".kabal-expanded-edit-box")
+    page.wait_for_selector(".kabal-expanded-plot-area .js-plotly-plot", timeout=15000)
     page.screenshot(path=str(ARTIFACTS / "dashboard_edit_banner.png"))
-    page.locator(".kabal-exp-controls-bar button:has-text('One')").first.click()  # Cycles: One
+    page.locator(".kabal-expanded-side-panel button:has-text('One')").first.click()  # Cycles: One
     visual_wait.idle(page)
-    page.locator(".kabal-edit-update button").first.click()
+    page.locator(".kabal-expanded-edit-update button").first.click()
     page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
     visual_wait.idle(page)
     _drawn(page, 1)
-    assert _deep_text(page, ".kabal-edit-banner").strip() == "" or not page.locator(".kabal-edit-banner").first.is_visible()
+    assert not page.locator(".kabal-edit-banner").first.is_visible()
     assert "cycle 1" in _deep_text(page, ".kabal-dash-panel >> nth=0")  # the panel now shows one cycle
     page.screenshot(path=str(ARTIFACTS / "dashboard_updated.png"))
 
@@ -339,17 +339,12 @@ def test_visual_compare_cards_and_one_plot_have_a_star(page: Page, empty_server:
     visual_wait.idle(page)
     page.locator(".kabal-exp-row input[type='checkbox']").nth(1).check()
     visual_wait.idle(page)
-    page.wait_for_selector(".kabal-dashboard-card .js-plotly-plot", timeout=20000)
-    assert page.locator(".kabal-dashboard-card .kabal-star-btn button").count() >= 4
-    first = page.locator(".kabal-dashboard-card .kabal-star-btn button").first
-    expect(first).to_be_visible()
-    card = page.locator(".kabal-dashboard-card").first
-    sb, eb, cb = first.bounding_box(), card.locator("button:has-text('Expand')").first.bounding_box(), card.bounding_box()
-    assert sb and eb and cb and sb["x"] + sb["width"] <= eb["x"] + 1 and sb["x"] >= cb["x"]
-    page.locator(".kabal-layout-mode-btn button:has-text('One plot')").first.click()
-    visual_wait.idle(page)
-    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=15000)
-    one_star = page.locator(".kabal-controls-card .kabal-star-btn button, .kabal-star-btn button:visible").first
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
+    one_star = page.locator(".kabal-compare-controls-card .kabal-star-btn button").first
     expect(one_star).to_be_visible()
-    first_dash = page.locator(".kabal-dashboard-container .kabal-star-btn button")
-    assert first_dash.count() == 0 or not first_dash.first.is_visible()  # the Dashboard layout's stars are hidden in One plot
+    panel = page.locator(".kabal-compare-controls-card").first.bounding_box()
+    sb = one_star.bounding_box()
+    assert sb and panel and sb["x"] >= panel["x"] and sb["x"] + sb["width"] <= panel["x"] + panel["width"]  # inside the side panel
+    page.locator(".kabal-compare-controls-bar button:has-text('Retention')").first.click()
+    visual_wait.idle(page)
+    expect(one_star).to_be_visible()

@@ -119,7 +119,7 @@ def _wait_idle(page: Page) -> None:
 
 #: Plotly figure facts + clipping checks read from the DOM (axis titles and plot inside the wrapper).
 _FIG_JS = """(gd) => {
-    const wrapCls = ['kabal-eis-wrapper', 'kabal-dashboard-plot-wrapper', 'kabal-expanded-plot-wrapper', 'kabal-eis-ws-wrapper'];
+    const wrapCls = ['kabal-eis-wrapper', 'kabal-dashboard-plot-wrapper', 'kabal-one-plot-wrapper', 'kabal-expanded-plot-wrapper', 'kabal-eis-ws-wrapper'];
     let wrap = null, el = gd, hops = 0;
     while (el && !wrap && hops++ < 60) {
         if (el.classList && wrapCls.some(c => el.classList.contains(c))) wrap = el;
@@ -508,7 +508,7 @@ def test_visual_drt_tab_peaks_top_axis_and_criterion(page: Page, drt_server: str
 
 
 def test_visual_compare_drt_overlay(page: Page, drt_server: str) -> None:
-    """Compare dashboard: DRT overlay of two experiments, one lambda, colours per experiment."""
+    """Compare DRT plot: overlay of two experiments, one lambda, colours per experiment."""
     _big_viewport(page)
     page.goto(drt_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -522,15 +522,15 @@ def test_visual_compare_drt_overlay(page: Page, drt_server: str) -> None:
             checkboxes.nth(i).check()
             page.wait_for_timeout(100)
     _wait_idle(page)
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
+    page.locator(".kabal-compare-main-container button:has-text('DRT')").first.click()
     _wait_idle(page)
 
-    card = page.locator(".kabal-compare-drt-card").first
+    card = page.locator(".kabal-one-drt-card").first
     expect(card).to_be_visible(timeout=10000)
     card.locator("button:has-text('Compute DRT')").first.click()
-    page.wait_for_selector(".kabal-compare-drt-card .js-plotly-plot", timeout=20000)
+    page.wait_for_selector(".kabal-compare-main-container .js-plotly-plot", timeout=20000)
     _wait_idle(page)
-    plot = card.locator(".js-plotly-plot").first
+    plot = page.locator(".kabal-one-plot .js-plotly-plot").first
     expect(plot).to_be_visible()
     info = plot.evaluate(_FIG_JS)
     colors = plot.evaluate(
@@ -543,7 +543,7 @@ def test_visual_compare_drt_overlay(page: Page, drt_server: str) -> None:
     assert info["legendInside"] and not info["legendOverlapsTopAxis"] and not info["legendCoversPlot"], info
     _see(card, "median of 4 optima")
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    card.screenshot(path=str(ARTIFACTS / "drt_compare.png"))
+    page.locator(".kabal-one-plot-card").first.screenshot(path=str(ARTIFACTS / "drt_compare.png"))
 
 
 _DEEP = """
@@ -569,15 +569,9 @@ def _open_compare_with_all_experiments(page: Page, url: str) -> None:
 
 
 def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_server: str) -> None:
-    """Compare 'One plot': Nyquist, Bode and DRT overlays (same spectra, one lambda); the Dashboard card is kept."""
+    """Compare plot types: Nyquist, Bode and DRT overlays (same spectra, one lambda)."""
     _big_viewport(page)
     _open_compare_with_all_experiments(page, drt_server)
-    # the Dashboard keeps its DRT card until Phase 10
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
-    _wait_idle(page)
-    expect(page.locator(".kabal-compare-drt-card").first).to_be_visible(timeout=10000)
-
-    page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
     _wait_idle(page)
     region = page.locator(".kabal-compare-main-container").first
     for name in ("Nyquist", "Bode", "DRT"):

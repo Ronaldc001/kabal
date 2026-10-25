@@ -107,7 +107,6 @@ def _round(page: Page, url: str, marks: _Marks, tag: str) -> None:
             page.wait_for_timeout(100)
     _wait_idle(page)
     marks.mark(f"{tag}: Compare, select both experiments")
-    page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
     _wait_idle(page)
     page.locator(".kabal-compare-main-container button:has-text('DRT')").first.click()
     _wait_idle(page)

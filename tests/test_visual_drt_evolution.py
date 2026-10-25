@@ -352,7 +352,6 @@ def test_visual_tracking_before_cycling_as_cycle_zero(page: Page, evo_server: st
 def _compare_drt(page: Page, url: str) -> Any:
     page.set_viewport_size({"width": 1903, "height": 960})
     _open_compare_with_all_experiments(page, url)
-    page.locator(".kabal-layout-mode-btn button:has-text('One plot'), button:has-text('One plot')").first.click()
     _wait_idle(page)
     region = page.locator(".kabal-compare-main-container").first
     region.locator("button:has-text('DRT')").first.click()
@@ -482,8 +481,7 @@ def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None
     _wait_idle(page)
     per = _wait_for(page, lambda: plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t && t.includes('Cell EVO'))") or None, "per experiment")
     assert any("Cell EVO A" in t for t in per) and any("Cell EVO B" in t for t in per)
-    # the Dashboard card keeps the plain overlay
-    page.locator(".kabal-layout-mode-btn button:has-text('Dashboard')").first.click()
+    # another plot type hands the DRT controls back: the DRT card of the One plot is hidden
+    page.locator(".kabal-compare-main-container button:has-text('Nyquist')").first.click()
     _wait_idle(page)
-    expect(page.locator(".kabal-compare-drt-card").first).to_be_visible()
-    assert page.locator(".kabal-compare-drt-card .kabal-evo-controls").first.is_hidden()
+    assert page.locator(".kabal-one-drt-card").first.is_hidden()

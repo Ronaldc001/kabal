@@ -392,7 +392,7 @@ PLOTS_REGION_CSS = """
   display: flex !important;
   flex-direction: column !important;
   gap: 14px !important;
-  padding: 0 28px 16px 28px !important;
+  padding: 12px 28px 16px 28px !important;
   box-sizing: border-box !important;
 }
 """
@@ -406,29 +406,65 @@ COMPARE_MAIN_CONTAINER_CSS = """
   max-height: 100% !important;
   overflow: hidden !important;
   display: flex !important;
-  flex-direction: column !important;
+  flex-direction: row !important;
   box-sizing: border-box !important;
 }
 """
 
 COMPARE_CONTROLS_CARD_CSS = """
 :host, :host(.kabal-compare-controls-card), .kabal-compare-controls-card {
-  width: calc(100% - 56px) !important;
-  max-width: calc(100% - 56px) !important;
+  width: 300px !important;
+  min-width: 280px !important;
+  max-width: 320px !important;
   box-sizing: border-box !important;
-  overflow: hidden !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
 }
 :host(.kabal-compare-top-bar), .kabal-compare-top-bar {
   display: flex !important;
   flex-direction: row !important;
-  justify-content: space-between !important;
-  align-items: center !important;
   width: 100% !important;
   box-sizing: border-box !important;
 }
-:host(.kabal-layout-mode-btn), .kabal-layout-mode-btn {
-  margin-left: auto !important;
-  flex-shrink: 0 !important;
+"""
+
+#: Plot-type buttons stacked in the side panel (seven types with spectra).
+VERTICAL_TOGGLE_GROUP_CSS = """
+.bk-btn-group {
+    display: flex !important;
+    flex-direction: column !important;
+    border-radius: 6px !important;
+    overflow: hidden !important;
+    height: auto !important;
+    width: 100% !important;
+}
+.bk-btn-group .bk-btn,
+.bk-btn-group button {
+    background-color: #ffffff !important;
+    color: #475569 !important;
+    border: 1px solid #d1d5db !important;
+    font-weight: 500 !important;
+    font-size: 13px !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    padding: 2px 10px !important;
+    box-shadow: none !important;
+    line-height: 24px !important;
+    cursor: pointer !important;
+    width: 100% !important;
+    text-align: left !important;
+}
+.bk-btn-group .bk-btn:hover:not(.bk-active),
+.bk-btn-group button:hover:not(.bk-active) {
+    background-color: #f1f5f9 !important;
+    color: #1e293b !important;
+}
+.bk-btn-group .bk-btn.bk-active,
+.bk-btn-group button.bk-active {
+    background-color: #1f3a5f !important;
+    border-color: #1f3a5f !important;
+    color: #ffffff !important;
+    font-weight: 600 !important;
 }
 """
 
@@ -536,7 +572,8 @@ class CompareView:
         self._chips_bar = pn.FlexBox(
             styles={
                 "align-items": "center",
-                "gap": "8px",
+                "flex-wrap": "wrap",
+                "gap": "6px 8px",
                 "flex": "1 1 auto",
                 "min-width": "0",
             },
@@ -549,7 +586,6 @@ class CompareView:
             css_classes=["kabal-compare-top-bar"],
             styles={
                 "display": "flex",
-                "justify-content": "space-between",
                 "align-items": "center",
                 "background": "transparent",
                 "border": "none",
@@ -563,15 +599,19 @@ class CompareView:
 
         # Shared controls bar (Row 2: cycles | direction | units | plot type | shape | export icon)
         self._shared_controls_bar = pn.FlexBox(
+            flex_direction="column",
+            flex_wrap="nowrap",
+            align_items="stretch",
             css_classes=["kabal-compare-controls-bar"],
             styles={
                 "background": "transparent",
                 "border": "none",
                 "border-top": "1px solid #f1f0eb",
-                "padding-top": "6px",
-                "align-items": "center",
-                "flex-wrap": "wrap",
-                "gap": "10px",
+                "padding-top": "10px",
+                "flex-direction": "column",
+                "align-items": "stretch",
+                "flex-wrap": "nowrap",
+                "gap": "6px",
                 "box-sizing": "border-box",
                 "width": "100%",
                 "min-height": "32px",
@@ -579,23 +619,24 @@ class CompareView:
             margin=0,
         )
 
-        # Single card surface containing chips + shared controls (never scrolls, max 2 low rows ~32px)
+        # The side panel (like the side panel of the expanded Experiment plot): chips and shared controls, one under the other
         self._controls_card = pn.Column(
             self._top_bar,
             self._shared_controls_bar,
-            sizing_mode="stretch_width",
-            margin=(0, 28, 0, 28),
+            margin=0,
             css_classes=["kabal-compare-controls-card"],
             stylesheets=[COMPARE_CONTROLS_CARD_CSS],
             styles={
-                "flex": "0 0 auto",
+                "flex": "0 0 300px",
                 "background": "#ffffff",
-                "border": "1px solid #e3e1dc",
-                "border-radius": "12px",
-                "padding": "6px 14px",
+                "border-right": "1px solid #e3e1dc",
+                "padding": "12px 16px 12px 16px",
                 "box-sizing": "border-box",
-                "width": "calc(100% - 56px)",
-                "gap": "4px",
+                "width": "300px",
+                "height": "100%",
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "gap": "8px",
             },
         )
 
@@ -649,7 +690,7 @@ class CompareView:
                 "display": "flex",
                 "flex-direction": "column",
                 "gap": "10px",
-                "padding": "0 28px 16px 28px",
+                "padding": "12px 28px 16px 28px",
                 "box-sizing": "border-box",
             },
         )
@@ -657,7 +698,7 @@ class CompareView:
         # Main view: flex column with two rows:
         # (a) controls card (flex: 0 0 auto, never scrolls)
         # (b) plots region (flex: 1 1 auto, min-height: 0, fits remaining viewport)
-        self._main_column = pn.Column(
+        self._main_column = pn.Row(
             self._controls_card,
             self._plots_region,
             sizing_mode="stretch_both",
@@ -665,14 +706,14 @@ class CompareView:
             stylesheets=[COMPARE_MAIN_CONTAINER_CSS],
             styles={
                 "display": "flex",
-                "flex-direction": "column",
+                "flex-direction": "row",
                 "height": "100%",
                 "min-height": "0",
                 "overflow": "hidden",
                 "width": "100%",
                 "box-sizing": "border-box",
-                "padding": "12px 0 0 0",
-                "gap": "10px",
+                "padding": "0",
+                "gap": "0",
             },
         )
 
@@ -849,7 +890,7 @@ class CompareView:
             exp_label = self._format_experiment_name(exp, exp_id)
 
             chip_html = (
-                f"<span style='display:inline-flex; align-items:center; gap:8px; font-size:14px; max-width:260px;' title='{exp_label}'>"
+                f"<span style='display:inline-flex; align-items:center; gap:8px; font-size:14px; max-width:180px;' title='{exp_label}'>"
                 f"<span style='width:10px; height:10px; border-radius:50%; background-color:{color}; flex-shrink:0;'></span>"
                 f"<span style='font-weight:500; color:#1c1d1f; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;'>{exp_label}</span>"
                 f"</span>"
@@ -1044,9 +1085,9 @@ class CompareView:
             options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
             value=self.active_one_plot_type,
             button_type="default",
-            width=470,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
+            orientation="vertical",
+            sizing_mode="stretch_width",
+            stylesheets=[VERTICAL_TOGGLE_GROUP_CSS],
         )
 
         def on_one_plot_select(event: Any) -> None:
@@ -1181,17 +1222,26 @@ class CompareView:
         )
         self._one_star.set_visible(False)
 
+        def _label(text: str) -> pn.pane.HTML:
+            return pn.pane.HTML(f"<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>{text}</div>", margin=(6, 0, 0, 0))
+
+        for w in (self._cycle_mode_btn, self._pick_input, self._direction_mode_btn, self._unit_mode_btn, self._one_plot_selector, self._shape_mode_btn):
+            w.margin = (0, 0, 0, 0)  # the side panel's own padding aligns them
         self._shared_controls_bar.clear()
         self._shared_controls_bar.extend([
+            _label("Cycles"),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
+            _label("Direction"),
             self._direction_mode_btn,
+            _label("Units"),
             self._unit_mode_btn,
+            _label("Plot"),
             self._one_plot_selector,
-            self._one_star.widget,
+            _label("Shape"),
             self._shape_mode_btn,
-            self._export_icon_btn,
+            pn.Row(self._one_star.widget, self._export_icon_btn, margin=0, styles={"gap": "8px", "align-items": "center"}),
         ])
 
     def _update_cycle_stepper_visibility(self) -> None:
