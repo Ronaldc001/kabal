@@ -159,8 +159,8 @@ def test_unreadable_and_unsupported_specs_never_raise(project) -> None:
     assert newer.figure is None and "newer Kabal" in (newer.message or "") and newer.kind == "profile"
     unknown = panel_render.render_record('{"spec_version": 1, "kind": "polar", "experiments": [{"id": "EXP-A"}]}', project)
     assert unknown.figure is None and "unsupported plot type" in (unknown.message or "")
-    eis = panel_render.render_spec(ps.default_spec("nyquist", ["EXP-A"]), project)
-    assert eis.figure is None and "not available in dashboards yet" in (eis.message or "")
+    drt = panel_render.render_spec(ps.default_spec("drt_overlay", ["EXP-A"]), project)  # the DRT kinds follow in step 10.7
+    assert drt.figure is None and "not available in dashboards yet" in (drt.message or "")
 
 
 def test_render_record_applies_the_title_column(project) -> None:
@@ -212,7 +212,7 @@ def test_engine_badge_only_for_eis_kinds(project, monkeypatch: pytest.MonkeyPatc
     monkeypatch.undo()
     nyq = ps.PlotSpec(**{**nyq.__dict__, "provenance": panel_render.current_provenance(project, IDS)})
     monkeypatch.setattr(panel_render, "ENGINE_VERSION", "9.9")
-    res = panel_render.render_spec(nyq, project)  # (the nyquist figure itself arrives in step 10.6)
+    res = panel_render.render_spec(nyq, project)
     assert [b.text for b in res.badges] == ["recomputed with engine v9.9"]
 
 

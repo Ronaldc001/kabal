@@ -13,11 +13,14 @@ from typing import Any
 import panel as pn
 
 from kabal.core.analysis.eis_select import FILTERS, SpectrumFilter, filter_spectra, match_text
+from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 TABS = ["Nyquist", "Bode", "KK", "DRT"]
+#: The PlotSpec kind of each tab ("drt_overlay" has no dashboard renderer yet: its star is disabled with that reason).
+_KIND_OF_TAB = {"Nyquist": "nyquist", "Bode": "bode", "KK": "kk", "DRT": "drt_overlay"}
 
 #: Square plot: min(available width, available height); 360 px = side panel + paddings, 92 px = tab bar + paddings.
 EIS_WS_PLOT_SIDE = "min(calc(100vw - 360px), calc(100vh - 92px))"
@@ -116,6 +119,9 @@ class EISWorkspace:
             css_classes=["kabal-expanded-close-btn", "kabal-btn-secondary"], styles={"font-weight": "600", "width": "100%"},
         )  # fmt: skip
         self.close_btn.on_click(lambda _e: v.collapse_expanded_plot())
+        # ☆ of the plot of the active tab (the DRT tab has no dashboard recipe yet: the star says so)
+        self.star = StarButton(lambda with_prov: v.to_plot_spec(_KIND_OF_TAB[self.tab], with_prov, source="workspace"), lambda: v.dashboard_hooks)
+        v._star_buttons.append(self.star)
         self.title = pn.pane.HTML(
             "<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f;'>EIS workspace</h3>",
             sizing_mode="stretch_width", margin=0,
@@ -251,7 +257,8 @@ class EISWorkspace:
         self.sections = {"Nyquist": self.section_nyquist, "Bode": self.section_bode, "KK": self.section_kk, "DRT": self.section_drt}
 
         side = pn.Column(
-            self.close_btn, self.title, divider, self.shared_box,
+            pn.Row(self.close_btn, self.star.widget, sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px"}),
+            self.title, divider, self.shared_box,
             pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"),
             self.section_nyquist, self.section_bode, self.section_kk, self.section_drt, self.bridge, self.probe,
             css_classes=["kabal-expanded-side-panel", "kabal-eis-ws-side"], stylesheets=[EIS_WS_SIDE_CSS],
@@ -377,6 +384,7 @@ class EISWorkspace:
         self._apply_tab_visibility()
         if not self._open:
             return
+        self.star.refresh()
         if tab == "DRT":
             self.view._drt_card.refresh()
         else:

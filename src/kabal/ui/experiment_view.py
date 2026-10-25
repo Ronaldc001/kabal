@@ -56,7 +56,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
-from kabal.core.plotspec import PlotSpec
+from kabal.core.plotspec import EIS_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
@@ -755,8 +755,11 @@ class ExperimentView:
 
     # ------------------------------------------------------------------------------------------ dashboards (Phase 10)
 
-    def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
-        """The PlotSpec of one of the cycling cards (raises ``SpecCaptureError`` with a user message)."""
+    def to_plot_spec(self, kind: str, with_provenance: bool = True, source: str | None = None) -> PlotSpec:
+        """The PlotSpec of one of the cycling cards, or of an EIS plot (``source``: ``"card"`` or ``"workspace"``; by default the
+        workspace when it is open, else the compact card). Raises ``SpecCaptureError`` with a user message."""
+        if kind in EIS_KINDS:
+            return spec_capture.experiment_eis_spec(self, kind, source or ("workspace" if self._ws_active() else "card"), with_provenance)
         return spec_capture.experiment_spec(self, kind, with_provenance)
 
     def apply_plot_spec(self, spec: PlotSpec) -> None:
@@ -2658,6 +2661,8 @@ class ExperimentView:
             margin=0,
         )
         expand_btn.on_click(lambda _e: self._eis_ws.open())
+        self._eis_star = StarButton(lambda with_prov: self.to_plot_spec("nyquist", with_prov, source="card"), lambda: self.dashboard_hooks)
+        self._star_buttons.append(self._eis_star)
 
         card_header = pn.Row(
             title_pane,
@@ -2671,6 +2676,7 @@ class ExperimentView:
         params_row = pn.Row(
             self._card_eis_status,
             pn.Spacer(sizing_mode="stretch_width", min_width=0),
+            self._eis_star.widget,
             expand_btn,
             sizing_mode="stretch_width",
             styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "2px 0 6px 0"},
@@ -2888,6 +2894,7 @@ class ExperimentView:
         _safe_execute(_apply)
         self._update_eis_status()
         self._drt_card.refresh()
+        self.refresh_stars()  # the recipe of the EIS plots (spectra, Lin-KK, options) may have changed
 
     def _ensure_eis_service(self) -> EISAnalysisService | None:
         """Return the Lin-KK/DRT service of the current catalog (created on catalog change)."""

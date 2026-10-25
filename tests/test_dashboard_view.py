@@ -189,7 +189,7 @@ def test_message_cards_for_missing_experiments_unreadable_and_unsupported(app: K
     view.store.add_panel(d.dashboard_id, _spec("profile", ["EXP-GONE"]))
     bad = view.store.add_panel(d.dashboard_id, _spec("profile"))
     view.store._con.execute("UPDATE dashboard_panels SET spec_json = '{broken' WHERE panel_id = ?", [bad.panel_id])
-    view.store.add_panel(d.dashboard_id, ps.default_spec("nyquist", ["EXP-A"]))
+    view.store.add_panel(d.dashboard_id, ps.default_spec("drt_overlay", ["EXP-A"]))
     view.refresh()
     gone, broken, nyq = list(view.cards.values())
     assert gone.message.visible and "no longer exist" in gone.message.object

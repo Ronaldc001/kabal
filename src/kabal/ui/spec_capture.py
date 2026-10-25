@@ -100,6 +100,68 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
     return _finish(spec)
 
 
+#: EIS kinds that have a renderer (``ui/eis_render.py``); the DRT kinds follow in step 10.7.
+EIS_PLOT_KINDS = ("nyquist", "bode", "kk")
+
+
+def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool = True) -> PlotSpec:
+    """The spec of an Experiment EIS plot: the compact card (``source="card"``, spectra follow the view's Cycles and Direction)
+    or a workspace tab (``source="workspace"``, the shared spectrum filter and its All / One / Pick)."""
+    if kind not in EIS_PLOT_KINDS:
+        raise SpecCaptureError(f"The {kind.replace('_', ' ')} plot cannot be added to a dashboard yet.")
+    catalog: CatalogManager | None = view.catalog
+    eid = view.active_experiment_id
+    exp = catalog.get_experiment(eid) if (catalog and eid) else None
+    if not exp:
+        raise SpecCaptureError("Open an experiment first.")
+    if not view.eis_spectra:
+        raise SpecCaptureError("This experiment has no EIS spectra.")
+    opts = view._kk_panel.opts
+    analysis = {
+        "kk": {
+            "threshold_pct": float(opts.threshold_pct), "exclude_flagged": bool(opts.exclude_flagged),
+            "c0_mode": str(opts.c0_mode), "c": float(opts.c), "fit_type": str(opts.fit_type),
+        }
+    }
+    display = ps.default_display(kind)
+    display["show_grid"] = bool(view.show_grid)
+    if kind in ("nyquist", "bode"):
+        display["normalize_area"] = bool(view.eis_normalize_area)
+    if kind == "nyquist":
+        display.update(
+            equal_axes=bool(view.eis_equal_axes), exclude_negative_z_re=bool(view.eis_exclude_negative_z_re),
+            max_z_re=None if view.eis_max_z_re is None else float(view.eis_max_z_re),
+            frequency_markers={
+                "mode": to_spec_enum("marker_mode", view.eis_freq_marker_mode), "custom": str(view.eis_freq_custom_list),
+                "label_on": to_spec_enum("marker_label_on", view.eis_freq_label_on),
+            },
+        )  # fmt: skip
+    if source == "workspace":
+        flt = view.eis_filter
+        spectra = ps.SpectraSpec(
+            by="filter",
+            filter=ps.SpectrumFilterSpec(to_spec_enum("spectrum_filter", flt.mode), flt.target_V, float(flt.tol_V)),
+            select=ps.SpectrumSelect(to_spec_enum("spectrum_select", view.eis_spectrum_mode), int(view.eis_current_single_idx), str(view.eis_pick_spec or "")),
+        )  # fmt: skip
+        cycles, direction = ps.CycleSelection(), "both"  # not used by this selection: keep the recipe independent of the Cycles control
+    else:
+        spectra = ps.SpectraSpec(by="cycles")
+        cycles = ps.CycleSelection(to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or ""))
+        direction = to_spec_enum("direction", view.direction_mode)
+    spec = PlotSpec(
+        kind=kind,
+        experiments=(ps.ExperimentRef(eid, format_base_experiment_label(exp, eid)),),
+        cycles=cycles,
+        direction=direction,
+        capacity_mode="nominal",
+        spectra=spectra,
+        analysis=analysis,
+        display=display,
+        provenance=panel_render.current_provenance(catalog, [eid]) if with_provenance else {},
+    )
+    return _finish(spec)
+
+
 def experiment_edit_problem(spec: PlotSpec) -> str | None:
     """Why the Experiment view cannot reproduce ``spec`` exactly (None when it can)."""
     if spec.kind not in ps.CYCLING_KINDS:

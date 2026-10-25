@@ -209,6 +209,12 @@ def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool =
 
         if spec.kind in ps.CYCLING_KINDS:
             _render_cycling(spec, catalog, present, is_dashboard, result)
+        elif spec.kind in ("nyquist", "bode", "kk"):
+            from kabal.ui.eis_render import (
+                render_eis_spec,  # imported here: it needs panel_render's titles
+            )
+
+            render_eis_spec(spec, catalog, present, result, is_dashboard=is_dashboard)
         else:
             result.message = f"The {spec.kind.replace('_', ' ')} plot is not available in dashboards yet."
     except Exception as exc:

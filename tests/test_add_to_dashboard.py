@@ -50,8 +50,9 @@ def _click(widget: Any) -> None:
 
 
 def _stars(view: Any) -> list[Any]:
-    """The stars of the plot cards (the expanded view has its own, tested apart)."""
-    return [s for s in view._star_buttons if s is not getattr(view, "_expanded_star", None)]
+    """The stars of the four cycling plot cards (the expanded view and the EIS card / workspace have their own, tested apart)."""
+    own = [getattr(view, "_expanded_star", None), getattr(view, "_eis_star", None), getattr(getattr(view, "_eis_ws", None), "star", None)]
+    return [s for s in view._star_buttons if s not in own]
 
 
 # ---------------------------------------------------------------------------------------------------------------- stars
