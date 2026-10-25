@@ -628,7 +628,7 @@ Not decided here (need your input before Step 10.1): Q1 (numbering / order with 
 
 ## 13. Step 10.5b – dQ/dV settings (plan, not implemented)
 
-Status: planned for the next round. Written 2026-10-25; no code or tests were run for it. Facts below were read in the code.
+Status: **implemented 2026-10-25** (overnight round; commits "feat(10.5b)" in `git log`). The sections below are the plan as written; what differs is listed in 13.5. Facts in 13.2 were read in the code before the change.
 
 ### 13.1 Decisions
 * **Default ΔV = 1 mV**, as in PRD 9.2 ("default 1 mV, adjustable 0.5–10 mV"). Compare's current 2 mV is the exception.
@@ -671,3 +671,13 @@ Status: planned for the next round. Written 2026-10-25; no code or tests were ru
   session leaves the project default untouched; the 0.5–10 mV range is enforced in the spec and in the inputs.
 * Visual test: the new ΔV fields in the Experiment view (card and expanded panel) and in Compare.
 * Two commits: backend first, then UI and spec cleanup.
+
+### 13.5 What was built (2026-10-25)
+* **Compare default 1 mV** is its own commit. The 1 mV vs 2 mV comparison on the real ZQ6 and T02 is in `docs/overnight_report_2026-10-25.md` (computed from the data).
+* **One constant** (`DEFAULT_DELTA_V_MV`, `DELTA_V_RANGE_MV`, window and order defaults / range) in `core/analysis/dqdv.py`; the PlotSpec schema enforces 0.5-10 mV; the legacy tab's input and Compare's input use the same range.
+* **One project setting**: `CatalogManager.get_dqdv_settings / set_dqdv_settings` (`app_meta` keys `dqdv_delta_v_mV`, `dqdv_smoothing_window_mV`, `dqdv_savgol_order`); invalid stored values fall back to the defaults.
+* **`ui/dqdv_settings.py`**: `DqdvSettings` (values, persistence, listeners, edit session) and `DqdvFields` (the three inputs). The Experiment card and expanded view, the Compare advanced inputs and the Properties inputs are views of it.
+* **Spec**: capture writes the view's values; `EXPERIMENT_DQDV` and the dQ/dV branch of `experiment_edit_problem` are gone, so every single-experiment dQ/dV panel with colour-by-cycle opens in the Experiment view. Applying a spec starts an edit **session** (shown in every view, never saved); Update panel / Cancel / leaving for the Dashboard ends it and puts the project values back; the banner says when the panel's values differ from the project's.
+* **Experiment dQ/dV figure cache key** contains step, window and order (test: back to the first values gives the first figure from the cache).
+* Open: the *Properties* panel is hidden in every mode today, so its three inputs are only bound (not visible to the user) until it is shown again.
+

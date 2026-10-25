@@ -18,7 +18,7 @@ from typing import Any
 
 import panel as pn
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 
 from kabal.core import plotspec as ps
 from kabal.storage.catalog import CatalogManager
@@ -529,3 +529,88 @@ def test_visual_a6_resizing_the_window_refits_the_compare_plot(page: Page, serve
             if g[2] > w[2] + 1.5 or g[3] > w[3] + 1.5 or (item["layoutW"] and abs(item["layoutW"] - (g[2] - g[0])) > 14):
                 problems.append(f"library toggle: plot {g} / figure width {item['layoutW']} vs wrapper {w}")
     assert not problems, problems
+
+
+# ----------------------------------------------------------------------------------------- step 10.5b: dQ/dV settings
+
+
+def _dqdv_points(page: Page, scope: str) -> int:
+    """Largest number of points of a trace of the dQ/dV plot found under ``scope`` (a selector)."""
+    return int(
+        page.locator(f"{scope} .js-plotly-plot").first.evaluate("gd => Math.max(...gd.data.map(t => (t.x ? t.x.length : 0)))")
+    )
+
+
+def _set_field(page: Page, selector: str, value: str) -> None:
+    box = page.locator(f"{selector} input").first
+    box.fill(value)
+    box.press("Enter")
+    visual_wait.idle(page)
+
+
+def test_visual_b_dqdv_fields_in_experiment_card_expanded_view_and_compare(page: Page, server_empty: str) -> None:
+    _open_app(page, server_empty)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    ARTIFACTS.mkdir(exist_ok=True)
+    card = ".kabal-plot-card:has-text('dQ/dV')"
+    for cls in ("kabal-dqdv-delta", "kabal-dqdv-window", "kabal-dqdv-order"):
+        expect(page.locator(f"{card} .kabal-dqdv-card-fields .{cls} input").first).to_be_visible()
+    assert page.locator(f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta input").first.input_value() == "1"
+    before = _dqdv_points(page, card)
+    page.screenshot(path=str(ARTIFACTS / "b_dqdv_fields_card.png"))
+
+    # edit the step on the card: the plot is redrawn on the 2 mV grid
+    _set_field(page, f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta", "2")
+    for _ in range(50):
+        if _dqdv_points(page, card) < before:
+            break
+        page.wait_for_timeout(200)
+    assert _dqdv_points(page, card) < before, "the plot was not redrawn on the coarser grid"
+
+    # the expanded view shows the same numbers and edits them too
+    page.locator(f"{card} .kabal-expand-btn button").first.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
+    visual_wait.idle(page)
+    expect(page.locator(".kabal-dqdv-expanded-fields .kabal-dqdv-delta input").first).to_be_visible()
+    assert page.locator(".kabal-dqdv-expanded-fields .kabal-dqdv-delta input").first.input_value() == "2"
+    page.screenshot(path=str(ARTIFACTS / "b_dqdv_fields_expanded.png"))
+    _set_field(page, ".kabal-dqdv-expanded-fields .kabal-dqdv-window", "20")
+    page.locator(".kabal-expanded-close-btn button").first.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", state="hidden", timeout=15000)
+    visual_wait.idle(page)
+    assert page.locator(f"{card} .kabal-dqdv-card-fields .kabal-dqdv-window input").first.input_value() == "20"
+
+    # Compare shows the same step and window, and a refused value is reported
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    visual_wait.idle(page)
+    page.locator(".kabal-exp-row input[type='checkbox']").nth(0).check()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
+    page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click()
+    visual_wait.idle(page)
+    side = ".kabal-compare-controls-card .kabal-dqdv-compare-fields"
+    expect(page.locator(f"{side} .kabal-dqdv-delta input").first).to_be_visible()
+    assert page.locator(f"{side} .kabal-dqdv-delta input").first.input_value() == "2"
+    assert page.locator(f"{side} .kabal-dqdv-window input").first.input_value() == "20"
+    page.screenshot(path=str(ARTIFACTS / "b_dqdv_fields_compare.png"))
+    before = _dqdv_points(page, ".kabal-one-plot")
+    _set_field(page, f"{side} .kabal-dqdv-delta", "1")
+    for _ in range(50):
+        if _dqdv_points(page, ".kabal-one-plot") > before:
+            break
+        page.wait_for_timeout(200)
+    assert _dqdv_points(page, ".kabal-one-plot") > before, "Compare was not redrawn on the finer grid"
+    # and the Experiment card follows
+    page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    assert page.locator(f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta input").first.input_value() == "1"
+    # a value outside 0.5-10 mV is not applied (the input refuses it): the other views keep the value in force
+    _set_field(page, f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta", "50")
+    page.wait_for_timeout(500)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
+    assert page.locator(f"{side} .kabal-dqdv-delta input").first.input_value() == "1"
+

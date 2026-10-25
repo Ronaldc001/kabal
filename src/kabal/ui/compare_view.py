@@ -47,7 +47,14 @@ import pandas as pd
 import panel as pn
 import plotly.graph_objects as go
 
-from kabal.core.analysis.dqdv import DQDVTraceData
+from kabal.core.analysis.dqdv import (
+    DEFAULT_DELTA_V_MV,
+    DEFAULT_SAVGOL_ORDER,
+    DEFAULT_SMOOTHING_WINDOW_MV,
+    DELTA_V_RANGE_MV,
+    SAVGOL_ORDER_RANGE,
+    DQDVTraceData,
+)
 from kabal.core.analysis.efficiency import (
     CRateBlock,
     CycleSummaryRow,
@@ -72,6 +79,7 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     prepare_cycling_data,
 )
+from kabal.ui.dqdv_settings import DqdvFields, DqdvSettings
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
 from kabal.ui.eis_prefs import load_marker_prefs
 from kabal.ui.experiment_view import create_plot_skeleton
@@ -541,9 +549,12 @@ class CompareView:
         self.aspect_ratio: float = 4.0 / 3.0
 
         # Advanced settings state (Savitzky-Golay smoothing only)
-        self.smoothing_window_mv: float = 10.0
-        self.savgol_order: int = 3
-        self.delta_v_mv: float = 1.0  # PRD 9.2: default 1 mV (it was 2 mV in Compare only)
+        # the project's dQ/dV settings (PRD 9.2: step default 1 mV; one value per project, shared with Experiment and Properties)
+        self.smoothing_window_mv: float = DEFAULT_SMOOTHING_WINDOW_MV
+        self.savgol_order: int = DEFAULT_SAVGOL_ORDER
+        self.delta_v_mv: float = DEFAULT_DELTA_V_MV
+        self.dqdv_settings = DqdvSettings()  # replaced by the app's shared one (use_dqdv_settings)
+        self._applying_spec = False  # set while a spec / the settings are shown in the controls: their handlers must not render
         self.peak_prominence: float = 0.05
         self.show_dqdv_peaks: bool = False
         self.dqdv_max_peaks: int = 3
@@ -735,6 +746,7 @@ class CompareView:
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()
         self._update_chips_bar()
+        self.dqdv_settings.subscribe(self.set_dqdv_values)
 
     def panel(self) -> pn.Column:
         """Return root panel layout."""
@@ -813,8 +825,39 @@ class CompareView:
         notes = spec_capture.apply_compare(self, spec)
         label = spec_capture.ONE_PLOT_LABEL[spec.kind]
         self.active_one_plot_type = label
-        spec_capture._silent(self._one_plot_selector, label)
+        self._applying_spec = True
+        try:
+            spec_capture._silent(self._one_plot_selector, label)
+        finally:
+            self._applying_spec = False
         return notes
+
+    # ------------------------------------------------------------------------------------------ dQ/dV settings (Phase 10.5b)
+
+    def use_dqdv_settings(self, settings: DqdvSettings) -> None:
+        """Share the app's project-wide dQ/dV settings (step, window, order) instead of a private copy."""
+        self.dqdv_settings.unsubscribe(self.set_dqdv_values)
+        self.dqdv_settings = settings
+        settings.subscribe(self.set_dqdv_values)
+
+    def _on_dqdv_fields_edit(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
+        """The user changed ΔV, the window or the order in the side panel: save, share, redraw."""
+        changed = (delta_v_mV, smoothing_window_mV, savgol_order) != (self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        if self.dqdv_settings.set(delta_v_mV, smoothing_window_mV, savgol_order) and changed:
+            run_busy(lambda: self.refresh(), label="Updating dQ/dV…")
+
+    def set_dqdv_values(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
+        """Show the settings in force: the state and every input that displays them (nothing is rendered)."""
+        self.delta_v_mv, self.smoothing_window_mv, self.savgol_order = float(delta_v_mV), float(smoothing_window_mV), int(savgol_order)
+        fields = getattr(self, "_dqdv_fields", None)
+        if fields is not None:
+            fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        before, self._applying_spec = self._applying_spec, True
+        try:
+            for name, value in (("_adv_delta_v_input", self.delta_v_mv), ("_adv_window_input", self.smoothing_window_mv), ("_adv_order_input", self.savgol_order)):
+                spec_capture._silent(getattr(self, name, None), value)
+        finally:
+            self._applying_spec = before
 
     def refresh_stars(self) -> None:
         """Update the ☆ / ★ of the plot (hidden for the plot types that have no dashboard recipe yet)."""
@@ -833,6 +876,8 @@ class CompareView:
 
     def _refresh_impl(self) -> None:
         self._update_chips_bar()
+        if hasattr(self, "_one_dqdv_params_row"):
+            self._update_advanced_settings_visibility()
         self._shared_controls_bar.visible = True
 
         has_eis = self._has_eis_spectra()
@@ -1091,6 +1136,8 @@ class CompareView:
         )
 
         def on_one_plot_select(event: Any) -> None:
+            if self._applying_spec:
+                return
             def _do_select():
                 self.active_one_plot_type = event.new
                 self._attach_drt()
@@ -1123,6 +1170,8 @@ class CompareView:
 
         # Synchronize handlers
         def on_sync_direction(event: Any) -> None:
+            if self._applying_spec:
+                return
             val = str(event.new)
             if self.direction_mode != val:
                 self.direction_mode = val
@@ -1132,6 +1181,8 @@ class CompareView:
             run_busy(lambda: self.refresh(), label="Updating direction…")
 
         def on_sync_unit(event: Any) -> None:
+            if self._applying_spec:
+                return
             val = str(event.new)
             new_mode = "nominal" if val == "mAh" else ("specific" if val == "mAh/g" else "areal")
             if self.capacity_mode != new_mode:
@@ -1142,6 +1193,8 @@ class CompareView:
             run_busy(lambda: self.refresh(), label="Computing capacity…")
 
         def on_sync_cycle_mode(event: Any) -> None:
+            if self._applying_spec:
+                return
             val = str(event.new)
             if self.cycle_mode != val:
                 self.cycle_mode = val
@@ -1152,6 +1205,8 @@ class CompareView:
             run_busy(lambda: self.refresh(), label="Updating cycles…")
 
         def on_sync_pick(event: Any) -> None:
+            if self._applying_spec:
+                return
             s = str(event.new).strip()
             if self.pick_cycle_spec != s:
                 self.pick_cycle_spec = s
@@ -1161,6 +1216,8 @@ class CompareView:
             run_busy(lambda: self.refresh(), label="Updating cycles…")
 
         def on_sync_shape(event: Any) -> None:
+            if self._applying_spec:
+                return
             val = str(event.new)
             if self.figure_shape != val:
                 self.figure_shape = val
@@ -1222,6 +1279,15 @@ class CompareView:
         )
         self._one_star.set_visible(False)
 
+        # the dQ/dV step, window and order (the project's, shared with the Experiment view): shown with the dQ/dV plot
+        self._dqdv_fields = DqdvFields(self._on_dqdv_fields_edit, input_width=80, css="kabal-dqdv-compare-fields")
+        self._dqdv_fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        self._dqdv_box = pn.Column(
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-top:4px;'>dQ/dV settings</div>", margin=0),
+            self._dqdv_fields.row,
+            visible=(self.active_one_plot_type == "dQ/dV"), margin=0, css_classes=["kabal-dqdv-compare-settings"],
+        )  # fmt: skip
+
         def _label(text: str) -> pn.pane.HTML:
             return pn.pane.HTML(f"<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>{text}</div>", margin=(6, 0, 0, 0))
 
@@ -1239,6 +1305,7 @@ class CompareView:
             self._unit_mode_btn,
             _label("Plot"),
             self._one_plot_selector,
+            self._dqdv_box,
             _label("Shape"),
             self._shape_mode_btn,
             pn.Row(self._one_star.widget, self._export_icon_btn, margin=0, styles={"gap": "8px", "align-items": "center"}),
@@ -1424,14 +1491,15 @@ class CompareView:
         self._adv_order_input = pn.widgets.IntInput(
             name="Polynomial order",
             value=self.savgol_order,
-            start=1,
-            end=5,
+            start=SAVGOL_ORDER_RANGE[0],
+            end=SAVGOL_ORDER_RANGE[1],
             width=130,
         )
         self._adv_delta_v_input = pn.widgets.FloatInput(
             name="ΔV step (mV)",
             value=self.delta_v_mv,
-            start=0.1,
+            start=DELTA_V_RANGE_MV[0],
+            end=DELTA_V_RANGE_MV[1],
             step=0.5,
             width=120,
         )
@@ -1530,9 +1598,13 @@ class CompareView:
 
         # Watch handlers for advanced inputs
         def on_adv_param_change(_event: Any) -> None:
-            self.smoothing_window_mv = float(self._adv_window_input.value or 10.0)
-            self.savgol_order = int(self._adv_order_input.value or 3)
-            self.delta_v_mv = float(self._adv_delta_v_input.value or 1.0)
+            if self._applying_spec:
+                return
+            self.dqdv_settings.set(  # saved to the project, shown in every view; refused values come back through set_dqdv_values
+                float(self._adv_delta_v_input.value or DEFAULT_DELTA_V_MV),
+                float(self._adv_window_input.value or DEFAULT_SMOOTHING_WINDOW_MV),
+                int(self._adv_order_input.value or DEFAULT_SAVGOL_ORDER),
+            )
             self.peak_prominence = float(self._adv_peak_prom_input.value or 0.05)
             self.show_dqdv_peaks = bool(self._adv_show_peaks_check.value)
             self.dqdv_max_peaks = int(self._adv_max_peaks_input.value or 3)
@@ -1563,6 +1635,8 @@ class CompareView:
             widget.param.watch(on_adv_param_change, "value")
 
         def on_incomplete_change(event: Any) -> None:
+            if self._applying_spec:
+                return
             val = bool(event.new)
             self.show_incomplete_cycles = val
             for chk in [self._adv_show_incomplete_check, self._adv_ret_incomplete_check]:
@@ -1837,6 +1911,8 @@ class CompareView:
                 w.visible = is_nyquist  # Nyquist-only options; the area normalisation applies to Nyquist and Bode
         if hasattr(self, "_one_drt_card"):
             self._one_drt_card.visible = is_drt and self.layout_mode == "One plot"
+        if hasattr(self, "_dqdv_box"):
+            self._dqdv_box.visible = is_dqdv
 
     def _generate_csv_download_data(self) -> io.BytesIO:
         """Produce CSV stream containing summary data of compared experiments."""

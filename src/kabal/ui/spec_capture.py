@@ -6,20 +6,18 @@ provenance stamps. ``apply_experiment`` / ``apply_compare`` do the reverse for t
 the spec's values into the view's state and into every control that shows them, silently (no widget watchers run, so the
 caller renders once).
 
-The Experiment view can express only part of what a spec can say (it has no ΔV control, always draws CE, colours by
-cycle, ...). :func:`experiment_edit_problem` says whether a spec is exactly reproducible there; when it is not, the app
-opens the Compare view's One plot instead, so an edited panel never silently changes what it plots.
+The Experiment view can express only part of what a spec can say (it always draws CE, colours by cycle, ...).
+:func:`experiment_edit_problem` says whether a spec is exactly reproducible there; when it is not, the app opens the
+Compare view's One plot instead, so an edited panel never silently changes what it plots. The dQ/dV step, window and order
+are the project's settings in both views (Phase 10.5b): a panel keeps its own values in the spec and shows them while it is
+edited, without changing the project's.
 """
 
 from __future__ import annotations
 
-import inspect
 from typing import Any
 
-import param
-
 from kabal.core import plotspec as ps
-from kabal.core.analysis.dqdv import prepare_dqdv_series
 from kabal.core.linking import format_base_experiment_label
 from kabal.core.plotspec import PlotSpec, to_spec_enum, to_view_enum
 from kabal.storage.catalog import CatalogManager
@@ -29,25 +27,26 @@ from kabal.ui import panel_render
 ONE_PLOT_LABEL = {"profile": "Profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention"}
 KIND_OF_ONE_PLOT = {v: k for k, v in ONE_PLOT_LABEL.items()}
 
-_DQDV_DEFAULTS = {n: p.default for n, p in inspect.signature(prepare_dqdv_series).parameters.items()}
-#: What the Experiment view's dQ/dV uses besides its peak controls: the defaults of ``prepare_dqdv_series`` (ΔV in mV).
-EXPERIMENT_DQDV = {
-    "delta_v_mV": float(_DQDV_DEFAULTS["delta_V_V"]) * 1e3,
-    "smoothing_window_mV": float(_DQDV_DEFAULTS["smoothing_window_mV"]),
-    "savgol_order": int(_DQDV_DEFAULTS["savgol_order"]),
-}
-
 
 class SpecCaptureError(Exception):
     """The current view state cannot be turned into a valid spec (the message is for the user)."""
 
 
 def _silent(widget: Any, value: Any) -> None:
-    """Set a widget value without running its watchers."""
+    """Show a value in a widget. A plain assignment: the browser must see it too (``discard_events`` leaves the browser's copy
+    stale). The caller keeps the view's own handlers quiet meanwhile (``_updating_view_controls`` / ``_applying_spec``)."""
     if widget is None or getattr(widget, "value", object()) == value:
         return
-    with param.parameterized.discard_events(widget):
-        widget.value = value
+    widget.value = value
+
+
+def _apply_dqdv_settings(view: Any, analysis: dict[str, Any]) -> None:
+    """Show a panel's dQ/dV step, window and order in every view as a session: never saved as the project's values."""
+    view.dqdv_settings.apply_in_session(
+        float(analysis.get("delta_v_mV", view.delta_v_mv)),
+        float(analysis.get("smoothing_window_mV", view.smoothing_window_mv)),
+        int(analysis.get("savgol_order", view.savgol_order)),
+    )
 
 
 def _finish(spec: PlotSpec) -> PlotSpec:
@@ -81,7 +80,7 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         raise SpecCaptureError("Open an experiment first.")
     analysis, display = _defaults_for(kind)
     if kind == "dqdv":
-        analysis.update(EXPERIMENT_DQDV)
+        analysis.update(delta_v_mV=float(view.delta_v_mv), smoothing_window_mV=float(view.smoothing_window_mv), savgol_order=int(view.savgol_order))
         analysis["peak_prominence"] = float(view.dqdv_peak_prominence)
         analysis["max_peaks"] = int(view.dqdv_max_peaks)
         display["show_peaks"] = bool(view.show_dqdv_peaks)
@@ -108,10 +107,6 @@ def experiment_edit_problem(spec: PlotSpec) -> str | None:
     if len(spec.experiments) != 1:
         return "it compares several experiments"
     d = spec.display
-    if spec.kind == "dqdv":
-        for key, value in EXPERIMENT_DQDV.items():
-            if spec.analysis.get(key) != value:
-                return f"the Experiment view always uses {key.replace('_', ' ')} = {value:g}"
     if spec.kind == "capacity_ce" and (not d.get("show_ce", True) or d.get("ce_autoscale") or d.get("show_incomplete_cycles") or list(d.get("ce_range", [80.0, 102.0])) != [80.0, 102.0]):
         return "it uses CE options the Experiment view does not have"
     if spec.kind == "retention" and (d.get("show_incomplete_cycles") or spec.analysis.get("reference_cycle", 1) != 1 or spec.analysis.get("retention_basis", "discharge") != "discharge"):
@@ -123,6 +118,15 @@ def experiment_edit_problem(spec: PlotSpec) -> str | None:
 
 def apply_experiment(view: Any, spec: PlotSpec) -> None:
     """Load a cycling spec into the Experiment view's state and controls (no rendering; the caller refreshes once)."""
+    before = view._updating_view_controls
+    view._updating_view_controls = True  # the controls' handlers must not render while they show the loaded state
+    try:
+        _apply_experiment(view, spec)
+    finally:
+        view._updating_view_controls = before
+
+
+def _apply_experiment(view: Any, spec: PlotSpec) -> None:
     view.capacity_mode = spec.capacity_mode
     view.cycle_mode = to_view_enum("cycle_mode", spec.cycles.mode)
     view.current_single_cycle = int(spec.cycles.one)
@@ -130,6 +134,7 @@ def apply_experiment(view: Any, spec: PlotSpec) -> None:
     view.direction_mode = to_view_enum("direction", spec.direction)
     view.show_grid = bool(spec.display.get("show_grid", False))
     if spec.kind == "dqdv":
+        _apply_dqdv_settings(view, spec.analysis)
         view.show_dqdv_peaks = bool(spec.display.get("show_peaks", False))
         view.dqdv_peak_prominence = float(spec.analysis.get("peak_prominence", view.dqdv_peak_prominence))
         view.dqdv_max_peaks = int(spec.analysis.get("max_peaks", view.dqdv_max_peaks))
@@ -204,6 +209,15 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
 
 def apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     """Load a cycling spec into the Compare view as a One plot (no rendering). Returns notes about what Compare cannot show."""
+    before = view._applying_spec
+    view._applying_spec = True  # the controls' handlers must not render while they show the loaded state
+    try:
+        return _apply_compare(view, spec)
+    finally:
+        view._applying_spec = before
+
+
+def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     notes: list[str] = []
     if spec.display.get("color_by") == "cycle":
         notes.append("This plot was coloured by cycle; Compare colours by experiment.")
@@ -215,9 +229,7 @@ def apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     view.show_grid = bool(spec.display.get("show_grid", False))
     a, d = spec.analysis, spec.display
     if spec.kind == "dqdv":
-        view.delta_v_mv = float(a.get("delta_v_mV", view.delta_v_mv))
-        view.smoothing_window_mv = float(a.get("smoothing_window_mV", view.smoothing_window_mv))
-        view.savgol_order = int(a.get("savgol_order", view.savgol_order))
+        _apply_dqdv_settings(view, a)
         view.peak_prominence = float(a.get("peak_prominence", view.peak_prominence))
         view.dqdv_max_peaks = int(a.get("max_peaks", view.dqdv_max_peaks))
         view.show_dqdv_peaks = bool(d.get("show_peaks", False))

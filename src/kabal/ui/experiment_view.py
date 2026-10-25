@@ -64,6 +64,7 @@ from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
+from kabal.ui.dqdv_settings import DqdvFields, DqdvSettings
 from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
@@ -464,6 +465,7 @@ class ExperimentView:
         self.delta_v_mv: float = DEFAULT_DELTA_V_MV
         self.smoothing_window_mv: float = DEFAULT_SMOOTHING_WINDOW_MV
         self.savgol_order: int = DEFAULT_SAVGOL_ORDER
+        self.dqdv_settings = DqdvSettings()  # replaced by the app's shared one (use_dqdv_settings)
         self._updating_view_controls: bool = False
 
         self._expand_bridge = ExpandBridge()
@@ -709,6 +711,7 @@ class ExperimentView:
         self._init_control_bar()
         self._init_actions_bar()
         self._init_expanded_container()
+        self.dqdv_settings.subscribe(self.set_dqdv_values)
 
     def panel(self) -> pn.Column:
         """Return the top-level viewable component for Experiment mode."""
@@ -759,6 +762,30 @@ class ExperimentView:
     def apply_plot_spec(self, spec: PlotSpec) -> None:
         """Load a cycling spec into this view's state and controls (no rendering: call ``refresh`` afterwards)."""
         spec_capture.apply_experiment(self, spec)
+
+    # ------------------------------------------------------------------------------------------ dQ/dV settings (Phase 10.5b)
+
+    def use_dqdv_settings(self, settings: DqdvSettings) -> None:
+        """Share the app's project-wide dQ/dV settings (step, window, order) instead of a private copy."""
+        self.dqdv_settings.unsubscribe(self.set_dqdv_values)
+        self.dqdv_settings = settings
+        settings.subscribe(self.set_dqdv_values)
+
+    def set_dqdv_values(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
+        """Show the settings in force: the state and every field that displays them (silently; nothing is rendered)."""
+        self.delta_v_mv, self.smoothing_window_mv, self.savgol_order = float(delta_v_mV), float(smoothing_window_mV), int(savgol_order)
+        for fields in (getattr(self, "_card_dqdv_fields", None), getattr(self, "_exp_dqdv_fields", None)):
+            if fields is not None:
+                fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+
+    def _on_dqdv_fields_edit(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
+        """The user changed ΔV, the window or the order on the card or in the expanded view: save, share, redraw."""
+        changed = (delta_v_mV, smoothing_window_mV, savgol_order) != (self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        if not self.dqdv_settings.set(delta_v_mV, smoothing_window_mV, savgol_order) or not changed:
+            return
+        if self.on_view_settings_changed:
+            self.on_view_settings_changed()
+        run_busy(lambda: self._rerender_active_plots(), label="Updating dQ/dV…")
 
     def refresh_stars(self) -> None:
         """Update every ☆ / ★ of the plot cards."""
@@ -1704,6 +1731,8 @@ class ExperimentView:
         self._exp_grid_checkbox = pn.widgets.Checkbox(name="Show grid", value=self.show_grid)
 
         def _on_exp_grid(event: Any) -> None:
+            if self._updating_view_controls:
+                return
             self.show_grid = event.new
             run_busy(lambda: self._rerender_active_plots(), label="Updating grid…")
 
@@ -1823,6 +1852,14 @@ class ExperimentView:
             margin=0,
         )
 
+        self._exp_dqdv_fields = DqdvFields(self._on_dqdv_fields_edit, input_width=84, css="kabal-dqdv-expanded-fields")
+        self._exp_dqdv_fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        self._exp_dqdv_box = pn.Column(
+            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>dQ/dV settings</div>", margin=0),
+            self._exp_dqdv_fields.row,
+            sizing_mode="stretch_width", visible=False, margin=0, css_classes=["kabal-dqdv-expanded-settings"],
+        )  # fmt: skip
+
         self._exp_cycling_box = pn.Column(
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Cycles</div>", margin=0),
             self._exp_cycle_mode_btn,
@@ -1837,6 +1874,7 @@ class ExperimentView:
             pn.Spacer(height=8),
             pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;'>Plot Options</div>", margin=0),
             self._exp_grid_checkbox,
+            self._exp_dqdv_box,
             self._exp_peaks_box,
             sizing_mode="stretch_width",
             styles={"display": "flex", "flex-direction": "column", "gap": "10px"},
@@ -2044,6 +2082,7 @@ class ExperimentView:
                 self._exp_grid_checkbox.value = self.show_grid
 
                 self._exp_peaks_box.visible = (plot_key == "dqdv")
+                self._exp_dqdv_box.visible = (plot_key == "dqdv")
                 self._exp_prom_slider.visible = self.show_dqdv_peaks
                 self._exp_max_peaks_slider.visible = self.show_dqdv_peaks
                 self._exp_peaks_card.visible = self.show_dqdv_peaks
@@ -2305,6 +2344,14 @@ class ExperimentView:
                 styles={"align-items": "center", "gap": "16px", "padding": "2px 0 6px 0"},
                 margin=(0, 0, 8, 0),
                 css_classes=["kabal-dqdv-card-params-row"],
+            )
+            self._card_dqdv_fields = DqdvFields(self._on_dqdv_fields_edit, css="kabal-dqdv-card-fields")
+            self._card_dqdv_fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+            elements.append(
+                pn.Row(
+                    self._card_dqdv_fields.row,
+                    css_classes=["kabal-dqdv-card-settings-row"], margin=(0, 0, 8, 0), styles={"padding": "2px 0 4px 0"},
+                )
             )
             elements.append(self._card_dqdv_params_row)
 

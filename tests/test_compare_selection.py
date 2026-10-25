@@ -238,15 +238,13 @@ def test_add_to_comparison_from_experiment_switches_mode_with_exact_selection(tm
     app.db.close()
 
 
-def test_compare_controls_card_width_prevents_toggle_clipping(tmp_path: Path):
-    """Verify _controls_card width is calc(100% - 56px) to match 28px margins."""
+def test_compare_controls_card_is_a_fixed_width_side_panel(tmp_path: Path):
+    """The controls card is the side panel of the Compare view: 300 px wide, it does not shrink (the layout toggle it once had to fit is gone)."""
     db_path = tmp_path / "test_fit.batdb"
     db = ProjectDatabase.create_new(db_path)
     catalog = CatalogManager(db)
     view = CompareView(catalog=catalog)
 
     card_styles = view._controls_card.styles or {}
-    assert card_styles.get("width") == "calc(100% - 56px)", (
-        f"Controls card width should be calc(100% - 56px), got {card_styles.get('width')}"
-    )
+    assert card_styles.get("width") == "300px" and card_styles.get("flex") == "0 0 300px", card_styles
     db.close()

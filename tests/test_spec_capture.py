@@ -77,7 +77,7 @@ def test_experiment_spec_reads_the_view_state(catalog, kind: str) -> None:
     assert spec.display["show_grid"] is True
     if kind == "dqdv":
         assert spec.display["show_peaks"] is True and spec.analysis["peak_prominence"] == 0.08 and spec.analysis["max_peaks"] == 2
-        assert spec.analysis["delta_v_mV"] == spec_capture.EXPERIMENT_DQDV["delta_v_mV"] == 1.0  # the Experiment view's own ΔV
+        assert spec.analysis["delta_v_mV"] == view.delta_v_mv == 1.0  # the project's step (default 1 mV), written out
     if kind in ("profile", "dqdv"):
         assert spec.display["color_by"] == "cycle"
     assert spec.provenance["experiments"]["EXP-A"]["data_stamp"] and spec.provenance["engine"] == "native"
@@ -138,7 +138,7 @@ def test_what_the_experiment_view_cannot_express_is_reported(catalog) -> None:
         display = {**base.display, **changes.pop("display", {})}
         return spec_capture.experiment_edit_problem(ps.PlotSpec(**{**base.__dict__, "analysis": analysis, "display": display, **changes}))
 
-    assert "delta v mV" in (problem(analysis={"delta_v_mV": 2.0}) or "")
+    assert problem(analysis={"delta_v_mV": 2.0, "smoothing_window_mV": 20.0, "savgol_order": 2}) is None  # the step is the project's setting: no special case
     assert "colours by experiment" in (problem(display={"color_by": "experiment"}) or "")
     assert "several experiments" in (problem(experiments=(ps.ExperimentRef("EXP-A"), ps.ExperimentRef("EXP-B")), display={"color_by": "experiment"}) or "")
     cap = spec_capture.experiment_spec(_experiment_view(catalog), "capacity_ce")

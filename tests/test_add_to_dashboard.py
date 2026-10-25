@@ -307,13 +307,13 @@ def test_a_single_experiment_panel_with_options_the_experiment_view_lacks_opens_
     store = _store(app)
     d = store.create_dashboard("D")
     spec = ps.default_spec("dqdv", [ps.ExperimentRef("EXP-A", "Cell A")])
-    spec = ps.PlotSpec(**{**spec.__dict__, "direction": "discharge", "analysis": {**spec.analysis, "delta_v_mV": 2.0}})  # a ΔV the Experiment view does not offer
+    spec = ps.PlotSpec(**{**spec.__dict__, "direction": "discharge"})  # colour by experiment: the Experiment cards colour by cycle
     panel = store.add_panel(d.dashboard_id, spec)
     app.mode_switch.value = "Dashboard"
     _click(app.dashboard_view.cards[panel.panel_id].edit_btn)
     assert app.mode_switch.value == "Compare"
-    assert "Opened in Compare:" in app._edit_banner_text.object and "delta v mV" in app._edit_banner_text.object
-    assert app.compare_view._adv_delta_v_input.value == 2.0
+    assert "Opened in Compare:" in app._edit_banner_text.object and "colours by experiment" in app._edit_banner_text.object
+    assert app.compare_view._adv_delta_v_input.value == 1.0
 
 
 def test_edit_problems_are_messages(app: KabalApp) -> None:

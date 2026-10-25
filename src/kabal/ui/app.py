@@ -61,6 +61,7 @@ from kabal.ui.dialogs import (
     get_projects_dir,
     is_codespaces,
 )
+from kabal.ui.dqdv_settings import DqdvSettings
 from kabal.ui.dqdv_view import DQDVView
 from kabal.ui.efficiency_view import EfficiencyView
 from kabal.ui.experiment_view import ExperimentView
@@ -169,6 +170,12 @@ class KabalApp:
             on_create_figure_requested=self._open_create_figure_dialog,
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
         )
+
+        # the dQ/dV step, window and order: one value per project, shown and edited in Experiment, Compare and Properties
+        self.dqdv_settings = DqdvSettings(on_error=lambda msg: self.notify_warning(msg))
+        self.experiment_view.use_dqdv_settings(self.dqdv_settings)
+        self.compare_view.use_dqdv_settings(self.dqdv_settings)
+        self.properties_sidebar.bind_dqdv_settings(self.dqdv_settings)
 
         self.dashboard_view = DashboardView(catalog=None, on_dashboard_changed=self._on_dashboards_changed, on_edit_panel=self._begin_edit_panel)
         self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
@@ -480,6 +487,7 @@ class KabalApp:
         self.active_project_path = Path(path).resolve()
         self.catalog = CatalogManager(self.db)
         self.import_service = ImportService(self.db, self.catalog)
+        self.dqdv_settings.attach(self.catalog)
 
         # Update components
         self.sidebar.set_catalog(self.catalog)
@@ -747,6 +755,16 @@ class KabalApp:
         def _do_edit() -> None:
             self._edit_session = session
             notes: list[str] = []
+            self.dqdv_settings.begin_session()  # the panel's step / window / order show in the views but never replace the project's
+            if spec.kind == "dqdv":
+                a = spec.analysis
+                mine = (a.get("delta_v_mV"), a.get("smoothing_window_mV"), a.get("savgol_order"))
+                if self.dqdv_settings.differs_from_project(*mine):
+                    d, w, o = self.dqdv_settings.project_values
+                    notes.append(
+                        f"This panel uses ΔV {mine[0]:g} mV, window {mine[1]:g} mV, order {mine[2]}; the project's are ΔV {d:g} mV, "
+                        f"window {w:g} mV, order {o}. Changes made here apply to this panel only."
+                    )
             if target == "Experiment":
                 eid = present[0]
                 self.sidebar.set_active_experiment(eid)
@@ -756,7 +774,7 @@ class KabalApp:
                 self.experiment_view.apply_plot_spec(spec)
             else:
                 self.sidebar.set_comparison(present)
-                notes = self.compare_view.apply_plot_spec(spec)
+                notes += self.compare_view.apply_plot_spec(spec)
             self._show_edit_banner(session, problem, notes)
             if self.mode_switch.value == target:
                 self._on_mode_switched(target)
@@ -783,6 +801,7 @@ class KabalApp:
             self.experiment_view.show_edit_box(
                 f"<div class='kabal-edit-banner-text' style='font-size:13px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
                 f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot, then press <b>Update panel</b>.</div>"
+                + "".join(f"<div class='kabal-edit-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in notes)
             )
 
     def _end_edit_session(self) -> None:
@@ -790,6 +809,7 @@ class KabalApp:
         self._edit_session = None
         self._edit_banner.visible = False
         if was_editing:
+            self.dqdv_settings.end_session()  # the project's dQ/dV values come back
             self.experiment_view.show_edit_box(None)
             if self.experiment_view.expanded_plot_key is not None:
                 self.experiment_view.collapse_expanded_quiet()  # the expanded view opened for the edit ends with it

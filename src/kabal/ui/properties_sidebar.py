@@ -23,7 +23,11 @@ from typing import Any
 import panel as pn
 import param
 
-from kabal.core.analysis.dqdv import convert_smoothing_window_to_points
+from kabal.core.analysis.dqdv import (
+    DELTA_V_RANGE_MV,
+    SAVGOL_ORDER_RANGE,
+    convert_smoothing_window_to_points,
+)
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -241,14 +245,16 @@ class PropertiesSidebar(param.Parameterized):
 
         # dQ/dV state and widgets
         self._dqdv_view: Any = None
+        self._dqdv_settings: Any = None  # the project's shared dQ/dV settings (bind_dqdv_settings)
+        self._applying_dqdv = False  # set while the inputs show the settings in force
         self._detected_resolution_V: float | None = None
 
         self._dqdv_delta_v_input = pn.widgets.FloatInput(
             name="Grid Step ΔV (mV)",
             value=1.0,
             step=0.5,
-            start=0.1,
-            end=20.0,
+            start=DELTA_V_RANGE_MV[0],
+            end=DELTA_V_RANGE_MV[1],
             sizing_mode="stretch_width",
         )
         self._dqdv_resolution_hint_pane = pn.pane.HTML(
@@ -275,8 +281,8 @@ class PropertiesSidebar(param.Parameterized):
             name="Polynomial Order",
             value=3,
             step=1,
-            start=1,
-            end=5,
+            start=SAVGOL_ORDER_RANGE[0],
+            end=SAVGOL_ORDER_RANGE[1],
             sizing_mode="stretch_width",
         )
         self._dqdv_raw_overlay_check = pn.widgets.Checkbox(
@@ -446,6 +452,23 @@ class PropertiesSidebar(param.Parameterized):
             f"Plotting: <b>Retention vs cycle {ref_c} ({basis})</b>"
             f"</div>"
         )
+
+    def bind_dqdv_settings(self, settings: Any) -> None:
+        """Share the project's dQ/dV settings (step, window, order) with the other views."""
+        self._dqdv_settings = settings
+        settings.subscribe(self._apply_dqdv_values)
+
+    def _apply_dqdv_values(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
+        """Show the settings in force in the three inputs (silently) and refresh their hints."""
+        self._applying_dqdv = True
+        try:
+            for widget, value in ((self._dqdv_delta_v_input, delta_v_mV), (self._dqdv_window_input, smoothing_window_mV), (self._dqdv_order_input, savgol_order)):
+                if widget.value != value:
+                    widget.value = value
+        finally:
+            self._applying_dqdv = False
+        self._update_dqdv_effective_window_display()
+        self._refresh_resolution_hint_display()
 
     def update_dqdv_resolution_hint(self, res_V: float) -> None:
         """Update suggested resolution from dataset."""
@@ -650,6 +673,13 @@ if (plotEl && window.Plotly) {
 
         # dQ/dV specific watchers
         def on_dqdv_change(_event: Any = None) -> None:
+            if self._applying_dqdv:
+                return
+            if self._dqdv_settings is not None and _event is not None and _event.obj in (self._dqdv_delta_v_input, self._dqdv_window_input, self._dqdv_order_input):
+                # the three numbers are the project's: saved and shown in every view; a refused value comes back through bind_dqdv_settings
+                self._dqdv_settings.set(
+                    float(self._dqdv_delta_v_input.value or 1.0), float(self._dqdv_window_input.value or 10.0), int(self._dqdv_order_input.value or 3)
+                )
             self._update_dqdv_effective_window_display()
             self._refresh_resolution_hint_display()
             if self.active_tab == "dQ/dV":
