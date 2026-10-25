@@ -241,7 +241,7 @@ def test_compare_view_shared_controls(tmp_path: Path):
     assert view.current_single_cycle == 1
 
     # Pick mode
-    view._cycle_mode_btn.value = "Pick…"
+    view._cycle_mode_btn.value = "Pick..."
     assert view._stepper_box.visible is False
     assert view._pick_input.visible is True
     view._pick_input.value = "1, 2"

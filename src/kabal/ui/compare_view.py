@@ -41,7 +41,7 @@ from __future__ import annotations
 import io
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import pandas as pd
 import panel as pn
@@ -51,8 +51,6 @@ from kabal.core.analysis.dqdv import (
     DEFAULT_DELTA_V_MV,
     DEFAULT_SAVGOL_ORDER,
     DEFAULT_SMOOTHING_WINDOW_MV,
-    DELTA_V_RANGE_MV,
-    SAVGOL_ORDER_RANGE,
     DQDVTraceData,
 )
 from kabal.core.analysis.efficiency import (
@@ -68,7 +66,7 @@ from kabal.core.model import CYCLE_COL
 from kabal.core.plotspec import PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import figure_cache, spec_capture
-from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
+from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
@@ -79,9 +77,16 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     prepare_cycling_data,
 )
-from kabal.ui.dqdv_settings import DqdvFields, DqdvSettings
+from kabal.ui.dqdv_settings import DqdvSettings
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
-from kabal.ui.eis_prefs import load_marker_prefs
+from kabal.ui.eis_prefs import load_marker_prefs, save_marker_prefs
+from kabal.ui.expanded_panel import (
+    FLEX_COLUMN,
+    CyclingControls,
+    EisOptions,
+    ExpandedChrome,
+    heading,
+)
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.plot_style import (
@@ -89,6 +94,7 @@ from kabal.ui.plot_style import (
     build_bode_figure,
     build_nyquist_figure,
 )
+from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
 
@@ -535,15 +541,18 @@ class CompareView:
         # State
         #: Set by the app: opens the "Add to dashboard" dialog and finds the dashboards holding a recipe (Phase 10).
         self.dashboard_hooks: DashboardHooks | None = None
+        #: Set by the app while a dashboard panel is edited: the side panel then offers Update panel / Cancel.
+        self.edit_hooks: EditHooks | None = None
         self._star_buttons: list[StarButton] = []
         self.selected_experiment_ids: list[str] = []
         self.layout_mode: str = "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
-        self.cycle_mode: str = "All"  # "All", "One", "Pick…"
+        self.cycle_mode: str = "All"  # "All", "One", "Pick..."
         self.direction_mode: str = "Discharge"  # "Discharge", "Charge", "Both"
         self.current_single_cycle: int = 1
         self.max_available_cycle: int = 1
+        self.min_available_cycle: int = 1
         self.pick_cycle_spec: str = ""
         self.figure_shape: str = "4:3"
         self.aspect_ratio: float = 4.0 / 3.0
@@ -608,49 +617,6 @@ class CompareView:
             margin=(0, 0, 4, 0),
         )
 
-        # Shared controls bar (Row 2: cycles | direction | units | plot type | shape | export icon)
-        self._shared_controls_bar = pn.FlexBox(
-            flex_direction="column",
-            flex_wrap="nowrap",
-            align_items="stretch",
-            css_classes=["kabal-compare-controls-bar"],
-            styles={
-                "background": "transparent",
-                "border": "none",
-                "border-top": "1px solid #f1f0eb",
-                "padding-top": "10px",
-                "flex-direction": "column",
-                "align-items": "stretch",
-                "flex-wrap": "nowrap",
-                "gap": "6px",
-                "box-sizing": "border-box",
-                "width": "100%",
-                "min-height": "32px",
-            },
-            margin=0,
-        )
-
-        # The side panel (like the side panel of the expanded Experiment plot): chips and shared controls, one under the other
-        self._controls_card = pn.Column(
-            self._top_bar,
-            self._shared_controls_bar,
-            margin=0,
-            css_classes=["kabal-compare-controls-card"],
-            stylesheets=[COMPARE_CONTROLS_CARD_CSS],
-            styles={
-                "flex": "0 0 300px",
-                "background": "#ffffff",
-                "border-right": "1px solid #e3e1dc",
-                "padding": "12px 16px 12px 16px",
-                "box-sizing": "border-box",
-                "width": "300px",
-                "height": "100%",
-                "overflow-y": "auto",
-                "overflow-x": "hidden",
-                "gap": "8px",
-            },
-        )
-
         # Warning banner for excluded experiments
         self._exclusion_banner = pn.pane.HTML(
             "",
@@ -710,7 +676,6 @@ class CompareView:
         # (a) controls card (flex: 0 0 auto, never scrolls)
         # (b) plots region (flex: 1 1 auto, min-height: 0, fits remaining viewport)
         self._main_column = pn.Row(
-            self._controls_card,
             self._plots_region,
             sizing_mode="stretch_both",
             css_classes=["kabal-compare-main-container"],
@@ -723,8 +688,8 @@ class CompareView:
                 "overflow": "hidden",
                 "width": "100%",
                 "box-sizing": "border-box",
-                "padding": "0",
-                "gap": "0",
+                "padding": "20px",
+                "gap": "20px",
             },
         )
 
@@ -745,6 +710,7 @@ class CompareView:
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()
+        self._build_side_panel()
         self._update_chips_bar()
         self.dqdv_settings.subscribe(self.set_dqdv_values)
 
@@ -766,9 +732,9 @@ class CompareView:
         """Frequency-marker preferences saved with the project (defaults without one); call when the project is attached."""
         for attr, value in load_marker_prefs(self.catalog).items():
             setattr(self, attr, value)
-        box = getattr(self, "_compare_eis_freq_input", None)
-        if box is not None and box.value != self.eis_freq_markers:
-            box.value = self.eis_freq_markers
+        opts = getattr(self, "_eis_opts", None)
+        if opts is not None:
+            opts.sync_from_host()
 
     def set_selected_experiments(self, experiment_ids: list[str]) -> None:
         """Update selected comparison experiments and re-render."""
@@ -876,9 +842,8 @@ class CompareView:
 
     def _refresh_impl(self) -> None:
         self._update_chips_bar()
-        if hasattr(self, "_one_dqdv_params_row"):
+        if hasattr(self, "_cycling"):
             self._update_advanced_settings_visibility()
-        self._shared_controls_bar.visible = True
 
         has_eis = self._has_eis_spectra()
         target_opts = ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
@@ -970,161 +935,35 @@ class CompareView:
     # =========================================================================
 
     def _init_shared_controls(self) -> None:
-        """Initialize the shared controls bar and synchronize with one-plot controls."""
-        # 1. Cycles Selector
-        self._cycle_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Cycles",
-            options=["All", "One", "Pick…"],
-            value=self.cycle_mode,
-            button_type="default",
-            width=180,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
+        """Build the controls of the side panel: the shared cycling and EIS controls, and the Compare-only section."""
+        # the shared controls (ui/expanded_panel.py): the same widgets, order and wording as the Experiment expand
+        c = CyclingControls(self, self._on_shared_change, self._on_dqdv_fields_edit)
+        c.peaks_card_allowed = False  # the peak tracking table lists the peaks of ONE experiment (its rows carry no experiment)
+        self._cycling = c
+        o = EisOptions(self, lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label), self._on_save_markers)
+        self._eis_opts = o
+        self._eis_area_box = pn.Column(o.area_chk, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-eis-area-box"])
 
-        self._prev_cycle_btn = pn.widgets.Button(
-            name="‹",
-            button_type="default",
-            width=30,
-            height=30,
-            css_classes=["kabal-stepper-btn"],
-            margin=0,
-        )
-        self._next_cycle_btn = pn.widgets.Button(
-            name="›",
-            button_type="default",
-            width=30,
-            height=30,
-            css_classes=["kabal-stepper-btn"],
-            margin=0,
-        )
-        self._cycle_stepper_label = pn.pane.HTML(
-            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #1c1d1f; padding: 0 4px; line-height: 30px;\">Cycle 1</span>",
-            margin=0,
-        )
+        # the names the spec capture, the tests and the dQ/dV settings use
+        self._cycle_mode_btn = self._one_cycle_mode_btn = c.cycle_mode_btn
+        self._prev_cycle_btn = self._one_prev_cycle_btn = c.prev_btn
+        self._next_cycle_btn = self._one_next_cycle_btn = c.next_btn
+        self._cycle_stepper_label = self._one_cycle_stepper_label = c.cycle_label
+        self._stepper_box = self._one_stepper_box = c.stepper_box
+        self._pick_input = self._one_pick_input = c.pick_input
+        self._direction_mode_btn = self._one_direction_mode_btn = self._one_cap_direction_btn = c.direction_btn
+        self._unit_mode_btn = self._one_unit_mode_btn = self._one_cap_unit_btn = c.unit_btn
+        self._dqdv_fields, self._dqdv_box = c.dqdv_fields, c.dqdv_box
+        self._adv_delta_v_input, self._adv_window_input, self._adv_order_input = c.dqdv_fields.delta, c.dqdv_fields.window, c.dqdv_fields.order
+        self._adv_show_peaks_check, self._adv_peak_prom_input, self._adv_max_peaks_input = c.peaks_toggle, c.prom_slider, c.max_peaks_slider
+        self._adv_show_ce_check, self._adv_ce_autoscale_check = c.show_ce_chk, c.ce_autoscale_chk
+        self._adv_ce_min_input, self._adv_ce_max_input = c.ce_min_input, c.ce_max_input
+        self._adv_show_incomplete_check, self._adv_ret_incomplete_check = c.incomplete_chk, c.ret_incomplete_chk
+        self._adv_ret_ref_input, self._adv_ret_basis_select, self._adv_show_grid_check = c.ret_ref_input, c.ret_basis_select, c.grid_chk
+        self._compare_eis_area_checkbox, self._compare_eis_equal_axes_chk, self._compare_eis_exclude_neg_chk = o.area_chk, o.equal_axes_chk, o.exclude_neg_chk
+        self._compare_eis_max_z_input = o.max_z_input
 
-        self._stepper_box = pn.Row(
-            self._prev_cycle_btn,
-            self._cycle_stepper_label,
-            self._next_cycle_btn,
-            visible=False,
-            styles={"align-items": "center", "gap": "4px", "height": "32px"},
-            margin=0,
-        )
-
-        self._pick_input = pn.widgets.TextInput(
-            placeholder="e.g. 1, 2, 5 or 1-5",
-            width=130,
-            height=30,
-            visible=False,
-            margin=0,
-        )
-
-        # One-plot specific controls for synchronization
-        self._one_cycle_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Cycles",
-            options=["All", "One", "Pick…"],
-            value=self.cycle_mode,
-            button_type="default",
-            width=180,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-        self._one_prev_cycle_btn = pn.widgets.Button(
-            name="‹",
-            button_type="default",
-            width=30,
-            height=30,
-            css_classes=["kabal-stepper-btn"],
-            margin=0,
-        )
-        self._one_next_cycle_btn = pn.widgets.Button(
-            name="›",
-            button_type="default",
-            width=30,
-            height=30,
-            css_classes=["kabal-stepper-btn"],
-            margin=0,
-        )
-        self._one_cycle_stepper_label = pn.pane.HTML(
-            "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #1c1d1f; padding: 0 4px; line-height: 30px;\">Cycle 1</span>",
-            margin=0,
-        )
-        self._one_stepper_box = pn.Row(
-            self._one_prev_cycle_btn,
-            self._one_cycle_stepper_label,
-            self._one_next_cycle_btn,
-            visible=False,
-            styles={"align-items": "center", "gap": "4px", "height": "32px"},
-            margin=0,
-        )
-        self._one_pick_input = pn.widgets.TextInput(
-            placeholder="e.g. 1, 2, 5 or 1-5",
-            width=130,
-            height=30,
-            visible=False,
-            margin=0,
-        )
-
-        # 2. Direction Selectors
-        self._direction_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Direction",
-            options=["Discharge", "Charge", "Both"],
-            value=self.direction_mode,
-            button_type="default",
-            width=200,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-        self._one_direction_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Direction",
-            options=["Discharge", "Charge", "Both"],
-            value=self.direction_mode,
-            button_type="default",
-            width=200,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-        self._one_cap_direction_btn = pn.widgets.RadioButtonGroup(
-            name="Direction",
-            options=["Discharge", "Charge", "Both"],
-            value=self.direction_mode,
-            button_type="default",
-            width=200,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-
-        # 3. Units Selectors
-        self._unit_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Units",
-            options=["mAh", "mAh/g", "mAh/cm²"],
-            value="mAh",
-            button_type="default",
-            width=190,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-        self._one_unit_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Units",
-            options=["mAh", "mAh/g", "mAh/cm²"],
-            value="mAh",
-            button_type="default",
-            width=190,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-        self._one_cap_unit_btn = pn.widgets.RadioButtonGroup(
-            name="Units",
-            options=["mAh", "mAh/g", "mAh/cm²"],
-            value="mAh",
-            button_type="default",
-            width=190,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-
-        # 4. Plot Type Selector
+        # Compare-only: which plot is shown (there is no card to expand it from) and its shape
         self._one_plot_selector = pn.widgets.RadioButtonGroup(
             name="Plot Type",
             options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
@@ -1138,82 +977,21 @@ class CompareView:
         def on_one_plot_select(event: Any) -> None:
             if self._applying_spec:
                 return
+
             def _do_select():
                 self.active_one_plot_type = event.new
                 self._attach_drt()
                 self._update_advanced_settings_visibility()
                 self._render_one_plot()
+
             run_busy(_do_select, label=f"Rendering {event.new} plot…")
 
         self._one_plot_selector.param.watch(on_one_plot_select, "value")
 
-        # 5. Shape Selectors
         self._shape_mode_btn = pn.widgets.RadioButtonGroup(
-            name="Shape",
-            options=["4:3", "1:1"],
-            value=self.figure_shape,
-            button_type="default",
-            width=100,
-            height=32,
-            stylesheets=[COMPACT_TOGGLE_GROUP_CSS],
-        )
-
-        # 6. Export icon (hidden until Phase 8d)
-        self._export_icon_btn = pn.widgets.Button(
-            name="⤓",
-            button_type="default",
-            width=32,
-            height=32,
-            visible=False,
-            css_classes=["kabal-export-icon-btn"],
-        )
-
-        # Synchronize handlers
-        def on_sync_direction(event: Any) -> None:
-            if self._applying_spec:
-                return
-            val = str(event.new)
-            if self.direction_mode != val:
-                self.direction_mode = val
-            for b in [self._direction_mode_btn, self._one_direction_mode_btn, self._one_cap_direction_btn]:
-                if b.value != val:
-                    b.value = val
-            run_busy(lambda: self.refresh(), label="Updating direction…")
-
-        def on_sync_unit(event: Any) -> None:
-            if self._applying_spec:
-                return
-            val = str(event.new)
-            new_mode = "nominal" if val == "mAh" else ("specific" if val == "mAh/g" else "areal")
-            if self.capacity_mode != new_mode:
-                self.capacity_mode = new_mode
-            for b in [self._unit_mode_btn, self._one_unit_mode_btn, self._one_cap_unit_btn]:
-                if b.value != val:
-                    b.value = val
-            run_busy(lambda: self.refresh(), label="Computing capacity…")
-
-        def on_sync_cycle_mode(event: Any) -> None:
-            if self._applying_spec:
-                return
-            val = str(event.new)
-            if self.cycle_mode != val:
-                self.cycle_mode = val
-            for b in [self._cycle_mode_btn, self._one_cycle_mode_btn]:
-                if b.value != val:
-                    b.value = val
-            self._update_cycle_stepper_visibility()
-            run_busy(lambda: self.refresh(), label="Updating cycles…")
-
-        def on_sync_pick(event: Any) -> None:
-            if self._applying_spec:
-                return
-            s = str(event.new).strip()
-            if self.pick_cycle_spec != s:
-                self.pick_cycle_spec = s
-            for inp in [self._pick_input, self._one_pick_input]:
-                if inp.value != s:
-                    inp.value = s
-            run_busy(lambda: self.refresh(), label="Updating cycles…")
+            name="Shape", options=["4:3", "1:1"], value=self.figure_shape, button_type="default", sizing_mode="stretch_width",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+        )  # fmt: skip
 
         def on_sync_shape(event: Any) -> None:
             if self._applying_spec:
@@ -1228,48 +1006,15 @@ class CompareView:
             self._one_plot_pane.aspect_ratio = self.aspect_ratio
             run_busy(lambda: self.refresh(), label="Updating shape…")
 
-        self._direction_mode_btn.param.watch(on_sync_direction, "value")
-        self._one_direction_mode_btn.param.watch(on_sync_direction, "value")
-        self._one_cap_direction_btn.param.watch(on_sync_direction, "value")
-
-        self._unit_mode_btn.param.watch(on_sync_unit, "value")
-        self._one_unit_mode_btn.param.watch(on_sync_unit, "value")
-        self._one_cap_unit_btn.param.watch(on_sync_unit, "value")
-
-        self._cycle_mode_btn.param.watch(on_sync_cycle_mode, "value")
-        self._one_cycle_mode_btn.param.watch(on_sync_cycle_mode, "value")
-
-        self._pick_input.param.watch(on_sync_pick, "value")
-        self._one_pick_input.param.watch(on_sync_pick, "value")
-
         self._shape_mode_btn.param.watch(on_sync_shape, "value")
 
-        def on_prev(_e: Any) -> None:
-            min_c = getattr(self, "min_available_cycle", 1)
-            if self.current_single_cycle > min_c:
-                self.current_single_cycle -= 1
-                self._update_cycle_stepper_label()
-                run_busy(lambda: self.refresh(), label="Updating cycle…")
-
-        def on_next(_e: Any) -> None:
-            if self.current_single_cycle < self.max_available_cycle:
-                self.current_single_cycle += 1
-                self._update_cycle_stepper_label()
-                run_busy(lambda: self.refresh(), label="Updating cycle…")
-
-        self._prev_cycle_btn.on_click(on_prev)
-        self._next_cycle_btn.on_click(on_next)
-        self._one_prev_cycle_btn.on_click(on_prev)
-        self._one_next_cycle_btn.on_click(on_next)
-
-        # Hidden export action button
+        # export icon and multi-panel button (hidden until Phase 8d)
+        self._export_icon_btn = pn.widgets.Button(
+            name="⤓", button_type="default", width=32, height=32, visible=False, css_classes=["kabal-export-icon-btn"],
+        )  # fmt: skip
         self._create_fig_btn = pn.widgets.Button(
-            name="Export as multi-panel figure",
-            button_type="primary",
-            width=220,
-            visible=False,
-            css_classes=["kabal-btn-primary"],
-        )
+            name="Export as multi-panel figure", button_type="primary", width=220, visible=False, css_classes=["kabal-btn-primary"],
+        )  # fmt: skip
         if self.on_create_figure_requested:
             self._create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
 
@@ -1278,60 +1023,59 @@ class CompareView:
             lambda: self.dashboard_hooks,
         )
         self._one_star.set_visible(False)
-
-        # the dQ/dV step, window and order (the project's, shared with the Experiment view): shown with the dQ/dV plot
-        self._dqdv_fields = DqdvFields(self._on_dqdv_fields_edit, input_width=80, css="kabal-dqdv-compare-fields")
-        self._dqdv_fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
-        self._dqdv_box = pn.Column(
-            pn.pane.HTML("<div style='font-size:13px; font-weight:600; color:#1c1d1f; margin-top:4px;'>dQ/dV settings</div>", margin=0),
-            self._dqdv_fields.row,
-            visible=(self.active_one_plot_type == "dQ/dV"), margin=0, css_classes=["kabal-dqdv-compare-settings"],
+        # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
+        self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
+        self._compare_section = pn.Column(
+            self._top_bar, heading("Plot"), self._one_plot_selector, heading("Shape"), self._shape_mode_btn,
+            sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
 
-        def _label(text: str) -> pn.pane.HTML:
-            return pn.pane.HTML(f"<div style='font-size:13px; font-weight:600; color:#1c1d1f;'>{text}</div>", margin=(6, 0, 0, 0))
+    def _build_side_panel(self) -> None:
+        """Assemble the side panel (after the DRT controls exist) and put it before the plots."""
+        self._controls_card = self._expanded_chrome.build(
+            self._cycling.box, self._eis_area_box, self._eis_opts.nyquist_box, self._eis_opts.bode_box, self._one_drt_card,
+            compare_section=self._compare_section, extra_css=["kabal-compare-controls-card"],
+        )  # fmt: skip
+        self._main_column.insert(0, self._controls_card)
+        self._update_advanced_settings_visibility()
 
-        for w in (self._cycle_mode_btn, self._pick_input, self._direction_mode_btn, self._unit_mode_btn, self._one_plot_selector, self._shape_mode_btn):
-            w.margin = (0, 0, 0, 0)  # the side panel's own padding aligns them
-        self._shared_controls_bar.clear()
-        self._shared_controls_bar.extend([
-            _label("Cycles"),
-            self._cycle_mode_btn,
-            self._stepper_box,
-            self._pick_input,
-            _label("Direction"),
-            self._direction_mode_btn,
-            _label("Units"),
-            self._unit_mode_btn,
-            _label("Plot"),
-            self._one_plot_selector,
-            self._dqdv_box,
-            _label("Shape"),
-            self._shape_mode_btn,
-            pn.Row(self._one_star.widget, self._export_icon_btn, margin=0, styles={"gap": "8px", "align-items": "center"}),
-        ])
+    # ---- the contract of the shared controls (ui/expanded_panel.py)
+
+    def controls_locked(self) -> bool:
+        """True while a spec or the settings are shown in the controls (their handlers must not render)."""
+        return self._applying_spec
+
+    @property
+    def dqdv_peak_prominence(self) -> float:
+        return self.peak_prominence
+
+    @dqdv_peak_prominence.setter
+    def dqdv_peak_prominence(self, value: float) -> None:
+        self.peak_prominence = float(value)
+
+    def _on_shared_change(self, key: str) -> None:
+        """A control of the side panel changed (the panel already set the state): redraw."""
+        labels = {
+            "cycle_mode": "Updating cycles…", "cycle_step": "Updating cycle…", "pick": "Updating cycles…", "direction": "Updating direction…",
+            "units": "Computing capacity…", "grid": "Updating grid…", "peaks_toggle": "Updating peaks…", "prominence": "Updating prominence…",
+            "max_peaks": "Updating max peaks…", "ce": "Updating Capacity & CE…", "retention": "Updating retention…",
+        }  # fmt: skip
+        run_busy(lambda: self.refresh(), label=labels.get(key, "Updating plot…"))
+
+    def _on_save_markers(self, _e: Any) -> None:
+        save_marker_prefs(self.catalog, self)
+
+    def show_edit_box(self, text_html: str | None) -> None:
+        """The Update panel / Cancel box of the side panel (``None`` hides it); the app calls it while a panel is edited."""
+        _safe_execute(lambda: self._expanded_chrome.show_edit_box(text_html))
 
     def _update_cycle_stepper_visibility(self) -> None:
-        """Toggle cycle stepper or picker input visibility across dashboard and one-plot."""
-        is_one = (self.cycle_mode == "One")
-        is_pick = (self.cycle_mode == "Pick…")
-
-        self._stepper_box.visible = is_one
-        self._pick_input.visible = is_pick
-        if hasattr(self, "_one_stepper_box"):
-            self._one_stepper_box.visible = is_one
-        if hasattr(self, "_one_pick_input"):
-            self._one_pick_input.visible = is_pick
+        """Toggle cycle stepper or picker input visibility."""
+        self._cycling.sync_cycle_visibility()
 
     def _update_cycle_stepper_label(self) -> None:
-        """Update cycle stepper text label across dashboard and one-plot."""
-        lbl_html = (
-            f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 500; color: #1c1d1f; padding: 0 8px;\">"
-            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
-        )
-        self._cycle_stepper_label.object = lbl_html
-        if hasattr(self, "_one_cycle_stepper_label"):
-            self._one_cycle_stepper_label.object = lbl_html
+        """Update the cycle stepper text."""
+        self._cycling.refresh_cycle_label()
 
     def _detect_max_available_cycle(self) -> None:
         """Detect highest cycle number among selected experiments."""
@@ -1455,357 +1199,27 @@ class CompareView:
             margin=0,
         )
 
-        settings_card, export_card = self._build_advanced_settings_card()
-        settings_card.visible = False
-        export_card.visible = True
+        export_card = self._build_export_card()
 
-        # DRT overlay controls (shown when the plot type is DRT; the controls move here from the Dashboard card)
+        # DRT overlay controls (shown when the plot type is DRT): a section of the side panel, like the DRT section of the
+        # Experiment EIS workspace
         self._one_drt_card = pn.Column(
-            pn.pane.HTML("<div style='font-size:14px; font-weight:600; color:#1c1d1f; margin-bottom:6px;'>DRT overlay</div>"),
+            heading("DRT"),
             self._drt_cmp.one_controls_slot,
             self._drt_cmp.one_exports_slot,
             sizing_mode="stretch_width",
-            css_classes=["kabal-one-drt-card"],
+            css_classes=["kabal-one-drt-card", "kabal-eis-ws-drt"],
             visible=False,
-            styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "16px", "padding": "14px 20px", "box-sizing": "border-box"},
-            margin=(0, 0, 16, 0),
+            styles=dict(FLEX_COLUMN),
+            margin=0,
         )
 
         self._one_plot_container.extend([
             self._one_plot_card,
-            self._one_drt_card,
-            settings_card,
             export_card,
         ])
-
-    def _build_advanced_settings_card(self) -> tuple[pn.Column, pn.Row]:
-        """Build context-sensitive settings card and always-visible export card."""
-        # Advanced numerical inputs
-        self._adv_window_input = pn.widgets.FloatInput(
-            name="Smoothing window (mV)",
-            value=self.smoothing_window_mv,
-            start=1.0,
-            step=1.0,
-            width=160,
-        )
-        self._adv_order_input = pn.widgets.IntInput(
-            name="Polynomial order",
-            value=self.savgol_order,
-            start=SAVGOL_ORDER_RANGE[0],
-            end=SAVGOL_ORDER_RANGE[1],
-            width=130,
-        )
-        self._adv_delta_v_input = pn.widgets.FloatInput(
-            name="ΔV step (mV)",
-            value=self.delta_v_mv,
-            start=DELTA_V_RANGE_MV[0],
-            end=DELTA_V_RANGE_MV[1],
-            step=0.5,
-            width=120,
-        )
-        self._adv_show_peaks_check = pn.widgets.Switch(
-            name="Peaks",
-            value=self.show_dqdv_peaks,
-            width=40,
-            align="center",
-            margin=0,
-            css_classes=["kabal-peaks-switch"],
-        )
-        adv_peaks_label = pn.pane.HTML(
-            "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
-            align="center",
-            margin=0,
-        )
-        self._adv_peaks_toggle_row = pn.Row(
-            adv_peaks_label,
-            self._adv_show_peaks_check,
-            styles={"align-items": "center", "gap": "6px", "cursor": "pointer"},
-            align="center",
-            margin=(0, 8, 0, 0),
-            css_classes=["kabal-peaks-toggle-box"],
-        )
-        self._adv_peak_prom_input = pn.widgets.FloatInput(
-            name="Peak prominence",
-            value=self.peak_prominence,
-            start=0.001,
-            step=0.01,
-            width=130,
-        )
-        self._adv_max_peaks_input = pn.widgets.IntInput(
-            name="Max peaks / trace",
-            value=self.dqdv_max_peaks,
-            start=1,
-            end=10,
-            width=130,
-        )
-
-        self._adv_show_ce_check = pn.widgets.Checkbox(
-            name="Show CE (◆)",
-            value=self.show_ce,
-            width=120,
-            margin=(12, 8, 0, 0),
-        )
-        self._adv_ce_autoscale_check = pn.widgets.Checkbox(
-            name="Autoscale CE",
-            value=self.ce_autoscale,
-            width=130,
-            margin=(12, 8, 0, 0),
-        )
-        self._adv_ce_min_input = pn.widgets.FloatInput(
-            name="CE min (%)",
-            value=self.ce_range_min,
-            step=5.0,
-            width=110,
-        )
-        self._adv_ce_max_input = pn.widgets.FloatInput(
-            name="CE max (%)",
-            value=self.ce_range_max,
-            step=5.0,
-            width=110,
-        )
-        self._adv_show_incomplete_check = pn.widgets.Checkbox(
-            name="Show incomplete cycles (✕)",
-            value=self.show_incomplete_cycles,
-            width=210,
-            margin=(12, 8, 0, 0),
-        )
-
-        self._adv_ret_ref_input = pn.widgets.IntInput(
-            name="Reference cycle",
-            value=self.retention_ref_cycle,
-            start=1,
-            width=140,
-        )
-        self._adv_ret_basis_select = pn.widgets.Select(
-            name="Retention basis",
-            options=["discharge", "charge"],
-            value=self.retention_basis,
-            width=140,
-        )
-        self._adv_ret_incomplete_check = pn.widgets.Checkbox(
-            name="Show incomplete cycles (✕)",
-            value=self.show_incomplete_cycles,
-            width=210,
-            margin=(24, 8, 0, 0),
-        )
-
-        self._adv_show_grid_check = pn.widgets.Checkbox(
-            name="Show gridlines",
-            value=self.show_grid,
-            width=130,
-            margin=(8, 8, 0, 0),
-        )
-
-        # Watch handlers for advanced inputs
-        def on_adv_param_change(_event: Any) -> None:
-            if self._applying_spec:
-                return
-            self.dqdv_settings.set(  # saved to the project, shown in every view; refused values come back through set_dqdv_values
-                float(self._adv_delta_v_input.value or DEFAULT_DELTA_V_MV),
-                float(self._adv_window_input.value or DEFAULT_SMOOTHING_WINDOW_MV),
-                int(self._adv_order_input.value or DEFAULT_SAVGOL_ORDER),
-            )
-            self.peak_prominence = float(self._adv_peak_prom_input.value or 0.05)
-            self.show_dqdv_peaks = bool(self._adv_show_peaks_check.value)
-            self.dqdv_max_peaks = int(self._adv_max_peaks_input.value or 3)
-            self.show_ce = self._adv_show_ce_check.value
-            self.ce_autoscale = self._adv_ce_autoscale_check.value
-            self.ce_range_min = float(self._adv_ce_min_input.value or 80.0)
-            self.ce_range_max = float(self._adv_ce_max_input.value or 102.0)
-            self.retention_ref_cycle = int(self._adv_ret_ref_input.value or 1)
-            self.retention_basis = self._adv_ret_basis_select.value
-            self.show_grid = self._adv_show_grid_check.value
-            self.refresh()
-
-        for widget in [
-            self._adv_window_input,
-            self._adv_order_input,
-            self._adv_delta_v_input,
-            self._adv_show_peaks_check,
-            self._adv_peak_prom_input,
-            self._adv_max_peaks_input,
-            self._adv_show_ce_check,
-            self._adv_ce_autoscale_check,
-            self._adv_ce_min_input,
-            self._adv_ce_max_input,
-            self._adv_ret_ref_input,
-            self._adv_ret_basis_select,
-            self._adv_show_grid_check,
-        ]:
-            widget.param.watch(on_adv_param_change, "value")
-
-        def on_incomplete_change(event: Any) -> None:
-            if self._applying_spec:
-                return
-            val = bool(event.new)
-            self.show_incomplete_cycles = val
-            for chk in [self._adv_show_incomplete_check, self._adv_ret_incomplete_check]:
-                if chk.value != val:
-                    chk.value = val
-            self.refresh()
-
-        self._adv_show_incomplete_check.param.watch(on_incomplete_change, "value")
-        self._adv_ret_incomplete_check.param.watch(on_incomplete_change, "value")
-
-        # 1. Profile controls row: cycles, direction, units
-        self._one_profile_row = pn.Row(
-            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569;'>Cycles:</span>", margin=(8, 4, 0, 0)),
-            self._one_cycle_mode_btn,
-            self._one_stepper_box,
-            self._one_pick_input,
-            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569; margin-left:12px;'>Direction:</span>", margin=(8, 4, 0, 0)),
-            self._one_direction_mode_btn,
-            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569; margin-left:12px;'>Units:</span>", margin=(8, 4, 0, 0)),
-            self._one_unit_mode_btn,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "10px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        # 2. dQ/dV tuning parameters: smoothing window, polynomial order, ΔV, peak prominence, show peaks
-        self._one_dqdv_params_row = pn.Row(
-            self._adv_peaks_toggle_row,
-            self._adv_peak_prom_input,
-            self._adv_max_peaks_input,
-            self._adv_window_input,
-            self._adv_order_input,
-            self._adv_delta_v_input,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "12px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        # 3. Capacity & CE controls: direction, units, CE axis range, incomplete cycles
-        self._one_cap_ce_row = pn.Row(
-            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569;'>Direction:</span>", margin=(8, 4, 0, 0)),
-            self._one_cap_direction_btn,
-            pn.pane.HTML("<span style='font-size:13px; font-weight:600; color:#475569; margin-left:12px;'>Units:</span>", margin=(8, 4, 0, 0)),
-            self._one_cap_unit_btn,
-            self._adv_show_ce_check,
-            self._adv_ce_autoscale_check,
-            self._adv_ce_min_input,
-            self._adv_ce_max_input,
-            self._adv_show_incomplete_check,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "10px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        # 4. Retention controls: reference cycle and basis, incomplete cycles
-        self._one_ret_row = pn.Row(
-            self._adv_ret_ref_input,
-            self._adv_ret_basis_select,
-            self._adv_ret_incomplete_check,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "12px"},
-            margin=(0, 0, 8, 0),
-        )
-
-        # 5. EIS controls: area normalization, freq markers
-        self._compare_eis_area_checkbox = pn.widgets.Checkbox(
-            name="Normalize by area (Ω·cm²)",
-            value=self.eis_normalize_area,
-            margin=0,
-        )
-
-        def _on_cmp_area(event: Any) -> None:
-            self.eis_normalize_area = bool(event.new)
-            run_busy(lambda: self._render_one_plot(), label="Updating area normalization…")
-
-        self._compare_eis_area_checkbox.param.watch(_on_cmp_area, "value")
-
-        self._compare_eis_equal_axes_chk = pn.widgets.Checkbox(
-            name="Equal axes",
-            value=self.eis_equal_axes,
-            margin=0,
-            css_classes=["kabal-eis-equal-axes-chk"],
-        )
-
-        def _on_cmp_equal_axes(event: Any) -> None:
-            self.eis_equal_axes = bool(event.new)
-            run_busy(lambda: self._render_one_plot(), label="Updating axis scaling…")
-
-        self._compare_eis_equal_axes_chk.param.watch(_on_cmp_equal_axes, "value")
-
-        self._compare_eis_exclude_neg_chk = pn.widgets.Checkbox(
-            name="Exclude Z′ < 0",
-            value=self.eis_exclude_negative_z_re,
-            margin=0,
-            css_classes=["kabal-eis-exclude-neg-chk"],
-        )
-
-        def _on_cmp_exclude_neg(event: Any) -> None:
-            self.eis_exclude_negative_z_re = bool(event.new)
-            run_busy(lambda: self._render_one_plot(), label="Updating range filtering…")
-
-        self._compare_eis_exclude_neg_chk.param.watch(_on_cmp_exclude_neg, "value")
-
-        self._compare_eis_max_z_input = pn.widgets.TextInput(
-            name="Max Z′ (Ω)",
-            value="" if self.eis_max_z_re is None else f"{self.eis_max_z_re:.3g}",
-            placeholder="Auto",
-            width=90,
-            margin=0,
-        )
-
-        def _on_cmp_max_z(event: Any) -> None:
-            val_str = (event.new or "").strip()
-            try:
-                val = float(val_str) if val_str else None
-                self.eis_max_z_re = val if (val is not None and val > 0) else None
-            except ValueError:
-                self.eis_max_z_re = None
-            run_busy(lambda: self._render_one_plot(), label="Updating Zoom…")
-
-        self._compare_eis_max_z_input.param.watch(_on_cmp_max_z, "value")
-
-        self._compare_eis_freq_input = pn.widgets.TextInput(
-            name="Frequency markers",
-            value=self.eis_freq_markers,
-            placeholder="every decade",
-            width=180,
-            margin=0,
-        )
-
-        def _on_cmp_freq(event: Any) -> None:
-            self.eis_freq_markers = event.new.strip()
-            run_busy(lambda: self._render_one_plot(), label="Updating frequency markers…")
-
-        self._compare_eis_freq_input.param.watch(_on_cmp_freq, "value")
-
-        self._one_nyquist_row = pn.Row(
-            self._compare_eis_area_checkbox,
-            self._compare_eis_equal_axes_chk,
-            self._compare_eis_exclude_neg_chk,
-            self._compare_eis_max_z_input,
-            self._compare_eis_freq_input,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "16px"},
-            margin=(0, 0, 8, 0),
-            visible=False,
-        )
-
-        self._update_advanced_settings_visibility()
-
-        settings_card = pn.Column(
-            pn.pane.HTML("<div style='font-size:14px; font-weight:600; color:#1c1d1f; margin-bottom:6px;'>Plot settings</div>"),
-            self._one_profile_row,
-            self._one_dqdv_params_row,
-            self._one_cap_ce_row,
-            self._one_ret_row,
-            self._one_nyquist_row,
-            sizing_mode="stretch_width",
-            styles={
-                "background": "#ffffff",
-                "border": "1px solid #e3e1dc",
-                "border-radius": "16px",
-                "padding": "16px 20px",
-                "box-sizing": "border-box",
-            },
-            margin=(0, 0, 16, 0),
-        )
-
-        # Export section: always visible
+    def _build_export_card(self) -> pn.Row:
+        """The export bar below the plot (SVG / PNG / CSV downloads)."""
         self._export_csv_download = pn.widgets.FileDownload(
             label="⬇️ Download CSV",
             button_type="default",
@@ -1871,7 +1285,6 @@ class CompareView:
             export_svg_btn,
             export_png_btn,
             self._export_csv_download,
-            self._adv_show_grid_check,
             sizing_mode="stretch_width",
             css_classes=["kabal-one-plot-export-bar"],
             styles={
@@ -1889,30 +1302,25 @@ class CompareView:
             margin=(14, 0, 16, 0),
         )
 
-        return settings_card, export_card
+        return export_card
+
+    #: plot-type label of the selector -> the plot kind the shared side panel shows the options of
+    _KIND_OF_LABEL: ClassVar[dict[str, str]] = {
+        "Profile": "profile", "dQ/dV": "dqdv", "Capacity & CE": "capacity_ce", "Retention": "retention",
+        "Nyquist": "nyquist", "Bode": "bode", "DRT": "drt",
+    }  # fmt: skip
 
     def _update_advanced_settings_visibility(self) -> None:
-        """Show only relevant advanced settings for current active one-plot type."""
-        is_profile = self.active_one_plot_type == "Profile"
-        is_dqdv = self.active_one_plot_type == "dQ/dV"
-        is_eff = self.active_one_plot_type == "Capacity & CE"
-        is_ret = self.active_one_plot_type == "Retention"
-        is_nyquist = self.active_one_plot_type == "Nyquist"
-        is_bode = self.active_one_plot_type == "Bode"
-        is_drt = self.active_one_plot_type == "DRT"
-
-        self._one_profile_row.visible = (is_profile or is_dqdv)
-        self._one_dqdv_params_row.visible = is_dqdv
-        self._one_cap_ce_row.visible = is_eff
-        self._one_ret_row.visible = is_ret
-        if hasattr(self, "_one_nyquist_row"):
-            self._one_nyquist_row.visible = is_nyquist or is_bode
-            for w in (self._compare_eis_equal_axes_chk, self._compare_eis_exclude_neg_chk, self._compare_eis_max_z_input, self._compare_eis_freq_input):
-                w.visible = is_nyquist  # Nyquist-only options; the area normalisation applies to Nyquist and Bode
+        """Show only the boxes of the active plot type in the side panel (the same boxes the Experiment expand shows)."""
+        label = self.active_one_plot_type
+        kind = self._KIND_OF_LABEL.get(label, "profile")
+        self._cycling.set_kind(kind)
+        self._eis_area_box.visible = kind in ("nyquist", "bode")
+        self._eis_opts.nyquist_box.visible = kind == "nyquist"
+        self._eis_opts.bode_box.visible = kind == "bode"
         if hasattr(self, "_one_drt_card"):
-            self._one_drt_card.visible = is_drt and self.layout_mode == "One plot"
-        if hasattr(self, "_dqdv_box"):
-            self._dqdv_box.visible = is_dqdv
+            self._one_drt_card.visible = kind == "drt" and self.layout_mode == "One plot"
+        self._expanded_chrome.set_title(f"{label} (Expanded)")
 
     def _generate_csv_download_data(self) -> io.BytesIO:
         """Produce CSV stream containing summary data of compared experiments."""
@@ -1948,7 +1356,7 @@ class CompareView:
             return None
         elif self.cycle_mode == "One":
             return [self.current_single_cycle]
-        elif self.cycle_mode == "Pick…":
+        elif self.cycle_mode == "Pick...":
             if not self.pick_cycle_spec:
                 return None
             return parse_cycle_spec(self.pick_cycle_spec, list(range(1, self.max_available_cycle + 1)))
@@ -2221,7 +1629,7 @@ class CompareView:
         exp_key = ",".join(sorted(self.selected_experiment_ids))
         cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
         uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
-        cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick…" else None)
+        cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick..." else None)
 
         self._fig_ctx = self._figure_context(ref_el, cycle_lbl, uirevision)
         if self.active_one_plot_type == "Profile":

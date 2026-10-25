@@ -51,7 +51,7 @@ KIND_LABELS = {
     "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
 }
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
-_CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick…"}  # the strings the Compare view uses in its keys and labels
+_CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick..."}  # the strings the Compare view uses in its keys and labels
 _DIRECTION_VIEW = {"both": "Both", "charge": "Charge", "discharge": "Discharge"}
 
 

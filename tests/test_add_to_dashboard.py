@@ -228,7 +228,7 @@ def test_edit_opens_the_experiment_view_with_the_spec_and_update_writes_it_back(
     figure_before = card.plot.object
     _click(card.edit_btn)
 
-    assert app.mode_switch.value == "Experiment" and app._edit_banner.visible
+    assert app.mode_switch.value == "Experiment" and app.experiment_view._expanded_edit_box.visible
     assert "Editing panel" in app._edit_banner_text.object and "My panel" in app._edit_banner_text.object and "Board" in app._edit_banner_text.object
     view = app.experiment_view
     assert (view.cycle_mode, view.pick_cycle_spec, view.capacity_mode) == ("Pick...", "1, 2", "specific")
@@ -273,16 +273,16 @@ def test_leaving_for_the_dashboard_by_the_mode_switch_ends_the_edit(app: KabalAp
     panel_id = _panel_from_experiment(app)
     app.mode_switch.value = "Dashboard"
     _click(app.dashboard_view.cards[panel_id].edit_btn)
-    assert app._edit_banner.visible
+    assert app.experiment_view._expanded_edit_box.visible
     app.mode_switch.value = "Dashboard"
-    assert not app._edit_banner.visible and app._edit_session is None
+    assert not app.experiment_view._expanded_edit_box.visible and app._edit_session is None
 
 
 def test_a_compare_panel_that_the_experiment_view_cannot_show_opens_in_compare(app: KabalApp) -> None:
     app.mode_switch.value = "Compare"
     app.sidebar.set_comparison(["EXP-B", "EXP-A"])
     app.compare_view.set_selected_experiments(["EXP-B", "EXP-A"])
-    app.compare_view.cycle_mode, app.compare_view.pick_cycle_spec, app.compare_view.direction_mode = "Pick…", "1, 2", "Both"
+    app.compare_view.cycle_mode, app.compare_view.pick_cycle_spec, app.compare_view.direction_mode = "Pick...", "1, 2", "Both"
     app.compare_view.refresh()
     star = app.compare_view._one_star  # the One plot shows the Profile
     _click(star.widget)
@@ -293,11 +293,11 @@ def test_a_compare_panel_that_the_experiment_view_cannot_show_opens_in_compare(a
 
     app.mode_switch.value = "Dashboard"
     _click(app.dashboard_view.cards[panel_id].edit_btn)
-    assert app.mode_switch.value == "Compare" and app._edit_banner.visible
+    assert app.mode_switch.value == "Compare" and app.compare_view._expanded_chrome.edit_box.visible
     assert "Opened in Compare: it compares several experiments" in app._edit_banner_text.object
     view = app.compare_view
     assert view.layout_mode == "One plot" and view.active_one_plot_type == "Profile" and view.selected_experiment_ids == ["EXP-B", "EXP-A"]
-    assert (view.cycle_mode, view.pick_cycle_spec, view.direction_mode) == ("Pick…", "1, 2", "Both") and view._one_plot_selector.value == "Profile"
+    assert (view.cycle_mode, view.pick_cycle_spec, view.direction_mode) == ("Pick...", "1, 2", "Both") and view._one_plot_selector.value == "Profile"
     view.show_grid = True
     _click(app._edit_update_btn)
     spec = _store(app).get_panel(panel_id).load_spec().spec  # type: ignore[union-attr]
@@ -331,7 +331,7 @@ def test_edit_problems_are_messages(app: KabalApp) -> None:
     assert app.messages[-1][0] == "error" and "no longer exist" in app.messages[-1][1] and app.mode_switch.value == "Dashboard"
     _click(cards[broken.panel_id].edit_btn)
     assert app.messages[-1][0] == "error" and "cannot be edited" in app.messages[-1][1]
-    assert app._edit_session is None and not app._edit_banner.visible
+    assert app._edit_session is None and not app.compare_view._expanded_chrome.edit_box.visible and not app._edit_banner.visible
 
 
 def test_edit_banner_is_hidden_by_default_and_sits_above_every_view(app: KabalApp) -> None:

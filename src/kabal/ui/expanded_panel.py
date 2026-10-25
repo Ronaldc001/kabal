@@ -57,7 +57,7 @@ SIDE_PANEL_STYLES = {
     "flex-direction": "column", "border-right": "1px solid #e3e1dc", "padding-right": "16px", "box-sizing": "border-box",
     "overflow-y": "auto", "overflow-x": "hidden", "gap": "12px",
 }  # fmt: skip
-FLEX_COLUMN = {"display": "flex", "flex-direction": "column", "gap": "10px"}
+FLEX_COLUMN = {"gap": "10px"}  # a Panel Column is already a flex column; an inline display would defeat ``visible``
 _HEAD = "font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;"
 
 

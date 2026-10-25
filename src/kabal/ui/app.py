@@ -182,6 +182,7 @@ class KabalApp:
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
         self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
+        self.compare_view.edit_hooks = self.experiment_view.edit_hooks
         self._add_dialog = AddToDashboardDialog(
             catalog_getter=lambda: self.catalog,
             on_close=self._close_action_modal,
@@ -787,22 +788,23 @@ class KabalApp:
         run_busy(_do_edit, label="Opening the plot to edit…")
 
     def _show_edit_banner(self, session: _EditSession, problem: str | None, notes: list[str]) -> None:
+        """Tell the user a panel is being edited: the Update panel / Cancel box in the side panel of the view that opened it.
+
+        Experiment and Compare show the same box in the same place (it is part of their shared side panel); the app's top
+        banner stays hidden, its text is kept for the record.
+        """
         reason = ""
         if problem is not None:
-            reason = f"<div style='font-size:12px; color:#475569;'>Opened in Compare: {html.escape(problem)}.</div>"
-        for note in notes:
-            reason += f"<div style='font-size:12px; color:#92400e;'>{html.escape(note)}</div>"
-        self._edit_banner_text.object = (
-            f"<div class='kabal-edit-banner-text' style='font-size:14px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
-            f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot here, then press <b>Update panel</b>.</div>{reason}"
+            reason = f"<div class='kabal-edit-note' style='font-size:12px; color:#475569;'>Opened in Compare: {html.escape(problem)}.</div>"
+        notes_html = "".join(f"<div class='kabal-edit-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in notes)
+        head = (
+            f"<div class='kabal-edit-banner-text' style='font-size:13px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
+            f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot, then press <b>Update panel</b>.</div>"
         )
-        self._edit_banner.visible = True
-        if session.target == "Experiment":
-            self.experiment_view.show_edit_box(
-                f"<div class='kabal-edit-banner-text' style='font-size:13px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
-                f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot, then press <b>Update panel</b>.</div>"
-                + "".join(f"<div class='kabal-edit-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in notes)
-            )
+        self._edit_banner_text.object = head + reason + notes_html
+        self._edit_banner.visible = False
+        view = self.experiment_view if session.target == "Experiment" else self.compare_view
+        view.show_edit_box(head + reason + notes_html)
 
     def _end_edit_session(self) -> None:
         was_editing = self._edit_session is not None
@@ -811,6 +813,7 @@ class KabalApp:
         if was_editing:
             self.dqdv_settings.end_session()  # the project's dQ/dV values come back
             self.experiment_view.show_edit_box(None)
+            self.compare_view.show_edit_box(None)
             if self.experiment_view.expanded_plot_key is not None:
                 self.experiment_view.collapse_expanded_quiet()  # the expanded view opened for the edit ends with it
 

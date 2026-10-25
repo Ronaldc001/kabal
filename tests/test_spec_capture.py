@@ -141,11 +141,11 @@ def test_what_the_experiment_view_cannot_express_is_reported(catalog) -> None:
     assert problem(analysis={"delta_v_mV": 2.0, "smoothing_window_mV": 20.0, "savgol_order": 2}) is None  # the step is the project's setting: no special case
     assert "colours by experiment" in (problem(display={"color_by": "experiment"}) or "")
     assert "several experiments" in (problem(experiments=(ps.ExperimentRef("EXP-A"), ps.ExperimentRef("EXP-B")), display={"color_by": "experiment"}) or "")
+    # the CE and retention options are shared with Compare now: the Experiment expand can show them, so they are no reason to switch view
     cap = spec_capture.experiment_spec(_experiment_view(catalog), "capacity_ce")
-    assert spec_capture.experiment_edit_problem(ps.PlotSpec(**{**cap.__dict__, "display": {**cap.display, "show_ce": False}})) is not None
+    assert spec_capture.experiment_edit_problem(ps.PlotSpec(**{**cap.__dict__, "display": {**cap.display, "show_ce": False}})) is None
     ret = spec_capture.experiment_spec(_experiment_view(catalog), "retention")
-    assert spec_capture.experiment_edit_problem(ps.PlotSpec(**{**ret.__dict__, "analysis": {**ret.analysis, "reference_cycle": 3}})) is not None
-    assert spec_capture.experiment_edit_problem(ps.default_spec("nyquist", ["EXP-A"])) is not None
+    assert spec_capture.experiment_edit_problem(ps.PlotSpec(**{**ret.__dict__, "analysis": {**ret.analysis, "reference_cycle": 3}})) is None
 
 
 def test_capture_errors_are_messages_not_crashes(catalog) -> None:
@@ -168,7 +168,7 @@ def test_capture_errors_are_messages_not_crashes(catalog) -> None:
 
 def _set_compare_state(view: CompareView) -> None:
     view.capacity_mode = "areal"
-    view.cycle_mode = "Pick…"
+    view.cycle_mode = "Pick..."
     view.pick_cycle_spec = "1, 2"
     view.direction_mode = "Both"
     view.delta_v_mv, view.smoothing_window_mv, view.savgol_order = 4.0, 20.0, 2
@@ -213,7 +213,7 @@ def test_compare_apply_is_the_inverse_of_capture_and_renders_nothing(catalog, mo
         assert spec_capture.apply_compare(target, spec) == []
         assert ps.recipe_key(spec_capture.compare_spec(target, kind)) == ps.recipe_key(spec), kind
     assert calls == []
-    assert target._cycle_mode_btn.value == "Pick…" == target._one_cycle_mode_btn.value
+    assert target._cycle_mode_btn.value == "Pick..." == target._one_cycle_mode_btn.value
     assert target._pick_input.value == "1, 2" == target._one_pick_input.value and target._pick_input.visible
     assert target._direction_mode_btn.value == "Both" == target._one_direction_mode_btn.value == target._one_cap_direction_btn.value
     assert target._unit_mode_btn.value == "mAh/cm²" == target._one_unit_mode_btn.value

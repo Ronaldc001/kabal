@@ -311,7 +311,7 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     if spec.display.get("color_by") == "cycle":
         notes.append("This plot was coloured by cycle; Compare colours by experiment.")
     view.capacity_mode = spec.capacity_mode
-    view.cycle_mode = to_view_enum("cycle_mode", spec.cycles.mode).replace("...", "…")
+    view.cycle_mode = to_view_enum("cycle_mode", spec.cycles.mode)
     view.current_single_cycle = int(spec.cycles.one)
     view.pick_cycle_spec = spec.cycles.pick
     view.direction_mode = to_view_enum("direction", spec.direction)

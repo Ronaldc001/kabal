@@ -58,7 +58,7 @@ def _same(a: Any, b: Any) -> bool:
 CASES = {
     "defaults": ({}, {}),
     "pick specific both": (
-        {"cycle_mode": "Pick…", "pick_cycle_spec": "1, 3", "capacity_mode": "specific", "direction_mode": "Both"},
+        {"cycle_mode": "Pick...", "pick_cycle_spec": "1, 3", "capacity_mode": "specific", "direction_mode": "Both"},
         {"cycles": ps.CycleSelection("pick", 1, "1, 3"), "capacity_mode": "specific", "direction": "both"},
     ),
     "one cycle charge areal": (

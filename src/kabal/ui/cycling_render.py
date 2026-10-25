@@ -152,7 +152,7 @@ def compare_uirevision(experiment_ids: list[str], cycle_mode_view: str, one: int
     exp_key = ",".join(sorted(experiment_ids))
     cycle_key = f"{cycle_mode_view}:{one}:{pick}"
     uirevision = f"{exp_key}|{cycle_key}|{direction_view}|{capacity_mode}"
-    cycle_label = str(one) if cycle_mode_view == "One" else (pick if cycle_mode_view == "Pick…" else None)
+    cycle_label = str(one) if cycle_mode_view == "One" else (pick if cycle_mode_view == "Pick..." else None)
     return uirevision, cycle_label
 
 
