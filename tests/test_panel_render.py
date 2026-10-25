@@ -159,7 +159,7 @@ def test_unreadable_and_unsupported_specs_never_raise(project) -> None:
     assert newer.figure is None and "newer Kabal" in (newer.message or "") and newer.kind == "profile"
     unknown = panel_render.render_record('{"spec_version": 1, "kind": "polar", "experiments": [{"id": "EXP-A"}]}', project)
     assert unknown.figure is None and "unsupported plot type" in (unknown.message or "")
-    drt = panel_render.render_spec(ps.default_spec("drt_overlay", ["EXP-A"]), project)  # the DRT kinds follow in step 10.7
+    drt = panel_render.render_spec(ps.default_spec("drt_cascade", ["EXP-A"]), project)  # cascade / heatmap / peak tracking follow
     assert drt.figure is None and "not available in dashboards yet" in (drt.message or "")
 
 
