@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import _thread
 import contextlib
+import re
 import socket
 import threading
 import time
@@ -233,3 +234,102 @@ def _wait_plots(page: Page, n: int, timeout_s: float = 20.0) -> None:
             return
         page.wait_for_timeout(100)
     raise AssertionError(f"fewer than {n} dashboard plots drawn")
+
+
+@pytest.fixture()
+def server_grid(tmp_path: Path) -> Generator[str, None, None]:
+    db_file = _project(tmp_path, "grid.batdb")
+    db = ProjectDatabase.open(db_file)
+    store = DashboardStore(CatalogManager(db))
+    d = store.create_dashboard("Slides", columns=2)
+    for kind in ("profile", "dqdv", "capacity_ce", "retention"):
+        spec = ps.default_spec(kind, [ps.ExperimentRef(i, i) for i in IDS])
+        store.add_panel(d.dashboard_id, ps.PlotSpec(**{**spec.__dict__, "direction": "discharge"}))
+    store.set_last_dashboard_id(d.dashboard_id)
+    db.close()
+    server, url = _serve(db_file)
+    try:
+        yield url
+    finally:
+        _stop(server)
+
+
+def _counter(page: Page) -> str:
+    found = re.search(r"\d+ / \d+", _deep_text(page, ".kabal-dash-overlay-counter"))
+    return found.group(0) if found else ""
+
+
+def _wait_counter(page: Page, text: str) -> None:
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if _counter(page) == text:
+            visual_wait.idle(page)
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError(f"counter is {_counter(page)!r}, wanted {text!r}")
+
+
+def _overlay_visible(page: Page) -> bool:
+    return page.locator(".kabal-dash-overlay").count() > 0 and page.locator(".kabal-dash-overlay").first.is_visible()
+
+
+def test_visual_a4_panel_expand(page: Page, server_grid: str) -> None:
+    _open_app(page, server_grid)
+    page.locator(".kabal-mode-switcher button:has-text('Dashboard')").first.click()
+    page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
+    visual_wait.idle(page)
+    _wait_plots(page, 4)
+    ARTIFACTS.mkdir(exist_ok=True)
+    assert not _overlay_visible(page)
+
+    # Expand: one panel full screen, ‹ / › and the arrow keys move between panels, Esc closes
+    page.locator(".kabal-dash-panel >> nth=1 >> .kabal-dash-expand button").first.click()
+    page.wait_for_selector(".kabal-dash-overlay", state="visible", timeout=15000)
+    _wait_counter(page, "2 / 4")
+    page.wait_for_selector(".kabal-dash-overlay-plot .js-plotly-plot", timeout=15000)
+    assert "dQ/dV" in _deep_text(page, ".kabal-dash-overlay-title")
+    box = page.locator(".kabal-dash-overlay-plot").first.bounding_box()
+    vp = page.viewport_size
+    assert box and vp and box["width"] > vp["width"] * 0.45 and box["y"] >= 0 and box["y"] + box["height"] <= vp["height"] + 1
+    page.screenshot(path=str(ARTIFACTS / "a4_expand.png"))
+    page.keyboard.press("ArrowRight")
+    _wait_counter(page, "3 / 4")
+    page.locator(".kabal-dash-overlay-prev button").first.click()
+    _wait_counter(page, "2 / 4")
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".kabal-dash-overlay", state="hidden", timeout=10000)
+    assert not _overlay_visible(page)
+
+
+
+def test_visual_a4_present_one_panel_per_screen(page: Page, server_grid: str) -> None:
+    _open_app(page, server_grid)
+    page.locator(".kabal-mode-switcher button:has-text('Dashboard')").first.click()
+    page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
+    visual_wait.idle(page)
+    _wait_plots(page, 4)
+    ARTIFACTS.mkdir(exist_ok=True)
+    # Present: browser full screen, one panel per screen, arrows move, Esc leaves both
+    page.locator(".kabal-dash-present-btn").first.click()
+    page.wait_for_selector(".kabal-dash-overlay", state="visible", timeout=15000)
+    _wait_counter(page, "1 / 4")
+    page.wait_for_selector(".kabal-dash-overlay-plot .js-plotly-plot", timeout=15000)
+    assert page.evaluate("document.fullscreenElement !== null"), "the browser did not enter full screen"
+    assert "Voltage profile" in _deep_text(page, ".kabal-dash-overlay-title")
+    page.screenshot(path=str(ARTIFACTS / "a4_present_1.png"))
+    page.keyboard.press("ArrowRight")
+    _wait_counter(page, "2 / 4")
+    page.keyboard.press("ArrowRight")
+    _wait_counter(page, "3 / 4")  # a key pressed while the next panel is still drawing is ignored: wait for each
+    page.keyboard.press("ArrowRight")
+    _wait_counter(page, "4 / 4")
+    assert "Retention" in _deep_text(page, ".kabal-dash-overlay-title")
+    page.screenshot(path=str(ARTIFACTS / "a4_present_4.png"))
+    page.keyboard.press("ArrowRight")
+    _wait_counter(page, "1 / 4")  # wraps around
+    page.keyboard.press("ArrowLeft")
+    _wait_counter(page, "4 / 4")
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".kabal-dash-overlay", state="hidden", timeout=10000)
+    page.wait_for_function("document.fullscreenElement === null", timeout=5000)
+    assert not _overlay_visible(page)
