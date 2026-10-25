@@ -38,6 +38,14 @@ from kabal.core.model import (
 
 logger = logging.getLogger(__name__)
 
+#: dQ/dV settings shared by the whole application (PRD 9.2: ΔV default 1 mV, adjustable 0.5-10 mV). One definition: the
+#: Experiment and Compare views, the Properties sidebar, the project setting and the PlotSpec schema all read these.
+DEFAULT_DELTA_V_MV = 1.0
+DELTA_V_RANGE_MV = (0.5, 10.0)
+DEFAULT_SMOOTHING_WINDOW_MV = 10.0
+DEFAULT_SAVGOL_ORDER = 3
+SAVGOL_ORDER_RANGE = (1, 9)
+
 
 @dataclass
 class DQDVPeak:
@@ -179,10 +187,10 @@ def compute_dqdv_half_cycle(
     voltage_V: np.ndarray,
     capacity: np.ndarray,  # in display units (mAh, mAh/g, or mAh/cm²)
     direction: str,  # "charge" or "discharge"
-    delta_V_V: float = 0.001,  # grid step in Volts (e.g. 1 mV)
+    delta_V_V: float = DEFAULT_DELTA_V_MV * 1e-3,  # grid step in Volts (default 1 mV)
     apply_smoothing: bool = True,
-    smoothing_window_mV: float = 10.0,
-    savgol_order: int = 3,
+    smoothing_window_mV: float = DEFAULT_SMOOTHING_WINDOW_MV,
+    savgol_order: int = DEFAULT_SAVGOL_ORDER,
     discharge_negative: bool = True,
     trim_ir: bool = True,
     custom_trim_mV: float | None = None,
@@ -304,10 +312,10 @@ def prepare_dqdv_series(
     mode: str = "nominal",
     cycle_filter: list[int] | None = None,
     step_types: tuple[str, ...] = ("charge", "discharge"),
-    delta_V_V: float = 0.001,
+    delta_V_V: float = DEFAULT_DELTA_V_MV * 1e-3,
     apply_smoothing: bool = True,
-    smoothing_window_mV: float = 10.0,
-    savgol_order: int = 3,
+    smoothing_window_mV: float = DEFAULT_SMOOTHING_WINDOW_MV,
+    savgol_order: int = DEFAULT_SAVGOL_ORDER,
     discharge_negative: bool = True,
     trim_ir: bool = True,
     custom_trim_mV: float | None = None,

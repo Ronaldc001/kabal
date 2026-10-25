@@ -31,7 +31,12 @@ import pandas as pd
 import panel as pn
 import param
 
-from kabal.core.analysis.dqdv import prepare_dqdv_series
+from kabal.core.analysis.dqdv import (
+    DEFAULT_DELTA_V_MV,
+    DEFAULT_SAVGOL_ORDER,
+    DEFAULT_SMOOTHING_WINDOW_MV,
+    prepare_dqdv_series,
+)
 from kabal.core.analysis.efficiency import compute_cycle_summary_cached
 from kabal.core.analysis.eis_select import (
     DEFAULT_WINDOW_TOL_V,
@@ -455,6 +460,10 @@ class ExperimentView:
         self.show_dqdv_peaks: bool = False
         self.dqdv_peak_prominence: float = 0.05
         self.dqdv_max_peaks: int = 3
+        # the project's dQ/dV settings (one value per project, shared with Compare and the Properties panel)
+        self.delta_v_mv: float = DEFAULT_DELTA_V_MV
+        self.smoothing_window_mv: float = DEFAULT_SMOOTHING_WINDOW_MV
+        self.savgol_order: int = DEFAULT_SAVGOL_ORDER
         self._updating_view_controls: bool = False
 
         self._expand_bridge = ExpandBridge()
@@ -3013,6 +3022,9 @@ class ExperimentView:
                     cycle_filter=selected_cycles,
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
+                    delta_V_V=self.delta_v_mv * 1e-3,
+                    smoothing_window_mV=self.smoothing_window_mv,
+                    savgol_order=self.savgol_order,
                     find_peaks_enabled=self.show_dqdv_peaks,
                     peak_prominence=self.dqdv_peak_prominence,
                     max_peaks_per_trace=self.dqdv_max_peaks,
@@ -3031,7 +3043,9 @@ class ExperimentView:
 
             try:
                 fig_dq, dq_traces = figure_cache.cached(
-                    "dqdv", (*base_key, self.show_dqdv_peaks, self.dqdv_peak_prominence, self.dqdv_max_peaks), _build_dqdv
+                    "dqdv",
+                    (*base_key, self.show_dqdv_peaks, self.dqdv_peak_prominence, self.dqdv_max_peaks, self.delta_v_mv, self.smoothing_window_mv, self.savgol_order),
+                    _build_dqdv,
                 )
             except ValueError:
                 fig_dq = None

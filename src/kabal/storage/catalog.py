@@ -26,6 +26,13 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from kabal.core.analysis.dqdv import (
+    DEFAULT_DELTA_V_MV,
+    DEFAULT_SAVGOL_ORDER,
+    DEFAULT_SMOOTHING_WINDOW_MV,
+    DELTA_V_RANGE_MV,
+    SAVGOL_ORDER_RANGE,
+)
 from kabal.core.analysis.drt import DRTResult
 from kabal.core.analysis.drt_tracking import BOTH, NAME_BAND_DECADES, TrackName
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
@@ -2172,6 +2179,40 @@ class CatalogManager:
         if not value > 0:
             raise ValueError("KK threshold must be positive.")
         self.set_meta("eis_kk_threshold_pct", repr(float(value)))
+
+    def get_dqdv_settings(self) -> tuple[float, float, int]:
+        """The project's dQ/dV settings ``(delta_v_mV, smoothing_window_mV, savgol_order)``; defaults for what is not stored or invalid."""
+        out: list[float | int] = []
+        for key, default, convert in (
+            ("dqdv_delta_v_mV", DEFAULT_DELTA_V_MV, float),
+            ("dqdv_smoothing_window_mV", DEFAULT_SMOOTHING_WINDOW_MV, float),
+            ("dqdv_savgol_order", DEFAULT_SAVGOL_ORDER, int),
+        ):
+            raw = self.get_meta(key)
+            try:
+                out.append(convert(raw) if raw is not None else default)
+            except ValueError:
+                out.append(default)
+        delta, window, order = float(out[0]), float(out[1]), int(out[2])
+        if not DELTA_V_RANGE_MV[0] <= delta <= DELTA_V_RANGE_MV[1]:
+            delta = DEFAULT_DELTA_V_MV
+        if not window > 0:
+            window = DEFAULT_SMOOTHING_WINDOW_MV
+        if not SAVGOL_ORDER_RANGE[0] <= order <= SAVGOL_ORDER_RANGE[1]:
+            order = DEFAULT_SAVGOL_ORDER
+        return delta, window, order
+
+    def set_dqdv_settings(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
+        """Persist the project's dQ/dV settings (one value per project, shared by every view). Raises ValueError when out of range."""
+        if not DELTA_V_RANGE_MV[0] <= delta_v_mV <= DELTA_V_RANGE_MV[1]:
+            raise ValueError(f"ΔV must be between {DELTA_V_RANGE_MV[0]:g} and {DELTA_V_RANGE_MV[1]:g} mV.")
+        if not smoothing_window_mV > 0:
+            raise ValueError("The smoothing window must be positive.")
+        if not SAVGOL_ORDER_RANGE[0] <= savgol_order <= SAVGOL_ORDER_RANGE[1]:
+            raise ValueError(f"The polynomial order must be between {SAVGOL_ORDER_RANGE[0]} and {SAVGOL_ORDER_RANGE[1]}.")
+        self.set_meta("dqdv_delta_v_mV", repr(float(delta_v_mV)))
+        self.set_meta("dqdv_smoothing_window_mV", repr(float(smoothing_window_mV)))
+        self.set_meta("dqdv_savgol_order", repr(int(savgol_order)))
 
 
 def _json_scalar(obj: Any) -> Any:

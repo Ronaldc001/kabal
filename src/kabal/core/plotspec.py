@@ -27,6 +27,13 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from kabal.core.analysis.dqdv import (
+    DEFAULT_DELTA_V_MV,
+    DEFAULT_SAVGOL_ORDER,
+    DEFAULT_SMOOTHING_WINDOW_MV,
+    DELTA_V_RANGE_MV,
+    SAVGOL_ORDER_RANGE,
+)
 from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADES, MAX_GAP
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
@@ -142,9 +149,9 @@ _TAU = {"tau_min": _f("float", None, lo=0.0, nullable=True), "tau_max": _f("floa
 ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {},
     "dqdv": {
-        "delta_v_mV": _f("float", 1.0, lo=0.0),
-        "smoothing_window_mV": _f("float", 10.0, lo=0.0),
-        "savgol_order": _f("int", 3, lo=1, hi=9),
+        "delta_v_mV": _f("float", DEFAULT_DELTA_V_MV, lo=DELTA_V_RANGE_MV[0], hi=DELTA_V_RANGE_MV[1]),
+        "smoothing_window_mV": _f("float", DEFAULT_SMOOTHING_WINDOW_MV, lo=0.0),
+        "savgol_order": _f("int", DEFAULT_SAVGOL_ORDER, lo=SAVGOL_ORDER_RANGE[0], hi=SAVGOL_ORDER_RANGE[1]),
         "peak_prominence": _f("float", 0.05, lo=0.0),
         "max_peaks": _f("int", 3, lo=0, hi=50),
     },
