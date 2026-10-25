@@ -40,6 +40,14 @@ class DashboardHooks:
     names_with: Callable[[PlotSpec], list[str]]
 
 
+@dataclass
+class EditHooks:
+    """What an expanded view needs to end a panel edit: write the plot back (*Update panel*) or leave it (*Cancel*)."""
+
+    update: Callable[[], None]
+    cancel: Callable[[], None]
+
+
 class StarButton:
     """``☆`` / ``★`` button of a plot card. ``factory`` captures the spec; ``hooks`` is read at click time (set by the app)."""
 

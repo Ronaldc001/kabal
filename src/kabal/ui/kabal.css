@@ -587,7 +587,7 @@ fast-design-provider {
 #kabal-busy {
   position: fixed;
   inset: 0;
-  z-index: 10001; /* above the fullscreen workspace (10000): its busy states and Cancel button must be visible */
+  z-index: 10002; /* above the fullscreen views (10000) and the dialogs (10001): busy states and the Cancel button must be visible */
   display: none;
   place-items: center;
   background: rgba(246, 245, 242, 0.65);

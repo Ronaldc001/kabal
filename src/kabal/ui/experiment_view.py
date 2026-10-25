@@ -55,7 +55,7 @@ from kabal.core.plotspec import PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
-from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
+from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
@@ -322,6 +322,10 @@ EIS_PLOT_WRAPPER_CSS = """
 """
 
 
+#: Titles of the four cycling cards, by plot key (the expanded view repeats them).
+_CARD_TITLES = {"profiles": "Voltage profile", "dqdv": "dQ/dV", "efficiency": "Capacity & efficiency", "retention": "Retention vs cycle 1"}
+
+
 class ExpandBridge(pn.reactive.ReactiveHTML):
     """Client-side JS bridge to capture Esc key and trigger Python collapse action."""
 
@@ -401,6 +405,8 @@ class ExperimentView:
 
         #: Set by the app: opens the "Add to dashboard" dialog and finds the dashboards holding a recipe (Phase 10).
         self.dashboard_hooks: DashboardHooks | None = None
+        #: Set by the app while a dashboard panel is edited: the expanded view then offers Update panel / Cancel.
+        self.edit_hooks: EditHooks | None = None
         self._star_buttons: list[StarButton] = []
         self.active_experiment_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
@@ -1516,6 +1522,23 @@ class ExperimentView:
         )
         self._expanded_close_btn.on_click(lambda _e: self.collapse_expanded_plot())
 
+        # ☆ of the expanded plot, and the Update panel / Cancel box while a dashboard panel is edited (the app's banner is
+        # hidden behind this full-screen view)
+        self._expanded_star = StarButton(lambda with_prov: self.to_plot_spec(self._expanded_spec_kind(), with_prov), lambda: self.dashboard_hooks)
+        self._star_buttons.append(self._expanded_star)
+        self._expanded_edit_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-text"])
+        self._expanded_update_btn = pn.widgets.Button(name="Update panel", button_type="primary", sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-update"])
+        self._expanded_cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-cancel"])
+        self._expanded_update_btn.on_click(lambda _e: self.edit_hooks.update() if self.edit_hooks else None)
+        self._expanded_cancel_btn.on_click(lambda _e: self.edit_hooks.cancel() if self.edit_hooks else None)
+        self._expanded_edit_box = pn.Column(
+            self._expanded_edit_text,
+            pn.Row(self._expanded_update_btn, self._expanded_cancel_btn, sizing_mode="stretch_width", margin=0, styles={"gap": "8px"}),
+            visible=False, sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-box"],
+            styles={"background": "#eff6ff", "border": "1px solid #bfdbfe", "border-radius": "8px", "padding": "10px 12px", "gap": "8px", "box-sizing": "border-box"},
+            margin=0,
+        )  # fmt: skip
+
         self._expanded_title_pane = pn.pane.HTML(
             "<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>Expanded Plot</h3>",
             sizing_mode="stretch_width",
@@ -1812,7 +1835,8 @@ class ExperimentView:
         )
 
         side_panel = pn.Column(
-            self._expanded_close_btn,
+            pn.Row(self._expanded_close_btn, self._expanded_star.widget, sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px"}),
+            self._expanded_edit_box,
             self._expanded_title_pane,
             divider,
             self._exp_cycling_box,
@@ -1941,6 +1965,42 @@ class ExperimentView:
             self._eis_ws.open("DRT" if plot_key == "drt" else None)
             return
 
+        run_busy(lambda: self._expand_plot_now(plot_key, title), label="Expanding plot…")
+
+    def _expanded_spec_kind(self) -> str:
+        """The PlotSpec kind of the plot shown expanded (raises ``SpecCaptureError`` when it has no dashboard recipe)."""
+        kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(self.expanded_plot_key or "")
+        if kind is None:
+            raise spec_capture.SpecCaptureError("This plot cannot be added to a dashboard yet.")
+        return kind
+
+    def show_edit_box(self, text_html: str | None) -> None:
+        """The Update panel / Cancel box of the expanded view (``None`` hides it); the app calls it while a panel is edited."""
+
+        def _apply() -> None:
+            self._expanded_edit_text.object = text_html or ""
+            self._expanded_edit_box.visible = text_html is not None
+
+        _safe_execute(_apply)
+
+    def expand_plot_for_edit(self, plot_key: str) -> None:
+        """Open the expanded view of a card (called inside a busy task by the Edit round trip of a dashboard panel)."""
+        self._expand_plot_now(plot_key, _CARD_TITLES.get(plot_key, plot_key))
+
+    def collapse_expanded_quiet(self) -> None:
+        """Leave the expanded state without rendering (the app is about to show another view)."""
+        self.expanded_plot_key = None
+        self._expand_bridge.active = False
+
+        def _apply() -> None:
+            self._expanded_edit_box.visible = False
+            self._hide_expanded_container()
+
+        _safe_execute(_apply)
+
+    def _expand_plot_now(self, plot_key: str, title: str) -> None:
+        """The work of Expand (inside a busy task)."""
+
         def _do_expand() -> None:
             self.expanded_plot_key = plot_key
             self._expand_bridge.active = True
@@ -1994,11 +2054,12 @@ class ExperimentView:
                     self._expanded_plot_pane.object = fig
 
                 self._show_expanded_container(self._generic_expanded)
+                self._expanded_star.refresh()
 
             _safe_execute(_apply)
             self._rerender_active_plots()
 
-        run_busy(_do_expand, label="Expanding plot…")
+        _do_expand()
 
     def collapse_expanded_plot(self) -> None:
         """Collapse the full screen expanded plot or the EIS workspace back to the grid."""

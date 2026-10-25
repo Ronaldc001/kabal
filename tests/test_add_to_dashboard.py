@@ -50,7 +50,8 @@ def _click(widget: Any) -> None:
 
 
 def _stars(view: Any) -> list[Any]:
-    return view._star_buttons
+    """The stars of the plot cards (the expanded view has its own, tested apart)."""
+    return [s for s in view._star_buttons if s is not getattr(view, "_expanded_star", None)]
 
 
 # ---------------------------------------------------------------------------------------------------------------- stars
@@ -338,3 +339,20 @@ def test_edit_banner_is_hidden_by_default_and_sits_above_every_view(app: KabalAp
     for mode, view in (("Compare", app.compare_view), ("Experiment", app.experiment_view), ("Dashboard", app.dashboard_view)):
         app.mode_switch.value = mode
         assert app._canvas_container.objects == [app._edit_banner, view.panel()]
+
+
+def test_expanded_view_has_its_own_star_for_the_expanded_plot(app: KabalApp) -> None:
+    view = app.experiment_view
+    star = view._expanded_star
+    assert star in view._star_buttons and star not in _stars(view)
+    view.expand_plot_for_edit("dqdv")
+    assert view.expanded_plot_key == "dqdv" and not star.widget.disabled and star.widget.name == "☆"
+    assert view.to_plot_spec(view._expanded_spec_kind()).kind == "dqdv"
+    dialog = _open_dialog_from_experiment_star(app, 0)  # any star opens the dialog; the expanded one captures the expanded plot
+    app._close_action_modal()
+    _click(star.widget)
+    assert app._action_modal.visible and "dQ/dV · Cell A" in app._add_dialog.what.object
+    app._close_action_modal()
+    view.collapse_expanded_quiet()
+    assert view.expanded_plot_key is None
+    assert dialog is app._add_dialog

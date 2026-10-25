@@ -32,6 +32,7 @@ from kabal.storage.dashboards import (
 )
 from kabal.ui import panel_render
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
+from kabal.ui.dashboard_present import PanelOverlay, PresentBridge
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
 from kabal.ui.experiment_view import create_plot_skeleton
 
@@ -114,11 +115,13 @@ class PanelCard:
         columns: int,
         on_resize: Callable[[str, int, int], None],
         on_edit: Callable[[str], None] | None = None,
+        on_expand: Callable[[str], None] | None = None,
     ) -> None:
         self.record = record
         self.columns = columns
         self._on_resize = on_resize
         self._on_edit = on_edit
+        self._on_expand = on_expand
         self._suspend = False
 
         self.title_pane = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-panel-title"])
@@ -135,8 +138,13 @@ class PanelCard:
         if self.edit_btn.disabled:
             self.edit_btn.description = "Editing is available for the cycling plots; the other kinds follow in a later step"
         self.edit_btn.on_click(lambda _e: self._on_edit(self.record.panel_id) if self._on_edit else None)
+        self.expand_btn = pn.widgets.Button(
+            name="⤢ Expand", button_type="default", width=88, margin=0, css_classes=["kabal-dash-expand"],
+            description="Show this panel full screen (Esc closes)",
+        )  # fmt: skip
+        self.expand_btn.on_click(lambda _e: self._on_expand(self.record.panel_id) if self._on_expand else None)
         header = pn.Row(
-            self.title_pane, self.edit_btn, self.size_sel,
+            self.title_pane, self.expand_btn, self.edit_btn, self.size_sel,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel-header"], margin=0,
             styles={"align-items": "center", "gap": "8px", "min-height": "32px"},
         )  # fmt: skip
@@ -263,12 +271,22 @@ class DashboardView:
         self.delete_btn.on_click(lambda _e: self._open_dialog("delete"))
         self.refresh_btn.on_click(lambda _e: self.refresh_in_busy())
 
+        # full-screen view of one panel (Expand) and slide-show (Present)
+        self.bridge = PresentBridge(margin=0, disabled=True)
+        self.bridge.param.watch(self._present_clicked, "present_clicks")
+        self.bridge.param.watch(self._key_pressed, "key_event")
+        self.bridge.param.watch(self._fullscreen_left, "fullscreen_exits")
+        self.overlay = PanelOverlay(self.bridge, self._close_overlay, self._step_overlay)
+        self._overlay_mode: str | None = None
+        self._overlay_ids: list[str] = []
+        self._overlay_index = 0
+
         self.toolbar = pn.Row(
             pn.pane.HTML("<span style='font-weight:600; color:#1c1d1f;'>Dashboard:</span>", margin=(6, 4, 0, 0)),
             self.picker, self.new_btn, self.rename_btn, self.duplicate_btn, self.delete_btn,
             pn.Spacer(sizing_mode="stretch_width"),
             pn.pane.HTML("<span style='color:#5b5e64; font-size:13px;'>Columns</span>", margin=(6, 4, 0, 0)),
-            self.columns_btn, self.refresh_btn,
+            self.columns_btn, self.refresh_btn, self.bridge,
             sizing_mode="stretch_width", css_classes=["kabal-dash-toolbar"],
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"}, margin=0,
         )  # fmt: skip
@@ -299,7 +317,7 @@ class DashboardView:
 
         self.grid = pn.FlexBox(sizing_mode="stretch_width", css_classes=["kabal-dash-grid"], stylesheets=[_grid_css(2)], styles={"width": "100%"})
         self._root = pn.Column(
-            self.toolbar, self.summary, self.dialog, self.empty_pane, self.empty_new_btn, self.grid,
+            self.toolbar, self.summary, self.dialog, self.empty_pane, self.empty_new_btn, self.grid, self.overlay.layout,
             sizing_mode="stretch_both", css_classes=["kabal-dashboard-view"],
             styles={"padding": "12px 16px", "overflow-y": "auto", "min-width": "0", "flex": "1 1 auto"}, margin=0,
         )  # fmt: skip
@@ -339,7 +357,8 @@ class DashboardView:
         token = self._render_token
         panels = self.store.list_panels(active.dashboard_id) if active else []
         self.cards = {}
-        cards = [PanelCard(p, active.columns if active else 2, self._resize_panel, self.on_edit_panel) for p in panels]
+        self._hide_overlay()
+        cards = [PanelCard(p, active.columns if active else 2, self._resize_panel, self.on_edit_panel, self._expand_panel) for p in panels]
         self.cards = {c.record.panel_id: c for c in cards}
 
         def _layout() -> None:
@@ -353,6 +372,7 @@ class DashboardView:
                 self._suspend = False
             for w in (self.picker, self.rename_btn, self.duplicate_btn, self.delete_btn, self.columns_btn, self.refresh_btn):
                 w.disabled = active is None
+            self.bridge.disabled = not cards
             self.grid.stylesheets = [_grid_css(active.columns if active else 2)]
             self.grid.objects = [c.card for c in cards]
             self.grid.visible = bool(cards)
@@ -412,6 +432,82 @@ class DashboardView:
         rec = card.record
         result = panel_render.render_record(rec.spec_json, self.catalog, title=rec.title)
         _safe_execute(lambda: card.show_result(result))
+
+    # ------------------------------------------------------------------------------------------- Expand and Present
+
+    def _expand_panel(self, panel_id: str) -> None:
+        """Expand: this panel full screen (Esc closes; ‹ / › or the arrow keys move to the neighbours)."""
+        self._open_overlay("expand", panel_id)
+
+    def _present_clicked(self, _event: Any) -> None:
+        """Present: the browser went full screen (the button's own script asked for it); show the first panel."""
+        if not self.cards:
+            return
+        self.bridge.fullscreen = True
+        self._open_overlay("present", next(iter(self.cards)))
+
+    def _open_overlay(self, mode: str, panel_id: str) -> None:
+        if get_busy_controller().is_busy or panel_id not in self.cards:
+            return
+        self._overlay_mode = mode
+        self._overlay_ids = list(self.cards)
+        self._overlay_index = self._overlay_ids.index(panel_id)
+        self._show_overlay_panel()
+
+    def _step_overlay(self, delta: int) -> None:
+        if self._overlay_mode is None or not self._overlay_ids or get_busy_controller().is_busy:
+            return
+        self._overlay_index = (self._overlay_index + delta) % len(self._overlay_ids)
+        self._show_overlay_panel()
+
+    def _show_overlay_panel(self) -> None:
+        """Render the panel at ``_overlay_index`` at full size (the One-plot look of the figure, not the card's)."""
+        if self.catalog is None:
+            return
+        panel_id = self._overlay_ids[self._overlay_index]
+        card = self.cards.get(panel_id)
+        if card is None:
+            return
+        catalog, total, position = self.catalog, len(self._overlay_ids), self._overlay_index + 1
+
+        def _render() -> None:
+            rec = card.record
+            result = panel_render.render_record(rec.spec_json, catalog, title=rec.title, is_dashboard=False)
+            title = rec.title or result.title or panel_render.KIND_LABELS.get(result.kind, result.kind)
+            notes = "".join(f"<div style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
+            footer = _badge_html(result.badges) + notes
+            _safe_execute(lambda: self.overlay.show(title, result.subtitle, result.figure, result.message, position, total, footer))
+
+        run_busy(_render, label="Opening the panel…")
+
+    def _close_overlay(self) -> None:
+        if self._overlay_mode is None:
+            return
+        self._hide_overlay()
+
+    def _hide_overlay(self) -> None:
+        """Close the full-screen view and leave browser full screen when Present had entered it."""
+        present = self._overlay_mode == "present"
+        self._overlay_mode = None
+        self.overlay.hide()
+        if present:
+            self.bridge.fullscreen = False  # the page's script leaves full screen on this change
+
+    def _key_pressed(self, event: Any) -> None:
+        key = str(event.new).split(":", 1)[0]
+        if self._overlay_mode is None:
+            return
+        if key == "Escape":
+            self._close_overlay()
+        elif key == "ArrowLeft":
+            self._step_overlay(-1)
+        elif key == "ArrowRight":
+            self._step_overlay(1)
+
+    def _fullscreen_left(self, _event: Any) -> None:
+        """The browser left full screen (Esc there): Present ends with it."""
+        if self._overlay_mode == "present":
+            self._hide_overlay()
 
     # ----------------------------------------------------------------------------------------------------------- display
 

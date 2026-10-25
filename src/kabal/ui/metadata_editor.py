@@ -264,7 +264,7 @@ body, html, .bk-root {
     border: none !important;
     box-shadow: none !important;
     border-radius: 0 !important;
-    z-index: 1000 !important;
+    z-index: 10001 !important; /* above the full-screen views (10000): the add-to-dashboard dialog opens from them */
 }
 
 /* Fast-dialog internal control is the single dialog surface */

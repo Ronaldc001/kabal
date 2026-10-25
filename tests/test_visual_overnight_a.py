@@ -156,3 +156,80 @@ def test_visual_a1_star_always_opens_the_dialog(page: Page, server_two_boards: s
         page.wait_for_selector(".kabal-add-dash-dialog", state="hidden")
         visual_wait.idle(page)
     assert _panel_counts(tmp_path) == before
+
+
+def _overlay_on_top(page: Page, selector: str) -> bool:
+    """True when the element at the centre of ``selector`` is inside it (nothing, e.g. the full-screen view, covers it)."""
+    return bool(
+        page.locator(selector).first.evaluate(
+            """el => { const r = el.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2;
+                let t = document.elementFromPoint(x, y);
+                while (t && t.shadowRoot) { const inner = t.shadowRoot.elementFromPoint(x, y); if (!inner || inner === t) break; t = inner; }
+                while (t) { if (t === el) return true; t = t.parentNode || t.host; } return false; }"""
+        )
+    )
+
+
+def test_visual_a2_a3_star_in_expanded_view_and_edit_opens_the_expanded_view(page: Page, server_empty: str) -> None:
+    _open_app(page, server_empty)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    ARTIFACTS.mkdir(exist_ok=True)
+
+    # A2: the expanded Experiment view has its own star, and its dialog is shown above the full-screen view
+    page.locator(".kabal-plot-card:has-text('Voltage profile') .kabal-expand-btn button").first.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
+    visual_wait.idle(page)
+    star = page.locator(".kabal-expanded-side-panel .kabal-star-btn button").first
+    assert star.is_visible() and star.inner_text().strip() == "☆"
+    page.screenshot(path=str(ARTIFACTS / "a2_expanded_star.png"))
+    star.click()
+    page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
+    page.screenshot(path=str(ARTIFACTS / "a2_expanded_star_dialog.png"))
+    assert _overlay_on_top(page, ".kabal-add-dash-dialog"), "the dialog is hidden behind the full-screen view"
+    assert "Voltage profile · Cell A" in _deep_text(page, ".kabal-add-dash-what")
+    page.screenshot(path=str(ARTIFACTS / "a2_expanded_star_dialog.png"))
+    page.locator(".kabal-add-dash-new-name input").first.fill("From expanded")
+    page.locator(".kabal-add-dash-title input").first.fill("Expanded profile")
+    page.locator(".kabal-add-dash-ok button").first.click()
+    page.wait_for_selector(".kabal-add-dash-done", state="visible")
+    page.locator(".kabal-add-dash-open button").first.click()
+    page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
+    visual_wait.idle(page)
+    _wait_plots(page, 1)
+    assert "Expanded profile" in _deep_text(page, ".kabal-dash-panel >> nth=0")
+
+    # A3: Edit opens the expanded view of the card (side panel with controls), with Update panel / Cancel in it
+    page.locator(".kabal-dash-edit button").first.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-expanded-edit-box", state="visible")
+    assert "Editing panel" in _deep_text(page, ".kabal-expanded-edit-box") and "Expanded profile" in _deep_text(page, ".kabal-expanded-edit-box")
+    assert "Voltage profile" in _deep_text(page, ".kabal-expanded-side-panel")
+    assert page.locator(".kabal-expanded-plot-area .js-plotly-plot").count() == 1
+    assert _overlay_on_top(page, ".kabal-expanded-edit-update")
+    page.screenshot(path=str(ARTIFACTS / "a3_edit_expanded.png"))
+    page.locator(".kabal-expanded-side-panel button:has-text('One')").first.click()  # Cycles: One, in the expanded controls
+    visual_wait.idle(page)
+    page.locator(".kabal-expanded-edit-update button").first.click()
+    page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
+    visual_wait.idle(page)
+    _wait_plots(page, 1)
+    assert "cycle 1" in _deep_text(page, ".kabal-dash-panel >> nth=0")
+    assert page.locator(".kabal-fullscreen-overlay:visible").count() == 0
+
+    # back in Experiment: the cards page (no expanded leftovers) and the star of the saved recipe is filled
+    page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    assert page.locator(".kabal-fullscreen-overlay:visible").count() == 0
+
+
+def _wait_plots(page: Page, n: int, timeout_s: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if page.locator(".kabal-dash-panel .js-plotly-plot").count() >= n:
+            visual_wait.idle(page)
+            return
+        page.wait_for_timeout(100)
+    raise AssertionError(f"fewer than {n} dashboard plots drawn")

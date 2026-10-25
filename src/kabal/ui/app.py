@@ -38,7 +38,7 @@ from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.storage.session import load_session_state, save_session_state
 from kabal.ui import panel_render, spec_capture
-from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks
+from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks, EditHooks
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import (
     BusyController,
@@ -108,6 +108,10 @@ MAIN_ROW_CSS = """
 """
 
 
+#: The Experiment card (plot key) that shows each cycling kind.
+_CARD_OF_KIND = {"profile": "profiles", "dqdv": "dqdv", "capacity_ce": "efficiency", "retention": "retention"}
+
+
 @dataclass
 class _EditSession:
     """A dashboard panel being edited in Experiment / Compare (Edit -> Update panel)."""
@@ -170,6 +174,7 @@ class KabalApp:
         self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
+        self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
         self._add_dialog = AddToDashboardDialog(
             catalog_getter=lambda: self.catalog,
             on_close=self._close_action_modal,
@@ -757,6 +762,9 @@ class KabalApp:
                 self._on_mode_switched(target)
             else:
                 self.mode_switch.value = target  # inside this busy task: the switch runs at once, rendering the loaded state
+            if target == "Experiment":
+                # the plot opens in the expanded view of its card (side panel with its own controls), not on the cards page
+                self.experiment_view.expand_plot_for_edit(_CARD_OF_KIND[spec.kind])
 
         run_busy(_do_edit, label="Opening the plot to edit…")
 
@@ -771,10 +779,20 @@ class KabalApp:
             f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot here, then press <b>Update panel</b>.</div>{reason}"
         )
         self._edit_banner.visible = True
+        if session.target == "Experiment":
+            self.experiment_view.show_edit_box(
+                f"<div class='kabal-edit-banner-text' style='font-size:13px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
+                f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot, then press <b>Update panel</b>.</div>"
+            )
 
     def _end_edit_session(self) -> None:
+        was_editing = self._edit_session is not None
         self._edit_session = None
         self._edit_banner.visible = False
+        if was_editing:
+            self.experiment_view.show_edit_box(None)
+            if self.experiment_view.expanded_plot_key is not None:
+                self.experiment_view.collapse_expanded_quiet()  # the expanded view opened for the edit ends with it
 
     def _update_edited_panel(self) -> None:
         """Write the plot as it is now back into the panel being edited, then show the dashboard."""
