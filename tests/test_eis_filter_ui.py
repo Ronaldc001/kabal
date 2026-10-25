@@ -192,6 +192,6 @@ def test_marker_preferences_are_loaded_when_the_project_is_attached_later(tmp_pa
         cmp_view.load_eis_preferences()
         assert (cmp_view.eis_freq_marker_mode, cmp_view.eis_freq_custom_list, cmp_view.eis_freq_label_on, cmp_view.eis_freq_markers) == (
             "Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
-        assert cmp_view._compare_eis_freq_input.value == "1 kHz, 1 Hz"
+        assert (cmp_view._eis_opts.freq_mode_sel.value, cmp_view._eis_opts.custom_freq_input.value) == ("Custom", "10 kHz, 100 Hz")  # the shared marker widgets
     finally:
         db.close()

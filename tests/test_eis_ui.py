@@ -234,7 +234,7 @@ def test_compare_view_eis_overlay(tmp_path: Path):
     # 4. The Nyquist options row is shown
     assert cmp_view.active_one_plot_type == "Nyquist"
     assert cmp_view._one_plot_pane.object is not None
-    assert cmp_view._one_nyquist_row.visible is True
+    assert cmp_view._eis_opts.nyquist_box.visible is True
 
     # 5. Area normalization toggle in Compare
     cmp_view._compare_eis_area_checkbox.value = True
