@@ -47,15 +47,16 @@ class CompareDRTCard:
         self._notify = True
         self.where = "dash"
 
-        self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=0)
+        self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=(0, 0, 0, 0))
+        self.method_sel = pn.widgets.Select(name="Method", options=["TR-RBF"], value="TR-RBF", disabled=True, sizing_mode="stretch_width", margin=0)
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
-        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", width=110, margin=0)
-        self.lambda_input = pn.widgets.TextInput(name="λ", placeholder="e.g. 1e-4", width=90, visible=False, margin=0)
+        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", sizing_mode="stretch_width", margin=0)
+        self.lambda_input = pn.widgets.TextInput(name="λ (e.g. 3e-5)", placeholder="3e-5", sizing_mode="stretch_width", visible=False, margin=0)
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
-        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, margin=(18, 0, 0, 0), css_classes=["kabal-same-lambda"])
-        self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, margin=(18, 0, 0, 0))
-        self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(18, 0, 0, 0))
-        self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=False, margin=(18, 0, 0, 0))
+        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, margin=(4, 0, 0, 0), css_classes=["kabal-same-lambda"])
+        self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, margin=(4, 0, 0, 0))
+        self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
+        self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=False, margin=(4, 0, 0, 0))
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
 
         self.pane = pn.pane.Plotly(
@@ -72,12 +73,6 @@ class CompareDRTCard:
             "<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px;'>"
             "Distribution of Relaxation Times (DRT)</h3>"
         )
-        row1 = pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=(0, 0, 4, 0))
-        row2 = pn.Row(
-            self.lambda_sel, self.criterion_tip, self.lambda_input, self.same_lambda_chk, self.same_lambda_tip, self.exclude_chk, self.peaks_chk,
-            self.readout,
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0"}, margin=(0, 0, 6, 0),
-        )  # fmt: skip
         wrapper = pn.Column(
             self.hint, self.pane,
             sizing_mode="stretch_width",
@@ -87,11 +82,23 @@ class CompareDRTCard:
                     "position": "relative", "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
             margin=0,
         )  # fmt: skip
-        self.controls = pn.Column(row1, row2, self.evo.controls, sizing_mode="stretch_width", styles={"min-width": "0"}, margin=0)
+        # the order and widths of the DRT section of the Experiment EIS workspace (DRTCard._build_controls)
+        self.controls = pn.Column(
+            pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
+            self.evo.controls,
+            self.method_sel,
+            pn.Row(self.lambda_sel, self.criterion_tip, sizing_mode="stretch_width", styles={"align-items": "flex-end", "gap": "4px", "min-width": "0"}, margin=0),
+            self.lambda_input,
+            pn.Row(self.same_lambda_chk, self.same_lambda_tip, styles={"align-items": "center", "gap": "4px", "min-width": "0"}, margin=0),
+            self.exclude_chk,
+            self.peaks_chk,
+            self.readout,
+            sizing_mode="stretch_width", css_classes=["kabal-drt-controls"], styles={"gap": "10px", "min-width": "0"}, margin=0,
+        )  # fmt: skip
         self.dash_controls_slot = pn.Column(self.controls, sizing_mode="stretch_width", margin=0)
         self.dash_exports_slot = pn.Column(self.exports.row, sizing_mode="stretch_width", margin=0)
-        self.one_controls_slot = pn.Column(sizing_mode="stretch_width", margin=0)
-        self.one_exports_slot = pn.Column(sizing_mode="stretch_width", margin=0)
+        self.one_controls_slot = pn.Column(sizing_mode="stretch_width", styles={"min-width": "0"}, margin=0)
+        self.one_exports_slot = pn.Column(sizing_mode="stretch_width", styles={"min-width": "0"}, margin=0)
         self.card = pn.Column(
             title, self.dash_controls_slot, wrapper, self.dash_exports_slot,
             sizing_mode="stretch_width",

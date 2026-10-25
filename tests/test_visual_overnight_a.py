@@ -355,11 +355,11 @@ def test_visual_a5_a6_compare_is_one_plot_area_with_a_side_panel(page: Page, ser
     panel = page.locator(".kabal-compare-controls-card").first.bounding_box()
     wrapper = page.locator(".kabal-one-plot-wrapper").first.bounding_box()
     assert panel and wrapper and panel["x"] + panel["width"] <= wrapper["x"] + 2 and panel["height"] > 400
-    buttons = [t.strip() for t in page.locator(".kabal-compare-controls-bar button").all_inner_texts()]
+    buttons = [t.strip() for t in page.locator(".kabal-compare-controls-card button").all_inner_texts()]
     for expected in ("All", "Discharge", "mAh", "Profile", "dQ/dV", "Capacity & CE", "Retention", "4:3"):
         assert expected in buttons, (expected, buttons)
     for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
-        page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+        page.locator(f".kabal-compare-controls-card button:has-text('{label}')").first.click()
         visual_wait.idle(page)
         page.wait_for_timeout(500)
         page.screenshot(path=str(ARTIFACTS / f"a5_a6_compare_{name}.png"))
@@ -423,10 +423,10 @@ def test_visual_a7_compare_legend_fits_with_real_experiment_names(page: Page, re
         ARTIFACTS.mkdir(exist_ok=True)
         problems: list[str] = []
         for direction in ("Discharge", "Both"):
-            page.locator(f".kabal-compare-controls-bar button:has-text('{direction}')").first.click()
+            page.locator(f".kabal-compare-controls-card button:has-text('{direction}')").first.click()
             visual_wait.idle(page)
             for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
-                page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+                page.locator(f".kabal-compare-controls-card button:has-text('{label}')").first.click()
                 visual_wait.idle(page)
                 page.wait_for_timeout(600)
                 tag = f"{name}_{direction.lower()}_{size[0]}"
@@ -469,7 +469,7 @@ def test_visual_a6_compare_plot_fits_its_wrapper(page: Page, server_empty: str, 
     ARTIFACTS.mkdir(exist_ok=True)
     problems: list[str] = []
     for label in ("Profile", "dQ/dV", "Capacity & CE", "Retention", "Profile"):
-        page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+        page.locator(f".kabal-compare-controls-card button:has-text('{label}')").first.click()
         visual_wait.idle(page)
         page.wait_for_timeout(600)
         info = page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_FIT_JS)
@@ -501,7 +501,7 @@ def test_visual_a6_resizing_the_window_refits_the_compare_plot(page: Page, serve
         page.wait_for_timeout(1500)
         assert page.evaluate("1 + 1") == 2  # the page main thread still answers
         visual_wait.idle(page)
-        page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click()
+        page.locator(".kabal-compare-controls-card button:has-text('dQ/dV')").first.click()
         visual_wait.idle(page)
         page.wait_for_timeout(800)
         page.screenshot(path=str(ARTIFACTS / f"a6_resize_{size[0]}.png"))
@@ -587,7 +587,7 @@ def test_visual_b_dqdv_fields_in_experiment_card_expanded_view_and_compare(page:
     page.locator(".kabal-exp-row input[type='checkbox']").nth(0).check()
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
-    page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click()
+    page.locator(".kabal-compare-controls-card button:has-text('dQ/dV')").first.click()
     visual_wait.idle(page)
     side = ".kabal-compare-controls-card .kabal-dqdv-compare-fields"
     expect(page.locator(f"{side} .kabal-dqdv-delta input").first).to_be_visible()

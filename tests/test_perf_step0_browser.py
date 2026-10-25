@@ -282,9 +282,9 @@ def test_browser_flows(page: Page, perf_server: tuple[str, dict[str, str]], caps
             box = page.locator(f".kabal-exp-row:has-text('{lab}') input[type='checkbox']").first
             meter.action(f"Compare: tick {lab}", lambda b=box: b.check())
             details.append(_detail(meter))
-        meter.action("Compare: plot type dQ/dV", lambda: page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click())
+        meter.action("Compare: plot type dQ/dV", lambda: page.locator(".kabal-compare-controls-card button:has-text('dQ/dV')").first.click())
         details.append(_detail(meter))
-        meter.action("Compare: back to Profile", lambda: page.locator(".kabal-compare-controls-bar button:has-text('Profile')").first.click())
+        meter.action("Compare: back to Profile", lambda: page.locator(".kabal-compare-controls-card button:has-text('Profile')").first.click())
         details.append(_detail(meter))
     finally:
         meter.close()

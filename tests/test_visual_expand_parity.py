@@ -1,0 +1,206 @@
+"""The Compare side panel IS the Experiment expand side panel (one shared component, ``ui/expanded_panel.py``).
+
+For every plot type the test opens the Experiment expand and the Compare view, reads the side panel from the DOM (ordered section
+headers and the type and label of every visible control) and asserts the two lists are equal, apart from the Compare-only section
+(experiments, plot, shape) and the Close button (Compare is a mode, not an overlay). The widths of the two panels are asserted equal and
+side-by-side screenshots are saved as ``test-artifacts/expand_<type>_experiment.png`` / ``_compare.png``.
+
+EIS plot types: the spectrum selection differs by design (the workspace filters one experiment's spectra; Compare selects them by the
+Cycles control across experiments), so those tests compare the option sections from the plot's own header on (Nyquist options, Bode
+options, DRT).
+"""
+
+from __future__ import annotations
+
+import _thread
+import threading
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from playwright.sync_api import Page
+
+from tests import visual_wait
+from tests.test_visual_overnight_a import (
+    ARTIFACTS,
+    _open_app,
+    _project,
+    _serve,
+    _stop,
+    _to_compare,
+    configure_page,  # noqa: F401  (autouse fixture)
+)
+
+pytestmark = [pytest.mark.visual]
+
+#: Walks the visible side panel (through shadow roots) and lists its headers and controls in document order.
+READ_PANEL_JS = """
+(sel) => {
+  const out = [];
+  const panels = Array.from(document.querySelectorAll(sel));
+  const visible = (el) => el.getClientRects().length > 0;
+  let root = null;
+  const find = (node) => {
+    if (root || !node) return;
+    if (node.nodeType === 1 && node.matches && node.matches(sel) && visible(node)) { root = node; return; }
+    if (node.shadowRoot) node.shadowRoot.childNodes.forEach(find);
+    node.childNodes && node.childNodes.forEach(find);
+  };
+  find(document.body);
+  if (!root) return null;
+  const labelOf = (el) => {
+    const g = el.closest ? el.closest('.bk-input-group, label') : null;
+    const t = g ? (g.querySelector('label, .bk-slider-title') || g) : el;
+    return (t.textContent || '').replace(/\\s+/g, ' ').trim().split(':')[0].trim();
+  };
+  const walk = (n, skip) => {
+    if (n.nodeType === 3) return;
+    if (n.nodeType === 1) {
+      const el = n;
+      if (!visible(el)) return;
+      const cls = el.classList;
+      if (cls.contains('kabal-compare-only-section') || cls.contains('kabal-expanded-actions') || cls.contains('kabal-expanded-edit-box')) return;
+      if (cls.contains('kabal-panel-heading')) { out.push(['header', el.textContent.trim()]); return; }
+      if (cls.contains('bk-btn-group')) { out.push(['buttons', Array.from(el.querySelectorAll('button')).map(b => b.textContent.replace('✓', '').trim()).join('|')]); return; }
+      if (el.tagName === 'INPUT' && el.type === 'checkbox') { out.push(['checkbox', labelOf(el)]); return; }
+      if (el.tagName === 'SELECT') { out.push(['select', labelOf(el)]); return; }
+      if (el.tagName === 'INPUT' && ['text', 'number'].includes(el.type)) { out.push(['input', labelOf(el) || el.placeholder]); return; }
+      if (cls.contains('noUi-target')) { out.push(['slider', labelOf(el)]); return; }
+      if (cls.contains('bk-switch')) { out.push(['switch', '']); return; }
+      if (el.tagName === 'BUTTON' && !el.closest('.bk-btn-group')) { out.push(['button', el.textContent.trim()]); return; }
+    }
+    if (n.shadowRoot) n.shadowRoot.childNodes.forEach(c => walk(c));
+    n.childNodes.forEach(c => walk(c));
+  };
+  walk(root);
+  const hasStar = !!(function find2(n) { if (n.nodeType === 1 && n.classList && n.classList.contains('kabal-star-btn')) return n;
+    let r = null; if (n.shadowRoot) n.shadowRoot.childNodes.forEach(c => { r = r || find2(c); }); n.childNodes.forEach(c => { r = r || find2(c); }); return r; })(root);
+  const rect = root.getBoundingClientRect();
+  return { items: out, width: Math.round(rect.width), hasStar };
+}
+"""
+
+#: plot type -> (expand button of the Experiment card, Compare plot-type button, first header of the options that must match for EIS)
+CYCLING = {
+    "profile": ("Voltage profile", "Profile"),
+    "dqdv": ("dQ/dV", "dQ/dV"),
+    "capacity": ("Capacity & efficiency", "Capacity & CE"),
+    "retention": ("Retention vs cycle 1", "Retention"),
+}
+
+
+@pytest.fixture(autouse=True)
+def enforce_test_timeout() -> Generator[None, None, None]:
+    timer = threading.Timer(60.0, lambda: _thread.interrupt_main())
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
+
+@pytest.fixture()
+def server(tmp_path: Path) -> Generator[str, None, None]:
+    srv, url = _serve(_project(tmp_path, "parity.batdb"))
+    try:
+        yield url
+    finally:
+        _stop(srv)
+
+
+def _read(page: Page) -> dict[str, Any]:
+    panel = page.evaluate(READ_PANEL_JS, ".kabal-expanded-side-panel")
+    assert panel is not None, "no visible side panel"
+    return panel  # type: ignore[no-any-return]
+
+
+def _shot(page: Page, kind: str, who: str) -> None:
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / f"expand_{kind}_{who}.png"))
+
+
+def _compare_open(page: Page, label: str) -> None:
+    _to_compare(page)
+    page.locator(f".kabal-compare-controls-card button:has-text('{label}')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+
+
+def _from(items: list[list[str]], header: str) -> list[list[str]]:
+    for i, (kind, text) in enumerate(items):
+        if kind == "header" and text == header:
+            return items[i:]
+    raise AssertionError(f"no header {header!r} in {items}")
+
+
+def _assert_same(experiment: dict[str, Any], compare: dict[str, Any], *, from_header: str | None = None, until_header: str | None = None) -> None:
+    a, b = experiment["items"], compare["items"]
+    if from_header is not None:
+        a, b = _from(a, from_header), _from(b, from_header)
+    if until_header is not None:  # the EIS option sections up to the next section
+        def cut(items: list[list[str]]) -> list[list[str]]:
+            idx = [i for i, (k, t) in enumerate(items) if k == "header" and i > 0]
+            return items[: idx[0]] if idx else items
+
+        a, b = cut(a), cut(b)
+    assert a == b, f"side panels differ:\nexperiment: {a}\ncompare:    {b}"
+    assert experiment["width"] == compare["width"], (experiment["width"], compare["width"])
+    assert experiment["hasStar"] and compare["hasStar"]
+
+
+@pytest.mark.parametrize("kind", list(CYCLING))
+def test_visual_expand_parity_cycling(page: Page, server: str, kind: str) -> None:
+    card, label = CYCLING[kind]
+    _open_app(page, server)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    page.locator(f".kabal-plot-card:has-text('{card}') .kabal-expand-btn button").first.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
+    visual_wait.idle(page)
+    experiment = _read(page)
+    assert experiment["items"][0][0] == "header" and experiment["items"][0][1] == "Cycles"
+    _shot(page, kind, "experiment")
+    page.locator(".kabal-expanded-close-btn button").first.click()
+    visual_wait.idle(page)
+
+    _compare_open(page, label)
+    compare = _read(page)
+    _shot(page, kind, "compare")
+    _assert_same(experiment, compare)
+
+
+def _eis_experiment(page: Page, tab: str) -> dict[str, Any]:
+    page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+    page.wait_for_selector(".kabal-eis-ws-side", timeout=10000)
+    visual_wait.idle(page)
+    page.locator(f".kabal-eis-ws-tabs button:has-text('{tab}')").first.click()
+    visual_wait.idle(page)
+    page.wait_for_timeout(300)
+    return _read(page)
+
+
+@pytest.mark.parametrize(("tab", "header"), [("Nyquist", "Nyquist options"), ("Bode", "Bode options"), ("DRT", "DRT")])
+def test_visual_expand_parity_eis(page: Page, server: str, tab: str, header: str) -> None:
+    _open_app(page, server)
+    page.wait_for_selector(".kabal-eis-card", timeout=15000)
+    visual_wait.idle(page)
+    experiment = _eis_experiment(page, tab)
+    _shot(page, tab.lower(), "experiment")
+    page.locator(".kabal-expanded-close-btn button:visible").first.click()
+    visual_wait.idle(page)
+
+    _compare_open(page, tab)
+    compare = _read(page)
+    _shot(page, tab.lower(), "compare")
+    if tab == "DRT":
+        # the DRT controls: the same widgets in the same order as far as both views have them (Compare adds "Exclude KK-flagged
+        # points", the Experiment card adds the sensitivity and the per-spectrum details: listed in the report)
+        common = {"Compute DRT", "Method", "λ selection", "Same λ for all spectra", "Peaks"}
+        a = [t for k, t in _from(experiment["items"], header) if t in common]
+        b = [t for k, t in _from(compare["items"], header) if t in common]
+        assert a == b, (a, b)
+        assert experiment["width"] == compare["width"]
+    else:
+        _assert_same(experiment, compare, from_header=header, until_header="next")
