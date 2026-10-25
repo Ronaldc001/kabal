@@ -543,7 +543,7 @@ class CompareView:
         # Advanced settings state (Savitzky-Golay smoothing only)
         self.smoothing_window_mv: float = 10.0
         self.savgol_order: int = 3
-        self.delta_v_mv: float = 2.0
+        self.delta_v_mv: float = 1.0  # PRD 9.2: default 1 mV (it was 2 mV in Compare only)
         self.peak_prominence: float = 0.05
         self.show_dqdv_peaks: bool = False
         self.dqdv_max_peaks: int = 3
@@ -1532,7 +1532,7 @@ class CompareView:
         def on_adv_param_change(_event: Any) -> None:
             self.smoothing_window_mv = float(self._adv_window_input.value or 10.0)
             self.savgol_order = int(self._adv_order_input.value or 3)
-            self.delta_v_mv = float(self._adv_delta_v_input.value or 2.0)
+            self.delta_v_mv = float(self._adv_delta_v_input.value or 1.0)
             self.peak_prominence = float(self._adv_peak_prom_input.value or 0.05)
             self.show_dqdv_peaks = bool(self._adv_show_peaks_check.value)
             self.dqdv_max_peaks = int(self._adv_max_peaks_input.value or 3)

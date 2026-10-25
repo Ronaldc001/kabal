@@ -142,7 +142,7 @@ _TAU = {"tau_min": _f("float", None, lo=0.0, nullable=True), "tau_max": _f("floa
 ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {},
     "dqdv": {
-        "delta_v_mV": _f("float", 2.0, lo=0.0),
+        "delta_v_mV": _f("float", 1.0, lo=0.0),
         "smoothing_window_mV": _f("float", 10.0, lo=0.0),
         "savgol_order": _f("int", 3, lo=1, hi=9),
         "peak_prominence": _f("float", 0.05, lo=0.0),

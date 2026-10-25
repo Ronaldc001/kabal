@@ -307,7 +307,7 @@ def test_a_single_experiment_panel_with_options_the_experiment_view_lacks_opens_
     store = _store(app)
     d = store.create_dashboard("D")
     spec = ps.default_spec("dqdv", [ps.ExperimentRef("EXP-A", "Cell A")])
-    spec = ps.PlotSpec(**{**spec.__dict__, "direction": "discharge"})  # delta_v 2 mV (Compare's) and colour by experiment
+    spec = ps.PlotSpec(**{**spec.__dict__, "direction": "discharge", "analysis": {**spec.analysis, "delta_v_mV": 2.0}})  # a ΔV the Experiment view does not offer
     panel = store.add_panel(d.dashboard_id, spec)
     app.mode_switch.value = "Dashboard"
     _click(app.dashboard_view.cards[panel.panel_id].edit_btn)

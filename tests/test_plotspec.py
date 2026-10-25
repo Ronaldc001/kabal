@@ -225,7 +225,7 @@ def test_invalid_values_are_errors_reset_to_defaults_and_listed() -> None:
     r = ps.parse(raw)
     assert not r.ok and r.spec is not None
     assert set(ps.bad_paths(r)) == {"analysis.savgol_order", "analysis.delta_v_mV", "display.legend_position", "direction"}
-    assert r.spec.analysis["savgol_order"] == 3 and r.spec.analysis["delta_v_mV"] == 2.0
+    assert r.spec.analysis["savgol_order"] == 3 and r.spec.analysis["delta_v_mV"] == 1.0
     assert r.spec.display["legend_position"] == "auto" and r.spec.direction == "both"
     fixed = ps.reset_fields(r)
     assert fixed is not None and fixed.analysis["savgol_order"] == 3

@@ -49,7 +49,7 @@ class CyclingInputs:
     capacity_mode: str = "nominal"
     direction: str = "Discharge"
     cycle_filter: tuple[int, ...] | None = None
-    delta_v_mV: float = 2.0
+    delta_v_mV: float = 1.0
     smoothing_window_mV: float = 10.0
     savgol_order: int = 3
     show_peaks: bool = False
