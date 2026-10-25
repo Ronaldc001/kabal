@@ -15,6 +15,7 @@ import panel as pn
 from kabal.core.analysis.eis_select import FILTERS, SpectrumFilter, filter_spectra, match_text
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.busy import _safe_execute, run_busy
+from kabal.ui.expanded_panel import FLEX_COLUMN, EisOptions, ExpandedChrome, divider, heading
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
@@ -87,12 +88,6 @@ EIS_WS_AREA_CSS = """
 }
 """
 
-_HEAD = "font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:2px;"
-
-
-def _heading(text: str) -> pn.pane.HTML:
-    return pn.pane.HTML(f"<div style='{_HEAD}'>{text}</div>", margin=0)
-
 
 def _show(box: Any, show: bool) -> None:
     """Show or hide a box that carries an inline ``display`` style (which would override ``visible``)."""
@@ -114,18 +109,12 @@ class EISWorkspace:
 
     def _build_widgets(self) -> None:
         v = self.view
-        self.close_btn = pn.widgets.Button(
-            name="✕ Close", button_type="default", sizing_mode="stretch_width", height=36,
-            css_classes=["kabal-expanded-close-btn", "kabal-btn-secondary"], styles={"font-weight": "600", "width": "100%"},
-        )  # fmt: skip
-        self.close_btn.on_click(lambda _e: v.collapse_expanded_plot())
         # ☆ of the plot of the active tab (the DRT tab has no dashboard recipe yet: the star says so)
         self.star = StarButton(lambda with_prov: v.to_plot_spec(_KIND_OF_TAB[self.tab], with_prov, source="workspace"), lambda: v.dashboard_hooks)
         v._star_buttons.append(self.star)
-        self.title = pn.pane.HTML(
-            "<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f;'>EIS workspace</h3>",
-            sizing_mode="stretch_width", margin=0,
-        )  # fmt: skip
+        # Close / ☆, Update panel box and title: the chrome shared with every other expanded view (ui/expanded_panel.py)
+        self.chrome = ExpandedChrome(on_close=v.collapse_expanded_plot, star=self.star, get_edit_hooks=lambda: v.edit_hooks, title="EIS workspace")
+        self.close_btn, self.title = self.chrome.close_btn, self.chrome.title_pane
         self.bridge = _make_bridge(v)
         self.probe = PlotSizeProbe(wrapper_class="kabal-eis-ws-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
         self.probe.param.watch(lambda e: v._on_plot_size("ws", e.new), "size")
@@ -179,41 +168,14 @@ class EISWorkspace:
         self.mode_btn.param.watch(lambda e: v._set_eis_mode(e.new), "value")
         self.pick_input.param.watch(lambda e: v._set_eis_pick(e.new), "value")
 
-        # shared: area, real size
-        self.area_chk = pn.widgets.Checkbox(name="Area (Ω·cm²)", value=v.eis_normalize_area, margin=0)
+        # shared: area (the EIS options of ui/expanded_panel.py, the same widgets as the Compare view's), real size
+        self.eis_opts = EisOptions(v, lambda _attr, label: run_busy(lambda: v._render_eis_plot(), label=label), v._on_save_markers)
+        o = self.eis_opts
+        self.area_chk, self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input = o.area_chk, o.equal_axes_chk, o.exclude_neg_chk, o.max_z_input
+        self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn = o.freq_mode_sel, o.custom_freq_input, o.freq_label_on_sel, o.save_markers_btn
         self.real_size_toggle = pn.widgets.Checkbox(name="Real-size (8.5 cm)", value=False, css_classes=["kabal-real-size-toggle"], margin=0)
-        self.area_chk.param.watch(lambda e: self._set_and_render("eis_normalize_area", bool(e.new), "Updating area normalization…"), "value")
         self.real_size_toggle.param.watch(lambda _e: self._apply_size(), "value")
 
-        # Nyquist section
-        self.equal_axes_chk = pn.widgets.Checkbox(name="Equal axes (1:1)", value=v.eis_equal_axes, margin=0, css_classes=["kabal-eis-equal-axes-chk"])
-        self.exclude_neg_chk = pn.widgets.Checkbox(
-            name="Exclude Z′ < 0 points", value=v.eis_exclude_negative_z_re, margin=0, css_classes=["kabal-eis-exclude-neg-chk"]
-        )  # fmt: skip
-        self.max_z_input = pn.widgets.TextInput(
-            name="Max Z′ (Ω)", value="" if v.eis_max_z_re is None else f"{v.eis_max_z_re:.3g}",
-            placeholder="Auto (Full Range)", sizing_mode="stretch_width", margin=0,
-        )  # fmt: skip
-        self.freq_mode_sel = pn.widgets.Select(
-            name="Markers", options=["None", "Every decade", "Semicircle tops", "Custom"], value=v.eis_freq_marker_mode,
-            sizing_mode="stretch_width", margin=0,
-        )  # fmt: skip
-        self.custom_freq_input = pn.widgets.TextInput(
-            name="Custom frequencies", placeholder="e.g. 1 MHz, 1 kHz, 1 Hz, 0.1 Hz", value=v.eis_freq_custom_list,
-            sizing_mode="stretch_width", visible=(v.eis_freq_marker_mode == "Custom"), margin=0,
-        )  # fmt: skip
-        self.freq_label_on_sel = pn.widgets.Select(
-            name="Label on", options=["First spectrum only", "All shown spectra"], value=v.eis_freq_label_on,
-            sizing_mode="stretch_width", margin=0,
-        )  # fmt: skip
-        self.save_markers_btn = pn.widgets.Button(name="Save defaults", button_type="default", sizing_mode="stretch_width", css_classes=["kabal-btn-secondary"], margin=0)
-        self.save_markers_btn.on_click(v._on_save_markers)
-        self.equal_axes_chk.param.watch(lambda e: self._set_and_render("eis_equal_axes", bool(e.new), "Updating axis scaling…"), "value")
-        self.exclude_neg_chk.param.watch(lambda e: self._set_and_render("eis_exclude_negative_z_re", bool(e.new), "Updating range filtering…"), "value")
-        self.max_z_input.param.watch(self._on_max_z, "value")
-        self.freq_mode_sel.param.watch(lambda e: self._set_and_render("eis_freq_marker_mode", e.new, "Updating frequency markers…"), "value")
-        self.custom_freq_input.param.watch(lambda e: self._set_and_render("eis_freq_custom_list", e.new.strip(), "Updating frequency markers…"), "value")
-        self.freq_label_on_sel.param.watch(lambda e: self._set_and_render("eis_freq_label_on", e.new, "Updating frequency markers…"), "value")
 
         # plot panes: Nyquist / Bode / KK share ``pane``; the DRT tab uses the DRT controller's pane and hint
         self.pane = pn.pane.Plotly(
@@ -226,46 +188,30 @@ class EISWorkspace:
     def _build_layout(self) -> pn.Row:
         v = self.view
         drt = v._drt_card
-        divider = pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width")
-        flex_col = {"display": "flex", "flex-direction": "column", "gap": "10px"}
 
         self.shared_box = pn.Column(
-            _heading("Spectra"), self.filter_sel, self.window_target, self.window_tol, self.match_label,
+            heading("Spectra"), self.filter_sel, self.window_target, self.window_tol, self.match_label,
             self.mode_btn, self.stepper_box, self.pick_input,
             v._kk_panel.shared_box,
             self.area_chk, self.real_size_toggle,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-shared"], styles=flex_col, margin=0,
+            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-shared"], styles=FLEX_COLUMN, margin=0,
         )  # fmt: skip
-        self.section_nyquist = pn.Column(
-            _heading("Nyquist options"), self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input,
-            self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-nyquist"], styles=flex_col, margin=0,
-        )  # fmt: skip
-        self.section_bode = pn.Column(
-            _heading("Bode options"),
-            pn.pane.HTML("<div style='font-size:12px; color:#5b5e64;'>No extra options for the Bode plot.</div>", margin=0),
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-bode"], styles=flex_col, margin=0,
-        )  # fmt: skip
+        self.section_nyquist = self.eis_opts.nyquist_box
+        self.section_bode = self.eis_opts.bode_box
         self.section_kk = pn.Column(
-            _heading("Lin-KK"), v._kk_panel.box, v._kk_summary_pane,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-kk"], styles=flex_col, margin=0,
+            heading("Lin-KK"), v._kk_panel.box, v._kk_summary_pane,
+            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-kk"], styles=FLEX_COLUMN, margin=0,
         )  # fmt: skip
         self.section_drt = pn.Column(
-            _heading("DRT"), drt.controls,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-drt"], styles=flex_col, margin=0,
+            heading("DRT"), drt.controls,
+            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-drt"], styles=FLEX_COLUMN, margin=0,
         )  # fmt: skip
         self.sections = {"Nyquist": self.section_nyquist, "Bode": self.section_bode, "KK": self.section_kk, "DRT": self.section_drt}
 
-        side = pn.Column(
-            pn.Row(self.close_btn, self.star.widget, sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px"}),
-            self.title, divider, self.shared_box,
-            pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"),
+        side = self.chrome.build(
+            self.shared_box, divider(),
             self.section_nyquist, self.section_bode, self.section_kk, self.section_drt, self.bridge, self.probe,
-            css_classes=["kabal-expanded-side-panel", "kabal-eis-ws-side"], stylesheets=[EIS_WS_SIDE_CSS],
-            styles={"flex": "0 0 300px", "min-width": "280px", "max-width": "320px", "width": "300px", "height": "100%",
-                    "display": "flex", "flex-direction": "column", "border-right": "1px solid #e3e1dc", "padding-right": "16px",
-                    "box-sizing": "border-box", "overflow-y": "auto", "overflow-x": "hidden", "gap": "12px"},
-            margin=0,
+            extra_css=["kabal-eis-ws-side"], stylesheets=[EIS_WS_SIDE_CSS],
         )  # fmt: skip
         self.side_panel = side
 
@@ -296,25 +242,6 @@ class EISWorkspace:
         }
 
     # ------------------------------------------------------------------ state changes from the widgets
-
-    def _set_and_render(self, attr: str, value: Any, label: str) -> None:
-        if self.view._updating_view_controls:
-            return
-        setattr(self.view, attr, value)
-        if attr == "eis_freq_marker_mode":
-            self.sync_visibility()
-        run_busy(lambda: self.view._render_eis_plot(), label=label)
-
-    def _on_max_z(self, event: Any) -> None:
-        if self.view._updating_view_controls:
-            return
-        raw = (event.new or "").strip()
-        try:
-            val = float(raw) if raw else None
-            self.view.eis_max_z_re = val if (val is not None and val > 0) else None
-        except ValueError:
-            self.view.eis_max_z_re = None
-        run_busy(lambda: self.view._render_eis_plot(), label="Updating Zoom…")
 
     def _apply_size(self) -> None:
         self.wrapper.styles = self._wrapper_styles(real_size=bool(self.real_size_toggle.value))
@@ -405,9 +332,7 @@ class EISWorkspace:
 
     def sync_visibility(self) -> None:
         """Marker sub-controls follow the marker mode."""
-        mode = self.view.eis_freq_marker_mode
-        self.custom_freq_input.visible = mode == "Custom"
-        self.freq_label_on_sel.visible = mode != "None"
+        self.eis_opts.sync_visibility()
 
     def sync_from_state(self) -> None:
         """Copy the view state into every widget (the view is the one source of truth)."""
@@ -417,13 +342,7 @@ class EISWorkspace:
             self.mode_btn.value = v.eis_spectrum_mode
             self.pick_input.value = v.eis_pick_spec
             self.sync_filter_widgets()
-            self.area_chk.value = v.eis_normalize_area
-            self.equal_axes_chk.value = v.eis_equal_axes
-            self.exclude_neg_chk.value = v.eis_exclude_negative_z_re
-            self.max_z_input.value = "" if v.eis_max_z_re is None else f"{v.eis_max_z_re:.3g}"
-            self.freq_mode_sel.value = v.eis_freq_marker_mode
-            self.custom_freq_input.value = v.eis_freq_custom_list
-            self.freq_label_on_sel.value = v.eis_freq_label_on
+            self.eis_opts.sync_from_host()
             if self.tab_btn.value != self.tab:
                 self.tab_btn.value = self.tab
         finally:

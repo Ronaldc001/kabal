@@ -84,6 +84,14 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         analysis["peak_prominence"] = float(view.dqdv_peak_prominence)
         analysis["max_peaks"] = int(view.dqdv_max_peaks)
         display["show_peaks"] = bool(view.show_dqdv_peaks)
+    if kind == "capacity_ce":
+        display.update(
+            show_ce=bool(view.show_ce), ce_autoscale=bool(view.ce_autoscale), ce_range=[float(view.ce_range_min), float(view.ce_range_max)],
+            show_incomplete_cycles=bool(view.show_incomplete_cycles),
+        )  # fmt: skip
+    if kind == "retention":
+        analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
+        display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
     if kind in ("profile", "dqdv"):
         display["color_by"] = "cycle"  # the Experiment cards colour one experiment by cycle, with a colour bar
@@ -179,10 +187,6 @@ def experiment_edit_problem(spec: PlotSpec) -> str | None:
     if len(spec.experiments) != 1:
         return "it compares several experiments"
     d = spec.display
-    if spec.kind == "capacity_ce" and (not d.get("show_ce", True) or d.get("ce_autoscale") or d.get("show_incomplete_cycles") or list(d.get("ce_range", [80.0, 102.0])) != [80.0, 102.0]):
-        return "it uses CE options the Experiment view does not have"
-    if spec.kind == "retention" and (d.get("show_incomplete_cycles") or spec.analysis.get("reference_cycle", 1) != 1 or spec.analysis.get("retention_basis", "discharge") != "discharge"):
-        return "it uses retention options the Experiment view does not have"
     if spec.kind in ("profile", "dqdv") and d.get("color_by") != "cycle":
         return "it colours by experiment, the Experiment view colours by cycle"
     return None
@@ -210,6 +214,19 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
         view.show_dqdv_peaks = bool(spec.display.get("show_peaks", False))
         view.dqdv_peak_prominence = float(spec.analysis.get("peak_prominence", view.dqdv_peak_prominence))
         view.dqdv_max_peaks = int(spec.analysis.get("max_peaks", view.dqdv_max_peaks))
+    a, d = spec.analysis, spec.display
+    if spec.kind == "capacity_ce":
+        view.show_ce = bool(d.get("show_ce", True))
+        view.ce_autoscale = bool(d.get("ce_autoscale", False))
+        lo, hi = d.get("ce_range", [view.ce_range_min, view.ce_range_max])
+        view.ce_range_min, view.ce_range_max = float(lo), float(hi)
+    if spec.kind in ("capacity_ce", "retention"):
+        view.show_incomplete_cycles = bool(d.get("show_incomplete_cycles", False))
+    if spec.kind == "retention":
+        view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
+        view.retention_basis = str(a.get("retention_basis", view.retention_basis))
+    if hasattr(view, "_cycling"):
+        view._cycling.sync_from_host()  # every control of the side panel shows the loaded state (nothing is reported)
 
     units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
     for name, value in (

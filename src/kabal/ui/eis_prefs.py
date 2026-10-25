@@ -30,3 +30,14 @@ def load_marker_prefs(catalog: Any | None) -> dict[str, str]:
         if saved:
             out[attr] = str(saved)
     return out
+
+
+def save_marker_prefs(catalog: Any | None, view: Any) -> None:
+    """Save the view's frequency-marker settings as the project's defaults (the Save defaults button of every EIS panel)."""
+    if catalog is None:
+        return
+    try:
+        for key, (attr, _default) in MARKER_PREFS.items():
+            catalog.set_meta(key, getattr(view, attr))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not save eis frequency defaults: %s", e)
