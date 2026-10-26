@@ -681,3 +681,24 @@ Status: **implemented 2026-10-25** (overnight round; commits "feat(10.5b)" in `g
 * **Experiment dQ/dV figure cache key** contains step, window and order (test: back to the first values gives the first figure from the cache).
 * Open: the *Properties* panel is hidden in every mode today, so its three inputs are only bound (not visible to the user) until it is shown again.
 
+
+---
+
+## 14. Status of steps 10.1–10.10 (written at the start of the XRD run, 2026-10-27)
+
+Evidence = commits in `git log` plus the test files named; read from the repository in this session, not re-run for this table
+(the last full run is in `docs/overnight_report_2026-10-25.md` section 5).
+
+| Step | Status | Commit(s) | Test evidence | Not done |
+|---|---|---|---|---|
+| 10.1 core PlotSpec | **done** | `43b8153` | `tests/test_plotspec.py` | – |
+| 10.2 storage v10 | **done** | `3362584` | `tests/test_dashboard_storage.py` (Compact, copy, rollback) | – |
+| 10.3 renderer, cycling kinds | **done** | `0e17704`, `29e2baf` | `tests/test_panel_render.py`; golden gate | – |
+| 10.4 Dashboard view shell | **done** | `b28c8a4` (+ picker combobox `d864d0a`, `d01e04e`) | `tests/test_dashboard_view.py`, `tests/test_visual_dashboard.py` | – |
+| 10.5 to/apply spec, ☆, Edit round trip | **done** (cycling kinds) | `ae89c9d`, `541f73b`, `62c6570`, `add52fd`; A1–A7 `de14023`…`86eb7ee` | `tests/test_spec_capture.py`, `tests/test_add_to_dashboard.py`, `tests/test_visual_overnight_a.py` | Edit of EIS/DRT panels |
+| 10.5b dQ/dV settings | **done** | `6dbdcef`, `168fc41`, `44b51db` | `tests/test_dqdv_settings.py`, `tests/test_dqdv_settings_ui.py` | Properties inputs are bound but the panel is hidden |
+| 10.6 EIS kinds (Nyquist, Bode, KK) | **partly** (Part C) | `d70e0e1` | `tests/test_eis_dashboard.py` | Edit of EIS panels; ☆ for Compare's Nyquist/Bode (Q2 of the overnight report) |
+| 10.7 DRT kinds | **partly** (Part C) | `8f122da`, `8677ed7` | `tests/test_eis_dashboard.py`, `tests/test_drt_progress.py` | Cascade, Heatmap, Peak tracking panels; `EvolutionControls.display_state()`; Edit |
+| 10.8 panel menu | **partly** | size menu, Expand, Edit, Present in `b28c8a4`, `0f87ee4` | `tests/test_visual_overnight_a.py` (expand/present) | Rename, move up/down, move to dashboard, duplicate, remove panel, details (the store methods exist; no UI calls them) |
+| 10.9 performance | **partly** | deferred rendering after the first screen and badges in `b28c8a4`, `29e2baf` | `test_panels_beyond_the_first_screen_are_deferred_in_a_live_session`, `test_badges_and_notes_show_in_the_footer` | Off-screen lazy rendering (IntersectionObserver), badge Accept action, `tests/test_perf_dashboard.py`, figure-cache sizing |
+| 10.10 migrate the Compare Dashboard | **partly** | `6660f09`, `54e8070`, `ce527a5` | 10.3 equality test now against the One plot figure; golden snapshots rewritten | "Save as dashboard" helper (dropped: the old layout is gone); backlog/PRD cleanup of leftovers (unused CSS constants) |
