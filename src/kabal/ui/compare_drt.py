@@ -60,7 +60,7 @@ class CompareDRTCard:
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
 
         self.pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", visible=False,
+            sizing_mode="stretch_both", visible=False, margin=0,  # margin=0: see CompareView._one_plot_pane
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip

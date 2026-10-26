@@ -586,7 +586,7 @@ _FIT_JS = """(plots) => plots.filter((gd) => gd.getBoundingClientRect().width > 
   const ticks = Array.from(gd.querySelectorAll('.xtick text')).map((t) => t.getBoundingClientRect()).filter((r) => r.width > 0);
   return {wrapper: w && [w.left, w.top, w.right, w.bottom], plot: [g.left, g.top, g.right, g.bottom], svg: s && [s.left, s.top, s.right, s.bottom],
           tickBottom: ticks.length ? Math.max(...ticks.map((r) => r.bottom)) : null, layoutH: gd._fullLayout ? gd._fullLayout.height : null,
-          layoutW: gd._fullLayout ? gd._fullLayout.width : null};
+          layoutW: gd._fullLayout ? gd._fullLayout.width : null, explicitW: gd.layout ? gd.layout.width : null, explicitH: gd.layout ? gd.layout.height : null};
 })"""
 
 
@@ -614,8 +614,41 @@ def test_visual_a6_compare_plot_fits_its_wrapper(page: Page, server_empty: str, 
             if t is not None and t > w[3] + 0.5:
                 problems.append(f"{label}: tick labels reach {t}, wrapper bottom {w[3]}")
             if item["layoutH"] and abs(item["layoutH"] - (g[3] - g[1])) > 3:
-                problems.append(f"{label}: figure height {item['layoutH']} vs plot box {g[3] - g[1]}")
+                problems.append(f"{label}: figure height {item['layoutH']} vs plot box {g[3] - g[1]} (wrapper {w}, plot {g}, svg {item['svg']})")
         page.screenshot(path=str(ARTIFACTS / f"a6_fit_{size[0]}_{label.split()[0].replace('/', '')}.png"))
+    assert not problems, problems
+
+
+_HOST_VS_CONTAINER_JS = """(gd) => {
+  const host = gd.getRootNode().host;  // the pane element: Panel's resize_layout() sizes the figure from ITS client size
+  const g = gd.getBoundingClientRect();
+  return {host: [host.clientWidth, host.clientHeight], container: [g.width, g.height],
+          explicit: [gd.layout ? gd.layout.width : null, gd.layout ? gd.layout.height : null]};
+}"""
+
+
+@pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
+def test_visual_a6_panel_resize_size_equals_the_plot_container(page: Page, server_empty: str, size: tuple[int, int]) -> None:
+    """Regression of the a6 failure that only showed after other tests (figure ~10 px taller than its box: 749 vs 739.25).
+
+    Panel gives the figure an explicit size (its element's client size) every time the layout settles, and the app clears it
+    again with its own refit; which one comes last is a race that a loaded machine (e.g. right after the heavy a7 test) can lose.
+    The plot container is ``calc(100% - margin)`` of the element, so with Panel's default pane margin a lost race left the figure
+    20 x 10 px bigger than its container. The Compare pane has no margin now: the size Panel assigns IS the container size, so
+    the order no longer matters. Checked for every plot type, on the size Panel would assign (no timing involved).
+    """
+    _open_app(page, server_empty, size)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    _to_compare(page)
+    problems: list[str] = []
+    for label in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
+        visual_wait.compare_plot(page, label)
+        visual_wait.idle(page)
+        page.wait_for_timeout(600)
+        info = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(_HOST_VS_CONTAINER_JS)
+        (hw, hh), (cw, ch) = info["host"], info["container"]
+        if abs(hw - cw) > 1.5 or abs(hh - ch) > 1.5:
+            problems.append(f"{label}: Panel would size the figure {hw}x{hh} but its container is {cw:.1f}x{ch:.1f} ({info})")
     assert not problems, problems
 
 

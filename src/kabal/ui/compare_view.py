@@ -658,9 +658,12 @@ class CompareView:
 
         # Plot pane & loading skeleton
         # One plot:
+        # margin=0: Panel sizes the figure from the element (el.clientWidth/Height) but the plot container is `calc(100% - margin)`;
+        # with Panel's default margin a late resize left the figure 20 x 10 px larger than its container (it depended on the order
+        # of the app's resize and Panel's own resize_layout)
         self._one_plot_pane = pn.pane.Plotly(
             css_classes=["kabal-one-plot"],
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_both", margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
