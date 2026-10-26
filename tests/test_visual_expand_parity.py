@@ -285,3 +285,55 @@ def test_visual_compare_drt_controls_fill_the_panel_width(page: Page, server: st
         "els => els.map(e => e.getBoundingClientRect().width)"
     )
     assert tracking and min(tracking) >= (panel_w - 60) / 2 - 12, (tracking, panel_w)
+
+
+# ------------------------------------------------------------------------ Experiment plots: Panel's size == the plot container
+
+SIZES = [(1903, 960), (1280, 720)]
+
+
+def _assert_panel_size_is_container(page: Page, scope: str, what: str) -> None:
+    """The size Panel's ``resize_layout()`` would give the figure (its element's client size) equals the plot container's size."""
+    from tests.test_visual_overnight_a import _HOST_VS_CONTAINER_JS
+
+    plots = page.locator(f"{scope} .js-plotly-plot")
+    assert plots.count() >= 1, f"{what}: no plot under {scope}"
+    info = plots.first.evaluate(_HOST_VS_CONTAINER_JS)
+    (hw, hh), (cw, ch) = info["host"], info["container"]
+    assert cw > 50 and ch > 50, f"{what}: the plot is not shown ({info})"
+    assert abs(hw - cw) <= 1.5 and abs(hh - ch) <= 1.5, f"{what}: Panel would size the figure {hw}x{hh} but its container is {cw:.1f}x{ch:.1f} ({info})"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("kind", list(CYCLING))
+def test_visual_experiment_panel_size_equals_the_plot_container_cycling(page: Page, server: str, kind: str, size: tuple[int, int]) -> None:
+    """Experiment card and expanded view of every cycling plot type (see the Compare test: a lost resize race made the figure bigger)."""
+    card, _label = CYCLING[kind]
+    _open_app(page, server, size)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    _assert_panel_size_is_container(page, f".kabal-plot-card:has-text('{card}')", f"{kind} card")
+    page.locator(f".kabal-plot-card:has-text('{card}') .kabal-expand-btn button").first.click()
+    page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    _assert_panel_size_is_container(page, ".kabal-expanded-plot-area", f"{kind} expanded")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_visual_experiment_panel_size_equals_the_plot_container_eis(page: Page, server: str, size: tuple[int, int]) -> None:
+    """The EIS card and the EIS workspace plots (Nyquist, Bode)."""
+    _open_app(page, server, size)
+    page.wait_for_selector(".kabal-eis-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    _assert_panel_size_is_container(page, ".kabal-eis-card", "EIS card")
+    page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+    page.wait_for_selector(".kabal-eis-ws-side", timeout=10000)
+    visual_wait.idle(page)
+    for tab in ("Nyquist", "Bode"):
+        page.locator(f".kabal-eis-ws-tabs button:has-text('{tab}')").first.click()
+        visual_wait.idle(page)
+        page.wait_for_timeout(500)
+        _assert_panel_size_is_container(page, ".kabal-eis-ws-wrapper", f"EIS workspace {tab}")

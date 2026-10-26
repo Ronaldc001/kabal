@@ -471,23 +471,26 @@ class ExperimentView:
         self._expanded_missing_mass = self._create_missing_mass_placeholder()
 
         # Plot panes (Stretch both to fill 4:3 card wrapper without max-width restriction)
+        # margin=0 on every plot pane: Panel sizes a figure from its element (clientWidth/Height) but the plot container is
+        # `calc(100% - margin)`; with the default margin a resize Panel ran after the app's refit left the figure 20 x 10 px larger
+        # than its container (see the Compare pane)
         self._profiles_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_both", margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._dqdv_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_both", margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._efficiency_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_both", margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._retention_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_both", margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
@@ -511,7 +514,7 @@ class ExperimentView:
 
         # Expanded view pane and title
         self._expanded_plot_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both",
+            sizing_mode="stretch_both", margin=0,
             styles={"width": "100%", "height": "100%"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
