@@ -368,6 +368,8 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
   - **Storage size optimization:** Datasets flagged as duplicates store metadata and raw file only; no timeseries rows (reprocessed on demand).
   - **Merged cycling dataset cache:** Stored as derived data (`is_merged = true`); rebuilt automatically whenever member datasets change or are reprocessed, notifying the user.
 - `eis_spectra`, `eis_points`, `drt_results`, `drt_track_names`: EIS spectra and points (Phase 9a), the DRT cache (`drt_results`, schema v8, Phase 9b.1) and the user's DRT track names per experiment (`drt_track_names`, schema v9, Phase 9b.2).
+- `dashboards`, `dashboard_panels`: dashboards and the PlotSpec of every panel (Phase 10, schema v10).
+- `xrd_scans`, `xrd_points`, `xrd_references`: XRD scans (batch / sample, type, optional experiment link, potential, timestamp, radiation and its source, stored processing parameters), their points (2θ, intensity, optional esd) and the project's phase library (CIF text or peak list) (Phase 11, schema v11; see `docs/phase_11_xrd_design.md`).
 - `mapping_profiles`: reserved for the deferred generic importer (`profile_id`, `name`, `format_json`, `created_at`).
 
 ### 8.3 Catalog operations
@@ -478,6 +480,9 @@ Additional rules:
 - **Max Z′ with Equal axes (Phase 9c review):** both axis ranges are computed in Python from the measured plot-area pixel size (`PlotSizeProbe`, event-driven), so the zoom really ends at Max Z′ at 1:1 Ω/px.
 - **Compare mode (Phase 10):** one plot area laid out like the expanded Experiment plot: a side panel (the compared experiments as chips, then cycles, direction, units, plot type, shape and the ☆ button) next to the plot. Plot types Profile · dQ/dV · Capacity & CE · Retention, and for experiments with EIS also Nyquist · Bode · DRT overlays (Phase 9c; DRT uses one λ for all spectra; KK stays per experiment). The former four-plot Compare Dashboard and the `One plot | Dashboard` toggle were removed when Dashboard v1 replaced them.
 - **Dashboard mode (Phase 10, `docs/phase_10_dashboard_design.md`):** a dashboard is a flow grid of panels, each a saved PlotSpec recipe recomputed on open. ☆ on a plot card (Experiment, Compare and their expanded views) always opens the *Add to dashboard* dialog (existing or new dashboard, optional title, size). A panel has *Expand* (full screen, Esc closes, ‹ › and the arrow keys move between panels), *Edit* (opens the expanded view of the plot it came from with an *Update panel / Cancel* box) and a size menu; the toolbar has *Present* (browser full screen, one panel per screen, ← / → to move, Esc to exit).
+
+### 11.1.2 XRD mode (Phase 11)
+A fourth mode, **XRD**, next to Experiment, Compare and Dashboard. The Library lists XRD scans (violet *XRD* tag) under their batch, next to the experiments; reference scans (precursor, pristine) need no electrochemistry. The mode has the sections **Scan** (header, scan properties, processing, tabs *Pattern | Baseline | Peaks | Phases*, x axis 2θ / d / Q, window navigator with a default width of 10° and ◀ ▶ stepping), **Compare** (overlay or cascade of several scans; scans with different wavelengths are drawn against d) and **Operando** (heatmap beside the voltage profile on a shared time axis, tracking of one reflection). Without a wavelength a scan is shown against 2θ only, with a visible warning; d, Q, Kα2 removal, Scherrer, phase matching and mixed-radiation overlays are disabled. Phase matching only ever offers *candidates*.
 
 ### 11.2 Plot behavior
 - Axes auto-scale to the selected data; the user can zoom, pan and toggle traces in the legend.
@@ -616,6 +621,7 @@ Each phase ends with passing tests and Ronal's review.
 | 7 — Efficiency | Summary table, CE/EE/retention plots | Matches the approved validation reports |
 | 8 — Generic importer | CSV/TXT sniffing + column mapper logic + mapping profiles (deferred from Phase 2) | Tests with synthetic CSVs in several locales |
 | 9 — Polish | Plot export, CSV export, theme, performance tuning, README | Non-functional targets in Section 12 met |
+| 11 — XRD | STOE WinXPOW `.raw` (validated point by point against ASCII exports), ASCII and `.xrdml` readers; scans with or without electrochemistry; wavelength rule; Kα2 removal, holder background, baselines, smoothing, normalisation; peak fitting; Scherrer (only with the user's K and instrumental FWHM); CIF / peak-list phase library with candidate matching; XRD mode (Scan, Compare, Operando), dashboard panels, CSV exports | See `docs/phase_11_xrd_design.md` and `docs/xrd_run_report.md` |
 
 ---
 

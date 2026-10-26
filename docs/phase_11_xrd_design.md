@@ -170,8 +170,44 @@ the test, gemmi-guarded); matching score on synthetic data; storage / migration 
 
 ## 13. Defaults chosen without the user
 
-(Filled in during the run.)
+Each one is adjustable in the UI (or in the scan's properties) unless stated.
+
+| Topic | Default | Why |
+|---|---|---|
+| Kα2/Kα1 ratio | 0.5 (tabulated, per scan editable); the third float of the STOE header (0.3062) is **not** used | its meaning is not verified (section 2) |
+| Time per step, transmission / reflection | not read from `.raw` (geometry `unknown`, editable) | the header position was not found |
+| Scan type on import | `ex-situ` for every file (one selector for all, one per file) | filenames are never interpreted (rule 18) |
+| Radiation of a file without one | stays unknown unless the user picks one in the import dialog | a wavelength is never guessed |
+| Files already in the project (same sha256) | skipped, with a check box to import anyway | avoids silent duplicates |
+| Window navigator | width 10° 2θ, **initial state = full range**; ◀ ▶ start at the ends of the data | users first see the whole pattern |
+| Peak detection | prominence 1 % of the intensity range, minimum distance 0.2° | conservative: finds weak lines, the user raises it |
+| Peak fit | joint fit of peaks whose windows overlap, window 1.0°, linear background, weights = counting statistics of the raw counts | shared background for overlapping lines |
+| Baselines | polynomial order 3 (stops at 0.1 % change), SNIP 60 iterations, arPLS λ = 1e5 and ratio 1e-3 | synthetic tests recover areas within 2 %; real patterns need the comparison view |
+| Smoothing | Savitzky–Golay, window 11 points, order 3 (off by default) | |
+| Normalisation | none | |
+| Order of processing | holder background → Kα2 → baseline → smoothing → normalisation | background belongs to the measurement, normalisation is last |
+| Fits use | the baseline-corrected, **unsmoothed** pattern | smoothing broadens peaks |
+| Phase matching | strong reference peak ≥ 10 % of the strongest, tolerance 0.1° 2θ (or in d), each observed peak matches one reference line | |
+| Stick intensities from a CIF | `|F|² · m · LP`, IT92 form factors, occupancy, isotropic B; no anomalous dispersion, no preferred orientation, no monochromator term | enough to rank candidates |
+| Operando time axis | hours since the first scan with a timestamp; the voltage profile needs a linked experiment whose cycling start time is known; the clocks of the diffractometer and the cycler are assumed equal | flagged in the plot notes |
+| Potential of a scan | the stored value if the user entered one; otherwise interpolated from the cycling data at the scan time and flagged (open marker) | the spec says "flagged as such" |
+| Reflection tracking | fit window 1.0°, link gate 0.3°, at most 2 missed scans, a fit must exceed 5σ in area to count | reuses the DRT link-gate and max-gap ideas |
+| Display | at most 6000 points per trace (min/max per bin keeps the peaks); calculations and exports use all points | spec |
+| Holder background | only in the Scan view (Compare / Operando apply the same processing to every scan without a holder) | one holder scan per sample |
+| Dashboard Edit for XRD panels | not offered yet (the star, panels, expand and present work) | the cycling round trip is specific to its views |
+| CIF library | `gemmi` as the optional extra `xrd` (also in the dev group so the tests run) | section 8 |
+| Mode name | a fourth top-level mode called `XRD`; the Project menu has `Import XRD Scans` | |
 
 ## 14. Still needs real-file validation
 
-(Filled in during the run.)
+* **Mo `.raw` files**: none was available. The wavelength fields are read from the same header positions as for Cu; a Mo file must be
+  checked once (the import dialog shows the radiation it found).
+* **Transmission / reflection mode and counting time per step** in the STOE header (not located; the value 480 at offset 2116 was
+  not interpreted).
+* **The float at offset 330** (0.3062 in all four files): unknown meaning.
+* **The bytes after the intensities** (offset 18560 onwards) were not decoded; they may hold a second block (not needed here).
+* **Operando series with real timestamps** from the diffractometer against the cycler clock (the matching logic is tested on synthetic data).
+* **CIF intensities** were checked against Si only (positions exact, rough relative intensities); compare with the user's phases
+  (V2S3, Li2S, the argyrodite) against a trusted pattern before relying on the ranking.
+* **PANalytical `.xrdml`** was tested with a hand-written minimal file, not with an instrument file.
+* **Large patterns** (tens of thousands of points) are decimated for display; their timing in the browser was not measured.

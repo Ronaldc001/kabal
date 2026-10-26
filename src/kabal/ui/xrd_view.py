@@ -463,6 +463,9 @@ class XrdScanView:
 
     def _relayout(self, event: Any) -> None:
         data = event.new or {}
+        if any(k.startswith("xaxis") and k.endswith(".autorange") and data[k] for k in data):
+            self.navigator.reset()  # double-click in the plot: back to the whole pattern
+            return
         keys = [k for k in data if k.startswith("xaxis") and k.endswith(".range[0]")]
         if not keys or self.scan is None:
             return

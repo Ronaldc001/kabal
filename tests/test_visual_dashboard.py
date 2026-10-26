@@ -170,9 +170,9 @@ def _drawn(page: Page, n: int) -> None:
 def test_visual_mode_switch_empty_state_and_creating_a_dashboard(page: Page, empty_server: str) -> None:
     _open_app(page, empty_server)
     labels = [t.replace("✓", "").strip() for t in page.locator(".kabal-mode-switcher button").all_inner_texts()]
-    assert labels == ["Experiment", "Compare", "Dashboard"], labels
+    assert labels == ["Experiment", "Compare", "Dashboard", "XRD"], labels
     box = page.locator(".kabal-mode-switcher").first.bounding_box()
-    assert box is not None and box["width"] >= 300  # the three buttons fit
+    assert box is not None and box["width"] >= 300  # the four buttons fit
 
     collapse_before = page.locator(".kabal-library-collapse-btn").count()
     assert collapse_before == 1  # the library is open
