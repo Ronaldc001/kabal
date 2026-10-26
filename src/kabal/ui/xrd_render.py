@@ -1,0 +1,482 @@
+"""From XRD state to figures, shared by the XRD views and the dashboard panels (Phase 11).
+
+The views keep their state (selected scans, processing, axis, window, ...) and call the ``figure_*`` functions here; the
+dashboard renderer reads the same values from a stored :class:`~kabal.core.plotspec.PlotSpec` and calls the same functions, so
+a panel draws exactly what the view draws. Nothing here shows UI. A request that cannot be honoured (no wavelength for the d
+axis, a bad parameter, a missing holder scan) comes back as a message figure plus a note, never as an exception.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+import numpy as np
+import plotly.graph_objects as go
+
+from kabal.core import plotspec as ps
+from kabal.core.plotspec import PlotSpec
+from kabal.core.xrd import peaks as pk
+from kabal.core.xrd.geometry import comparison_plan
+from kabal.core.xrd.model import WavelengthRequired
+from kabal.core.xrd.processing import PROCESSING_VERSION, ProcessingParams
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.xrd import XrdScan, XrdStoreError
+from kabal.storage.xrd_service import XrdService
+from kabal.ui import figure_cache
+from kabal.ui import xrd_plots as xp
+from kabal.ui.panel_render import RenderResult
+
+logger = logging.getLogger(__name__)
+
+KIND_LABELS = {
+    "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
+    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
+}  # fmt: skip
+#: Per-field defaults of the displayed things the views and the dashboard share.
+DEFAULT_PEAK_PROMINENCE = 0.01
+DEFAULT_PEAK_MIN_DISTANCE = 0.2
+DEFAULT_FIT_WINDOW = 1.0
+
+
+@dataclass
+class FigureOut:
+    """A figure plus what it says about itself: notes for the user, the axis really used, the peaks found."""
+
+    figure: go.Figure
+    notes: list[str] = field(default_factory=list)
+    axis: str = "2theta"
+    peaks: list[pk.DetectedPeak] = field(default_factory=list)
+    fits: list[pk.PeakFit] = field(default_factory=list)
+
+
+def processing_from_dict(d: dict[str, Any] | None) -> ProcessingParams:
+    """ProcessingParams from the ``analysis.processing`` group of a spec (unknown keys ignored)."""
+    if not d:
+        return ProcessingParams()
+    names = set(ProcessingParams.__dataclass_fields__) - {"extra"}
+    return ProcessingParams(**{k: v for k, v in d.items() if k in names})
+
+
+def processing_to_dict(p: ProcessingParams) -> dict[str, Any]:
+    d = {k: getattr(p, k) for k in ProcessingParams.__dataclass_fields__ if k != "extra"}
+    return d
+
+
+def _is_normalised(p: ProcessingParams) -> bool:
+    return p.normalise != "none"
+
+
+def _need_wavelength(axis: str, scans: list[XrdScan]) -> str | None:
+    if axis != "2theta" and any(not s.has_wavelength for s in scans):
+        names = ", ".join(s.name for s in scans if not s.has_wavelength)
+        return f"The {axis} axis needs the X-ray wavelength; set the radiation of: {names}."
+    return None
+
+
+def _trace(svc: XrdService, scan: XrdScan, prm: ProcessingParams, color: str | None = None, label: str | None = None) -> xp.Trace:
+    res = svc.pattern(scan.scan_id, prm)
+    return xp.Trace(label or scan.name, res.two_theta, res.final, scan.wavelength if scan.has_wavelength else None, color)
+
+
+def _guard(fn: Any, *args: Any, **kwargs: Any) -> FigureOut:
+    """Run a figure function; turn the expected failures into a message figure with a note."""
+    try:
+        return fn(*args, **kwargs)
+    except (WavelengthRequired, XrdStoreError, ValueError) as exc:
+        return FigureOut(xp.message_figure(str(exc)), [str(exc)])
+
+
+# -------------------------------------------------------------------------------------------------------- single pattern
+
+
+def figure_pattern(
+    svc: XrdService,
+    scan_id: str,
+    processing: ProcessingParams,
+    axis: str = "2theta",
+    window: list[float] | None = None,
+    log_y: bool = False,
+    show_peaks: bool = False,
+    peak_prominence: float = DEFAULT_PEAK_PROMINENCE,
+    peak_min_distance: float = DEFAULT_PEAK_MIN_DISTANCE,
+    references: list[str] | None = None,
+    show_raw: bool = False,
+    show_grid: bool = False,
+    legend_position: str = "auto",
+) -> FigureOut:
+    return _guard(
+        _figure_pattern, svc, scan_id, processing, axis, window, log_y, show_peaks, peak_prominence, peak_min_distance,
+        references or [], show_raw, show_grid, legend_position,
+    )  # fmt: skip
+
+
+def _figure_pattern(
+    svc: XrdService, scan_id: str, processing: ProcessingParams, axis: str, window: list[float] | None, log_y: bool, show_peaks: bool,
+    prominence: float, min_distance: float, references: list[str], show_raw: bool, show_grid: bool, legend_position: str,
+) -> FigureOut:  # fmt: skip
+    scan = svc.store.require_scan(scan_id)
+    msg = _need_wavelength(axis, [scan])
+    if msg:
+        return FigureOut(xp.message_figure(msg), [msg], axis)
+    res = svc.pattern(scan_id, processing)
+    notes = list(res.notes)
+    traces = [xp.Trace(scan.name, res.two_theta, res.final, scan.wavelength if scan.has_wavelength else None)]
+    if show_raw and processing != ProcessingParams():
+        raw = res.raw / res.norm_factor if res.norm_factor else res.raw
+        traces.append(xp.Trace("raw", res.two_theta, raw, scan.wavelength if scan.has_wavelength else None, "#9ca3af"))
+    found = pk.detect_peaks(res.two_theta, res.final, prominence, min_distance) if show_peaks else []
+    sticks = []
+    if references:
+        if not scan.has_wavelength:
+            notes.append("Reference phases need the X-ray wavelength; set the radiation of this scan.")
+        else:
+            for i, rid in enumerate(references):
+                try:
+                    sticks.append((svc.stick(rid, scan.wavelength, (float(res.two_theta[0]), float(res.two_theta[-1]))), xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
+                except Exception as exc:  # noqa: BLE001 - a broken library entry must not hide the pattern
+                    notes.append(f"Reference {rid} could not be drawn: {exc}")
+    fig = xp.build_pattern_figure(
+        traces, axis, window, log_y, show_grid, [(f.two_theta, f.height) for f in found] or None, None, sticks or None,
+        legend_position, _is_normalised(processing),
+    )  # fmt: skip
+    return FigureOut(fig, notes, axis, found)
+
+
+# -------------------------------------------------------------------------------------------------------------- baseline
+
+
+def figure_baseline(
+    svc: XrdService,
+    scan_id: str,
+    processing: ProcessingParams,
+    candidates: dict[str, ProcessingParams],
+    axis: str = "2theta",
+    window: list[float] | None = None,
+    show_grid: bool = False,
+) -> FigureOut:
+    return _guard(_figure_baseline, svc, scan_id, processing, candidates, axis, window, show_grid)
+
+
+def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams, candidates: dict[str, ProcessingParams], axis: str,
+                     window: list[float] | None, show_grid: bool) -> FigureOut:  # fmt: skip
+    from kabal.core.xrd.processing import baseline_comparison
+
+    scan = svc.store.require_scan(scan_id)
+    msg = _need_wavelength(axis, [scan])
+    if msg:
+        return FigureOut(xp.message_figure(msg), [msg], axis)
+    # the comparison starts from the pattern after the holder background and Kα2 stripping, before any baseline
+    stage = replace(processing, baseline="none", smooth=False, normalise="none")
+    res = svc.pattern(scan_id, stage)
+    comp = baseline_comparison(res.two_theta, res.after_ka2, candidates)
+    fig = xp.build_baseline_figure(res.two_theta, res.after_ka2, comp, axis, window, scan.wavelength if scan.has_wavelength else None, show_grid)
+    return FigureOut(fig, list(res.notes), axis)
+
+
+# -------------------------------------------------------------------------------------------------------------- peaks
+
+
+def fit_scan_peaks(
+    svc: XrdService, scan_id: str, processing: ProcessingParams, prominence: float, min_distance: float, fit_window: float, mode: str,
+    positions: list[float] | None = None,
+) -> tuple[list[pk.DetectedPeak], list[pk.PeakFit]]:  # fmt: skip
+    """Detect (on the displayed pattern) and fit (on the baseline-corrected, unsmoothed counts, weighted by the counting
+    statistics of the raw counts) the reflections of a scan."""
+    res = svc.pattern(scan_id, processing)
+    found = pk.detect_peaks(res.two_theta, res.final, prominence, min_distance)
+    starts = positions if positions is not None else [f.two_theta for f in found]
+    sigma = np.sqrt(np.maximum(res.raw, 1.0))
+    fits = pk.fit_peaks(res.two_theta, res.corrected, starts, fit_window, mode, sigma) if starts else []
+    return found, fits
+
+
+def figure_peaks(
+    svc: XrdService, scan_id: str, processing: ProcessingParams, prominence: float, min_distance: float, fit_window: float, mode: str,
+    axis: str = "2theta", window: list[float] | None = None, show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    def _do() -> FigureOut:
+        scan = svc.store.require_scan(scan_id)
+        msg = _need_wavelength(axis, [scan])
+        if msg:
+            return FigureOut(xp.message_figure(msg), [msg], axis)
+        found, fits = fit_scan_peaks(svc, scan_id, processing, prominence, min_distance, fit_window, mode)
+        res = svc.pattern(scan_id, processing)
+        # fits are in counts of the corrected pattern: draw them over the corrected (not normalised) curve
+        trace = xp.Trace(scan.name, res.two_theta, res.corrected, scan.wavelength if scan.has_wavelength else None)
+        fig = xp.build_pattern_figure([trace], axis, window, False, show_grid, [(f.two_theta, float(res.corrected[f.index])) for f in found] or None,
+                                      fits, None, "auto", False)  # fmt: skip
+        return FigureOut(fig, list(res.notes), axis, found, fits)
+
+    return _guard(_do)
+
+
+# ------------------------------------------------------------------------------------------------------------ compare
+
+
+def _compare_traces(svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str) -> tuple[list[xp.Trace], str, list[str], list[XrdScan]]:
+    scans = [svc.store.require_scan(s) for s in scan_ids]
+    plan_axis, included, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
+    use_axis = axis
+    if plan_axis == "d" and axis == "2theta":
+        use_axis = "d"
+    if any(not scans[i].has_wavelength for i in included) and use_axis != "2theta":
+        use_axis = "2theta"
+    kept = [scans[i] for i in included]
+    traces = [_trace(svc, s, processing, xp.get_dataset_color(i)) for i, s in enumerate(kept)]
+    return traces, use_axis, notes, kept
+
+
+def figure_compare(
+    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
+    log_y: bool = False, show_grid: bool = False, legend_position: str = "auto",
+) -> FigureOut:  # fmt: skip
+    def _do() -> FigureOut:
+        traces, use_axis, notes, _ = _compare_traces(svc, scan_ids, processing, axis)
+        if not traces:
+            return FigureOut(xp.message_figure("Choose at least one scan."), notes)
+        if use_axis != axis:
+            notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
+        fig = xp.build_pattern_figure(traces, use_axis, window, log_y, show_grid, None, None, None, legend_position, _is_normalised(processing))
+        return FigureOut(fig, notes, use_axis)
+
+    return _guard(_do)
+
+
+def figure_cascade(
+    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
+    offset: float | None = None, show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    def _do() -> FigureOut:
+        traces, use_axis, notes, _ = _compare_traces(svc, scan_ids, processing, axis)
+        if not traces:
+            return FigureOut(xp.message_figure("Choose at least one scan."), notes)
+        if use_axis != axis:
+            notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
+        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing))
+        return FigureOut(fig, notes, use_axis)
+
+    return _guard(_do)
+
+
+# ----------------------------------------------------------------------------------------------------------- operando
+
+
+def _series_y(series: list[Any], y_mode: str) -> tuple[list[float], str]:
+    if y_mode == "time" and any(p.scan.acquired_at for p in series):
+        return [p.time_s / 3600.0 for p in series], "Time (h)"
+    return [float(i + 1) for i in range(len(series))], "Scan index"
+
+
+def figure_operando(
+    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, window: list[float] | None = None, y_mode: str = "time",
+    color_scale: str = "sqrt", show_voltage: bool = True, show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    def _do() -> FigureOut:
+        scans = [svc.store.require_scan(s) for s in scan_ids]
+        if len(scans) < 2:
+            return FigureOut(xp.message_figure("Choose at least two scans for the operando map."), ["Choose at least two scans."])
+        plan_axis, _inc, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
+        if plan_axis == "d":
+            msg = "The operando map needs scans with the same wavelength."
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        grid, mat, series = svc.operando_grid(scan_ids, processing)
+        y_values, y_title = _series_y(series, y_mode)
+        notes = list(notes)
+        if y_mode == "time" and y_title.startswith("Scan"):
+            notes.append("The scans have no timestamps: the vertical axis is the scan index.")
+        pots = [(p.potential.value_V, y, p.potential.flagged) for p, y in zip(series, y_values, strict=True) if p.potential.value_V is not None]
+        flagged = sum(1 for p in series if p.potential.flagged)
+        if flagged:
+            notes.append(f"{flagged} potential(s) are interpolated from the cycling data at the scan time (open markers).")
+        voltage = None
+        if show_voltage and y_title.startswith("Time"):
+            voltage = _voltage_profile(svc, series)
+            if voltage is None and not pots:
+                notes.append("No voltage profile: the scans are not linked to an experiment with cycling data.")
+        fig = xp.build_operando_figure(
+            grid, mat, y_values, y_title, window, color_scale, voltage if show_voltage else None, pots if show_voltage else None, show_grid
+        )  # fmt: skip
+        return FigureOut(fig, notes)
+
+    return _guard(_do)
+
+
+def _voltage_profile(svc: XrdService, series: list[Any]) -> tuple[np.ndarray, np.ndarray] | None:
+    """Voltage (V) against hours since the first scan, from the experiment the first linked scan points to."""
+    from kabal.core.linking import parse_datetime_flexible
+
+    first = next((p.scan for p in series if p.scan.experiment_id and p.scan.acquired_at), None)
+    t0_scan = next((p.scan for p in series if p.scan.acquired_at), None)
+    if first is None or t0_scan is None:
+        return None
+    start = svc.experiment_start(first.experiment_id)  # type: ignore[arg-type]
+    if start is None:
+        return None
+    df = svc.catalog.get_experiment_timeseries(first.experiment_id)  # type: ignore[arg-type]
+    if df.empty:
+        return None
+    t0 = parse_datetime_flexible(t0_scan.acquired_at)
+    assert t0 is not None
+    shift_h = (start - t0).total_seconds() / 3600.0
+    t_h = df["time_s"].to_numpy(dtype=float) / 3600.0 + shift_h
+    v = df["voltage_V"].to_numpy(dtype=float)
+    lo = min(0.0, float(series[0].time_s) / 3600.0)
+    hi = float(series[-1].time_s) / 3600.0
+    pad = max((hi - lo) * 0.1, 0.1)
+    m = (t_h >= lo - pad) & (t_h <= hi + pad)
+    return (v[m], t_h[m]) if m.any() else None
+
+
+# ---------------------------------------------------------------------------------------------------------- tracking
+
+
+def figure_peak_track(
+    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, center: float, window_deg: float = 1.0, gate_deg: float = 0.3,
+    max_gap: int = 2, x_mode: str = "potential", show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    def _do() -> FigureOut:
+        scans = [svc.store.require_scan(s) for s in scan_ids]
+        if len(scans) < 2:
+            return FigureOut(xp.message_figure("Choose at least two scans to track a reflection."), ["Choose at least two scans."])
+        track, series = svc.track(scan_ids, center, processing, window_deg, gate_deg, max_gap)
+        notes: list[str] = []
+        if x_mode == "potential":
+            xs = [p.potential.value_V if p.potential.value_V is not None else np.nan for p in series]
+            title = "Potential (V)"
+            miss = sum(1 for v in xs if not np.isfinite(v))
+            if miss == len(xs):
+                msg = "None of the scans has a potential (set it in the scan's properties or link the scan to an experiment)."
+                return FigureOut(xp.message_figure(msg), [msg])
+            if miss:
+                notes.append(f"{miss} scan(s) have no potential and are not drawn.")
+            if any(p.potential.flagged for p in series):
+                notes.append("Some potentials are interpolated from the cycling data at the scan time.")
+        elif x_mode == "time" and any(s.acquired_at for s in scans):
+            xs = [p.time_s / 3600.0 for p in series]
+            title = "Time (h)"
+        else:
+            xs = [float(i + 1) for i in range(len(series))]
+            title = "Scan index"
+            if x_mode == "time":
+                notes.append("The scans have no timestamps: the horizontal axis is the scan index.")
+        has_wl = all(s.has_wavelength for s in scans)
+        fig = xp.build_peak_track_figure(track, list(xs), title, show_grid, has_wl)
+        if not has_wl:
+            notes.append("d is not shown for scans without a wavelength.")
+        return FigureOut(fig, notes)
+
+    return _guard(_do)
+
+
+# ------------------------------------------------------------------------------------------------------------------ specs
+
+
+def scan_refs(svc: XrdService, scan_ids: list[str]) -> tuple[ps.ExperimentRef, ...]:
+    return tuple(ps.ExperimentRef(s, svc.store.require_scan(s).name) for s in scan_ids)
+
+
+def xrd_provenance(svc: XrdService, scan_ids: list[str]) -> dict[str, Any]:
+    stamps: dict[str, tuple[str, str]] = {}
+    for sid in scan_ids:
+        if svc.store.get_scan(sid) is not None:
+            stamps[sid] = (svc.store.data_stamp(sid), svc.store.meta_stamp(sid))
+    prov = ps.make_provenance(
+        app_version=str(figure_cache._APP_VERSION), engine="xrd", engine_version=PROCESSING_VERSION, tracking_version="1",
+        figure_builder_revision=figure_cache.FIGURE_BUILDER_REVISION, experiment_stamps=stamps,
+    )  # fmt: skip
+    prov["xrd_processing_version"] = PROCESSING_VERSION
+    return prov
+
+
+def make_spec(
+    svc: XrdService, kind: str, scan_ids: list[str], processing: ProcessingParams, display: dict[str, Any], analysis_extra: dict[str, Any] | None = None,
+    with_provenance: bool = True,
+) -> PlotSpec:  # fmt: skip
+    """A validated spec for an XRD kind from view state (resolved values); raises ``ValueError`` naming what is wrong."""
+    if kind not in ps.XRD_KINDS:
+        raise ValueError(f"{kind} is not an XRD plot kind")
+    if not scan_ids:
+        raise ValueError("Choose at least one scan first.")
+    analysis = ps.default_analysis(kind)
+    analysis["processing"] = processing_to_dict(processing)
+    analysis.update(analysis_extra or {})
+    disp = ps.default_display(kind)
+    disp.update({k: v for k, v in display.items() if k in disp})
+    spec = PlotSpec(
+        kind=kind, experiments=scan_refs(svc, scan_ids), analysis=analysis, display=disp,
+        provenance=xrd_provenance(svc, scan_ids) if with_provenance else {},
+    )  # fmt: skip
+    result = ps.parse(ps.to_json(spec))
+    errors = [i for i in result.issues if i.level == "error"]
+    if result.spec is None or errors:
+        raise ValueError("This plot's options cannot be saved: " + "; ".join(i.message for i in errors))
+    return PlotSpec(**{**result.spec.__dict__, "title": None})
+
+
+def auto_title(spec: PlotSpec, catalog: CatalogManager) -> str:
+    from kabal.storage.xrd import XrdStore
+
+    store = XrdStore(catalog)
+    names = []
+    for ref in spec.experiments:
+        scan = store.get_scan(ref.id)
+        names.append(scan.name if scan else (ref.name or ref.id))
+    shown = ", ".join(names[:3]) + (f" + {len(names) - 3} more" if len(names) > 3 else "")
+    return f"{KIND_LABELS.get(spec.kind, spec.kind)} · {shown}"
+
+
+def auto_subtitle(spec: PlotSpec) -> str:
+    d = spec.display
+    prm = processing_from_dict(spec.analysis.get("processing"))
+    bits: list[str] = []
+    if spec.kind != "xrd_operando" and spec.kind != "xrd_peak_track":
+        bits.append({"2theta": "2θ", "d": "d", "Q": "Q"}[d.get("axis", "2theta")])
+    win = d.get("window")
+    bits.append(f"window {win[0]:g}–{win[1]:g}°" if win else "full range")
+    proc = [x for x in prm.describe() if x != "none"]
+    bits.append("; ".join(proc) if proc else "no processing")
+    if spec.kind == "xrd_peak_track":
+        t = spec.analysis.get("tracking", {})
+        bits.insert(0, f"reflection near {t.get('center', 0):g}° (±{t.get('window_deg', 1) / 2:g}°)")
+    return " · ".join(bits)
+
+
+def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResult) -> None:
+    """Fill ``result`` for an XRD spec (the same figure functions as the views)."""
+    svc = XrdService(catalog)
+    ids = [r.id for r in spec.experiments]
+    present = [i for i in ids if svc.store.get_scan(i) is not None]
+    result.title = auto_title(spec, catalog)
+    result.subtitle = auto_subtitle(spec)
+    for r in spec.experiments:
+        if r.id not in present:
+            result.notes.append(f"scan {r.id}{' (' + r.name + ')' if r.name else ''} no longer exists")
+    if not present:
+        result.message = "The scans of this plot no longer exist."
+        return
+    result.badges = ps.compare_provenance(spec.provenance, xrd_provenance(svc, present), spec)
+    prm = processing_from_dict(spec.analysis.get("processing"))
+    d = spec.display
+    win = d.get("window")
+    out: FigureOut
+    if spec.kind == "xrd_pattern":
+        out = figure_pattern(
+            svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
+            [r for r in d["references"] if svc.store.get_reference(r) is not None], d["show_raw"], d["show_grid"], d["legend_position"],
+        )  # fmt: skip
+        missing_refs = [r for r in d["references"] if svc.store.get_reference(r) is None]
+        if missing_refs:
+            out.notes.append("reference phase(s) no longer in the library: " + ", ".join(missing_refs))
+    elif spec.kind == "xrd_compare":
+        out = figure_compare(svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"])
+    elif spec.kind == "xrd_cascade":
+        out = figure_cascade(svc, present, prm, d["axis"], win, d["offset"], d["show_grid"])
+    elif spec.kind == "xrd_operando":
+        out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])
+    else:
+        t = spec.analysis["tracking"]
+        out = figure_peak_track(svc, present, prm, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], d["x_mode"], d["show_grid"])
+    result.figure = out.figure
+    result.notes += out.notes

@@ -49,6 +49,8 @@ KIND_LABELS = {
     "profile": "Voltage profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention",
     "nyquist": "Nyquist", "bode": "Bode", "kk": "Lin-KK residuals", "drt_overlay": "DRT",
     "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
+    "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
+    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
 }
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
 _CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick..."}  # the strings the Compare view uses in its keys and labels
@@ -102,6 +104,10 @@ def _experiment_names(spec: PlotSpec, catalog: CatalogManager) -> list[str]:
 
 def auto_title(spec: PlotSpec, catalog: CatalogManager) -> str:
     """``Voltage profile · B23 · T02, B22 · ZQ6`` (names follow experiment renames; at most three, then "+ n more")."""
+    if spec.kind in ps.XRD_KINDS:
+        from kabal.ui import xrd_render
+
+        return xrd_render.auto_title(spec, catalog)
     names = _experiment_names(spec, catalog)
     shown = ", ".join(names[:3]) + (f" + {len(names) - 3} more" if len(names) > 3 else "")
     return f"{KIND_LABELS.get(spec.kind, spec.kind)} · {shown}"
@@ -109,6 +115,10 @@ def auto_title(spec: PlotSpec, catalog: CatalogManager) -> str:
 
 def auto_subtitle(spec: PlotSpec) -> str:
     """What the selection is: cycles, direction and units (cycling kinds); the spectra selection (EIS kinds)."""
+    if spec.kind in ps.XRD_KINDS:
+        from kabal.ui import xrd_render
+
+        return xrd_render.auto_subtitle(spec)
     c = spec.cycles
     cycles = "all cycles" if c.mode == "all" else f"cycle {c.one}" if c.mode == "one" else f"cycles {c.pick or 'all'}"
     if spec.kind in ps.EIS_KINDS:
@@ -213,6 +223,11 @@ def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool =
     """Render a validated spec. Experiments that no longer exist are skipped with a note; with none left there is a message."""
     result = RenderResult(kind=spec.kind, spec=spec, subtitle=auto_subtitle(spec))
     try:
+        if spec.kind in ps.XRD_KINDS:
+            from kabal.ui import xrd_render
+
+            xrd_render.render_xrd_spec(spec, catalog, result)
+            return result
         result.title = auto_title(spec, catalog)
         issues = ps.validate_against(spec, lambda eid: catalog.get_experiment(eid) is not None)
         result.issues += issues

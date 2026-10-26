@@ -6,6 +6,7 @@ Everything here is derived on read from the stored points and parameters; nothin
 
 from __future__ import annotations
 
+import hashlib
 import io
 import math
 from collections import OrderedDict
@@ -20,6 +21,13 @@ from kabal.core.xrd.geometry import two_theta_to_d, two_theta_to_q
 from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.operando import TrackResult, common_grid, heatmap_matrix, track_reflection
 from kabal.core.xrd.peaks import PeakFit
+from kabal.core.xrd.phases import (
+    ReferencePeaks,
+    StickPattern,
+    parse_peak_list,
+    reference_from_cif,
+    stick_pattern,
+)
 from kabal.core.xrd.processing import (
     PROCESSING_VERSION,
     ProcessedPattern,
@@ -59,6 +67,7 @@ class XrdService:
         self.catalog = catalog
         self.store = XrdStore(catalog)
         self._cache: OrderedDict[tuple, ProcessedPattern] = OrderedDict()
+        self._refs: dict[tuple[str, str], ReferencePeaks] = {}
 
     # ---------------------------------------------------------------------------------------------- processed pattern
 
@@ -88,6 +97,26 @@ class XrdService:
 
     def clear_cache(self) -> None:
         self._cache.clear()
+        self._refs.clear()
+
+    # ------------------------------------------------------------------------------------------------ references
+
+    def reference(self, ref_id: str) -> ReferencePeaks:
+        """The wavelength-independent reflections of a library entry (a CIF is evaluated once and cached)."""
+        ref = self.store.get_reference(ref_id)
+        if ref is None:
+            raise XrdStoreError(f"Reference {ref_id} no longer exists.")
+        key = (ref.ref_id, hashlib.sha1(ref.content.encode()).hexdigest())
+        hit = self._refs.get(key)
+        if hit is None:
+            hit = reference_from_cif(ref.content, ref.name) if ref.source == "cif" else parse_peak_list(ref.content, ref.name)
+            hit.name = ref.name
+            self._refs[key] = hit
+        return hit
+
+    def stick(self, ref_id: str, wavelength: Wavelength, two_theta_range: tuple[float, float]) -> StickPattern:
+        """The reference on the 2θ axis of ``wavelength`` (needs λ)."""
+        return stick_pattern(self.reference(ref_id), wavelength, two_theta_range)
 
     # --------------------------------------------------------------------------------------------------- potential
 
