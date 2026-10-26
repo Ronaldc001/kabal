@@ -17,6 +17,11 @@ dependencies = [
 [project.scripts]
 kabal = "kabal.cli:main"
 
+[project.optional-dependencies]
+xrd = [
+    "gemmi>=0.7",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
@@ -24,6 +29,7 @@ dev = [
     "playwright>=1.42.0",
     "pytest-playwright>=0.5.0",
     "pytest-timeout>=2.3.0",
+    "gemmi>=0.7",
 ]
 
 [build-system]
