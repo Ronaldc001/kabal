@@ -51,3 +51,4 @@ tests/_golden_local/
 
 # Screenshots written by the visual tests
 test-artifacts/
+tests/data/local_xrd/

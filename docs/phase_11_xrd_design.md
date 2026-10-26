@@ -1,0 +1,177 @@
+# Phase 11 — XRD (STOE WinXPOW data): design
+
+Status: written at the start of an unattended run (2026-10-27) and updated as steps were implemented.
+Rules 14 / 15 / 20 apply: statements about the data below were read from the user's files in this session (`tests/data/local_xrd`,
+git-ignored); statements about code were read in this session; anything else is marked **to verify**.
+
+Contents: 1 Decisions · 2 What the user's files contain · 3 Formats (11.1) · 4 Wavelength rule · 5 Storage (11.2) ·
+6 Processing (11.3) · 7 Peaks (11.4) · 8 Phases (11.5) · 9 UI (11.6–11.8) · 10 Dashboard (11.9) · 11 Exports (11.10) ·
+12 Tests · 13 Defaults chosen without the user · 14 Still needs real-file validation.
+
+---
+
+## 1. Decisions given by the user (final)
+
+* XRD scans belong to a **batch / sample** and need **not** have electrochemistry (references: precursor, pristine).
+  Scan type: `reference | pristine | post-mortem | ex-situ | operando`. Optional link to an experiment, a potential E (V, with
+  the reference electrode as stored) and/or a timestamp.
+* Radiation: Cu and Mo both occur. λ(Kα1), λ(Kα2) are read from the file when present, otherwise the user sets them (per scan
+  or per import batch). **Without a wavelength: 2θ display only, with a visible warning; d / Q axes, conversions, Scherrer,
+  CIF matching and mixed-radiation overlays are disabled.** λ(Kα1), λ(Kα2), the Kα2/Kα1 ratio and the *source* of λ
+  (`file` / `user`) are stored.
+* A `.raw` reader only if it can be validated point by point against an ASCII export of the same scan (done, section 2).
+* Everything is non-destructive: processing parameters are stored, results are derived on read and cached. Display may
+  downsample; computations and exports always use the full data.
+
+## 2. What the user's files contain (read in this session)
+
+`tests/data/local_xrd/` (git-ignored: `tests/data/local_xrd/` is in `.gitignore`):
+
+| file | size | note |
+|---|---|---|
+| `PSD7002_V2S3-Mix.raw` + `.xy` | 35 840 B + 80 000 B | pair |
+| `PSD7004_2026_10_06_LPSCL_RC.raw` + `PSD7004.xy` | pair (same scan number) |
+| `PSD7013_V2S3_reactivo.raw` + `.xy` | pair |
+| `PSD7007.xy` | ASCII only |
+| `PSD7010_2026_10_13_RC_B21_V2S3LI2S-1-1M_pristine.raw` | binary only |
+
+**ASCII `.xy`:** CRLF text, two whitespace-separated columns (`   10.000      201`), 4000 lines, no header, 2θ from 10.000 to
+69.985 in steps of 0.015, integer counts, no esd.
+
+**Binary `.raw` (STOE WinXPOW, magic `RAW_1.06Powdat`):** 35 840 bytes in all four files. Layout read (little endian):
+
+| offset | content | evidence |
+|---|---|---|
+| 0 | ASCII `RAW_1.06Powdat`, NUL-terminated | all four files |
+| 16 | date/time text `05-Oct-26 15:49` (dd-Mon-yy HH:MM) | all four |
+| 32 | scan/sample name text (e.g. `2026_10_05_V2S3-Li2S_1-1M_MIX_RC`), followed by a comment text (`heat`, `first heat`, `r 2days first heat`, or none) | all four |
+| 322 | float32 λ1 = 1.540598 (Cu Kα1), float32 λ2 = 1.544390 (Cu Kα2) | identical in the four files; equal to the tabulated Cu values |
+| 330 | float32 0.30616 | meaning **not verified** (looks like a Kα2/Kα1 ratio; the tabulated Cu ratio is about 0.5): stored in the metadata as an unverified raw value, **not used** |
+| 2092 / 2100 / 2108 | float32 2θ start 10.0 / end 69.985 / step 0.015 | identical in the four files; 4000 points = (end − start) / step + 1 |
+| 2116 | float32 480 | meaning **not verified** (not used) |
+| 2560 | 4000 × int32 intensities | **equal to the `.xy` column 2, point by point, for the three pairs** (3102, 3104, 3113) |
+| 18560 … | further bytes (not decoded) | not needed |
+
+Every file read here has the Cu Kα1/Kα2 values; no Mo file was available, so the Mo case is covered by the same field
+positions **assumed** for other anodes (to verify with a real Mo file, section 14). The transmission / reflection mode and the
+counting time per step are not located in the header (unverified values above are not interpreted); they stay editable
+metadata (mode `unknown`).
+
+## 3. Formats (11.1)
+
+`core/xrd/formats.py` (no Panel, no DuckDB): `parse_xrd_file(path) -> ParsedScan`, with `XRD_PARSER_VERSION` recorded.
+
+* **STOE `.raw`** (`RAW_1.06Powdat` only; any other magic or an inconsistent layout is an error that asks for an ASCII export).
+  Validation inside the reader: file long enough, point count from start/end/step is an integer, intensities non-negative.
+* **Generic ASCII** (`.xy .dat .xye .txt .csv`): 2 or 3 columns (2θ, I[, esd]), whitespace / comma / semicolon, `#` or `;`
+  comment lines kept as header text, decimal comma tolerated only when unambiguous. A non-monotonic 2θ column is an error.
+  λ is read from header lines of the form `wavelength = 1.5406` / `lambda: 0.7093` / `Cu Ka` when present.
+* **PANalytical `.xrdml`** (XML): `positions 2Theta` start/end (or `listPositions`), `counts` / `intensities`,
+  `usedWavelength` (Kα1, Kα2, ratio), `commonCountingTime`, sample id, start timestamp, scan `mode`.
+* Metadata extracted when present: λ(Kα1/Kα2) + source, step, range, time/step, mode, sample name, date.
+* The file's sha256 and name are stored with the scan (`file_hash`, `source_filename`).
+
+## 4. Wavelength rule
+
+`Radiation` table (tabulated Kα1 / Kα2 / ratio, user-selectable presets): Cu 1.540598 / 1.544390, Mo 0.709300 / 0.713590,
+Co 1.788965 / 1.792850, Cr 2.289700 / 2.293606, Fe 1.936042 / 1.939980, Ag 0.559421 / 0.563813; ratio default 0.5 (tabulated for
+Rachinger; **user adjustable**). `wavelength_source` ∈ `file | user | none`.
+`require_wavelength(scan)` raises `WavelengthRequired` (message for the user). Functions that need λ call it; the UI disables the
+controls and says why. Scans with different λ in one comparison force the d or Q axis (11.7); a scan without λ cannot be on
+such an axis (it is listed with a note and left out).
+
+## 5. Storage — schema v11 (8d moves to v12)
+
+Canonical DDL in `storage/schema.py` (`XRD_SCANS_DDL`, `XRD_POINTS_DDL`, `XRD_REFERENCES_DDL`), migration `v10 → v11`, added to
+`SCHEMA_TABLE_STATEMENTS` (so Compact copies them) and `CANONICAL_PRIMARY_KEYS`; the automatic backup before migrating already
+exists in `ProjectDatabase.open`.
+
+* `xrd_scans`: id, name, batch, sample name, scan type, optional `experiment_id`, potential (V) + its source
+  (`user | cycling`) + reference electrode text as stored, acquisition timestamp, file name / sha256 / format / parser version,
+  radiation + λ1 + λ2 + ratio + source, step, range, time/step, mode, point count, notes, `meta_json`, `processing_json`
+  (the stored processing parameters), timestamps.
+* `xrd_points`: (scan_id, point_index) → 2θ, intensity, optional esd.
+* `xrd_references`: the project's phase library (name, source `cif | peaklist`, file name / sha256, the CIF text or the peak list
+  as JSON).
+* Ids: `XRD-0001…` from a counter in `app_meta` (like experiments) — human readable.
+* `delete_scan` removes the points in one transaction (no foreign keys, like the rest of the schema).
+
+## 6. Processing (11.3)
+
+All pure functions in `core/xrd/processing.py`; a frozen `ProcessingParams` dataclass (JSON round trip) holds the parameters;
+`process(scan, params, background_scan=None) -> ProcessedPattern` returns raw, background-corrected, baseline, smoothed and
+normalised arrays plus the parameter echo. Order: **empty-holder subtraction → Kα2 stripping → baseline → smoothing →
+normalisation**. Each stage is optional.
+
+* Kα2 stripping: Rachinger on a uniform grid (shift of the Kα2 pattern in 2θ per point from the Bragg angle of the λ ratio).
+  Needs λ1, λ2 and the ratio.
+* Holder / capillary background: `I − s · I_bg` with a scale factor, background interpolated onto the scan's 2θ grid
+  (only over the common range; outside it the subtraction is not applied and the result is flagged).
+* Baselines: polynomial (order, iterative clipping), SNIP (iterations, with LLS transform), arPLS (λ, ratio). The Baseline tab
+  shows a **comparison view**: raw + several baselines overlaid, residual (raw − baseline) below.
+* Smoothing: Savitzky–Golay (window in points, order).
+* Normalisation: none / max / area / chosen peak (2θ position).
+* Cache: derived results keyed by (scan data stamp, parameter hash) in an LRU in `storage`.
+
+## 7. Peaks (11.4)
+
+`core/xrd/peaks.py`: detection (`scipy.signal.find_peaks` on the corrected pattern, prominence relative to the signal span,
+minimum distance in degrees); pseudo-Voigt fit per peak or per window (`scipy.optimize.least_squares`, linear background in
+the window, weights from esd or Poisson `sqrt(I)`): position, FWHM, η, area, 1σ uncertainties from the Jacobian; peak table.
+Scherrer: `τ = K·λ / (β·cosθ)` with β = sqrt(FWHM² − FWHM_inst²) in radians, **only** if the user provides K and the
+instrumental FWHM (a number or an instrument-standard scan fitted at the same position); always labelled "approximate".
+
+## 8. Phase identification (11.5)
+
+CIF library evaluation (done in this session with throwaway environments, nothing added to the project then):
+
+| option | licence | install on Windows / Python 3.12.14 | size / deps | verdict |
+|---|---|---|---|---|
+| **gemmi 0.7.5** | MPL-2.0 | wheel installed in 1 package, 25 ms | single compiled wheel, no dependencies; provides CIF reading, space-group symmetry operations, IT92 form factors | **chosen** |
+| pymatgen 2026.10.24 | MIT | installed, 9 s | 40 packages (scipy, sympy, matplotlib, pandas, spglib, …) | too heavy for an optional feature |
+
+Gemmi is added as an **optional extra** (`kabal[xrd]`) behind an import guard (`core/xrd/phases.py::cif_available()`); without it
+the CIF import says so and peak-list import still works. Stick pattern: for every unique hkl up to the 2θ range, d from the cell,
+F from the symmetry-expanded sites with IT92 form factors, occupancy and isotropic B, intensity `|F|² · m · LP` (Lorentz-polarisation
+`(1+cos²2θ)/(sin²θ cosθ)`; the monochromator term is not modelled: unpolarised-beam approximation, **stated in the UI tooltip**).
+Peak-list import: CSV with columns d (Å) [, I].
+Matching: each candidate phase gets a score = fraction of its strong reference peaks (relative intensity ≥ a threshold) that have
+an observed peak within Δ2θ (or Δd); shown as **"candidate"**, never as an identification; a stick overlay on the pattern.
+
+## 9. UI (11.6–11.8)
+
+* The Library lists XRD scans under their batch (own icon, scan-type tag); reference scans appear without electrochemistry.
+  Opening a scan shows the XRD view (a fourth mode **XRD** in the mode switch).
+* Single-scan view with workspace tabs like EIS: **Pattern | Baseline | Peaks | Phases**; x axis 2θ / d / Q (d, Q need λ);
+  window navigator: width default 10° with ◀ ▶ stepping, editable width, free zoom; ☆ Add to dashboard on every plot.
+* Compare: several scans overlaid or in cascade (offset, normalisation, labels outside the plot area as in the DRT cascade).
+* XRD vs potential (11.8): E from the stored value, or from the cycling data at the scan timestamp (interpolated, flagged as such);
+  operando figure = heatmap (2θ × scan index / time) beside the voltage profile on a shared time axis; peak tracking of a chosen
+  reflection (position, d, FWHM, area vs E or time) reusing the DRT tracking ideas.
+
+## 10. Dashboard (11.9)
+
+New PlotSpec kinds: `xrd_pattern`, `xrd_compare`, `xrd_cascade`, `xrd_operando`, `xrd_peak_track` (see `core/plotspec.py`;
+`spec_version` stays 1: new kinds, no field changes). Scans are referenced by id with a name snapshot; stamps cover the stored
+points hash and the processing parameters.
+
+## 11. Exports (11.10)
+
+Processed pattern CSV: `#`-prefixed header with scan name, id, file name + sha256, λ and its source, all processing parameters,
+Kabal version, then columns 2θ, d, Q (when λ), raw, background, baseline, corrected, smoothed, normalised. Peak table CSV with the same
+header and the fit parameters.
+
+## 12. Tests
+
+Parser vs ASCII export point by point (local, skipped when the data are absent) + synthetic byte-level `.raw` builder in the
+committed tests; λ rule; Si(111) d = 3.1356 Å conversions at Cu Kα1 and Mo Kα1; baselines on synthetic patterns (areas recovered
+within 2 %); pseudo-Voigt fit; Kα2 stripping on a synthetic doublet; stick pattern of Si vs tabulated positions (CIF written in
+the test, gemmi-guarded); matching score on synthetic data; storage / migration / Compact; visual tests per view with PNGs.
+
+## 13. Defaults chosen without the user
+
+(Filled in during the run.)
+
+## 14. Still needs real-file validation
+
+(Filled in during the run.)
