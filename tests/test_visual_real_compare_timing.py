@@ -22,6 +22,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
 from kabal.ui.app import KabalApp
+from tests import visual_wait
 from tests.test_visual_drt import _free_port
 from tests.test_visual_drt_evolution import (  # noqa: F401
     _cmp_plot,
@@ -108,7 +109,7 @@ def _round(page: Page, url: str, marks: _Marks, tag: str) -> None:
     _wait_idle(page)
     marks.mark(f"{tag}: Compare, select both experiments")
     _wait_idle(page)
-    page.locator(".kabal-compare-main-container button:has-text('DRT')").first.click()
+    visual_wait.compare_plot(page, "DRT")
     _wait_idle(page)
     card = page.locator(".kabal-one-drt-card").first
     expect(card).to_be_visible()

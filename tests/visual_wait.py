@@ -90,3 +90,12 @@ def idle(
 def compare_plot(page: Page, label: str) -> None:
     """Choose the plot type of the Compare side panel (its ``Plot`` dropdown)."""
     page.locator(".kabal-compare-plot-select select").first.select_option(label=label)
+
+
+def open_experiments(page: Page) -> None:
+    """Expand the collapsible "Experiments (N)" row of the Compare-only section (chips and placeholder live under it)."""
+    toggle = page.locator(".kabal-compare-experiments-toggle button").first
+    toggle.wait_for(state="visible", timeout=10000)
+    if "▾" in toggle.inner_text():
+        toggle.click()
+        page.locator(".kabal-compare-top-bar").first.wait_for(state="visible", timeout=10000)

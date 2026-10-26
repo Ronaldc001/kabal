@@ -379,7 +379,7 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
 
     # Select dQ/dV in the Compare side panel
     page.wait_for_timeout(500)
-    page.locator("button:has-text('dQ/dV')").first.click()
+    visual_wait.compare_plot(page, "dQ/dV")
     page.wait_for_timeout(1000)
 
     # Verify dQ/dV Plotly graph is rendered on screen with dQ/dV axis
@@ -421,7 +421,7 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
 
     # Select Capacity & CE in the Compare side panel
     page.wait_for_timeout(500)
-    page.locator("button:has-text('Capacity & CE')").first.click()
+    visual_wait.compare_plot(page, "Capacity & CE")
     page.wait_for_timeout(1000)
 
     # Verify Efficiency Plotly graph is rendered on screen
@@ -453,8 +453,11 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     page.wait_for_timeout(1000)
 
     # Verify ZQ3 chip is rendered in top chips bar
-    expect(page.locator("b:has-text('Comparing')").first).to_be_visible(timeout=10000)
-    expect(page.locator("div").filter(has_text="ZQ3").first).to_be_visible(timeout=10000)
+    # (the chips sit under the collapsible "Experiments (N)" row of the Compare-only section)
+    toggle = page.locator(".kabal-compare-experiments-toggle button").first
+    expect(toggle).to_be_visible(timeout=10000)
+    toggle.click()
+    expect(page.locator(".kabal-compare-chip").filter(has_text="ZQ3").first).to_be_visible(timeout=10000)
 
     # Verify NO navigation occurred (URL unchanged)
     assert page.url == initial_url, "Toggling an experiment must update reactively without navigation"
@@ -1062,7 +1065,7 @@ def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: st
         assert blocked_header is True, "Clicks to header button must be blocked by #kabal-busy"
 
         # Assert document.elementFromPoint at center of control button returns #kabal-busy or descendant
-        ctrl_btn = page.locator(".kabal-compare-controls-card button").first
+        ctrl_btn = page.locator(".kabal-compare-controls-card button:visible").first
         c_box = ctrl_btn.bounding_box()
         assert c_box is not None
         c_cx = c_box["x"] + c_box["width"] / 2
@@ -1234,8 +1237,7 @@ def test_visual_smoke_busy_sequence_select_units_compare(
         page.locator(".kabal-exp-summary-card button:has-text('Add to comparison')").first.click()
 
     def _switch_comp_verify() -> None:
-        page.wait_for_selector(".kabal-compare-top-bar", timeout=10000)
-        expect(page.locator(".kabal-compare-top-bar").first).to_be_visible(timeout=10000)
+        visual_wait.open_experiments(page)
         chip = page.locator(".kabal-compare-chip").filter(has_text="XCL08").first
         expect(chip).to_be_visible(timeout=5000)
 
@@ -1728,13 +1730,13 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     verify_step("Compare")
 
     # Step 5: dQ/dV
-    page.locator(".kabal-compare-controls-bar button:has-text('dQ/dV')").first.click()
+    visual_wait.compare_plot(page, "dQ/dV")
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Compare")
 
     # Step 6: Profile
-    page.locator(".kabal-compare-controls-bar button:has-text('Profile')").first.click()
+    visual_wait.compare_plot(page, "Profile")
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     verify_step("Compare")
@@ -2156,7 +2158,7 @@ def test_visual_smoke_auto_legend_placement(
 
     # every plot type of the Compare side panel
     for label in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
-        page.locator(f".kabal-compare-controls-bar button:has-text('{label}')").first.click()
+        visual_wait.compare_plot(page, label)
         visual_wait.idle(page)
         page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
         issues_one = page.evaluate(check_overlap_js)
@@ -2198,6 +2200,7 @@ def test_visual_compare_selection_sync_and_toggle_fit(
     page.wait_for_timeout(300)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
+    visual_wait.open_experiments(page)
     chips = page.locator(".kabal-compare-chip")
     expect(chips).to_have_count(2)
 
@@ -2238,6 +2241,7 @@ def test_visual_compare_selection_sync_and_toggle_fit(
 
     # Chips bar has no chips (empty selection placeholder shown)
     expect(page.locator(".kabal-compare-chip")).to_have_count(0)
+    visual_wait.open_experiments(page)
     placeholder = page.locator(".kabal-compare-top-bar").filter(has_text="No experiments selected")
     expect(placeholder.first).to_be_visible()
 
@@ -2252,7 +2256,7 @@ def test_visual_compare_selection_sync_and_toggle_fit(
     box = panel.bounding_box()
     assert box is not None, "Side panel missing bounding box"
     assert box["x"] >= 0 and box["x"] + box["width"] <= 1903
-    bar_box = page.locator(".kabal-compare-controls-bar").first.bounding_box()
+    bar_box = page.locator(".kabal-compare-controls-card .kabal-compare-plot-select").first.bounding_box()
     assert bar_box is not None and bar_box["x"] + bar_box["width"] <= box["x"] + box["width"] + 1, "Controls overflow the side panel"
 
 
@@ -2794,9 +2798,7 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        nyquist_tab = page.locator("button:has-text('Nyquist')").first
-        expect(nyquist_tab).to_be_visible(timeout=5000)
-        nyquist_tab.click()
+        visual_wait.compare_plot(page, "Nyquist")
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
