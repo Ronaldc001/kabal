@@ -23,6 +23,12 @@ def _refs(*ids: str) -> list[ExperimentRef]:
 
 # ------------------------------------------------------------------------------------------------------ examples per kind
 
+XRD_PROC = {
+    "background_scan_id": None, "background_scale": 1.0, "strip_ka2": False, "ka2_ratio": None, "baseline": "none",
+    "poly_order": 3, "poly_iterations": 30, "snip_iterations": 60, "arpls_lambda": 100000.0, "arpls_ratio": 0.001,
+    "smooth": False, "smooth_window": 11, "smooth_order": 3, "normalise": "none", "norm_peak_two_theta": None,
+}
+
 EXAMPLES: dict[str, dict[str, Any]] = {
     "profile": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
@@ -108,6 +114,39 @@ EXAMPLES: dict[str, dict[str, Any]] = {
                      "tracking": {"gate_decades": 0.25, "max_gap": 1, "fade_share": 0.5, "include_before": False}},
         "display": {"y_mode": "tau", "x_mode": "cycle", "track_match": "by_name", "show_grid": False},
     },
+    "xrd_pattern": {
+        "experiments": [{"id": "XRD-0001", "name": "PSD7010 pristine"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC)},
+        "display": {"axis": "d", "window": [20.0, 30.0], "log_y": False, "show_peaks": True, "peak_prominence": 0.01,
+                    "peak_min_distance": 0.2, "references": ["REF-ab12cd34"], "show_raw": False, "show_grid": False,
+                    "legend_position": "auto"},
+    },
+    "xrd_compare": {
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC, normalise="max")},
+        "display": {"axis": "2theta", "window": None, "log_y": True, "show_grid": False, "legend_position": "auto"},
+    },
+    "xrd_cascade": {
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC, baseline="snip")},
+        "display": {"axis": "Q", "window": None, "log_y": False, "offset": 0.5, "show_grid": False},
+    },
+    "xrd_operando": {
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}, {"id": "XRD-0003", "name": "c"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC, baseline="arpls")},
+        "display": {"window": [15.0, 35.0], "y_mode": "time", "color_scale": "sqrt", "show_voltage": True, "show_grid": False},
+    },
+    "xrd_peak_track": {
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}, {"id": "XRD-0003", "name": "c"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC, baseline="poly"),
+                     "tracking": {"center": 28.4, "window_deg": 1.0, "gate_deg": 0.3, "max_gap": 2}},
+        "display": {"x_mode": "potential", "show_grid": False},
+    },
 }
 
 
@@ -130,7 +169,7 @@ def test_documented_example_parses_cleanly_and_round_trips_exactly(kind: str) ->
     spec = result.spec
     assert spec is not None and spec.kind == kind
     out = ps.to_dict(spec)
-    if kind in ps.CYCLING_KINDS:
+    if kind not in ps.EIS_KINDS:
         assert out["spectra"] is None
     else:  # the examples write the full spectra object for "by cycles": the filter / select parts are kept as defaults
         assert out["spectra"] is not None

@@ -42,7 +42,8 @@ SPEC_VERSION = 1
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
-KINDS = CYCLING_KINDS + EIS_KINDS
+XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track")
+KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 
 CYCLE_MODES = ("all", "one", "pick")
@@ -63,6 +64,11 @@ X_MODES = ("cycle", "e_dc", "time")
 Y_MODES = ("tau", "f_c")
 COLOR_SCALES = ("linear", "sqrt", "log")
 TRACK_MATCH = ("by_name", "per_experiment")
+XRD_AXES = ("2theta", "d", "Q")
+XRD_BASELINES = ("none", "poly", "snip", "arpls")
+XRD_NORMALISATIONS = ("none", "max", "area", "peak")
+XRD_TRACK_X = ("potential", "time", "index")
+XRD_OPERANDO_Y = ("time", "index")
 COLOR_BY = ("experiment", "cycle")  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
@@ -102,7 +108,7 @@ def to_view_enum(table: str, spec_value: str) -> str:
 class Field:
     """One validated field of ``analysis`` / ``display``: type, default and limits."""
 
-    type: str  # bool | int | float | str | enum | pair | group
+    type: str  # bool | int | float | str | enum | pair | strlist | group
     default: Any = None
     choices: tuple[str, ...] | None = None
     lo: float | None = None
@@ -140,6 +146,38 @@ MARKER_FIELDS: dict[str, Field] = {
     "label_on": _f("enum", "first_spectrum_only", choices=MARKER_LABEL_ON),
 }
 
+
+#: The processing parameters of an XRD panel (the fields of ``core.xrd.processing.ProcessingParams``, resolved at capture time).
+XRD_PROCESSING_FIELDS: dict[str, Field] = {
+    "background_scan_id": _f("str", None, nullable=True),
+    "background_scale": _f("float", 1.0, lo=0.0),
+    "strip_ka2": _f("bool", False),
+    "ka2_ratio": _f("float", None, lo=0.0, hi=1.0, nullable=True),
+    "baseline": _f("enum", "none", choices=XRD_BASELINES),
+    "poly_order": _f("int", 3, lo=0, hi=10),
+    "poly_iterations": _f("int", 30, lo=1),
+    "snip_iterations": _f("int", 60, lo=1),
+    "arpls_lambda": _f("float", 1e5, lo=1e-9),
+    "arpls_ratio": _f("float", 1e-3, lo=1e-12, hi=0.999),
+    "smooth": _f("bool", False),
+    "smooth_window": _f("int", 11, lo=3),
+    "smooth_order": _f("int", 3, lo=1),
+    "normalise": _f("enum", "none", choices=XRD_NORMALISATIONS),
+    "norm_peak_two_theta": _f("float", None, lo=0.0, nullable=True),
+}
+XRD_TRACKING_FIELDS: dict[str, Field] = {
+    "center": _f("float", 28.0, lo=0.0, hi=180.0),
+    "window_deg": _f("float", 1.0, lo=0.05, hi=20.0),
+    "gate_deg": _f("float", 0.3, lo=0.0, hi=10.0),
+    "max_gap": _f("int", 2, lo=0, hi=10),
+}
+_XRD_PROC = {"processing": _f("group", fields=XRD_PROCESSING_FIELDS)}
+_XRD_VIEW = {
+    "axis": _f("enum", "2theta", choices=XRD_AXES),
+    "window": _f("pair", None, nullable=True),  # [low, high] in degrees 2θ; null = the full range
+    "log_y": _f("bool", False),
+}
+
 _GRID = {"show_grid": _f("bool", False)}
 _LEGEND = {"legend_position": _f("enum", "auto", choices=LEGEND_POSITIONS)}
 _KK = {"kk": _f("group", fields=KK_FIELDS)}
@@ -167,6 +205,11 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "drt_cascade": {**_KK, **_DRT},
     "drt_heatmap": {**_KK, **_DRT},
     "drt_tracking": {**_KK, **_DRT, "tracking": _f("group", fields=TRACKING_FIELDS)},
+    "xrd_pattern": dict(_XRD_PROC),
+    "xrd_compare": dict(_XRD_PROC),
+    "xrd_cascade": dict(_XRD_PROC),
+    "xrd_operando": dict(_XRD_PROC),
+    "xrd_peak_track": {**_XRD_PROC, "tracking": _f("group", fields=XRD_TRACKING_FIELDS)},
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
@@ -216,6 +259,26 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "track_match": _f("enum", "by_name", choices=TRACK_MATCH),
         **_GRID,
     },
+    "xrd_pattern": {
+        **_XRD_VIEW,
+        "show_peaks": _f("bool", False),
+        "peak_prominence": _f("float", 0.01, lo=0.0, hi=1.0),
+        "peak_min_distance": _f("float", 0.2, lo=0.0, hi=20.0),
+        "references": _f("strlist", []),
+        "show_raw": _f("bool", False),
+        **_GRID,
+        **_LEGEND,
+    },
+    "xrd_compare": {**_XRD_VIEW, **_GRID, **_LEGEND},
+    "xrd_cascade": {**_XRD_VIEW, "offset": _f("float", None, lo=0.0, nullable=True), **_GRID},
+    "xrd_operando": {
+        "window": _f("pair", None, nullable=True),
+        "y_mode": _f("enum", "time", choices=XRD_OPERANDO_Y),
+        "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES),
+        "show_voltage": _f("bool", True),
+        **_GRID,
+    },
+    "xrd_peak_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
 }
 
 _ENVELOPE_KEYS = (
@@ -349,6 +412,9 @@ def _check_value(fd: Field, value: Any, path: str, issues: list[Issue]) -> Any:
     elif fd.type == "pair":
         ok = isinstance(value, (list, tuple)) and len(value) == 2 and all(_is_number(v) for v in value)
         out = [float(v) for v in value] if ok else value
+    elif fd.type == "strlist":
+        ok = isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value)
+        out = [str(v) for v in value] if ok else value
     if ok and fd.type in ("int", "float"):
         if fd.lo is not None and out < fd.lo:
             ok = False
@@ -678,6 +744,14 @@ def _cross_check(kind: str, analysis: dict[str, Any], display: dict[str, Any], i
     lo, hi = display.get("tau_min"), display.get("tau_max")
     if lo is not None and hi is not None and lo >= hi:
         issues.append(Issue("error", "invalid_value", "display.tau_min", "display.tau_min must be smaller than display.tau_max"))
+    win = display.get("window")
+    if win and win[0] >= win[1]:
+        issues.append(Issue("error", "invalid_value", "display.window", "display.window must be [low, high] with low < high"))
+    proc = analysis.get("processing")
+    if proc and proc.get("normalise") == "peak" and proc.get("norm_peak_two_theta") is None:
+        issues.append(Issue("error", "invalid_value", "analysis.processing.norm_peak_two_theta", "normalising to a peak needs analysis.processing.norm_peak_two_theta"))
+    if proc and proc.get("smooth") and (proc["smooth_window"] % 2 == 0 or proc["smooth_order"] >= proc["smooth_window"]):
+        issues.append(Issue("error", "invalid_value", "analysis.processing.smooth_window", "smoothing needs an odd window larger than the order"))
     rng = display.get("ce_range")
     if rng and rng[0] >= rng[1]:
         issues.append(Issue("error", "invalid_value", "display.ce_range", "display.ce_range must be [low, high] with low < high"))
@@ -799,6 +873,9 @@ def compare_provenance(stored: Mapping[str, Any], current: Mapping[str, Any], sp
     if (spec is None or spec.kind == "drt_tracking") and stored.get("tracking_version") != current.get("tracking_version"):
         shorts.append(f"recomputed with peak tracking v{current.get('tracking_version')}")
         details.append(f"peak tracking v{current.get('tracking_version')} (saved with v{stored.get('tracking_version')})")
+    if spec is not None and spec.kind in XRD_KINDS and stored.get("xrd_processing_version") != current.get("xrd_processing_version"):
+        shorts.append(f"recomputed with XRD processing v{current.get('xrd_processing_version')}")
+        details.append(f"XRD processing v{current.get('xrd_processing_version')} (saved with v{stored.get('xrd_processing_version')})")
     if stored.get("figure_builder_revision") != current.get("figure_builder_revision"):
         shorts.append("recomputed with a newer figure layout")
         details.append(f"figure layout revision {current.get('figure_builder_revision')} (saved with {stored.get('figure_builder_revision')})")
