@@ -151,7 +151,7 @@ def test_visual_a1_star_always_opens_the_dialog(page: Page, server_two_boards: s
         page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
         assert "Adding" in _deep_text(page, ".kabal-add-dash-what")
         assert page.locator(".kabal-add-dash-combo input").count() == 1  # ONE combobox
-        assert page.locator(".kabal-add-dash-combo input").first.input_value() == "Board 2"  # the last dashboard used
+        assert page.locator(".kabal-add-dash-combo input").first.input_value().split() == ["Board", "2", "(1", "panel)"]  # the last dashboard used, with its panel count
         assert _panel_counts(tmp_path) == before  # nothing was added by the click alone
         page.screenshot(path=str(ARTIFACTS / "a1_star_dialog.png"))
         page.locator(".kabal-add-dash-cancel button").first.click()
@@ -174,29 +174,57 @@ def test_visual_add_dialog_combobox_filter_and_create(page: Page, server_two_boa
     combo.fill("")
     combo.type("Board")  # filters: both existing dashboards; the text is no dashboard's name, so create is offered too
     items.first.wait_for(state="visible", timeout=5000)
-    assert sorted(t.strip() for t in items.all_inner_texts()) == ['+ Create "Board"', "Board 1", "Board 2"]
+    assert sorted(_flat(items.all_inner_texts())) == ['+ Create "Board"', "Board 1 (1 panel)", "Board 2 (1 panel)"]
     combo.fill("")
     combo.type("Board 1")
     page.wait_for_timeout(500)
-    assert [t.strip() for t in items.all_inner_texts()] == ["Board 1"]  # filtered, and an existing name offers no create entry
+    assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)"]  # filtered, and an existing name offers no create entry
 
     combo.fill("")
     combo.type("Cathodes")  # matches none: the create entry
     page.locator(".kabal-add-dash-combo .bk-menu > div:has-text('+ Create')").first.wait_for(state="visible", timeout=5000)
-    assert [t.strip() for t in items.all_inner_texts()] == ['+ Create "Cathodes"']
+    assert _flat(items.all_inner_texts()) == ['+ Create "Cathodes"']
     page.screenshot(path=str(ARTIFACTS / "add_dialog_combobox_create.png"))
     items.first.click()
     visual_wait.idle(page)
     page.wait_for_timeout(500)
     assert combo.input_value() == "Cathodes"
-    db = ProjectDatabase.open(next(tmp_path.glob("*.batdb")))
-    try:
-        assert [d.name for d in DashboardStore(CatalogManager(db)).list_dashboards()] == ["Board 1", "Board 2", "Cathodes"]
-    finally:
-        db.close()
+    expect(page.get_by_text("will be created when you press Add panel")).to_be_visible(timeout=5000)
+    assert _dashboard_names(tmp_path) == ["Board 1", "Board 2"]  # choosing the name creates nothing yet
     page.locator(".kabal-add-dash-ok button").first.click()
     page.wait_for_selector(".kabal-add-dash-done", state="visible")
+    assert _dashboard_names(tmp_path) == ["Board 1", "Board 2", "Cathodes"]  # Add panel created it
     assert _panel_counts(tmp_path) == [1, 1, 1]  # the panel went to the new dashboard (each seeded board holds one panel)
+
+
+def test_visual_add_dialog_cancel_after_choosing_a_new_name_creates_nothing(page: Page, server_two_boards: str, tmp_path: Path) -> None:
+    _open_app(page, server_two_boards)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    _star(page, "Voltage profile").click()
+    page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
+    combo = page.locator(".kabal-add-dash-combo input").first
+    combo.fill("")
+    combo.type("Anodes")
+    page.locator(".kabal-add-dash-combo .bk-menu > div:has-text('+ Create')").first.click()
+    visual_wait.idle(page)
+    page.locator(".kabal-add-dash-cancel button").first.click()
+    page.wait_for_selector(".kabal-add-dash-dialog", state="hidden", timeout=5000)
+    assert _dashboard_names(tmp_path) == ["Board 1", "Board 2"]
+    assert _panel_counts(tmp_path) == [1, 1]
+
+
+def _flat(texts: list[str]) -> list[str]:
+    """Menu entries with their whitespace collapsed."""
+    return [" ".join(t.split()) for t in texts]
+
+
+def _dashboard_names(tmp_path: Path) -> list[str]:
+    db = ProjectDatabase.open(next(tmp_path.glob("*.batdb")))
+    try:
+        return [d.name for d in DashboardStore(CatalogManager(db)).list_dashboards()]
+    finally:
+        db.close()
 
 
 def _overlay_on_top(page: Page, selector: str) -> bool:

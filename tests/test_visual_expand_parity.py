@@ -250,3 +250,38 @@ def test_visual_compare_spectra_filter(page: Page, server: str, tab: str) -> Non
         box = page.locator(".kabal-compare-controls-card .kabal-drt-view select").first.bounding_box()
         view_w = round(box["width"]) if box else 0
         assert view_w >= compare["width"] - 60, (view_w, compare["width"])
+
+
+def test_visual_compare_drt_controls_fill_the_panel_width(page: Page, server: str) -> None:
+    """Compare's DRT offset, x axis and τ fields stretch like the rest of the panel (they used to keep fixed widths)."""
+    _open_app(page, server)
+    page.wait_for_selector(".kabal-eis-card", timeout=15000)
+    visual_wait.idle(page)
+    _compare_open(page, "DRT")
+    card = page.locator(".kabal-compare-controls-card").first
+    panel_w = card.bounding_box()["width"]  # type: ignore[index]
+
+    def width_of(selector: str) -> float:
+        box = card.locator(selector).first.bounding_box()
+        assert box is not None, selector
+        return box["width"]
+
+    view = page.locator(".kabal-compare-controls-card .kabal-drt-view select").first
+    view.select_option(label="Cascade")
+    visual_wait.idle(page)
+    assert width_of(".kabal-offset input") >= panel_w - 60, (width_of(".kabal-offset input"), panel_w)
+    # the τ fields share one row: each takes about half of it
+    assert width_of(".kabal-tau-min input") >= (panel_w - 60) / 2 - 12, (width_of(".kabal-tau-min input"), panel_w)
+    assert width_of(".kabal-tau-max input") >= (panel_w - 60) / 2 - 12
+    view.select_option(label="Heatmap")
+    visual_wait.idle(page)
+    heatmap_x = page.locator(".kabal-compare-controls-card select:visible").evaluate_all(
+        "els => els.map(e => e.getBoundingClientRect().width)"
+    )
+    assert heatmap_x and min(heatmap_x) >= (panel_w - 60) / 2 - 12, (heatmap_x, panel_w)
+    view.select_option(label="Peak tracking")
+    visual_wait.idle(page)
+    tracking = page.locator(".kabal-compare-controls-card select:visible, .kabal-compare-controls-card input[type=number]:visible").evaluate_all(
+        "els => els.map(e => e.getBoundingClientRect().width)"
+    )
+    assert tracking and min(tracking) >= (panel_w - 60) / 2 - 12, (tracking, panel_w)

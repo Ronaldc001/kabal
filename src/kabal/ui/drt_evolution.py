@@ -145,15 +145,15 @@ class EvolutionControls:
 
         # cascade
         self.offset_input = pn.widgets.FloatInput(name="Offset (Ω, empty = auto)", value=None, start=0.0, step=1.0, css_classes=["kabal-offset"],
-                                                  sizing_mode="stretch_width" if not compare else None, width=170 if compare else None, margin=0)  # fmt: skip
+                                                  sizing_mode="stretch_width", margin=0)  # fmt: skip
         # heatmap + tracking x axis
         self.x_sel = pn.widgets.Select(name="x axis", options=list(X_MODES), value="Cycle",
-                                       sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
+                                       sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.track_x_sel = pn.widgets.Select(name="x axis", options=list(X_MODES), value="Cycle",
-                                             sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
+                                             sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.true_spacing_chk = pn.widgets.Checkbox(name="True x spacing", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-true-spacing"])
         self.color_sel = pn.widgets.Select(name="Colour scale", options=list(COLOR_SCALES), value="sqrt",
-                                           sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
+                                           sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.normalize_spec_chk = pn.widgets.Checkbox(name="Normalize per spectrum", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-spectrum"])
         self.scale_note = pn.pane.HTML(
             f"<div style='{_SMALL}'>" + _esc(SCALE_NOTE_COMPARE if compare else SCALE_NOTE) + "</div>", margin=0, css_classes=["kabal-colour-scale-note"],
@@ -161,22 +161,22 @@ class EvolutionControls:
         # cascade + heatmap: tau range crop and curve normalisation
         self.normalize_chk = pn.widgets.Checkbox(name="Normalize each curve", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-curves"])
         self.tau_min_input = pn.widgets.TextInput(name="τ min (s)", value="", placeholder="auto", css_classes=["kabal-tau-min"],
-                                                  sizing_mode="stretch_width" if not compare else None, width=100 if compare else None, margin=0)  # fmt: skip
+                                                  sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.tau_max_input = pn.widgets.TextInput(name="τ max (s)", value="", placeholder="auto", css_classes=["kabal-tau-max"],
-                                                  sizing_mode="stretch_width" if not compare else None, width=100 if compare else None, margin=0)  # fmt: skip
-        self.tau_row = pn.Row(self.tau_min_input, self.tau_max_input, sizing_mode="stretch_width" if not compare else None,
+                                                  sizing_mode="stretch_width", margin=0)  # fmt: skip
+        self.tau_row = pn.Row(self.tau_min_input, self.tau_max_input, sizing_mode="stretch_width",
                               styles={"gap": "8px"}, margin=0, visible=False, css_classes=["kabal-tau-range"])  # fmt: skip
         # tracking
         self.y_sel = pn.widgets.Select(name="y axis", options=["τ", "f_c"], value="τ",
-                                       sizing_mode="stretch_width" if not compare else None, width=90 if compare else None, margin=0)  # fmt: skip
+                                       sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.before_chk = pn.widgets.Checkbox(name="Include Before cycling as cycle 0", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-before-cycle"])
         self.fade_input = pn.widgets.FloatInput(name="Fade tracks with robust share up to (%)", value=FADE_ROBUST_SHARE * 100.0, start=0.0, end=100.0, step=5.0,
-                                                sizing_mode="stretch_width" if not compare else None, width=120 if compare else None, margin=0)  # fmt: skip
+                                                sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.gate_input = pn.widgets.FloatInput(name="Link gate (decades)", value=LINK_GATE_DECADES, start=0.01, end=2.0, step=0.05,
-                                                sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
+                                                sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.gap_input = pn.widgets.IntInput(name="Gap tolerance (spectra)", value=MAX_GAP, start=0, end=3, step=1,
-                                             sizing_mode="stretch_width" if not compare else None, width=110 if compare else None, margin=0)  # fmt: skip
-        self.match_sel = pn.widgets.Select(name="Tracks", options=MATCH_MODES, value=MATCH_MODES[0], width=150, margin=0, visible=compare)
+                                             sizing_mode="stretch_width", margin=0)  # fmt: skip
+        self.match_sel = pn.widgets.Select(name="Tracks", options=MATCH_MODES, value=MATCH_MODES[0], sizing_mode="stretch_width", margin=0, visible=compare)
         self.only_dir_chk = pn.widgets.Checkbox(name="Rename applies to this direction only", value=False, margin=(4, 0, 0, 0), visible=not compare)
         self.track_box = pn.Column(sizing_mode="stretch_width", styles={"gap": "6px", "min-width": "0", **NO_SHRINK}, margin=0, css_classes=["kabal-track-list"])
         self.reset_names_btn = pn.widgets.Button(name="Reset track names", button_type="light", sizing_mode="stretch_width", margin=0, visible=not compare)
@@ -199,8 +199,7 @@ class EvolutionControls:
         self.section_tracking = pn.Column(
             pn.Row(self.track_x_sel, self.y_sel, sizing_mode="stretch_width", styles={"gap": "8px"}, margin=0),
             self.match_sel, self.before_chk,
-            pn.Row(self.fade_input, self.gate_input, self.gap_input, sizing_mode="stretch_width", styles={"gap": "8px", "flex-wrap": "wrap"}, margin=0)
-            if compare else pn.Column(self.fade_input, pn.Row(self.gate_input, self.gap_input, sizing_mode="stretch_width", styles={"gap": "8px"}, margin=0), sizing_mode="stretch_width", margin=0),
+            pn.Column(self.fade_input, pn.Row(self.gate_input, self.gap_input, sizing_mode="stretch_width", styles={"gap": "8px"}, margin=0), sizing_mode="stretch_width", margin=0),
             self.only_dir_chk,
             pn.pane.HTML(f"<div style='{head}'>Tracks</div>", margin=0, visible=not compare),
             self.track_box, self.reset_names_btn, self.tracks_btn, self.tracks_zip_btn,

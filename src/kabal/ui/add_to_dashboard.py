@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -37,9 +38,10 @@ _CREATE_PREFIX, _CREATE_SUFFIX = '+ Create "', '"'
 _OFFER_CREATE_JS = r"""
 const prefix = '+ Create "';
 const norm = (t) => t.trim().replace(/\s+/g, ' ');
+const bare = (t) => norm(t).replace(/ ?\(\d+ panels?\)$/, '');
 const base = cb_obj.completions.filter((c) => !c.startsWith(prefix));
 const typed = norm(cb_obj.value_input || '');
-const exists = base.some((c) => norm(c).toLowerCase() === typed.toLowerCase());
+const exists = base.some((c) => norm(c).toLowerCase() === typed.toLowerCase() || bare(c).toLowerCase() === bare(typed).toLowerCase());
 cb_obj.completions = (typed && !exists) ? base.concat([prefix + typed + '"']) : base;
 """
 
@@ -61,12 +63,24 @@ def parse_create_option(value: str | None) -> str | None:
     return None
 
 
+def option_label(name: str, panel_count: int) -> str:
+    """The combobox entry of an existing dashboard: its name and how many panels it holds."""
+    return f"{name}  ({panel_count} panel{'s' if panel_count != 1 else ''})"
+
+
+_LABEL_SUFFIX = re.compile(r"\s*\(\d+ panels?\)$")
+
+
 def find_dashboard(text: str | None, names: dict[str, str]) -> str | None:
     """The id of the dashboard ``text`` names, comparing case-insensitively (``names``: dashboard id -> name)."""
-    wanted = clean_name(text).casefold()
-    if not wanted:
-        return None
-    return next((i for i, n in names.items() if clean_name(n).casefold() == wanted), None)
+    typed = clean_name(text)
+    # the text is a dashboard name, or an entry of the list (name + "(N panels)")
+    for wanted in (typed.casefold(), _LABEL_SUFFIX.sub("", typed).casefold()):
+        if wanted:
+            found = next((i for i, n in names.items() if clean_name(n).casefold() == wanted), None)
+            if found:
+                return found
+    return None
 
 
 @dataclass
@@ -151,6 +165,7 @@ class AddToDashboardDialog:
         self._factory: SpecFactory | None = None
         self._added_to: str | None = None
         self._selected_id: str | None = None
+        self._pending_name: str | None = None  # a dashboard to create when the panel is added (nothing is created before)
         self._syncing = False
         self._build()
 
@@ -160,7 +175,8 @@ class AddToDashboardDialog:
         self.title = pn.pane.HTML("<h3 style='margin:0;'>Add to dashboard</h3>", margin=0)
         self.what = pn.pane.HTML("", margin=(0, 0, 8, 0), css_classes=["kabal-add-dash-what"])
         # ONE combobox: a dropdown of the existing dashboards that also accepts typing (typing filters the list; a name that matches
-        # none offers ``+ Create "<name>"``; Enter or a click on it creates the dashboard and selects it)
+        # none offers ``+ Create "<name>"``; Enter or a click on it only *chooses* the new name: the dashboard is created when
+        # the panel is added, so Cancel leaves no trace)
         self.combo = pn.widgets.AutocompleteInput(
             name="Dashboard", options=[], value="", value_input="", restrict=False, case_sensitive=False, min_characters=0,
             search_strategy="includes", placeholder="Choose, or type a name to create one", width=300, css_classes=["kabal-add-dash-combo"], margin=(0, 0, 4, 0),
@@ -169,6 +185,7 @@ class AddToDashboardDialog:
         self.combo.jscallback(value_input=_OFFER_CREATE_JS)
         self.panel_title = pn.widgets.TextInput(name="Panel title (optional)", value="", width=300, css_classes=["kabal-add-dash-title"], margin=(0, 0, 4, 0))
         self.size = pn.widgets.Select(name="Size", options=size_options(2), value="1×1", width=100, css_classes=["kabal-add-dash-size"], margin=(0, 0, 4, 0))
+        self.note = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-add-dash-note"])
         self.error = pn.pane.HTML("", margin=0, css_classes=["kabal-add-dash-error"])
         self.add_btn = pn.widgets.Button(name="Add panel", button_type="primary", width=110, css_classes=["kabal-add-dash-ok"])
         self.cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90, css_classes=["kabal-add-dash-cancel"])
@@ -178,7 +195,7 @@ class AddToDashboardDialog:
         self.cancel_btn.on_click(lambda _e: self._on_close())
         self.close_btn.on_click(lambda _e: self._on_close())
         self.open_btn.on_click(lambda _e: self._open())
-        self.form = pn.Column(self.what, self.combo, self.panel_title, self.size, self.error, margin=0)
+        self.form = pn.Column(self.what, self.combo, self.note, self.panel_title, self.size, self.error, margin=0)
         self.buttons = pn.Row(self.cancel_btn, self.add_btn, self.open_btn, self.close_btn, margin=(10, 0, 0, 0), styles={"gap": "8px", "justify-content": "flex-end"})
         self.content = pn.Column(self.title, self.form, self.buttons, css_classes=["kabal-add-dash-dialog"], styles={"min-width": "360px", "padding": "18px 24px 22px 24px", "gap": "6px"}, margin=0)
 
@@ -225,56 +242,58 @@ class AddToDashboardDialog:
         store = self._store()
         return {d.dashboard_id: d.name for d in store.list_dashboards()} if store else {}
 
-    def _select(self, dashboard_id: str | None) -> None:
-        """Show ``dashboard_id`` (None: nothing) in the combobox and fit the size options to its columns."""
-        names = self._names()
-        self._selected_id = dashboard_id if dashboard_id in names else None
-        name = names.get(self._selected_id, "") if self._selected_id else ""
+    def _labels(self) -> list[str]:
+        store = self._store()
+        return [option_label(d.name, d.panel_count) for d in store.list_dashboards()] if store else []
+
+    def _select(self, dashboard_id: str | None, pending: str | None = None) -> None:
+        """Show an existing dashboard (or the ``pending`` name to create on Add) in the combobox; fit the sizes to its columns."""
+        store = self._store()
+        infos = {d.dashboard_id: d for d in store.list_dashboards()} if store else {}
+        info = infos.get(dashboard_id) if dashboard_id else None
+        self._selected_id = info.dashboard_id if info else None
+        self._pending_name = None if info else pending
+        shown = option_label(info.name, info.panel_count) if info else (pending or "")
         self._syncing = True
         try:
-            self.combo.options = list(names.values())
-            self.combo.value = name
-            self.combo.value_input = name
+            self.combo.options = self._labels()
+            self.combo.value = shown
+            self.combo.value_input = shown
         finally:
             self._syncing = False
-        store = self._store()
-        columns = 2
-        if self._selected_id and store:
-            info = store.get_dashboard(self._selected_id)
-            columns = info.columns if info else 2
+        self.note.object = (
+            f"<span style='font-size:12px; color:#475569;'>New dashboard <b>{html.escape(self._pending_name)}</b> will be created when you press Add panel.</span>"
+            if self._pending_name
+            else ""
+        )
+        columns = info.columns if info else 2
         current = self.size.value
         self.size.options = size_options(columns)
         self.size.value = current if current in size_options(columns) else "1×1"
 
     def _committed(self, event: Any) -> None:
-        """Enter or a click on an entry: select the dashboard, creating it when the text (or ``+ Create``) names none."""
+        """Enter or a click on an entry: choose that dashboard, or the new name (created only when the panel is added)."""
         if self._syncing:
             return
         self.resolve(event.new)
 
-    def resolve(self, text: str | None) -> str | None:
-        """Select the dashboard ``text`` names, comparing case-insensitively, or create it when it names none.
-
-        Returns its id, or None with the reason in the error line (an empty name is rejected).
+    def resolve(self, text: str | None) -> tuple[str | None, str | None]:
+        """Choose what ``text`` names: ``(dashboard_id, None)`` for an existing dashboard (case-insensitive), ``(None, name)`` for
+        a new name, which is NOT created yet. An empty name is rejected: ``(None, None)`` with the reason in the error line.
         """
         self.error.object = ""
         name = parse_create_option(text) or clean_name(text)
         if not name:
-            self._selected_id = None
+            self._selected_id = self._pending_name = None
+            self.note.object = ""
             self.error.object = _error_html("Enter or choose a dashboard name.")
-            return None
-        store = self._store()
-        if store is None:
-            return None
+            return None, None
         existing = find_dashboard(name, self._names())
-        try:
-            dashboard_id = existing or store.create_dashboard(name).dashboard_id
-        except DashboardError as exc:
-            self._selected_id = None
-            self.error.object = _error_html(str(exc))
-            return None
-        self._select(dashboard_id)
-        return dashboard_id
+        if existing:
+            self._select(existing)
+            return existing, None
+        self._select(None, pending=name)
+        return None, name
 
     # ------------------------------------------------------------------------------------------------------------ actions
 
@@ -286,15 +305,24 @@ class AddToDashboardDialog:
         try:
             spec = self._factory(True)
             # what the combobox shows now (typed text counts, also when Enter was not pressed)
-            dashboard_id = self.resolve(self.combo.value_input)
-            if dashboard_id is None:
+            dashboard_id, new_name = self.resolve(self.combo.value_input)
+            if dashboard_id is None and new_name is None:
                 return
+            created = False
+            if dashboard_id is None:
+                dashboard_id = store.create_dashboard(str(new_name)).dashboard_id
+                created = True
             info = store.get_dashboard(dashboard_id)
             if info is None:
                 raise DashboardError("This dashboard no longer exists.")
             w, h = _SIZE_OF_LABEL[self.size.value]
             title = " ".join((self.panel_title.value or "").split()) or None
-            store.add_panel(info.dashboard_id, spec, w=w, h=h, title=title)
+            try:
+                store.add_panel(info.dashboard_id, spec, w=w, h=h, title=title)
+            except Exception:
+                if created:  # do not leave the dashboard made for this panel behind
+                    store.delete_dashboard(info.dashboard_id)
+                raise
             store.set_last_dashboard_id(info.dashboard_id)
         except (DashboardError, SpecCaptureError) as exc:
             self.error.object = _error_html(str(exc))
@@ -310,7 +338,7 @@ class AddToDashboardDialog:
             f"<div class='kabal-add-dash-done' style='font-size:14px; color:#14532d;'>✓ Added to <b>{html.escape(info.name)}</b> "
             f"({count} panel{'s' if count != 1 else ''}).</div>"
         )
-        self.combo.visible = self.panel_title.visible = self.size.visible = False
+        self.combo.visible = self.panel_title.visible = self.size.visible = self.note.visible = False
         self.add_btn.visible = self.cancel_btn.visible = False
         self.open_btn.visible = self.close_btn.visible = True
         self._on_added()
@@ -322,7 +350,7 @@ class AddToDashboardDialog:
     def reset_visibility(self) -> None:
         """Show the form widgets again (a dialog object is reused between openings)."""
         self.title.object = "<h3 style='margin:0;'>Add to dashboard</h3>"
-        self.combo.visible = self.panel_title.visible = self.size.visible = True
+        self.combo.visible = self.panel_title.visible = self.size.visible = self.note.visible = True
 
 
 def _error_html(message: str) -> str:
