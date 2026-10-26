@@ -1,0 +1,439 @@
+"""Plotly figures for XRD (Phase 11): pattern, baseline comparison, cascade, operando map and peak tracking.
+
+Pure functions (no Panel): they take prepared arrays and return a ``go.Figure``, so the single-scan view, the Compare tab and
+the dashboard renderer draw exactly the same thing. Display only: patterns are windowed and min/max-decimated here; the
+numbers behind any calculation come from the full data (``storage.xrd_service``).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+from kabal.core.xrd.display import DEFAULT_MAX_POINTS, decimate, window_mask
+from kabal.core.xrd.geometry import AXIS_LABELS, axis_values
+from kabal.core.xrd.model import Wavelength
+from kabal.core.xrd.operando import TrackResult
+from kabal.core.xrd.peaks import PeakFit, pseudo_voigt
+from kabal.core.xrd.phases import MatchResult, StickPattern
+from kabal.ui.plot_style import apply_plotly_publication_theme, get_dataset_color
+
+#: Overlay colours of reference phases (sticks), distinct from the Okabe-Ito scan colours.
+REFERENCE_COLORS = ["#b91c1c", "#1d4ed8", "#15803d", "#a21caf", "#b45309", "#0e7490"]
+UIREVISION = "xrd"
+
+
+@dataclass
+class Trace:
+    """One pattern to draw: 2θ and intensity (already processed) plus the wavelength of the scan (None = unknown)."""
+
+    label: str
+    two_theta: np.ndarray
+    y: np.ndarray
+    wavelength: Wavelength | None = None
+    color: str | None = None
+
+
+def message_figure(text: str) -> go.Figure:
+    """An empty figure carrying one centred sentence (used instead of raising inside a view)."""
+    fig = go.Figure()
+    fig.add_annotation(text=text, xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"size": 14, "color": "#475569"})
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    fig.update_layout(plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", margin={"l": 20, "r": 20, "t": 20, "b": 20})
+    return fig
+
+
+def _x(tt: np.ndarray, axis: str, wl: Wavelength | None) -> np.ndarray:
+    return axis_values(tt, axis, wl)
+
+
+def axis_range(window: tuple[float, float] | list[float] | None, axis: str, wl: Wavelength | None) -> list[float] | None:
+    """The x range (in ``axis`` units, in plotting order) of a 2θ window; ``None`` for the full range.
+
+    For d the range runs from the larger to the smaller d, so the pattern keeps the 2θ order (low angle on the left).
+    """
+    if window is None:
+        return None
+    lo, hi = float(window[0]), float(window[1])
+    if axis == "2theta":
+        return [lo, hi]
+    edges = _x(np.array([max(lo, 1e-6), max(hi, 1e-6)]), axis, wl)
+    return [float(edges[0]), float(edges[1])]
+
+
+def _legend(fig: go.Figure, position: str, n_traces: int) -> None:
+    if position == "hidden" or n_traces == 0:
+        fig.update_layout(showlegend=False)
+        return
+    placements = {
+        "auto": {"x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top"},
+        "top-right": {"x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top"},
+        "top-left": {"x": 0.01, "y": 0.99, "xanchor": "left", "yanchor": "top"},
+        "bottom-right": {"x": 0.99, "y": 0.01, "xanchor": "right", "yanchor": "bottom"},
+        "bottom-left": {"x": 0.01, "y": 0.01, "xanchor": "left", "yanchor": "bottom"},
+        "outside-top": {"x": 0.0, "y": 1.02, "xanchor": "left", "yanchor": "bottom", "orientation": "h"},
+        "outside-right": {"x": 1.02, "y": 1.0, "xanchor": "left", "yanchor": "top"},
+    }
+    fig.update_layout(showlegend=True, legend=placements.get(position, placements["auto"]))
+    if position == "outside-right":
+        fig.update_layout(margin={"r": 170})
+    if position == "outside-top":
+        fig.update_layout(margin={"t": 70})
+
+
+def _visible_slice(tt: np.ndarray, y: np.ndarray, window: list[float] | tuple[float, float] | None) -> tuple[np.ndarray, np.ndarray]:
+    """The points inside the window plus one window width on each side (so a ◀ ▶ step or a small pan still has data)."""
+    if window is None:
+        return tt, y
+    pad = max(float(window[1]) - float(window[0]), 0.1)
+    m = window_mask(tt, window, pad)
+    return tt[m], y[m]
+
+
+def _y_range(values: list[np.ndarray], log_y: bool) -> list[float] | None:
+    vals = [v[np.isfinite(v)] for v in values if v.size]
+    vals = [v for v in vals if v.size]
+    if not vals:
+        return None
+    lo = min(float(v.min()) for v in vals)
+    hi = max(float(v.max()) for v in vals)
+    if log_y:
+        pos = [v[v > 0] for v in vals]
+        pos = [v for v in pos if v.size]
+        if not pos:
+            return None
+        lo_p = min(float(v.min()) for v in pos)
+        return [math.log10(lo_p) - 0.05, math.log10(hi) + 0.08]
+    span = max(hi - lo, abs(hi) * 1e-6, 1e-12)
+    return [min(lo, 0.0) if lo > -0.2 * span else lo - 0.05 * span, hi + 0.06 * span]
+
+
+def _y_title(normalised: bool) -> str:
+    return "Intensity (a.u.)" if normalised else "Intensity (counts)"
+
+
+def build_pattern_figure(
+    traces: list[Trace],
+    axis: str = "2theta",
+    window: tuple[float, float] | list[float] | None = None,
+    log_y: bool = False,
+    show_grid: bool = False,
+    peaks: list[tuple[float, float]] | None = None,
+    fits: list[PeakFit] | None = None,
+    sticks: list[tuple[StickPattern, str]] | None = None,
+    legend_position: str = "auto",
+    normalised: bool = False,
+    max_points: int = DEFAULT_MAX_POINTS,
+    wavelength: Wavelength | None = None,
+) -> go.Figure:
+    """Overlay of patterns on one axis; optional peak markers, fitted curves and a strip of reference sticks below.
+
+    ``peaks`` are ``(2θ, height)`` pairs of the first trace; ``fits`` draw each fitted window (sum of pseudo-Voigts plus the
+    local linear background); ``sticks`` are ``(StickPattern, colour)`` pairs drawn in a strip under the pattern.
+    """
+    wl0 = wavelength if wavelength is not None else (traces[0].wavelength if traces else None)
+    rows = 2 if sticks else 1
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.84, 0.16] if sticks else [1.0])
+    y_all: list[np.ndarray] = []
+    rng = axis_range(window, axis, wl0)
+    for i, tr in enumerate(traces):
+        tt, y = _visible_slice(np.asarray(tr.two_theta), np.asarray(tr.y), window)
+        x = _x(tt, axis, tr.wavelength)
+        xd, yd = decimate(x, y, max_points)
+        fig.add_trace(
+            go.Scatter(
+                x=xd, y=yd, mode="lines", name=tr.label, line={"color": tr.color or get_dataset_color(i), "width": 1.4},
+                hovertemplate="%{x:.4f}<br>%{y:.4g}<extra>" + tr.label + "</extra>",
+            ),
+            row=1, col=1,
+        )  # fmt: skip
+        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
+        y_all.append(y[vis])
+    if peaks and traces:
+        px = _x(np.array([p[0] for p in peaks]), axis, traces[0].wavelength)
+        py = np.array([p[1] for p in peaks])
+        if window is not None:
+            m = window_mask(np.array([p[0] for p in peaks]), window)
+            px, py, plist = px[m], py[m], [p for p, k in zip(peaks, m, strict=True) if k]
+        else:
+            plist = list(peaks)
+        text = [f"{p[0]:.3f}" for p in plist] if len(plist) <= 14 else None
+        fig.add_trace(
+            go.Scatter(
+                x=px, y=py, mode="markers+text" if text else "markers", name="peaks", text=text, textposition="top center",
+                textfont={"size": 10}, marker={"symbol": "triangle-down", "size": 8, "color": "#111827"},
+                hovertemplate="2θ %{customdata:.4f}<br>%{y:.4g}<extra>peak</extra>", customdata=[p[0] for p in plist],
+            ),
+            row=1, col=1,
+        )  # fmt: skip
+    for f in fits or []:
+        if not math.isfinite(f.position) or not f.converged:
+            continue
+        lo, hi = f.window
+        xs = np.linspace(lo, hi, 400)
+        ys = pseudo_voigt(xs, f.position, f.fwhm, f.eta, f.area) + f.background[0] + f.background[1] * (xs - 0.5 * (lo + hi))
+        fig.add_trace(
+            go.Scatter(x=_x(xs, axis, wl0), y=ys, mode="lines", name="fit", showlegend=False, line={"color": "#dc2626", "width": 1.3, "dash": "dash"},
+                       hoverinfo="skip"),
+            row=1, col=1,
+        )  # fmt: skip
+    if sticks:
+        for k, (st, color) in enumerate(sticks):
+            xs_ref = {"2theta": st.two_theta, "d": st.d, "Q": 2.0 * np.pi / st.d}[axis]
+            xx: list[float | None] = []
+            yy: list[float | None] = []
+            for xv, iv in zip(xs_ref, st.intensity, strict=True):
+                xx += [float(xv), float(xv), None]
+                yy += [0.0, float(iv), None]
+            fig.add_trace(
+                go.Scatter(x=xx, y=yy, mode="lines", name=st.name, line={"color": color, "width": 2},
+                           hovertemplate="%{x:.4f}<extra>" + st.name + "</extra>"),
+                row=2, col=1,
+            )  # fmt: skip
+        fig.update_yaxes(range=[0, 110], showticklabels=False, ticks="", title_text="ref.", row=2, col=1)
+    apply_plotly_publication_theme(fig, show_grid)
+    yr = _y_range(y_all, log_y)
+    fig.update_yaxes(title_text=_y_title(normalised), type="log" if log_y else "linear", row=1, col=1)
+    if yr is not None:
+        fig.update_yaxes(range=yr, row=1, col=1)
+    xlab = AXIS_LABELS[axis]
+    fig.update_xaxes(title_text=xlab, row=rows, col=1)
+    if rng is not None:
+        fig.update_xaxes(range=rng)
+    elif axis == "d":
+        fig.update_xaxes(autorange="reversed")
+    fig.update_layout(uirevision=f"{UIREVISION}-{axis}-{rng}", margin={"l": 70, "r": 30, "t": 30, "b": 55})
+    _legend(fig, legend_position, len(traces) + (len(sticks) if sticks else 0))
+    return fig
+
+
+def build_baseline_figure(
+    two_theta: np.ndarray,
+    y: np.ndarray,
+    baselines: dict[str, tuple[np.ndarray, np.ndarray]],
+    axis: str = "2theta",
+    window: tuple[float, float] | list[float] | None = None,
+    wavelength: Wavelength | None = None,
+    show_grid: bool = False,
+    legend_position: str = "auto",
+    max_points: int = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    """Comparison view: the pattern with several baselines overlaid (top) and the residual of each below."""
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.66, 0.34])
+    rng = axis_range(window, axis, wavelength)
+    tt, yy = _visible_slice(two_theta, y, window)
+    x = _x(tt, axis, wavelength)
+    xd, yd = decimate(x, yy, max_points)
+    fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name="pattern", line={"color": "#111827", "width": 1.3}), row=1, col=1)
+    top: list[np.ndarray] = [yy[window_mask(tt, window)] if window is not None else yy]
+    bottom: list[np.ndarray] = []
+    for i, (label, (base, resid)) in enumerate(baselines.items()):
+        color = get_dataset_color(i + 1)
+        _, b = _visible_slice(two_theta, base, window)
+        _, r = _visible_slice(two_theta, resid, window)
+        bd = decimate(x, b, max_points)
+        rd = decimate(x, r, max_points)
+        fig.add_trace(go.Scatter(x=bd[0], y=bd[1], mode="lines", name=label, line={"color": color, "width": 1.8}), row=1, col=1)
+        fig.add_trace(go.Scatter(x=rd[0], y=rd[1], mode="lines", name=label, showlegend=False, line={"color": color, "width": 1.1}), row=2, col=1)
+        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
+        top.append(b[vis])
+        bottom.append(r[vis])
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.add_hline(y=0, line={"color": "#94a3b8", "width": 1, "dash": "dot"}, row=2, col=1)
+    yr = _y_range(top, False)
+    if yr is not None:
+        fig.update_yaxes(range=yr, row=1, col=1)
+    yr2 = _y_range(bottom, False) if bottom else None
+    if yr2 is not None:
+        fig.update_yaxes(range=[min(yr2[0], -abs(yr2[1]) * 0.1), yr2[1]], row=2, col=1)
+    fig.update_yaxes(title_text="Intensity (counts)", row=1, col=1)
+    fig.update_yaxes(title_text="residual", row=2, col=1)
+    fig.update_xaxes(title_text=AXIS_LABELS[axis], row=2, col=1)
+    if rng is not None:
+        fig.update_xaxes(range=rng)
+    elif axis == "d":
+        fig.update_xaxes(autorange="reversed")
+    fig.update_layout(uirevision=f"{UIREVISION}-bl-{axis}-{rng}", margin={"l": 70, "r": 30, "t": 30, "b": 55})
+    _legend(fig, legend_position, len(baselines) + 1)
+    return fig
+
+
+def auto_offset(traces: list[Trace], window: tuple[float, float] | list[float] | None) -> float:
+    """Default cascade spacing: 0.6 x the median visible height (99.5th percentile - minimum) of the traces."""
+    heights = []
+    for tr in traces:
+        m = window_mask(np.asarray(tr.two_theta), window) if window is not None else np.ones(np.asarray(tr.two_theta).shape, dtype=bool)
+        v = np.asarray(tr.y)[m]
+        if v.size:
+            heights.append(float(np.percentile(v, 99.5) - v.min()))
+    return 0.6 * float(np.median(heights)) if heights else 1.0
+
+
+def build_cascade_figure(
+    traces: list[Trace],
+    axis: str = "2theta",
+    window: tuple[float, float] | list[float] | None = None,
+    offset: float | None = None,
+    show_grid: bool = False,
+    normalised: bool = False,
+    max_points: int = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right."""
+    fig = go.Figure()
+    step = offset if offset is not None and offset > 0 else auto_offset(traces, window)
+    wl0 = traces[0].wavelength if traces else None
+    rng = axis_range(window, axis, wl0)
+    tops: list[float] = []
+    base_levels: list[float] = []
+    for i, tr in enumerate(traces):
+        tt, y = _visible_slice(np.asarray(tr.two_theta), np.asarray(tr.y), window)
+        shift = i * step
+        x = _x(tt, axis, tr.wavelength)
+        xd, yd = decimate(x, y + shift, max_points)
+        color = tr.color or get_dataset_color(i)
+        fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=tr.label, showlegend=False, line={"color": color, "width": 1.3},
+                                 hovertemplate="%{x:.4f}<br>%{customdata:.4g}<extra>" + tr.label + "</extra>", customdata=decimate(x, y, max_points)[1]))  # fmt: skip
+        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
+        v = y[vis] if vis.any() else y
+        base_levels.append(float(np.percentile(v, 5)) + shift)
+        tops.append(float(v.max()) + shift)
+        fig.add_annotation(
+            xref="paper", yref="y", x=1.005, y=float(np.percentile(v, 5)) + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
+            xanchor="left", yanchor="middle", font={"size": 11, "color": color},
+        )  # fmt: skip
+    apply_plotly_publication_theme(fig, show_grid)
+    if tops:
+        lo = min(base_levels) - 0.05 * step
+        hi = max(tops) + 0.1 * step
+        fig.update_yaxes(range=[lo, hi])
+    fig.update_yaxes(title_text=_y_title(normalised) + " + offset", showticklabels=normalised)
+    fig.update_xaxes(title_text=AXIS_LABELS[axis])
+    if rng is not None:
+        fig.update_xaxes(range=rng)
+    elif axis == "d":
+        fig.update_xaxes(autorange="reversed")
+    fig.update_layout(uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 190, "t": 30, "b": 55})
+    return fig
+
+
+def _short(label: str, n: int = 26) -> str:
+    return label if len(label) <= n else label[: n - 1] + "…"
+
+
+def _transform(z: np.ndarray, scale: str) -> tuple[np.ndarray, str]:
+    zz = np.clip(z, 0.0, None)
+    if scale == "sqrt":
+        return np.sqrt(zz), "√ intensity"
+    if scale == "log":
+        pos = zz[zz > 0]
+        floor = float(pos.min()) if pos.size else 1.0
+        return np.log10(np.maximum(zz, floor)), "log10 intensity"
+    return zz, "intensity"
+
+
+def build_operando_figure(
+    grid: np.ndarray,
+    matrix: np.ndarray,
+    y_values: list[float],
+    y_title: str,
+    window: tuple[float, float] | list[float] | None = None,
+    color_scale: str = "sqrt",
+    voltage: tuple[np.ndarray, np.ndarray] | None = None,
+    scan_potentials: list[tuple[float, float, bool]] | None = None,
+    show_grid: bool = False,
+) -> go.Figure:
+    """Heatmap (2θ x time or scan index) beside the voltage profile; both share the vertical (time / index) axis.
+
+    ``voltage`` = (values V, y positions) of the cycling profile; ``scan_potentials`` = ``(V, y, flagged)`` per scan
+    (open marker = interpolated from the cycling data). Without ``voltage`` / potentials the right panel is not drawn.
+    """
+    has_right = voltage is not None or bool(scan_potentials)
+    if has_right:
+        fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.74, 0.26], horizontal_spacing=0.03)
+    else:
+        fig = make_subplots(rows=1, cols=1)
+    z, ztitle = _transform(matrix, color_scale)
+    m = window_mask(grid, window) if window is not None else np.ones(grid.shape, dtype=bool)
+    fig.add_trace(
+        go.Heatmap(
+            x=grid[m], y=y_values, z=z[:, m], colorscale="Viridis", colorbar={"title": {"text": ztitle, "side": "right"}, "len": 0.9,
+                                                                                "x": 0.745 if has_right else 1.02, "thickness": 12},
+            hovertemplate="2θ %{x:.3f}<br>" + y_title + " %{y:.3g}<br>%{z:.3g}<extra></extra>",
+        ),
+        row=1, col=1,
+    )  # fmt: skip
+    if voltage is not None:
+        fig.add_trace(go.Scatter(x=voltage[0], y=voltage[1], mode="lines", name="cell voltage", line={"color": "#1f3a5f", "width": 1.6},
+                                 showlegend=False), row=1, col=2)  # fmt: skip
+    if scan_potentials:
+        vs = [p[0] for p in scan_potentials]
+        ys = [p[1] for p in scan_potentials]
+        fl = [p[2] for p in scan_potentials]
+        fig.add_trace(
+            go.Scatter(
+                x=vs, y=ys, mode="markers", name="scan potential", showlegend=False,
+                marker={"size": 8, "color": ["#ffffff" if f else "#dc2626" for f in fl], "line": {"color": "#dc2626", "width": 1.5}},
+                hovertemplate="%{x:.3f} V<br>" + y_title + " %{y:.3g}<extra>scan</extra>",
+            ),
+            row=1, col=2,
+        )  # fmt: skip
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.update_xaxes(title_text=AXIS_LABELS["2theta"], row=1, col=1)
+    if has_right:
+        fig.update_xaxes(title_text="Voltage (V)", row=1, col=2)
+    fig.update_yaxes(title_text=y_title, row=1, col=1)
+    fig.update_layout(uirevision=f"{UIREVISION}-op", margin={"l": 70, "r": 70 if not has_right else 30, "t": 30, "b": 55})
+    return fig
+
+
+def build_peak_track_figure(
+    track: TrackResult,
+    x_values: list[float],
+    x_title: str,
+    show_grid: bool = False,
+    has_wavelength: bool = True,
+) -> go.Figure:
+    """Position, d, FWHM and area of a tracked reflection against potential / time / scan index (gaps where it was not found)."""
+    rows = [("Position 2θ (°)", track.position, track.position_err), ("d (Å)", track.d, None), ("FWHM (°)", track.fwhm, track.fwhm_err),
+            ("Area (counts·°)", track.area, track.area_err)]  # fmt: skip
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.05)
+    xs = np.asarray(x_values, dtype=float)
+    for k, (title, vals, err) in enumerate(rows, start=1):
+        if title.startswith("d ") and not has_wavelength:
+            continue
+        good = np.isfinite(vals) & np.isfinite(xs)
+        fig.add_trace(
+            go.Scatter(
+                x=xs[good], y=vals[good], mode="lines+markers", name=title, showlegend=False, line={"color": get_dataset_color(0), "width": 1.4},
+                marker={"size": 7}, error_y={"type": "data", "array": err[good], "visible": True, "thickness": 1} if err is not None else None,
+                connectgaps=False,
+                hovertemplate="%{x:.4g}<br>%{y:.5g}<extra>" + title + "</extra>",
+            ),
+            row=k, col=1,
+        )  # fmt: skip
+        fig.update_yaxes(title_text=title, row=k, col=1)
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.update_xaxes(title_text=x_title, row=4, col=1)
+    n_miss = sum(1 for s in track.status if s != "ok")
+    if n_miss:
+        fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.04, showarrow=False, xanchor="left",
+                           text=f"{n_miss} of {len(track.status)} scans without a usable fit of this reflection", font={"size": 11, "color": "#9a3412"})  # fmt: skip
+    fig.update_layout(uirevision=f"{UIREVISION}-tr", margin={"l": 80, "r": 30, "t": 40, "b": 55})
+    return fig
+
+
+def match_table_rows(results: list[MatchResult]) -> list[dict[str, Any]]:
+    """Rows for the candidate table of the Phases tab."""
+    return [
+        {
+            "Phase": r.name, "Score": f"{r.score * 100:.0f} %", "Matched": f"{r.n_matched} / {r.n_strong}",
+            "Observed peaks explained": f"{r.explained_fraction * 100:.0f} %", "Result": r.label,
+        }
+        for r in results
+    ]  # fmt: skip
