@@ -160,30 +160,59 @@ def test_visual_a1_star_always_opens_the_dialog(page: Page, server_two_boards: s
     assert _panel_counts(tmp_path) == before
 
 
-def test_visual_add_dialog_combobox_filter_and_create(page: Page, server_two_boards: str, tmp_path: Path) -> None:
-    """One combobox: typing filters the list, a new name offers + Create "<name>", a click creates and selects it."""
-    _open_app(page, server_two_boards)
+def _open_add_dialog(page: Page, server: str) -> None:
+    _open_app(page, server)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
     visual_wait.idle(page)
-    ARTIFACTS.mkdir(exist_ok=True)
     _star(page, "Voltage profile").click()
     page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
+
+
+COMBO_ITEMS = ".kabal-add-dash-combo .item"
+NEW_ENTRY = "+ New dashboard…"
+
+
+def test_visual_add_dialog_combobox_click_opens_the_full_list(page: Page, server_two_boards: str) -> None:
+    """Clicking the field or ▾ lists every dashboard (with its panel count) without typing; "+ New dashboard…" is last."""
+    _open_add_dialog(page, server_two_boards)
+    items = page.locator(COMBO_ITEMS)
     combo = page.locator(".kabal-add-dash-combo input").first
-    items = page.locator(".kabal-add-dash-combo .bk-menu > div")
-
-    combo.fill("")
-    combo.type("Board")  # filters: both existing dashboards; the text is no dashboard's name, so create is offered too
+    assert combo.get_attribute("placeholder") == "Search or type a new name…"
+    assert items.count() == 0 or not items.first.is_visible()  # closed until clicked
+    # the field holds "Board 2  (1 panel)" (the last dashboard used); the click still lists ALL dashboards
+    combo.click()
     items.first.wait_for(state="visible", timeout=5000)
-    assert sorted(_flat(items.all_inner_texts())) == ['+ Create "Board"', "Board 1 (1 panel)", "Board 2 (1 panel)"]
-    combo.fill("")
-    combo.type("Board 1")
-    page.wait_for_timeout(500)
-    assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)"]  # filtered, and an existing name offers no create entry
+    assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)", "Board 2 (1 panel)", NEW_ENTRY]
+    assert _flat(page.locator(COMBO_ITEMS + ".active").all_inner_texts()) == ["Board 2 (1 panel)"]  # the chosen one is highlighted
+    page.keyboard.press("Escape")
+    expect(items.first).to_be_hidden(timeout=3000)
+    page.locator(".kabal-add-dash-combo button").first.click()  # the ▾ button opens the same full list
+    items.first.wait_for(state="visible", timeout=5000)
+    assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)", "Board 2 (1 panel)", NEW_ENTRY]
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / "add_dialog_combobox_open.png"))
+    page.locator(".kabal-add-dash-combo button").first.click()  # and closes it
+    expect(items.first).to_be_hidden(timeout=3000)
 
+
+def test_visual_add_dialog_combobox_typing_filters_and_offers_create(page: Page, server_two_boards: str, tmp_path: Path) -> None:
+    """Typing filters the list; a name that matches none turns the last entry into + Create "<text>", chosen without creating yet."""
+    _open_add_dialog(page, server_two_boards)
+    items = page.locator(COMBO_ITEMS)
+    combo = page.locator(".kabal-add-dash-combo input").first
     combo.fill("")
-    combo.type("Cathodes")  # matches none: the create entry
-    page.locator(".kabal-add-dash-combo .bk-menu > div:has-text('+ Create')").first.wait_for(state="visible", timeout=5000)
+    combo.type("Board")  # both boards match; the text is no dashboard's name, so create is the last entry
+    items.first.wait_for(state="visible", timeout=5000)
+    assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)", "Board 2 (1 panel)", '+ Create "Board"']
+    combo.fill("")
+    combo.type("board 1")  # case-insensitive; an existing name offers "+ New dashboard…" instead of create
+    page.wait_for_timeout(300)
+    assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)", NEW_ENTRY]
+    combo.fill("")
+    combo.type("Cathodes")  # matches none
+    page.locator(COMBO_ITEMS + ":has-text('+ Create')").first.wait_for(state="visible", timeout=5000)
     assert _flat(items.all_inner_texts()) == ['+ Create "Cathodes"']
+    ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "add_dialog_combobox_create.png"))
     items.first.click()
     visual_wait.idle(page)
@@ -197,6 +226,36 @@ def test_visual_add_dialog_combobox_filter_and_create(page: Page, server_two_boa
     assert _panel_counts(tmp_path) == [1, 1, 1]  # the panel went to the new dashboard (each seeded board holds one panel)
 
 
+def test_visual_add_dialog_combobox_keyboard(page: Page, server_two_boards: str, tmp_path: Path) -> None:
+    """↑/↓ move through the list, Enter chooses, Esc closes the list (and not the dialog)."""
+    _open_add_dialog(page, server_two_boards)
+    items = page.locator(COMBO_ITEMS)
+    active = page.locator(COMBO_ITEMS + ".active")
+    combo = page.locator(".kabal-add-dash-combo input").first
+    combo.focus()
+    page.keyboard.press("ArrowDown")  # opens the full list on the dashboard shown in the field (Board 2)
+    items.first.wait_for(state="visible", timeout=5000)
+    assert _flat(active.all_inner_texts()) == ["Board 2 (1 panel)"]
+    page.keyboard.press("ArrowDown")
+    assert _flat(active.all_inner_texts()) == [NEW_ENTRY]
+    page.keyboard.press("ArrowDown")  # stays on the last entry
+    assert _flat(active.all_inner_texts()) == [NEW_ENTRY]
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("ArrowUp")
+    assert _flat(active.all_inner_texts()) == ["Board 1 (1 panel)"]
+    page.keyboard.press("Escape")
+    expect(items.first).to_be_hidden(timeout=3000)
+    assert page.locator(".kabal-add-dash-dialog").is_visible()  # Esc closed the list only
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("Enter")  # chooses Board 1
+    expect(items.first).to_be_hidden(timeout=3000)
+    assert _flat([combo.input_value()]) == ["Board 1 (1 panel)"]
+    page.locator(".kabal-add-dash-ok button").first.click()
+    page.wait_for_selector(".kabal-add-dash-done", state="visible")
+    assert _panel_counts(tmp_path) == [2, 1]  # the panel went to Board 1
+
+
 def test_visual_add_dialog_cancel_after_choosing_a_new_name_creates_nothing(page: Page, server_two_boards: str, tmp_path: Path) -> None:
     _open_app(page, server_two_boards)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
@@ -206,7 +265,7 @@ def test_visual_add_dialog_cancel_after_choosing_a_new_name_creates_nothing(page
     combo = page.locator(".kabal-add-dash-combo input").first
     combo.fill("")
     combo.type("Anodes")
-    page.locator(".kabal-add-dash-combo .bk-menu > div:has-text('+ Create')").first.click()
+    page.locator(COMBO_ITEMS + ":has-text('+ Create')").first.click()
     visual_wait.idle(page)
     page.locator(".kabal-add-dash-cancel button").first.click()
     page.wait_for_selector(".kabal-add-dash-dialog", state="hidden", timeout=5000)

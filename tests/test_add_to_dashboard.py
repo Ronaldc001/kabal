@@ -94,13 +94,13 @@ def test_compare_one_plot_has_a_star_that_follows_the_plot_type(app: KabalApp) -
 
 def _type(dialog: Any, text: str) -> None:
     """Type ``text`` in the dashboard combobox without pressing Enter (the Add button then takes what is shown)."""
-    dialog.combo.value_input = text
+    dialog.combo.text = text
 
 
 def _enter(dialog: Any, text: str) -> None:
     """Type ``text`` and press Enter (or click an entry of the list)."""
-    dialog.combo.value_input = text
-    dialog.combo.value = text
+    dialog.combo.text = text
+    dialog.combo.committed = [dialog.combo.committed[0] + 1, text]
 
 
 def _open_dialog_from_experiment_star(app: KabalApp, index: int = 0) -> Any:
@@ -112,7 +112,7 @@ def _open_dialog_from_experiment_star(app: KabalApp, index: int = 0) -> Any:
 
 def test_star_opens_the_dialog_with_a_new_dashboard_when_none_exist(app: KabalApp) -> None:
     dialog = _open_dialog_from_experiment_star(app)
-    assert list(dialog.combo.options) == [] and dialog.combo.value == "" and dialog.combo.visible
+    assert list(dialog.combo.options) == [] and dialog.combo.text == "" and dialog.combo.visible
     assert "Voltage profile · Cell A" in dialog.what.object and "all cycles · both · mAh" in dialog.what.object
     dialog.add_btn.clicks += 1  # no name
     assert "Enter or choose a dashboard name" in dialog.error.object and _store(app).list_dashboards() == []
@@ -153,14 +153,14 @@ def test_adding_to_an_existing_dashboard_with_its_columns_and_sizes(app: KabalAp
     three = store.create_dashboard("Three columns", columns=3)
     dialog = _open_dialog_from_experiment_star(app, 1)
     assert list(dialog.combo.options) == ["Two columns  (0 panels)", "Three columns  (0 panels)"]
-    dialog.combo.value = "Two columns"
+    _enter(dialog, "Two columns")
     assert dialog.size.options == ["1×1", "2×1", "2×2"]
-    dialog.combo.value = "Three columns"
+    _enter(dialog, "Three columns")
     assert "3×1" in dialog.size.options
     dialog.size.value = "3×1"
-    dialog.combo.value = "Two columns"  # a size the dashboard cannot take falls back
+    _enter(dialog, "Two columns")  # a size the dashboard cannot take falls back
     assert dialog.size.value == "1×1"
-    dialog.combo.value = "Three columns"
+    _enter(dialog, "Three columns")
     dialog.size.value = "3×2"
     dialog.add_btn.clicks += 1
     (panel,) = store.list_panels(three.dashboard_id)
@@ -173,7 +173,7 @@ def test_the_same_plot_can_be_added_twice(app: KabalApp) -> None:
     d = store.create_dashboard("Board")
     for _ in range(2):
         dialog = _open_dialog_from_experiment_star(app, 0)
-        dialog.combo.value = "Board"
+        _enter(dialog, "Board")
         dialog.add_btn.clicks += 1
         app._close_action_modal()
     assert len(store.list_panels(d.dashboard_id)) == 2
@@ -393,7 +393,7 @@ def test_combobox_defaults_to_the_last_dashboard_used(app: KabalApp) -> None:
     second = store.create_dashboard("Second")
     store.set_last_dashboard_id(second.dashboard_id)
     dialog = _open_dialog_from_experiment_star(app)
-    assert dialog.combo.value == "Second  (0 panels)" and dialog.combo.value_input == "Second  (0 panels)" and list(dialog.combo.options) == ["First  (0 panels)", "Second  (0 panels)"]
+    assert dialog.combo.text == "Second  (0 panels)" and dialog.combo.text == "Second  (0 panels)" and list(dialog.combo.options) == ["First  (0 panels)", "Second  (0 panels)"]
     dialog.add_btn.clicks += 1
     assert [p.kind for p in store.list_panels(second.dashboard_id)] == ["profile"]
 
@@ -405,7 +405,7 @@ def test_combobox_typing_offers_create_and_enter_creates_and_selects(app: KabalA
     assert list(dialog.combo.options) == ["Cathodes  (0 panels)"]  # the ``+ Create "<typed>"`` entry is added in the browser (visual test)
     _enter(dialog, '+ Create "Anodes"')  # a click on the create entry only chooses the name ...
     assert [d.name for d in store.list_dashboards()] == ["Cathodes"]
-    assert dialog.combo.value == "Anodes" and "will be created" in dialog.note.object
+    assert dialog.combo.text == "Anodes" and "will be created" in dialog.note.object
     dialog.add_btn.clicks += 1  # ... the dashboard is created by Add panel
     assert [d.name for d in store.list_dashboards()] == ["Cathodes", "Anodes"]
     (anodes,) = [d for d in store.list_dashboards() if d.name == "Anodes"]
@@ -441,7 +441,7 @@ def test_combobox_enter_on_free_text_chooses_it_and_add_creates_it(app: KabalApp
     store = _store(app)
     dialog = _open_dialog_from_experiment_star(app)
     _enter(dialog, "  Fresh   board ")
-    assert store.list_dashboards() == [] and dialog.combo.value == "Fresh board"
+    assert store.list_dashboards() == [] and dialog.combo.text == "Fresh board"
     dialog.add_btn.clicks += 1
     assert [d.name for d in store.list_dashboards()] == ["Fresh board"]
 
@@ -451,7 +451,7 @@ def test_combobox_a_case_insensitive_match_selects_instead_of_duplicating(app: K
     existing = store.create_dashboard("Cathodes")
     dialog = _open_dialog_from_experiment_star(app)
     _enter(dialog, "CATHODES")
-    assert [d.name for d in store.list_dashboards()] == ["Cathodes"] and dialog.combo.value == "Cathodes  (0 panels)"
+    assert [d.name for d in store.list_dashboards()] == ["Cathodes"] and dialog.combo.text == "Cathodes  (0 panels)"
     _enter(dialog, '+ Create "cathodes"')
     assert len(store.list_dashboards()) == 1
     _type(dialog, "caTHodes")  # typed, then Add without Enter: still no duplicate
@@ -470,3 +470,34 @@ def test_combobox_rejects_an_empty_name_inline(app: KabalApp) -> None:
     assert dialog.add_btn.visible  # still open
     _enter(dialog, "")
     assert "Enter or choose a dashboard name" in dialog.error.object and len(store.list_dashboards()) == 1
+
+
+def test_menu_entries_full_list_filter_and_last_entry() -> None:
+    from kabal.ui.dashboard_combo import NEW_ENTRY, menu_entries
+
+    labels = ["Board 1  (2 panels)", "Board 2  (1 panel)", "Anodes  (0 panels)"]
+    everything = [("existing", label) for label in labels]
+    # opened by a click: the FULL list whatever the field holds, and "+ New dashboard…" always last
+    assert menu_entries("", labels, filtering=False) == [*everything, ("new", NEW_ENTRY)]
+    assert menu_entries("Board 1  (2 panels)", labels, filtering=False) == [*everything, ("new", NEW_ENTRY)]
+    # typing filters (case-insensitive, anywhere in the entry); a partial text that names no dashboard offers to create it
+    assert menu_entries("boa", labels, filtering=True) == [("existing", labels[0]), ("existing", labels[1]), ("create", '+ Create "boa"')]
+    assert menu_entries("  Fresh   one ", labels, filtering=True) == [("create", '+ Create "Fresh one"')]  # matches nothing
+    # an existing name (any case, with or without its "(N panels)") offers no create entry
+    assert menu_entries("board 1", labels, filtering=True) == [("existing", labels[0]), ("new", NEW_ENTRY)]
+    assert menu_entries("Board 2  (1 panel)", labels, filtering=True) == [("existing", labels[1]), ("new", NEW_ENTRY)]
+    assert menu_entries("", [], filtering=False) == [("new", NEW_ENTRY)]  # no dashboards yet
+
+
+def test_combobox_new_dashboard_entry_clears_the_choice(app: KabalApp) -> None:
+    store = _store(app)
+    store.create_dashboard("Cathodes")
+    dialog = _open_dialog_from_experiment_star(app)
+    assert dialog.combo.text == "Cathodes  (0 panels)"
+    _enter(dialog, "+ New dashboard…")
+    assert dialog.combo.text == "" and not dialog.error.object  # waiting for a name, nothing created, no error yet
+    dialog.add_btn.clicks += 1
+    assert "Enter or choose a dashboard name" in dialog.error.object and len(store.list_dashboards()) == 1
+    _type(dialog, "Anodes")
+    dialog.add_btn.clicks += 1
+    assert [d.name for d in store.list_dashboards()] == ["Cathodes", "Anodes"]

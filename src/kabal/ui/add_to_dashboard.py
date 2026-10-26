@@ -3,7 +3,7 @@
 ``StarButton`` sits in a plot card; clicking it asks the app (through :class:`DashboardHooks`) to open the dialog for the spec
 the card's view can capture right now. It shows ★ when a panel with the same recipe is already in a dashboard (the tooltip
 lists them). ``AddToDashboardDialog`` has ONE combobox for the dashboard (a dropdown of the existing ones that also accepts
-typing; a name that matches none offers ``+ Create "<name>"``), an optional title and a size, and reports what it did (with an
+typing; the last entry makes a new dashboard, only when the panel is added), an optional title and a size, and reports what it did (with an
 *Open dashboard* shortcut).
 """
 
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import html
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +21,16 @@ from kabal.core.plotspec import PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.dashboards import DashboardError, DashboardStore
 from kabal.ui import panel_render
+from kabal.ui.dashboard_combo import (  # noqa: F401  (re-exported: the helpers are specified and tested here)
+    NEW_ENTRY,
+    DashboardCombo,
+    clean_name,
+    create_option,
+    find_dashboard,
+    menu_entries,
+    option_label,
+    parse_create_option,
+)
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
 from kabal.ui.spec_capture import SpecCaptureError
 
@@ -31,56 +40,6 @@ logger = logging.getLogger(__name__)
 SpecFactory = Callable[[bool], PlotSpec]
 
 _SIZE_OF_LABEL = {v: k for k, v in SIZE_LABELS.items()}
-_CREATE_PREFIX, _CREATE_SUFFIX = '+ Create "', '"'
-#: Runs in the browser on every keystroke of the combobox: the list is the dashboards plus ``+ Create "<typed>"`` when the text
-#: (whitespace collapsed, case-insensitive) names none of them. Done client-side so the entry is there when the menu opens; a
-#: round trip to the server would show it one keystroke late. ``_CREATE_PREFIX`` is the marker of the entry.
-_OFFER_CREATE_JS = r"""
-const prefix = '+ Create "';
-const norm = (t) => t.trim().replace(/\s+/g, ' ');
-const bare = (t) => norm(t).replace(/ ?\(\d+ panels?\)$/, '');
-const base = cb_obj.completions.filter((c) => !c.startsWith(prefix));
-const typed = norm(cb_obj.value_input || '');
-const exists = base.some((c) => norm(c).toLowerCase() === typed.toLowerCase() || bare(c).toLowerCase() === bare(typed).toLowerCase());
-cb_obj.completions = (typed && !exists) ? base.concat([prefix + typed + '"']) : base;
-"""
-
-
-def clean_name(text: str | None) -> str:
-    """The typed name with its whitespace collapsed (what a dashboard is called)."""
-    return " ".join((text or "").split())
-
-
-def create_option(text: str) -> str:
-    """The dropdown entry that creates a dashboard called ``text``."""
-    return f"{_CREATE_PREFIX}{clean_name(text)}{_CREATE_SUFFIX}"
-
-
-def parse_create_option(value: str | None) -> str | None:
-    """The name inside a ``+ Create "<name>"`` entry, or None when ``value`` is not one."""
-    if value and value.startswith(_CREATE_PREFIX) and value.endswith(_CREATE_SUFFIX) and len(value) > len(_CREATE_PREFIX):
-        return clean_name(value[len(_CREATE_PREFIX) : -len(_CREATE_SUFFIX)]) or None
-    return None
-
-
-def option_label(name: str, panel_count: int) -> str:
-    """The combobox entry of an existing dashboard: its name and how many panels it holds."""
-    return f"{name}  ({panel_count} panel{'s' if panel_count != 1 else ''})"
-
-
-_LABEL_SUFFIX = re.compile(r"\s*\(\d+ panels?\)$")
-
-
-def find_dashboard(text: str | None, names: dict[str, str]) -> str | None:
-    """The id of the dashboard ``text`` names, comparing case-insensitively (``names``: dashboard id -> name)."""
-    typed = clean_name(text)
-    # the text is a dashboard name, or an entry of the list (name + "(N panels)")
-    for wanted in (typed.casefold(), _LABEL_SUFFIX.sub("", typed).casefold()):
-        if wanted:
-            found = next((i for i, n in names.items() if clean_name(n).casefold() == wanted), None)
-            if found:
-                return found
-    return None
 
 
 @dataclass
@@ -166,7 +125,6 @@ class AddToDashboardDialog:
         self._added_to: str | None = None
         self._selected_id: str | None = None
         self._pending_name: str | None = None  # a dashboard to create when the panel is added (nothing is created before)
-        self._syncing = False
         self._build()
 
     # ------------------------------------------------------------------------------------------------------------ build
@@ -174,15 +132,10 @@ class AddToDashboardDialog:
     def _build(self) -> None:
         self.title = pn.pane.HTML("<h3 style='margin:0;'>Add to dashboard</h3>", margin=0)
         self.what = pn.pane.HTML("", margin=(0, 0, 8, 0), css_classes=["kabal-add-dash-what"])
-        # ONE combobox: a dropdown of the existing dashboards that also accepts typing (typing filters the list; a name that matches
-        # none offers ``+ Create "<name>"``; Enter or a click on it only *chooses* the new name: the dashboard is created when
-        # the panel is added, so Cancel leaves no trace)
-        self.combo = pn.widgets.AutocompleteInput(
-            name="Dashboard", options=[], value="", value_input="", restrict=False, case_sensitive=False, min_characters=0,
-            search_strategy="includes", placeholder="Choose, or type a name to create one", width=300, css_classes=["kabal-add-dash-combo"], margin=(0, 0, 4, 0),
-        )  # fmt: skip
-        self.combo.param.watch(self._committed, "value")
-        self.combo.jscallback(value_input=_OFFER_CREATE_JS)
+        # ONE combobox: the field opens the full list of dashboards (click or ▾), typing filters it, the last entry makes a new
+        # dashboard; choosing it only picks the name, the dashboard is created when the panel is added (Cancel leaves no trace)
+        self.combo = DashboardCombo(width=300, css_classes=["kabal-add-dash-combo"], margin=(0, 0, 4, 0))
+        self.combo.param.watch(self._committed, "committed")
         self.panel_title = pn.widgets.TextInput(name="Panel title (optional)", value="", width=300, css_classes=["kabal-add-dash-title"], margin=(0, 0, 4, 0))
         self.size = pn.widgets.Select(name="Size", options=size_options(2), value="1×1", width=100, css_classes=["kabal-add-dash-size"], margin=(0, 0, 4, 0))
         self.note = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-add-dash-note"])
@@ -254,13 +207,8 @@ class AddToDashboardDialog:
         self._selected_id = info.dashboard_id if info else None
         self._pending_name = None if info else pending
         shown = option_label(info.name, info.panel_count) if info else (pending or "")
-        self._syncing = True
-        try:
-            self.combo.options = self._labels()
-            self.combo.value = shown
-            self.combo.value_input = shown
-        finally:
-            self._syncing = False
+        self.combo.options = self._labels()
+        self.combo.text = shown
         self.note.object = (
             f"<span style='font-size:12px; color:#475569;'>New dashboard <b>{html.escape(self._pending_name)}</b> will be created when you press Add panel.</span>"
             if self._pending_name
@@ -273,9 +221,12 @@ class AddToDashboardDialog:
 
     def _committed(self, event: Any) -> None:
         """Enter or a click on an entry: choose that dashboard, or the new name (created only when the panel is added)."""
-        if self._syncing:
+        value = event.new[1]
+        if value == NEW_ENTRY:  # "+ New dashboard…": the field was emptied, waiting for a name
+            self._select(None)
+            self.error.object = ""
             return
-        self.resolve(event.new)
+        self.resolve(value)
 
     def resolve(self, text: str | None) -> tuple[str | None, str | None]:
         """Choose what ``text`` names: ``(dashboard_id, None)`` for an existing dashboard (case-insensitive), ``(None, name)`` for
@@ -305,7 +256,7 @@ class AddToDashboardDialog:
         try:
             spec = self._factory(True)
             # what the combobox shows now (typed text counts, also when Enter was not pressed)
-            dashboard_id, new_name = self.resolve(self.combo.value_input)
+            dashboard_id, new_name = self.resolve(self.combo.text)
             if dashboard_id is None and new_name is None:
                 return
             created = False
