@@ -54,6 +54,9 @@ CANONICAL_PRIMARY_KEYS: dict[str, list[str]] = {
     "drt_track_names": ["experiment_id", "direction", "log10_tau_center"],
     "dashboards": ["dashboard_id"],
     "dashboard_panels": ["panel_id"],
+    "xrd_scans": ["scan_id"],
+    "xrd_points": ["scan_id", "point_index"],
+    "xrd_references": ["ref_id"],
 }
 
 
@@ -406,6 +409,13 @@ class ProjectDatabase:
                             CAST(freq_max_Hz AS FLOAT) as freq_max_Hz
                         FROM "{orig_db}".eis_spectra
                         ORDER BY spectrum_id;
+                    """)
+                elif t == "xrd_points":
+                    con.execute(f"""
+                        INSERT INTO dst.xrd_points (scan_id, point_index, two_theta_deg, intensity, esd)
+                        SELECT scan_id, point_index, two_theta_deg, intensity, esd
+                        FROM "{orig_db}".xrd_points
+                        ORDER BY scan_id, point_index;
                     """)
                 else:
                     dst_cols = [c[0] for c in con.execute(f"DESCRIBE dst.{t}").fetchall()]

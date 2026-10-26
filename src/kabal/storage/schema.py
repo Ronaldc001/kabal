@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 10
+CURRENT_SCHEMA_VERSION = 11
 
 
 class DatabaseVersionError(Exception):
@@ -108,6 +108,70 @@ DASHBOARD_PANELS_DDL = """
 """
 
 DASHBOARD_PANELS_INDEX = "CREATE INDEX IF NOT EXISTS idx_dashboard_panels_dashboard_id ON dashboard_panels(dashboard_id);"
+
+
+#: XRD (Phase 11, schema v11). A scan belongs to a batch / sample and needs no electrochemistry; the link to an experiment, the
+#: potential and the timestamp are optional. ``processing_json`` holds the stored processing parameters (the results are
+#: derived on read). ``wavelength_source`` is 'file', 'user' or 'none' (no wavelength: 2theta display only).
+XRD_SCANS_DDL = """
+    CREATE TABLE IF NOT EXISTS xrd_scans (
+        scan_id VARCHAR PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        batch VARCHAR,
+        sample_name VARCHAR,
+        scan_type VARCHAR NOT NULL DEFAULT 'ex-situ',
+        experiment_id VARCHAR,
+        potential_V DOUBLE,
+        potential_source VARCHAR,
+        reference_electrode VARCHAR,
+        acquired_at VARCHAR,
+        source_filename VARCHAR,
+        file_hash VARCHAR,
+        file_format VARCHAR,
+        parser_version VARCHAR,
+        radiation VARCHAR,
+        wavelength_ka1_A DOUBLE,
+        wavelength_ka2_A DOUBLE,
+        ka2_ka1_ratio DOUBLE,
+        wavelength_source VARCHAR NOT NULL DEFAULT 'none',
+        ratio_source VARCHAR DEFAULT 'none',
+        two_theta_min DOUBLE,
+        two_theta_max DOUBLE,
+        step_deg DOUBLE,
+        time_per_step_s DOUBLE,
+        geometry VARCHAR DEFAULT 'unknown',
+        n_points INTEGER NOT NULL,
+        notes VARCHAR,
+        meta_json VARCHAR,
+        processing_json VARCHAR,
+        created_at VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL
+    );
+"""
+
+XRD_POINTS_DDL = """
+    CREATE TABLE IF NOT EXISTS xrd_points (
+        scan_id VARCHAR NOT NULL,
+        point_index INTEGER NOT NULL,
+        two_theta_deg DOUBLE NOT NULL,
+        intensity DOUBLE NOT NULL,
+        esd DOUBLE,
+        PRIMARY KEY (scan_id, point_index)
+    );
+"""
+
+#: The project's phase library: a CIF text or a peak list (CSV text), kept as imported.
+XRD_REFERENCES_DDL = """
+    CREATE TABLE IF NOT EXISTS xrd_references (
+        ref_id VARCHAR PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        source VARCHAR NOT NULL,
+        source_filename VARCHAR,
+        file_hash VARCHAR,
+        content VARCHAR NOT NULL,
+        created_at VARCHAR NOT NULL
+    );
+"""
 
 SCHEMA_TABLE_STATEMENTS = [
     # 1. Application metadata (key-value store)
@@ -305,6 +369,10 @@ SCHEMA_TABLE_STATEMENTS = [
     # 14. Dashboards and their panels (Phase 10)
     DASHBOARDS_DDL,
     DASHBOARD_PANELS_DDL,
+    # 15. XRD scans, points and the phase library (Phase 11)
+    XRD_SCANS_DDL,
+    XRD_POINTS_DDL,
+    XRD_REFERENCES_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -946,6 +1014,15 @@ def migrate_v9_to_v10(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(DASHBOARDS_DDL)
     con.execute(DASHBOARD_PANELS_DDL)
     con.execute(DASHBOARD_PANELS_INDEX)
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=10)
+def migrate_v10_to_v11(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v10 to v11: add the XRD tables (xrd_scans, xrd_points, xrd_references)."""
+    con.execute(XRD_SCANS_DDL)
+    con.execute(XRD_POINTS_DDL)
+    con.execute(XRD_REFERENCES_DDL)
     con.execute("CHECKPOINT;")
 
 

@@ -1,0 +1,456 @@
+"""XRD scans, points and the phase library (Phase 11, schema v11): CRUD over ``xrd_scans`` / ``xrd_points`` / ``xrd_references``.
+
+UI-independent. A scan belongs to a batch / sample (free text, like the experiments' batch) and needs no electrochemistry; the
+experiment link, the potential and the timestamp are optional. The stored points are never modified: processing parameters live
+in ``xrd_scans.processing_json`` and results are derived on read. Invalid requests raise :class:`XrdStoreError` with a message
+fit for the user (no silent failures).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from kabal.core.xrd import XRD_PARSER_VERSION
+from kabal.core.xrd.model import GEOMETRIES, SCAN_TYPES, ParsedScan, Wavelength
+from kabal.core.xrd.processing import ProcessingParams
+from kabal.storage.catalog import CatalogManager
+
+logger = logging.getLogger(__name__)
+
+NAME_MAX_LEN = 200
+POTENTIAL_SOURCES = ("user", "cycling")
+
+
+class XrdStoreError(ValueError):
+    """An XRD request that cannot be honoured (message for the user)."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+@dataclass(frozen=True)
+class XrdScan:
+    """One ``xrd_scans`` row."""
+
+    scan_id: str
+    name: str
+    batch: str | None
+    sample_name: str | None
+    scan_type: str
+    experiment_id: str | None
+    potential_V: float | None
+    potential_source: str | None
+    reference_electrode: str | None
+    acquired_at: str | None
+    source_filename: str | None
+    file_hash: str | None
+    file_format: str | None
+    parser_version: str | None
+    radiation: str | None
+    wavelength_ka1_A: float | None
+    wavelength_ka2_A: float | None
+    ka2_ka1_ratio: float | None
+    wavelength_source: str
+    ratio_source: str | None
+    two_theta_min: float | None
+    two_theta_max: float | None
+    step_deg: float | None
+    time_per_step_s: float | None
+    geometry: str | None
+    n_points: int
+    notes: str | None
+    meta: dict[str, Any]
+    processing_json: str | None
+    created_at: str
+    updated_at: str
+
+    @property
+    def wavelength(self) -> Wavelength:
+        return Wavelength(
+            self.wavelength_ka1_A, self.wavelength_ka2_A, self.ka2_ka1_ratio, self.wavelength_source, self.ratio_source or "none"
+        )
+
+    @property
+    def processing(self) -> ProcessingParams:
+        return ProcessingParams.from_json(self.processing_json)
+
+    @property
+    def has_wavelength(self) -> bool:
+        return self.wavelength.known
+
+    @property
+    def label(self) -> str:
+        return self.name
+
+
+_COLUMNS = [
+    "scan_id", "name", "batch", "sample_name", "scan_type", "experiment_id", "potential_V", "potential_source",
+    "reference_electrode", "acquired_at", "source_filename", "file_hash", "file_format", "parser_version", "radiation",
+    "wavelength_ka1_A", "wavelength_ka2_A", "ka2_ka1_ratio", "wavelength_source", "ratio_source", "two_theta_min",
+    "two_theta_max", "step_deg", "time_per_step_s", "geometry", "n_points", "notes", "meta_json", "processing_json",
+    "created_at", "updated_at",
+]  # fmt: skip
+_SELECT = ", ".join(_COLUMNS)
+
+#: Fields a caller may change with :meth:`XrdStore.update_scan`.
+EDITABLE_FIELDS = {
+    "name", "batch", "sample_name", "scan_type", "experiment_id", "potential_V", "potential_source", "reference_electrode",
+    "acquired_at", "geometry", "time_per_step_s", "notes",
+}  # fmt: skip
+
+
+def _row_to_scan(row: tuple[Any, ...]) -> XrdScan:
+    d = dict(zip(_COLUMNS, row, strict=True))
+    meta_json = d.pop("meta_json")
+    try:
+        meta = json.loads(meta_json) if meta_json else {}
+    except ValueError:
+        meta = {}
+    d["n_points"] = int(d["n_points"])
+    return XrdScan(meta=meta if isinstance(meta, dict) else {}, **d)
+
+
+@dataclass(frozen=True)
+class XrdReference:
+    ref_id: str
+    name: str
+    source: str  # cif | peaklist
+    source_filename: str | None
+    file_hash: str | None
+    content: str
+    created_at: str
+
+
+class XrdStore:
+    """CRUD of XRD scans, their points and the phase library on top of a :class:`CatalogManager` connection."""
+
+    def __init__(self, catalog: CatalogManager) -> None:
+        self.catalog = catalog
+
+    @property
+    def _con(self) -> Any:
+        return self.catalog.con
+
+    def _tx(self, fn: Any) -> Any:
+        con = self._con
+        with self.catalog.lock:
+            con.execute("BEGIN TRANSACTION")
+            try:
+                result = fn()
+                con.execute("COMMIT")
+                return result
+            except Exception:
+                try:
+                    con.execute("ROLLBACK")
+                except Exception:
+                    logger.exception("Rollback of an XRD change failed")
+                raise
+
+    # ------------------------------------------------------------------------------------------------------- scans
+
+    def _next_id(self) -> str:
+        row = self._con.execute("SELECT value FROM app_meta WHERE key = 'next_xrd_seq'").fetchone()
+        seq = 1
+        if row and row[0]:
+            try:
+                seq = int(row[0])
+            except ValueError:
+                seq = 1
+        top = self._con.execute("SELECT max(scan_id) FROM xrd_scans WHERE scan_id LIKE 'XRD-%'").fetchone()
+        if top and top[0]:
+            try:
+                seq = max(seq, int(str(top[0]).split("-")[1]) + 1)
+            except (ValueError, IndexError):
+                pass
+        self._con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('next_xrd_seq', ?)", [str(seq + 1)])
+        return f"XRD-{seq:04d}"
+
+    def add_scan(
+        self,
+        parsed: ParsedScan,
+        *,
+        name: str | None = None,
+        batch: str | None = None,
+        sample_name: str | None = None,
+        scan_type: str = "ex-situ",
+        experiment_id: str | None = None,
+        potential_V: float | None = None,
+        reference_electrode: str | None = None,
+        wavelength: Wavelength | None = None,
+        geometry: str | None = None,
+        notes: str | None = None,
+    ) -> XrdScan:
+        """Store a parsed scan with its points. ``wavelength`` (the user's choice) replaces what the file had."""
+        if scan_type not in SCAN_TYPES:
+            raise XrdStoreError(f"Scan type must be one of {', '.join(SCAN_TYPES)}.")
+        clean_name = " ".join((name or parsed.name or parsed.source_filename or "").split())
+        if not clean_name:
+            raise XrdStoreError("Enter a name for the scan.")
+        if len(clean_name) > NAME_MAX_LEN:
+            raise XrdStoreError(f"The name is too long (at most {NAME_MAX_LEN} characters).")
+        if experiment_id and self.catalog.get_experiment(experiment_id) is None:
+            raise XrdStoreError(f"Experiment {experiment_id} does not exist in this project.")
+        wl = wavelength if wavelength is not None else parsed.wavelength
+        geo = geometry or parsed.geometry or "unknown"
+        if geo not in GEOMETRIES:
+            raise XrdStoreError(f"Geometry must be one of {', '.join(GEOMETRIES)}.")
+        n = parsed.n_points
+        meta = dict(parsed.meta)
+        if parsed.comment:
+            meta["comment"] = parsed.comment
+        if parsed.warnings:
+            meta["parser_warnings"] = list(parsed.warnings)
+        tt = np.asarray(parsed.two_theta, dtype=float)
+        frame = pd.DataFrame(
+            {
+                "scan_id": "",
+                "point_index": np.arange(n, dtype=np.int32),
+                "two_theta_deg": tt,
+                "intensity": np.asarray(parsed.intensity, dtype=float),
+                "esd": np.asarray(parsed.esd, dtype=float) if parsed.esd is not None else np.full(n, np.nan),
+            }
+        )
+
+        def _do() -> str:
+            scan_id = self._next_id()
+            now = _now()
+            self._con.execute(
+                f"INSERT INTO xrd_scans ({_SELECT}) VALUES ({', '.join('?' * len(_COLUMNS))})",
+                [
+                    scan_id, clean_name, batch or None, sample_name or None, scan_type, experiment_id or None, potential_V,
+                    "user" if potential_V is not None else None, reference_electrode or None, parsed.acquired_at,
+                    parsed.source_filename or None, parsed.file_hash or None, parsed.format or None, XRD_PARSER_VERSION,
+                    wl.radiation if wl.known else None, wl.ka1, wl.ka2, wl.ratio, wl.source if wl.known else "none",
+                    wl.ratio_source if wl.ratio is not None else "none", float(tt.min()), float(tt.max()),
+                    parsed.step, parsed.time_per_step_s, geo, n, notes or None, json.dumps(meta, default=str), None, now, now,
+                ],
+            )  # fmt: skip
+            frame["scan_id"] = scan_id
+            self._con.register("_xrd_points_in", frame)
+            try:
+                self._con.execute(
+                    "INSERT INTO xrd_points SELECT scan_id, point_index, two_theta_deg, intensity, "
+                    "CASE WHEN isnan(esd) THEN NULL ELSE esd END FROM _xrd_points_in ORDER BY point_index"
+                )
+            finally:
+                self._con.unregister("_xrd_points_in")
+            return scan_id
+
+        scan_id = self._tx(_do)
+        return self.get_scan(scan_id)  # type: ignore[return-value]
+
+    def get_scan(self, scan_id: str) -> XrdScan | None:
+        with self.catalog.lock:
+            row = self._con.execute(f"SELECT {_SELECT} FROM xrd_scans WHERE scan_id = ?", [scan_id]).fetchone()
+        return _row_to_scan(row) if row else None
+
+    def require_scan(self, scan_id: str) -> XrdScan:
+        scan = self.get_scan(scan_id)
+        if scan is None:
+            raise XrdStoreError(f"XRD scan {scan_id} no longer exists.")
+        return scan
+
+    def list_scans(
+        self, batch: str | None = None, scan_type: str | None = None, experiment_id: str | None = None
+    ) -> list[XrdScan]:
+        """Scans in batch / name order; ``batch=""`` selects the scans without a batch."""
+        where, params = [], []
+        if batch is not None:
+            where.append("coalesce(batch, '') = ?")
+            params.append(batch)
+        if scan_type:
+            where.append("scan_type = ?")
+            params.append(scan_type)
+        if experiment_id:
+            where.append("experiment_id = ?")
+            params.append(experiment_id)
+        sql = f"SELECT {_SELECT} FROM xrd_scans" + (" WHERE " + " AND ".join(where) if where else "")
+        with self.catalog.lock:
+            rows = self._con.execute(sql + " ORDER BY coalesce(batch, ''), coalesce(acquired_at, ''), name, scan_id", params).fetchall()
+        return [_row_to_scan(r) for r in rows]
+
+    def find_by_hash(self, file_hash: str) -> list[XrdScan]:
+        with self.catalog.lock:
+            rows = self._con.execute(f"SELECT {_SELECT} FROM xrd_scans WHERE file_hash = ?", [file_hash]).fetchall()
+        return [_row_to_scan(r) for r in rows]
+
+    def get_points(self, scan_id: str) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Full-resolution ``(two_theta, intensity, esd or None)`` of a scan."""
+        with self.catalog.lock:
+            rows = self._con.execute(
+                "SELECT two_theta_deg, intensity, esd FROM xrd_points WHERE scan_id = ? ORDER BY point_index", [scan_id]
+            ).fetchnumpy()
+        if rows["two_theta_deg"].size == 0:
+            raise XrdStoreError(f"XRD scan {scan_id} has no data points.")
+        esd = rows["esd"]
+        esd_arr = None if np.ma.is_masked(esd) and esd.mask.all() else np.ma.filled(esd.astype(float), np.nan)
+        if esd_arr is not None and np.isnan(esd_arr).all():
+            esd_arr = None
+        return np.asarray(rows["two_theta_deg"], dtype=float), np.asarray(rows["intensity"], dtype=float), esd_arr
+
+    def update_scan(self, scan_id: str, **fields: Any) -> XrdScan:
+        """Change editable fields (see ``EDITABLE_FIELDS``); validated."""
+        self.require_scan(scan_id)
+        bad = set(fields) - EDITABLE_FIELDS
+        if bad:
+            raise XrdStoreError(f"These scan fields cannot be edited here: {', '.join(sorted(bad))}.")
+        vals = dict(fields)
+        if "name" in vals:
+            vals["name"] = " ".join((vals["name"] or "").split())
+            if not vals["name"]:
+                raise XrdStoreError("Enter a name for the scan.")
+            if len(vals["name"]) > NAME_MAX_LEN:
+                raise XrdStoreError(f"The name is too long (at most {NAME_MAX_LEN} characters).")
+        if "scan_type" in vals and vals["scan_type"] not in SCAN_TYPES:
+            raise XrdStoreError(f"Scan type must be one of {', '.join(SCAN_TYPES)}.")
+        if "geometry" in vals and vals["geometry"] not in GEOMETRIES:
+            raise XrdStoreError(f"Geometry must be one of {', '.join(GEOMETRIES)}.")
+        if vals.get("experiment_id") and self.catalog.get_experiment(vals["experiment_id"]) is None:
+            raise XrdStoreError(f"Experiment {vals['experiment_id']} does not exist in this project.")
+        if "potential_V" in vals:
+            if vals["potential_V"] is not None and not np.isfinite(float(vals["potential_V"])):
+                raise XrdStoreError("The potential must be a finite number of volts.")
+            vals.setdefault("potential_source", "user" if vals["potential_V"] is not None else None)
+        if vals.get("potential_source") not in (None, *POTENTIAL_SOURCES):
+            raise XrdStoreError("The potential source must be 'user' or 'cycling'.")
+        if vals.get("acquired_at"):
+            try:
+                datetime.fromisoformat(vals["acquired_at"])
+            except ValueError as e:
+                raise XrdStoreError("The timestamp must look like 2026-10-05T15:49:00.") from e
+        for k in ("batch", "sample_name", "experiment_id", "reference_electrode", "notes", "acquired_at"):
+            if k in vals and not vals[k]:
+                vals[k] = None
+        if not vals:
+            return self.require_scan(scan_id)
+        sets = ", ".join(f"{k} = ?" for k in vals)
+        self._tx(
+            lambda: self._con.execute(f"UPDATE xrd_scans SET {sets}, updated_at = ? WHERE scan_id = ?", [*vals.values(), _now(), scan_id])
+        )
+        return self.require_scan(scan_id)
+
+    def set_wavelength(self, scan_ids: list[str], wavelength: Wavelength) -> None:
+        """Set the radiation of one or several scans (the source becomes 'user')."""
+        if not wavelength.known:
+            raise XrdStoreError("Choose a radiation or enter a wavelength.")
+        for sid in scan_ids:
+            self.require_scan(sid)
+        ratio = wavelength.ratio
+        if ratio is not None and not 0 <= ratio <= 1:
+            raise XrdStoreError("The Kα2/Kα1 ratio must be between 0 and 1.")
+
+        def _do() -> None:
+            now = _now()
+            for sid in scan_ids:
+                self._con.execute(
+                    "UPDATE xrd_scans SET radiation = ?, wavelength_ka1_A = ?, wavelength_ka2_A = ?, ka2_ka1_ratio = ?, "
+                    "wavelength_source = 'user', ratio_source = ?, updated_at = ? WHERE scan_id = ?",
+                    [wavelength.radiation, wavelength.ka1, wavelength.ka2, ratio, "user" if ratio is not None else "none", now, sid],
+                )
+
+        self._tx(_do)
+
+    def set_processing(self, scan_id: str, params: ProcessingParams) -> None:
+        """Store processing parameters (validated; the stored points are untouched)."""
+        self.require_scan(scan_id)
+        params.validate()
+        self._tx(
+            lambda: self._con.execute(
+                "UPDATE xrd_scans SET processing_json = ?, updated_at = ? WHERE scan_id = ?", [params.to_json(), _now(), scan_id]
+            )
+        )
+
+    def delete_scan(self, scan_id: str) -> bool:
+        """Delete a scan and its points; processing that used it as a holder background is cleared."""
+        if self.get_scan(scan_id) is None:
+            return False
+
+        def _do() -> None:
+            self._con.execute("DELETE FROM xrd_points WHERE scan_id = ?", [scan_id])
+            self._con.execute("DELETE FROM xrd_scans WHERE scan_id = ?", [scan_id])
+            for other in self.list_scans():
+                prm = other.processing
+                if prm.background_scan_id == scan_id:
+                    from dataclasses import replace
+
+                    self._con.execute(
+                        "UPDATE xrd_scans SET processing_json = ?, updated_at = ? WHERE scan_id = ?",
+                        [replace(prm, background_scan_id=None).to_json(), _now(), other.scan_id],
+                    )
+
+        self._tx(_do)
+        return True
+
+    def data_stamp(self, scan_id: str) -> str:
+        """Hash of what the figures of a scan depend on in the data: file hash, parser version and a fingerprint of the points."""
+        scan = self.require_scan(scan_id)
+        with self.catalog.lock:
+            n, s_tt, s_i, max_i = self._con.execute(
+                "SELECT count(*), sum(two_theta_deg), sum(intensity), max(intensity) FROM xrd_points WHERE scan_id = ?", [scan_id]
+            ).fetchone()
+        raw = f"{scan.file_hash}|{scan.parser_version}|{n}|{s_tt:.9g}|{s_i:.9g}|{max_i:.9g}"
+        return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+    def meta_stamp(self, scan_id: str) -> str:
+        """Hash of the metadata that changes computed numbers: wavelength(s) and ratio, plus the stored processing parameters."""
+        scan = self.require_scan(scan_id)
+        raw = f"{scan.wavelength_ka1_A}|{scan.wavelength_ka2_A}|{scan.ka2_ka1_ratio}|{scan.processing.digest()}"
+        return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+    # --------------------------------------------------------------------------------------------------- references
+
+    def add_reference(
+        self, name: str, source: str, content: str, source_filename: str | None = None, file_hash: str | None = None
+    ) -> XrdReference:
+        if source not in ("cif", "peaklist"):
+            raise XrdStoreError("A reference is a 'cif' or a 'peaklist'.")
+        clean = " ".join((name or "").split())
+        if not clean:
+            raise XrdStoreError("Enter a name for the reference phase.")
+        if not content.strip():
+            raise XrdStoreError("The reference is empty.")
+        if any(r.name.casefold() == clean.casefold() for r in self.list_references()):
+            raise XrdStoreError(f"A reference called '{clean}' already exists.")
+
+        def _do() -> str:
+            ref_id = f"REF-{secrets.token_hex(4)}"
+            self._con.execute(
+                "INSERT INTO xrd_references (ref_id, name, source, source_filename, file_hash, content, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [ref_id, clean, source, source_filename, file_hash, content, _now()],
+            )
+            return ref_id
+
+        return self.get_reference(self._tx(_do))  # type: ignore[return-value]
+
+    def get_reference(self, ref_id: str) -> XrdReference | None:
+        with self.catalog.lock:
+            r = self._con.execute(
+                "SELECT ref_id, name, source, source_filename, file_hash, content, created_at FROM xrd_references WHERE ref_id = ?",
+                [ref_id],
+            ).fetchone()
+        return XrdReference(*r) if r else None
+
+    def list_references(self) -> list[XrdReference]:
+        with self.catalog.lock:
+            rows = self._con.execute(
+                "SELECT ref_id, name, source, source_filename, file_hash, content, created_at FROM xrd_references "
+                "ORDER BY lower(name), ref_id"
+            ).fetchall()
+        return [XrdReference(*r) for r in rows]
+
+    def delete_reference(self, ref_id: str) -> bool:
+        if self.get_reference(ref_id) is None:
+            return False
+        self._tx(lambda: self._con.execute("DELETE FROM xrd_references WHERE ref_id = ?", [ref_id]))
+        return True

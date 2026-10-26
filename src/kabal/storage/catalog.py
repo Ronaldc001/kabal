@@ -751,6 +751,8 @@ class CatalogManager:
                 "DELETE FROM experiments WHERE experiment_id = ?", [experiment_id]
             )
             self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [experiment_id])
+            # XRD scans linked to the experiment stay (they belong to the batch / sample); only the link goes
+            self.con.execute("UPDATE xrd_scans SET experiment_id = NULL WHERE experiment_id = ?", [experiment_id])
 
             # 5. Clean up orphan raw files
             self.con.execute(

@@ -29,7 +29,7 @@ def _pks(con) -> dict[str, list[str]]:
 
 
 def test_schema_is_v10_and_new_database_has_both_tables(tmp_path: Path) -> None:
-    assert CURRENT_SCHEMA_VERSION == 10
+    assert CURRENT_SCHEMA_VERSION >= 10
     db = ProjectDatabase.create_new(tmp_path / "new.batdb")
     try:
         d = {r[0]: r[1] for r in db.connection.execute("DESCRIBE dashboards").fetchall()}
@@ -59,12 +59,12 @@ def test_migration_v9_to_v10_backs_up_and_adds_the_tables(tmp_path: Path) -> Non
     _downgrade(path, 9, ("dashboard_panels", "dashboards"))
     db = ProjectDatabase.open(path)
     try:
-        assert db.migration_message and "migrated to schema v10" in db.migration_message
+        assert db.migration_message and f"migrated to schema v{CURRENT_SCHEMA_VERSION}" in db.migration_message
         backups = list(tmp_path.glob("old.v9*.bak.batdb"))
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         pks = _pks(db.connection)
         assert "dashboards" in pks and "dashboard_panels" in pks
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 10
+        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == CURRENT_SCHEMA_VERSION
         store = DashboardStore(CatalogManager(db))
         assert store.list_dashboards() == []  # usable straight after the migration
         store.create_dashboard("After migration")
@@ -79,14 +79,14 @@ def test_migration_v9_to_v10_backs_up_and_adds_the_tables(tmp_path: Path) -> Non
         bcon.close()
 
 
-def test_migration_chain_from_v8_reaches_v10(tmp_path: Path) -> None:
+def test_migration_chain_from_v8_reaches_the_current_version(tmp_path: Path) -> None:
     path = tmp_path / "older.batdb"
     ProjectDatabase.create_new(path).close()
     _downgrade(path, 8, ("dashboard_panels", "dashboards", "drt_track_names"))
     db = ProjectDatabase.open(path)
     try:
         assert {"drt_track_names", "dashboards", "dashboard_panels"} <= set(_pks(db.connection))
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == 10
+        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == CURRENT_SCHEMA_VERSION
     finally:
         db.close()
 
@@ -95,7 +95,7 @@ def test_a_newer_project_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "future.batdb"
     ProjectDatabase.create_new(path).close()
     con = duckdb.connect(str(path))
-    con.execute("UPDATE app_meta SET value='11' WHERE key='schema_version'")
+    con.execute("UPDATE app_meta SET value=? WHERE key='schema_version'", [str(CURRENT_SCHEMA_VERSION + 1)])
     con.execute("CHECKPOINT")
     con.close()
     with pytest.raises(DatabaseVersionError):
