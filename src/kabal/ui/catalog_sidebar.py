@@ -24,6 +24,7 @@ import panel as pn
 import param
 
 from kabal.storage.catalog import CatalogManager
+from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,8 @@ class CatalogSidebar(param.Parameterized):
     on_delete_batch_requested = param.Parameter(default=None)
     on_dataset_action_requested = param.Parameter(default=None)
     on_collapse_toggled = param.Parameter(default=None)
+    on_xrd_scan_selected = param.Parameter(default=None)
+    active_xrd_scan_id = param.String(default="", allow_None=True)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
@@ -303,7 +306,7 @@ class CatalogSidebar(param.Parameterized):
         # 4. Filters Section (Below)
         self.tech_filter_select = pn.widgets.Select(
             name="Technique",
-            options=["All", "cycling", "eis", "cv", "ocv"],
+            options=["All", "cycling", "eis", "cv", "ocv", "xrd"],
             value=self.technique_filter,
             sizing_mode="stretch_width",
         )
@@ -371,6 +374,25 @@ class CatalogSidebar(param.Parameterized):
             filters_card,
         ])
         self.rebuild_tree()
+
+    def set_active_xrd_scan(self, scan_id: str | None) -> None:
+        """Highlight an XRD scan row (the experiment highlight is left as it is)."""
+        self.active_xrd_scan_id = scan_id or ""
+        self.rebuild_tree()
+
+    def _visible_xrd_scans(self) -> list[Any]:
+        """XRD scans that pass the search box and the technique filter ("All" or "xrd"); the cell-role filter does not apply."""
+        if not self.catalog or self.technique_filter not in ("All", "xrd"):
+            return []
+        try:
+            scans = XrdStore(self.catalog).list_scans()
+        except Exception:
+            logger.exception("Could not list the XRD scans")
+            return []
+        q = (self.search_query or "").casefold()
+        if not q:
+            return scans
+        return [s for s in scans if q in " ".join(filter(None, [s.name, s.batch, s.sample_name, s.scan_type, s.scan_id])).casefold()]
 
     def set_active_experiment(self, exp_id: str | None) -> None:
         """Mark an experiment as actively inspected and highlight its row."""
@@ -480,7 +502,11 @@ class CatalogSidebar(param.Parameterized):
             if matches_filter or (not members and self.technique_filter == "All" and self.cell_role_filter == "All"):
                 filtered_experiments.append(exp)
 
-        if not filtered_experiments:
+        if self.technique_filter == "xrd":
+            filtered_experiments = []
+        scans = self._visible_xrd_scans()
+
+        if not filtered_experiments and not scans:
             self.tree_container.append(
                 pn.pane.Markdown(
                     "*No matching experiments found.*",
@@ -501,10 +527,16 @@ class CatalogSidebar(param.Parameterized):
                 b = raw_b.strip() if isinstance(raw_b, str) and raw_b.strip() else "No batch"
                 groups.setdefault(b, []).append(exp)
 
-            # Render batch groups
+            scans_by_batch: dict[str, list[Any]] = {}
+            for scan in scans:
+                b = (scan.batch or "").strip() or "No batch"
+                scans_by_batch.setdefault(b, []).append(scan)
+                groups.setdefault(b, [])
+
+            # Render batch groups (experiments, then the XRD scans of the same batch)
             for group_name in sorted(groups.keys(), key=lambda x: (x == "No batch", x)):
                 exps = groups[group_name]
-                section = self._render_group_section(f"Batch: {group_name}", exps)
+                section = self._render_group_section(f"Batch: {group_name}", exps, scans_by_batch.get(group_name, []))
                 self.tree_container.append(section)
 
         elif self.group_by == "Cell":
@@ -517,6 +549,8 @@ class CatalogSidebar(param.Parameterized):
                 exps = groups[group_name]
                 section = self._render_group_section(f"Cell: {group_name}", exps)
                 self.tree_container.append(section)
+            if scans:
+                self.tree_container.append(self._render_group_section("XRD scans", [], scans))
 
         elif self.group_by == "Date":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -528,14 +562,18 @@ class CatalogSidebar(param.Parameterized):
                 exps = groups[group_name]
                 section = self._render_group_section(f"Date: {group_name}", exps)
                 self.tree_container.append(section)
+            if scans:
+                self.tree_container.append(self._render_group_section("XRD scans", [], scans))
 
         else:  # None: flat list
             flat_rows = [self._render_experiment_row(exp) for exp in filtered_experiments]
+            flat_rows += [self._render_scan_row(scan) for scan in scans]
             self.tree_container.extend(flat_rows)
 
-    def _render_group_section(self, label: str, exps: list[dict[str, Any]]) -> pn.Column:
-        """Render a collapsible group section with highlighted header (#e8edf3) and divided experiment rows."""
+    def _render_group_section(self, label: str, exps: list[dict[str, Any]], scans: list[Any] | None = None) -> pn.Column:
+        """Render a collapsible group section with highlighted header (#e8edf3) and divided experiment rows (then XRD scan rows)."""
         rows = [self._render_experiment_row(exp) for exp in exps]
+        rows += [self._render_scan_row(scan) for scan in scans or []]
         rows_box = pn.Column(
             *rows,
             sizing_mode="stretch_width",
@@ -545,7 +583,7 @@ class CatalogSidebar(param.Parameterized):
         )
 
         arrow_icon = "▾"
-        count_str = f"({len(exps)})"
+        count_str = f"({len(exps) + len(scans or [])})"
         header_btn = pn.widgets.Button(
             name=f"{arrow_icon}  {label}  {count_str}",
             button_type="default",
@@ -736,6 +774,50 @@ class CatalogSidebar(param.Parameterized):
         )
         return row
 
+
+    def _render_scan_row(self, scan: Any) -> pn.Row:
+        """One XRD scan: an "XRD" tag, the name and a muted line (type, date, radiation). A click opens it in the XRD view."""
+        is_active = scan.scan_id == self.active_xrd_scan_id
+        wl = scan.wavelength
+        rad = f"{wl.radiation} Kα" if wl.known else "no wavelength"
+        date = (scan.acquired_at or "")[:10]
+        sub = " · ".join(b for b in (scan.scan_type, date, rad) if b)
+
+        def on_click(_event: Any, sid=scan.scan_id) -> None:
+            def _open() -> None:
+                self.set_active_xrd_scan(sid)
+                if self.on_xrd_scan_selected:
+                    self.on_xrd_scan_selected(sid)
+
+            run_busy(_open, label="Opening XRD scan…")
+
+        label_btn = pn.widgets.Button(
+            name=scan.name, description=f"{scan.name} ({scan.scan_id})", button_type="default", sizing_mode="stretch_width",
+            stylesheets=[EXP_ROW_LABEL_CSS],
+            styles={"text-align": "left", "background": "transparent", "border": "none", "padding": "0", "margin": "0", "overflow": "hidden"},
+        )  # fmt: skip
+        sub_btn = pn.widgets.Button(
+            name=sub, description=sub, button_type="default", sizing_mode="stretch_width", stylesheets=[EXP_ROW_DESC_CSS],
+            styles={"text-align": "left", "background": "transparent", "border": "none", "padding": "0", "margin": "0", "overflow": "hidden"},
+        )  # fmt: skip
+        label_btn.on_click(on_click)
+        sub_btn.on_click(on_click)
+        tag = pn.pane.HTML(
+            "<span style='display:inline-block; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#5b21b6; background:#ede9fe; "
+            "border-radius:4px; padding:2px 5px;'>XRD</span>",
+            margin=(0, 8, 0, 0), width=40, css_classes=["kabal-xrd-tag"],
+        )  # fmt: skip
+        content = pn.Column(label_btn, sub_btn, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"})
+        return pn.Row(
+            tag, content, sizing_mode="stretch_width",
+            css_classes=["kabal-exp-row", "kabal-xrd-row"] + (["kabal-exp-row-active"] if is_active else []),
+            styles={
+                "align-items": "center", "cursor": "pointer", "background": "#ede9fe" if is_active else "#f3f6f9", "border": "none",
+                "border-bottom": "1px solid #e3e1dc", "border-left": "3px solid #5b21b6" if is_active else "3px solid transparent",
+                "border-radius": "0px", "padding": "10px 14px", "min-height": "48px", "width": "100%", "box-sizing": "border-box", "overflow": "hidden",
+            },
+            margin=0,
+        )  # fmt: skip
 
     def panel(self) -> pn.Column:
         """Return Panel representation."""

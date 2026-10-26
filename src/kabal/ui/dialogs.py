@@ -241,6 +241,28 @@ def ask_import_files() -> list[Path]:
     return paths
 
 
+def ask_import_xrd_files() -> list[Path]:
+    """Show native multi-file dialog to select XRD patterns (STOE .raw, ASCII, PANalytical .xrdml)."""
+    if not can_use_native_dialogs():
+        return []
+    res = _run_tkinter_dialog_subprocess(
+        "open_files",
+        {
+            "title": "Import XRD Scans",
+            "filetypes": [
+                ("XRD patterns", "*.raw;*.xy;*.dat;*.xye;*.txt;*.csv;*.xrdml"),
+                ("STOE WinXPOW", "*.raw"),
+                ("ASCII patterns", "*.xy;*.dat;*.xye;*.txt;*.csv"),
+                ("PANalytical", "*.xrdml"),
+                ("All Files", "*.*"),
+            ],
+        },
+    )
+    if not res:
+        return []
+    return [Path(p) for p in res if p]
+
+
 def ask_import_folder() -> list[Path] | None:
     """Show native directory dialog and collect all supported data files in that folder.
 

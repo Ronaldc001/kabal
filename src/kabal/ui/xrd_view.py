@@ -1,0 +1,759 @@
+"""Single-scan XRD view (Phase 11.6): scan properties, processing and the tabs Pattern | Baseline | Peaks | Phases.
+
+All numbers and figures come from ``ui/xrd_render`` (shared with the dashboard panels); this module owns the widgets and the state
+of the open scan. Processing parameters are stored with the scan as soon as they change (the stored points are never touched).
+"""
+
+from __future__ import annotations
+
+import html
+import io
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, ClassVar
+
+import numpy as np
+import panel as pn
+
+from kabal.core.linking import format_base_experiment_label
+from kabal.core.xrd import peaks as pk
+from kabal.core.xrd import phases as ph
+from kabal.core.xrd.model import GEOMETRIES, RADIATIONS, SCAN_TYPES, Wavelength
+from kabal.core.xrd.processing import ProcessingParams
+from kabal.storage.xrd import XrdScan, XrdStoreError
+from kabal.storage.xrd_service import XrdService
+from kabal.ui import xrd_plots as xp
+from kabal.ui import xrd_render as xr
+from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
+from kabal.ui.xrd_widgets import AXIS_OPTIONS, ProcessingControls, WindowNavigator
+
+logger = logging.getLogger(__name__)
+
+PLOT_HEIGHT = 560
+RADIATION_OPTIONS = {**{f"{n} Kα": n for n in RADIATIONS}, "Custom…": "custom", "Unknown": "unknown"}
+FIT_MODES = {"Joint (overlapping peaks together)": "window", "Each peak alone": "peak"}
+MATCH_MODES = {"Δ2θ (°)": "2theta", "Δd (Å)": "d"}
+
+
+@dataclass
+class XrdContext:
+    """What the XRD views need from the app."""
+
+    get_service: Callable[[], XrdService | None]
+    get_hooks: Callable[[], DashboardHooks | None]
+    notify: Callable[[str, str], None]  # (level: info | warning | error | success, message)
+    library_changed: Callable[[], None]
+    scan_deleted: Callable[[str], None] = lambda _sid: None
+
+
+def plot_pane(height: int = PLOT_HEIGHT) -> pn.pane.Plotly:
+    return pn.pane.Plotly(
+        None, sizing_mode="stretch_width", height=height, margin=0, config={"responsive": True, "displaylogo": False, "scrollZoom": False},
+        css_classes=["kabal-xrd-plot"],
+    )  # fmt: skip
+
+
+def notes_html(notes: list[str]) -> str:
+    if not notes:
+        return ""
+    items = "".join(f"<li>{html.escape(n)}</li>" for n in notes[:8])
+    return f"<ul style='margin:4px 0 0 18px; padding:0; color:#9a3412; font-size:12px;'>{items}</ul>"
+
+
+def section_title(text: str) -> pn.pane.HTML:
+    return pn.pane.HTML(
+        f"<div style='font-weight:600; color:#1f3a5f; font-size:13px; margin-top:6px;'>{html.escape(text)}</div>", margin=(6, 6, 0, 6)
+    )
+
+
+def scan_header_html(scan: XrdScan, potential_note: str, potential_v: float | None) -> str:
+    wl = scan.wavelength
+    rad = (
+        f"{wl.radiation} Kα1 {wl.ka1:.6f} Å ({wl.source})" if wl.known and wl.ka1 is not None
+        else "<span style='color:#b91c1c;'>wavelength unknown</span>"
+    )  # fmt: skip
+    bits = [scan.scan_type, scan.batch or "no batch", scan.sample_name or "", rad]
+    if scan.acquired_at:
+        bits.append(scan.acquired_at.replace("T", " "))
+    if potential_v is not None:
+        bits.append(f"E = {potential_v:.3f} V")
+    meta = " · ".join(b if b.startswith("<span") else html.escape(b) for b in bits if b)
+    tip = html.escape(potential_note, quote=True)
+    return (
+        f"<div class='kabal-xrd-header' title='{tip}'><span style='font-size:16px; font-weight:600; color:#1c1d1f;'>{html.escape(scan.name)}</span>"
+        f" <span style='color:#6b6e74; font-size:12px;'>{html.escape(scan.scan_id)}</span>"
+        f"<div style='font-size:13px; color:#475569; margin-top:2px;'>{meta}</div></div>"
+    )
+
+
+def no_wavelength_html() -> str:
+    return (
+        "<div class='kabal-xrd-nowl' style='background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:8px 12px; border-radius:6px; "
+        "font-size:13px;'><b>No X-ray wavelength for this scan.</b> Only the 2θ axis is available; the d and Q axes, Kα2 removal, "
+        "Scherrer sizes and phase matching are disabled. Choose the radiation below (Scan properties).</div>"
+    )
+
+
+def peak_table_html(fits: list[pk.PeakFit], wl: Wavelength, scherrer: tuple[float, float] | None) -> str:
+    """HTML table of the fitted reflections. ``scherrer`` = (K, instrumental FWHM) when both are given by the user."""
+    if not fits:
+        return "<div style='color:#64748b; font-size:13px;'>No reflections found with these settings.</div>"
+    head = ["#", "2θ (°)", "d (Å)", "FWHM (°)", "η", "Area (counts·°)", "Height", "Flags"]
+    if scherrer is not None:
+        head.insert(4, "Size τ (Å) — approximate")
+    rows = []
+    for i, f in enumerate(fits, start=1):
+        d = float(wl.ka1 / (2.0 * np.sin(np.radians(f.position) / 2.0))) if wl.known and np.isfinite(f.position) else None  # type: ignore[operator]
+        size = ""
+        if scherrer is not None:
+            try:
+                r = pk.scherrer(f.fwhm, f.position, wl, scherrer[0], scherrer[1])
+                size = f"{r.size_A:.0f}" if r.size_A is not None else "not broader than instrument"
+            except ValueError as exc:
+                size = html.escape(str(exc))
+        cells = [
+            str(i), _pm(f.position, f.position_err, 3), f"{d:.4f}" if d is not None else "—", _pm(f.fwhm, f.fwhm_err, 3),
+            _pm(f.eta, f.eta_err, 2), _pm(f.area, f.area_err, 1), f"{f.height:.4g}" if np.isfinite(f.height) else "—", html.escape(", ".join(f.flags)),
+        ]  # fmt: skip
+        if scherrer is not None:
+            cells.insert(4, size)
+        rows.append("<tr>" + "".join(f"<td style='padding:3px 8px; text-align:right;'>{c}</td>" for c in cells) + "</tr>")
+    th = "".join(f"<th style='padding:3px 8px; text-align:right; border-bottom:1px solid #cbd5e1;'>{h}</th>" for h in head)
+    return (
+        "<table class='kabal-xrd-peak-table' style='border-collapse:collapse; font-size:12.5px;'>"
+        f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
+def _pm(v: float, e: float, nd: int) -> str:
+    if not np.isfinite(v):
+        return "—"
+    return f"{v:.{nd}f} ± {e:.{nd}f}" if np.isfinite(e) else f"{v:.{nd}f}"
+
+
+class XrdScanView:
+    """The open scan: header, properties, processing and the four tabs."""
+
+    TABS: ClassVar[list[str]] = ["Pattern", "Baseline", "Peaks", "Phases"]
+
+    def __init__(self, ctx: XrdContext) -> None:
+        self.ctx = ctx
+        self.scan_id: str | None = None
+        self.scan: XrdScan | None = None
+        self.processing = ProcessingParams()
+        self.axis = "2theta"
+        self.fits: list[pk.PeakFit] = []
+        self._loading = False
+        self._relayout_seen: dict[str, Any] = {}
+        self._build()
+
+    # ------------------------------------------------------------------------------------------------------------ build
+
+    def _build(self) -> None:
+        self.header = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width")
+        self.nowl = pn.pane.HTML(no_wavelength_html(), visible=False, margin=(0, 0, 6, 0), sizing_mode="stretch_width")
+        self.set_cu = pn.widgets.Button(name="Set Cu Kα", width=100, visible=False, margin=(0, 4), css_classes=["kabal-xrd-set-cu"])
+        self.set_mo = pn.widgets.Button(name="Set Mo Kα", width=100, visible=False, margin=(0, 4), css_classes=["kabal-xrd-set-mo"])
+        self.set_cu.on_click(lambda _e: self._quick_radiation("Cu"))
+        self.set_mo.on_click(lambda _e: self._quick_radiation("Mo"))
+
+        # shared toolbar
+        self.axis_sel = pn.widgets.Select(name="x axis", options=AXIS_OPTIONS, value="2theta", width=120, margin=(0, 6), css_classes=["kabal-xrd-axis"])
+        self.log_y = pn.widgets.Checkbox(name="log y", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-logy"])
+        self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-grid"])
+        self.navigator = WindowNavigator(self._on_window_changed)
+        self.export_pattern = pn.widgets.FileDownload(
+            callback=self._pattern_csv, filename="xrd_pattern.csv", label="Export pattern CSV", button_type="default", width=150,
+            margin=(18, 6, 0, 6), css_classes=["kabal-xrd-export-pattern"],
+        )  # fmt: skip
+        self.star = StarButton(self._star_spec, self.ctx.get_hooks)
+        self.star.widget.margin = (18, 6, 0, 6)
+        for w in (self.axis_sel, self.log_y, self.grid):
+            w.param.watch(self._display_changed, "value")
+        self.toolbar = pn.Row(
+            self.axis_sel, self.log_y, self.grid, self.navigator.row, self.export_pattern, self.star.widget,
+            margin=(0, 0, 4, 0), css_classes=["kabal-xrd-toolbar"],
+        )  # fmt: skip
+
+        # processing
+        self.proc = ProcessingControls(self._processing_changed)
+        # properties
+        self._build_properties()
+        # tabs
+        self._build_pattern_tab()
+        self._build_baseline_tab()
+        self._build_peaks_tab()
+        self._build_phases_tab()
+        self.tabs = pn.Tabs(
+            ("Pattern", self.pattern_tab), ("Baseline", self.baseline_tab), ("Peaks", self.peaks_tab), ("Phases", self.phases_tab),
+            dynamic=True, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-tabs"],
+        )  # fmt: skip
+        self.tabs.param.watch(self._tab_changed, "active")
+
+        side = pn.Column(
+            pn.Card(self.props_box, title="Scan properties", collapsed=True, margin=(0, 0, 6, 0), width=340, css_classes=["kabal-xrd-props-card"]),
+            pn.Card(self.proc.box, title="Processing", collapsed=False, margin=(0, 0, 6, 0), width=340, css_classes=["kabal-xrd-proc-card"]),
+            width=350, margin=(0, 12, 0, 0),
+        )  # fmt: skip
+        main = pn.Column(self.toolbar, self.tabs, sizing_mode="stretch_width", margin=0)
+        self._panel = pn.Column(
+            self.header, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0),
+            pn.Row(side, main, sizing_mode="stretch_width", margin=0),
+            sizing_mode="stretch_width", margin=(8, 12), css_classes=["kabal-xrd-scan-view"],
+        )  # fmt: skip
+
+    def _build_properties(self) -> None:
+        w = {"margin": (2, 6), "width": 300}
+        self.p_name = pn.widgets.TextInput(name="Name", **w)
+        self.p_batch = pn.widgets.TextInput(name="Batch", **w)
+        self.p_sample = pn.widgets.TextInput(name="Sample / cell", **w)
+        self.p_type = pn.widgets.Select(name="Scan type", options=list(SCAN_TYPES), **w)
+        self.p_exp = pn.widgets.Select(name="Linked experiment (optional)", options={"(none)": ""}, **w)
+        self.p_pot = pn.widgets.FloatInput(name="Potential E (V), blank = from cycling", value=None, step=0.01, **w)
+        self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
+        self.p_time = pn.widgets.TextInput(name="Timestamp (YYYY-MM-DDTHH:MM:SS)", **w)
+        self.p_geom = pn.widgets.Select(name="Geometry", options=list(GEOMETRIES), **w)
+        self.p_rad = pn.widgets.Select(name="Radiation", options=RADIATION_OPTIONS, value="unknown", **w)
+        self.p_ka1 = pn.widgets.FloatInput(name="λ Kα1 (Å)", value=None, step=0.0001, width=145, margin=(2, 6))
+        self.p_ka2 = pn.widgets.FloatInput(name="λ Kα2 (Å)", value=None, step=0.0001, width=145, margin=(2, 6))
+        self.p_ratio = pn.widgets.FloatInput(name="Kα2/Kα1 ratio", value=None, start=0, end=1, step=0.05, width=300, margin=(2, 6))
+        self.p_wl_src = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px", "color": "#64748b"})
+        self.p_notes = pn.widgets.TextAreaInput(name="Notes", height=70, **w)
+        self.p_save = pn.widgets.Button(name="Save properties", button_type="primary", width=140, margin=(6, 6), css_classes=["kabal-xrd-save-props"])
+        self.p_delete = pn.widgets.Button(name="Delete scan…", button_type="default", width=120, margin=(6, 6), css_classes=["kabal-xrd-delete"])
+        self.p_confirm = pn.widgets.Button(name="Confirm delete", button_type="danger", width=130, visible=False, margin=(6, 6), css_classes=["kabal-xrd-confirm-delete"])
+        self.p_msg = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px"})
+        self.p_rad.param.watch(self._rad_changed, "value")
+        self.p_save.on_click(lambda _e: self._save_properties())
+        self.p_delete.on_click(lambda _e: self._ask_delete())
+        self.p_confirm.on_click(lambda _e: self._do_delete())
+        self.props_box = pn.Column(
+            self.p_name, self.p_batch, self.p_sample, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom,
+            self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
+            pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, width=330,
+        )  # fmt: skip
+
+    def _build_pattern_tab(self) -> None:
+        self.show_peaks = pn.widgets.Checkbox(name="Mark peaks", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-showpeaks"])
+        self.show_raw = pn.widgets.Checkbox(name="Show unprocessed", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-showraw"])
+        self.prominence = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=1.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
+        self.min_dist = pn.widgets.FloatInput(name="Min. distance (°)", value=xr.DEFAULT_PEAK_MIN_DISTANCE, start=0.01, end=20.0, step=0.05, width=130, margin=(0, 6))
+        for wd in (self.show_peaks, self.show_raw, self.prominence, self.min_dist):
+            wd.param.watch(self._display_changed, "value")
+        self.pattern_plot = plot_pane()
+        self.pattern_plot.param.watch(self._relayout, "relayout_data")
+        self.pattern_notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"])
+        self.pattern_tab = pn.Column(
+            pn.Row(self.show_peaks, self.prominence, self.min_dist, self.show_raw, margin=0), self.pattern_plot, self.pattern_notes,
+            sizing_mode="stretch_width", margin=0,
+        )  # fmt: skip
+
+    def _build_baseline_tab(self) -> None:
+        self.bl_use_poly = pn.widgets.Checkbox(name="Polynomial", value=True, margin=(22, 6, 0, 6))
+        self.bl_use_snip = pn.widgets.Checkbox(name="SNIP", value=True, margin=(22, 6, 0, 6))
+        self.bl_use_arpls = pn.widgets.Checkbox(name="arPLS", value=True, margin=(22, 6, 0, 6))
+        self.bl_poly_order = pn.widgets.IntInput(name="Order", value=3, start=0, end=10, width=80, margin=(0, 6))
+        self.bl_snip_iter = pn.widgets.IntInput(name="Iterations", value=60, start=1, end=2000, width=100, margin=(0, 6))
+        self.bl_arpls_lam = pn.widgets.FloatInput(name="λ", value=1e5, start=1e-6, width=100, margin=(0, 6))
+        self.bl_arpls_ratio = pn.widgets.FloatInput(name="ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=90, margin=(0, 6))
+        for wd in (self.bl_use_poly, self.bl_use_snip, self.bl_use_arpls, self.bl_poly_order, self.bl_snip_iter, self.bl_arpls_lam, self.bl_arpls_ratio):
+            wd.param.watch(self._display_changed, "value")
+        self.bl_apply_poly = pn.widgets.Button(name="Use polynomial", width=130, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-poly"])
+        self.bl_apply_snip = pn.widgets.Button(name="Use SNIP", width=100, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-snip"])
+        self.bl_apply_arpls = pn.widgets.Button(name="Use arPLS", width=100, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-arpls"])
+        self.bl_apply_poly.on_click(lambda _e: self._use_baseline(self._candidates()["Polynomial"]))
+        self.bl_apply_snip.on_click(lambda _e: self._use_baseline(self._candidates()["SNIP"]))
+        self.bl_apply_arpls.on_click(lambda _e: self._use_baseline(self._candidates()["arPLS"]))
+        self.baseline_plot = plot_pane(PLOT_HEIGHT + 60)
+        self.baseline_notes = pn.pane.HTML("", margin=0)
+        self.baseline_tab = pn.Column(
+            pn.Row(self.bl_use_poly, self.bl_poly_order, self.bl_apply_poly, self.bl_use_snip, self.bl_snip_iter, self.bl_apply_snip,
+                   self.bl_use_arpls, self.bl_arpls_lam, self.bl_arpls_ratio, self.bl_apply_arpls, margin=0, css_classes=["kabal-xrd-bl-controls"]),
+            self.baseline_plot, self.baseline_notes, sizing_mode="stretch_width", margin=0,
+        )  # fmt: skip
+
+    def _build_peaks_tab(self) -> None:
+        self.pk_prom = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=1.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
+        self.pk_dist = pn.widgets.FloatInput(name="Min. distance (°)", value=xr.DEFAULT_PEAK_MIN_DISTANCE, start=0.01, end=20.0, step=0.05, width=130, margin=(0, 6))
+        self.pk_window = pn.widgets.FloatInput(name="Fit window (°)", value=xr.DEFAULT_FIT_WINDOW, start=0.1, end=20.0, step=0.1, width=110, margin=(0, 6))
+        self.pk_mode = pn.widgets.Select(name="Fit", options=FIT_MODES, value="window", width=250, margin=(0, 6))
+        self.pk_k = pn.widgets.FloatInput(name="Scherrer K (yours)", value=None, start=0.1, end=2.0, step=0.01, width=130, margin=(0, 6), css_classes=["kabal-xrd-scherrer-k"])
+        self.pk_inst = pn.widgets.FloatInput(name="Instrumental FWHM (°)", value=None, start=0.0, end=5.0, step=0.01, width=160, margin=(0, 6), css_classes=["kabal-xrd-scherrer-inst"])
+        self.pk_std = pn.widgets.Select(name="…or fit a standard scan", options={"(none)": ""}, width=240, margin=(0, 6))
+        self.pk_std_btn = pn.widgets.Button(name="Use standard", width=110, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-standard"])
+        self.pk_std_btn.on_click(lambda _e: self._use_standard())
+        self.pk_export = pn.widgets.FileDownload(callback=self._peaks_csv, filename="xrd_peaks.csv", label="Export peak table CSV", button_type="default",
+                                                 width=170, margin=(18, 6, 0, 6), css_classes=["kabal-xrd-export-peaks"])  # fmt: skip
+        for wd in (self.pk_prom, self.pk_dist, self.pk_window, self.pk_mode, self.pk_k, self.pk_inst):
+            wd.param.watch(self._display_changed, "value")
+        self.peaks_plot = plot_pane(PLOT_HEIGHT - 80)
+        self.peaks_table = pn.pane.HTML("", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-peaks-table"])
+        self.peaks_notes = pn.pane.HTML("", margin=0)
+        self.peaks_tab = pn.Column(
+            pn.Row(self.pk_prom, self.pk_dist, self.pk_window, self.pk_mode, self.pk_export, margin=0),
+            pn.Row(self.pk_k, self.pk_inst, self.pk_std, self.pk_std_btn, margin=0),
+            self.peaks_plot, self.peaks_table, self.peaks_notes, sizing_mode="stretch_width", margin=0,
+        )  # fmt: skip
+
+    def _build_phases_tab(self) -> None:
+        self.ph_refs = pn.widgets.CheckBoxGroup(name="Reference phases to overlay and rank", options={}, value=[], margin=(2, 6), css_classes=["kabal-xrd-refs"])
+        self.ph_mode = pn.widgets.Select(name="Tolerance in", options=MATCH_MODES, value="2theta", width=130, margin=(0, 6))
+        self.ph_tol = pn.widgets.FloatInput(name="Tolerance", value=0.1, start=0.001, end=5.0, step=0.01, width=100, margin=(0, 6))
+        self.ph_strong = pn.widgets.FloatInput(name="Strong peak ≥ (% of max)", value=10.0, start=0.0, end=100.0, step=1.0, width=170, margin=(0, 6))
+        self.ph_file = pn.widgets.FileInput(accept=".cif,.csv,.txt,.dat,.xy", multiple=False, margin=(2, 6), css_classes=["kabal-xrd-ref-file"])
+        self.ph_name = pn.widgets.TextInput(name="Name of the new reference", width=220, margin=(0, 6))
+        self.ph_add = pn.widgets.Button(name="Add to library", width=120, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-ref-add"])
+        self.ph_del = pn.widgets.Button(name="Delete ticked", width=120, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-ref-del"])
+        self.ph_add.on_click(lambda _e: self._add_reference())
+        self.ph_del.on_click(lambda _e: self._delete_references())
+        for wd in (self.ph_refs, self.ph_mode, self.ph_tol, self.ph_strong):
+            wd.param.watch(self._display_changed, "value")
+        self.ph_info = pn.pane.HTML("", margin=(4, 6), css_classes=["kabal-xrd-ph-info"])
+        self.phases_plot = plot_pane(PLOT_HEIGHT - 40)
+        self.ph_table = pn.pane.HTML("", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-candidates"])
+        self.phases_tab = pn.Column(
+            pn.pane.HTML(
+                "<div style='font-size:12px; color:#64748b;'>Candidates are ranked by the fraction of their strong reference peaks that coincide with a "
+                "fitted/detected peak of this scan. A high score is a hint to check, not an identification.</div>", margin=(0, 6, 4, 6),
+            ),
+            pn.Row(self.ph_refs, pn.Column(pn.Row(self.ph_mode, self.ph_tol, self.ph_strong, margin=0),
+                                           pn.Row(self.ph_file, self.ph_name, self.ph_add, self.ph_del, margin=0), self.ph_info, margin=0), margin=0),
+            self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
+        )  # fmt: skip
+
+    # --------------------------------------------------------------------------------------------------------- public
+
+    def panel(self) -> pn.Column:
+        return self._panel
+
+    @property
+    def svc(self) -> XrdService | None:
+        return self.ctx.get_service()
+
+    def show_scan(self, scan_id: str | None) -> None:
+        """Open a scan (or the empty state when ``scan_id`` is None / gone)."""
+        svc = self.svc
+        scan = svc.store.get_scan(scan_id) if (svc and scan_id) else None
+        if scan is None:
+            self.scan_id, self.scan = None, None
+            self.header.object = "<div style='color:#64748b;'>No XRD scan selected. Choose one in the Library or import scans.</div>"
+            for pane in (self.pattern_plot, self.baseline_plot, self.peaks_plot, self.phases_plot):
+                pane.object = None
+            return
+        self._loading = True
+        try:
+            self.scan_id, self.scan = scan.scan_id, scan
+            self.processing = scan.processing
+            self.fits = []
+            self.navigator.reset()
+            self._load_widgets(scan)
+        finally:
+            self._loading = False
+        self._render_active()
+
+    def refresh(self) -> None:
+        """Reload the open scan from the project (after an import, edit or delete elsewhere)."""
+        self.show_scan(self.scan_id)
+
+    # ----------------------------------------------------------------------------------------------------- loading
+
+    def _load_widgets(self, scan: XrdScan) -> None:
+        svc = self.svc
+        assert svc is not None
+        pot = svc.potential(scan)
+        self.header.object = scan_header_html(scan, pot.note, pot.value_V)
+        has_wl = scan.has_wavelength
+        self.nowl.visible = self.set_cu.visible = self.set_mo.visible = not has_wl
+        # axes
+        self.axis_sel.options = AXIS_OPTIONS if has_wl else {"2θ": "2theta"}
+        if not has_wl:
+            self.axis_sel.value = "2theta"
+        self.axis = self.axis_sel.value
+        tt = svc.store.get_points(scan.scan_id)[0]
+        self.navigator.set_range(float(tt[0]), float(tt[-1]))
+        self.export_pattern.filename = f"{scan.scan_id}_{scan.name}.csv".replace(" ", "_")
+        self.pk_export.filename = f"{scan.scan_id}_{scan.name}_peaks.csv".replace(" ", "_")
+        # processing controls
+        others = [s for s in svc.store.list_scans() if s.scan_id != scan.scan_id]
+        self.proc.set_background_options(others)
+        self.proc.set_params(self.processing)
+        self.proc.strip.disabled = not (has_wl and scan.wavelength_ka2_A)
+        self.proc.strip.description = "" if not self.proc.strip.disabled else "Kα2 removal needs λ(Kα1) and λ(Kα2): set the radiation first"
+        # properties
+        self.p_name.value = scan.name
+        self.p_batch.value = scan.batch or ""
+        self.p_sample.value = scan.sample_name or ""
+        self.p_type.value = scan.scan_type
+        exps = svc.catalog.search_experiments()
+        self.p_exp.options = {"(none)": ""} | {f"{format_base_experiment_label(e)} ({e['experiment_id']})": e["experiment_id"] for e in exps}
+        self.p_exp.value = scan.experiment_id or ""
+        self.p_pot.value = scan.potential_V
+        self.p_ref.value = scan.reference_electrode or ""
+        self.p_time.value = scan.acquired_at or ""
+        self.p_geom.value = scan.geometry or "unknown"
+        self.p_notes.value = scan.notes or ""
+        wl = scan.wavelength
+        self.p_rad.value = wl.radiation if wl.known and wl.radiation in RADIATIONS else ("custom" if wl.known else "unknown")
+        self.p_ka1.value, self.p_ka2.value, self.p_ratio.value = wl.ka1, wl.ka2, wl.ratio
+        self._rad_changed(None)
+        self.p_wl_src.object = f"wavelength source: {wl.source}" + (f" · ratio source: {wl.ratio_source}" if wl.ratio is not None else "")
+        self.p_msg.object = ""
+        self.p_confirm.visible = False
+        # standard scans / references
+        self.pk_std.options = {"(none)": ""} | {f"{s.name} ({s.scan_id})": s.scan_id for s in others}
+        self._load_references()
+        self.star.refresh()
+
+    def _load_references(self) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        refs = svc.store.list_references()
+        keep = [v for v in self.ph_refs.value if v in {r.ref_id for r in refs}]
+        self._loading = True
+        try:
+            self.ph_refs.options = {f"{r.name} ({'CIF' if r.source == 'cif' else 'peak list'})": r.ref_id for r in refs}
+            self.ph_refs.value = keep
+        finally:
+            self._loading = False
+        notes = []
+        if not ph.cif_available():
+            notes.append("CIF files need the optional 'gemmi' package (install Kabal with the 'xrd' extra); peak lists (CSV: d, I) work without it.")
+        if not refs:
+            notes.append("The library is empty: add a CIF or a peak list below.")
+        self.ph_info.object = f"<div style='font-size:12px; color:#9a3412;'>{'<br>'.join(html.escape(n) for n in notes)}</div>" if notes else ""
+
+    # ------------------------------------------------------------------------------------------------------ callbacks
+
+    def _tab_changed(self, _event: Any) -> None:
+        self._render_active()
+
+    def _display_changed(self, event: Any) -> None:
+        if self._loading:
+            return
+        if event.obj is self.axis_sel:
+            self.axis = self.axis_sel.value
+        self._render_active()
+
+    def _on_window_changed(self) -> None:
+        if not self._loading:
+            self._render_active()
+
+    def _processing_changed(self, params: ProcessingParams) -> None:
+        if self._loading or self.scan_id is None or self.svc is None:
+            return
+        try:
+            self.svc.store.set_processing(self.scan_id, params)
+        except (XrdStoreError, ValueError) as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.processing = params
+        self.fits = []
+        self._render_active()
+
+    def _use_baseline(self, params: ProcessingParams) -> None:
+        """Make a compared baseline the scan's baseline (keeps the other processing settings)."""
+        from dataclasses import replace
+
+        self.proc.set_params(replace(self.processing, baseline=params.baseline, poly_order=params.poly_order,
+                                     poly_iterations=params.poly_iterations, snip_iterations=params.snip_iterations,
+                                     arpls_lambda=params.arpls_lambda, arpls_ratio=params.arpls_ratio))  # fmt: skip
+        self._processing_changed(self.proc.read())
+
+    def _relayout(self, event: Any) -> None:
+        data = event.new or {}
+        keys = [k for k in data if k.startswith("xaxis") and k.endswith(".range[0]")]
+        if not keys or self.scan is None:
+            return
+        base = keys[0][: -len("[0]")]
+        lo, hi = data.get(f"{base}[0]"), data.get(f"{base}[1]")
+        if lo is None or hi is None:
+            return
+        self.navigator.set_from_axis(lo, hi, self.axis, self.scan.wavelength)
+
+    # -------------------------------------------------------------------------------------------------------- render
+
+    def _render_active(self) -> None:
+        if self.scan_id is None or self._loading or self.svc is None:
+            return
+        try:
+            tab = self.TABS[self.tabs.active or 0]
+            {"Pattern": self._render_pattern, "Baseline": self._render_baseline, "Peaks": self._render_peaks, "Phases": self._render_phases}[tab]()
+            self.star.refresh()
+        except Exception as exc:
+            logger.exception("Could not draw the XRD view")
+            self.ctx.notify("error", f"Could not draw the pattern: {exc}")
+
+    def _common(self) -> dict[str, Any]:
+        return {"axis": self.axis, "window": self.navigator.window, "show_grid": bool(self.grid.value)}
+
+    def _render_pattern(self) -> None:
+        out = xr.figure_pattern(
+            self.svc, self.scan_id, self.processing, self.axis, self.navigator.window, bool(self.log_y.value), bool(self.show_peaks.value),
+            float(self.prominence.value or 1.0) / 100.0, float(self.min_dist.value or xr.DEFAULT_PEAK_MIN_DISTANCE), [], bool(self.show_raw.value),
+            bool(self.grid.value),
+        )  # fmt: skip
+        self.pattern_plot.object = out.figure
+        n = len(out.peaks)
+        self.pattern_notes.object = notes_html(out.notes) + (
+            f"<div style='font-size:12px; color:#475569;'>{n} peak(s) marked.</div>" if self.show_peaks.value and n else ""
+        )
+
+    def _candidates(self) -> dict[str, ProcessingParams]:
+        base = self.processing
+        return {
+            "Polynomial": ProcessingParams(**{**_flat(base), "baseline": "poly", "poly_order": int(self.bl_poly_order.value or 3)}),
+            "SNIP": ProcessingParams(**{**_flat(base), "baseline": "snip", "snip_iterations": int(self.bl_snip_iter.value or 60)}),
+            "arPLS": ProcessingParams(**{**_flat(base), "baseline": "arpls", "arpls_lambda": float(self.bl_arpls_lam.value or 1e5),
+                                         "arpls_ratio": float(self.bl_arpls_ratio.value or 1e-3)}),
+        }  # fmt: skip
+
+    def _render_baseline(self) -> None:
+        cands = self._candidates()
+        chosen = {
+            label: prm for label, prm, use in
+            (("Polynomial", cands["Polynomial"], self.bl_use_poly.value), ("SNIP", cands["SNIP"], self.bl_use_snip.value),
+             ("arPLS", cands["arPLS"], self.bl_use_arpls.value)) if use
+        }  # fmt: skip
+        out = xr.figure_baseline(self.svc, self.scan_id, self.processing, chosen, self.axis, self.navigator.window, bool(self.grid.value))
+        self.baseline_plot.object = out.figure
+        self.baseline_notes.object = notes_html(out.notes)
+
+    def _scherrer_cfg(self) -> tuple[float, float] | None:
+        if self.scan is None or not self.scan.has_wavelength:
+            return None
+        k, inst = self.pk_k.value, self.pk_inst.value
+        return (float(k), float(inst)) if k and inst is not None else None
+
+    def _render_peaks(self) -> None:
+        scan = self.scan
+        assert scan is not None
+        self.pk_k.disabled = self.pk_inst.disabled = self.pk_std.disabled = self.pk_std_btn.disabled = not scan.has_wavelength
+        out = xr.figure_peaks(
+            self.svc, self.scan_id, self.processing, float(self.pk_prom.value or 1.0) / 100.0, float(self.pk_dist.value or 0.2),
+            float(self.pk_window.value or 1.0), self.pk_mode.value, self.axis, self.navigator.window, bool(self.grid.value),
+        )  # fmt: skip
+        self.fits = out.fits
+        self.peaks_plot.object = out.figure
+        notes = list(out.notes)
+        if not scan.has_wavelength:
+            notes.append("Scherrer sizes need the X-ray wavelength.")
+        elif self._scherrer_cfg() is None:
+            notes.append("Scherrer sizes appear when you enter your shape factor K and the instrumental FWHM; they are approximate (strain is ignored).")
+        self.peaks_table.object = peak_table_html(out.fits, scan.wavelength, self._scherrer_cfg())
+        self.peaks_notes.object = notes_html(notes)
+
+    def _selected_refs(self) -> list[str]:
+        return list(self.ph_refs.value)
+
+    def _render_phases(self) -> None:
+        scan = self.scan
+        assert scan is not None and self.svc is not None
+        self._load_references()
+        if not scan.has_wavelength:
+            self.phases_plot.object = xp.message_figure("Phase matching needs the X-ray wavelength of this scan.")
+            self.ph_table.object = ""
+            return
+        refs = self._selected_refs()
+        out = xr.figure_pattern(
+            self.svc, self.scan_id, self.processing, self.axis, self.navigator.window, bool(self.log_y.value), True,
+            float(self.prominence.value or 1.0) / 100.0, float(self.min_dist.value or 0.2), refs, False, bool(self.grid.value),
+        )  # fmt: skip
+        self.phases_plot.object = out.figure
+        rows = self._rank_candidates(out.peaks)
+        if rows is None:
+            self.ph_table.object = ""
+            return
+        if not rows:
+            self.ph_table.object = "<div style='color:#64748b; font-size:13px;'>Tick reference phases on the left to rank them against this scan.</div>"
+            return
+        head = list(rows[0])
+        th = "".join(f"<th style='padding:3px 8px; text-align:left; border-bottom:1px solid #cbd5e1;'>{h}</th>" for h in head)
+        body = "".join("<tr>" + "".join(f"<td style='padding:3px 8px;'>{html.escape(str(r[h]))}</td>" for h in head) + "</tr>" for r in rows)
+        self.ph_table.object = (
+            f"<table class='kabal-xrd-candidate-table' style='border-collapse:collapse; font-size:12.5px;'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>"
+            + notes_html(out.notes)
+        )  # fmt: skip
+
+    def _rank_candidates(self, detected: list[pk.DetectedPeak]) -> list[dict[str, Any]] | None:
+        svc, scan = self.svc, self.scan
+        assert svc is not None and scan is not None
+        refs = self._selected_refs()
+        if not refs:
+            return []
+        tt, _y, _ = svc.store.get_points(scan.scan_id)
+        observed = [d.two_theta for d in detected]
+        results = []
+        for rid in refs:
+            try:
+                stick = svc.stick(rid, scan.wavelength, (float(tt[0]), float(tt[-1])))
+            except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the others
+                self.ctx.notify("warning", f"Reference {rid} could not be evaluated: {exc}")
+                continue
+            results.append(
+                ph.match_phase(
+                    observed, stick, (float(tt[0]), float(tt[-1])), float(self.ph_tol.value or 0.1), self.ph_mode.value,
+                    float(self.ph_strong.value or 10.0),
+                )
+            )
+        return xp.match_table_rows(ph.rank_candidates(results))
+
+    # ---------------------------------------------------------------------------------------------- spec for the star
+
+    def _star_spec(self, with_provenance: bool) -> Any:
+        from kabal.ui.spec_capture import SpecCaptureError
+
+        if self.scan_id is None or self.svc is None:
+            raise SpecCaptureError("Open an XRD scan first.")
+        tab = self.TABS[self.tabs.active or 0]
+        display: dict[str, Any] = {
+            "axis": self.axis, "window": self.navigator.window, "log_y": bool(self.log_y.value), "show_grid": bool(self.grid.value),
+            "show_peaks": bool(self.show_peaks.value) or tab in ("Peaks", "Phases"),
+            "peak_prominence": float(self.prominence.value or 1.0) / 100.0, "peak_min_distance": float(self.min_dist.value or 0.2),
+            "references": self._selected_refs() if tab == "Phases" else [], "show_raw": bool(self.show_raw.value),
+        }  # fmt: skip
+        try:
+            return xr.make_spec(self.svc, "xrd_pattern", [self.scan_id], self.processing, display, with_provenance=with_provenance)
+        except ValueError as exc:
+            raise SpecCaptureError(str(exc)) from exc
+
+    # ---------------------------------------------------------------------------------------------------- exports
+
+    def _pattern_csv(self) -> io.StringIO:
+        if self.scan_id is None or self.svc is None:
+            return io.StringIO("")
+        return io.StringIO(self.svc.export_pattern_csv(self.scan_id, self.processing))
+
+    def _peaks_csv(self) -> io.StringIO:
+        if self.scan_id is None or self.svc is None:
+            return io.StringIO("")
+        if not self.fits:
+            self._render_peaks()
+        setting = f"window {self.pk_window.value} deg, mode {self.pk_mode.value}, prominence {self.pk_prom.value} %, min distance {self.pk_dist.value} deg"
+        return io.StringIO(self.svc.export_peaks_csv(self.scan_id, self.fits, setting, self.processing))
+
+    # --------------------------------------------------------------------------------------------- properties actions
+
+    def _rad_changed(self, _event: Any) -> None:
+        custom = self.p_rad.value == "custom"
+        self.p_ka1.visible = self.p_ka2.visible = custom
+        self.p_ratio.visible = self.p_rad.value != "unknown"
+
+    def _quick_radiation(self, name: str) -> None:
+        if self.scan_id is None or self.svc is None:
+            return
+        try:
+            self.svc.store.set_wavelength([self.scan_id], Wavelength.from_radiation(name))
+            self.svc.clear_cache()
+        except XrdStoreError as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.ctx.library_changed()
+        self.refresh()
+
+    def _save_properties(self) -> None:
+        if self.scan_id is None or self.svc is None:
+            return
+        store = self.svc.store
+        try:
+            store.update_scan(
+                self.scan_id, name=self.p_name.value, batch=self.p_batch.value, sample_name=self.p_sample.value, scan_type=self.p_type.value,
+                experiment_id=self.p_exp.value, potential_V=self.p_pot.value, reference_electrode=self.p_ref.value,
+                acquired_at=self.p_time.value, geometry=self.p_geom.value, notes=self.p_notes.value,
+            )  # fmt: skip
+            rad = self.p_rad.value
+            ratio = self.p_ratio.value
+            if rad == "unknown":
+                store.clear_wavelength([self.scan_id])
+            elif rad == "custom":
+                if not self.p_ka1.value:
+                    raise XrdStoreError("Enter λ Kα1 (Å) for a custom radiation.")
+                store.set_wavelength([self.scan_id], Wavelength(self.p_ka1.value, self.p_ka2.value or None, ratio, "user", "user" if ratio is not None else "none"))
+            else:
+                cur = store.require_scan(self.scan_id).wavelength
+                keep = cur.known and cur.radiation == rad and cur.source == "file" and ratio in (None, cur.ratio)
+                if not keep:
+                    store.set_wavelength([self.scan_id], Wavelength.from_radiation(rad, "user", ratio))
+            self.svc.clear_cache()
+        except (XrdStoreError, ValueError) as exc:
+            self.p_msg.object = f"<span style='color:#b91c1c;'>{html.escape(str(exc))}</span>"
+            self.ctx.notify("error", str(exc))
+            return
+        self.p_msg.object = "<span style='color:#15803d;'>Saved.</span>"
+        self.ctx.library_changed()
+        self.refresh()
+        self.p_msg.object = "<span style='color:#15803d;'>Saved.</span>"
+
+    def _ask_delete(self) -> None:
+        self.p_confirm.visible = True
+        self.p_msg.object = "<span style='color:#9a3412;'>This removes the scan and its data from the project (the file on disk is not touched).</span>"
+
+    def _do_delete(self) -> None:
+        if self.scan_id is None or self.svc is None:
+            return
+        sid = self.scan_id
+        self.svc.store.delete_scan(sid)
+        self.svc.clear_cache()
+        self.ctx.notify("success", f"Deleted scan {sid}.")
+        self.ctx.scan_deleted(sid)
+
+    # ------------------------------------------------------------------------------------------------ phases actions
+
+    def _use_standard(self) -> None:
+        sid = self.pk_std.value
+        if not sid or self.svc is None or self.fits is None:
+            self.ctx.notify("warning", "Choose a standard scan first.")
+            return
+        try:
+            near = self.fits[0].position if self.fits else float(self.navigator.window[0] if self.navigator.window else 30.0)
+            res = self.svc.pattern(sid, ProcessingParams(baseline="snip"))
+            width = pk.instrument_fwhm_from_standard(res.two_theta, res.corrected, near)
+        except (ValueError, XrdStoreError) as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.pk_inst.value = round(width, 4)
+
+    def _add_reference(self) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        if not self.ph_file.value:
+            self.ctx.notify("warning", "Choose a CIF or a peak-list file first.")
+            return
+        try:
+            filename = self.ph_file.filename or "reference"
+            text = bytes(self.ph_file.value).decode("utf-8", "replace")
+            is_cif = filename.lower().endswith(".cif") or "_cell_length_a" in text
+            name = (self.ph_name.value or "").strip() or filename.rsplit(".", 1)[0]
+            if is_cif:
+                ph.reference_from_cif(text, name)  # validates (raises CifUnavailableError / PhaseInputError)
+            else:
+                ph.parse_peak_list(text, name)
+            import hashlib
+
+            svc.store.add_reference(name, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest())
+        except (ph.PhaseInputError, ph.CifUnavailableError, XrdStoreError) as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.ph_name.value = ""
+        self.ctx.notify("success", f"Added reference '{name}' to the library.")
+        self._load_references()
+        self._render_active()
+
+    def _delete_references(self) -> None:
+        svc = self.svc
+        if svc is None or not self.ph_refs.value:
+            return
+        for rid in list(self.ph_refs.value):
+            svc.store.delete_reference(rid)
+        svc.clear_cache()
+        self._load_references()
+        self._render_active()
+
+
+def _flat(p: ProcessingParams) -> dict[str, Any]:
+    return {k: getattr(p, k) for k in ProcessingParams.__dataclass_fields__ if k != "extra"}
+
+
+__all__ = ["XrdContext", "XrdScanView", "peak_table_html", "plot_pane"]

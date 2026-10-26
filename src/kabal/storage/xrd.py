@@ -360,6 +360,22 @@ class XrdStore:
 
         self._tx(_do)
 
+    def clear_wavelength(self, scan_ids: list[str]) -> None:
+        """Forget the wavelength of scans (the radiation becomes unknown: 2θ display only)."""
+        for sid in scan_ids:
+            self.require_scan(sid)
+
+        def _do() -> None:
+            now = _now()
+            for sid in scan_ids:
+                self._con.execute(
+                    "UPDATE xrd_scans SET radiation = NULL, wavelength_ka1_A = NULL, wavelength_ka2_A = NULL, ka2_ka1_ratio = NULL, "
+                    "wavelength_source = 'none', ratio_source = 'none', updated_at = ? WHERE scan_id = ?",
+                    [now, sid],
+                )
+
+        self._tx(_do)
+
     def set_processing(self, scan_id: str, params: ProcessingParams) -> None:
         """Store processing parameters (validated; the stored points are untouched)."""
         self.require_scan(scan_id)

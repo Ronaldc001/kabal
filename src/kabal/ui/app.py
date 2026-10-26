@@ -54,6 +54,7 @@ from kabal.ui.dialogs import (
     DialogError,
     ask_import_files,
     ask_import_folder,
+    ask_import_xrd_files,
     ask_new_project_file,
     ask_open_project_file,
     ask_save_project_copy,
@@ -70,6 +71,8 @@ from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
 from kabal.ui.template import KabalTemplate
+from kabal.ui.xrd_import import XrdImportDialog
+from kabal.ui.xrd_workspace import XrdWorkspace
 
 pn.extension("plotly", "tabulator", notifications=True)
 pn.config.disconnect_notification = "Kabal disconnected after inactivity. Your data is saved."
@@ -183,6 +186,19 @@ class KabalApp:
         self.compare_view.dashboard_hooks = self._dashboard_hooks
         self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
         self.compare_view.edit_hooks = self.experiment_view.edit_hooks
+        self.xrd_workspace = XrdWorkspace(
+            get_hooks=lambda: self._dashboard_hooks,
+            notify=self._xrd_notify,
+            library_changed=self._xrd_library_changed,
+            scan_deleted=self._on_xrd_scan_deleted,
+            import_requested=self._trigger_import_xrd,
+        )
+        self._xrd_import = XrdImportDialog(
+            catalog_getter=lambda: self.catalog,
+            on_close=self._close_action_modal,
+            on_imported=self._on_xrd_imported,
+            notify=self._xrd_notify,
+        )
         self._add_dialog = AddToDashboardDialog(
             catalog_getter=lambda: self.catalog,
             on_close=self._close_action_modal,
@@ -198,6 +214,7 @@ class KabalApp:
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
+        self.sidebar.on_xrd_scan_selected = self._open_xrd_scan
         self.editor.on_change_callback = self._on_metadata_edited
         self.editor.on_delete_experiment_callback = self._confirm_delete_experiment
         self.editor.on_delete_dataset_callback = self._confirm_delete_dataset
@@ -522,6 +539,7 @@ class KabalApp:
         self.compare_view.load_eis_preferences()
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
         self.dashboard_view.set_catalog(self.catalog)
+        self.xrd_workspace.set_catalog(self.catalog)
         self._on_dashboards_changed()
 
         # Update header project title matching mockup 1 & 2
@@ -687,6 +705,12 @@ class KabalApp:
             self._end_edit_session()  # leaving for the Dashboard by the mode switch ends an edit
             self._show_in_canvas(self.dashboard_view.panel())
             self.dashboard_view.refresh()
+        elif new_mode == "XRD":
+            self.sidebar.set_checkboxes_visible(False)
+            self.properties_sidebar.panel().visible = False
+            self._end_edit_session()
+            self._show_in_canvas(self.xrd_workspace.panel())
+            self.xrd_workspace.activate()
         self._save_current_session()
 
     def _show_in_canvas(self, view_panel: Any) -> None:
@@ -850,6 +874,65 @@ class KabalApp:
             if self.sidebar.is_collapsed:
                 _safe_execute(lambda: self.sidebar.set_collapsed(False))
 
+    # ------------------------------------------------------------------------------------------------ XRD (Phase 11)
+
+    def _xrd_notify(self, level: str, message: str) -> None:
+        {"info": self.notify_info, "warning": self.notify_warning, "error": self.notify_error, "success": self.notify_success}.get(
+            level, self.notify_info
+        )(message)
+
+    def _xrd_library_changed(self) -> None:
+        """A scan was edited: its row in the Library follows."""
+        self.sidebar.rebuild_tree()
+
+    def _on_xrd_scan_deleted(self, scan_id: str) -> None:
+        if self.sidebar.active_xrd_scan_id == scan_id:
+            self.sidebar.active_xrd_scan_id = ""
+        self.sidebar.rebuild_tree()
+        self._save_current_session()
+
+    def _open_xrd_scan(self, scan_id: str) -> None:
+        """A scan row of the Library was clicked: show it in the XRD mode."""
+        self.sidebar.active_xrd_scan_id = scan_id
+        self.xrd_workspace.show_scan(scan_id)
+        if self.mode_switch.value != "XRD":
+            self.mode_switch.value = "XRD"
+        else:
+            self._save_current_session()
+
+    def _on_xrd_imported(self, scan_ids: list[str], _batch: str) -> None:
+        self.sidebar.rebuild_tree()
+        if scan_ids:
+            self._open_xrd_scan(scan_ids[0])
+
+    def _trigger_import_xrd(self) -> None:
+        """Import XRD scans: native file chooser, or the browser's file chooser in headless mode."""
+        if self.busy.is_busy:
+            return
+        if not self.db:
+            self.notify_warning("Please open or create a project first.")
+            return
+        try:
+            self._action_modal.clear()
+            if can_use_native_dialogs():
+                files = ask_import_xrd_files()
+                if not files:
+                    self._close_action_modal()
+                    return
+                self._xrd_import.open_for_files(files)
+            else:
+                self._xrd_import.open_browser_upload()
+            self._action_modal.extend([self._xrd_import.panel()])
+            self._open_action_modal()
+        except DialogError as e:
+            self._close_action_modal()
+            logger.exception("Dialog error during XRD file selection")
+            self.notify_error(f"Failed to select files: {e}")
+        except Exception as e:
+            self._close_action_modal()
+            logger.exception("Error starting the XRD import")
+            self.notify_error(f"Error opening XRD files: {e}")
+
     def _save_current_session(self) -> None:
         """Persist current UI session state."""
         try:
@@ -863,6 +946,7 @@ class KabalApp:
                 "last_project_path": db_path_str,
                 "active_experiment_id": self.sidebar.active_experiment_id or None,
                 "compared_experiment_ids": list(self.sidebar.compared_experiment_ids),
+                "active_xrd_scan_id": self.xrd_workspace.scan_view.scan_id,
                 "mode": str(mode_val).lower(),
                 "view_settings": {
                     "cycle_mode": getattr(self.experiment_view, "cycle_mode", "All"),
@@ -895,6 +979,7 @@ class KabalApp:
             mode = state.get("mode", "experiment")
             is_compare_mode = str(mode).lower() == "compare"
             is_dashboard_mode = str(mode).lower() == "dashboard"
+            is_xrd_mode = str(mode).lower() == "xrd"
 
             if is_compare_mode:
                 comp_ids = state.get("compared_experiment_ids", [])
@@ -910,6 +995,14 @@ class KabalApp:
                 self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
                 self.mode_switch.value = "Dashboard"
+            elif is_xrd_mode:
+                self.sidebar.clear_comparison()
+                self.sidebar.set_checkboxes_visible(False)
+                scan_id = state.get("active_xrd_scan_id")
+                if scan_id and self.catalog and self.xrd_workspace.service and self.xrd_workspace.service.store.get_scan(scan_id):
+                    self.sidebar.active_xrd_scan_id = scan_id
+                    self.xrd_workspace.show_scan(scan_id)
+                self.mode_switch.value = "XRD"
             else:
                 self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
@@ -1159,7 +1252,9 @@ class KabalApp:
 
         files_btn = pn.widgets.Button(name="Import Files...", button_type="primary", width=160)
         folder_btn = pn.widgets.Button(name="Import Folder...", button_type="default", width=160)
+        xrd_btn = pn.widgets.Button(name="Import XRD Scans...", button_type="default", width=180, css_classes=["kabal-import-xrd-btn"])
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
+        xrd_btn.on_click(lambda _e: self._trigger_import_xrd())
 
         def on_files(_e: Any) -> None:
             self._trigger_import_files()
@@ -1175,7 +1270,7 @@ class KabalApp:
         self._action_modal.extend([
             pn.pane.Markdown("### Import Battery Data"),
             pn.pane.Markdown("Choose whether to import individual test files or an entire folder of files (.mpt, .mpr, .txt, .csv):"),
-            pn.Row(files_btn, folder_btn, margin=(10, 0, 10, 0)),
+            pn.Row(files_btn, folder_btn, xrd_btn, margin=(10, 0, 10, 0)),
             pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
         ])
         self._open_action_modal()
@@ -2141,10 +2236,10 @@ class KabalApp:
         # Mode switch: segmented control (Experiment / Compare / Dashboard)
         self.mode_switch = pn.widgets.RadioButtonGroup(
             name="Mode",
-            options=["Experiment", "Compare", "Dashboard"],
+            options=["Experiment", "Compare", "Dashboard", "XRD"],
             value="Experiment",
             button_type="default",
-            width=330,
+            width=430,
             css_classes=["kabal-mode-switcher"],
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
@@ -2160,7 +2255,7 @@ class KabalApp:
         # Project ▾ menu button
         project_menu = pn.widgets.MenuButton(
             name="Project ▾",
-            items=["New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log"],
+            items=["New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Import XRD Scans", "Show Log"],
             button_type="default",
             width=120,
         )
@@ -2179,6 +2274,8 @@ class KabalApp:
                 self._trigger_download_project()
             elif action == "Compact Project":
                 self.compact_project()
+            elif action == "Import XRD Scans":
+                self._trigger_import_xrd()
             elif action == "Show Log":
                 self.show_log()
 
