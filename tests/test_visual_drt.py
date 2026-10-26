@@ -522,7 +522,7 @@ def test_visual_compare_drt_overlay(page: Page, drt_server: str) -> None:
             checkboxes.nth(i).check()
             page.wait_for_timeout(100)
     _wait_idle(page)
-    page.locator(".kabal-compare-main-container button:has-text('DRT')").first.click()
+    visual_wait.compare_plot(page, "DRT")
     _wait_idle(page)
 
     card = page.locator(".kabal-one-drt-card").first
@@ -574,21 +574,21 @@ def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_ser
     _open_compare_with_all_experiments(page, drt_server)
     _wait_idle(page)
     region = page.locator(".kabal-compare-main-container").first
-    for name in ("Nyquist", "Bode", "DRT"):
-        expect(region.locator(f"button:has-text('{name}')").first).to_be_visible()
+    plots = page.locator(".kabal-compare-plot-select select option").all_inner_texts()
+    assert {"Nyquist", "Bode", "DRT"} <= set(plots), plots
     assert region.locator("button:has-text('KK')").count() == 0, "KK stays per experiment (Experiment workspace only)"
 
-    region.locator("button:has-text('Nyquist')").first.click()
+    visual_wait.compare_plot(page, "Nyquist")
     _wait_idle(page)
     nyq_names = region.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').map(t => t.name)")
-    region.locator("button:has-text('Bode')").first.click()
+    visual_wait.compare_plot(page, "Bode")
     _wait_idle(page)
     bode = region.locator(".js-plotly-plot").first
     assert bode.evaluate("gd => !!gd._fullLayout.yaxis2"), "Bode must have |Z| and phase panels"
     bode_names = set(bode.evaluate("gd => gd.data.map(t => t.name).filter(Boolean)"))
     assert nyq_names and set(nyq_names) <= bode_names, f"Bode does not show the Nyquist spectra: {nyq_names} vs {bode_names}"
 
-    region.locator("button:has-text('DRT')").first.click()
+    visual_wait.compare_plot(page, "DRT")
     _wait_idle(page)
     card = page.locator(".kabal-one-drt-card").first
     expect(card).to_be_visible()

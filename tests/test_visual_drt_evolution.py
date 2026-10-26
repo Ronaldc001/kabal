@@ -22,6 +22,7 @@ from playwright.sync_api import Page, expect
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.ui.app import KabalApp
+from tests import visual_wait
 from tests.evolution_fixtures import create_evolution_experiment
 from tests.test_visual_drt import (  # noqa: F401  (fixtures are used by name)
     ARTIFACTS,
@@ -353,8 +354,7 @@ def _compare_drt(page: Page, url: str) -> Any:
     page.set_viewport_size({"width": 1903, "height": 960})
     _open_compare_with_all_experiments(page, url)
     _wait_idle(page)
-    region = page.locator(".kabal-compare-main-container").first
-    region.locator("button:has-text('DRT')").first.click()
+    visual_wait.compare_plot(page, "DRT")
     _wait_idle(page)
     card = page.locator(".kabal-one-drt-card").first
     expect(card).to_be_visible()
@@ -482,6 +482,6 @@ def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None
     per = _wait_for(page, lambda: plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t && t.includes('Cell EVO'))") or None, "per experiment")
     assert any("Cell EVO A" in t for t in per) and any("Cell EVO B" in t for t in per)
     # another plot type hands the DRT controls back: the DRT card of the One plot is hidden
-    page.locator(".kabal-compare-main-container button:has-text('Nyquist')").first.click()
+    visual_wait.compare_plot(page, "Nyquist")
     _wait_idle(page)
     assert page.locator(".kabal-one-drt-card").first.is_hidden()
