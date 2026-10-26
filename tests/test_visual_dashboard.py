@@ -294,7 +294,7 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
     assert "Voltage profile · Cell A" in _deep_text(page, ".kabal-add-dash-what")
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "dashboard_add_dialog.png"))
-    page.locator(".kabal-add-dash-new-name input").first.fill("V2S3 cathodes")
+    page.locator(".kabal-add-dash-combo input").first.fill("V2S3 cathodes")
     page.locator(".kabal-add-dash-title input").first.fill("Cell A profile")
     page.locator(".kabal-add-dash-ok button").first.click()
     page.wait_for_selector(".kabal-add-dash-done", state="visible")

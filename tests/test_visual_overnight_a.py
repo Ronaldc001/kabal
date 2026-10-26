@@ -150,13 +150,53 @@ def test_visual_a1_star_always_opens_the_dialog(page: Page, server_two_boards: s
         _star(page, card).click()
         page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
         assert "Adding" in _deep_text(page, ".kabal-add-dash-what")
-        assert page.locator(".kabal-add-dash-choice input").count() == 3  # two dashboards + "New dashboard"
+        assert page.locator(".kabal-add-dash-combo input").count() == 1  # ONE combobox
+        assert page.locator(".kabal-add-dash-combo input").first.input_value() == "Board 2"  # the last dashboard used
         assert _panel_counts(tmp_path) == before  # nothing was added by the click alone
         page.screenshot(path=str(ARTIFACTS / "a1_star_dialog.png"))
         page.locator(".kabal-add-dash-cancel button").first.click()
         page.wait_for_selector(".kabal-add-dash-dialog", state="hidden")
         visual_wait.idle(page)
     assert _panel_counts(tmp_path) == before
+
+
+def test_visual_add_dialog_combobox_filter_and_create(page: Page, server_two_boards: str, tmp_path: Path) -> None:
+    """One combobox: typing filters the list, a new name offers + Create "<name>", a click creates and selects it."""
+    _open_app(page, server_two_boards)
+    page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    ARTIFACTS.mkdir(exist_ok=True)
+    _star(page, "Voltage profile").click()
+    page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
+    combo = page.locator(".kabal-add-dash-combo input").first
+    items = page.locator(".kabal-add-dash-combo .bk-menu > div")
+
+    combo.fill("")
+    combo.type("Board")  # filters: both existing dashboards; the text is no dashboard's name, so create is offered too
+    items.first.wait_for(state="visible", timeout=5000)
+    assert sorted(t.strip() for t in items.all_inner_texts()) == ['+ Create "Board"', "Board 1", "Board 2"]
+    combo.fill("")
+    combo.type("Board 1")
+    page.wait_for_timeout(500)
+    assert [t.strip() for t in items.all_inner_texts()] == ["Board 1"]  # filtered, and an existing name offers no create entry
+
+    combo.fill("")
+    combo.type("Cathodes")  # matches none: the create entry
+    page.locator(".kabal-add-dash-combo .bk-menu > div:has-text('+ Create')").first.wait_for(state="visible", timeout=5000)
+    assert [t.strip() for t in items.all_inner_texts()] == ['+ Create "Cathodes"']
+    page.screenshot(path=str(ARTIFACTS / "add_dialog_combobox_create.png"))
+    items.first.click()
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    assert combo.input_value() == "Cathodes"
+    db = ProjectDatabase.open(next(tmp_path.glob("*.batdb")))
+    try:
+        assert [d.name for d in DashboardStore(CatalogManager(db)).list_dashboards()] == ["Board 1", "Board 2", "Cathodes"]
+    finally:
+        db.close()
+    page.locator(".kabal-add-dash-ok button").first.click()
+    page.wait_for_selector(".kabal-add-dash-done", state="visible")
+    assert _panel_counts(tmp_path) == [1, 1, 1]  # the panel went to the new dashboard (each seeded board holds one panel)
 
 
 def _overlay_on_top(page: Page, selector: str) -> bool:
@@ -190,7 +230,7 @@ def test_visual_a2_a3_star_in_expanded_view_and_edit_opens_the_expanded_view(pag
     assert _overlay_on_top(page, ".kabal-add-dash-dialog"), "the dialog is hidden behind the full-screen view"
     assert "Voltage profile · Cell A" in _deep_text(page, ".kabal-add-dash-what")
     page.screenshot(path=str(ARTIFACTS / "a2_expanded_star_dialog.png"))
-    page.locator(".kabal-add-dash-new-name input").first.fill("From expanded")
+    page.locator(".kabal-add-dash-combo input").first.fill("From expanded")
     page.locator(".kabal-add-dash-title input").first.fill("Expanded profile")
     page.locator(".kabal-add-dash-ok button").first.click()
     page.wait_for_selector(".kabal-add-dash-done", state="visible")
@@ -592,7 +632,7 @@ def test_visual_b_dqdv_fields_in_experiment_card_expanded_view_and_compare(page:
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
     visual_wait.compare_plot(page, "dQ/dV")
     visual_wait.idle(page)
-    side = ".kabal-compare-controls-card .kabal-dqdv-compare-fields"
+    side = ".kabal-compare-controls-card .kabal-dqdv-expanded-fields"
     expect(page.locator(f"{side} .kabal-dqdv-delta input").first).to_be_visible()
     assert page.locator(f"{side} .kabal-dqdv-delta input").first.input_value() == "2"
     assert page.locator(f"{side} .kabal-dqdv-window input").first.input_value() == "20"

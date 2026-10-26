@@ -249,7 +249,7 @@ def test_add_the_eis_card_to_a_dashboard_and_see_it_there(app) -> None:
     view._eis_star.widget.clicks += 1
     dialog = app._add_dialog
     assert "Nyquist · Cell A" in dialog.what.object
-    dialog.new_name.value = "EIS board"
+    dialog.combo.value_input = "EIS board"
     dialog.add_btn.clicks += 1
     store = DashboardStore(app.catalog)
     (dash,) = store.list_dashboards()

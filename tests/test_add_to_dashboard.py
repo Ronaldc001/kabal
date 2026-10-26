@@ -92,6 +92,17 @@ def test_compare_one_plot_has_a_star_that_follows_the_plot_type(app: KabalApp) -
 # ------------------------------------------------------------------------------------------------------------- dialog
 
 
+def _type(dialog: Any, text: str) -> None:
+    """Type ``text`` in the dashboard combobox without pressing Enter (the Add button then takes what is shown)."""
+    dialog.combo.value_input = text
+
+
+def _enter(dialog: Any, text: str) -> None:
+    """Type ``text`` and press Enter (or click an entry of the list)."""
+    dialog.combo.value_input = text
+    dialog.combo.value = text
+
+
 def _open_dialog_from_experiment_star(app: KabalApp, index: int = 0) -> Any:
     star = _stars(app.experiment_view)[index]
     _click(star.widget)
@@ -101,11 +112,11 @@ def _open_dialog_from_experiment_star(app: KabalApp, index: int = 0) -> Any:
 
 def test_star_opens_the_dialog_with_a_new_dashboard_when_none_exist(app: KabalApp) -> None:
     dialog = _open_dialog_from_experiment_star(app)
-    assert list(dialog.choice.options.values()) == ["__new__"] and dialog.choice.value == "__new__" and dialog.new_name.visible
+    assert list(dialog.combo.options) == [] and dialog.combo.value == "" and dialog.combo.visible
     assert "Voltage profile · Cell A" in dialog.what.object and "all cycles · both · mAh" in dialog.what.object
     dialog.add_btn.clicks += 1  # no name
-    assert "Enter a name" in dialog.error.object and _store(app).list_dashboards() == []
-    dialog.new_name.value = "V2S3 cathodes"
+    assert "Enter or choose a dashboard name" in dialog.error.object and _store(app).list_dashboards() == []
+    _type(dialog, "V2S3 cathodes")
     dialog.panel_title.value = "  My   profile "
     dialog.size.value = "2×1"
     dialog.add_btn.clicks += 1
@@ -116,13 +127,13 @@ def test_star_opens_the_dialog_with_a_new_dashboard_when_none_exist(app: KabalAp
     spec = panel.load_spec().spec
     assert spec is not None and spec.experiment_ids == ["EXP-A"] and spec.display["color_by"] == "cycle" and spec.provenance["experiments"]["EXP-A"]
     assert "Added to" in dialog.what.object and "V2S3 cathodes" in dialog.what.object and dialog.open_btn.visible and dialog.close_btn.visible
-    assert not dialog.add_btn.visible and not dialog.choice.visible
+    assert not dialog.add_btn.visible and not dialog.combo.visible
     assert _store(app).get_last_dashboard_id() == dash[0].dashboard_id
 
 
 def test_the_star_turns_into_a_filled_star_and_lists_the_dashboard(app: KabalApp) -> None:
     dialog = _open_dialog_from_experiment_star(app, 0)
-    dialog.new_name.value = "Board"
+    _type(dialog, "Board")
     dialog.add_btn.clicks += 1
     stars = _stars(app.experiment_view)
     assert stars[0].widget.name == "★" and "Board" in stars[0].widget.description
@@ -141,16 +152,15 @@ def test_adding_to_an_existing_dashboard_with_its_columns_and_sizes(app: KabalAp
     two = store.create_dashboard("Two columns")
     three = store.create_dashboard("Three columns", columns=3)
     dialog = _open_dialog_from_experiment_star(app, 1)
-    names = list(dialog.choice.options)
-    assert names[0].startswith("Two columns  (0 panels)") and names[1].startswith("Three columns") and names[-1] == "+ New dashboard…"
-    dialog.choice.value = two.dashboard_id
-    assert dialog.size.options == ["1×1", "2×1", "2×2"] and not dialog.new_name.visible
-    dialog.choice.value = three.dashboard_id
+    assert list(dialog.combo.options) == ["Two columns", "Three columns"]
+    dialog.combo.value = "Two columns"
+    assert dialog.size.options == ["1×1", "2×1", "2×2"]
+    dialog.combo.value = "Three columns"
     assert "3×1" in dialog.size.options
     dialog.size.value = "3×1"
-    dialog.choice.value = two.dashboard_id  # a size the dashboard cannot take falls back
+    dialog.combo.value = "Two columns"  # a size the dashboard cannot take falls back
     assert dialog.size.value == "1×1"
-    dialog.choice.value = three.dashboard_id
+    dialog.combo.value = "Three columns"
     dialog.size.value = "3×2"
     dialog.add_btn.clicks += 1
     (panel,) = store.list_panels(three.dashboard_id)
@@ -163,7 +173,7 @@ def test_the_same_plot_can_be_added_twice(app: KabalApp) -> None:
     d = store.create_dashboard("Board")
     for _ in range(2):
         dialog = _open_dialog_from_experiment_star(app, 0)
-        dialog.choice.value = d.dashboard_id
+        dialog.combo.value = "Board"
         dialog.add_btn.clicks += 1
         app._close_action_modal()
     assert len(store.list_panels(d.dashboard_id)) == 2
@@ -171,7 +181,7 @@ def test_the_same_plot_can_be_added_twice(app: KabalApp) -> None:
 
 def test_open_dashboard_shortcut_switches_to_the_dashboard_view(app: KabalApp) -> None:
     dialog = _open_dialog_from_experiment_star(app)
-    dialog.new_name.value = "Shortcut"
+    _type(dialog, "Shortcut")
     dialog.add_btn.clicks += 1
     dialog.open_btn.clicks += 1
     assert app.mode_switch.value == "Dashboard" and not app._action_modal.visible
@@ -198,7 +208,7 @@ def test_adding_from_compare_keeps_the_experiment_order_and_options(app: KabalAp
     _click(star.widget)
     dialog = app._add_dialog
     assert "dQ/dV · Cell B, Cell A" in dialog.what.object
-    dialog.new_name.value = "From Compare"
+    _type(dialog, "From Compare")
     dialog.add_btn.clicks += 1
     (panel,) = _store(app).list_panels(_store(app).list_dashboards()[0].dashboard_id)
     spec = panel.load_spec().spec
@@ -213,7 +223,7 @@ def _panel_from_experiment(app: KabalApp, **state: Any) -> str:
     for key, value in state.items():
         setattr(app.experiment_view, key, value)
     dialog = _open_dialog_from_experiment_star(app, 0)
-    dialog.new_name.value = "Board"
+    _type(dialog, "Board")
     dialog.panel_title.value = "My panel"
     dialog.add_btn.clicks += 1
     app._close_action_modal()
@@ -286,7 +296,7 @@ def test_a_compare_panel_that_the_experiment_view_cannot_show_opens_in_compare(a
     app.compare_view.refresh()
     star = app.compare_view._one_star  # the One plot shows the Profile
     _click(star.widget)
-    app._add_dialog.new_name.value = "Compare board"
+    _type(app._add_dialog, "Compare board")
     app._add_dialog.add_btn.clicks += 1
     app._close_action_modal()
     panel_id = _store(app).list_panels(_store(app).list_dashboards()[0].dashboard_id)[0].panel_id
@@ -356,3 +366,79 @@ def test_expanded_view_has_its_own_star_for_the_expanded_plot(app: KabalApp) -> 
     view.collapse_expanded_quiet()
     assert view.expanded_plot_key is None
     assert dialog is app._add_dialog
+
+
+# ------------------------------------------------------------------------------------------------ the combobox (create / select / duplicate / empty)
+
+
+def test_combobox_choice_helpers() -> None:
+    from kabal.ui.add_to_dashboard import (
+        clean_name,
+        create_option,
+        find_dashboard,
+        parse_create_option,
+    )
+
+    names = {"D1": "Cathodes", "D2": "Anodes  2"}
+    assert clean_name("  a   b ") == "a b" and clean_name(None) == ""
+    assert create_option(" New  one ") == '+ Create "New one"' and parse_create_option('+ Create "New one"') == "New one"
+    assert parse_create_option("Cathodes") is None and parse_create_option('+ Create ""') is None and parse_create_option(None) is None
+    assert find_dashboard("cathodes", names) == "D1" and find_dashboard(" ANODES 2 ", names) == "D2" and find_dashboard("x", names) is None
+    assert find_dashboard("", names) is None
+
+
+def test_combobox_defaults_to_the_last_dashboard_used(app: KabalApp) -> None:
+    store = _store(app)
+    store.create_dashboard("First")
+    second = store.create_dashboard("Second")
+    store.set_last_dashboard_id(second.dashboard_id)
+    dialog = _open_dialog_from_experiment_star(app)
+    assert dialog.combo.value == "Second" and dialog.combo.value_input == "Second" and list(dialog.combo.options) == ["First", "Second"]
+    dialog.add_btn.clicks += 1
+    assert [p.kind for p in store.list_panels(second.dashboard_id)] == ["profile"]
+
+
+def test_combobox_typing_offers_create_and_enter_creates_and_selects(app: KabalApp) -> None:
+    store = _store(app)
+    store.create_dashboard("Cathodes")
+    dialog = _open_dialog_from_experiment_star(app)
+    assert list(dialog.combo.options) == ["Cathodes"]  # the ``+ Create "<typed>"`` entry is added in the browser (visual test)
+    _enter(dialog, '+ Create "Anodes"')  # a click on the create entry
+    assert [d.name for d in store.list_dashboards()] == ["Cathodes", "Anodes"]
+    assert dialog.combo.value == "Anodes" and dialog.combo.value_input == "Anodes" and list(dialog.combo.options) == ["Cathodes", "Anodes"]
+    dialog.add_btn.clicks += 1
+    (anodes,) = [d for d in store.list_dashboards() if d.name == "Anodes"]
+    assert len(store.list_panels(anodes.dashboard_id)) == 1
+
+
+def test_combobox_enter_on_free_text_creates_it(app: KabalApp) -> None:
+    store = _store(app)
+    dialog = _open_dialog_from_experiment_star(app)
+    _enter(dialog, "  Fresh   board ")
+    assert [d.name for d in store.list_dashboards()] == ["Fresh board"] and dialog.combo.value == "Fresh board"
+
+
+def test_combobox_a_case_insensitive_match_selects_instead_of_duplicating(app: KabalApp) -> None:
+    store = _store(app)
+    existing = store.create_dashboard("Cathodes")
+    dialog = _open_dialog_from_experiment_star(app)
+    _enter(dialog, "CATHODES")
+    assert [d.name for d in store.list_dashboards()] == ["Cathodes"] and dialog.combo.value == "Cathodes"
+    _enter(dialog, '+ Create "cathodes"')
+    assert len(store.list_dashboards()) == 1
+    _type(dialog, "caTHodes")  # typed, then Add without Enter: still no duplicate
+    dialog.add_btn.clicks += 1
+    assert len(store.list_dashboards()) == 1 and len(store.list_panels(existing.dashboard_id)) == 1
+
+
+def test_combobox_rejects_an_empty_name_inline(app: KabalApp) -> None:
+    store = _store(app)
+    store.create_dashboard("Cathodes")
+    dialog = _open_dialog_from_experiment_star(app)
+    _type(dialog, "   ")  # the user cleared the field
+    dialog.add_btn.clicks += 1
+    assert "Enter or choose a dashboard name" in dialog.error.object
+    assert [d.name for d in store.list_dashboards()] == ["Cathodes"] and store.list_panels(store.list_dashboards()[0].dashboard_id) == []
+    assert dialog.add_btn.visible  # still open
+    _enter(dialog, "")
+    assert "Enter or choose a dashboard name" in dialog.error.object and len(store.list_dashboards()) == 1
