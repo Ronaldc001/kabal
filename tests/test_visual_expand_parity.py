@@ -13,6 +13,7 @@ options, DRT).
 from __future__ import annotations
 
 import _thread
+import re
 import threading
 from collections.abc import Generator
 from pathlib import Path
@@ -38,6 +39,7 @@ pytestmark = [pytest.mark.visual]
 READ_PANEL_JS = """
 (sel) => {
   const out = [];
+  const tops = {};
   const panels = Array.from(document.querySelectorAll(sel));
   const visible = (el) => el.getClientRects().length > 0;
   let root = null;
@@ -61,7 +63,11 @@ READ_PANEL_JS = """
       if (!visible(el)) return;
       const cls = el.classList;
       if (cls.contains('kabal-compare-only-section') || cls.contains('kabal-expanded-actions') || cls.contains('kabal-expanded-edit-box')) return;
-      if (cls.contains('kabal-panel-heading')) { out.push(['header', el.textContent.trim()]); return; }
+      if (cls.contains('kabal-panel-heading')) {
+        out.push(['header', el.textContent.trim()]);
+        tops[el.textContent.trim()] = Math.round(el.getBoundingClientRect().top - root.getBoundingClientRect().top);
+        return;
+      }
       if (cls.contains('bk-btn-group')) { out.push(['buttons', Array.from(el.querySelectorAll('button')).map(b => b.textContent.replace('✓', '').trim()).join('|')]); return; }
       if (el.tagName === 'INPUT' && el.type === 'checkbox') { out.push(['checkbox', labelOf(el)]); return; }
       if (el.tagName === 'SELECT') { out.push(['select', labelOf(el)]); return; }
@@ -77,9 +83,12 @@ READ_PANEL_JS = """
   const hasStar = !!(function find2(n) { if (n.nodeType === 1 && n.classList && n.classList.contains('kabal-star-btn')) return n;
     let r = null; if (n.shadowRoot) n.shadowRoot.childNodes.forEach(c => { r = r || find2(c); }); n.childNodes.forEach(c => { r = r || find2(c); }); return r; })(root);
   const rect = root.getBoundingClientRect();
-  return { items: out, width: Math.round(rect.width), hasStar };
+  return { items: out, width: Math.round(rect.width), hasStar, tops };
 }
 """
+
+#: how much lower than in the Experiment expand the first shared section may start in Compare (the Compare-only rows)
+COMPARE_ONLY_MAX_PX = 230
 
 #: plot type -> (expand button of the Experiment card, Compare plot-type button, first header of the options that must match for EIS)
 CYCLING = {
@@ -123,7 +132,7 @@ def _shot(page: Page, kind: str, who: str) -> None:
 
 def _compare_open(page: Page, label: str) -> None:
     _to_compare(page)
-    page.locator(f".kabal-compare-controls-card button:has-text('{label}')").first.click()
+    visual_wait.compare_plot(page, label)
     visual_wait.idle(page)
     page.wait_for_timeout(500)
 
@@ -169,6 +178,8 @@ def test_visual_expand_parity_cycling(page: Page, server: str, kind: str) -> Non
     compare = _read(page)
     _shot(page, kind, "compare")
     _assert_same(experiment, compare)
+    # compact Compare-only section: the shared controls start near the top, like in the Experiment expand
+    assert compare["tops"]["Cycles"] <= experiment["tops"]["Cycles"] + COMPARE_ONLY_MAX_PX, (compare["tops"], experiment["tops"])
 
 
 def _eis_experiment(page: Page, tab: str) -> dict[str, Any]:
@@ -204,3 +215,38 @@ def test_visual_expand_parity_eis(page: Page, server: str, tab: str, header: str
         assert experiment["width"] == compare["width"]
     else:
         _assert_same(experiment, compare, from_header=header, until_header="next")
+
+
+def _spectra_head(items: list[list[str]]) -> list[list[str]]:
+    """The ``Spectra`` header and the Filter select that follows it."""
+    i = next(i for i, (k, t) in enumerate(items) if k == "header" and t == "Spectra")
+    return items[i : i + 2]
+
+
+@pytest.mark.parametrize("tab", ["Nyquist", "Bode", "DRT"])
+def test_visual_compare_spectra_filter(page: Page, server: str, tab: str) -> None:
+    """Compare offers the same ``Spectra`` filter as the EIS workspace and applies it to every compared experiment."""
+    _open_app(page, server)
+    page.wait_for_selector(".kabal-eis-card", timeout=15000)
+    visual_wait.idle(page)
+    experiment = _eis_experiment(page, tab)
+    page.locator(".kabal-expanded-close-btn button:visible").first.click()
+    visual_wait.idle(page)
+
+    _compare_open(page, tab)
+    compare = _read(page)
+    assert _spectra_head(compare["items"]) == _spectra_head(experiment["items"]) == [["header", "Spectra"], ["select", "Filter"]]
+    select = page.locator(".kabal-compare-controls-card .kabal-eis-filter select").first
+    assert select.input_value() == "All"
+    before = page.evaluate("document.querySelectorAll('.js-plotly-plot .legendtext, .js-plotly-plot .trace').length")
+    select.select_option(label="Before cycling")
+    visual_wait.idle(page)
+    page.wait_for_timeout(300)
+    page.locator(".kabal-compare-controls-card").get_by_text(re.compile(r"\d+ spectrum matches|\d+ spectra match")).first.wait_for(state="visible", timeout=5000)
+    after = page.evaluate("document.querySelectorAll('.js-plotly-plot .legendtext, .js-plotly-plot .trace').length")
+    assert after <= before, (before, after)
+    if tab == "DRT":
+        # the DRT View select fills the panel width (it used to keep a fixed 170 px in Compare)
+        box = page.locator(".kabal-compare-controls-card .kabal-drt-view select").first.bounding_box()
+        view_w = round(box["width"]) if box else 0
+        assert view_w >= compare["width"] - 60, (view_w, compare["width"])

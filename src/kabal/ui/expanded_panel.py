@@ -564,3 +564,90 @@ class EisOptions:
         finally:
             self._syncing = False
         self.sync_visibility()
+
+
+class SpectraFilterControls:
+    """The ``Spectra`` filter section (All / Before cycling / After discharge / After charge / Potential window).
+
+    The same widgets in the EIS workspace and in Compare. ``get_filter`` / ``on_change`` read and write the view's
+    ``SpectrumFilter``; ``count`` returns how many spectra the filter keeps (None = unknown) for the ``N spectra match`` line.
+    """
+
+    def __init__(
+        self,
+        get_filter: Callable[[], Any],
+        on_change: Callable[[Any], None],
+        count: Callable[[Any], int | None],
+        is_locked: Callable[[], bool],
+    ) -> None:
+        from kabal.core.analysis.eis_select import FILTERS
+
+        self._get, self._on_change, self._count, self._locked = get_filter, on_change, count, is_locked
+        self._syncing = False
+        flt = get_filter()
+        self.filter_sel = pn.widgets.Select(
+            name="Filter", options=list(FILTERS), value=flt.mode, sizing_mode="stretch_width", margin=0, css_classes=["kabal-eis-filter"],
+        )  # fmt: skip
+        self.window_target = pn.widgets.TextInput(
+            name="E_dc target (V)", value="" if flt.target_V is None else f"{flt.target_V:g}", placeholder="e.g. 3.45",
+            sizing_mode="stretch_width", margin=0, css_classes=["kabal-eis-window-target"],
+        )  # fmt: skip
+        self.window_tol = pn.widgets.TextInput(
+            name="Tolerance (± V)", value=f"{flt.tol_V:g}", sizing_mode="stretch_width", margin=0, css_classes=["kabal-eis-window-tol"],
+        )  # fmt: skip
+        self.match_label = pn.pane.HTML("", margin=0, css_classes=["kabal-eis-filter-match"], styles={"font-size": "12px", "color": "#5b5e64"})
+        for w in (self.filter_sel, self.window_target, self.window_tol):
+            w.param.watch(lambda _e: self._changed(), "value")
+        self.heading = heading("Spectra")
+        self.box = pn.Column(
+            self.heading, self.filter_sel, self.window_target, self.window_tol, self.match_label,
+            sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-eis-filter-box"],
+        )  # fmt: skip
+        self.sync_from_host()
+
+    def read(self) -> Any:
+        """The filter described by the widgets (an unreadable number keeps the previous value)."""
+        from kabal.core.analysis.eis_select import SpectrumFilter
+
+        old = self._get()
+
+        def _num(text: str, fallback: float | None) -> float | None:
+            text = (text or "").strip().replace(",", ".")
+            if not text:
+                return None
+            try:
+                return float(text)
+            except ValueError:
+                return fallback
+
+        tol = _num(self.window_tol.value, old.tol_V)
+        return SpectrumFilter(self.filter_sel.value, _num(self.window_target.value, old.target_V), abs(tol) if tol else old.tol_V)
+
+    def _changed(self) -> None:
+        if self._locked() or self._syncing:
+            return
+        self._on_change(self.read())
+
+    def sync_from_host(self) -> None:
+        """Show the view's filter in the widgets and refresh the ``N spectra match`` line."""
+        from kabal.core.analysis.eis_select import match_text
+
+        f = self._get()
+        self._syncing = True
+        try:
+            self.filter_sel.value = f.mode
+            self.window_target.value = "" if f.target_V is None else f"{f.target_V:g}"
+            self.window_tol.value = f"{f.tol_V:g}"
+        finally:
+            self._syncing = False
+        window =f.mode == "Potential window"
+        self.window_target.visible = self.window_tol.visible = window
+        n = None if f.mode == "All" else self._count(f)
+        if n is None:
+            text = ""
+        elif window and f.target_V is None:
+            text = "Enter the target E_dc (V)"
+        else:
+            text = match_text(n)
+        self.match_label.object = text
+        self.match_label.visible = bool(text)

@@ -137,8 +137,7 @@ class EvolutionControls:
         self._suspend = False
         self._reset_handler: Callable[[], None] | None = None
 
-        self.view_sel = pn.widgets.Select(name="View", options=VIEWS, value="Overlay", sizing_mode="stretch_width" if not compare else None,
-                                          width=170 if compare else None, margin=0)  # fmt: skip
+        self.view_sel = pn.widgets.Select(name="View", options=VIEWS, value="Overlay", sizing_mode="stretch_width", margin=0, css_classes=["kabal-drt-view"])
         self.note = pn.pane.HTML("", margin=(2, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
         self.lambda_note = pn.pane.HTML(
             f"<div style='{_SMALL}'>{html.escape(SAME_LAMBDA_REQUIRED_NOTE)}</div>", margin=0, visible=False

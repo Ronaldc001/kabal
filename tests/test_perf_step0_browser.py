@@ -28,6 +28,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
 from kabal.ui.app import KabalApp
+from tests import visual_wait
 from tests.perf_tools import Spans, fmt_table
 from tests.test_visual_drt import _free_port, configure_page_timeouts  # noqa: F401
 
@@ -282,9 +283,9 @@ def test_browser_flows(page: Page, perf_server: tuple[str, dict[str, str]], caps
             box = page.locator(f".kabal-exp-row:has-text('{lab}') input[type='checkbox']").first
             meter.action(f"Compare: tick {lab}", lambda b=box: b.check())
             details.append(_detail(meter))
-        meter.action("Compare: plot type dQ/dV", lambda: page.locator(".kabal-compare-controls-card button:has-text('dQ/dV')").first.click())
+        meter.action("Compare: plot type dQ/dV", lambda: visual_wait.compare_plot(page, "dQ/dV"))
         details.append(_detail(meter))
-        meter.action("Compare: back to Profile", lambda: page.locator(".kabal-compare-controls-card button:has-text('Profile')").first.click())
+        meter.action("Compare: back to Profile", lambda: visual_wait.compare_plot(page, "Profile"))
         details.append(_detail(meter))
     finally:
         meter.close()

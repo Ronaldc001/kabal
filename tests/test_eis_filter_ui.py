@@ -195,3 +195,38 @@ def test_marker_preferences_are_loaded_when_the_project_is_attached_later(tmp_pa
         assert (cmp_view._eis_opts.freq_mode_sel.value, cmp_view._eis_opts.custom_freq_input.value) == ("Custom", "10 kHz, 100 Hz")  # the shared marker widgets
     finally:
         db.close()
+
+
+def test_compare_spectra_filter_applies_to_every_compared_experiment(tmp_path: Path) -> None:
+    """Compare has the workspace's Spectra filter (the same widgets); Cycles still selects within what the filter keeps."""
+    from kabal.ui.compare_view import CompareView
+
+    db = ProjectDatabase.create_new(tmp_path / "cmp_filter.batdb")
+    catalog = CatalogManager(db)
+    specs_a = create_evolution_experiment(catalog, "EXP-A", "Cell A")
+    create_evolution_experiment(catalog, "EXP-B", "Cell B")
+    view = CompareView(catalog=catalog)
+    try:
+        view.set_selected_experiments(["EXP-A", "EXP-B"])
+        view._one_plot_selector.value = "Nyquist"
+
+        def curves() -> list[str]:
+            return [t.name for t in view._one_plot_pane.object.data if t.mode == "lines+markers"]
+
+        assert len(curves()) == 14 and view._spectra_filter.box.visible and not view._spectra_filter.match_label.visible
+        view._spectra_filter.filter_sel.value = "After charge"  # the widget a user changes
+        assert view.eis_filter.mode == "After charge"
+        assert len(curves()) == 6  # 3 per experiment
+        assert view._spectra_filter.match_label.object == "6 spectra match" and view._spectra_filter.match_label.visible
+        assert {e["spectrum_id"] for e in view._eis_overlay_entries()} >= {specs_a[2].spectrum_id}
+        assert len(view._eis_overlay_entries()) == 6  # the DRT overlay follows the same filter
+        view._spectra_filter.filter_sel.value = "Before cycling"
+        assert len(curves()) == 2 and view._spectra_filter.match_label.object == "2 spectra match"
+        view._spectra_filter.filter_sel.value = "Potential window"
+        assert view._spectra_filter.window_target.visible and view._spectra_filter.match_label.object == "Enter the target E_dc (V)"
+        view._spectra_filter.filter_sel.value = "All"
+        assert len(curves()) == 14 and not view._spectra_filter.match_label.visible
+        view._one_plot_selector.value = "Profile"
+        assert not view._spectra_filter.box.visible  # cycling plots do not show it
+    finally:
+        db.close()

@@ -12,10 +12,17 @@ from typing import Any
 
 import panel as pn
 
-from kabal.core.analysis.eis_select import FILTERS, SpectrumFilter, filter_spectra, match_text
+from kabal.core.analysis.eis_select import filter_spectra
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.busy import _safe_execute, run_busy
-from kabal.ui.expanded_panel import FLEX_COLUMN, EisOptions, ExpandedChrome, divider, heading
+from kabal.ui.expanded_panel import (
+    FLEX_COLUMN,
+    EisOptions,
+    ExpandedChrome,
+    SpectraFilterControls,
+    divider,
+    heading,
+)
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
@@ -127,24 +134,14 @@ class EISWorkspace:
         self.tab_btn.param.watch(lambda e: self.select_tab(e.new), "value")
 
         # shared: spectrum filter (applies to every tab, DRT views included), then the All / One / Pick selection
-        self.filter_sel = pn.widgets.Select(
-            name="Filter", options=list(FILTERS), value=v.eis_filter.mode, sizing_mode="stretch_width", margin=0,
-            css_classes=["kabal-eis-filter"],
+        self.filter = SpectraFilterControls(
+            lambda: v.eis_filter, v._set_eis_filter,
+            lambda f: len(filter_spectra(v.eis_spectra, v._eis_derived_labels, f)) if v.eis_spectra else None,
+            lambda: v._updating_view_controls,
         )  # fmt: skip
-        self.window_target = pn.widgets.TextInput(
-            name="E_dc target (V)", value="" if v.eis_filter.target_V is None else f"{v.eis_filter.target_V:g}",
-            placeholder="e.g. 3.45", sizing_mode="stretch_width", margin=0, css_classes=["kabal-eis-window-target"],
+        self.filter_sel, self.window_target, self.window_tol, self.match_label = (
+            self.filter.filter_sel, self.filter.window_target, self.filter.window_tol, self.filter.match_label,
         )  # fmt: skip
-        self.window_tol = pn.widgets.TextInput(
-            name="Tolerance (± V)", value=f"{v.eis_filter.tol_V:g}", sizing_mode="stretch_width", margin=0,
-            css_classes=["kabal-eis-window-tol"],
-        )  # fmt: skip
-        self.match_label = pn.pane.HTML(
-            "", margin=0, css_classes=["kabal-eis-filter-match"], styles={"font-size": "12px", "color": "#5b5e64"},
-        )  # fmt: skip
-        self.filter_sel.param.watch(lambda _e: self._on_filter_widgets(), "value")
-        self.window_target.param.watch(lambda _e: self._on_filter_widgets(), "value")
-        self.window_tol.param.watch(lambda _e: self._on_filter_widgets(), "value")
         self.mode_btn = pn.widgets.RadioButtonGroup(
             name="Spectra", options=["All", "One", "Pick..."], value=v.eis_spectrum_mode, button_type="default",
             sizing_mode="stretch_width", stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
@@ -190,7 +187,7 @@ class EISWorkspace:
         drt = v._drt_card
 
         self.shared_box = pn.Column(
-            heading("Spectra"), self.filter_sel, self.window_target, self.window_tol, self.match_label,
+            self.filter.box,
             self.mode_btn, self.stepper_box, self.pick_input,
             v._kk_panel.shared_box,
             self.area_chk, self.real_size_toggle,
@@ -249,45 +246,9 @@ class EISWorkspace:
 
     # ------------------------------------------------------------------ spectrum filter
 
-    def _read_filter(self) -> SpectrumFilter:
-        """Filter described by the widgets (an unreadable number keeps the previous value)."""
-        old = self.view.eis_filter
-
-        def _num(text: str, fallback: float | None) -> float | None:
-            text = (text or "").strip().replace(",", ".")
-            if not text:
-                return None
-            try:
-                return float(text)
-            except ValueError:
-                return fallback
-
-        tol = _num(self.window_tol.value, old.tol_V)
-        return SpectrumFilter(self.filter_sel.value, _num(self.window_target.value, old.target_V), abs(tol) if tol else old.tol_V)
-
-    def _on_filter_widgets(self) -> None:
-        if self.view._updating_view_controls:
-            return
-        self.view._set_eis_filter(self._read_filter())
-
     def sync_filter_widgets(self) -> None:
         """Copy the filter state into its widgets and refresh the ``N spectra match`` feedback."""
-        f = self.view.eis_filter
-        self.filter_sel.value = f.mode
-        self.window_target.value = "" if f.target_V is None else f"{f.target_V:g}"
-        self.window_tol.value = f"{f.tol_V:g}"
-        window = f.mode == "Potential window"
-        self.window_target.visible = window
-        self.window_tol.visible = window
-        v = self.view
-        if f.mode == "All" or not v.eis_spectra:
-            text = ""
-        elif window and f.target_V is None:
-            text = "Enter the target E_dc (V)"
-        else:
-            text = match_text(len(filter_spectra(v.eis_spectra, v._eis_derived_labels, f)))
-        self.match_label.object = text
-        self.match_label.visible = bool(text)
+        self.filter.sync_from_host()
 
     # ------------------------------------------------------------------ tabs
 

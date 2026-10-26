@@ -85,3 +85,8 @@ def idle(
             elif st["working"]:  # deferred follow-up work (e.g. the EIS card after the cycling plots)
                 page.wait_for_selector("body:not(.kabal-working)", timeout=end_timeout_ms)
         page.wait_for_timeout(120)
+
+
+def compare_plot(page: Page, label: str) -> None:
+    """Choose the plot type of the Compare side panel (its ``Plot`` dropdown)."""
+    page.locator(".kabal-compare-plot-select select").first.select_option(label=label)

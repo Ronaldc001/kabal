@@ -345,6 +345,6 @@ def test_visual_compare_cards_and_one_plot_have_a_star(page: Page, empty_server:
     panel = page.locator(".kabal-compare-controls-card").first.bounding_box()
     sb = one_star.bounding_box()
     assert sb and panel and sb["x"] >= panel["x"] and sb["x"] + sb["width"] <= panel["x"] + panel["width"]  # inside the side panel
-    page.locator(".kabal-compare-controls-card button:has-text('Retention')").first.click()
+    visual_wait.compare_plot(page, "Retention")
     visual_wait.idle(page)
     expect(one_star).to_be_visible()

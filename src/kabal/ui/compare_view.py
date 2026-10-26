@@ -57,6 +57,7 @@ from kabal.core.analysis.efficiency import (
     CRateBlock,
     CycleSummaryRow,
 )
+from kabal.core.analysis.eis_select import SpectrumFilter, filter_spectra
 from kabal.core.analysis.profiles import (
     ProfileTraceData,
     parse_cycle_spec,
@@ -81,10 +82,12 @@ from kabal.ui.dqdv_settings import DqdvSettings
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
 from kabal.ui.eis_prefs import load_marker_prefs, save_marker_prefs
 from kabal.ui.expanded_panel import (
+    EIS_KINDS,
     FLEX_COLUMN,
     CyclingControls,
     EisOptions,
     ExpandedChrome,
+    SpectraFilterControls,
     heading,
 )
 from kabal.ui.experiment_view import create_plot_skeleton
@@ -442,47 +445,6 @@ COMPARE_CONTROLS_CARD_CSS = """
 }
 """
 
-#: Plot-type buttons stacked in the side panel (seven types with spectra).
-VERTICAL_TOGGLE_GROUP_CSS = """
-.bk-btn-group {
-    display: flex !important;
-    flex-direction: column !important;
-    border-radius: 6px !important;
-    overflow: hidden !important;
-    height: auto !important;
-    width: 100% !important;
-}
-.bk-btn-group .bk-btn,
-.bk-btn-group button {
-    background-color: #ffffff !important;
-    color: #475569 !important;
-    border: 1px solid #d1d5db !important;
-    font-weight: 500 !important;
-    font-size: 13px !important;
-    min-height: 30px !important;
-    height: 30px !important;
-    padding: 2px 10px !important;
-    box-shadow: none !important;
-    line-height: 24px !important;
-    cursor: pointer !important;
-    width: 100% !important;
-    text-align: left !important;
-}
-.bk-btn-group .bk-btn:hover:not(.bk-active),
-.bk-btn-group button:hover:not(.bk-active) {
-    background-color: #f1f5f9 !important;
-    color: #1e293b !important;
-}
-.bk-btn-group .bk-btn.bk-active,
-.bk-btn-group button.bk-active {
-    background-color: #1f3a5f !important;
-    border-color: #1f3a5f !important;
-    color: #ffffff !important;
-    font-weight: 600 !important;
-}
-"""
-
-
 class CompareChip(pn.Row):
     """Interactive chip badge containing experiment label, color dot, and nested remove button."""
 
@@ -549,6 +511,7 @@ class CompareView:
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"  # "All", "One", "Pick..."
+        self.eis_filter: SpectrumFilter = SpectrumFilter()  # the EIS spectra filter (every compared experiment), then Cycles selects
         self.direction_mode: str = "Discharge"  # "Discharge", "Charge", "Both"
         self.current_single_cycle: int = 1
         self.max_available_cycle: int = 1
@@ -865,8 +828,15 @@ class CompareView:
     # Chips Bar
     # =========================================================================
 
+    def _update_experiments_toggle(self) -> None:
+        """The label of the collapsible experiments row: the number of compared experiments and the open / closed arrow."""
+        if hasattr(self, "_experiments_toggle"):
+            arrow = "▴" if self._experiments_box.visible else "▾"
+            self._experiments_toggle.name = f"Experiments ({len(self.selected_experiment_ids)}) {arrow}"
+
     def _update_chips_bar(self) -> None:
         """Rebuild top chips bar with Okabe-Ito colors and removal buttons matching mockup 2b."""
+        self._update_experiments_toggle()
         new_objects: list[Any] = []
 
         label_pane = pn.pane.HTML(
@@ -942,6 +912,7 @@ class CompareView:
         self._cycling = c
         o = EisOptions(self, lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label), self._on_save_markers)
         self._eis_opts = o
+        self._spectra_filter = SpectraFilterControls(lambda: self.eis_filter, self._set_eis_filter, self._count_filtered_spectra, self.controls_locked)
         self._eis_area_box = pn.Column(o.area_chk, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-eis-area-box"])
 
         # the names the spec capture, the tests and the dQ/dV settings use
@@ -964,15 +935,28 @@ class CompareView:
         self._compare_eis_max_z_input = o.max_z_input
 
         # Compare-only: which plot is shown (there is no card to expand it from) and its shape
-        self._one_plot_selector = pn.widgets.RadioButtonGroup(
-            name="Plot Type",
+        self._one_plot_selector = pn.widgets.Select(
+            name="Plot",
             options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
             value=self.active_one_plot_type,
-            button_type="default",
-            orientation="vertical",
             sizing_mode="stretch_width",
-            stylesheets=[VERTICAL_TOGGLE_GROUP_CSS],
+            margin=0,
+            css_classes=["kabal-compare-plot-select"],
         )
+        # the experiments row: collapsed to "Experiments (N) ▾" so the shared controls start near the top of the panel
+        self._experiments_toggle = pn.widgets.Button(
+            name="Experiments (0) ▾", button_type="light", sizing_mode="stretch_width", margin=0,
+            css_classes=["kabal-compare-experiments-toggle"],
+        )  # fmt: skip
+        # the bar has an inline / class ``display: flex``, which would defeat ``visible``: the box around it is what hides
+        self._experiments_box = pn.Column(self._top_bar, margin=0, sizing_mode="stretch_width", visible=False)
+
+        def on_experiments_toggle(_e: Any) -> None:
+            self._experiments_box.visible = not self._experiments_box.visible
+            self._update_experiments_toggle()
+
+        self._experiments_toggle.on_click(on_experiments_toggle)
+        self._update_experiments_toggle()
 
         def on_one_plot_select(event: Any) -> None:
             if self._applying_spec:
@@ -1026,14 +1010,14 @@ class CompareView:
         # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
         self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
         self._compare_section = pn.Column(
-            self._top_bar, heading("Plot"), self._one_plot_selector, heading("Shape"), self._shape_mode_btn,
+            self._experiments_toggle, self._experiments_box, self._one_plot_selector, heading("Shape"), self._shape_mode_btn,
             sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
 
     def _build_side_panel(self) -> None:
         """Assemble the side panel (after the DRT controls exist) and put it before the plots."""
         self._controls_card = self._expanded_chrome.build(
-            self._cycling.box, self._eis_area_box, self._eis_opts.nyquist_box, self._eis_opts.bode_box, self._one_drt_card,
+            self._spectra_filter.box, self._cycling.box, self._eis_area_box, self._eis_opts.nyquist_box, self._eis_opts.bode_box, self._one_drt_card,
             compare_section=self._compare_section, extra_css=["kabal-compare-controls-card"],
         )  # fmt: skip
         self._main_column.insert(0, self._controls_card)
@@ -1119,12 +1103,13 @@ class CompareView:
             derived_times = absolute_spectrum_start_times(
                 self.catalog, exp_meta, specs, exp_meta.get("members") or self.catalog.get_experiment_members(eid)
             )
+            kept = filter_spectra(specs, derived, self.eis_filter)
             if selected_cycles is not None:
-                chosen = [s for s in specs if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)]
+                chosen = [s for s in kept if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)]
                 if not chosen:
-                    chosen = [specs[0]]
+                    chosen = kept[:1]
             else:
-                chosen = specs
+                chosen = kept
             has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
             for s in chosen:
                 disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
@@ -1316,6 +1301,9 @@ class CompareView:
         kind = self._KIND_OF_LABEL.get(label, "profile")
         self._cycling.set_kind(kind)
         self._eis_area_box.visible = kind in ("nyquist", "bode")
+        self._spectra_filter.box.visible = kind in EIS_KINDS
+        if kind in EIS_KINDS:
+            self._spectra_filter.sync_from_host()
         self._eis_opts.nyquist_box.visible = kind == "nyquist"
         self._eis_opts.bode_box.visible = kind == "bode"
         if hasattr(self, "_one_drt_card"):
@@ -1552,6 +1540,26 @@ class CompareView:
         if self.layout_mode == "One plot" and self.active_one_plot_type == "DRT":
             self._render_one_plot()
 
+    def _count_filtered_spectra(self, flt: SpectrumFilter) -> int | None:
+        """How many spectra of the compared experiments ``flt`` keeps (None: no experiment has spectra)."""
+        if not self.catalog:
+            return None
+        total, any_spectra = 0, False
+        for eid in self.selected_experiment_ids:
+            exp_meta = self.catalog.get_experiment(eid)
+            specs = self.catalog.get_experiment_eis_spectra(eid)
+            if not exp_meta or not specs:
+                continue
+            any_spectra = True
+            total += len(filter_spectra(specs, experiment_eis_labels(self.catalog, exp_meta, specs), flt))
+        return total if any_spectra else None
+
+    def _set_eis_filter(self, flt: SpectrumFilter) -> None:
+        """The spectra filter of the side panel changed: redraw the EIS plot."""
+        self.eis_filter = flt
+        self._spectra_filter.sync_from_host()
+        run_busy(lambda: self._render_one_plot(), label="Filtering spectra…")
+
     def _eis_one_plot_spectra(self) -> list[dict[str, Any]]:
         """Spectra of the compared experiments for the One-plot Nyquist and Bode (same rule as the DRT overlay)."""
         selected_cycles = self._resolve_selected_cycles()
@@ -1574,15 +1582,16 @@ class CompareView:
                 self.catalog, exp_meta, specs, exp_meta.get("members") or self.catalog.get_experiment_members(eid)
             )
 
+            kept = filter_spectra(specs, derived_labels, self.eis_filter)
             if selected_cycles is not None:
                 filtered_specs = [
-                    s for s in specs
+                    s for s in kept
                     if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
                 ]
-                if not filtered_specs and specs:
-                    filtered_specs = [specs[0]]
+                if not filtered_specs:
+                    filtered_specs = kept[:1]
             else:
-                filtered_specs = specs
+                filtered_specs = kept
 
             has_zero_idx = any(sp.spectrum_index == 0 for sp in specs)
             for s in filtered_specs:
