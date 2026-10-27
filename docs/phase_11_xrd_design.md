@@ -215,7 +215,7 @@ Each one is adjustable in the UI (or in the scan's properties) unless stated.
 
 ---
 
-# Phase 11b — XRD integration (user redesign, final)
+# Phase 11b — XRD integration (user redesign, final; the tab names, Compare controls and Technique filter below are superseded by Phase 11c at the end of this file)
 
 Written at the start of the second unattended run (2026-10-27). It **replaces** the "fourth top-level mode" of sections 9 / 13 above:
 XRD is **one more technique of an experiment / sample**, living in Experiment, Compare and Dashboard exactly like cycling and EIS.
