@@ -831,7 +831,9 @@ class KabalApp:
                     self.experiment_view.active_experiment_id = None
                     self.experiment_view.active_sample_scan_id = scan.scan_id
             else:
-                exps = [s.experiment_id for s in (xs.require_scan(e.id) for e in present) if s.experiment_id]
+                scans = [xs.require_scan(e.id) for e in present]
+                exps = [s.experiment_id for s in scans if s.experiment_id]
+                self.sidebar.set_scan_comparison([s.scan_id for s in scans if not s.experiment_id])  # sample-only entries of the panel
                 self.sidebar.set_comparison(list(dict.fromkeys(exps)))
                 notes += self.compare_view.apply_plot_spec(spec)
             self._show_edit_banner(session, None, notes)

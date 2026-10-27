@@ -396,3 +396,45 @@ def test_editing_a_pattern_panel_of_a_sample_only_scan(app: KabalApp) -> None:
     assert ev.active_sample_scan_id == sid and ev.expanded_plot_key == "xrd" and ev._xrd.scan_view.scan_id == sid
     app._cancel_edit_panel()
     assert ev.expanded_plot_key is None
+
+
+def test_editing_a_series_panel_with_a_sample_only_scan_ticks_it_in_the_library(app: KabalApp) -> None:
+    svc = XrdService(app.catalog)
+    ids = [s.scan_id for s in svc.store.list_scans(experiment_id="EXP-0001")]
+    sample = _sid(app, "pristine")
+    store = DashboardStore(app.catalog)
+    d = store.create_dashboard("Mixed")
+    spec = xr.make_spec(svc, "xrd_cascade", [sample, *ids], ProcessingParams(), {"normalise": "max"}, {"raw_scans": [], "scan_processing": {}})
+    store.add_panel(d.dashboard_id, spec, w=2, h=1)
+    pid = store.list_panels(d.dashboard_id)[0].panel_id
+    app._begin_edit_panel(pid)
+    cv = app.compare_view
+    assert app.mode_switch.value == "Compare" and cv.selected_scan_ids == [sample] and app.sidebar.compared_scan_ids == [sample]
+    assert sample in cv._xrd.scans.value and len(cv._xrd.scans.value) == 4
+    app._cancel_edit_panel()
+
+
+def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: KabalApp) -> None:
+    svc = XrdService(app.catalog)
+    ids = [s.scan_id for s in svc.store.list_scans(experiment_id="EXP-0001")]
+    store = DashboardStore(app.catalog)
+    d = store.create_dashboard("More")
+    base = {"raw_scans": [ids[2]], "scan_processing": {ids[0]: xr.processing_to_dict(ProcessingParams(baseline="snip"))}}
+    specs = {
+        "xrd_diff": xr.make_spec(svc, "xrd_diff", ids, ProcessingParams(), {"normalise": "max"}, {**base, "diff": {"reference_scan_id": ids[1]}}),
+        "xrd_peak_track": xr.make_spec(svc, "xrd_peak_track", ids, ProcessingParams(), {"x_mode": "potential"}, {**base, "tracking": {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}}),
+    }  # fmt: skip
+    for kind, spec in specs.items():
+        store.add_panel(d.dashboard_id, spec, w=2, h=1)
+    panels = {store.get_panel(p.panel_id).load_spec().spec.kind: p.panel_id for p in store.list_panels(d.dashboard_id)}
+    app._begin_edit_panel(panels["xrd_diff"])
+    x = app.compare_view._xrd
+    assert app.compare_view.active_one_plot_type == "XRD difference" and x.diff_ref.value == ids[1] and x.raw_scans == {ids[2]}
+    app._update_edited_panel()
+    got = store.get_panel(panels["xrd_diff"]).load_spec().spec
+    assert got.analysis["diff"]["reference_scan_id"] == ids[1] and got.analysis["raw_scans"] == [ids[2]]
+    app._begin_edit_panel(panels["xrd_peak_track"])
+    assert app.compare_view.active_one_plot_type == "XRD reflection tracking" and x.trk_center.value == 28.55 and x.trk_window.value == 1.2 and x.trk_gap.value == 1
+    app._update_edited_panel()
+    got = store.get_panel(panels["xrd_peak_track"]).load_spec().spec
+    assert got.analysis["tracking"] == {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}

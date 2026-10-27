@@ -805,10 +805,14 @@ class CompareView:
 
         store = XrdStore(self.catalog) if self.catalog else None
         exps: list[str] = []
+        samples: list[str] = []
         for r in spec.experiments:
             scan = store.get_scan(r.id) if store else None
             if scan is not None and scan.experiment_id and scan.experiment_id not in exps:
                 exps.append(scan.experiment_id)
+            elif scan is not None and not scan.experiment_id:
+                samples.append(scan.scan_id)  # a sample-only entry: ticked in the Library, drawn by the XRD types
+        self.selected_scan_ids = samples
         if spec.kind == "xrd_soc":
             pe = (spec.analysis.get("profile") or {}).get("experiment_id")
             if pe and pe not in exps and self.catalog and self.catalog.get_experiment(pe):
