@@ -312,7 +312,8 @@ class ProcessingControls:
             "Baseline", self.baseline, pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
             css="kabal-xrd-sec-baseline",
         )  # fmt: skip
-        self.sec_smooth = section_card("Smoothing", self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), css="kabal-xrd-sec-smooth")
+        self.smooth_hint = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px", "color": "#9a3412"}, css_classes=["kabal-xrd-smooth-hint"])
+        self.sec_smooth = section_card("Smoothing", self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), self.smooth_hint, css="kabal-xrd-sec-smooth")
         self.sec_norm = section_card("Normalisation", self.normalise, self.norm_peak, css="kabal-xrd-sec-norm")
         self.box = pn.Column(
             self.sec_instrument, self.sec_baseline, self.sec_smooth, self.sec_norm, self.message,
@@ -410,10 +411,26 @@ class ProcessingControls:
             norm_peak_two_theta=self.norm_peak.value,
         )
 
+    def _clamp_smooth_order(self) -> None:
+        """Savitzky–Golay with an order close to the window barely smooths: keep order <= window - 2 and say so."""
+        w, o = int(self.smooth_window.value or 11), int(self.smooth_order.value or 3)
+        limit = max(w - 2, 1)
+        if o > limit:
+            self._silent = True
+            try:
+                self.smooth_order.value = limit
+            finally:
+                self._silent = False
+            self.smooth_hint.object = f"Order limited to {limit} (at most window − 2; a higher order barely smooths)."
+        else:
+            self.smooth_hint.object = ""
+
     def _changed(self, event: Any) -> None:
         self._sync_visibility()
         if self._silent:
             return
+        if event.obj in (self.smooth_window, self.smooth_order):
+            self._clamp_smooth_order()
         if isinstance(event.obj, (pn.widgets.FloatInput, pn.widgets.IntInput)):
             self._debounce.trigger()
             return

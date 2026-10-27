@@ -57,8 +57,8 @@ class ProcessingParams:
             raise ValueError("Iteration counts must be at least 1.")
         if self.arpls_lambda <= 0 or not 0 < self.arpls_ratio < 1:
             raise ValueError("arPLS needs λ > 0 and a ratio between 0 and 1.")
-        if self.smooth and (self.smooth_window < 3 or self.smooth_window % 2 == 0 or self.smooth_order >= self.smooth_window):
-            raise ValueError("Smoothing needs an odd window of at least 3 points and an order below the window.")
+        if self.smooth and (self.smooth_window < 3 or self.smooth_window % 2 == 0 or self.smooth_order > self.smooth_window - 2):
+            raise ValueError("Smoothing needs an odd window of at least 3 points and an order of at most window − 2 (a high order barely smooths).")
         if self.normalise == "peak" and self.norm_peak_two_theta is None:
             raise ValueError("Normalising to a peak needs the peak's 2θ.")
         if self.background_scale < 0:
