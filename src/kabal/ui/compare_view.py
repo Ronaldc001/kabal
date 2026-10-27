@@ -108,8 +108,9 @@ CYCLING_ONE_PLOT_TYPES = ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
 XRD_BUTTON = "XRD"  # one button for the whole XRD group: the view inside it is chosen in the XRD controls
 #: the plot buttons wrap onto a second line instead of overflowing the side panel
 PLOT_BUTTONS_CSS = """
-.bk-btn-group { flex-wrap: wrap !important; gap: 4px !important; overflow: visible !important; }
-.bk-btn-group .bk-btn, .bk-btn-group button { flex: 1 1 auto !important; min-width: 62px !important; border-radius: 6px !important; padding: 5px 8px !important; }
+:host { height: auto !important; }
+.bk-btn-group { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; width: 100% !important; height: auto !important; gap: 4px !important; overflow: visible !important; }
+.bk-btn-group .bk-btn, .bk-btn-group button { width: 100% !important; flex: 0 0 auto !important; min-height: 32px !important; border-radius: 6px !important; padding: 5px 8px !important; }
 """
 
 SEGMENTED_LAYOUT_SWITCH_CSS = """
@@ -1048,7 +1049,7 @@ class CompareView:
         )
         self._buttons_syncing = False
         self._plot_buttons = pn.widgets.RadioButtonGroup(
-            name="Plot", options=list(CYCLING_ONE_PLOT_TYPES), value=self.active_one_plot_type, button_type="default", sizing_mode="stretch_width", margin=0,
+            name="Plot", options=list(CYCLING_ONE_PLOT_TYPES), value=self.active_one_plot_type, button_type="default", orientation="vertical", sizing_mode="stretch_width", margin=(0, 0, 8, 0),
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS, PLOT_BUTTONS_CSS], css_classes=["kabal-compare-plot-buttons"],
         )  # fmt: skip
         self._plot_buttons.param.watch(self._on_plot_button, "value")
