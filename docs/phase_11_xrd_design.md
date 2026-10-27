@@ -212,3 +212,66 @@ Each one is adjustable in the UI (or in the scan's properties) unless stated.
   (V2S3, Li2S, the argyrodite) against a trusted pattern before relying on the ranking.
 * **PANalytical `.xrdml`** was tested with a hand-written minimal file, not with an instrument file.
 * **Large patterns** (tens of thousands of points) are decimated for display; their timing in the browser was not measured.
+
+---
+
+# Phase 11b — XRD integration (user redesign, final)
+
+Written at the start of the second unattended run (2026-10-27). It **replaces** the "fourth top-level mode" of sections 9 / 13 above:
+XRD is **one more technique of an experiment / sample**, living in Experiment, Compare and Dashboard exactly like cycling and EIS.
+All core / storage code of Phase 11 stays; the schema stays at **v11** (no change was needed: a sample-only entry is a scan with no
+`experiment_id`, a filename-derived potential is `potential_source = 'filename'`), so Phase 8d keeps **v12**.
+
+## 11b.1 Decisions
+
+1. **No XRD mode.** The mode switch is Experiment | Compare | Dashboard. The Project menu entry `Import XRD Scans` and the separate
+   `XrdImportDialog` are removed; the one `Import data` dialog accepts XRD files. Old sessions saved with mode `xrd` open Experiment.
+2. **Existing data are untouched.** XRD scans stored by the first run (schema v11) stay valid: a scan with `experiment_id` appears on
+   that experiment's XRD card; a scan without one is a *sample-only entry* in the Library (precursor, pristine, reference).
+3. **Unified import.** XRD files are recognised by **content** (`core/xrd/detect.py::detect_xrd_format`): STOE magic `RAW_1.06Powdat`,
+   an `<xrdMeasurements` XML root, or a numeric 2/3-column ASCII pattern (monotonic 2θ, no electrochemistry header). The extension
+   is never used (`.raw` is ambiguous). Filename tokens (`core/xrd/filename.py`): batch (`B\d+`), cell (`[A-Z]{1,4}\d+`), date, and a
+   potential with the user's **"p" decimal convention** (`2p4V` → 2.4 V, `LI-3p05V` → 3.05 V). Rule 18 is respected: nothing else of the
+   filename is parsed (the free-form part stays text). Parsed values are shown **amber until confirmed**; unconfirmed values are not
+   stored as facts (a filename potential is stored with source `filename`, amber in the scan's properties until the user confirms).
+4. **Attach.** For each scan: an existing experiment (batch + cell match, proposed; the user can change it), or a sample-only entry.
+5. **Library.** Technique tags on every entry (GCPL, EIS, CV, OCV, XRD, derived from its data) and a second dropdown **Technique**
+   (multi-select: All / Cycling / EIS / CV / XRD) beside "Group by". The old single-select technique filter under "Filters" is replaced.
+6. **Experiment view.** An *XRD card* appears only when the experiment has XRD. It shows a compact pattern (like the EIS card);
+   `⤢ Expand` opens a workspace built from the shared expanded-panel component (`ExpandedChrome`) with the tabs
+   **Pattern | Baseline | Peaks | Phases**, a window navigator (10° default, ◀ ▶) and the axis 2θ / d / Q (d, Q need λ).
+   A sample-only entry opens the same card + workspace in the Experiment area (no cycling plots).
+7. **Compare.** XRD plot types in the Plot dropdown (shown only when a compared experiment has XRD): *XRD overlay*, *XRD cascade*,
+   *XRD vs state of charge* (cascade beside a voltage profile panel; user picks experiment, cycle, charge / discharge; a marker per
+   scan's potential aligned with its pattern) and *XRD heatmap vs potential* (normalisation **required**, with a visible note that
+   intensities are relative). When an XRD type is chosen the experiment picker offers only experiments with XRD and the side panel
+   shows the XRD controls. The state-of-charge figure is called **"ex-situ XRD at selected states of charge"**; true operando
+   (timestamps during cycling) is still supported through the time axis of the heatmap.
+8. **Defaults** (section 11b.5) make a good figure need few clicks; advanced settings are under **⚙ Options**.
+9. **Dashboard.** PlotSpec kinds for every XRD plot (existing five + `xrd_soc`, `xrd_heatmap`), ☆ on each, and **Edit** opening the
+   expanded view of origin; the panel's processing lives in the spec; the workspace has **Set as scan default** which stores the
+   spec's processing in the scan (otherwise processing in a panel never touches the scan).
+10. **Peak detection** gets a Poisson test: a detected peak is kept only when `height above baseline > k * sqrt(raw counts)`, k = 3 by
+    default (editable). The number of peaks before / after the test is reported to the user.
+11. **Metadata.** STOE geometry mode and counting time per step are editable metadata, never parsed. The float 0.3062 at offset 330
+    stays unused. `gemmi` (MPL-2.0, file-level copyleft, used unmodified as a library) is accepted as the optional CIF extra; the
+    licence is noted in the PRD and README.
+
+## 11b.2 Data flow
+
+`ImportDialog` (one dialog) → classify each file by content → electrochemistry files go the old way (linking, groups, mass), XRD files
+become `XrdCandidate`s (parsed with `parse_xrd_file`, tokens from `parse_xrd_filename`, target proposed by `match_experiment`) →
+confirmation stores scans with `XrdStore.add_scan`. Library tags come from `CatalogManager.experiment_technique_tags` (data
+techniques of the members + `XRD` when scans are linked) and from the scan itself for sample-only entries.
+
+## 11b.3 Components
+
+* `ui/xrd_experiment.py::XrdSection` — card + workspace for one experiment (or one sample); `ExperimentView` adds the card to its
+  grid and opens the workspace in its overlay.
+* `ui/xrd_compare.py` — XRD controls and figures for the Compare view (plot types above).
+* `ui/xrd_view.py` — the scan widgets (processing, properties, tabs) are reused by the workspace; no separate view remains in the app.
+* `ui/xrd_render.py` — figure functions shared by cards, workspace, Compare and dashboard panels.
+
+## 11b.5 Defaults chosen without the user
+
+See the table at the end of this section (filled in as the steps were implemented).
