@@ -306,7 +306,7 @@ class XrdScanView:
         self.pk_dist = pn.widgets.FloatInput(name="Min. distance (°)", value=xr.DEFAULT_PEAK_MIN_DISTANCE, start=0.01, end=20.0, step=0.05, width=130, margin=(0, 6))
         self.pk_window = pn.widgets.FloatInput(name="Fit window (°)", value=xr.DEFAULT_FIT_WINDOW, start=0.1, end=20.0, step=0.1, width=110, margin=(0, 6))
         self.pk_mode = pn.widgets.Select(name="Fit", options=FIT_MODES, value="window", width=250, margin=(0, 6))
-        self.pk_k = pn.widgets.FloatInput(name="Scherrer K (yours)", value=None, start=0.1, end=2.0, step=0.01, width=130, margin=(0, 6), css_classes=["kabal-xrd-scherrer-k"])
+        self.pk_k = pn.widgets.FloatInput(name="Scherrer K", value=0.9, start=0.1, end=2.0, step=0.01, width=130, margin=(0, 6), css_classes=["kabal-xrd-scherrer-k"])
         self.pk_inst = pn.widgets.FloatInput(name="Instrumental FWHM (°)", value=None, start=0.0, end=5.0, step=0.01, width=160, margin=(0, 6), css_classes=["kabal-xrd-scherrer-inst"])
         self.pk_std = pn.widgets.Select(name="…or fit a standard scan", options={"(none)": ""}, width=240, margin=(0, 6))
         self.pk_std_btn = pn.widgets.Button(name="Use standard", width=110, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-standard"])
@@ -640,7 +640,7 @@ class XrdScanView:
         if self.scan is None or not self.scan.has_wavelength:
             return None
         k, inst = self.pk_k.value, self.pk_inst.value
-        return (float(k), float(inst)) if k and inst is not None else None
+        return (float(k), float(inst)) if k and inst and inst > 0 else None  # no size without an instrumental FWHM > 0 (or a fitted standard)
 
     def _render_peaks(self) -> None:
         scan = self.scan
@@ -656,7 +656,7 @@ class XrdScanView:
         if not scan.has_wavelength:
             notes.append("Scherrer sizes need the X-ray wavelength.")
         elif self._scherrer_cfg() is None:
-            notes.append("Scherrer sizes appear when you enter your shape factor K and the instrumental FWHM; they are approximate (strain is ignored).")
+            notes.append("No Scherrer size is shown until the instrumental FWHM is above 0 (type it, or fit a standard scan); K defaults to 0.9 and is editable. Sizes are approximate (strain is ignored).")
         self.peaks_table.object = peak_table_html(out.fits, scan.wavelength, self._scherrer_cfg())
         self.peaks_notes.object = notes_html(notes)
 

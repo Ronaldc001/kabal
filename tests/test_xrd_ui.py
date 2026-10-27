@@ -172,6 +172,25 @@ def test_expand_opens_the_workspace_with_the_four_tabs(app: KabalApp) -> None:
     assert ev.expanded_plot_key is None and not sec.is_open and ev._grid_flex.visible
 
 
+def test_scherrer_defaults_to_k_0_9_and_shows_no_size_without_an_instrumental_fwhm(app: KabalApp) -> None:
+    ev = app.experiment_view
+    ev.set_active_experiment("EXP-0001")
+    sec = ev._xrd
+    sec.scan_select.value = _by_name(app, "pristine")
+    sec.open_workspace()
+    sv = sec.scan_view
+    sv.tabs.active = 2
+    sv.pk_prom.value = 5.0
+    assert sv.pk_k.value == pytest.approx(0.9) and sv.pk_inst.value is None
+    assert "Size" not in sv.peaks_table.object and "instrumental FWHM is above 0" in sv.peaks_notes.object
+    sv.pk_inst.value = 0.0  # a zero instrumental width is "not known", not "perfect instrument"
+    assert "Size" not in sv.peaks_table.object
+    sv.pk_inst.value = 0.05
+    assert "Size" in sv.peaks_table.object
+    sv.pk_k.value = 1.0  # editable
+    assert sv._scherrer_cfg() == (1.0, 0.05)
+
+
 def test_the_scan_workspace_tabs_peaks_table_scherrer_references_and_phases(app: KabalApp) -> None:
     ev = app.experiment_view
     ev.set_active_experiment("EXP-0001")
