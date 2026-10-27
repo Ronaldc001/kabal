@@ -88,7 +88,7 @@ READ_PANEL_JS = """
 """
 
 #: how much lower than in the Experiment expand the first shared section may start in Compare (the Compare-only rows)
-COMPARE_ONLY_MAX_PX = 230
+COMPARE_ONLY_MAX_PX = 430  # the plot-type buttons are one column of up to eight rows (Phase 11e): about 407 px measured with all eight
 
 #: plot type -> (expand button of the Experiment card, Compare plot-type button, first header of the options that must match for EIS)
 CYCLING = {
