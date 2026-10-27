@@ -49,6 +49,21 @@ class FigureOut:
     axis: str = "2theta"
     peaks: list[pk.DetectedPeak] = field(default_factory=list)
     fits: list[pk.PeakFit] = field(default_factory=list)
+    #: (found, kept after the Poisson test) when peaks were detected, else ``None``
+    peak_counts: tuple[int, int] | None = None
+
+
+def detect_scan_peaks(res: Any, prominence: float, min_distance: float, poisson_k: float | None = pk.POISSON_K) -> pk.PoissonResult:
+    """Peaks of a processed pattern: prominence / noise floor first, then the counting-statistics test (height above the baseline
+    greater than k x sqrt(raw counts))."""
+    found = pk.detect_peaks(res.two_theta, res.final, prominence, min_distance)
+    return pk.poisson_filter(found, res.corrected, res.raw, poisson_k)
+
+
+def peak_count_note(result: pk.PoissonResult, poisson_k: float | None) -> str:
+    if not poisson_k:
+        return f"{result.n_before} peak(s) found (counting-statistics test off)."
+    return f"{result.n_before} peak(s) found before the counting-statistics test, {result.n_after} after it (height above baseline > {poisson_k:g} x sqrt(raw counts))."
 
 
 def processing_from_dict(d: dict[str, Any] | None) -> ProcessingParams:
@@ -105,16 +120,18 @@ def figure_pattern(
     show_raw: bool = False,
     show_grid: bool = False,
     legend_position: str = "auto",
+    poisson_k: float | None = pk.POISSON_K,
 ) -> FigureOut:
     return _guard(
         _figure_pattern, svc, scan_id, processing, axis, window, log_y, show_peaks, peak_prominence, peak_min_distance,
-        references or [], show_raw, show_grid, legend_position,
+        references or [], show_raw, show_grid, legend_position, poisson_k,
     )  # fmt: skip
 
 
 def _figure_pattern(
     svc: XrdService, scan_id: str, processing: ProcessingParams, axis: str, window: list[float] | None, log_y: bool, show_peaks: bool,
     prominence: float, min_distance: float, references: list[str], show_raw: bool, show_grid: bool, legend_position: str,
+    poisson_k: float | None = pk.POISSON_K,
 ) -> FigureOut:  # fmt: skip
     scan = svc.store.require_scan(scan_id)
     msg = _need_wavelength(axis, [scan])
@@ -126,7 +143,12 @@ def _figure_pattern(
     if show_raw and processing != ProcessingParams():
         raw = res.raw / res.norm_factor if res.norm_factor else res.raw
         traces.append(xp.Trace("raw", res.two_theta, raw, scan.wavelength if scan.has_wavelength else None, "#9ca3af"))
-    found = pk.detect_peaks(res.two_theta, res.final, prominence, min_distance) if show_peaks else []
+    found: list[pk.DetectedPeak] = []
+    counts = None
+    if show_peaks:
+        detected = detect_scan_peaks(res, prominence, min_distance, poisson_k)
+        found, counts = detected.kept, (detected.n_before, detected.n_after)
+        notes.append(peak_count_note(detected, poisson_k))
     sticks = []
     if references:
         if not scan.has_wavelength:
@@ -141,7 +163,7 @@ def _figure_pattern(
         traces, axis, window, log_y, show_grid, [(f.two_theta, f.height) for f in found] or None, None, sticks or None,
         legend_position, _is_normalised(processing),
     )  # fmt: skip
-    return FigureOut(fig, notes, axis, found)
+    return FigureOut(fig, notes, axis, found, peak_counts=counts)
 
 
 # -------------------------------------------------------------------------------------------------------------- baseline
@@ -185,12 +207,12 @@ def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams
 
 def fit_scan_peaks(
     svc: XrdService, scan_id: str, processing: ProcessingParams, prominence: float, min_distance: float, fit_window: float, mode: str,
-    positions: list[float] | None = None,
+    positions: list[float] | None = None, poisson_k: float | None = pk.POISSON_K,
 ) -> tuple[list[pk.DetectedPeak], list[pk.PeakFit]]:  # fmt: skip
     """Detect (on the displayed pattern) and fit (on the baseline-corrected, unsmoothed counts, weighted by the counting
     statistics of the raw counts) the reflections of a scan."""
     res = svc.pattern(scan_id, processing)
-    found = pk.detect_peaks(res.two_theta, res.final, prominence, min_distance)
+    found = detect_scan_peaks(res, prominence, min_distance, poisson_k).kept
     starts = positions if positions is not None else [f.two_theta for f in found]
     sigma = np.sqrt(np.maximum(res.raw, 1.0))
     fits = pk.fit_peaks(res.two_theta, res.corrected, starts, fit_window, mode, sigma) if starts else []
@@ -199,20 +221,22 @@ def fit_scan_peaks(
 
 def figure_peaks(
     svc: XrdService, scan_id: str, processing: ProcessingParams, prominence: float, min_distance: float, fit_window: float, mode: str,
-    axis: str = "2theta", window: list[float] | None = None, show_grid: bool = False,
+    axis: str = "2theta", window: list[float] | None = None, show_grid: bool = False, poisson_k: float | None = pk.POISSON_K,
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
         scan = svc.store.require_scan(scan_id)
         msg = _need_wavelength(axis, [scan])
         if msg:
             return FigureOut(xp.message_figure(msg), [msg], axis)
-        found, fits = fit_scan_peaks(svc, scan_id, processing, prominence, min_distance, fit_window, mode)
         res = svc.pattern(scan_id, processing)
+        detected = detect_scan_peaks(res, prominence, min_distance, poisson_k)
+        found = detected.kept
+        _f, fits = fit_scan_peaks(svc, scan_id, processing, prominence, min_distance, fit_window, mode, poisson_k=poisson_k)
         # fits are in counts of the corrected pattern: draw them over the corrected (not normalised) curve
         trace = xp.Trace(scan.name, res.two_theta, res.corrected, scan.wavelength if scan.has_wavelength else None)
         fig = xp.build_pattern_figure([trace], axis, window, False, show_grid, [(f.two_theta, float(res.corrected[f.index])) for f in found] or None,
                                       fits, None, "auto", False)  # fmt: skip
-        return FigureOut(fig, list(res.notes), axis, found, fits)
+        return FigureOut(fig, [*res.notes, peak_count_note(detected, poisson_k)], axis, found, fits, (detected.n_before, detected.n_after))
 
     return _guard(_do)
 

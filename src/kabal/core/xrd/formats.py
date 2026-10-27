@@ -39,23 +39,10 @@ def file_sha256(path: str | Path) -> str:
 
 
 def sniff_xrd_format(path: str | Path) -> str | None:
-    """"stoe_raw" | "xrdml" | "ascii" for a file that looks like XRD data, otherwise ``None`` (extension and first bytes)."""
-    p = Path(path)
-    ext = p.suffix.lower()
-    if ext not in XRD_EXTENSIONS:
-        return None
-    try:
-        with open(p, "rb") as fh:
-            head = fh.read(4096)
-    except OSError:
-        return None
-    if head.startswith(STOE_MAGIC):
-        return "stoe_raw"
-    if ext == ".raw":
-        return None
-    if ext == ".xrdml" or (head.lstrip().startswith(b"<?xml") and b"xrdMeasurements" in head):
-        return "xrdml"
-    return "ascii"
+    """"stoe_raw" | "xrdml" | "ascii" for a file whose CONTENT is an XRD pattern, otherwise ``None`` (never decided by the extension)."""
+    from kabal.core.xrd.detect import detect_xrd_format
+
+    return detect_xrd_format(path)
 
 
 def parse_xrd_file(path: str | Path) -> ParsedScan:
@@ -64,6 +51,8 @@ def parse_xrd_file(path: str | Path) -> ParsedScan:
     if not p.is_file():
         raise XrdParseError(f"File not found: {p}")
     fmt = sniff_xrd_format(p)
+    if fmt is None and _looks_like_text(p):
+        fmt = "ascii"  # a text file that is not a clean pattern: the ASCII reader says exactly what is wrong with it
     if fmt == "stoe_raw":
         scan = parse_stoe_raw(p)
     elif fmt == "xrdml":
@@ -79,6 +68,15 @@ def parse_xrd_file(path: str | Path) -> ParsedScan:
     scan.file_hash = file_sha256(p)
     _check_pattern(scan)
     return scan
+
+
+def _looks_like_text(p: Path) -> bool:
+    try:
+        with open(p, "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return False
+    return b"\x00" not in head and not head.startswith(b"<")
 
 
 def _check_pattern(scan: ParsedScan) -> None:

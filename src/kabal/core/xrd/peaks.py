@@ -86,6 +86,43 @@ def detect_peaks(
     ]
 
 
+#: Default k of the counting-statistics test (a peak must stand k x sqrt(raw counts) above the baseline).
+POISSON_K = 3.0
+
+
+@dataclass(frozen=True)
+class PoissonResult:
+    """The peaks that passed the counting-statistics test, the ones that did not, and the counts before / after."""
+
+    kept: list[DetectedPeak]
+    rejected: list[DetectedPeak]
+
+    @property
+    def n_before(self) -> int:
+        return len(self.kept) + len(self.rejected)
+
+    @property
+    def n_after(self) -> int:
+        return len(self.kept)
+
+
+def poisson_filter(
+    peaks: list[DetectedPeak], above_baseline: np.ndarray, raw_counts: np.ndarray, k: float | None = POISSON_K
+) -> PoissonResult:
+    """Keep a peak only if its height above the baseline exceeds ``k * sqrt(raw counts at the peak)`` (Poisson statistics of the
+    counted photons). ``above_baseline`` is the baseline-corrected pattern in counts (not normalised); ``raw_counts`` the measured
+    counts. ``k`` of ``None`` or 0 keeps everything."""
+    if not k or k <= 0:
+        return PoissonResult(list(peaks), [])
+    kept: list[DetectedPeak] = []
+    rejected: list[DetectedPeak] = []
+    for p in peaks:
+        height = float(above_baseline[p.index])
+        sigma = float(np.sqrt(max(float(raw_counts[p.index]), 1.0)))
+        (kept if height > k * sigma else rejected).append(p)
+    return PoissonResult(kept, rejected)
+
+
 # ------------------------------------------------------------------------------------------------------- fitting
 
 
