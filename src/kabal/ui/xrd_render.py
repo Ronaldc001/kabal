@@ -106,7 +106,7 @@ def without_normalisation(sel: ProcSel) -> ProcSel:
 
 def scan_selection(
     svc: XrdService, scan_ids: list[str], per_scan: dict[str, Any] | None, fallback: ProcessingParams, raw: list[str] | None = None,
-    normalise: str = "scan", from_stored: bool = False,
+    normalise: str = "scan", from_stored: bool = False, versions: dict[str, str] | None = None,
 ) -> dict[str, ProcessingParams]:
     """``{scan_id: ProcessingParams}`` of a comparison.
 
@@ -120,6 +120,8 @@ def scan_selection(
             prm = ProcessingParams()
         elif per_scan and sid in per_scan:
             prm = processing_from_dict(per_scan[sid])
+        elif versions and sid in versions and svc.store.get_version(sid, versions[sid]) is not None:
+            prm = svc.store.get_version(sid, versions[sid]).processing  # type: ignore[union-attr]  # a saved processed pattern of the scan
         elif from_stored:
             scan = svc.store.get_scan(sid)
             prm = scan.processing if scan is not None else fallback

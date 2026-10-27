@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import panel as pn
 import pytest
 
 from kabal.core.xrd.model import ParsedScan, Wavelength
@@ -93,7 +94,7 @@ def test_xrd_types_are_in_the_plot_dropdown_only_when_the_project_has_xrd(app: K
     opts = list(cv._one_plot_selector.options)
     assert opts[:4] == ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
     # operando is not offered: the scans have no timestamp inside the cycling
-    assert opts[-6:] == ["XRD cascade", "XRD overlay", "XRD vs state of charge", "XRD heatmap vs potential", "XRD difference", "XRD reflection tracking"]
+    assert opts[-6:] == ["XRD cascade", "XRD overlay", "XRD vs state of charge", "XRD heatmap vs potential", "XRD difference", "XRD phase evolution"]
     # a project without XRD does not offer them
     for s in XrdStore(app.catalog).list_scans():
         XrdStore(app.catalog).delete_scan(s.scan_id)
@@ -150,8 +151,10 @@ def test_compare_has_no_baseline_tools_and_each_scan_uses_its_active_processing(
         assert not hasattr(x, gone)
     names = " ".join(str(getattr(o, "name", "")) for o in x.box.select())
     assert "aseline" not in names and "Smooth" not in names and "Kα2" not in names and "Savitzky" not in names
-    rows = x._data_rows.objects
-    assert len(rows) == 3 and all(list(r.objects[1].options) == ["Processed", "Raw"] and r.objects[1].value == "processed" for r in rows)
+    rows = x._pattern_rows.objects  # B3: one tidy row per selected experiment: its label and a dropdown of the patterns to use
+    assert len(rows) == 1 and list(rows[0].objects[1].options.values()) == ["active", "raw"] and rows[0].objects[1].value == "active"
+    assert "EXP-0001" in rows[0].objects[0].object or "scans" in rows[0].objects[0].object
+    assert not any(isinstance(o, pn.widgets.MultiChoice) and o.name == "Scans" for o in x.box.select())  # the separate Scans picker is gone
     # scan1 gets a baseline in its own (stored) processing: Compare draws it processed ...
     store = XrdStore(app.catalog)
     id1 = _sid(app, "scan1")
@@ -162,12 +165,11 @@ def test_compare_has_no_baseline_tools_and_each_scan_uses_its_active_processing(
     processed = np.asarray(cv._one_plot_pane.object.data[0].y, dtype=float)
     assert processed.mean() < before.mean() - 20  # the ~100 counts of background are subtracted
     # ... and raw when its toggle says so, without touching the other scans or the stored processing
-    first_row = x._data_rows.objects[0]
-    first_row.objects[1].value = "raw"
-    assert id1 in x.raw_scans
+    x._pattern_rows.objects[0].objects[1].value = "raw"
+    assert id1 in x.raw_scans and x.raw_scans == set(x.scans.value)  # the choice is per experiment
     raw = np.asarray(cv._one_plot_pane.object.data[0].y, dtype=float)
     assert np.allclose(raw, before) and store.require_scan(id1).processing.baseline == "snip"
-    assert x.selection()[id1] == ProcessingParams() and x.selection()[_sid(app, "scan2")] == store.require_scan(_sid(app, "scan2")).processing
+    assert x.selection()[id1] == ProcessingParams() and x.selection()[_sid(app, "scan2")] == ProcessingParams()
 
 
 def test_the_window_applies_to_all_patterns_at_once(app: KabalApp) -> None:
@@ -224,13 +226,16 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     assert sorted(t.name for t in fig.data) == ["scan2 − scan1", "scan3 − scan1"] and "Difference" in fig.layout.yaxis.title.text
     x.diff_ref.value = _sid(app, "scan3")
     assert sorted(t.name for t in cv._one_plot_pane.object.data) == ["scan1 − scan3", "scan2 − scan3"]
-    # reflection tracking against the potential
-    cv._one_plot_selector.value = "XRD reflection tracking"
-    assert x._sec_track.visible and not x._sec_axis.visible and x.trk_center.value is not None
-    x.trk_center.value = 28.55
+    # phase evolution against the potential (B5)
+    cv._one_plot_selector.value = "XRD phase evolution"
+    assert x._sec_evol.visible and x._sec_refs.visible and not x._sec_axis.visible
+    x.refs.value = []
+    assert "reference phase" in x.notes.object  # nothing chosen yet: it says what to do
+    x.refs.value = [ref]
     fig = cv._one_plot_pane.object
-    assert len(fig.data) == 4 and fig.layout.xaxis4.title.text == "Potential (V)"
-    assert list(fig.data[0].x) == pytest.approx(POTS) and list(fig.data[0].y) == pytest.approx([28.40, 28.55, 28.70], abs=0.03)
+    assert len(fig.data) == 1 and fig.layout.xaxis.title.text == "Potential (V)" and fig.data[0].name.startswith("Si list")
+    assert list(fig.data[0].x) == pytest.approx(sorted(POTS))
+    assert "one line per phase" not in x.notes.object and "straight background removed" in x.notes.object
 
 
 def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> None:
@@ -241,7 +246,7 @@ def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> Non
     cv.refresh()
     kinds = {
         "XRD overlay": "xrd_compare", "XRD cascade": "xrd_cascade", "XRD vs state of charge": "xrd_soc",
-        "XRD heatmap vs potential": "xrd_heatmap", "XRD difference": "xrd_diff", "XRD reflection tracking": "xrd_peak_track",
+        "XRD heatmap vs potential": "xrd_heatmap", "XRD difference": "xrd_diff", "XRD phase evolution": "xrd_phase_evol",
     }  # fmt: skip
     for label, kind in kinds.items():
         cv._one_plot_selector.value = label
@@ -251,7 +256,7 @@ def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> Non
         # the processing each scan has NOW travels with the panel
         assert spec.analysis["scan_processing"][_sid(app, "scan1")]["baseline"] == "snip" and spec.analysis["scan_processing"][_sid(app, "scan1")]["snip_iterations"] == 45
         assert spec.analysis["scan_processing"][_sid(app, "scan2")]["baseline"] == "none" and spec.analysis["raw_scans"] == []
-    assert spec.analysis["tracking"]["window_deg"] == 1.0
+    assert spec.analysis["evolution"] == {"window_deg": 1.0, "normalise": "max"}
     cv._one_plot_selector.value = "XRD heatmap vs potential"
     assert cv.to_plot_spec("xrd_heatmap").analysis["heatmap"]["normalise"] == "area"
     cv._one_plot_selector.value = "XRD difference"
@@ -259,9 +264,10 @@ def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> Non
     cv._one_plot_selector.value = "XRD vs state of charge"
     x.prof_cycle.value = 1
     assert cv.to_plot_spec("xrd_soc").analysis["profile"] == {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}
-    x._data_rows.objects[1].objects[1].value = "raw"
-    assert cv.to_plot_spec("xrd_soc").analysis["raw_scans"] == [_sid(app, "scan2")]
-    assert _sid(app, "scan2") not in cv.to_plot_spec("xrd_soc").analysis["scan_processing"]
+    x._pattern_rows.objects[0].objects[1].value = "raw"
+    spec = cv.to_plot_spec("xrd_soc")
+    assert sorted(spec.analysis["raw_scans"]) == sorted(x.scans.value) and spec.analysis["scan_processing"] == {}
+    assert all(p.endswith("|raw") for p in spec.analysis["patterns"])
 
 
 def test_a_dashboard_panel_looks_like_the_compare_plot(app: KabalApp) -> None:
@@ -273,8 +279,8 @@ def test_a_dashboard_panel_looks_like_the_compare_plot(app: KabalApp) -> None:
     store = XrdStore(app.catalog)
     store.set_processing(_sid(app, "scan1"), ProcessingParams(baseline="snip"))
     cv._one_plot_selector.value = "XRD cascade"
-    x._data_rows.objects[2].objects[1].value = "raw"
-    labels = ("XRD cascade", "XRD overlay", "XRD vs state of charge", "XRD difference", "XRD heatmap vs potential", "XRD reflection tracking")
+    x._pattern_rows.objects[0].objects[1].value = "raw"
+    labels = ("XRD cascade", "XRD overlay", "XRD vs state of charge", "XRD difference", "XRD heatmap vs potential", "XRD phase evolution")
     for label in labels:
         cv._one_plot_selector.value = label
         spec = cv.to_plot_spec(XRD_PLOT_TYPES[label])

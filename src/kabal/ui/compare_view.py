@@ -104,6 +104,13 @@ logger = logging.getLogger(__name__)
 
 #: EIS plot types offered in One-plot mode (KK stays per experiment, in the Experiment view only).
 EIS_ONE_PLOT_TYPES = ["Nyquist", "Bode", "DRT"]
+CYCLING_ONE_PLOT_TYPES = ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
+XRD_BUTTON = "XRD"  # one button for the whole XRD group: the view inside it is chosen in the XRD controls
+#: the plot buttons wrap onto a second line instead of overflowing the side panel
+PLOT_BUTTONS_CSS = """
+.bk-btn-group { flex-wrap: wrap !important; gap: 4px !important; overflow: visible !important; }
+.bk-btn-group .bk-btn, .bk-btn-group button { flex: 1 1 auto !important; min-width: 62px !important; border-radius: 6px !important; padding: 5px 8px !important; }
+"""
 
 SEGMENTED_LAYOUT_SWITCH_CSS = """
 :host {
@@ -906,6 +913,7 @@ class CompareView:
                     self._applying_spec = False
                 self._xrd.on_type_changed()
         self._attach_drt()
+        self._sync_plot_buttons()
 
         if self._xrd.is_active():
             self._xrd.ensure_synced()
@@ -1029,6 +1037,7 @@ class CompareView:
         self._compare_eis_max_z_input = o.max_z_input
 
         # Compare-only: which plot is shown (there is no card to expand it from) and its shape
+        #: the state of the chosen plot (a Select with every type of the project); the user picks it with the buttons below
         self._one_plot_selector = pn.widgets.Select(
             name="Plot",
             options=["Profile", "dQ/dV", "Capacity & CE", "Retention"],
@@ -1037,6 +1046,12 @@ class CompareView:
             margin=0,
             css_classes=["kabal-compare-plot-select"],
         )
+        self._buttons_syncing = False
+        self._plot_buttons = pn.widgets.RadioButtonGroup(
+            name="Plot", options=list(CYCLING_ONE_PLOT_TYPES), value=self.active_one_plot_type, button_type="default", sizing_mode="stretch_width", margin=0,
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS, PLOT_BUTTONS_CSS], css_classes=["kabal-compare-plot-buttons"],
+        )  # fmt: skip
+        self._plot_buttons.param.watch(self._on_plot_button, "value")
         # the experiments row: collapsed to "Experiments (N) ▾" so the shared controls start near the top of the panel
         self._experiments_toggle = pn.widgets.Button(
             name="Experiments (0) ▾", button_type="light", sizing_mode="stretch_width", margin=0,
@@ -1062,6 +1077,7 @@ class CompareView:
                 self._attach_drt()
                 self._update_advanced_settings_visibility()
                 self._render_one_plot()
+                self._sync_plot_buttons()
 
             run_busy(_do_select, label=f"Rendering {event.new} plot…")
 
@@ -1105,7 +1121,7 @@ class CompareView:
         # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
         self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
         self._compare_section = pn.Column(
-            self._experiments_toggle, self._experiments_box, self._one_plot_selector, heading("Shape"), self._shape_mode_btn,
+            self._experiments_toggle, self._experiments_box, heading("Plot"), self._plot_buttons, heading("Shape"), self._shape_mode_btn,
             sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
 
@@ -1220,6 +1236,69 @@ class CompareView:
                     }
                 )
         return entries
+
+    # ---- the plot buttons (Profile · dQ/dV · Capacity & CE · Retention · Nyquist · Bode · DRT · XRD)
+
+    def _available_plot_buttons(self) -> list[str]:
+        """Only the plots that at least one selected experiment has data for (with nothing selected: the cycling plots, and XRD when the project has some)."""
+        sel = self.selected_experiment_ids
+        keys: dict[str, list[str]] = {}
+        if self.catalog and sel:
+            try:
+                keys = self.catalog.experiment_technique_keys()
+            except Exception:
+                logger.exception("Could not derive the technique keys")
+
+        def has(k: str) -> bool:
+            return any(k in keys.get(e, []) for e in sel)
+
+        out: list[str] = []
+        if not sel or has("cycling") or not keys:
+            out += CYCLING_ONE_PLOT_TYPES
+        if sel and (has("eis") or self._has_eis_spectra()):
+            out += EIS_ONE_PLOT_TYPES
+        if (sel and has("xrd")) or self.selected_scan_ids or (not sel and self._xrd.available()):
+            out.append(XRD_BUTTON)
+        return out
+
+    def _button_of(self, plot_type: str) -> str:
+        return XRD_BUTTON if plot_type in XRD_PLOT_TYPES else plot_type
+
+    def _sync_plot_buttons(self) -> None:
+        """Show the buttons for the data at hand and highlight the active plot (the selector holds the state)."""
+        if not hasattr(self, "_plot_buttons"):
+            return
+        opts = self._available_plot_buttons()
+        active = self._button_of(self.active_one_plot_type)
+        if opts and active not in opts and not self._applying_spec:
+            # the chosen plot has no data in this selection (for example the cycling plots for an XRD-only experiment): the first plot that has
+            target = (self._xrd.last_type if opts[0] == XRD_BUTTON else opts[0])
+            if target in list(self._one_plot_selector.options) or opts[0] == XRD_BUTTON:
+                self.active_one_plot_type = target
+                self._applying_spec = True
+                try:
+                    if target in list(self._one_plot_selector.options):
+                        self._one_plot_selector.value = target
+                finally:
+                    self._applying_spec = False
+                active = self._button_of(target)
+        self._buttons_syncing = True
+        try:
+            if list(self._plot_buttons.options) != opts:
+                self._plot_buttons.options = opts or list(CYCLING_ONE_PLOT_TYPES)
+            if active in opts:
+                self._plot_buttons.value = active
+        finally:
+            self._buttons_syncing = False
+
+    def _on_plot_button(self, event: Any) -> None:
+        if self._buttons_syncing or not event.new:
+            return
+        target = self._xrd.last_type if event.new == XRD_BUTTON else event.new
+        if target not in list(self._one_plot_selector.options):
+            self._one_plot_selector.options = [*self._one_plot_selector.options, target]
+        if self._one_plot_selector.value != target:
+            self._one_plot_selector.value = target  # the selector's handler renders it
 
     def _has_eis_spectra(self) -> bool:
         """Check if any currently selected experiment has EIS spectra."""

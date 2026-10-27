@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-import pytest  # noqa: F401
+import numpy as np
+import pytest
 
+from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdStore
 from kabal.ui.app import KabalApp
 from tests.test_xrd_workspace_flow import _open, _sid, app  # noqa: F401  (app = fixture)
@@ -83,3 +85,89 @@ def test_pattern_peaks_and_phases_plots_each_have_a_star(app: KabalApp) -> None:
         assert sv._star_spec(False).kind == "xrd_pattern"
         for star in sv._plot_stars:
             assert not star.widget.disabled or app.experiment_view.dashboard_hooks is None, name  # capturable whenever a dashboard exists
+
+
+# ------------------------------------------------------------------------------------------------- Compare (B1 - B5)
+
+
+def _compare_app():
+    """The Compare fixture of test_xrd_compare (two experiments, one with XRD, a sample-only scan, a peak-list phase)."""
+    from tests import test_xrd_compare as tc
+
+    return tc
+
+
+def test_plot_buttons_show_only_the_plots_that_have_data(app_cmp) -> None:
+    tc = _compare_app()
+    app = app_cmp
+    cv = tc._to_compare(app, ["EXP-0001", "EXP-0002"])
+    assert list(cv._plot_buttons.options) == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "XRD"]  # no EIS data, one XRD experiment
+    cv._plot_buttons.value = "XRD"
+    assert cv.active_one_plot_type == "XRD cascade" and cv._xrd.box.visible
+    assert cv._xrd.view.value == "Cascade"
+    # B2: the compact view selector inside the XRD controls
+    assert list(cv._xrd.view.options) == ["Cascade", "Overlay", "vs state of charge", "Heatmap vs potential", "Difference", "Phase evolution"]
+    cv._xrd.view.value = "Heatmap vs potential"
+    assert cv.active_one_plot_type == "XRD heatmap vs potential" and cv._plot_buttons.value == "XRD"
+    cv._plot_buttons.value = "dQ/dV"
+    assert cv.active_one_plot_type == "dQ/dV" and not cv._xrd.box.visible
+    cv._plot_buttons.value = "XRD"
+    assert cv.active_one_plot_type == "XRD heatmap vs potential"  # the XRD button reopens the view used last
+    # an experiment without XRD data: the XRD button goes away
+    cv = tc._to_compare(app, ["EXP-0002"])
+    assert "XRD" not in cv._plot_buttons.options and cv.active_one_plot_type == "Profile"
+
+
+def test_each_experiment_has_one_row_to_choose_its_pattern_with_saved_versions(app_cmp) -> None:
+    tc = _compare_app()
+    app = app_cmp
+    store = XrdStore(app.catalog)
+    for name in ("scan1", "scan2", "scan3"):
+        store.save_version(tc._sid(app, name), "SNIP 60", ProcessingParams(baseline="snip", snip_iterations=60))
+    cv = tc._to_compare(app, ["EXP-0001"])
+    cv._plot_buttons.value = "XRD"
+    cv._xrd.norm.value = "none"
+    rows = cv._xrd._pattern_rows.objects
+    assert len(rows) == 1
+    sel = rows[0].objects[1]
+    assert list(sel.options.values()) == ["active", "raw", "v:snip 60"] and "SNIP 60 (saved)" in sel.options
+    before = np.asarray(cv._one_plot_pane.object.data[0].y, dtype=float)
+    sel.value = "v:snip 60"
+    after = np.asarray(cv._one_plot_pane.object.data[0].y, dtype=float)
+    assert after.mean() < before.mean() - 20  # the SNIP baseline of the saved pattern is subtracted
+    spec = cv.to_plot_spec("xrd_cascade")
+    assert all(p.split("|")[1:] == ["V1", "SNIP 60"] for p in spec.analysis["patterns"])  # the ⓘ of the panel can say which pattern it is
+    assert all(v["baseline"] == "snip" for v in spec.analysis["scan_processing"].values())
+
+
+def test_the_reference_phase_picker_searches_and_colours_the_ticked_phases(app_cmp) -> None:
+    tc = _compare_app()
+    app = app_cmp
+    store = XrdStore(app.catalog)
+    store.add_reference("Li2S", "peaklist", "d,I\n3.3,100\n", "l.csv", "h1")
+    cv = tc._to_compare(app, ["EXP-0001"])
+    cv._plot_buttons.value = "XRD"
+    pk = cv._xrd.ref_picker
+    assert len(pk.choice.options) == 2
+    pk.search.value_input = "li2"
+    assert list(pk.choice.options) == ["Li2S (peak list)"]
+    pk.search.value_input = ""
+    pk.choice.value = [v for k, v in pk.choice.options.items() if k.startswith("Si list")]
+    pk.search.value_input = "li2"
+    assert any("Si list" in k for k in pk.choice.options)  # a ticked phase stays listed while searching
+    assert "Si list" in pk.legend.object and "background:#b91c1c" in pk.legend.object  # colour + label per phase
+    assert cv._one_plot_pane.object.data[-1].name == "Si list"  # the stick band below the patterns
+
+
+@pytest.fixture()
+def app_cmp(tmp_path):
+    from tests import test_xrd_compare as tc
+
+    gen = tc.app.__wrapped__(tmp_path) if hasattr(tc.app, "__wrapped__") else None
+    assert gen is not None
+    app = next(gen)
+    try:
+        yield app
+    finally:
+        with pytest.raises(StopIteration):
+            next(gen)

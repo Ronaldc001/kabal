@@ -432,6 +432,67 @@ class ProcessingControls:
         self._on_change(p)
 
 
+class RefPicker:
+    """Reference phases to draw (CIF / peak list of the project's library): a search box and a scrolling list of check boxes.
+
+    ``choice`` holds the ticked phase ids (``options`` = the listed phases); ticked phases stay listed while searching. Each ticked
+    phase gets a colour (in the order of the list) and the legend under the list shows it with the phase name.
+    """
+
+    def __init__(self, on_change: Callable[[list[str]], None] | None = None, title: str = "Reference phases (CIF)") -> None:
+        from kabal.ui.xrd_plots import REFERENCE_COLORS
+
+        self._on_change = on_change
+        self._colors = REFERENCE_COLORS
+        self._silent = False
+        self._all: dict[str, str] = {}  # label -> id (the whole library)
+        self.search = pn.widgets.TextInput(name=title, placeholder="Search phases…", sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-cmp-ref-search"])
+        self.choice = pn.widgets.CheckBoxGroup(name="", options={}, value=[], margin=(4, 0), css_classes=["kabal-xrd-cmp-ref-checks"])
+        self.legend = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-ref-legend"])
+        self.list = pn.Column(
+            self.choice, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-ref-list"],
+            styles={"max-height": "230px", "overflow-y": "auto", "border": "1px solid #e3e1dc", "border-radius": "6px", "padding": "2px 8px", "background": "#ffffff"},
+        )  # fmt: skip
+        self.search.param.watch(lambda _e: self._filter(), "value_input")
+        self.choice.param.watch(self._ticked, "value")
+        self.box = pn.Column(self.search, self.list, self.legend, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-refs"])
+
+    def set_references(self, refs: list[Any]) -> None:
+        """The library (``XrdReference`` rows); the ticked phases that still exist stay ticked."""
+        self._all = {f"{r.name} ({'CIF' if r.source == 'cif' else 'peak list'})": r.ref_id for r in refs}
+        self._filter()
+
+    def _filter(self) -> None:
+        needle = (self.search.value_input or "").strip().casefold()
+        keep = [v for v in self.choice.value if v in self._all.values()]
+        opts = {k: v for k, v in self._all.items() if not needle or needle in k.casefold() or v in keep}
+        self._silent = True
+        try:
+            self.choice.options = opts
+            self.choice.value = keep
+        finally:
+            self._silent = False
+        self._legend()
+
+    def _legend(self) -> None:
+        names = {v: k for k, v in self._all.items()}
+        rows = "".join(
+            f"<span style='display:inline-flex; align-items:center; gap:4px; margin-right:10px;'><span style='width:10px; height:10px; border-radius:2px; "
+            f"background:{self._colors[i % len(self._colors)]};'></span>{html.escape(names.get(v, v).rsplit(' (', 1)[0])}</span>"
+            for i, v in enumerate(self.choice.value)
+        )
+        self.legend.object = f"<div style='font-size:12px; color:#334155;'>{rows}</div>" if rows else (
+            "<div style='font-size:12px; color:#64748b;'>No phases in the library yet: add a CIF in the Phases tab of an XRD workspace.</div>" if not self._all else ""
+        )  # fmt: skip
+
+    def _ticked(self, _event: Any) -> None:
+        if self._silent:
+            return
+        self._legend()
+        if self._on_change is not None:
+            self._on_change(list(self.choice.value))
+
+
 class ScanPicker:
     """Multi-selection of project scans (selection order is kept: it is the colour / cascade / time order) plus batch shortcuts."""
 
@@ -488,4 +549,4 @@ class ScanPicker:
         self._on_change(ids)
 
 
-__all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "ScanPicker", "WindowNavigator"]
+__all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "WindowNavigator"]
