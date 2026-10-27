@@ -50,7 +50,7 @@ KIND_LABELS = {
     "nyquist": "Nyquist", "bode": "Bode", "kk": "Lin-KK residuals", "drt_overlay": "DRT",
     "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
     "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
-    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
+    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking", "xrd_diff": "XRD difference",
 }
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
 _CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick..."}  # the strings the Compare view uses in its keys and labels

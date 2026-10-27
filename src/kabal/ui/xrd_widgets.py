@@ -14,6 +14,7 @@ from kabal.core.xrd.geometry import d_to_two_theta, q_to_two_theta, two_theta_to
 from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.processing import BASELINE_METHODS, ProcessingParams
 from kabal.storage.xrd import XrdScan
+from kabal.ui import debounce
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,63 @@ NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen pe
 AXIS_OPTIONS = {"2θ": "2theta", "d (Å)": "d", "Q (Å⁻¹)": "Q"}
 #: unit of the window width for each x axis (the window itself is always stored in degrees 2θ)
 AXIS_UNITS = {"2theta": "°2θ", "d": "Å", "Q": "Å⁻¹"}
+
+
+SECTION_STYLES = {
+    "background": "#f8fafc", "border": "1px solid #e8edf3", "border-radius": "10px", "padding": "10px 12px 12px 12px",
+    "gap": "8px", "min-width": "0", "box-sizing": "border-box",
+}  # fmt: skip
+
+
+def section_card(title: str, *objects: Any, css: str | None = None, note: str | None = None) -> pn.Column:
+    """A titled group of controls with a subtle background, spacing and a hairline under the title (the look of the app's sections).
+
+    Plain ``pn.Column`` (already a flex column) so ``visible`` keeps working on the card and on its children.
+    """
+    head = pn.pane.HTML(
+        f"<div style='font-size:12px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:#475569; "
+        f"border-bottom:1px solid #e3e1dc; padding-bottom:4px;'>{html.escape(title)}</div>",
+        margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-section-title"],
+    )  # fmt: skip
+    kids: list[Any] = [head]
+    if note:
+        kids.append(pn.pane.HTML(f"<div style='font-size:12px; color:#64748b;'>{note}</div>", margin=0, sizing_mode="stretch_width"))
+    kids.extend(objects)
+    return pn.Column(*kids, margin=(0, 0, 10, 0), sizing_mode="stretch_width", styles=dict(SECTION_STYLES), css_classes=["kabal-xrd-section", *([css] if css else [])])
+
+
+def set_section_title(card: pn.Column, title: str) -> None:
+    """Change the title of a :func:`section_card` (for example to show a count)."""
+    head = card.objects[0]
+    head.object = (
+        f"<div style='font-size:12px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:#475569; "
+        f"border-bottom:1px solid #e3e1dc; padding-bottom:4px;'>{html.escape(title)}</div>"
+    )
+
+
+def active_processing_line(p: ProcessingParams, prefix: str = "Active") -> str:
+    """The one-line summary of a scan's active processing: ``Active: SNIP 60 it. · Kα2 off``.
+
+    Always names the baseline and Kα2; the other stages appear only when they are on.
+    """
+    if p.baseline == "snip":
+        base = f"SNIP {p.snip_iterations} it."
+    elif p.baseline == "poly":
+        base = f"polynomial order {p.poly_order}"
+    elif p.baseline == "arpls":
+        base = f"arPLS λ {p.arpls_lambda:g}"
+    else:
+        base = "no baseline"
+    parts = [base, "Kα2 on" if p.strip_ka2 else "Kα2 off"]
+    if p.background_scan_id:
+        parts.append(f"holder background ×{p.background_scale:g}")
+    if p.smooth:
+        parts.append(f"smoothing {p.smooth_window}/{p.smooth_order}")
+    if p.normalise == "peak":
+        parts.append(f"normalised to the peak at {p.norm_peak_two_theta:g}°" if p.norm_peak_two_theta else "normalised to a peak")
+    elif p.normalise != "none":
+        parts.append(f"normalised to {'the maximum' if p.normalise == 'max' else 'the area'}")
+    return f"{prefix}: " + " · ".join(parts)
 
 
 class WindowNavigator:
@@ -51,6 +109,7 @@ class WindowNavigator:
         self.prev_btn.on_click(lambda _e: self._step(-1))
         self.next_btn.on_click(lambda _e: self._step(+1))
         self.full_btn.on_click(lambda _e: self._set(None, notify=True))
+        self._width_debounce = debounce.Debouncer(self._apply_width)
         self.width_input.param.watch(self._width_changed, "value")
         self.row = pn.Row(
             self.prev_btn, self.width_input, self.next_btn, self.full_btn, self.label,
@@ -156,7 +215,12 @@ class WindowNavigator:
     def _width_changed(self, event: Any) -> None:
         if self._silent or event.new is None:
             return
-        w = max(float(event.new), 1e-3)
+        self._width_debounce.trigger()  # ~400 ms after the last keystroke / step
+
+    def _apply_width(self) -> None:
+        if self.width_input.value is None:
+            return
+        w = max(float(self.width_input.value), 1e-3)
         lo, _hi = self.data_range
         start = self.window[0] if self.window is not None else lo
         self._set([start, self._advance(start, w, +1)], notify=True)
@@ -197,9 +261,10 @@ class WindowNavigator:
 class ProcessingControls:
     """Holder background, Kα2 stripping, baseline, smoothing and normalisation as widgets over one :class:`ProcessingParams`."""
 
-    def __init__(self, on_change: Callable[[ProcessingParams], None], with_background: bool = True) -> None:
+    def __init__(self, on_change: Callable[[ProcessingParams], None], with_background: bool = True, badge: debounce.UpdatingBadge | None = None) -> None:
         self._on_change = on_change
         self._silent = False
+        self._debounce = debounce.Debouncer(self._apply, badge)  # numeric inputs: one recompute ~400 ms after the last change
         self._params = ProcessingParams()
         self._with_background = with_background
         w = {"margin": (2, 6), "css_classes": ["kabal-xrd-proc"]}
@@ -221,11 +286,18 @@ class ProcessingControls:
         for wd in (self.background, self.bg_scale, self.strip, self.ka2_ratio, self.baseline, self.poly_order, self.snip_iter,
                    self.arpls_lambda, self.arpls_ratio, self.smooth, self.smooth_window, self.smooth_order, self.normalise, self.norm_peak):  # fmt: skip
             wd.param.watch(self._changed, "value")
+        # the stages as titled sections: the Processing tab places them (the baseline one beside its comparison plot)
+        self.sec_instrument = section_card(
+            "Instrument & background", *([self.background, self.bg_scale] if with_background else []), self.strip, self.ka2_ratio, css="kabal-xrd-sec-instrument"
+        )  # fmt: skip
+        self.sec_baseline = section_card(
+            "Baseline", self.baseline, pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
+            css="kabal-xrd-sec-baseline",
+        )  # fmt: skip
+        self.sec_smooth = section_card("Smoothing", self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), css="kabal-xrd-sec-smooth")
+        self.sec_norm = section_card("Normalisation", self.normalise, self.norm_peak, css="kabal-xrd-sec-norm")
         self.box = pn.Column(
-            *([self.background, self.bg_scale] if with_background else []),
-            self.strip, self.ka2_ratio, self.baseline,
-            pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
-            self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), self.normalise, self.norm_peak, self.message,
+            self.sec_instrument, self.sec_baseline, self.sec_smooth, self.sec_norm, self.message,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-proc-box"],
         )  # fmt: skip
         self._sync_visibility()
@@ -297,10 +369,17 @@ class ProcessingControls:
             norm_peak_two_theta=self.norm_peak.value,
         )
 
-    def _changed(self, _event: Any) -> None:
+    def _changed(self, event: Any) -> None:
         self._sync_visibility()
         if self._silent:
             return
+        if isinstance(event.obj, (pn.widgets.FloatInput, pn.widgets.IntInput)):
+            self._debounce.trigger()
+            return
+        self._debounce.cancel()
+        self._apply()
+
+    def _apply(self) -> None:
         p = self.read()
         try:
             p.validate()

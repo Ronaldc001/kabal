@@ -42,7 +42,7 @@ SPEC_VERSION = 1
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
-XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap")
+XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_diff")
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 
@@ -71,6 +71,9 @@ XRD_TRACK_X = ("potential", "time", "index")
 XRD_OPERANDO_Y = ("time", "index")
 XRD_HEATMAP_NORMS = ("area", "max", "peak")  # required: a heatmap of relative intensities has no "none"
 XRD_PROFILE_DIRECTIONS = ("charge", "discharge")
+XRD_DATA = ("processed", "raw")  # which intensities a panel shows: the processed pattern, or the counts as measured
+#: How the patterns of a comparison are put on one scale: ``scan`` = as each scan's own processing says (the default of old specs)
+XRD_COMPARE_NORMS = ("scan", "max", "area", "none")
 COLOR_BY = ("experiment", "cycle")  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
@@ -110,7 +113,7 @@ def to_view_enum(table: str, spec_value: str) -> str:
 class Field:
     """One validated field of ``analysis`` / ``display``: type, default and limits."""
 
-    type: str  # bool | int | float | str | enum | pair | strlist | group
+    type: str  # bool | int | float | str | enum | pair | strlist | group | scanmap (a dict of groups keyed by scan id)
     default: Any = None
     choices: tuple[str, ...] | None = None
     lo: float | None = None
@@ -185,7 +188,14 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
     "ref_two_theta": _f("float", None, lo=0.0, hi=180.0, nullable=True),
     "range": _f("pair", None, nullable=True),
 }
+#: The reference scan of a difference plot (every other scan is shown minus this one).
+XRD_DIFF_FIELDS: dict[str, Field] = {"reference_scan_id": _f("str", None, nullable=True)}
 _XRD_PROC = {"processing": _f("group", fields=XRD_PROCESSING_FIELDS)}
+#: Phase 11c: a comparison carries each scan's active processing (captured when the panel was made) and the scans shown as measured.
+_XRD_SCANS = {
+    "raw_scans": _f("strlist", []),
+    "scan_processing": Field("scanmap", fields=XRD_PROCESSING_FIELDS),
+}
 _XRD_VIEW = {
     "axis": _f("enum", "2theta", choices=XRD_AXES),
     "window": _f("pair", None, nullable=True),  # [low, high] in degrees 2θ; null = the full range
@@ -219,13 +229,14 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "drt_cascade": {**_KK, **_DRT},
     "drt_heatmap": {**_KK, **_DRT},
     "drt_tracking": {**_KK, **_DRT, "tracking": _f("group", fields=TRACKING_FIELDS)},
-    "xrd_pattern": dict(_XRD_PROC),
-    "xrd_compare": dict(_XRD_PROC),
-    "xrd_cascade": dict(_XRD_PROC),
-    "xrd_operando": dict(_XRD_PROC),
-    "xrd_peak_track": {**_XRD_PROC, "tracking": _f("group", fields=XRD_TRACKING_FIELDS)},
-    "xrd_soc": {**_XRD_PROC, "profile": _f("group", fields=XRD_PROFILE_FIELDS)},
-    "xrd_heatmap": {**_XRD_PROC, "heatmap": _f("group", fields=XRD_HEATMAP_FIELDS)},
+    "xrd_pattern": {**_XRD_PROC, "data": _f("enum", "processed", choices=XRD_DATA)},
+    "xrd_compare": {**_XRD_PROC, **_XRD_SCANS},
+    "xrd_cascade": {**_XRD_PROC, **_XRD_SCANS},
+    "xrd_operando": {**_XRD_PROC, **_XRD_SCANS},
+    "xrd_peak_track": {**_XRD_PROC, **_XRD_SCANS, "tracking": _f("group", fields=XRD_TRACKING_FIELDS)},
+    "xrd_soc": {**_XRD_PROC, **_XRD_SCANS, "profile": _f("group", fields=XRD_PROFILE_FIELDS)},
+    "xrd_heatmap": {**_XRD_PROC, **_XRD_SCANS, "heatmap": _f("group", fields=XRD_HEATMAP_FIELDS)},
+    "xrd_diff": {**_XRD_PROC, **_XRD_SCANS, "diff": _f("group", fields=XRD_DIFF_FIELDS)},
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
@@ -281,14 +292,24 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "peak_prominence": _f("float", 0.02, lo=0.0, hi=1.0),
         "peak_min_distance": _f("float", 0.2, lo=0.0, hi=20.0),
         "peak_poisson_k": _f("float", 3.0, lo=0.0, hi=50.0, nullable=True),  # counting-statistics test; null / 0 = off
+        "show_fits": _f("bool", False),  # the Peaks tab: the fitted profiles are drawn over the pattern
+        "fit_window": _f("float", 1.0, lo=0.1, hi=20.0),
+        "fit_mode": _f("enum", "window", choices=("window", "peak")),
         "references": _f("strlist", []),
         "show_raw": _f("bool", False),
         **_GRID,
         **_LEGEND,
     },
-    "xrd_compare": {**_XRD_VIEW, **_GRID, **_LEGEND},
-    "xrd_cascade": {**_XRD_VIEW, "offset": _f("float", None, lo=0.0, nullable=True), "references": _f("strlist", []), **_GRID},
-    "xrd_soc": {"axis": _f("enum", "2theta", choices=XRD_AXES), "window": _f("pair", None, nullable=True), "references": _f("strlist", []), **_GRID},
+    "xrd_compare": {**_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), **_GRID, **_LEGEND},
+    "xrd_cascade": {
+        **_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), "offset": _f("float", None, lo=0.0, nullable=True),
+        "references": _f("strlist", []), **_GRID,
+    },
+    "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
+    "xrd_soc": {
+        "axis": _f("enum", "2theta", choices=XRD_AXES), "window": _f("pair", None, nullable=True), "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
+        "references": _f("strlist", []), **_GRID,
+    },
     "xrd_heatmap": {"window": _f("pair", None, nullable=True), "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES), **_GRID},
     "xrd_operando": {
         "window": _f("pair", None, nullable=True),
@@ -462,6 +483,8 @@ def _check_group(
             out[key] = _default_of(fd)
         elif fd.type == "group":
             out[key] = _check_group(fd.fields or {}, raw[key], sub, issues, keep_unknown=keep_unknown)
+        elif fd.type == "scanmap":
+            out[key] = _check_scanmap(fd, raw[key], sub, issues)
         else:
             out[key] = _check_value(fd, raw[key], sub, issues)
     for key in raw:
@@ -472,7 +495,17 @@ def _check_group(
     return out
 
 
+def _check_scanmap(fd: Field, raw: Any, path: str, issues: list[Issue]) -> dict[str, Any]:
+    """``{scan id: group}``: every value is validated against the group schema of ``fd``."""
+    if not isinstance(raw, dict):
+        issues.append(Issue("error", "invalid_type", path, f"{path} must be an object"))
+        return {}
+    return {str(k): _check_group(fd.fields or {}, v, f"{path}.{k}", issues) for k, v in raw.items()}
+
+
 def _default_of(fd: Field) -> Any:
+    if fd.type == "scanmap":
+        return {}
     if fd.type == "group":
         return {k: _default_of(f) for k, f in (fd.fields or {}).items()}
     return copy.deepcopy(fd.default)

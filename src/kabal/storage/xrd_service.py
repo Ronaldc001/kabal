@@ -169,8 +169,10 @@ class XrdService:
 
     # ------------------------------------------------------------------------------------------------- series
 
-    def series(self, scan_ids: list[str], params: ProcessingParams | None = None) -> list[SeriesPoint]:
-        """Scans in the given order with their processed pattern, potential and time since the first timestamp."""
+    def series(self, scan_ids: list[str], params: ProcessingParams | dict[str, ProcessingParams] | None = None) -> list[SeriesPoint]:
+        """Scans in the given order with their processed pattern, potential and time since the first timestamp.
+
+        ``params`` is one setting for every scan, or ``{scan_id: params}`` (a scan missing from it uses its stored processing)."""
         out: list[SeriesPoint] = []
         t0: datetime | None = None
         for sid in scan_ids:
@@ -179,10 +181,13 @@ class XrdService:
             if t0 is None and when is not None:
                 t0 = when
             t = (when - t0).total_seconds() if when is not None and t0 is not None else 0.0
-            out.append(SeriesPoint(scan, self.pattern(sid, params), self.potential(scan), t))
+            prm = params.get(sid) if isinstance(params, dict) else params
+            out.append(SeriesPoint(scan, self.pattern(sid, prm), self.potential(scan), t))
         return out
 
-    def operando_grid(self, scan_ids: list[str], params: ProcessingParams | None = None) -> tuple[np.ndarray, np.ndarray, list[SeriesPoint]]:
+    def operando_grid(
+        self, scan_ids: list[str], params: ProcessingParams | dict[str, ProcessingParams] | None = None
+    ) -> tuple[np.ndarray, np.ndarray, list[SeriesPoint]]:
         """``(2θ grid, matrix scans x grid, series)`` of the processed (final) intensities."""
         series = self.series(scan_ids, params)
         pats = [(p.pattern.two_theta, p.pattern.final) for p in series]
@@ -190,11 +195,14 @@ class XrdService:
         return grid, heatmap_matrix(pats, grid), series
 
     def track(
-        self, scan_ids: list[str], center: float, params: ProcessingParams | None = None, window_deg: float = 1.0,
+        self, scan_ids: list[str], center: float, params: ProcessingParams | dict[str, ProcessingParams] | None = None, window_deg: float = 1.0,
         gate_deg: float = 0.3, max_gap: int = 2,
     ) -> tuple[TrackResult, list[SeriesPoint]]:
         """Follow the reflection near ``center`` through the series (fits the processed, un-normalised baseline-corrected pattern)."""
-        prm = replace(params or ProcessingParams(), normalise="none", smooth=False)
+        if isinstance(params, dict):
+            prm = {k: replace(v, normalise="none", smooth=False) for k, v in params.items()}
+        else:
+            prm = replace(params or ProcessingParams(), normalise="none", smooth=False)
         series = self.series(scan_ids, prm)
         pats = [(p.pattern.two_theta, p.pattern.final) for p in series]
         wls = [p.scan.wavelength for p in series]

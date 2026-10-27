@@ -49,3 +49,11 @@ def isolate_session_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     sess_file = tmp_path / "kabal_session_state.json"
     monkeypatch.setenv("KABAL_SESSION_FILE", str(sess_file))
     return sess_file
+
+
+@pytest.fixture(autouse=True)
+def synchronous_debounce(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Numeric inputs are debounced ~400 ms in the app; tests run the change at once (a test of the debounce sets its own delay)."""
+    from kabal.ui import debounce
+
+    monkeypatch.setattr(debounce, "DELAY_S", 0.0)

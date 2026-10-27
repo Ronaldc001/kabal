@@ -35,6 +35,7 @@ KIND_LABELS = {
     "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
     "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
     "xrd_soc": "Ex-situ XRD at selected states of charge", "xrd_heatmap": "XRD heatmap vs potential",
+    "xrd_diff": "XRD difference",
 }  # fmt: skip
 #: Per-field defaults of the displayed things the views and the dashboard share.
 DEFAULT_PEAK_PROMINENCE = 0.02
@@ -81,8 +82,53 @@ def processing_to_dict(p: ProcessingParams) -> dict[str, Any]:
     return d
 
 
-def _is_normalised(p: ProcessingParams) -> bool:
+#: What a figure function takes as processing: one setting for every scan, or ``{scan_id: setting}`` (a scan missing from it is drawn as measured)
+ProcSel = ProcessingParams | dict[str, ProcessingParams]
+
+
+def pick(sel: ProcSel, scan_id: str) -> ProcessingParams:
+    """The processing of one scan out of a :data:`ProcSel`."""
+    return sel.get(scan_id, ProcessingParams()) if isinstance(sel, dict) else sel
+
+
+def _is_normalised(p: ProcSel) -> bool:
+    if isinstance(p, dict):
+        return bool(p) and all(v.normalise != "none" for v in p.values())
     return p.normalise != "none"
+
+
+def without_normalisation(sel: ProcSel) -> ProcSel:
+    """The same selection with the normalisation stage off (the heatmap normalises its rows itself)."""
+    if isinstance(sel, dict):
+        return {k: replace(v, normalise="none") for k, v in sel.items()}
+    return replace(sel, normalise="none")
+
+
+def scan_selection(
+    svc: XrdService, scan_ids: list[str], per_scan: dict[str, Any] | None, fallback: ProcessingParams, raw: list[str] | None = None,
+    normalise: str = "scan", from_stored: bool = False,
+) -> dict[str, ProcessingParams]:
+    """``{scan_id: ProcessingParams}`` of a comparison.
+
+    Each scan takes, in this order: the processing captured with the panel (``per_scan``), else its own stored processing when
+    ``from_stored`` (a live Compare view), else ``fallback`` (the single setting of a spec made before Phase 11c). Scans listed in
+    ``raw`` are used as measured. ``normalise`` other than ``scan`` puts every pattern on the same scale (``max`` / ``area`` / ``none``).
+    """
+    out: dict[str, ProcessingParams] = {}
+    for sid in scan_ids:
+        if sid in (raw or []):
+            prm = ProcessingParams()
+        elif per_scan and sid in per_scan:
+            prm = processing_from_dict(per_scan[sid])
+        elif from_stored:
+            scan = svc.store.get_scan(sid)
+            prm = scan.processing if scan is not None else fallback
+        else:
+            prm = fallback
+        if normalise != "scan":
+            prm = replace(prm, normalise=normalise, norm_peak_two_theta=None)
+        out[sid] = prm
+    return out
 
 
 def _need_wavelength(axis: str, scans: list[XrdScan]) -> str | None:
@@ -92,8 +138,8 @@ def _need_wavelength(axis: str, scans: list[XrdScan]) -> str | None:
     return None
 
 
-def _trace(svc: XrdService, scan: XrdScan, prm: ProcessingParams, color: str | None = None, label: str | None = None) -> xp.Trace:
-    res = svc.pattern(scan.scan_id, prm)
+def _trace(svc: XrdService, scan: XrdScan, prm: ProcSel, color: str | None = None, label: str | None = None) -> xp.Trace:
+    res = svc.pattern(scan.scan_id, pick(prm, scan.scan_id))
     return xp.Trace(label or scan.name, res.two_theta, res.final, scan.wavelength if scan.has_wavelength else None, color)
 
 
@@ -246,7 +292,7 @@ def figure_peaks(
 # ------------------------------------------------------------------------------------------------------------ compare
 
 
-def _compare_traces(svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str) -> tuple[list[xp.Trace], str, list[str], list[XrdScan]]:
+def _compare_traces(svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str) -> tuple[list[xp.Trace], str, list[str], list[XrdScan]]:
     scans = [svc.store.require_scan(s) for s in scan_ids]
     plan_axis, included, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
     use_axis = axis
@@ -260,7 +306,7 @@ def _compare_traces(svc: XrdService, scan_ids: list[str], processing: Processing
 
 
 def figure_compare(
-    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     log_y: bool = False, show_grid: bool = False, legend_position: str = "auto",
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
@@ -299,7 +345,7 @@ def _scan_range(svc: XrdService, kept: list[XrdScan]) -> tuple[float, float]:
 
 
 def figure_cascade(
-    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None,
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
@@ -336,7 +382,7 @@ def profile_curve(svc: XrdService, experiment_id: str, cycle: int, direction: st
 
 
 def figure_soc(
-    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
@@ -384,8 +430,53 @@ def figure_soc(
     return _guard(_do)
 
 
+def figure_diff(
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, reference_id: str | None, axis: str = "2theta", window: list[float] | None = None,
+    offset: float | None = None, show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    """Every chosen scan minus a reference scan (for example the pristine one), stacked like a cascade with a zero line under each.
+
+    Both patterns are processed as chosen (put on the same scale first: use a normalisation) and the reference is interpolated onto the
+    2θ points of each scan. The scans must share one wavelength: a difference between different wavelengths has no meaning on a 2θ axis.
+    """
+
+    def _do() -> FigureOut:
+        if not reference_id:
+            msg = "Choose the reference scan (for example the pristine one) to subtract."
+            return FigureOut(xp.message_figure(msg), [msg])
+        ids = [s for s in scan_ids if s != reference_id]
+        if not ids:
+            msg = "Choose at least one scan besides the reference."
+            return FigureOut(xp.message_figure(msg), [msg])
+        ref = svc.store.get_scan(reference_id)
+        if ref is None:
+            msg = "The reference scan no longer exists."
+            return FigureOut(xp.message_figure(msg), [msg])
+        scans = [svc.store.require_scan(s) for s in ids]
+        plan_axis, _inc, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in [ref, *scans]])
+        if plan_axis == "d":
+            msg = "A difference needs scans with the same wavelength."
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        rpat = svc.pattern(reference_id, pick(processing, reference_id))
+        traces = []
+        for i, s in enumerate(scans):
+            pat = svc.pattern(s.scan_id, pick(processing, s.scan_id))
+            diff = pat.final - np.interp(pat.two_theta, rpat.two_theta, rpat.final, left=np.nan, right=np.nan)
+            ok = np.isfinite(diff)
+            if not ok.all():
+                notes.append(f"{s.name}: outside the range of the reference scan, not compared there")
+            traces.append(xp.Trace(f"{s.name} − {ref.name}", pat.two_theta[ok], diff[ok], s.wavelength if s.has_wavelength else None, xp.get_dataset_color(i)))
+        use_axis = axis if all(s.has_wavelength for s in [ref, *scans]) else "2theta"
+        if use_axis != axis:
+            notes.append("Drawn against 2θ because a scan has no wavelength.")
+        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing), y_title="Difference", zero_lines=True)
+        return FigureOut(fig, notes, use_axis)
+
+    return _guard(_do)
+
+
 def figure_heatmap(
-    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, window: list[float] | None = None, norm: dict[str, Any] | None = None,
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, window: list[float] | None = None, norm: dict[str, Any] | None = None,
     color_scale: str = "sqrt", show_grid: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Heatmap of the scans against their potential. The rows are normalised (REQUIRED: area / maximum / internal reference peak)
@@ -401,7 +492,7 @@ def figure_heatmap(
             msg = "The heatmap needs scans with the same wavelength."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
         n = norm or {}
-        grid, mat, series = svc.operando_grid(scan_ids, replace(processing, normalise="none"))  # the heatmap does its own normalisation
+        grid, mat, series = svc.operando_grid(scan_ids, without_normalisation(processing))  # the heatmap does its own normalisation
         rows = [(i, p.potential.value_V, p.potential.flagged) for i, p in enumerate(series) if p.potential.value_V is not None]
         for p in series:
             if p.potential.value_V is None:
@@ -435,7 +526,7 @@ def _series_y(series: list[Any], y_mode: str) -> tuple[list[float], str]:
 
 
 def figure_operando(
-    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, window: list[float] | None = None, y_mode: str = "time",
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, window: list[float] | None = None, y_mode: str = "time",
     color_scale: str = "sqrt", show_voltage: bool = True, show_grid: bool = False,
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
@@ -498,7 +589,7 @@ def _voltage_profile(svc: XrdService, series: list[Any]) -> tuple[np.ndarray, np
 
 
 def figure_peak_track(
-    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, center: float, window_deg: float = 1.0, gate_deg: float = 0.3,
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, center: float, window_deg: float = 1.0, gate_deg: float = 0.3,
     max_gap: int = 2, x_mode: str = "potential", show_grid: bool = False,
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
@@ -626,12 +717,22 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     d = spec.display
     win = d.get("window")
     out: FigureOut
+    if spec.kind != "xrd_pattern":  # a comparison: each scan has the processing captured with the panel (older panels: the one shared setting)
+        prm = scan_selection(svc, present, spec.analysis.get("scan_processing"), prm, spec.analysis.get("raw_scans"), d.get("normalise", "scan"))
     if spec.kind == "xrd_pattern":
-        out = figure_pattern(
-            svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
-            [r for r in d["references"] if svc.store.get_reference(r) is not None], d["show_raw"], d["show_grid"], d["legend_position"],
-            d.get("peak_poisson_k"),
-        )  # fmt: skip
+        if spec.analysis.get("data") == "raw":
+            prm = ProcessingParams()  # the Raw choice of the panel: the counts as measured
+        if d.get("show_fits"):
+            out = figure_peaks(
+                svc, present[0], prm, d["peak_prominence"], d["peak_min_distance"], d.get("fit_window", DEFAULT_FIT_WINDOW), d.get("fit_mode", "window"),
+                d["axis"], win, d["show_grid"], d.get("peak_poisson_k"),
+            )  # fmt: skip
+        else:
+            out = figure_pattern(
+                svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
+                [r for r in d["references"] if svc.store.get_reference(r) is not None], d["show_raw"], d["show_grid"], d["legend_position"],
+                d.get("peak_poisson_k"),
+            )  # fmt: skip
         missing_refs = [r for r in d["references"] if svc.store.get_reference(r) is None]
         if missing_refs:
             out.notes.append("reference phase(s) no longer in the library: " + ", ".join(missing_refs))
@@ -643,6 +744,8 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         out = figure_soc(svc, present, prm, d["axis"], win, spec.analysis.get("profile"), d.get("references") or [], d["show_grid"])
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"])
+    elif spec.kind == "xrd_diff":
+        out = figure_diff(svc, present, prm, spec.analysis.get("diff", {}).get("reference_scan_id"), d["axis"], win, None, d["show_grid"])
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])
     else:

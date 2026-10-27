@@ -4,7 +4,7 @@
   (one scan, or all scans as a cascade), a ☆ and ⤢ Expand.
 * The **workspace** is the full-screen overlay opened by Expand. It is built from the shared expanded-panel component
   (``ExpandedChrome``: Close / ☆ / the Update panel box of a dashboard edit) and shows the scan view: the tabs
-  **Pattern | Baseline | Peaks | Phases**, the window navigator (10° default, ◀ ▶) and the axis 2θ / d / Q.
+  **Pattern | Processing | Peaks | Phases**, the window navigator (10° default, ◀ ▶) and the axis 2θ / d / Q.
 
 The view that hosts the section supplies the overlay (``show_overlay`` / ``on_close``); this module never knows about the app.
 """
@@ -22,7 +22,7 @@ from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdScan
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
-from kabal.ui.expanded_panel import ExpandedChrome, divider, heading
+from kabal.ui.expanded_panel import ExpandedChrome
 from kabal.ui.xrd_view import XrdContext, XrdScanView
 
 logger = logging.getLogger(__name__)
@@ -97,14 +97,16 @@ class XrdSection:
         self.chrome = ExpandedChrome(on_close=on_close, star=self.scan_view.star, get_edit_hooks=get_edit_hooks, title="XRD workspace")
         self.bridge = _bridge()
         self.bridge.param.watch(lambda _e: self._on_close(), "close_trigger")
+        # B1: the scan selector sits at the top of the workspace (when the experiment has several scans); every tab works on that scan
         self.ws_scan = pn.widgets.Select(name="Scan", options={}, sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-ws-scan"])
         self.ws_scan.param.watch(self._ws_scan_changed, "value")
-        self.ws_scan_box = pn.Column(heading("Scan"), self.ws_scan, sizing_mode="stretch_width", margin=0, styles={"gap": "6px"})
-        side = self.chrome.build(
-            self.ws_scan_box, divider(), *self.scan_view.side_cards, self.bridge, extra_css=["kabal-xrd-ws-side"],
+        self.ws_scan_box = pn.Column(
+            self.ws_scan, sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-xrd-ws-scan-box"],
+            styles={"background": "#f8fafc", "border": "1px solid #e8edf3", "border-radius": "10px", "padding": "8px 12px"},
         )  # fmt: skip
+        side = self.chrome.build(*self.scan_view.side_cards, self.bridge, extra_css=["kabal-xrd-ws-side"])
         main = pn.Column(
-            self.scan_view.main, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-ws-main"],
+            self.ws_scan_box, self.scan_view.main, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-ws-main"],
             styles={"flex": "1 1 auto", "min-width": "0", "height": "100%", "overflow-y": "auto", "overflow-x": "hidden", "padding": "4px 8px"},
         )  # fmt: skip
         self.side_panel = side

@@ -296,8 +296,13 @@ def build_cascade_figure(
     normalised: bool = False,
     max_points: int = DEFAULT_MAX_POINTS,
     sticks: list[tuple[StickPattern, str]] | None = None,
+    y_title: str | None = None,
+    zero_lines: bool = False,
 ) -> go.Figure:
     """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
+
+    ``y_title`` replaces the default intensity title (a difference plot says "Difference"); ``zero_lines`` draws a dotted zero level
+    under each trace.
 
     ``sticks`` = ``(StickPattern, colour)`` pairs of reference phases (from a CIF or a peak list): each phase gets its own band of
     vertical lines BELOW the patterns, as in papers, in the phase colour with the phase name outside the plot area.
@@ -314,6 +319,8 @@ def build_cascade_figure(
         x = _x(tt, axis, tr.wavelength)
         xd, yd = decimate(x, y + shift, max_points)
         color = tr.color or get_dataset_color(i)
+        if zero_lines:
+            fig.add_hline(y=shift, line={"color": "#cbd5e1", "width": 1, "dash": "dot"})
         fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=tr.label, showlegend=False, line={"color": color, "width": 1.3},
                                  hovertemplate="%{x:.4f}<br>%{customdata:.4g}<extra>" + tr.label + "</extra>", customdata=decimate(x, y, max_points)[1]))  # fmt: skip
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
@@ -337,7 +344,7 @@ def build_cascade_figure(
     if tops:
         hi = max(tops) + 0.1 * step
         fig.update_yaxes(range=[floor, hi])
-    fig.update_yaxes(title_text=_y_title(normalised) + " + offset", showticklabels=normalised)
+    fig.update_yaxes(title_text=(y_title or _y_title(normalised)) + " + offset", showticklabels=normalised)
     fig.update_xaxes(title_text=AXIS_LABELS[axis])
     if rng is not None:
         fig.update_xaxes(range=rng)

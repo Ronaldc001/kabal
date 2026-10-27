@@ -156,8 +156,8 @@ def test_expand_opens_the_workspace_with_the_four_tabs(app: KabalApp) -> None:
     sec.expand_btn.clicks += 1
     assert ev.expanded_plot_key == "xrd" and ev._expanded_container.visible and not ev._grid_flex.visible
     sv = sec.scan_view
-    assert sv.scan_id == _by_name(app, "pristine") and list(sv.TABS) == ["Pattern", "Baseline", "Peaks", "Phases"]
-    assert [t for t in sv.tabs._names] == ["Pattern", "Baseline", "Peaks", "Phases"] if hasattr(sv.tabs, "_names") else True
+    assert sv.scan_id == _by_name(app, "pristine") and list(sv.TABS) == ["Pattern", "Processing", "Peaks", "Phases"]
+    assert [t for t in sv.tabs._names] == ["Pattern", "Processing", "Peaks", "Phases"] if hasattr(sv.tabs, "_names") else True
     assert sv.navigator.width == 10.0 and sv.navigator.window is None
     assert set(sv.axis_sel.options.values()) == {"2theta", "d", "Q"}
     assert sec.chrome.close_btn in sec.chrome.action_row.objects and sec.chrome.star is sv.star  # the shared expanded-panel chrome
