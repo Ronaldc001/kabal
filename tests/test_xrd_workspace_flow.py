@@ -309,7 +309,7 @@ def test_the_reference_phases_section_has_a_search_a_scrolling_list_and_add_remo
         store.add_reference(f"Phase {i:02d}", "peaklist", f"d,I\n{3.0 + i * 0.01},100\n", f"p{i}.csv", f"hash{i}")
     store.add_reference("Li2S", "peaklist", "d,I\n3.3,100\n", "li2s.csv", "hash-li2s")
     sv._load_references()
-    title = sv.ph_section.objects[0].object
+    title = sv.ph_section.head.name
     assert "Reference phases (15)" in title and "kabal-xrd-sec-refs" in sv.ph_section.css_classes
     assert sv.ph_list.scroll and sv.ph_list.max_height == 290 and len(sv.ph_refs.options) == 15  # ~10 rows visible, the rest scrolls
     sv.ph_search.value_input = "li2"
@@ -325,7 +325,7 @@ def test_the_reference_phases_section_has_a_search_a_scrolling_list_and_add_remo
     assert any(k.startswith("Li2S") for k in sv.ph_refs.options) and any(k.startswith("Phase 03") for k in sv.ph_refs.options)
     sv.ph_search.value_input = ""
     sv._delete_references()
-    assert "Reference phases (14)" in sv.ph_section.objects[0].object and len(store.list_references()) == 14
+    assert "Reference phases (14)" in sv.ph_section.head.name and len(store.list_references()) == 14
 
 
 def test_matched_candidates_are_highlighted_in_the_list_and_the_table(app: KabalApp) -> None:

@@ -334,7 +334,7 @@ class XrdScanView:
             section_card(
                 "Pattern", pn.FlexBox(pn.Column(pn.pane.HTML("<span style='font-size:12px; color:#475569;'>Data</span>", margin=0), self.pat_view, margin=0),
                                       self.show_peaks, margin=0, align_items="flex-end"),
-                css="kabal-xrd-sec-pattern",
+                css="kabal-xrd-sec-pattern", open=True,
             ),
             self._plot_head("Pattern"), self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
@@ -355,7 +355,7 @@ class XrdScanView:
         self.baseline_notes = pn.pane.HTML("", margin=0)
         preview = section_card(
             "Baseline preview", self.baseline_plot, self.baseline_notes,
-            css="kabal-xrd-sec-comparison", note="The chosen baseline is drawn live over the pattern; tick “Compare methods” to overlay the other two.",
+            css="kabal-xrd-sec-comparison", collapsible=False, note="The chosen baseline is drawn live over the pattern; tick “Compare methods” to overlay the other two.",
         )  # fmt: skip
         # saved processed patterns (derived data: the recipe is stored, the arrays are recomputed from the raw points)
         self.sv_name = pn.widgets.TextInput(name="Name", placeholder="e.g. SNIP 60, smoothed", sizing_mode="stretch_width", margin=(2, 6), css_classes=["kabal-xrd-save-name"])
@@ -416,7 +416,7 @@ class XrdScanView:
         self.peaks_table = pn.pane.HTML("", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-peaks-table"])
         self.peaks_notes = pn.pane.HTML("", margin=0)
         self.peaks_tab = pn.Column(
-            section_card("Data & detection", self.pk_data, pn.FlexBox(self.pk_prom, self.pk_dist, self.poisson_k, margin=0, align_items="flex-end"), css="kabal-xrd-sec-detect"),
+            section_card("Data & detection", self.pk_data, pn.FlexBox(self.pk_prom, self.pk_dist, self.poisson_k, margin=0, align_items="flex-end"), css="kabal-xrd-sec-detect", open=True),
             section_card("Fitting", pn.FlexBox(self.pk_window, self.pk_mode, self.pk_export, margin=0, align_items="flex-end"), css="kabal-xrd-sec-fit"),
             section_card(
                 "Crystallite size (Scherrer)", pn.FlexBox(self.pk_k, self.pk_inst, self.pk_std, self.pk_std_btn, margin=0, align_items="flex-end"),
@@ -450,7 +450,7 @@ class XrdScanView:
         self.ph_section = section_card(
             "Reference phases", self.ph_search, self.ph_list, self.ph_legend,
             pn.FlexBox(self.ph_file, self.ph_name, self.ph_add, self.ph_del, margin=0, align_items="flex-end"), self.ph_info,
-            css="kabal-xrd-sec-refs",
+            css="kabal-xrd-sec-refs", open=True,
         )  # fmt: skip
         self.phases_tab = pn.Column(
             pn.pane.HTML(

@@ -130,8 +130,8 @@ class XrdCompare:
             wd.param.watch(self._widget_changed, "value")
 
         # D1: titled sections, one per job
-        self._sec_view = section_card("View", self.view, css="kabal-xrd-cmp-sec-view")
-        self._sec_scans = section_card("Patterns", self._pattern_rows, css="kabal-xrd-cmp-sec-scans",
+        self._sec_view = section_card("View", self.view, css="kabal-xrd-cmp-sec-view", open=True)
+        self._sec_scans = section_card("Patterns", self._pattern_rows, css="kabal-xrd-cmp-sec-scans", open=True,
                                        note="One row per selected experiment: choose the pattern to use (the active processing, the counts as measured, or a processed "
                                             "pattern saved in its XRD workspace).")  # fmt: skip
         self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, css="kabal-xrd-cmp-sec-axis",

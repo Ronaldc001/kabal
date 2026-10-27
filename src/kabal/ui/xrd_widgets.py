@@ -27,35 +27,120 @@ AXIS_UNITS = {"2theta": "°2θ", "d": "Å", "Q": "Å⁻¹"}
 
 
 SECTION_STYLES = {
-    "background": "#f8fafc", "border": "1px solid #e8edf3", "border-radius": "10px", "padding": "10px 12px 12px 12px",
-    "gap": "8px", "min-width": "0", "box-sizing": "border-box",
+    "background": "#f8fafc", "border": "1px solid #e3e8ef", "border-left": "3px solid transparent", "border-radius": "8px",
+    "padding": "8px 12px", "gap": "8px", "min-width": "0", "box-sizing": "border-box",
 }  # fmt: skip
 
+#: open / closed state of each section for the session (keyed by the section's css class, else its title)
+_SECTION_OPEN: dict[str, bool] = {}
 
-def section_card(title: str, *objects: Any, css: str | None = None, note: str | None = None) -> pn.Column:
-    """A titled group of controls with a subtle background, spacing and a hairline under the title (the look of the app's sections).
-
-    Plain ``pn.Column`` (already a flex column) so ``visible`` keeps working on the card and on its children.
-    """
-    head = pn.pane.HTML(
-        f"<div style='font-size:12px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:#475569; "
-        f"border-bottom:1px solid #e3e1dc; padding-bottom:4px;'>{html.escape(title)}</div>",
-        margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-section-title"],
-    )  # fmt: skip
-    kids: list[Any] = [head]
-    if note:
-        kids.append(pn.pane.HTML(f"<div style='font-size:12px; color:#64748b;'>{note}</div>", margin=0, sizing_mode="stretch_width"))
-    kids.extend(objects)
-    return pn.Column(*kids, margin=(0, 0, 10, 0), sizing_mode="stretch_width", styles=dict(SECTION_STYLES), css_classes=["kabal-xrd-section", *([css] if css else [])])
+SECTION_TOGGLE_CSS = """
+:host { width: 100% !important; margin: 0 !important; }
+.bk-btn { background: transparent !important; border: none !important; box-shadow: none !important; padding: 4px 0 !important;
+  text-align: left !important; justify-content: flex-start !important; font-size: 12px !important; font-weight: 700 !important;
+  letter-spacing: 0.04em !important; text-transform: uppercase !important; color: #475569 !important; min-height: 28px !important; }
+.bk-btn:hover { color: #1f3a5f !important; }
+"""
 
 
-def set_section_title(card: pn.Column, title: str) -> None:
+def _describe(w: Any) -> str | None:
+    """``label: value`` of a plain input widget (for the one-line summary of a collapsed section), None when it has nothing to say."""
+    if not w.visible or not hasattr(w, "value") or isinstance(w, (pn.widgets.Button, pn.widgets.FileInput, pn.widgets.TextAreaInput)):
+        return None
+    label = (getattr(w, "name", "") or "").strip()
+    v = w.value
+    if isinstance(w, pn.widgets.Checkbox):
+        return f"{label} ✓" if v else None
+    opts = getattr(w, "options", None)
+    if isinstance(opts, dict) and any(val == v for val in opts.values()):
+        v = next(k for k, val in opts.items() if val == v)
+    elif v is None or v == "" or v == []:
+        return None
+    if isinstance(v, list):
+        v = ", ".join(str(x) for x in v)
+    if isinstance(v, float):
+        v = f"{v:g}"
+    return f"{label}: {v}" if label else str(v)
+
+
+class SectionCard(pn.Column):
+    """A collapsible group of controls: a ▸ / ▾ title, a one-line summary of the current values while collapsed, and an accent border
+    while open. The open / closed state is remembered per section for the session. ``append`` / ``extend`` add to the body."""
+
+    def __init__(self, title: str, *objects: Any, css: str | None = None, note: str | None = None, open: bool = False,
+                 collapsible: bool = True, summary: Callable[[], str] | None = None) -> None:  # fmt: skip
+        self._key = css or title
+        self._title = title
+        self._collapsible = collapsible
+        self._summary_fn = summary
+        self._open = _SECTION_OPEN.get(self._key, open) if collapsible else True
+        self.head = pn.widgets.Button(name="", stylesheets=[SECTION_TOGGLE_CSS], sizing_mode="stretch_width", margin=0, button_type="light",
+                                      css_classes=["kabal-xrd-section-title", "kabal-xrd-section-toggle"], disabled=not collapsible)  # fmt: skip
+        self.summary_pane = pn.pane.HTML("", margin=(0, 0, 0, 16), sizing_mode="stretch_width", css_classes=["kabal-xrd-section-summary"],
+                                         styles={"font-size": "12px", "color": "#64748b", "line-height": "16px"})  # fmt: skip
+        kids: list[Any] = []
+        if note:
+            kids.append(pn.pane.HTML(f"<div style='font-size:12px; color:#64748b;'>{note}</div>", margin=0, sizing_mode="stretch_width"))
+        kids.extend(objects)
+        self.body = pn.Column(*kids, margin=0, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, css_classes=["kabal-xrd-section-body"])
+        super().__init__(self.head, self.summary_pane, self.body, margin=(0, 0, 8, 0), sizing_mode="stretch_width", styles=dict(SECTION_STYLES),
+                         css_classes=["kabal-xrd-section", *([css] if css else [])])  # fmt: skip
+        self.head.on_click(lambda _e: self.toggle())
+        for w in self.body.select(pn.widgets.Widget):
+            if "value" in w.param:
+                w.param.watch(lambda _e: self.refresh_summary(), "value")
+        self._sync()
+
+    @property
+    def is_open(self) -> bool:
+        return self._open
+
+    def toggle(self, open: bool | None = None) -> None:
+        self._open = (not self._open) if open is None else bool(open)
+        _SECTION_OPEN[self._key] = self._open
+        self._sync()
+
+    def set_title(self, title: str) -> None:
+        self._title = title
+        self._sync()
+
+    def refresh_summary(self) -> None:
+        if self._open:
+            return
+        if self._summary_fn is not None:
+            text = self._summary_fn()
+        else:
+            text = " · ".join(d for d in (_describe(w) for w in self.body.select(pn.widgets.Widget)) if d)
+        if len(text) > 120:
+            text = text[:117] + "…"
+        self.summary_pane.object = html.escape(text)
+        self.summary_pane.visible = bool(text)
+
+    def _sync(self) -> None:
+        arrow = "▾" if self._open else "▸"
+        self.head.name = f"{arrow}  {self._title}" if self._collapsible else self._title
+        self.body.visible = self._open
+        self.styles = {**SECTION_STYLES, "border-left": f"3px solid {'#1f3a5f' if self._open and self._collapsible else 'transparent'}"}
+        self.summary_pane.visible = False
+        self.refresh_summary()
+
+    def append(self, obj: Any) -> None:  # type: ignore[override]
+        self.body.append(obj)
+
+    def extend(self, objs: Any) -> None:  # type: ignore[override]
+        self.body.extend(objs)
+
+
+def section_card(title: str, *objects: Any, css: str | None = None, note: str | None = None, open: bool = False, collapsible: bool = True,
+                 summary: Callable[[], str] | None = None) -> SectionCard:  # fmt: skip
+    """A titled, collapsible group of controls (see :class:`SectionCard`). ``open`` is the default state; ``collapsible=False`` keeps a
+    plain titled card (for sections that hold a plot)."""
+    return SectionCard(title, *objects, css=css, note=note, open=open, collapsible=collapsible, summary=summary)
+
+
+def set_section_title(card: SectionCard, title: str) -> None:
     """Change the title of a :func:`section_card` (for example to show a count)."""
-    head = card.objects[0]
-    head.object = (
-        f"<div style='font-size:12px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:#475569; "
-        f"border-bottom:1px solid #e3e1dc; padding-bottom:4px;'>{html.escape(title)}</div>"
-    )
+    card.set_title(title)
 
 
 def recipe_html(v: Any) -> str:
@@ -310,10 +395,11 @@ class ProcessingControls:
         )  # fmt: skip
         self.sec_baseline = section_card(
             "Baseline", self.baseline, pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
-            css="kabal-xrd-sec-baseline",
+            css="kabal-xrd-sec-baseline", open=True,
         )  # fmt: skip
-        self.smooth_hint = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px", "color": "#9a3412"}, css_classes=["kabal-xrd-smooth-hint"])
-        self.sec_smooth = section_card("Smoothing", self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), self.smooth_hint, css="kabal-xrd-sec-smooth")
+        self.smooth_hint = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px", "color": "#9a3412"}, css_classes=["kabal-xrd-smooth-hint"], visible=False)
+        self.sec_smooth = section_card("Smoothing", self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), self.smooth_hint, css="kabal-xrd-sec-smooth",
+                                       summary=lambda: f"Savitzky–Golay, window {self.smooth_window.value}, order {self.smooth_order.value}" if self.smooth.value else "Off")
         self.sec_norm = section_card("Normalisation", self.normalise, self.norm_peak, css="kabal-xrd-sec-norm")
         self.box = pn.Column(
             self.sec_instrument, self.sec_baseline, self.sec_smooth, self.sec_norm, self.message,
@@ -424,6 +510,7 @@ class ProcessingControls:
             self.smooth_hint.object = f"Order limited to {limit} (at most window − 2; a higher order barely smooths)."
         else:
             self.smooth_hint.object = ""
+        self.smooth_hint.visible = bool(self.smooth_hint.object)
 
     def _changed(self, event: Any) -> None:
         self._sync_visibility()

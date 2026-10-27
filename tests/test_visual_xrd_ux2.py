@@ -1,7 +1,11 @@
 """Phase 11e visual tests (XRD UX round 2): Compare plot buttons in one column, the XRD-only summary card.
 Claims are read from the DOM; screenshots go to ``test-artifacts/`` (xrd_ux2_*.png)."""
 
+# ruff: noqa: F811  (fixtures imported from the other visual test files)
+
 from __future__ import annotations
+
+from itertools import pairwise
 
 import pytest
 from playwright.sync_api import Page
@@ -9,6 +13,7 @@ from playwright.sync_api import Page
 from tests import visual_wait
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
+    _deep_text,
     _open_app,
     configure_page,
     enforce_test_timeout,
@@ -32,7 +37,7 @@ def test_visual_compare_plot_buttons_are_one_column_without_overlap(page: Page, 
     widths = {round(b["width"]) for b in boxes if b}
     assert len(xs) == 1 and len(widths) == 1, (xs, widths)  # one column, one width
     ys = [b["y"] for b in boxes if b]
-    assert ys == sorted(ys) and all(b2["y"] >= b1["y"] + b1["height"] - 1 for b1, b2 in zip(boxes, boxes[1:], strict=False) if b1 and b2)
+    assert ys == sorted(ys) and all(b2["y"] >= b1["y"] + b1["height"] - 1 for b1, b2 in pairwise(boxes) if b1 and b2)
     shape = page.locator("text=Shape").first.bounding_box()
     assert shape is not None and shape["y"] >= ys[-1] + boxes[-1]["height"] - 1, (shape, boxes[-1])  # the "Shape" label is below the last button
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_compare_buttons.png"), full_page=True)
@@ -51,3 +56,82 @@ def test_visual_xrd_only_summary_card_shows_sample_info(page: Page, ux_server: s
     _open_row(page, "AAA1")
     visual_wait.idle(page)
     assert page.locator(".kabal-xrd-summary-grid").count() == 0 or not page.locator(".kabal-xrd-summary-grid").first.is_visible()
+
+
+def open_section(page: Page, css: str) -> None:
+    """Open a collapsible section (class ``css``) if it is collapsed."""
+    sec = page.locator(f".{css}").first
+    if not sec.locator(".kabal-xrd-section-body").first.is_visible():
+        sec.locator(".kabal-xrd-section-toggle button").first.click()
+        visual_wait.idle(page, start_timeout_ms=300)
+
+
+def _head_text(page: Page, css: str) -> str:
+    return page.locator(f".{css} .kabal-xrd-section-toggle button").first.inner_text().strip()
+
+
+def _body_visible(page: Page, css: str) -> bool:
+    return page.locator(f".{css} .kabal-xrd-section-body").first.is_visible()
+
+
+def _open_workspace(page: Page) -> None:
+    from tests.test_visual_xrd import _wait_count
+
+    _open_row(page, "BBB1")
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
+    visual_wait.idle(page)
+
+
+@pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
+def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page: Page, ux_server: str, size: tuple[int, int]) -> None:
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _open_app(page, ux_server)
+    ARTIFACTS.mkdir(exist_ok=True)
+    _open_workspace(page)
+    tabs = page.locator(".kabal-xrd-tabs")
+    tabs.get_by_text("Processing", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    # one section open by default (the baseline), the others collapsed with a one-line summary
+    assert _head_text(page, "kabal-xrd-sec-baseline").startswith("▾")
+    for css in ("kabal-xrd-sec-instrument", "kabal-xrd-sec-smooth", "kabal-xrd-sec-norm", "kabal-xrd-sec-save"):
+        assert _head_text(page, css).startswith("▸"), css
+        assert not _body_visible(page, css), css
+    summary = _deep_text(page, ".kabal-xrd-sec-norm .kabal-xrd-section-summary")
+    assert "Normalise to: None" in summary, summary
+    page.screenshot(path=str(ARTIFACTS / f"xrd_ux2_cards_processing_{size[0]}.png"), full_page=True)
+    # opening shows the controls, closing shows the summary again with the current value
+    open_section(page, "kabal-xrd-sec-smooth")
+    assert _body_visible(page, "kabal-xrd-sec-smooth")
+    page.locator(".kabal-xrd-sec-smooth input[type=checkbox]").first.check()
+    visual_wait.idle(page, start_timeout_ms=500)
+    # row alignment: the two number inputs (window, order) have their tops within 2 px, labels above the inputs
+    inputs = [b.bounding_box() for b in page.locator(".kabal-xrd-sec-smooth input[type=number], .kabal-xrd-sec-smooth input[type=text]").all() if b.is_visible()]
+    assert len(inputs) >= 2
+    tops = [i["y"] for i in inputs if i]
+    assert max(tops) - min(tops) <= 2, tops
+    labels = [b.bounding_box() for b in page.locator(".kabal-xrd-sec-smooth label").all() if b.is_visible()]
+    assert labels and all(lb and lb["y"] + lb["height"] <= tops[0] + 2 for lb in labels[-2:]), (labels, tops)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_ux2_cards_smooth_open_{size[0]}.png"), full_page=True)
+    page.locator(".kabal-xrd-sec-smooth .kabal-xrd-section-toggle button").first.click()
+    visual_wait.idle(page, start_timeout_ms=300)
+    assert "Smooth" in _deep_text(page, ".kabal-xrd-sec-smooth .kabal-xrd-section-summary")
+    # the open / closed state is remembered while moving between tabs
+    open_section(page, "kabal-xrd-sec-norm")
+    tabs.get_by_text("Peaks", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert _head_text(page, "kabal-xrd-sec-detect").startswith("▾") and _head_text(page, "kabal-xrd-sec-fit").startswith("▸")
+    page.screenshot(path=str(ARTIFACTS / f"xrd_ux2_cards_peaks_{size[0]}.png"), full_page=True)
+    tabs.get_by_text("Processing", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert _body_visible(page, "kabal-xrd-sec-norm") and not _body_visible(page, "kabal-xrd-sec-smooth")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_section_state() -> None:
+    """The open / closed state of the sections lives for the session: every test starts from the defaults."""
+    from kabal.ui import xrd_widgets
+
+    xrd_widgets._SECTION_OPEN.clear()
