@@ -270,8 +270,12 @@ class WindowNavigator:
 class ProcessingControls:
     """Holder background, Kα2 stripping, baseline, smoothing and normalisation as widgets over one :class:`ProcessingParams`."""
 
-    def __init__(self, on_change: Callable[[ProcessingParams], None], with_background: bool = True, badge: debounce.UpdatingBadge | None = None) -> None:
+    def __init__(
+        self, on_change: Callable[[ProcessingParams], None], with_background: bool = True, badge: debounce.UpdatingBadge | None = None,
+        on_background_file: Callable[[str, bytes], None] | None = None,
+    ) -> None:
         self._on_change = on_change
+        self._on_background_file = on_background_file
         self._silent = False
         self._debounce = debounce.Debouncer(self._apply, badge)  # numeric inputs: one recompute ~400 ms after the last change
         self._params = ProcessingParams()
@@ -279,6 +283,11 @@ class ProcessingControls:
         w = {"margin": (2, 6), "css_classes": ["kabal-xrd-proc"]}
         self.background = pn.widgets.Select(name="Holder / capillary background", options={"None": ""}, value="", sizing_mode="stretch_width", **w)
         self.bg_scale = pn.widgets.FloatInput(name="Background scale", value=1.0, start=0.0, step=0.05, width=116, **w)
+        #: a file dropped here is stored as a scan tagged "Background (holder/capillary)" and chosen as the background
+        self.bg_upload = pn.widgets.FileInput(name="", accept=".xy,.dat,.xye,.txt,.csv,.raw,.xrdml", multiple=False, sizing_mode="stretch_width", margin=(2, 6),
+                                              css_classes=["kabal-xrd-bg-upload"])  # fmt: skip
+        self.bg_note = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px"}, css_classes=["kabal-xrd-bg-note"])
+        self.bg_upload.param.watch(self._background_uploaded, "value")
         self.strip = pn.widgets.Checkbox(name="Remove Kα2 (Rachinger)", value=False, **w)
         self.ka2_ratio = pn.widgets.FloatInput(name="Kα2/Kα1 ratio (blank = scan value)", value=None, start=0.0, end=1.0, step=0.05, sizing_mode="stretch_width", **w)
         self.baseline = pn.widgets.Select(name="Baseline", options=BASELINE_LABELS, value="none", sizing_mode="stretch_width", **w)
@@ -297,7 +306,7 @@ class ProcessingControls:
             wd.param.watch(self._changed, "value")
         # the stages as titled sections: the Processing tab places them (the baseline one beside its comparison plot)
         self.sec_instrument = section_card(
-            "Instrument & background", *([self.background, self.bg_scale] if with_background else []), self.strip, self.ka2_ratio, css="kabal-xrd-sec-instrument"
+            "Instrument & background", *([self.background, self.bg_scale, self.bg_note, pn.pane.HTML("<div style='font-size:12px; color:#64748b;'>Or add a background file (stored as “Background (holder/capillary)”):</div>", margin=(0, 6)), self.bg_upload] if with_background else []), self.strip, self.ka2_ratio, css="kabal-xrd-sec-instrument"
         )  # fmt: skip
         self.sec_baseline = section_card(
             "Baseline", self.baseline, pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
@@ -315,16 +324,39 @@ class ProcessingControls:
     def params(self) -> ProcessingParams:
         return self._params
 
-    def set_background_options(self, scans: list[XrdScan]) -> None:
-        """The scans that can serve as holder background (names), keeping the current choice when still available."""
-        cur = self.background.value
-        opts = {"None": ""} | {f"{s.name} ({s.scan_id})": s.scan_id for s in scans}
+    def set_background_options(self, scans: list[XrdScan], current: str | None = None) -> None:
+        """The scans that can serve as holder background: only those tagged "Background (holder/capillary)". A chosen scan that is not
+        tagged (a project made before the tag) stays selectable but is flagged. Keeps the current choice when still available."""
+        from kabal.core.xrd.model import BACKGROUND_TYPE
+
+        cur = self.background.value or current or ""
+        opts = {"None": ""} | {f"{s.name} ({s.scan_id})": s.scan_id for s in scans if s.scan_type == BACKGROUND_TYPE}
+        untagged = next((s for s in scans if s.scan_id == cur and s.scan_type != BACKGROUND_TYPE), None)
+        if untagged is not None:
+            opts[f"{untagged.name} ({untagged.scan_id}) — not tagged as background"] = untagged.scan_id
         self._silent = True
         try:
             self.background.options = opts
             self.background.value = cur if cur in opts.values() else ""
         finally:
             self._silent = False
+        self.bg_note.object = (
+            "<div style='color:#9a3412;'>This scan is not tagged “Background (holder/capillary)”: check that it really is an empty holder or capillary "
+            "(set its scan type in its properties).</div>" if untagged is not None else
+            ("" if len(opts) > 1 else "<div style='color:#64748b;'>No scan is tagged “Background (holder/capillary)” yet.</div>")
+        )  # fmt: skip
+
+    def _background_uploaded(self, event: Any) -> None:
+        if self._silent or not event.new or self._on_background_file is None:
+            return
+        name = self.bg_upload.filename or "background"
+        data = bytes(event.new)
+        self._silent = True
+        try:
+            self.bg_upload.value = b""
+        finally:
+            self._silent = False
+        self._on_background_file(name, data)
 
     def set_params(self, p: ProcessingParams) -> None:
         """Show ``p`` in the controls (no callback)."""

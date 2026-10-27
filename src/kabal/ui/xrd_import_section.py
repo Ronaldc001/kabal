@@ -21,7 +21,14 @@ import panel as pn
 from kabal.core.linking import format_base_experiment_label
 from kabal.core.xrd.filename import XrdFilenameTokens, match_experiments, parse_xrd_filename
 from kabal.core.xrd.formats import parse_xrd_file
-from kabal.core.xrd.model import RADIATIONS, SCAN_TYPES, ParsedScan, Wavelength, XrdParseError
+from kabal.core.xrd.model import (
+    RADIATIONS,
+    SCAN_TYPE_LABELS,
+    SCAN_TYPES,
+    ParsedScan,
+    Wavelength,
+    XrdParseError,
+)
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore, XrdStoreError
 
@@ -65,7 +72,7 @@ class XrdImportSection:
         self._catalog_getter = catalog_getter
         self.items: list[XrdCandidate] = []
         self._experiments: list[dict[str, Any]] = []
-        self.type_all = pn.widgets.Select(name="Scan type for all XRD files", options=list(SCAN_TYPES), value="ex-situ", width=210, margin=(2, 6), css_classes=["kabal-xrd-import-type"])
+        self.type_all = pn.widgets.Select(name="Scan type for all XRD files", options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES}, value="ex-situ", width=210, margin=(2, 6), css_classes=["kabal-xrd-import-type"])
         self.type_all.param.watch(self._type_for_all, "value")
         self.radiation = pn.widgets.Select(
             name="Radiation for files without a wavelength", options=RADIATION_CHOICES, value=UNKNOWN_RADIATION, width=300, margin=(2, 6),
@@ -146,7 +153,7 @@ class XrdImportSection:
             info += f"<br><span style='color:#9a3412;'>Already in the project as {', '.join(it.duplicate_of)} (skipped unless you tick the box below).</span>"
         w = {"margin": (0, 6)}
         it.name_input = pn.widgets.TextInput(name="Name", value=p.name or it.path.stem, width=260, css_classes=["kabal-xrd-import-name"], **w)
-        it.type_select = pn.widgets.Select(name="Type", options=list(SCAN_TYPES), value=self.type_all.value, width=120, **w)
+        it.type_select = pn.widgets.Select(name="Type", options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES}, value=self.type_all.value, width=200, **w)
         it.target_select = pn.widgets.Select(name="Attach to", options=self._target_options(), value=TARGET_AUTO, width=330, css_classes=["kabal-xrd-import-target"], **w)
         it.batch_input = pn.widgets.TextInput(name="Batch", value=t.batch or "", width=90, css_classes=["kabal-xrd-import-batch"], **w)
         it.cell_input = pn.widgets.TextInput(name="Cell", value=t.cell_id or "", width=90, css_classes=["kabal-xrd-import-cell"], **w)

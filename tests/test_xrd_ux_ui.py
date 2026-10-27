@@ -9,13 +9,13 @@ from kabal.ui.app import KabalApp
 from tests.test_xrd_workspace_flow import _open, _sid, app  # noqa: F401  (app = fixture)
 
 
-def test_reread_filename_metadata_shows_changes_and_applies_only_ticked(app: KabalApp) -> None:
+def test_reread_filename_metadata_shows_changes_and_applies_only_ticked(app: KabalApp) -> None:  # noqa: F811
     store = XrdStore(app.catalog)
     sid = _sid(app, "pristine")
     store.update_scan(sid, potential_V=0.13, potential_source="filename")
     # the stored file name of the fixture scan has no tokens: give it one (what an older import would have stored)
     app.catalog.con.execute("UPDATE xrd_scans SET source_filename = ? WHERE scan_id = ?", ["2026_10_13_RC-B21_Dischargeat_-0p13V.xy", sid])
-    sec, view = _open(app, "pristine")
+    _sec, view = _open(app, "pristine")
     view.p_reread_one.clicks += 1
     labels = list(view.p_reread_list.options)
     assert any("potential" in lb and "-0.130 V" in lb for lb in labels), labels
@@ -25,9 +25,9 @@ def test_reread_filename_metadata_shows_changes_and_applies_only_ticked(app: Kab
     assert store.require_scan(sid).potential_source == "filename"  # amber until the user confirms
 
 
-def test_save_rename_delete_and_select_a_processed_pattern(app: KabalApp) -> None:
+def test_save_rename_delete_and_select_a_processed_pattern(app: KabalApp) -> None:  # noqa: F811
     store = XrdStore(app.catalog)
-    sec, sv = _open(app, "pristine")
+    _sec, sv = _open(app, "pristine")
     sv.tabs.active = 1
     raw_first = float(sv.pattern_plot.object.data[0].y[0]) if sv.pattern_plot.object is not None else 0.0  # noqa: F841
     sv.proc.baseline.value = "snip"
@@ -51,3 +51,24 @@ def test_save_rename_delete_and_select_a_processed_pattern(app: KabalApp) -> Non
     assert store.list_versions(sv.scan_id)[0].name == "Final"
     sv.sv_delete_btn.clicks += 1
     assert store.list_versions(sv.scan_id) == [] and sv.version_id == "active"
+
+
+def test_only_scans_tagged_background_are_offered_as_holder_background(app: KabalApp) -> None:  # noqa: F811
+    store = XrdStore(app.catalog)
+    _sec, sv = _open(app, "pristine")
+    assert list(sv.proc.background.options.values()) == [""]  # nothing is tagged yet: only "None"
+    assert "No scan is tagged" in sv.proc.bg_note.object
+    store.update_scan(_sid(app, "charged"), scan_type="background")
+    sv.refresh()
+    assert list(sv.proc.background.options.values()) == ["", _sid(app, "charged")]
+    assert sv.proc.background.value == ""  # default: None
+    # a file dropped into the field is stored with the tag and chosen
+    xs = [f"{10 + 0.1 * i:.3f} {100 + i % 7}" for i in range(300)]
+    sv._add_background_file("empty_capillary.xy", ("\n".join(xs) + "\n").encode())
+    bg = next(s for s in store.list_scans() if s.name == "empty_capillary")
+    assert bg.scan_type == "background" and sv.processing.background_scan_id == bg.scan_id
+    assert store.require_scan(sv.scan_id).processing.background_scan_id == bg.scan_id
+    # a project made before the tag: a chosen scan that is not a background stays selectable, with a warning
+    store.update_scan(bg.scan_id, scan_type="reference")
+    sv.refresh()
+    assert any("not tagged as background" in k for k in sv.proc.background.options) and "not tagged" in sv.proc.bg_note.object

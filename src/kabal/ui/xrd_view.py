@@ -19,7 +19,14 @@ import panel as pn
 from kabal.core.linking import format_base_experiment_label
 from kabal.core.xrd import peaks as pk
 from kabal.core.xrd import phases as ph
-from kabal.core.xrd.model import GEOMETRIES, RADIATIONS, SCAN_TYPES, Wavelength
+from kabal.core.xrd.model import (
+    BACKGROUND_TYPE,
+    GEOMETRIES,
+    RADIATIONS,
+    SCAN_TYPE_LABELS,
+    SCAN_TYPES,
+    Wavelength,
+)
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.core.xrd.versions import ACTIVE, PatternVersion
 from kabal.storage.xrd import XrdScan, XrdStoreError
@@ -215,7 +222,7 @@ class XrdScanView:
                                   css_classes=["kabal-xrd-version-row"])  # fmt: skip
 
         # processing
-        self.proc = ProcessingControls(self._processing_changed, badge=self.updating)
+        self.proc = ProcessingControls(self._processing_changed, badge=self.updating, on_background_file=self._add_background_file)
         # properties
         self._build_properties()
         # tabs
@@ -255,7 +262,7 @@ class XrdScanView:
         self.p_name = pn.widgets.TextInput(name="Name", **w)
         self.p_batch = pn.widgets.TextInput(name="Batch", **w)
         self.p_sample = pn.widgets.TextInput(name="Sample / cell", **w)
-        self.p_type = pn.widgets.Select(name="Scan type", options=list(SCAN_TYPES), **w)
+        self.p_type = pn.widgets.Select(name="Scan type", options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES}, **w)
         self.p_exp = pn.widgets.Select(name="Linked experiment (optional)", options={"(none)": ""}, **w)
         self.p_pot = pn.widgets.FloatInput(name="Potential E (V), blank = from cycling", value=None, step=0.01, **w)
         self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
@@ -495,7 +502,7 @@ class XrdScanView:
         self.pk_export.filename = f"{scan.scan_id}_{scan.name}_peaks.csv".replace(" ", "_")
         # processing controls
         others = [s for s in svc.store.list_scans() if s.scan_id != scan.scan_id]
-        self.proc.set_background_options(others)
+        self.proc.set_background_options(others, self.processing.background_scan_id)
         self.proc.set_params(self.processing)
         self._update_active_line()
         self.proc.strip.disabled = not (has_wl and scan.wavelength_ka2_A)
@@ -732,6 +739,32 @@ class XrdScanView:
         if self.scan is not None:
             self._baseline_hint(self.scan)
         self._render_active()
+
+    def _add_background_file(self, filename: str, data: bytes) -> None:
+        """A file dropped into the holder-background field: stored as a scan tagged "Background (holder/capillary)" and chosen."""
+        import tempfile
+        from dataclasses import replace
+        from pathlib import Path
+
+        from kabal.core.xrd.formats import parse_xrd_file
+
+        if self.scan_id is None or self.svc is None or self.scan is None:
+            return
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / Path(filename).name
+                path.write_bytes(data)
+                parsed = parse_xrd_file(path)
+            bg = self.svc.store.add_scan(parsed, name=Path(filename).stem, batch=self.scan.batch, scan_type=BACKGROUND_TYPE)
+        except Exception as exc:
+            logger.exception("Could not add the background file %s", filename)
+            self.ctx.notify("error", f"Could not use {filename} as background: {exc}")
+            return
+        self.ctx.library_changed()
+        self.proc.set_background_options(self.svc.store.list_scans(), bg.scan_id)
+        self.proc.set_params(replace(self.proc.read(), background_scan_id=bg.scan_id))
+        self._processing_changed(self.proc.read())
+        self.ctx.notify("success", f"{bg.name} stored as a holder/capillary background and applied.")
 
     def _use_baseline(self, params: ProcessingParams) -> None:
         """Make a compared baseline the scan's baseline (keeps the other processing settings)."""
