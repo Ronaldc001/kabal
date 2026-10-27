@@ -56,7 +56,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
-from kabal.core.plotspec import EIS_KINDS, PlotSpec
+from kabal.core.plotspec import EIS_KINDS, XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
@@ -788,6 +788,8 @@ class ExperimentView:
     def to_plot_spec(self, kind: str, with_provenance: bool = True, source: str | None = None) -> PlotSpec:
         """The PlotSpec of one of the cycling cards, or of an EIS plot (``source``: ``"card"`` or ``"workspace"``; by default the
         workspace when it is open, else the compact card). Raises ``SpecCaptureError`` with a user message."""
+        if kind in XRD_KINDS:
+            return self._xrd.scan_view._star_spec(with_provenance)
         if kind in EIS_KINDS:
             return spec_capture.experiment_eis_spec(self, kind, source or ("workspace" if self._ws_active() else "card"), with_provenance)
         return spec_capture.experiment_spec(self, kind, with_provenance)
@@ -870,6 +872,10 @@ class ExperimentView:
             self._sample_pane.objects = [self._sample_header]
             self._grid_row_xrd.objects = [self._xrd.card]
             self._xrd.set_card_width("half")
+
+    def edit_xrd_pattern(self, spec: PlotSpec) -> None:
+        """Dashboard Edit of an XRD pattern panel (inside a busy task): the workspace opens with the panel's settings."""
+        self._xrd.edit_pattern_spec(spec)
 
     def show_sample_scan(self, scan_id: str) -> None:
         """Show a sample-only XRD entry (a scan without an experiment): its card, and Expand for the workspace."""
@@ -1870,6 +1876,7 @@ class ExperimentView:
         """Leave the expanded state without rendering (the app is about to show another view)."""
         self.expanded_plot_key = None
         self._expand_bridge.active = False
+        self._xrd.scan_view.end_spec_edit()
         self._xrd.is_open = False
         self._xrd.bridge.active = False
 

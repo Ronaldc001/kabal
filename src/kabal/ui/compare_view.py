@@ -64,7 +64,7 @@ from kabal.core.analysis.profiles import (
 )
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
-from kabal.core.plotspec import PlotSpec
+from kabal.core.plotspec import XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import figure_cache, spec_capture
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
@@ -98,6 +98,7 @@ from kabal.ui.plot_style import (
     build_nyquist_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.xrd_compare import XRD_PLOT_TYPES, XrdCompare
 
 logger = logging.getLogger(__name__)
 
@@ -673,6 +674,9 @@ class CompareView:
         self._one_plot_probe.param.watch(lambda e: self._on_one_plot_size(e.new), "size")
 
         # Build subcomponents
+        #: Set by the app: the experiments the picker may offer while an XRD plot type is shown (``None`` = all)
+        self.on_xrd_restriction: Callable[[list[str] | None], None] | None = None
+        self._xrd = XrdCompare(self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None)
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()
@@ -744,6 +748,8 @@ class CompareView:
 
     def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
         """The PlotSpec of one of the cycling plots (raises ``SpecCaptureError`` with a user message)."""
+        if kind in XRD_KINDS:
+            return self._xrd.to_spec(with_provenance)
         return spec_capture.compare_spec(self, kind, with_provenance)
 
     def apply_plot_spec(self, spec: PlotSpec) -> list[str]:
@@ -751,6 +757,8 @@ class CompareView:
 
         Returns notes about what Compare cannot show of the spec.
         """
+        if spec.kind in XRD_KINDS:
+            return self._apply_xrd_spec(spec)
         self.selected_experiment_ids = [e.id for e in spec.experiments if self.catalog and self.catalog.get_experiment(e.id)]
         self._update_chips_bar()
         self._detect_max_available_cycle()
@@ -760,6 +768,35 @@ class CompareView:
         self._applying_spec = True
         try:
             spec_capture._silent(self._one_plot_selector, label)
+        finally:
+            self._applying_spec = False
+        return notes
+
+    def _apply_xrd_spec(self, spec: PlotSpec) -> list[str]:
+        """Show an XRD spec as the One plot: the experiments of its scans are compared, the XRD controls take its settings."""
+        from kabal.storage.xrd import XrdStore
+
+        store = XrdStore(self.catalog) if self.catalog else None
+        exps: list[str] = []
+        for r in spec.experiments:
+            scan = store.get_scan(r.id) if store else None
+            if scan is not None and scan.experiment_id and scan.experiment_id not in exps:
+                exps.append(scan.experiment_id)
+        if spec.kind == "xrd_soc":
+            pe = (spec.analysis.get("profile") or {}).get("experiment_id")
+            if pe and pe not in exps and self.catalog and self.catalog.get_experiment(pe):
+                exps.append(pe)
+        self.selected_experiment_ids = exps
+        self._update_chips_bar()
+        label = next(k for k, v in XRD_PLOT_TYPES.items() if v == spec.kind)
+        self.active_one_plot_type = label
+        self._applying_spec = True
+        try:
+            spec_capture._silent(self._one_plot_selector, label) if label in self._one_plot_selector.options else None
+            self._xrd._key = None
+            notes = self._xrd.apply_spec(spec)
+            self._xrd.on_type_changed()
+            self._update_advanced_settings_visibility()
         finally:
             self._applying_spec = False
         return notes
@@ -795,8 +832,9 @@ class CompareView:
         """Update the ☆ / ★ of the plot (hidden for the plot types that have no dashboard recipe yet)."""
         one = getattr(self, "_one_star", None)
         if one is not None:
-            one.set_visible(self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT)
-            if self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT or not self.selected_experiment_ids:
+            shown = self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT or self.active_one_plot_type in XRD_PLOT_TYPES
+            one.set_visible(shown)
+            if shown or not self.selected_experiment_ids:
                 one.refresh()
         for star in self._star_buttons:
             star.refresh()
@@ -815,13 +853,24 @@ class CompareView:
         target_opts = ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
         if has_eis:
             target_opts.extend(EIS_ONE_PLOT_TYPES)
+        has_xrd = self._xrd.available()
+        if has_xrd:
+            target_opts.extend(XRD_PLOT_TYPES)
         if hasattr(self, "_one_plot_selector") and list(self._one_plot_selector.options) != target_opts:
             self._one_plot_selector.options = target_opts
             if not has_eis and self.active_one_plot_type in EIS_ONE_PLOT_TYPES:
                 self.active_one_plot_type = "Profile"
                 self._one_plot_selector.value = "Profile"
+            if not has_xrd and self.active_one_plot_type in XRD_PLOT_TYPES:
+                self.active_one_plot_type = "Profile"
+                self._one_plot_selector.value = "Profile"
+                self._xrd.on_type_changed()
         self._attach_drt()
 
+        if self._xrd.is_active():
+            self._xrd.ensure_synced()
+            self._render_one_plot()
+            return
         if not self.selected_experiment_ids:
             self._clear_all_plots()
             return
@@ -967,6 +1016,7 @@ class CompareView:
 
             def _do_select():
                 self.active_one_plot_type = event.new
+                self._xrd.on_type_changed()
                 self._attach_drt()
                 self._update_advanced_settings_visibility()
                 self._render_one_plot()
@@ -1006,7 +1056,7 @@ class CompareView:
             self._create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
 
         self._one_star = StarButton(
-            lambda with_prov: self.to_plot_spec(spec_capture.KIND_OF_ONE_PLOT[self.active_one_plot_type], with_prov),
+            lambda with_prov: self.to_plot_spec(XRD_PLOT_TYPES.get(self.active_one_plot_type) or spec_capture.KIND_OF_ONE_PLOT[self.active_one_plot_type], with_prov),
             lambda: self.dashboard_hooks,
         )
         self._one_star.set_visible(False)
@@ -1021,6 +1071,7 @@ class CompareView:
         """Assemble the side panel (after the DRT controls exist) and put it before the plots."""
         self._controls_card = self._expanded_chrome.build(
             self._spectra_filter.box, self._cycling.box, self._eis_area_box, self._eis_opts.nyquist_box, self._eis_opts.bode_box, self._one_drt_card,
+            self._xrd.box,
             compare_section=self._compare_section, extra_css=["kabal-compare-controls-card"],
         )  # fmt: skip
         self._main_column.insert(0, self._controls_card)
@@ -1301,6 +1352,18 @@ class CompareView:
     def _update_advanced_settings_visibility(self) -> None:
         """Show only the boxes of the active plot type in the side panel (the same boxes the Experiment expand shows)."""
         label = self.active_one_plot_type
+        xrd_on = label in XRD_PLOT_TYPES
+        self._cycling.box.visible = not xrd_on
+        self._xrd._sync_boxes()
+        if xrd_on:
+            self._eis_area_box.visible = False
+            self._spectra_filter.box.visible = False
+            self._eis_opts.nyquist_box.visible = False
+            self._eis_opts.bode_box.visible = False
+            if hasattr(self, "_one_drt_card"):
+                self._one_drt_card.visible = False
+            self._expanded_chrome.set_title(f"{label} (Expanded)")
+            return
         kind = self._KIND_OF_LABEL.get(label, "profile")
         self._cycling.set_kind(kind)
         self._eis_area_box.visible = kind in ("nyquist", "bode")
@@ -1626,6 +1689,12 @@ class CompareView:
 
     def _render_one_plot(self) -> None:
         """Render selected plot in large One-plot mode respecting figure shape and aspect ratio."""
+        if self.active_one_plot_type in XRD_PLOT_TYPES:
+            self._exclusion_banner.visible = False
+            self._unconfirmed_mass_summary.visible = False
+            out = self._xrd.figure()
+            _safe_execute(lambda: setattr(self._one_plot_pane, "object", out.figure))
+            return
         (
             comp_info,
             profile_traces,

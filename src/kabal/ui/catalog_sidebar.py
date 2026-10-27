@@ -164,6 +164,8 @@ class CatalogSidebar(param.Parameterized):
     on_dataset_action_requested = param.Parameter(default=None)
     on_collapse_toggled = param.Parameter(default=None)
     on_xrd_scan_selected = param.Parameter(default=None)
+    #: While an XRD plot type is chosen in Compare: the ids of the experiments the picker offers (``None`` = all)
+    picker_restriction = param.Parameter(default=None)
     active_xrd_scan_id = param.String(default="", allow_None=True)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
@@ -442,11 +444,22 @@ class CatalogSidebar(param.Parameterized):
         """List of experiment IDs currently selected for comparison."""
         return list(self.compared_experiment_ids)
 
+    def _allowed(self, exp_id: str) -> bool:
+        return self.picker_restriction is None or exp_id in self.picker_restriction
+
+    def set_picker_restriction(self, ids: list[str] | None) -> None:
+        """The comparison picker offers only these experiments (``None`` = all): the others lose their check box and are dimmed."""
+        new = None if ids is None else list(ids)
+        if new == self.picker_restriction:
+            return
+        self.picker_restriction = new
+        self.rebuild_tree()
+
     def set_checkboxes_visible(self, visible: bool) -> None:
         """Show or hide comparison checkboxes in the library."""
         self.checkboxes_visible = visible
-        for chk in self._checkbox_map.values():
-            chk.visible = visible
+        for exp_id, chk in self._checkbox_map.items():
+            chk.visible = visible and self._allowed(exp_id)
 
     def set_comparison(self, exp_ids: list[str]) -> None:
         """Set comparison set directly to a specific list of experiment IDs."""
@@ -692,7 +705,7 @@ class CatalogSidebar(param.Parameterized):
             value=is_compared,
             width=20,
             margin=(0, 8, 0, 0),
-            visible=self.checkboxes_visible,
+            visible=self.checkboxes_visible and self._allowed(exp_id),
             css_classes=["kabal-exp-checkbox"],
         )
         self._checkbox_map[exp_id] = chk
@@ -775,6 +788,7 @@ class CatalogSidebar(param.Parameterized):
                 "align-items": "center",
                 "cursor": "pointer",
                 "background": "#e5ecf4" if is_active else "#f3f6f9",
+                "opacity": "1" if self._allowed(exp_id) else "0.45",
                 "border": "none",
                 "border-bottom": "1px solid #e3e1dc",
                 "border-left": "3px solid #1f3a5f" if is_active else "3px solid transparent",

@@ -94,7 +94,7 @@ def test_state_of_charge_markers_sit_at_the_potential_of_each_scan_aligned_with_
     # the profile and the patterns share the vertical axis (volts)
     assert fig.layout.yaxis2.matches == "y" or fig.layout.yaxis.title.text == "Potential (V)"
     assert out.axis == "2theta" and not [n for n in out.notes if "overlap" in n]
-    assert [a.text for a in fig.layout.annotations][0].startswith("1 · scan1")
+    assert next(a.text for a in fig.layout.annotations).startswith("1 · scan1")
 
 
 def test_state_of_charge_without_a_profile_and_with_missing_potentials(project) -> None:
@@ -104,7 +104,7 @@ def test_state_of_charge_without_a_profile_and_with_missing_potentials(project) 
     svc.store.update_scan(ids[1], potential_V=None)
     out = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, PROFILE)
     assert any("scan2: no potential" in n for n in out.notes)
-    assert len([t for t in out.figure.data if t.name == "scan potentials"][0].y) == 2
+    assert len(next(t for t in out.figure.data if t.name == "scan potentials").y) == 2
     wrong_cycle = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, {**PROFILE, "cycle": 9})
     assert any("cycle 9" in n for n in wrong_cycle.notes)
     outside = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, {**PROFILE, "direction": "discharge"})

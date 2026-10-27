@@ -150,6 +150,8 @@ class XrdScanView:
         self.processing = ProcessingParams()
         self.axis = "2theta"
         self.fits: list[pk.PeakFit] = []
+        #: False while a dashboard panel is edited: the processing then lives in the panel's spec and never touches the scan
+        self.persist_processing = True
         self._loading = False
         self._relayout_seen: dict[str, Any] = {}
         self._build()
@@ -205,9 +207,15 @@ class XrdScanView:
         self.baseline_hint = pn.pane.HTML("", visible=False, margin=(2, 6), css_classes=["kabal-xrd-baseline-hint"])
         self.use_suggested = pn.widgets.Button(name="Apply suggested baseline (SNIP)", visible=False, margin=(2, 6), css_classes=["kabal-xrd-use-suggested"])
         self.use_suggested.on_click(lambda _e: self._use_baseline(self._candidates()["SNIP"]))
+        self.default_note = pn.pane.HTML(
+            "<div style='font-size:12px; color:#1e40af;'>Editing a dashboard panel: the processing below belongs to the panel only.</div>",
+            visible=False, margin=(2, 6), css_classes=["kabal-xrd-default-note"],
+        )  # fmt: skip
+        self.set_default_btn = pn.widgets.Button(name="Set as scan default", visible=False, margin=(2, 6), css_classes=["kabal-xrd-set-default"])
+        self.set_default_btn.on_click(lambda _e: self._set_scan_default())
         self.props_card = pn.Card(self.props_box, title="Scan properties", collapsed=True, margin=(0, 0, 6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-props-card"])
         self.options_card = pn.Card(
-            self.baseline_hint, self.use_suggested, self.proc.box, self.poisson_k,
+            self.default_note, self.set_default_btn, self.baseline_hint, self.use_suggested, self.proc.box, self.poisson_k,
             title="⚙ Options (processing, peak test)", collapsed=True, margin=(0, 0, 6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-proc-card", "kabal-xrd-options-card"],
         )  # fmt: skip
         self.side_cards = [self.props_card, self.options_card]
@@ -444,6 +452,57 @@ class XrdScanView:
             "set <b>Baseline</b> to None below to turn it off again.</div>" if suggest else ""
         )  # fmt: skip
 
+    # ---------------------------------------------------------------------------------- editing a dashboard panel
+
+    def begin_spec_edit(self, spec: Any) -> None:
+        """Load the settings of an ``xrd_pattern`` panel (processing, axis, window, peaks, references, tab). Until :meth:`end_spec_edit`
+        the processing is the panel's: it is not written to the scan unless the user presses *Set as scan default*."""
+        self.persist_processing = False
+        self.default_note.visible = self.set_default_btn.visible = True
+        self.options_card.collapsed = False
+        d = spec.display
+        self._loading = True
+        try:
+            self.processing = xr.processing_from_dict(spec.analysis.get("processing"))
+            self.proc.set_params(self.processing)
+            self.axis_sel.value = d.get("axis", "2theta") if self.axis_sel.options and d.get("axis", "2theta") in self.axis_sel.options.values() else "2theta"
+            self.axis = self.axis_sel.value
+            self.navigator.window = list(d["window"]) if d.get("window") else None
+            self.navigator._update_label()
+            self.log_y.value = bool(d.get("log_y"))
+            self.grid.value = bool(d.get("show_grid"))
+            self.show_peaks.value = bool(d.get("show_peaks"))
+            self.prominence.value = float(d.get("peak_prominence", 0.02)) * 100.0
+            self.min_dist.value = float(d.get("peak_min_distance", 0.2))
+            self.poisson_k.value = d.get("peak_poisson_k") or 0.0
+            self.show_raw.value = bool(d.get("show_raw"))
+            refs = [r for r in d.get("references", []) if r in self.ph_refs.options.values()]
+            self.ph_refs.value = refs
+            self.tabs.active = 3 if refs else (2 if d.get("show_peaks") and False else 0)
+        finally:
+            self._loading = False
+        self._baseline_hint(self.scan) if self.scan is not None else None
+        self._render_active()
+
+    def end_spec_edit(self) -> None:
+        if self.persist_processing:
+            return
+        self.persist_processing = True
+        self.default_note.visible = self.set_default_btn.visible = False
+        if self.scan_id is not None:
+            self.refresh()  # back to the scan's own stored processing
+
+    def _set_scan_default(self) -> None:
+        if self.scan_id is None or self.svc is None:
+            return
+        try:
+            self.svc.store.set_processing(self.scan_id, self.processing)
+        except (XrdStoreError, ValueError) as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.svc.clear_cache()
+        self.ctx.notify("success", "This processing is now the default of the scan.")
+
     def _confirm_tokens(self) -> None:
         if self.scan_id is None or self.svc is None:
             return
@@ -491,7 +550,10 @@ class XrdScanView:
         if self._loading or self.scan_id is None or self.svc is None:
             return
         try:
-            self.svc.store.set_processing(self.scan_id, params)
+            if self.persist_processing:
+                self.svc.store.set_processing(self.scan_id, params)
+            else:
+                params.validate()
         except (XrdStoreError, ValueError) as exc:
             self.ctx.notify("error", str(exc))
             return

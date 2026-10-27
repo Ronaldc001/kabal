@@ -257,7 +257,21 @@ class XrdSection:
         self._show_overlay(self.layout)
         self.scan_view.star.refresh()
 
+    def edit_pattern_spec(self, spec: Any) -> None:
+        """Dashboard Edit of an ``xrd_pattern`` panel: open the workspace of origin on the panel's scan with the panel's settings."""
+        sid = spec.experiments[0].id
+        if sid in {s.scan_id for s in self.scans}:
+            self.current = sid
+            self._loading = True
+            try:
+                self.scan_select.value = sid
+            finally:
+                self._loading = False
+        self.open_workspace()
+        self.scan_view.begin_spec_edit(spec)
+
     def close_workspace(self) -> None:
+        self.scan_view.end_spec_edit()
         self.is_open = False
         self.bridge.active = False
         self.render_card()  # the card follows what was changed in the workspace (processing, properties)

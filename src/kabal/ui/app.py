@@ -184,6 +184,7 @@ class KabalApp:
         self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
         self.compare_view.edit_hooks = self.experiment_view.edit_hooks
         # XRD is one more technique of an experiment / sample (Phase 11b): the Experiment view hosts its card and workspace
+        self.compare_view.on_xrd_restriction = lambda ids: self.sidebar.set_picker_restriction(ids)
         self.experiment_view.xrd_notify = self._xrd_notify
         self.experiment_view.xrd_library_changed = self._xrd_library_changed
         self.experiment_view.xrd_scan_deleted = self._on_xrd_scan_deleted
@@ -667,6 +668,10 @@ class KabalApp:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
         self._leave_dashboard_mode(new_mode)
+        if new_mode != "Compare":
+            self.sidebar.set_picker_restriction(None)  # the XRD restriction of Compare's picker only lives in Compare
+        elif self.compare_view._xrd.is_active():
+            self.compare_view._xrd.on_type_changed()
         if new_mode == "Experiment":
             self.sidebar.set_checkboxes_visible(False)
             self.sidebar.clear_comparison()
@@ -745,6 +750,9 @@ class KabalApp:
             self.notify_error("This panel cannot be edited: " + (parsed.issues[0].message if parsed.issues else "its recipe is unreadable."))
             return
         spec = parsed.spec
+        if spec.kind in ps.XRD_KINDS:
+            self._begin_edit_xrd_panel(record, spec, store)
+            return
         if spec.kind not in ps.CYCLING_KINDS:
             self.notify_info("Editing is available for the cycling plots; the other kinds follow in a later step.")
             return
@@ -789,6 +797,49 @@ class KabalApp:
             if target == "Experiment":
                 # the plot opens in the expanded view of its card (side panel with its own controls), not on the cards page
                 self.experiment_view.expand_plot_for_edit(_CARD_OF_KIND[spec.kind])
+
+        run_busy(_do_edit, label="Opening the plot to edit…")
+
+    def _begin_edit_xrd_panel(self, record: Any, spec: Any, store: Any) -> None:
+        """Edit an XRD panel: a pattern opens the XRD workspace of its experiment / sample, the series kinds open Compare."""
+        from kabal.storage.xrd import XrdStore
+
+        xs = XrdStore(self.catalog)
+        present = [e for e in spec.experiments if xs.get_scan(e.id) is not None]
+        if not present:
+            self.notify_error("The scans of this panel no longer exist.")
+            return
+        spec = replace(spec, experiments=tuple(present))
+        target = "Experiment" if spec.kind == "xrd_pattern" else "Compare"
+        dashboard = store.get_dashboard(record.dashboard_id)
+        session = _EditSession(record.panel_id, record.dashboard_id, dashboard.name if dashboard else "", record.title or panel_render.auto_title(spec, self.catalog), spec.kind, target)
+
+        def _do_edit() -> None:
+            self._edit_session = session
+            notes: list[str] = []
+            if target == "Experiment":
+                scan = xs.require_scan(present[0].id)
+                if scan.experiment_id:
+                    eid = scan.experiment_id
+                    self.sidebar.set_active_experiment(eid)
+                    self.editor.set_selection(eid, "experiment")
+                    self.properties_sidebar.set_active_experiment(eid)
+                    self.experiment_view.set_active_experiment(eid, refresh=False)
+                else:
+                    self.sidebar.set_active_xrd_scan(scan.scan_id)
+                    self.experiment_view.active_experiment_id = None
+                    self.experiment_view.active_sample_scan_id = scan.scan_id
+            else:
+                exps = [s.experiment_id for s in (xs.require_scan(e.id) for e in present) if s.experiment_id]
+                self.sidebar.set_comparison(list(dict.fromkeys(exps)))
+                notes += self.compare_view.apply_plot_spec(spec)
+            self._show_edit_banner(session, None, notes)
+            if self.mode_switch.value == target:
+                self._on_mode_switched(target)
+            else:
+                self.mode_switch.value = target
+            if target == "Experiment":
+                self.experiment_view.edit_xrd_pattern(spec)
 
         run_busy(_do_edit, label="Opening the plot to edit…")
 
