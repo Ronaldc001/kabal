@@ -81,6 +81,7 @@ from kabal.ui.plot_style import (
     build_profile_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.visibility import hide_with_visible
 from kabal.ui.xrd_experiment import XrdSection
 from kabal.ui.xrd_view import XrdContext
 
@@ -211,7 +212,6 @@ EXP_MAIN_CONTAINER_CSS = """
 
 EXP_GRID_ROW_CSS = """
 :host, :host(.kabal-exp-grid-row), .kabal-exp-grid-row {
-  display: flex !important;
   flex-direction: row !important;
   flex-shrink: 0 !important;
   gap: 14px !important;
@@ -220,6 +220,10 @@ EXP_GRID_ROW_CSS = """
   min-height: 0 !important;
   overflow: visible !important;
   box-sizing: border-box !important;
+}
+/* a hidden row / card (visible=False) must stay hidden: display is forced only while it is shown */
+:host(:not(.kabal-hidden)) {
+  display: flex !important;
 }
 """
 
@@ -232,7 +236,6 @@ EXP_PLOT_CARD_CSS = """
   height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
-  display: flex !important;
   flex-direction: column !important;
   background: #ffffff !important;
   border: 1px solid #e3e1dc !important;
@@ -240,6 +243,9 @@ EXP_PLOT_CARD_CSS = """
   padding: 8px 12px 10px 12px !important;
   overflow: visible !important;
   box-sizing: border-box !important;
+}
+:host(:not(.kabal-hidden)) {
+  display: flex !important;
 }
 """
 
@@ -613,7 +619,7 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
         )
         self._grid_row_bottom = pn.Row(
@@ -622,7 +628,7 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
         )
         self._grid_row_eis = pn.Row(
@@ -630,7 +636,7 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
             visible=False,
         )
@@ -639,10 +645,12 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row", "kabal-exp-grid-row-xrd"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             margin=0,
             visible=False,
         )
+        for _toggled in (self._grid_row_top, self._grid_row_bottom, self._grid_row_eis, self._grid_row_xrd, self._eis_card, self._xrd.card):
+            hide_with_visible(_toggled)
         # a sample-only XRD entry (precursor, pristine, reference): the same card, alone in the Experiment area
         self._no_data_note = pn.pane.HTML(
             "<div style='color:#64748b; font-size:14px; padding:12px 0;'>This experiment has no data to plot yet.</div>",
@@ -661,7 +669,7 @@ class ExperimentView:
             self._no_data_note,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
-            styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={"flex-direction": "column", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
             visible=False,
             margin=0,
         )
@@ -2215,7 +2223,6 @@ class ExperimentView:
             "flex-shrink": "0",
             "width": "calc(50% - 7px)",
             "min-width": "0",
-            "display": "flex",
             "flex-direction": "column",
             "background": "#ffffff",
             "border": "1px solid #e3e1dc",
@@ -2556,7 +2563,6 @@ class ExperimentView:
                 "width": "calc(50% - 7px)",
                 "max-width": "calc(50% - 7px)",
                 "min-width": "0",
-                "display": "flex",
                 "flex-direction": "column",
                 "background": "#ffffff",
                 "border": "1px solid #e3e1dc",

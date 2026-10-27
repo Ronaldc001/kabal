@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 ALL_SCANS = "__all__"
 CARD_HEIGHT = 330
 CARD_STYLES = {
-    "display": "flex", "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
+    "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
     "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "visible", "height": "auto", "min-width": "0",
 }  # fmt: skip
 
