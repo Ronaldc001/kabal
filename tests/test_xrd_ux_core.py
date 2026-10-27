@@ -72,3 +72,25 @@ def test_heatmap_and_operando_y_range_follow_the_scans_not_the_cycling_window() 
     lo, hi = op.layout.yaxis.range
     assert 0.5 < lo <= 1.0 and 5.0 <= hi < 5.5, (lo, hi)
     assert xp.data_y_range([]) is None and xp.data_y_range([2.0]) == [1.95, 2.05]
+
+
+def test_pattern_versions_are_saved_renamed_deleted_and_keep_their_recipe(store: XrdStore) -> None:
+    from kabal.core.xrd.processing import ProcessingParams
+    from kabal.core.xrd.versions import recipe_lines
+
+    scan = store.add_scan(_parsed("a.xy", 5))
+    assert store.list_versions(scan.scan_id) == []
+    prm = ProcessingParams(baseline="snip", snip_iterations=40, smooth=True, normalise="max")
+    v1 = store.save_version(scan.scan_id, "SNIP 40, smoothed", prm)
+    v2 = store.save_version(scan.scan_id, "Raw-ish", ProcessingParams())
+    assert (v1.version_id, v2.version_id) == ("V1", "V2")
+    got = store.get_version(scan.scan_id, "V1")
+    assert got is not None and got.processing == prm and got.created_at and got.engine_version and got.kabal_version
+    with pytest.raises(Exception, match="already has"):
+        store.save_version(scan.scan_id, "snip 40, SMOOTHED", prm)
+    store.rename_version(scan.scan_id, "V2", "Plain")
+    assert [v.name for v in store.list_versions(scan.scan_id)] == ["SNIP 40, smoothed", "Plain"]
+    assert store.delete_version(scan.scan_id, "V1") and not store.delete_version(scan.scan_id, "V1")
+    assert store.save_version(scan.scan_id, "New", prm).version_id == "V1"  # the freed id is reused
+    assert any("SNIP, 40 iterations" in ln for ln in recipe_lines(prm)) and any("Savitzky" in ln for ln in recipe_lines(prm))
+    assert store.require_scan(scan.scan_id).processing == ProcessingParams()  # the active processing is untouched

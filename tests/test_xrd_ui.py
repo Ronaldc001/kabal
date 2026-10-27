@@ -216,7 +216,7 @@ def test_the_scan_workspace_tabs_peaks_table_scherrer_references_and_phases(app:
     sv = sec.scan_view
     svc = sv.svc
     sv.tabs.active = 1
-    assert len(sv.baseline_plot.object.data) == 1 + 3 + 3
+    assert len(sv.baseline_plot.object.data) == 1  # no baseline chosen yet: the pattern only (Compare methods overlays the others)
     assert sv.use_suggested.visible and "No baseline" in sv.baseline_hint.object  # suggested, never applied by itself
     sv._use_baseline(sv._candidates()["SNIP"])
     assert svc.store.require_scan(sid).processing.baseline == "snip" and sv.proc.baseline.value == "snip" and not sv.use_suggested.visible

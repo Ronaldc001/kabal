@@ -22,6 +22,7 @@ import pandas as pd
 from kabal.core.xrd import XRD_PARSER_VERSION
 from kabal.core.xrd.model import GEOMETRIES, SCAN_TYPES, ParsedScan, Wavelength
 from kabal.core.xrd.processing import ProcessingParams
+from kabal.core.xrd.versions import XRD_PROCESSING_VERSION, PatternVersion, next_version_id
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -476,6 +477,67 @@ class XrdStore:
             )
         )
 
+    # ------------------------------------------------------------------------------------------------ pattern versions
+
+    def _write_meta(self, scan_id: str, meta: dict[str, Any]) -> None:
+        self._tx(lambda: self._con.execute("UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?", [json.dumps(meta, default=str), _now(), scan_id]))
+
+    def list_versions(self, scan_id: str) -> list[PatternVersion]:
+        """The saved processed patterns of a scan (recipe + metadata; the arrays are derived from the raw points on read)."""
+        return [PatternVersion.from_dict(d) for d in (self.require_scan(scan_id).meta.get("pattern_versions") or []) if isinstance(d, dict) and "version_id" in d]
+
+    def get_version(self, scan_id: str, version_id: str) -> PatternVersion | None:
+        return next((v for v in self.list_versions(scan_id) if v.version_id == version_id), None)
+
+    def save_version(self, scan_id: str, name: str, processing: ProcessingParams, note: str = "") -> PatternVersion:
+        """Save the processing as a named version of the scan. A name already used by the scan is refused (the user renames or deletes)."""
+        from kabal import __version__
+
+        scan = self.require_scan(scan_id)
+        name = (name or "").strip()
+        if not name:
+            raise XrdStoreError("Give the processed pattern a name.")
+        if len(name) > NAME_MAX_LEN:
+            raise XrdStoreError(f"The name is too long (at most {NAME_MAX_LEN} characters).")
+        processing.validate()
+        existing = self.list_versions(scan_id)
+        if any(v.name.casefold() == name.casefold() for v in existing):
+            raise XrdStoreError(f"This scan already has a processed pattern called '{name}'.")
+        bg = self.get_scan(processing.background_scan_id) if processing.background_scan_id else None
+        ver = PatternVersion(
+            next_version_id(existing), name, processing, _now(), scan.parser_version or "", XRD_PROCESSING_VERSION, __version__,
+            bg.name if bg is not None else None, note,
+        )  # fmt: skip
+        meta = dict(scan.meta)
+        meta["pattern_versions"] = [*(v.to_dict() for v in existing), ver.to_dict()]
+        self._write_meta(scan_id, meta)
+        return ver
+
+    def rename_version(self, scan_id: str, version_id: str, name: str) -> None:
+        name = (name or "").strip()
+        if not name:
+            raise XrdStoreError("Give the processed pattern a name.")
+        scan = self.require_scan(scan_id)
+        versions = self.list_versions(scan_id)
+        if not any(v.version_id == version_id for v in versions):
+            raise XrdStoreError("This processed pattern no longer exists.")
+        if any(v.name.casefold() == name.casefold() and v.version_id != version_id for v in versions):
+            raise XrdStoreError(f"This scan already has a processed pattern called '{name}'.")
+        meta = dict(scan.meta)
+        meta["pattern_versions"] = [{**v.to_dict(), "name": name} if v.version_id == version_id else v.to_dict() for v in versions]
+        self._write_meta(scan_id, meta)
+
+    def delete_version(self, scan_id: str, version_id: str) -> bool:
+        scan = self.require_scan(scan_id)
+        versions = self.list_versions(scan_id)
+        kept = [v for v in versions if v.version_id != version_id]
+        if len(kept) == len(versions):
+            return False
+        meta = dict(scan.meta)
+        meta["pattern_versions"] = [v.to_dict() for v in kept]
+        self._write_meta(scan_id, meta)
+        return True
+
     def delete_scan(self, scan_id: str) -> bool:
         """Delete a scan and its points; processing that used it as a holder background is cleared."""
         if self.get_scan(scan_id) is None:
@@ -492,6 +554,19 @@ class XrdStore:
                     self._con.execute(
                         "UPDATE xrd_scans SET processing_json = ?, updated_at = ? WHERE scan_id = ?",
                         [replace(prm, background_scan_id=None).to_json(), _now(), other.scan_id],
+                    )
+                vers = other.meta.get("pattern_versions") or []
+                if any(isinstance(v, dict) and ProcessingParams.from_json(v.get("processing")).background_scan_id == scan_id for v in vers):
+                    from dataclasses import replace as _replace
+
+                    fixed = [
+                        {**v, "processing": _replace(ProcessingParams.from_json(v.get("processing")), background_scan_id=None).to_json(), "background_name": None}
+                        if ProcessingParams.from_json(v.get("processing")).background_scan_id == scan_id else v
+                        for v in vers
+                    ]  # fmt: skip
+                    self._con.execute(
+                        "UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?",
+                        [json.dumps({**other.meta, "pattern_versions": fixed}, default=str), _now(), other.scan_id],
                     )
 
         self._tx(_do)

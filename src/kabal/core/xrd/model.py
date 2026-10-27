@@ -7,7 +7,10 @@ from typing import Any
 
 import numpy as np
 
-SCAN_TYPES = ("reference", "pristine", "post-mortem", "ex-situ", "operando")
+SCAN_TYPES = ("reference", "pristine", "post-mortem", "ex-situ", "operando", "background")
+#: Shown in the UI instead of the stored key; a ``background`` scan is the only kind offered as holder / capillary background
+SCAN_TYPE_LABELS = {"background": "Background (holder/capillary)"}
+BACKGROUND_TYPE = "background"
 WAVELENGTH_SOURCES = ("file", "user", "none")
 GEOMETRIES = ("unknown", "transmission", "reflection")
 

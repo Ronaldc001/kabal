@@ -21,6 +21,7 @@ from kabal.core.xrd import peaks as pk
 from kabal.core.xrd import phases as ph
 from kabal.core.xrd.model import GEOMETRIES, RADIATIONS, SCAN_TYPES, Wavelength
 from kabal.core.xrd.processing import ProcessingParams
+from kabal.core.xrd.versions import ACTIVE, PatternVersion
 from kabal.storage.xrd import XrdScan, XrdStoreError
 from kabal.storage.xrd_service import XrdService
 from kabal.ui import debounce
@@ -32,6 +33,7 @@ from kabal.ui.xrd_widgets import (
     ProcessingControls,
     WindowNavigator,
     active_processing_line,
+    recipe_html,
     section_card,
     set_section_title,
 )
@@ -148,6 +150,9 @@ def _pm(v: float, e: float, nd: int) -> str:
     return f"{v:.{nd}f} ± {e:.{nd}f}" if np.isfinite(e) else f"{v:.{nd}f}"
 
 
+ACTIVE_LABEL = "Active processing"
+
+
 class XrdScanView:
     """The open scan: header, properties and the four tabs Pattern | Processing | Peaks | Phases."""
 
@@ -202,6 +207,12 @@ class XrdScanView:
         )  # fmt: skip
         #: the processing that is ACTIVE for this scan, always visible: "Active: SNIP 60 it. · Kα2 off"
         self.active_line = pn.pane.HTML("", margin=(0, 0, 6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-active-processing"])
+        #: which processed pattern Pattern / Peaks / Phases (and the ☆) use as "Processed": the active processing or a saved version
+        self.version_id: str = ACTIVE
+        self.version_sel = pn.widgets.Select(name="Processed pattern", options={ACTIVE_LABEL: ACTIVE}, value=ACTIVE, width=250, margin=(0, 10, 6, 0), css_classes=["kabal-xrd-version-select"])
+        self.version_sel.param.watch(self._version_changed, "value")
+        self.version_row = pn.Row(self.version_sel, self.active_line, margin=0, sizing_mode="stretch_width", styles={"align-items": "flex-end", "flex-wrap": "wrap"},
+                                  css_classes=["kabal-xrd-version-row"])  # fmt: skip
 
         # processing
         self.proc = ProcessingControls(self._processing_changed, badge=self.updating)
@@ -234,7 +245,7 @@ class XrdScanView:
         self.side_cards = [self.options_card, self.props_card]
         side = pn.Column(*self.side_cards, width=350, margin=(0, 12, 0, 0))
         self.main = pn.Column(
-            self.header, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0), self.toolbar, self.active_line, self.tabs,
+            self.header, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0), self.toolbar, self.version_row, self.tabs,
             sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-scan-main"],
         )  # fmt: skip
         self._panel = pn.Row(side, self.main, sizing_mode="stretch_width", margin=(8, 12), css_classes=["kabal-xrd-scan-view"])
@@ -306,43 +317,51 @@ class XrdScanView:
         )  # fmt: skip
 
     def _build_processing_tab(self) -> None:
-        """Kα2, holder background, baseline (with the comparison of methods), smoothing and normalisation: the scan's ACTIVE processing."""
-        self.bl_use_poly = pn.widgets.Checkbox(name="Polynomial", value=True, margin=(8, 6, 0, 6))
-        self.bl_use_snip = pn.widgets.Checkbox(name="SNIP", value=True, margin=(8, 6, 0, 6))
-        self.bl_use_arpls = pn.widgets.Checkbox(name="arPLS", value=True, margin=(8, 6, 0, 6))
-        self.bl_poly_order = pn.widgets.IntInput(name="Order", value=3, start=0, end=10, width=80, margin=(0, 6))
-        self.bl_snip_iter = pn.widgets.IntInput(name="Iterations", value=60, start=1, end=2000, width=100, margin=(0, 6))
-        self.bl_arpls_lam = pn.widgets.FloatInput(name="λ", value=1e5, start=1e-6, width=100, margin=(0, 6))
-        self.bl_arpls_ratio = pn.widgets.FloatInput(name="ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=90, margin=(0, 6))
-        self.bl_full_height = pn.widgets.Checkbox(name="Show full peak height", value=False, margin=(8, 6, 0, 6), css_classes=["kabal-xrd-bl-full"])
-        for wd in (self.bl_use_poly, self.bl_use_snip, self.bl_use_arpls, self.bl_poly_order, self.bl_snip_iter, self.bl_arpls_lam, self.bl_arpls_ratio, self.bl_full_height):
+        """The scan's ACTIVE processing in four titled sections (Instrument & background, Baseline, Smoothing, Normalisation) with ONE baseline
+        section (method + its parameters; the plot on the right previews it live, "Compare methods" overlays the others), and the
+        "Save processed pattern" section that stores a named version of the result."""
+        self.bl_compare = pn.widgets.Checkbox(name="Compare methods", value=False, margin=(4, 6, 0, 6), css_classes=["kabal-xrd-bl-compare"])
+        self.bl_full_height = pn.widgets.Checkbox(name="Show full peak height", value=False, margin=(4, 6, 0, 6), css_classes=["kabal-xrd-bl-full"])
+        for wd in (self.bl_compare, self.bl_full_height):
             wd.param.watch(self._display_changed, "value")
-        self.bl_apply_poly = pn.widgets.Button(name="Use polynomial", width=130, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-poly"])
-        self.bl_apply_snip = pn.widgets.Button(name="Use SNIP", width=130, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-snip"])
-        self.bl_apply_arpls = pn.widgets.Button(name="Use arPLS", width=130, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-arpls"])
-        self.bl_apply_poly.on_click(lambda _e: self._use_baseline(self._candidates()["Polynomial"]))
-        self.bl_apply_snip.on_click(lambda _e: self._use_baseline(self._candidates()["SNIP"]))
-        self.bl_apply_arpls.on_click(lambda _e: self._use_baseline(self._candidates()["arPLS"]))
+        self.proc.sec_baseline.append(pn.Row(self.bl_compare, self.bl_full_height, margin=0))
         self.baseline_hint = pn.pane.HTML("", visible=False, margin=(2, 0), css_classes=["kabal-xrd-baseline-hint"])
         self.use_suggested = pn.widgets.Button(name="Apply suggested baseline (SNIP)", visible=False, margin=(2, 0), css_classes=["kabal-xrd-use-suggested"])
         self.use_suggested.on_click(lambda _e: self._use_baseline(self._candidates()["SNIP"]))
         self.baseline_plot = plot_pane(PLOT_HEIGHT)
         self.baseline_notes = pn.pane.HTML("", margin=0)
-        comparison = section_card(
-            "Baseline comparison",
-            pn.Row(self.bl_use_poly, self.bl_poly_order, self.bl_apply_poly, margin=0),
-            pn.Row(self.bl_use_snip, self.bl_snip_iter, self.bl_apply_snip, margin=0),
-            pn.Row(self.bl_use_arpls, self.bl_arpls_lam, self.bl_arpls_ratio, self.bl_apply_arpls, margin=0),
-            self.bl_full_height, self.baseline_plot, self.baseline_notes,
-            css="kabal-xrd-sec-comparison", note="Each method is drawn over the pattern; “Use …” makes it the scan's baseline.",
+        preview = section_card(
+            "Baseline preview", self.baseline_plot, self.baseline_notes,
+            css="kabal-xrd-sec-comparison", note="The chosen baseline is drawn live over the pattern; tick “Compare methods” to overlay the other two.",
+        )  # fmt: skip
+        # saved processed patterns (derived data: the recipe is stored, the arrays are recomputed from the raw points)
+        self.sv_name = pn.widgets.TextInput(name="Name", placeholder="e.g. SNIP 60, smoothed", sizing_mode="stretch_width", margin=(2, 6), css_classes=["kabal-xrd-save-name"])
+        self.sv_all = pn.widgets.Checkbox(name="Also save for the other scans of this experiment", value=True, margin=(2, 6), css_classes=["kabal-xrd-save-all"])
+        self.sv_btn = pn.widgets.Button(name="Save processed pattern…", button_type="primary", margin=(4, 6), css_classes=["kabal-xrd-save-version"])
+        self.sv_btn.on_click(lambda _e: self._save_version())
+        self.sv_msg = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px"}, css_classes=["kabal-xrd-save-msg"])
+        self.sv_list = pn.widgets.Select(name="Saved processed patterns", options={}, sizing_mode="stretch_width", margin=(6, 6, 2, 6), css_classes=["kabal-xrd-saved-list"])
+        self.sv_list.param.watch(lambda _e: self._show_version_info(), "value")
+        self.sv_info = pn.pane.HTML("", margin=(0, 6), css_classes=["kabal-xrd-saved-info"])
+        self.sv_rename = pn.widgets.TextInput(name="Rename to", sizing_mode="stretch_width", margin=(2, 6), css_classes=["kabal-xrd-rename-name"])
+        self.sv_rename_btn = pn.widgets.Button(name="Rename", margin=(4, 6), css_classes=["kabal-xrd-rename-version"])
+        self.sv_delete_btn = pn.widgets.Button(name="Delete", button_type="danger", margin=(4, 6), css_classes=["kabal-xrd-delete-version"])
+        self.sv_rename_btn.on_click(lambda _e: self._rename_version())
+        self.sv_delete_btn.on_click(lambda _e: self._delete_version())
+        self.sec_save = section_card(
+            "Save processed pattern", self.sv_name, self.sv_all, self.sv_btn, self.sv_msg, self.sv_list, self.sv_info,
+            pn.Row(self.sv_rename, self.sv_rename_btn, self.sv_delete_btn, margin=0, styles={"align-items": "flex-end"}),
+            css="kabal-xrd-sec-save",
+            note="Saves the processing above as a named version of this scan (derived from the raw data and this recipe; the raw data never change). "
+                 "Pattern, Peaks, Phases, Compare and the Dashboard can use it.",
         )  # fmt: skip
         controls = pn.Column(
-            self.proc.sec_instrument, self.proc.sec_baseline, self.proc.sec_smooth, self.proc.sec_norm, self.proc.message,
+            self.proc.sec_instrument, self.proc.sec_baseline, self.proc.sec_smooth, self.proc.sec_norm, self.proc.message, self.sec_save,
             width=380, margin=(0, 12, 0, 0), css_classes=["kabal-xrd-proc-controls"],
         )  # fmt: skip
         self.processing_tab = pn.Column(
             pn.Column(self.baseline_hint, self.use_suggested, margin=0, sizing_mode="stretch_width"),
-            pn.Row(controls, pn.Column(comparison, sizing_mode="stretch_width", margin=0), sizing_mode="stretch_width", margin=0),
+            pn.Row(controls, pn.Column(preview, sizing_mode="stretch_width", margin=0), sizing_mode="stretch_width", margin=0),
             sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
@@ -512,6 +531,8 @@ class XrdScanView:
                 f"From the file name, unconfirmed: {html.escape(shown)}</div>"
             )  # fmt: skip
         self._baseline_hint(scan)
+        self.version_id = ACTIVE
+        self._refresh_versions()
         # standard scans / references
         self.pk_std.options = {"(none)": ""} | {f"{s.name} ({s.scan_id})": s.scan_id for s in others}
         self._load_references()
@@ -519,10 +540,12 @@ class XrdScanView:
 
     def _update_active_line(self) -> None:
         """"Active: SNIP 60 it. · Kα2 off": the processing that every tab of this scan works with (the panel's, while one is edited)."""
+        ver = self._selected_version()
         prefix = "Panel processing" if not self.persist_processing else "Active"
+        line = active_processing_line(ver.processing, f"Saved pattern “{ver.name}”") if ver is not None else active_processing_line(self.processing, prefix)
         self.active_line.object = (
             f"<div class='kabal-xrd-active' style='font-size:13px; color:#1f3a5f; background:#eef3fa; border-radius:6px; padding:4px 10px; "
-            f"display:inline-block;'>{html.escape(active_processing_line(self.processing, prefix))}</div>"
+            f"display:inline-block;'>{html.escape(line)}</div>"
         )
 
     def _baseline_hint(self, scan: XrdScan) -> None:
@@ -749,9 +772,117 @@ class XrdScanView:
     def _common(self) -> dict[str, Any]:
         return {"axis": self.axis, "window": self.navigator.window, "show_grid": bool(self.grid.value)}
 
+    def _selected_version(self) -> PatternVersion | None:
+        if self.version_id == ACTIVE or self.scan_id is None or self.svc is None:
+            return None
+        return self.svc.store.get_version(self.scan_id, self.version_id)
+
+    @property
+    def shown_processing(self) -> ProcessingParams:
+        """The recipe behind "Processed" in Pattern / Peaks / Phases: the selected saved version, else the active processing."""
+        ver = self._selected_version()
+        return ver.processing if ver is not None else self.processing
+
     def _processing_for(self, data: str) -> ProcessingParams:
-        """What a tab draws: the scan's active processing, or (``raw``) the counts as measured."""
-        return ProcessingParams() if data == "raw" else self.processing
+        """What a tab draws: the processed pattern (active processing or the chosen saved version), or (``raw``) the counts as measured."""
+        return ProcessingParams() if data == "raw" else self.shown_processing
+
+    # ---------------------------------------------------------------------------------------------- saved patterns
+
+    def _refresh_versions(self, select: str | None = None) -> None:
+        """Rebuild the version selector and the list of saved patterns of the open scan."""
+        if self.scan_id is None or self.svc is None:
+            return
+        versions = self.svc.store.list_versions(self.scan_id)
+        opts = {ACTIVE_LABEL: ACTIVE} | {f"{v.name} (saved)": v.version_id for v in versions}
+        keep = select or self.version_id
+        was, self._loading = self._loading, True
+        try:
+            self.version_sel.options = opts
+            self.version_id = keep if keep in opts.values() else ACTIVE
+            self.version_sel.value = self.version_id
+            self.sv_list.options = {v.name: v.version_id for v in versions}
+            if self.sv_list.value not in self.sv_list.options.values():
+                self.sv_list.value = next(iter(self.sv_list.options.values()), None)
+        finally:
+            self._loading = was
+        self.sv_rename_btn.disabled = self.sv_delete_btn.disabled = not versions
+        self._show_version_info()
+        self._update_active_line()
+
+    def _show_version_info(self) -> None:
+        if self.scan_id is None or self.svc is None or not self.sv_list.value:
+            self.sv_info.object = "<div style='font-size:12px; color:#64748b;'>No processed pattern saved for this scan yet.</div>"
+            return
+        v = self.svc.store.get_version(self.scan_id, self.sv_list.value)
+        if v is None:
+            self.sv_info.object = ""
+            return
+        self.sv_rename.value = v.name
+        self.sv_info.object = recipe_html(v)
+
+    def _version_changed(self, _event: Any) -> None:
+        if self._loading:
+            return
+        self.version_id = self.version_sel.value or ACTIVE
+        self.fits = []
+        self._update_active_line()
+        self._render_active()
+
+    def _save_version(self) -> None:
+        if self.scan_id is None or self.svc is None or self.scan is None:
+            return
+        store = self.svc.store
+        prm = self.proc.read()
+        try:
+            prm.validate()
+            ver = store.save_version(self.scan_id, self.sv_name.value, prm)
+            others = []
+            if self.sv_all.value and self.scan.experiment_id:
+                for other in store.list_scans(experiment_id=self.scan.experiment_id):
+                    if other.scan_id == self.scan_id:
+                        continue
+                    try:
+                        store.save_version(other.scan_id, self.sv_name.value, prm)
+                        others.append(other.name)
+                    except XrdStoreError as exc:
+                        self.ctx.notify("warning", f"{other.name}: {exc}")
+        except (XrdStoreError, ValueError) as exc:
+            self.sv_msg.object = f"<span style='color:#b91c1c;'>{html.escape(str(exc))}</span>"
+            self.ctx.notify("error", str(exc))
+            return
+        self.sv_name.value = ""
+        extra = f" and for {len(others)} other scan(s)" if others else ""
+        self.sv_msg.object = f"<span style='color:#15803d;'>Saved “{html.escape(ver.name)}”{extra}.</span>"
+        self.scan = store.require_scan(self.scan_id)
+        self._refresh_versions()
+        self.sv_list.value = ver.version_id
+        self._show_version_info()
+
+    def _rename_version(self) -> None:
+        if self.scan_id is None or self.svc is None or not self.sv_list.value:
+            return
+        try:
+            self.svc.store.rename_version(self.scan_id, self.sv_list.value, self.sv_rename.value)
+        except XrdStoreError as exc:
+            self.sv_msg.object = f"<span style='color:#b91c1c;'>{html.escape(str(exc))}</span>"
+            self.ctx.notify("error", str(exc))
+            return
+        vid = self.sv_list.value
+        self._refresh_versions()
+        self.sv_list.value = vid
+        self.sv_msg.object = "<span style='color:#15803d;'>Renamed.</span>"
+
+    def _delete_version(self) -> None:
+        if self.scan_id is None or self.svc is None or not self.sv_list.value:
+            return
+        gone = self.sv_list.value
+        self.svc.store.delete_version(self.scan_id, gone)
+        if self.version_id == gone:
+            self.version_id = ACTIVE
+        self._refresh_versions()
+        self.sv_msg.object = "<span style='color:#15803d;'>Deleted (nothing else changes: the raw data and the active processing are untouched).</span>"
+        self._render_active()
 
     def _render_pattern(self) -> None:
         mode = self.pat_view.value
@@ -768,21 +899,18 @@ class XrdScanView:
         return float(k) if k else None
 
     def _candidates(self) -> dict[str, ProcessingParams]:
-        base = self.processing
+        """The three baseline methods with the parameters now in the controls, on top of the active processing."""
+        base, cur = _flat(self.processing), self.proc.read()
         return {
-            "Polynomial": ProcessingParams(**{**_flat(base), "baseline": "poly", "poly_order": int(self.bl_poly_order.value or 3)}),
-            "SNIP": ProcessingParams(**{**_flat(base), "baseline": "snip", "snip_iterations": int(self.bl_snip_iter.value or 60)}),
-            "arPLS": ProcessingParams(**{**_flat(base), "baseline": "arpls", "arpls_lambda": float(self.bl_arpls_lam.value or 1e5),
-                                         "arpls_ratio": float(self.bl_arpls_ratio.value or 1e-3)}),
+            "Polynomial": ProcessingParams(**{**base, "baseline": "poly", "poly_order": cur.poly_order}),
+            "SNIP": ProcessingParams(**{**base, "baseline": "snip", "snip_iterations": cur.snip_iterations}),
+            "arPLS": ProcessingParams(**{**base, "baseline": "arpls", "arpls_lambda": cur.arpls_lambda, "arpls_ratio": cur.arpls_ratio}),
         }  # fmt: skip
 
     def _render_baseline(self) -> None:
         cands = self._candidates()
-        chosen = {
-            label: prm for label, prm, use in
-            (("Polynomial", cands["Polynomial"], self.bl_use_poly.value), ("SNIP", cands["SNIP"], self.bl_use_snip.value),
-             ("arPLS", cands["arPLS"], self.bl_use_arpls.value)) if use
-        }  # fmt: skip
+        label_of = {"poly": "Polynomial", "snip": "SNIP", "arpls": "arPLS"}
+        chosen = dict(cands) if self.bl_compare.value else ({label_of[self.processing.baseline]: cands[label_of[self.processing.baseline]]} if self.processing.baseline in label_of else {})
         out = xr.figure_baseline(self.svc, self.scan_id, self.processing, chosen, self.axis, self.navigator.window, bool(self.grid.value),
                                  bool(self.bl_full_height.value))
         self.baseline_plot.object = out.figure
@@ -902,7 +1030,11 @@ class XrdScanView:
             data = self.ph_data.value
             display.update(show_peaks=True, references=self._selected_refs())
         try:
-            return xr.make_spec(self.svc, "xrd_pattern", [self.scan_id], self.processing, display, {"data": data}, with_provenance=with_provenance)
+            extra: dict[str, Any] = {"data": data}
+            ver = self._selected_version()
+            if ver is not None and data != "raw":
+                extra["version"] = {"id": ver.version_id, "name": ver.name, "created_at": ver.created_at}
+            return xr.make_spec(self.svc, "xrd_pattern", [self.scan_id], self.shown_processing, display, extra, with_provenance=with_provenance)
         except ValueError as exc:
             raise SpecCaptureError(str(exc)) from exc
 
@@ -911,7 +1043,7 @@ class XrdScanView:
     def _pattern_csv(self) -> io.StringIO:
         if self.scan_id is None or self.svc is None:
             return io.StringIO("")
-        return io.StringIO(self.svc.export_pattern_csv(self.scan_id, self.processing))
+        return io.StringIO(self.svc.export_pattern_csv(self.scan_id, self.shown_processing))
 
     def _peaks_csv(self) -> io.StringIO:
         if self.scan_id is None or self.svc is None:
@@ -919,7 +1051,7 @@ class XrdScanView:
         if not self.fits:
             self._render_peaks()
         setting = f"window {self.pk_window.value} deg, mode {self.pk_mode.value}, prominence {self.pk_prom.value} %, min distance {self.pk_dist.value} deg"
-        return io.StringIO(self.svc.export_peaks_csv(self.scan_id, self.fits, setting, self.processing))
+        return io.StringIO(self.svc.export_peaks_csv(self.scan_id, self.fits, setting, self.shown_processing))
 
     # --------------------------------------------------------------------------------------------- properties actions
 

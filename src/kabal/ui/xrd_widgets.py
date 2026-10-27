@@ -58,6 +58,15 @@ def set_section_title(card: pn.Column, title: str) -> None:
     )
 
 
+def recipe_html(v: Any) -> str:
+    """The recipe of a saved processed pattern (methods, values, date, versions) as a small HTML list (the ⓘ of panels and the saved list)."""
+    from kabal.core.xrd.versions import recipe_lines
+
+    items = "".join(f"<li>{html.escape(ln)}</li>" for ln in recipe_lines(v.processing, v.background_name))
+    meta = f"Saved {html.escape(v.created_at[:19].replace('T', ' '))} · engine {html.escape(v.engine_version or '?')} · parser {html.escape(v.parser_version or '?')} · Kabal {html.escape(v.kabal_version or '?')}"
+    return f"<div class='kabal-xrd-recipe' style='font-size:12px; color:#334155;'><ul style='margin:2px 0 2px 16px; padding:0;'>{items}</ul><div style='color:#64748b;'>{meta}</div></div>"
+
+
 def active_processing_line(p: ProcessingParams, prefix: str = "Active") -> str:
     """The one-line summary of a scan's active processing: ``Active: SNIP 60 it. · Kα2 off``.
 

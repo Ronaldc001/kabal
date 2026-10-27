@@ -117,8 +117,8 @@ def test_the_active_processing_is_always_summarised(app: KabalApp) -> None:
     assert "Active: SNIP 60 it. · Kα2 off" in sv.active_line.object
     for tab in range(4):  # the line sits above the tabs: visible whichever one is open
         sv.tabs.active = tab
-        assert sv.active_line.visible and sv.active_line in sv.main.objects
-    assert sv.main.objects.index(sv.active_line) < sv.main.objects.index(sv.tabs)
+        assert sv.active_line.visible and sv.active_line in sv.version_row.objects and sv.version_row in sv.main.objects
+    assert sv.main.objects.index(sv.version_row) < sv.main.objects.index(sv.tabs)
 
 
 def test_active_processing_line_text() -> None:
@@ -139,8 +139,13 @@ def test_the_processing_tab_holds_the_stages_and_the_baseline_comparison(app: Ka
     classes = [c for o in sv.processing_tab.select() for c in (getattr(o, "css_classes", None) or [])]
     for sec in ("kabal-xrd-sec-instrument", "kabal-xrd-sec-baseline", "kabal-xrd-sec-smooth", "kabal-xrd-sec-norm", "kabal-xrd-sec-comparison"):
         assert sec in classes
+    assert len(sv.baseline_plot.object.data) == 1  # no baseline chosen: the pattern only
+    sv.bl_compare.value = True
     assert len(sv.baseline_plot.object.data) == 1 + 3 + 3  # pattern + three baselines + three residuals
+    sv.bl_compare.value = False
     sv._use_baseline(sv._candidates()["arPLS"])
+    assert len(sv.baseline_plot.object.data) == 1 + 1 + 1  # ONE baseline section: the chosen method previewed live
+    assert not hasattr(sv, "bl_apply_snip") and not hasattr(sv, "bl_use_snip")  # the duplicated "Use …" block is gone
     assert sv.svc.store.require_scan(sv.scan_id).processing.baseline == "arpls" and sv.proc.baseline.value == "arpls"
     assert "arPLS" in sv.active_line.object
 
