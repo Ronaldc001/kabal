@@ -267,9 +267,10 @@ class XrdCompare:
                 css_classes=["kabal-xrd-cmp-data"], stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
             )  # fmt: skip
             toggle.param.watch(lambda e, s=sid: self._data_changed(s, e.new), "value")
+            short = self._short_label(sid, labels.get(sid, sid))
             label = pn.pane.HTML(
                 f"<div style='font-size:12.5px; color:#1c1d1f; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;' title='{html.escape(labels.get(sid, sid), quote=True)}'>"
-                f"{html.escape(labels.get(sid, sid))}</div>", margin=0, sizing_mode="stretch_width", min_width=0,
+                f"{html.escape(short)}</div>", margin=0, sizing_mode="stretch_width", min_width=0,
             )  # fmt: skip
             rows.append(pn.Row(label, toggle, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-data-row"], styles={"align-items": "center", "gap": "8px"}))
         self._data_rows.objects = rows
@@ -284,6 +285,15 @@ class XrdCompare:
                 self.navigator.set_range(min(float(s.two_theta_min or 0.0) for s in scans), max(float(s.two_theta_max or 180.0) for s in scans))
             if self.trk_center.value is None:
                 self.trk_center.value = self._strongest_two_theta(ids[0])
+
+    def _short_label(self, scan_id: str, full: str) -> str:
+        """The row label of a scan: its name and potential (the experiment is in the full label, shown as the tooltip)."""
+        svc = self.svc
+        scan = svc.store.get_scan(scan_id) if svc else None
+        if scan is None:
+            return full
+        pot = f" · {scan.potential_V:.2f} V" if scan.potential_V is not None else ""
+        return f"{scan.name}{pot}" + ("" if scan.experiment_id else " (sample)")
 
     def _strongest_two_theta(self, scan_id: str) -> float | None:
         """A starting guess for the reflection to track: the highest point of the first scan (the user can type another position)."""

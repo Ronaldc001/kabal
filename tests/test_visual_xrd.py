@@ -165,7 +165,7 @@ def _wait_count(page: Page, selector: str, n: int, timeout_s: float = 20.0) -> N
 def _deep_text(page: Page, selector: str) -> str:
     return str(
         page.locator(selector).first.evaluate(
-            """el => { let t = ''; const walk = (n) => { if (n.nodeType === 3) { t += n.textContent + ' '; return; }
+            """el => { let t = ''; const walk = (n) => { if (n.nodeName === 'STYLE') return; if (n.nodeType === 3) { t += n.textContent + ' '; return; }
                 if (n.shadowRoot) n.shadowRoot.childNodes.forEach(walk); n.childNodes.forEach(walk); }; walk(el); return t; }"""
         )
     )
@@ -235,7 +235,14 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(page: Page, s
     _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
     visual_wait.idle(page)
     text = _deep_text(page, ".kabal-xrd-ws-main")
-    assert all(t in text for t in ("Pattern", "Baseline", "Peaks", "Phases")) and "full range" in text
+    assert all(t in text for t in ("Pattern", "Processing", "Peaks", "Phases")) and "full range" in text
+    # B1: the scan selector is at the top of the workspace (the experiment has four scans) and above the tabs
+    box = page.locator(".kabal-xrd-ws-scan-box").first.bounding_box()
+    tabs = page.locator(".kabal-xrd-tabs").first.bounding_box()
+    assert box is not None and tabs is not None and box["y"] < tabs["y"] and page.locator(".kabal-xrd-ws-scan select option").count() == 4
+    # B2: the active processing is always summarised, and Pattern has the Raw | Processed | Both toggle
+    assert "Active: no baseline · Kα2 off" in text
+    assert [t.strip() for t in page.locator(".kabal-xrd-pattern-view button").all_inner_texts()] == ["Raw", "Processed", "Both"]
     assert _plot_info(page, ".kabal-xrd-ws-main")["xtitle"] == "2θ (°)"
     page.locator(".kabal-xrd-win-next button").first.click()
     visual_wait.idle(page, start_timeout_ms=500)
@@ -245,22 +252,44 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(page: Page, s
     page.locator(".kabal-xrd-axis select").first.select_option(label="d (Å)")
     visual_wait.idle(page, start_timeout_ms=500)
     assert _plot_info(page, ".kabal-xrd-ws-main")["xtitle"] == "d (Å)"
+    assert "Window width (Å)" in _deep_text(page, ".kabal-xrd-win-nav")  # A4: the width follows the unit of the x axis
+    page.locator(".kabal-xrd-axis select").first.select_option(label="Q (Å⁻¹)")
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert "Window width (Å⁻¹)" in _deep_text(page, ".kabal-xrd-win-nav")
     page.locator(".kabal-xrd-axis select").first.select_option(label="2θ")
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert "Window width (°2θ)" in _deep_text(page, ".kabal-xrd-win-nav")
     visual_wait.idle(page, start_timeout_ms=500)
     _no_clipped_workspace(page)
     page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_pattern_{size[0]}.png"), full_page=True)
-    _tab(page, "Baseline")
-    assert _plot_info(page, ".kabal-xrd-ws-main")["traces"] == 1 + 3 + 3
+    _tab(page, "Processing")
+    _wait_count(page, ".kabal-xrd-sec-comparison .js-plotly-plot", 1)
+    assert _plot_info(page, ".kabal-xrd-sec-comparison")["traces"] == 1 + 3 + 3
+    text = _deep_text(page, ".kabal-xrd-ws-main")
+    assert all(t in text for t in ("INSTRUMENT & BACKGROUND", "BASELINE", "SMOOTHING", "NORMALISATION", "BASELINE COMPARISON")) or all(
+        t.lower() in text.lower() for t in ("Instrument & background", "Smoothing", "Normalisation", "Baseline comparison")
+    ), text  # D1: titled sections
+    assert page.locator(".kabal-xrd-section").count() >= 5
     _no_clipped_workspace(page)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_processing_{size[0]}.png"), full_page=True)
     _tab(page, "Peaks")
     _wait_count(page, ".kabal-xrd-peak-table", 1)
     assert "FWHM" in _deep_text(page, ".kabal-xrd-peaks-table")
-    assert "counting-statistics test" in _deep_text(page, ".kabal-xrd-ws-main")
+    text = _deep_text(page, ".kabal-xrd-ws-main")
+    assert "Counting test k" in text and "Crystallite size" in text.title().replace("(Scherrer)", "") or "rystallite size" in text
+    assert [t.strip() for t in page.locator(".kabal-xrd-peaks-data button").all_inner_texts()] == ["Processed", "Raw"]  # B3
+    assert page.locator(".kabal-xrd-scherrer-k input").first.input_value() == "0.9"  # A2: K defaults to 0.9
+    assert "Size" not in _deep_text(page, ".kabal-xrd-peaks-table")  # ... and no size without an instrumental FWHM above 0
     _no_clipped_workspace(page)
     page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_peaks_{size[0]}.png"), full_page=True)
     _tab(page, "Phases")
     assert "Candidates are ranked" in _deep_text(page, ".kabal-xrd-ws-main")
+    assert "Reference phases (1)" in _deep_text(page, ".kabal-xrd-sec-refs") or "REFERENCE PHASES (1)" in _deep_text(page, ".kabal-xrd-sec-refs").upper()
+    assert page.locator(".kabal-xrd-ref-search input").count() == 1
+    assert "290px" in page.locator(".kabal-xrd-ref-list").first.evaluate("el => getComputedStyle(el).maxHeight")  # about ten rows, then it scrolls
+    assert [t.strip() for t in page.locator(".kabal-xrd-phases-data button").all_inner_texts()] == ["Processed", "Raw"]
     _no_clipped_workspace(page)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_phases_{size[0]}.png"), full_page=True)
     _no_page_scroll(page)
     page.locator(".kabal-expanded-close-btn button").first.click()
     page.wait_for_selector(".kabal-xrd-card", timeout=10000)
@@ -270,9 +299,11 @@ def test_visual_sample_only_entry_and_technique_filter(page: Page, server: str) 
     _open_app(page, server)
     # technique filter: choose XRD in the multi-select dropdown -> the experiment (it has XRD) and the two sample-only entries stay
     page.locator(".kabal-technique-select").first.click()
-    page.locator(".kabal-technique-select .choices__item--choice", has_text="EIS").first.click()
+    choices = page.locator(".kabal-technique-select .choices__item--choice").all_inner_texts()
+    assert [c.strip() for c in choices] == ["GCPL/MB", "XRD"], choices  # E3: only the techniques this project has
+    page.locator(".kabal-technique-select .choices__item--choice", has_text="XRD").first.click()
     visual_wait.idle(page, start_timeout_ms=500)
-    assert page.locator(".kabal-exp-row").count() == 0, "no entry has EIS data"
+    assert page.locator(".kabal-exp-row:not(.kabal-xrd-row)").count() == 1 and page.locator(".kabal-xrd-row").count() == 2
     page.reload(wait_until="domcontentloaded")
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     visual_wait.idle(page)
@@ -308,7 +339,7 @@ def test_visual_compare_cascade_sticks_state_of_charge_and_heatmap(page: Page, s
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     visual_wait.idle(page)
     # the picker offers only the experiment with XRD: the other check box is gone
-    visible_checks = page.locator(".kabal-exp-checkbox input:visible").count()
+    visible_checks = page.locator(".kabal-exp-row:not(.kabal-xrd-row) .kabal-exp-checkbox input:visible").count()
     assert visible_checks == 1, visible_checks
     info = _plot_info(page, ".kabal-compare-main-container")
     assert "scan potentials" in info["names"]
@@ -378,3 +409,66 @@ def test_visual_xrd_real_stoe_files(page: Page, tmp_path: Path) -> None:
         page.screenshot(path=str(ARTIFACTS / "xrd_real_pristine.png"), full_page=True)
     finally:
         _stop(srv)
+
+
+def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking_and_badge(
+    page: Page, server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kabal.ui import debounce
+
+    _open_app(page, server)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-select", timeout=10000)
+    visual_wait.idle(page)
+    # A5: the sample-only entries have a check box in the Library
+    sample_checks = page.locator(".kabal-xrd-row .kabal-xrd-checkbox input:visible")
+    assert sample_checks.count() == 2
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row) .kabal-exp-checkbox input").first.check()
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-row").filter(has_text="precursor").locator(".kabal-xrd-checkbox input").first.check()
+    visual_wait.idle(page)
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD cascade")
+    page.wait_for_selector(".kabal-xrd-compare-controls", timeout=10000)
+    _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
+    visual_wait.idle(page)
+    controls = _deep_text(page, ".kabal-xrd-compare-controls")
+    assert not any(w in controls for w in ("aseline", "Savitzky", "Rachinger", "Smooth", "Kα2")), controls  # C1: no processing tools in Compare
+    rows = page.locator(".kabal-xrd-cmp-data-row")
+    assert rows.count() == 5  # the four scans of the experiment + the ticked sample-only entry
+    assert [t.strip() for t in rows.first.locator("button").all_inner_texts()] == ["Processed", "Raw"]
+    assert _plot_info(page, ".kabal-compare-main-container")["traces"] == 5
+    for title in ("SCANS", "AXIS & WINDOW", "DISPLAY"):
+        assert title in _deep_text(page, ".kabal-xrd-compare-controls").upper()  # D1: titled sections
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / "xrd_compare_per_scan_data.png"), full_page=True)
+    rows.first.locator("button", has_text="Raw").first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    # C2: difference against a reference scan, and reflection tracking against the potential
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD difference")
+    visual_wait.idle(page)
+    info = _plot_info(page, ".kabal-compare-main-container")
+    assert info["traces"] == 4 and all("−" in n for n in info["names"]), info["names"]
+    page.screenshot(path=str(ARTIFACTS / "xrd_difference.png"), full_page=True)
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD reflection tracking")
+    visual_wait.idle(page)
+    _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
+    gd_title = page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate("gd => gd.layout.xaxis4.title.text")
+    assert gd_title == "Potential (V)"
+    page.screenshot(path=str(ARTIFACTS / "xrd_tracking.png"), full_page=True)
+    # D2: a typed number waits ~400 ms for the last change; the small badge near the plot says so (not the full-screen overlay)
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD cascade")
+    visual_wait.idle(page)
+    monkeypatch.setattr(debounce, "DELAY_S", 1.2)
+    field = page.locator(".kabal-xrd-offset input").first
+    field.fill("0.7")
+    field.press("Tab")
+    deadline = time.monotonic() + 5.0
+    seen = False
+    while time.monotonic() < deadline and not seen:
+        seen = page.locator(".kabal-updating:visible").count() > 0
+        page.wait_for_timeout(50)
+    assert seen, "the updating badge never appeared"
+    assert page.locator(".kabal-busy-overlay:visible").count() == 0  # the full-screen overlay is not used for this
+    page.screenshot(path=str(ARTIFACTS / "xrd_compare_updating.png"), full_page=True)
+    page.wait_for_function("() => document.querySelectorAll('.kabal-updating').length === 0 || Array.from(document.querySelectorAll('.kabal-updating')).every(e => e.offsetParent === null)", timeout=10000)
+    _no_page_scroll(page)
