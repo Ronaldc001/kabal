@@ -119,7 +119,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
         "analysis": {"processing": dict(XRD_PROC)},
         "display": {"axis": "d", "window": [20.0, 30.0], "log_y": False, "show_peaks": True, "peak_prominence": 0.01,
-                    "peak_min_distance": 0.2, "references": ["REF-ab12cd34"], "show_raw": False, "show_grid": False,
+                    "peak_min_distance": 0.2, "peak_poisson_k": 3.0, "references": ["REF-ab12cd34"], "show_raw": False, "show_grid": False,
                     "legend_position": "auto"},
     },
     "xrd_compare": {
@@ -132,7 +132,19 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
         "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
         "analysis": {"processing": dict(XRD_PROC, baseline="snip")},
-        "display": {"axis": "Q", "window": None, "log_y": False, "offset": 0.5, "show_grid": False},
+        "display": {"axis": "Q", "window": None, "log_y": False, "offset": 0.5, "references": ["REF-ab12cd34"], "show_grid": False},
+    },
+    "xrd_soc": {
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC, normalise="max"), "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"}},
+        "display": {"axis": "2theta", "window": [15.0, 35.0], "references": ["REF-ab12cd34"], "show_grid": False},
+    },
+    "xrd_heatmap": {
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "analysis": {"processing": dict(XRD_PROC), "heatmap": {"normalise": "peak", "ref_two_theta": 28.4, "range": None}},
+        "display": {"window": None, "color_scale": "sqrt", "show_grid": False},
     },
     "xrd_operando": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}, {"id": "XRD-0003", "name": "c"}],

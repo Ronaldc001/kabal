@@ -42,7 +42,7 @@ SPEC_VERSION = 1
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
-XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track")
+XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap")
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 
@@ -69,6 +69,8 @@ XRD_BASELINES = ("none", "poly", "snip", "arpls")
 XRD_NORMALISATIONS = ("none", "max", "area", "peak")
 XRD_TRACK_X = ("potential", "time", "index")
 XRD_OPERANDO_Y = ("time", "index")
+XRD_HEATMAP_NORMS = ("area", "max", "peak")  # required: a heatmap of relative intensities has no "none"
+XRD_PROFILE_DIRECTIONS = ("charge", "discharge")
 COLOR_BY = ("experiment", "cycle")  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
@@ -171,6 +173,18 @@ XRD_TRACKING_FIELDS: dict[str, Field] = {
     "gate_deg": _f("float", 0.3, lo=0.0, hi=10.0),
     "max_gap": _f("int", 2, lo=0, hi=10),
 }
+#: The voltage profile beside a state-of-charge figure: which experiment, cycle and direction.
+XRD_PROFILE_FIELDS: dict[str, Field] = {
+    "experiment_id": _f("str", None, nullable=True),
+    "cycle": _f("int", 1, lo=1),
+    "direction": _f("enum", "charge", choices=XRD_PROFILE_DIRECTIONS),
+}
+#: How the rows of an XRD heatmap are normalised (required), and the reference reflection for ``peak``.
+XRD_HEATMAP_FIELDS: dict[str, Field] = {
+    "normalise": _f("enum", "area", choices=XRD_HEATMAP_NORMS),
+    "ref_two_theta": _f("float", None, lo=0.0, hi=180.0, nullable=True),
+    "range": _f("pair", None, nullable=True),
+}
 _XRD_PROC = {"processing": _f("group", fields=XRD_PROCESSING_FIELDS)}
 _XRD_VIEW = {
     "axis": _f("enum", "2theta", choices=XRD_AXES),
@@ -210,6 +224,8 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_cascade": dict(_XRD_PROC),
     "xrd_operando": dict(_XRD_PROC),
     "xrd_peak_track": {**_XRD_PROC, "tracking": _f("group", fields=XRD_TRACKING_FIELDS)},
+    "xrd_soc": {**_XRD_PROC, "profile": _f("group", fields=XRD_PROFILE_FIELDS)},
+    "xrd_heatmap": {**_XRD_PROC, "heatmap": _f("group", fields=XRD_HEATMAP_FIELDS)},
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
@@ -271,7 +287,9 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_LEGEND,
     },
     "xrd_compare": {**_XRD_VIEW, **_GRID, **_LEGEND},
-    "xrd_cascade": {**_XRD_VIEW, "offset": _f("float", None, lo=0.0, nullable=True), **_GRID},
+    "xrd_cascade": {**_XRD_VIEW, "offset": _f("float", None, lo=0.0, nullable=True), "references": _f("strlist", []), **_GRID},
+    "xrd_soc": {"axis": _f("enum", "2theta", choices=XRD_AXES), "window": _f("pair", None, nullable=True), "references": _f("strlist", []), **_GRID},
+    "xrd_heatmap": {"window": _f("pair", None, nullable=True), "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES), **_GRID},
     "xrd_operando": {
         "window": _f("pair", None, nullable=True),
         "y_mode": _f("enum", "time", choices=XRD_OPERANDO_Y),

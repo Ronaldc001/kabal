@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 KIND_LABELS = {
     "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
     "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
+    "xrd_soc": "Ex-situ XRD at selected states of charge", "xrd_heatmap": "XRD heatmap vs potential",
 }  # fmt: skip
 #: Per-field defaults of the displayed things the views and the dashboard share.
 DEFAULT_PEAK_PROMINENCE = 0.02
@@ -273,18 +275,152 @@ def figure_compare(
     return _guard(_do)
 
 
+def reference_sticks(svc: XrdService, refs: list[str], scan: XrdScan, tt_range: tuple[float, float], notes: list[str]) -> list[tuple[Any, str]]:
+    """``(StickPattern, colour)`` for each reference of the library, calculated for the scan's wavelength; problems go to ``notes``."""
+    out: list[tuple[Any, str]] = []
+    if not refs:
+        return out
+    if not scan.has_wavelength:
+        notes.append("Reference phases need the X-ray wavelength; set the radiation of the scans.")
+        return out
+    for i, rid in enumerate(refs):
+        if svc.store.get_reference(rid) is None:
+            notes.append(f"reference phase {rid} is no longer in the library")
+            continue
+        try:
+            out.append((svc.stick(rid, scan.wavelength, tt_range), xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
+        except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the patterns
+            notes.append(f"Reference {rid} could not be drawn: {exc}")
+    return out
+
+
+def _scan_range(svc: XrdService, kept: list[XrdScan]) -> tuple[float, float]:
+    return (min(float(s.two_theta_min or 0.0) for s in kept), max(float(s.two_theta_max or 180.0) for s in kept))
+
+
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
-    offset: float | None = None, show_grid: bool = False,
+    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None,
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
-        traces, use_axis, notes, _ = _compare_traces(svc, scan_ids, processing, axis)
+        traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
         if not traces:
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if use_axis != axis:
             notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
-        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing))
+        sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes)
+        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing), sticks=sticks or None)
         return FigureOut(fig, notes, use_axis)
+
+    return _guard(_do)
+
+
+# ------------------------------------------------------------------------------- ex-situ XRD at states of charge
+
+
+def profile_curve(svc: XrdService, experiment_id: str, cycle: int, direction: str) -> tuple[xp.ProfileCurve | None, list[str]]:
+    """The voltage profile (capacity in mAh) of one half-cycle of an experiment, or ``None`` and a note saying why not."""
+    from kabal.core.analysis.profiles import prepare_profile_series
+
+    exp = svc.catalog.get_experiment(experiment_id)
+    if exp is None:
+        return None, [f"experiment {experiment_id} no longer exists, so there is no voltage profile"]
+    df = svc.catalog.get_experiment_timeseries(experiment_id)
+    if df is None or df.empty:
+        return None, [f"experiment {experiment_id} has no cycling data, so there is no voltage profile"]
+    traces = prepare_profile_series(df, exp, "nominal", cycle_filter=[int(cycle)], step_types=(direction,))
+    if not traces:
+        return None, [f"cycle {cycle} of {exp.get('name') or experiment_id} has no {direction} data"]
+    t = traces[0]
+    return xp.ProfileCurve(np.asarray(t.capacity_display), np.asarray(t.voltage_V), "Capacity (mAh)", f"{t.display_name} · cycle {cycle} {direction}"), []
+
+
+def figure_soc(
+    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, axis: str = "2theta", window: list[float] | None = None,
+    profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
+
+    Each pattern's baseline sits at the potential of its scan (the stored one, or interpolated from the cycling data) and the profile
+    has a marker at the same potential. ``profile`` = ``{experiment_id, cycle, direction}``.
+    """
+
+    def _do() -> FigureOut:
+        traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
+        items: list[tuple[xp.Trace, float]] = []
+        flagged = 0
+        for tr, scan in zip(traces, kept, strict=True):
+            pot = svc.potential(scan)
+            if pot.value_V is None:
+                notes.append(f"{scan.name}: no potential ({pot.note}), left out")
+                continue
+            flagged += int(pot.flagged)
+            items.append((tr, float(pot.value_V)))
+        if not items:
+            msg = "None of the chosen scans has a potential. Set it in the scan's properties, or link the scan to an experiment with cycling data."
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        if flagged:
+            notes.append(f"{flagged} potential(s) are interpolated from the cycling data at the scan time (assumes the instrument clocks agree).")
+        if use_axis != axis:
+            notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
+        curve = None
+        if profile and profile.get("experiment_id"):
+            curve, pnotes = profile_curve(svc, str(profile["experiment_id"]), int(profile.get("cycle") or 1), str(profile.get("direction") or "charge"))
+            notes += pnotes
+            if curve is not None:
+                outside = [tr.label for tr, e in items if not (curve.voltage.min() <= e <= curve.voltage.max())]
+                if outside:
+                    notes.append("Outside the voltage range of this half-cycle (marked x): " + ", ".join(outside))
+        else:
+            notes.append("No voltage profile chosen: pick the experiment, cycle and direction to show it beside the patterns.")
+        pots = sorted(e for _t, e in items)
+        span = (max(pots) - min(pots)) or 1.0
+        if any(b - a < 0.02 * span for a, b in pairwise(pots)):
+            notes.append("Some scans have almost the same potential: their patterns overlap on the shared voltage axis (use the cascade instead).")
+        sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes)
+        fig = xp.build_soc_figure(items, curve, use_axis, window, sticks or None, show_grid)
+        return FigureOut(fig, notes, use_axis)
+
+    return _guard(_do)
+
+
+def figure_heatmap(
+    svc: XrdService, scan_ids: list[str], processing: ProcessingParams, window: list[float] | None = None, norm: dict[str, Any] | None = None,
+    color_scale: str = "sqrt", show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    """Heatmap of the scans against their potential. The rows are normalised (REQUIRED: area / maximum / internal reference peak)
+    and the figure says that the intensities are relative."""
+    from kabal.core.xrd.heatmap import DEFAULT_NORMALISATION, normalise_rows
+
+    def _do() -> FigureOut:
+        scans = [svc.store.require_scan(s) for s in scan_ids]
+        if len(scans) < 2:
+            return FigureOut(xp.message_figure("Choose at least two scans for the heatmap."), ["Choose at least two scans."])
+        plan_axis, _inc, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
+        if plan_axis == "d":
+            msg = "The heatmap needs scans with the same wavelength."
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        n = norm or {}
+        grid, mat, series = svc.operando_grid(scan_ids, replace(processing, normalise="none"))  # the heatmap does its own normalisation
+        rows = [(i, p.potential.value_V, p.potential.flagged) for i, p in enumerate(series) if p.potential.value_V is not None]
+        for p in series:
+            if p.potential.value_V is None:
+                notes.append(f"{p.scan.name}: no potential ({p.potential.note}), left out")
+        if len(rows) < 2:
+            msg = "At least two of the scans need a potential (set it in the scan's properties or link the scan to an experiment)."
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        res = normalise_rows(grid, mat[[r[0] for r in rows]], n.get("normalise") or DEFAULT_NORMALISATION, n.get("range"), n.get("ref_two_theta"))
+        good = [k for k in range(len(rows)) if k not in res.skipped]
+        if len(good) < 2:
+            msg = "Fewer than two patterns could be normalised: " + res.note
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        notes.append(res.note)
+        if any(r[2] for r in rows):
+            notes.append("Some potentials are interpolated from the cycling data at the scan time (open markers).")
+        fig = xp.build_potential_heatmap_figure(
+            grid, res.matrix[good], [rows[k][1] for k in good], window, color_scale, res.note, show_grid, [rows[k][2] for k in good]
+        )  # fmt: skip
+        return FigureOut(fig, notes)
 
     return _guard(_do)
 
@@ -502,7 +638,11 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     elif spec.kind == "xrd_compare":
         out = figure_compare(svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"])
     elif spec.kind == "xrd_cascade":
-        out = figure_cascade(svc, present, prm, d["axis"], win, d["offset"], d["show_grid"])
+        out = figure_cascade(svc, present, prm, d["axis"], win, d["offset"], d["show_grid"], d.get("references") or [])
+    elif spec.kind == "xrd_soc":
+        out = figure_soc(svc, present, prm, d["axis"], win, spec.analysis.get("profile"), d.get("references") or [], d["show_grid"])
+    elif spec.kind == "xrd_heatmap":
+        out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"])
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])
     else:
