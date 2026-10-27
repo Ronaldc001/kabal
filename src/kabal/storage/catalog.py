@@ -893,6 +893,23 @@ class CatalogManager:
         with_xrd = {r[0] for r in xrd_rows}
         return {eid: technique_keys(ts, eid in with_xrd) for eid, ts in techniques.items()}
 
+    def technique_inventory(self) -> dict[str, set[str]]:
+        """The techniques the project holds: canonical key -> the raw technique strings stored for it (``xrd`` when there are XRD scans,
+        linked or not). Used to offer only existing techniques in the Library's Technique dropdown."""
+        from kabal.core.techniques import normalize_technique
+
+        with self.lock:
+            rows = self.con.execute("SELECT DISTINCT technique FROM datasets WHERE technique IS NOT NULL").fetchall()
+            n_scans = self.con.execute("SELECT COUNT(*) FROM xrd_scans").fetchone()[0]
+        out: dict[str, set[str]] = {}
+        for (raw,) in rows:
+            key = normalize_technique(raw)
+            if key:
+                out.setdefault(key, set()).add(str(raw).lower())
+        if n_scans:
+            out.setdefault("xrd", set()).add("xrd")
+        return out
+
     def experiments_with_xrd(self) -> list[str]:
         """Ids of the experiments that have at least one XRD scan linked."""
         with self.lock:

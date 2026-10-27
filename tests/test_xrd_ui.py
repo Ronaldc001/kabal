@@ -101,7 +101,8 @@ def test_there_is_no_xrd_mode_and_the_library_shows_technique_tags(app: KabalApp
 
 def test_technique_dropdown_is_a_multi_select_next_to_group_by(app: KabalApp) -> None:
     sb = app.sidebar
-    assert list(sb.technique_select.options) == ["Cycling", "EIS", "CV", "XRD"] and sb.technique_select.value == []
+    # E3: the options are the techniques the project has (not a fixed list): cycling, PEIS impedance and XRD here
+    assert list(sb.technique_select.options) == ["GCPL/MB", "PEIS", "XRD"] and sb.technique_select.value == []
 
     def rows() -> tuple[int, int]:
         tr = sb.tree_container
@@ -112,19 +113,33 @@ def test_technique_dropdown_is_a_multi_select_next_to_group_by(app: KabalApp) ->
     assert rows() == (2, 2)  # All
     sb.technique_select.value = ["XRD"]
     assert sb.technique_filter == ["xrd"] and rows() == (1, 2)  # the experiment with XRD + the sample-only entries
-    sb.technique_select.value = ["EIS"]
-    assert rows() == (1, 0)
-    sb.technique_select.value = ["CV"]
-    assert rows() == (0, 0) and "No matching" in _texts(sb.tree_container)
-    sb.technique_select.value = ["Cycling"]
+    sb.technique_select.value = ["PEIS"]
+    assert sb.technique_filter == ["eis"] and rows() == (1, 0)
+    sb.technique_select.value = ["GCPL/MB"]
     assert rows() == (2, 0)
-    sb.technique_select.value = ["Cycling", "XRD"]  # several selected: an entry with any of them
+    sb.technique_select.value = ["GCPL/MB", "XRD"]  # several selected: an entry with any of them
     assert rows() == (2, 2)
     sb.technique_select.value = []
     assert rows() == (2, 2)
     sb.search_query = "precursor"
     sb.rebuild_tree()
     assert rows() == (0, 1)
+    sb.search_query = ""
+    # techniques that appear later are offered after the next rebuild: CV and OCV here
+    _add_cycling_member(app.catalog, "EXP-0002", "D4", "cv")
+    _add_cycling_member(app.catalog, "EXP-0002", "D5", "ocv")
+    sb.rebuild_tree()
+    assert list(sb.technique_select.options) == ["GCPL/MB", "PEIS", "CV", "OCV", "XRD"]
+    sb.technique_select.value = ["CV"]
+    assert rows() == (1, 0)
+    sb.technique_select.value = ["OCV"]
+    assert rows() == (1, 0)
+    # a technique that disappears is dropped from the filter
+    app.catalog.con.execute("DELETE FROM experiment_members WHERE dataset_id IN ('D4', 'D5')")
+    app.catalog.con.execute("DELETE FROM datasets WHERE dataset_id IN ('D4', 'D5')")
+    sb.rebuild_tree()
+    assert list(sb.technique_select.options) == ["GCPL/MB", "PEIS", "XRD"] and sb.technique_select.value == [] and sb.technique_filter == []
+    assert rows() == (2, 2)
 
 
 # ------------------------------------------------------------------------------------------------------ the XRD card

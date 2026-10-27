@@ -160,3 +160,13 @@ def test_poisson_test_removes_noise_bumps_and_reports_counts() -> None:
     assert pk.poisson_filter(found, raw - 100.0, raw, k=None).n_after == len(found)
     # a larger k keeps fewer peaks
     assert pk.poisson_filter(found, raw - 100.0, raw, k=10.0).n_after <= res.n_after
+
+
+def test_technique_filter_options_come_from_the_techniques_present() -> None:
+    from kabal.core.techniques import filter_options
+
+    assert filter_options({}) == {}
+    assert filter_options({"cycling": {"cycling"}, "xrd": {"xrd"}}) == {"GCPL/MB": "cycling", "XRD": "xrd"}
+    inv = {"xrd": {"xrd"}, "ocv": {"ocv"}, "eis": {"peis"}, "cycling": {"cycling", "mb"}, "cv": {"cv"}}
+    assert list(filter_options(inv).items()) == [("GCPL/MB", "cycling"), ("PEIS", "eis"), ("CV", "cv"), ("OCV", "ocv"), ("XRD", "xrd")]
+    assert filter_options({"eis": {"geis"}}) == {"GEIS": "eis"} and filter_options({"eis": {"peis", "geis"}}) == {"EIS": "eis"}

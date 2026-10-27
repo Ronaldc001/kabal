@@ -23,7 +23,7 @@ from typing import Any
 import panel as pn
 import param
 
-from kabal.core.techniques import FILTER_OPTIONS, passes_filter, tag_labels
+from kabal.core.techniques import filter_options, passes_filter, tag_labels
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
@@ -206,6 +206,8 @@ class CatalogSidebar(param.Parameterized):
         )
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
+        self._updating_technique_options = False
         self.build_ui()
 
     def set_catalog(self, catalog: CatalogManager | None) -> None:
@@ -336,8 +338,8 @@ class CatalogSidebar(param.Parameterized):
         # 2b. Technique filter (multi-select dropdown; nothing selected = All), next to Group by
         self.technique_select = pn.widgets.MultiChoice(
             name="Technique",
-            options=list(FILTER_OPTIONS),
-            value=[label for label, key in FILTER_OPTIONS.items() if key in self.technique_filter],
+            options=[],
+            value=[],
             placeholder="All",
             width=190,
             margin=(0, 0, 10, 0),
@@ -345,9 +347,9 @@ class CatalogSidebar(param.Parameterized):
         )
 
         def on_technique_change(event: Any) -> None:
-            if get_busy_controller().is_busy:
+            if get_busy_controller().is_busy or self._updating_technique_options:
                 return
-            self.technique_filter = [FILTER_OPTIONS[label] for label in event.new if label in FILTER_OPTIONS]
+            self.technique_filter = [self._technique_options[label] for label in event.new if label in self._technique_options]
             self.rebuild_tree()
 
         self.technique_select.param.watch(on_technique_change, "value")
@@ -414,6 +416,29 @@ class CatalogSidebar(param.Parameterized):
             filters_card,
         ])
         self.rebuild_tree()
+
+    def refresh_technique_options(self) -> None:
+        """The Technique dropdown offers the techniques the project has (GCPL/MB, PEIS, CV, OCV, XRD ...), not a fixed list. A selected
+        technique that no longer exists is dropped from the filter."""
+        try:
+            inventory = self.catalog.technique_inventory() if self.catalog else {}
+        except Exception:
+            logger.exception("Could not derive the technique options")
+            inventory = {}
+        opts = filter_options(inventory)
+        if opts == self._technique_options:
+            return
+        self._technique_options = opts
+        keep = [label for label in self.technique_select.value if label in opts]
+        self._updating_technique_options = True  # the tree is being rebuilt by the caller: no nested rebuild from the dropdown
+        try:
+            self.technique_select.options = list(opts)
+            self.technique_select.value = keep
+        finally:
+            self._updating_technique_options = False
+        wanted = [opts[label] for label in keep]
+        if wanted != self.technique_filter:
+            self.technique_filter = wanted
 
     def set_active_xrd_scan(self, scan_id: str | None) -> None:
         """Highlight an XRD scan row (the experiment highlight is left as it is)."""
@@ -553,6 +578,7 @@ class CatalogSidebar(param.Parameterized):
         self.tree_container.clear()
         self._checkbox_map.clear()
         self._scan_checkbox_map.clear()
+        self.refresh_technique_options()
 
         if not self.catalog:
             self.tree_container.append(

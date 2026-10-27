@@ -12,8 +12,9 @@ from collections.abc import Iterable
 TECHNIQUE_ORDER = ("cycling", "eis", "cv", "ocv", "xrd")
 #: Tag text of each key.
 TECHNIQUE_TAG = {"cycling": "GCPL", "eis": "EIS", "cv": "CV", "ocv": "OCV", "xrd": "XRD"}
-#: Entries of the Library's Technique dropdown (multi-select; nothing selected = All).
-FILTER_OPTIONS = {"Cycling": "cycling", "EIS": "eis", "CV": "cv", "XRD": "xrd"}
+#: Entries the Technique dropdown can offer (multi-select; nothing selected = All). The dropdown shows only the ones the project has
+#: (see :func:`filter_options`).
+FILTER_OPTIONS = {"GCPL/MB": "cycling", "EIS": "eis", "CV": "cv", "OCV": "ocv", "XRD": "xrd"}
 
 _ALIASES = {
     "cycling": "cycling", "mb": "cycling", "gcpl": "cycling", "cyc": "cycling", "galvanostatic": "cycling",
@@ -35,6 +36,25 @@ def technique_keys(raw_techniques: Iterable[str | None], has_xrd: bool = False) 
     return [k for k in TECHNIQUE_ORDER if k in found]
 
 
+def filter_options(inventory: dict[str, set[str]]) -> dict[str, str]:
+    """``{label: key}`` of the Technique dropdown, derived from the techniques present in the project.
+
+    ``inventory`` maps a canonical key to the raw technique strings stored for it (``{"cycling": {"cycling"}, "eis": {"peis"}}``). Only
+    the techniques the project has are offered, in ``TECHNIQUE_ORDER``; impedance is named as it was measured (PEIS / GEIS, else EIS).
+    """
+    out: dict[str, str] = {}
+    for key in TECHNIQUE_ORDER:
+        raws = {r.lower() for r in inventory.get(key, set())}
+        if key not in inventory:
+            continue
+        if key == "eis":
+            label = "PEIS" if raws == {"peis"} else ("GEIS" if raws == {"geis"} else "EIS")
+        else:
+            label = next(lbl for lbl, k in FILTER_OPTIONS.items() if k == key)
+        out[label] = key
+    return out
+
+
 def tag_labels(keys: Iterable[str]) -> list[str]:
     return [TECHNIQUE_TAG[k] for k in keys if k in TECHNIQUE_TAG]
 
@@ -47,4 +67,6 @@ def passes_filter(keys: Iterable[str], selected: Iterable[str]) -> bool:
     return bool(wanted & set(keys))
 
 
-__all__ = ["FILTER_OPTIONS", "TECHNIQUE_ORDER", "TECHNIQUE_TAG", "normalize_technique", "passes_filter", "tag_labels", "technique_keys"]
+__all__ = [
+    "FILTER_OPTIONS", "TECHNIQUE_ORDER", "TECHNIQUE_TAG", "filter_options", "normalize_technique", "passes_filter", "tag_labels", "technique_keys",
+]  # fmt: skip
