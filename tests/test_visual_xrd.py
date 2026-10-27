@@ -264,11 +264,13 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(page: Page, s
     page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_pattern_{size[0]}.png"), full_page=True)
     _tab(page, "Processing")
     _wait_count(page, ".kabal-xrd-sec-comparison .js-plotly-plot", 1)
+    assert _plot_info(page, ".kabal-xrd-sec-comparison")["traces"] == 1  # one baseline section: no baseline chosen yet, the pattern only
+    page.locator(".kabal-xrd-bl-compare input").first.check()  # "Compare methods" overlays the three methods
+    visual_wait.idle(page, start_timeout_ms=500)
     assert _plot_info(page, ".kabal-xrd-sec-comparison")["traces"] == 1 + 3 + 3
     text = _deep_text(page, ".kabal-xrd-ws-main")
-    assert all(t in text for t in ("INSTRUMENT & BACKGROUND", "BASELINE", "SMOOTHING", "NORMALISATION", "BASELINE COMPARISON")) or all(
-        t.lower() in text.lower() for t in ("Instrument & background", "Smoothing", "Normalisation", "Baseline comparison")
-    ), text  # D1: titled sections
+    assert all(t.lower() in text.lower() for t in ("Instrument & background", "Baseline", "Smoothing", "Normalisation", "Baseline preview", "Save processed pattern")), text
+    assert "use polynomial" not in text.lower() and "use snip" not in text.lower()  # C1: the duplicated "Use …" block is gone
     assert page.locator(".kabal-xrd-section").count() >= 5
     _no_clipped_workspace(page)
     page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_processing_{size[0]}.png"), full_page=True)
@@ -433,15 +435,16 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     visual_wait.idle(page)
     controls = _deep_text(page, ".kabal-xrd-compare-controls")
     assert not any(w in controls for w in ("aseline", "Savitzky", "Rachinger", "Smooth", "Kα2")), controls  # C1: no processing tools in Compare
-    rows = page.locator(".kabal-xrd-cmp-data-row")
-    assert rows.count() == 5  # the four scans of the experiment + the ticked sample-only entry
-    assert [t.strip() for t in rows.first.locator("button").all_inner_texts()] == ["Processed", "Raw"]
+    rows = page.locator(".kabal-xrd-cmp-pattern-row")
+    assert rows.count() == 2  # B3: one row for the experiment (its four scans) + one for the ticked sample-only entry
+    assert [t.strip() for t in rows.first.locator("select option").all_inner_texts()] == ["Active processing", "Raw (as measured)"]
+    assert page.locator(".kabal-xrd-cmp-scans").count() == 0  # the separate Scans picker is gone
     assert _plot_info(page, ".kabal-compare-main-container")["traces"] == 5
-    for title in ("SCANS", "AXIS & WINDOW", "DISPLAY"):
+    for title in ("VIEW", "PATTERNS", "AXIS & WINDOW", "DISPLAY"):
         assert title in _deep_text(page, ".kabal-xrd-compare-controls").upper()  # D1: titled sections
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "xrd_compare_per_scan_data.png"), full_page=True)
-    rows.first.locator("button", has_text="Raw").first.click()
+    rows.first.locator("select").select_option(label="Raw (as measured)")
     visual_wait.idle(page, start_timeout_ms=500)
     # C2: difference against a reference scan, and reflection tracking against the potential
     visual_wait.compare_plot(page, "XRD difference")
@@ -449,12 +452,15 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     info = _plot_info(page, ".kabal-compare-main-container")
     assert info["traces"] == 4 and all("−" in n for n in info["names"]), info["names"]
     page.screenshot(path=str(ARTIFACTS / "xrd_difference.png"), full_page=True)
-    visual_wait.compare_plot(page, "XRD reflection tracking")
+    visual_wait.compare_plot(page, "XRD phase evolution")
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-cmp-ref-checks input").first.check()  # B5: tick a phase of the library
     visual_wait.idle(page)
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
-    gd_title = page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate("gd => gd.layout.xaxis4.title.text")
-    assert gd_title == "Potential (V)"
-    page.screenshot(path=str(ARTIFACTS / "xrd_tracking.png"), full_page=True)
+    info = _plot_info(page, ".kabal-compare-main-container")
+    assert info["xtitle"] == "Potential (V)" and info["traces"] == 1 and info["names"][0].startswith("Si list"), info
+    assert "one colour" not in _deep_text(page, ".kabal-xrd-compare-controls") and "Si list" in _deep_text(page, ".kabal-xrd-cmp-ref-legend")
+    page.screenshot(path=str(ARTIFACTS / "xrd_phase_evolution.png"), full_page=True)
     # D2: a typed number waits ~400 ms for the last change; the small badge near the plot says so (not the full-screen overlay)
     visual_wait.compare_plot(page, "XRD cascade")
     visual_wait.idle(page)

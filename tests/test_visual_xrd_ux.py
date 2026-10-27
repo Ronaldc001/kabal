@@ -3,6 +3,7 @@ user-reported sequences. Claims are read from the DOM; screenshots go to ``test-
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Generator
 from pathlib import Path
@@ -20,7 +21,10 @@ from kabal.storage.xrd_service import XrdService
 from tests import visual_wait
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
+    _deep_text,
+    _no_page_scroll,
     _open_app,
+    _plot_info,
     _serve,
     _stop,
     _wait_count,
@@ -78,6 +82,8 @@ def _ux_project(tmp_path: Path) -> Path:
     for i, e in enumerate((0.1, 0.9, 1.5)):
         parsed, kw = _xrd_scan(f"x{i}", 28.4 + 0.1 * i, 20 + i, e)
         svc.store.add_scan(parsed, batch="B22", scan_type="ex-situ", experiment_id="EXP-0002", **kw)
+    text = "d,I\n3.1356,100\n1.9201,55\n"
+    svc.store.add_reference("Si list", "peaklist", text, "si.csv", hashlib.sha256(text.encode()).hexdigest())
     db.close()
     return db_file
 
@@ -126,3 +132,58 @@ def test_visual_cards_follow_the_current_experiment(page: Page, ux_server: str) 
     _open_row(page, "BBB1")
     visual_wait.idle(page)
     assert _visible_cards(page) == ["X-ray diffraction (XRD)"], _visible_cards(page)
+
+
+def _tick(page: Page, text: str) -> None:
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text=text).first.locator(".kabal-exp-checkbox input").first.check()
+    visual_wait.idle(page)
+
+
+def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker(page: Page, ux_server: str) -> None:
+    _open_app(page, ux_server)
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-buttons", timeout=10000)
+    visual_wait.idle(page)
+    _tick(page, "AAA1")  # GCPL + EIS
+    _tick(page, "BBB1")  # XRD only
+    texts = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
+    assert texts == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "Nyquist", "Bode", "DRT", "XRD"], texts  # B1
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux_compare_buttons.png"), full_page=True)
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text="AAA1").first.locator(".kabal-exp-checkbox input").first.uncheck()
+    visual_wait.idle(page)
+    texts = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
+    assert texts == ["XRD"], texts  # only an XRD experiment is compared: only its button
+    visual_wait.compare_plot(page, "XRD cascade")
+    page.wait_for_selector(".kabal-xrd-compare-controls", timeout=10000)
+    _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
+    visual_wait.idle(page)
+    views = page.locator(".kabal-xrd-view-select select option").all_inner_texts()
+    assert views == ["Cascade", "Overlay", "vs state of charge", "Heatmap vs potential", "Difference", "Phase evolution"], views  # B2
+    # B3: one row for the experiment: its label and one dropdown, aligned; saved patterns are offered by name
+    rows = page.locator(".kabal-xrd-cmp-pattern-row")
+    assert rows.count() == 1
+    assert [t.strip() for t in rows.first.locator("select option").all_inner_texts()][:2] == ["Active processing", "Raw (as measured)"]
+    label_box = rows.first.locator(".kabal-xrd-cmp-pattern-label").bounding_box()
+    sel_box = rows.first.locator("select").bounding_box()
+    assert label_box is not None and sel_box is not None and abs((label_box["y"] + label_box["height"] / 2) - (sel_box["y"] + sel_box["height"] / 2)) < 20
+    assert label_box["x"] + label_box["width"] <= sel_box["x"] + 2  # the label never runs under the dropdown
+    # B4: the phase picker has a search and a list; a ticked phase shows its colour and name
+    page.locator(".kabal-xrd-cmp-ref-search input").first.fill("si")
+    page.locator(".kabal-xrd-cmp-ref-checks input").first.check()
+    visual_wait.idle(page)
+    assert "Si list" in _deep_text(page, ".kabal-xrd-cmp-ref-legend")
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux_compare_xrd_controls.png"), full_page=True)
+    # B5: phase evolution with that phase
+    page.locator(".kabal-xrd-view-select select").first.select_option(label="Phase evolution")
+    visual_wait.idle(page)
+    info = _plot_info(page, ".kabal-compare-main-container")
+    assert info["xtitle"] == "Potential (V)" and info["traces"] == 1, info
+    assert "straight background removed" in _deep_text(page, ".kabal-xrd-notes")
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux_phase_evolution.png"), full_page=True)
+    # the pattern choice: Raw from the dropdown
+    page.locator(".kabal-xrd-view-select select").first.select_option(label="Cascade")
+    visual_wait.idle(page)
+    rows.first.locator("select").select_option(label="Raw (as measured)")
+    visual_wait.idle(page, start_timeout_ms=500)
+    _no_page_scroll(page)

@@ -1282,6 +1282,9 @@ class CompareView:
                 finally:
                     self._applying_spec = False
                 active = self._button_of(target)
+                self._xrd.on_type_changed()  # what the selector's handler does besides drawing (the refresh in progress draws)
+                self._attach_drt()
+                self._update_advanced_settings_visibility()
         self._buttons_syncing = True
         try:
             if list(self._plot_buttons.options) != opts:
