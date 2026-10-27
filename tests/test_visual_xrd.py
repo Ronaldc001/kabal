@@ -373,6 +373,12 @@ def test_visual_xrd_panels_in_the_dashboard(page: Page, server_dashboard: str) -
     visual_wait.idle(page)
     kinds = page.locator(".kabal-dash-panel").evaluate_all("els => els.map(e => e.className)")
     assert sum("kabal-dash-kind-xrd" in k for k in kinds) == 3
+    # D2: every XRD panel has an ⓘ that shows how it was computed
+    assert page.locator(".kabal-dash-info button:visible").count() == 3
+    page.locator(".kabal-dash-info button").first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    recipe = _deep_text(page, ".kabal-dash-recipe")
+    assert "XRD processing engine" in recipe and "file parser" in recipe and "Baseline:" in recipe and "Kabal " in recipe, recipe
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "xrd_dashboard.png"), full_page=True)
     _no_page_scroll(page)

@@ -831,15 +831,18 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
         labels = {p.split("|")[0]: p for p in a.get("patterns") or []}
         per = a.get("scan_processing") or {}
         raw = set(a.get("raw_scans") or [])
-        lines: list[str] = []
+        groups: dict[tuple[str, tuple[str, ...]], list[str]] = {}  # scans with the same pattern and recipe are listed once
         for sid in refs:
             parts = labels.get(sid, "").split("|")
             if sid in raw:
-                lines.append(f"{name_of(sid)}: raw counts")
+                groups.setdefault(("raw counts", ()), []).append(name_of(sid))
                 continue
             kind = f"saved pattern “{parts[2]}” ({parts[1]})" if len(parts) == 3 and parts[1] != "raw" else "active processing"
-            lines.append(f"{name_of(sid)}: {kind}")
-            lines += ["    " + x for x in recipe_lines(processing_from_dict(per.get(sid) or a.get("processing")))]
+            groups.setdefault((kind, tuple(recipe_lines(processing_from_dict(per.get(sid) or a.get("processing"))))), []).append(name_of(sid))
+        lines: list[str] = []
+        for (kind, recipe), names in groups.items():
+            lines.append(f"{', '.join(names)}: {kind}")
+            lines += ["    " + x for x in recipe]
         out.append(sect("Patterns", lines))
         if d.get("normalise") not in (None, "scan"):
             out.append(sect("Display normalisation", [str(d["normalise"])]))

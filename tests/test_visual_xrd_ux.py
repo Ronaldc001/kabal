@@ -191,3 +191,45 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     rows.first.locator("select").select_option(label="Raw (as measured)")
     visual_wait.idle(page, start_timeout_ms=500)
     _no_page_scroll(page)
+
+
+def test_visual_workspace_save_processed_pattern_holder_background_stars_and_dashboard_recipe(page: Page, ux_server: str, tmp_path: Path) -> None:
+    from kabal.core.xrd.processing import ProcessingParams  # noqa: F401  (documents what the test saves)
+
+    _open_app(page, ux_server)
+    ARTIFACTS.mkdir(exist_ok=True)
+    _open_row(page, "BBB1")
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
+    visual_wait.idle(page)
+    # C4: the Peaks and Phases plots have a star on their head, like the Pattern plot
+    for tab in ("Pattern", "Peaks", "Phases"):
+        page.locator(".kabal-xrd-tabs").get_by_text(tab, exact=True).first.click()
+        visual_wait.idle(page, start_timeout_ms=500)
+        assert page.locator(".kabal-xrd-plot-head .kabal-star-btn:visible").count() >= 1, tab
+    page.locator(".kabal-xrd-tabs").get_by_text("Processing", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    # C3: only scans tagged as background are offered (none here: only "None")
+    assert [t.strip() for t in page.locator(".kabal-xrd-sec-instrument select option").all_inner_texts()][:1] == ["None"]
+    assert page.locator(".kabal-xrd-sec-instrument select option").count() == 1
+    assert "No scan is tagged" in _deep_text(page, ".kabal-xrd-bg-note")
+    # C1: one baseline section; choosing SNIP previews it live
+    page.locator(".kabal-xrd-sec-baseline select").first.select_option(label="SNIP")
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert _plot_info(page, ".kabal-xrd-sec-comparison")["traces"] == 3  # pattern + the chosen baseline + its residual
+    # C2: save the processed pattern, then choose it
+    page.locator(".kabal-xrd-save-name input").first.fill("SNIP 60")
+    page.locator(".kabal-xrd-save-version button").first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert "Saved" in _deep_text(page, ".kabal-xrd-save-msg")
+    versions = page.locator(".kabal-xrd-version-select select option").all_inner_texts()
+    assert versions == ["Active processing", "SNIP 60 (saved)"], versions
+    page.locator(".kabal-xrd-version-select select").first.select_option(label="SNIP 60 (saved)")
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert "Saved pattern “SNIP 60”" in _deep_text(page, ".kabal-xrd-active-processing")
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux_workspace_processing.png"), full_page=True)
+    _no_page_scroll(page)
+    page.locator(".kabal-expanded-close-btn button").first.click()
+    page.wait_for_selector(".kabal-xrd-card", timeout=10000)
