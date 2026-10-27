@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 KIND_LABELS = {
     "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
-    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
+    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking", "xrd_phase_evol": "XRD phase evolution",
     "xrd_soc": "Ex-situ XRD at selected states of charge", "xrd_heatmap": "XRD heatmap vs potential",
     "xrd_diff": "XRD difference",
 }  # fmt: skip
@@ -589,6 +589,95 @@ def _voltage_profile(svc: XrdService, series: list[Any]) -> tuple[np.ndarray, np
 # ---------------------------------------------------------------------------------------------------------- tracking
 
 
+def _x_axis(scans: list[XrdScan], series: list[Any], x_mode: str, notes: list[str]) -> tuple[list[float], str] | str:
+    """Horizontal values of a series figure: potential, time or scan index. A string is returned instead when nothing can be drawn."""
+    if x_mode == "potential":
+        xs = [p.potential.value_V if p.potential.value_V is not None else np.nan for p in series]
+        miss = sum(1 for v in xs if not np.isfinite(v))
+        if miss == len(xs):
+            return "None of the scans has a potential (set it in the scan's properties or link the scan to an experiment)."
+        if miss:
+            notes.append(f"{miss} scan(s) have no potential and are not drawn.")
+        if any(p.potential.flagged for p in series):
+            notes.append("Some potentials are interpolated from the cycling data at the scan time.")
+        return list(xs), "Potential (V)"
+    if x_mode == "time" and any(s.acquired_at for s in scans):
+        return [p.time_s / 3600.0 for p in series], "Time (h)"
+    if x_mode == "time":
+        notes.append("The scans have no timestamps: the horizontal axis is the scan index.")
+    return [float(i + 1) for i in range(len(series))], "Scan index"
+
+
+def figure_phase_evolution(
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, references: list[str], window_deg: float = 1.0, normalise: str = "max",
+    x_mode: str = "potential", show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    """Integrated area of the strongest reflection of each chosen phase (a window around its calculated position, on the chosen
+    patterns) against potential / time / scan index: one line per phase."""
+    from kabal.core.xrd.evolution import (
+        NORMALISATION_LABELS,
+        integrate_window,
+        normalise_series,
+        strongest_reflection,
+    )
+
+    def _do() -> FigureOut:
+        notes: list[str] = []
+        if not references:
+            msg = "Choose at least one reference phase (CIF) to follow."
+            return FigureOut(xp.message_figure(msg), [msg])
+        if not scan_ids:
+            return FigureOut(xp.message_figure("Choose at least one scan."), ["Choose at least one scan."])
+        scans = [svc.store.require_scan(s) for s in scan_ids]
+        # areas are compared across scans, so the per-scan normalisation stage is off (the normalisation of this figure is its own)
+        series = svc.series(scan_ids, without_normalisation(processing))
+        xa = _x_axis(scans, series, x_mode, notes)
+        if isinstance(xa, str):
+            return FigureOut(xp.message_figure(xa), [xa])
+        xs, x_title = xa
+        no_wl = [s.name for s in scans if not s.has_wavelength]
+        if no_wl:
+            notes.append("Phases need the X-ray wavelength; not used for: " + ", ".join(no_wl) + ".")
+        lines: list[xp.PhaseLine] = []
+        for i, rid in enumerate(references):
+            ref = svc.store.get_reference(rid)
+            if ref is None:
+                notes.append(f"reference phase {rid} is no longer in the library")
+                continue
+            areas: list[float] = []
+            refl_text = ""
+            for p in series:
+                scan = p.scan
+                if not scan.has_wavelength:
+                    areas.append(float("nan"))
+                    continue
+                tt = p.pattern.two_theta
+                try:
+                    refl = strongest_reflection(svc.stick(rid, scan.wavelength, (float(tt[0]), float(tt[-1]))))
+                except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the others
+                    notes.append(f"{ref.name}: {exc}")
+                    areas.append(float("nan"))
+                    continue
+                if refl is None:
+                    areas.append(float("nan"))
+                    continue
+                refl_text = refl_text or f"{refl.two_theta:.2f}°" + (f" ({refl.hkl})" if refl.hkl else "")
+                areas.append(integrate_window(tt, p.pattern.final, refl.two_theta, window_deg))
+            if not any(np.isfinite(a) for a in areas):
+                notes.append(f"{ref.name}: no reflection could be integrated inside the scanned range.")
+                continue
+            lines.append(xp.PhaseLine(ref.name, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)], refl_text, normalise_series(areas, normalise)))
+        if not lines:
+            msg = "None of the chosen phases has a reflection inside the scanned range."
+            return FigureOut(xp.message_figure(msg), [msg, *notes])
+        fig = xp.build_phase_evolution_figure(xs, x_title, lines, NORMALISATION_LABELS[normalise], show_grid)
+        notes.append(f"Area of the strongest reflection of each phase: ±{window_deg / 2:g}° around its calculated position, straight background removed, "
+                     f"{NORMALISATION_LABELS[normalise]}.")  # fmt: skip
+        return FigureOut(fig, notes)
+
+    return _guard(_do)
+
+
 def figure_peak_track(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, center: float, window_deg: float = 1.0, gate_deg: float = 0.3,
     max_gap: int = 2, x_mode: str = "potential", show_grid: bool = False,
@@ -688,7 +777,7 @@ def auto_subtitle(spec: PlotSpec) -> str:
     d = spec.display
     prm = processing_from_dict(spec.analysis.get("processing"))
     bits: list[str] = []
-    if spec.kind != "xrd_operando" and spec.kind != "xrd_peak_track":
+    if spec.kind not in ("xrd_operando", "xrd_peak_track", "xrd_phase_evol"):
         bits.append({"2theta": "2θ", "d": "d", "Q": "Q"}[d.get("axis", "2theta")])
     win = d.get("window")
     bits.append(f"window {win[0]:g}–{win[1]:g}°" if win else "full range")
@@ -700,6 +789,9 @@ def auto_subtitle(spec: PlotSpec) -> str:
         bits.append("raw counts")
     else:
         bits.append("; ".join(proc) if proc else "no processing")
+    if spec.kind == "xrd_phase_evol":
+        e = spec.analysis.get("evolution", {})
+        bits.insert(0, f"{len(d.get('references') or [])} phase(s), ±{e.get('window_deg', 1.0) / 2:g}° window")
     if spec.kind == "xrd_peak_track":
         t = spec.analysis.get("tracking", {})
         bits.insert(0, f"reflection near {t.get('center', 0):g}° (±{t.get('window_deg', 1) / 2:g}°)")
@@ -753,6 +845,10 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"])
     elif spec.kind == "xrd_diff":
         out = figure_diff(svc, present, prm, spec.analysis.get("diff", {}).get("reference_scan_id"), d["axis"], win, None, d["show_grid"])
+    elif spec.kind == "xrd_phase_evol":
+        e = spec.analysis.get("evolution") or {}
+        refs = [r for r in d.get("references") or [] if svc.store.get_reference(r) is not None]
+        out = figure_phase_evolution(svc, present, prm, refs, e.get("window_deg", 1.0), e.get("normalise", "max"), d["x_mode"], d["show_grid"])
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])
     else:

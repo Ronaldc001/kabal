@@ -485,6 +485,37 @@ def build_peak_track_figure(
     return fig
 
 
+@dataclass
+class PhaseLine:
+    """One line of a phase-evolution figure: a phase, its colour, the reflection it follows and the (normalised) areas per scan."""
+
+    name: str
+    color: str
+    reflection: str
+    values: list[float]
+
+
+def build_phase_evolution_figure(x_values: list[float], x_title: str, lines: list[PhaseLine], y_title: str, show_grid: bool = False) -> go.Figure:
+    """Integrated area of each phase's strongest reflection against potential / time / scan index (one line per phase, joined in the order
+    of the horizontal axis; scans without a value leave a gap)."""
+    xs = np.asarray(x_values, dtype=float)
+    fig = go.Figure()
+    for ln in lines:
+        vals = np.asarray(ln.values, dtype=float)
+        good = np.flatnonzero(np.isfinite(vals) & np.isfinite(xs))
+        good = good[np.argsort(xs[good], kind="stable")]
+        label = f"{ln.name} · {ln.reflection}" if ln.reflection else ln.name
+        fig.add_trace(
+            go.Scatter(x=xs[good], y=vals[good], mode="lines+markers", name=label, line={"color": ln.color, "width": 1.8}, marker={"size": 8, "color": ln.color},
+                       hovertemplate="%{x:.4g}<br>%{y:.4g}<extra>" + label + "</extra>")
+        )  # fmt: skip
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.update_xaxes(title_text=x_title)
+    fig.update_yaxes(title_text=("Integrated area" if "area" in y_title else "Area") + (f" ({y_title})" if "area" not in y_title else " (counts · °)"))
+    fig.update_layout(uirevision=f"{UIREVISION}-evol", showlegend=True, legend={"orientation": "h", "y": -0.22, "x": 0.0}, margin={"l": 80, "r": 30, "t": 30, "b": 110})
+    return fig
+
+
 def match_table_rows(results: list[MatchResult]) -> list[dict[str, Any]]:
     """Rows for the candidate table of the Phases tab."""
     return [

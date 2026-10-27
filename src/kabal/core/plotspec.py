@@ -42,7 +42,7 @@ SPEC_VERSION = 1
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
-XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_diff")
+XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_diff", "xrd_phase_evol")
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 
@@ -68,6 +68,7 @@ XRD_AXES = ("2theta", "d", "Q")
 XRD_BASELINES = ("none", "poly", "snip", "arpls")
 XRD_NORMALISATIONS = ("none", "max", "area", "peak")
 XRD_TRACK_X = ("potential", "time", "index")
+XRD_EVOL_NORMS = ("max", "first", "none")
 XRD_OPERANDO_Y = ("time", "index")
 XRD_HEATMAP_NORMS = ("area", "max", "peak")  # required: a heatmap of relative intensities has no "none"
 XRD_PROFILE_DIRECTIONS = ("charge", "discharge")
@@ -190,10 +191,22 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one).
 XRD_DIFF_FIELDS: dict[str, Field] = {"reference_scan_id": _f("str", None, nullable=True)}
+#: Phase evolution: the integration window around each phase's strongest reflection, and how the areas are put on one scale.
+XRD_EVOL_FIELDS: dict[str, Field] = {
+    "window_deg": _f("float", 1.0, lo=0.1, hi=20.0),
+    "normalise": _f("enum", "max", choices=XRD_EVOL_NORMS),
+}
+#: The saved processed pattern a single-pattern panel was made from (the processing itself is stored in full next to it).
+XRD_VERSION_FIELDS: dict[str, Field] = {
+    "id": _f("str", None, nullable=True),
+    "name": _f("str", None, nullable=True),
+    "created_at": _f("str", None, nullable=True),
+}
 _XRD_PROC = {"processing": _f("group", fields=XRD_PROCESSING_FIELDS)}
 #: Phase 11c: a comparison carries each scan's active processing (captured when the panel was made) and the scans shown as measured.
 _XRD_SCANS = {
     "raw_scans": _f("strlist", []),
+    "patterns": _f("strlist", []),  # which pattern each scan was drawn from: "SCAN|raw", "SCAN|active" or "SCAN|V1|name"
     "scan_processing": Field("scanmap", fields=XRD_PROCESSING_FIELDS),
 }
 _XRD_VIEW = {
@@ -229,7 +242,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "drt_cascade": {**_KK, **_DRT},
     "drt_heatmap": {**_KK, **_DRT},
     "drt_tracking": {**_KK, **_DRT, "tracking": _f("group", fields=TRACKING_FIELDS)},
-    "xrd_pattern": {**_XRD_PROC, "data": _f("enum", "processed", choices=XRD_DATA)},
+    "xrd_pattern": {**_XRD_PROC, "data": _f("enum", "processed", choices=XRD_DATA), "version": _f("group", fields=XRD_VERSION_FIELDS)},
     "xrd_compare": {**_XRD_PROC, **_XRD_SCANS},
     "xrd_cascade": {**_XRD_PROC, **_XRD_SCANS},
     "xrd_operando": {**_XRD_PROC, **_XRD_SCANS},
@@ -237,6 +250,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_soc": {**_XRD_PROC, **_XRD_SCANS, "profile": _f("group", fields=XRD_PROFILE_FIELDS)},
     "xrd_heatmap": {**_XRD_PROC, **_XRD_SCANS, "heatmap": _f("group", fields=XRD_HEATMAP_FIELDS)},
     "xrd_diff": {**_XRD_PROC, **_XRD_SCANS, "diff": _f("group", fields=XRD_DIFF_FIELDS)},
+    "xrd_phase_evol": {**_XRD_PROC, **_XRD_SCANS, "evolution": _f("group", fields=XRD_EVOL_FIELDS)},
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
@@ -319,6 +333,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_GRID,
     },
     "xrd_peak_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
+    "xrd_phase_evol": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), "references": _f("strlist", []), **_GRID},
 }
 
 _ENVELOPE_KEYS = (
