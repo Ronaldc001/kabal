@@ -508,6 +508,8 @@ class CompareView:
         self.edit_hooks: EditHooks | None = None
         self._star_buttons: list[StarButton] = []
         self.selected_experiment_ids: list[str] = []
+        #: sample-only XRD entries ticked in the Library (they have no experiment): drawn by the XRD plot types only
+        self.selected_scan_ids: list[str] = []
         self.layout_mode: str = "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
@@ -716,6 +718,29 @@ class CompareView:
         self._detect_max_available_cycle()
         self.refresh()
 
+    def set_selected_scans(self, scan_ids: list[str]) -> None:
+        """The sample-only XRD entries ticked in the Library. When nothing else is ticked they are shown as the XRD cascade."""
+        ids = list(scan_ids)
+        if ids == self.selected_scan_ids:
+            return
+        self.selected_scan_ids = ids
+        if ids and not self.selected_experiment_ids and not self._xrd.is_active() and self._xrd.available():
+            label = next(iter(XRD_PLOT_TYPES))
+            label = "XRD cascade" if "XRD cascade" in XRD_PLOT_TYPES else label
+            opts = list(self._one_plot_selector.options)
+            if label not in opts:
+                self._one_plot_selector.options = opts + [k for k in XRD_PLOT_TYPES if k not in opts]
+            self.active_one_plot_type = label
+            before, self._applying_spec = self._applying_spec, True
+            try:
+                self._one_plot_selector.value = label
+            finally:
+                self._applying_spec = before
+            self._xrd.on_type_changed()
+            self._update_advanced_settings_visibility()
+        self._update_chips_bar()
+        self.refresh()
+
     def remove_experiment(self, exp_id: str) -> None:
         """Remove an experiment from comparison."""
         if exp_id in self.selected_experiment_ids:
@@ -898,9 +923,11 @@ class CompareView:
         new_objects.append(label_pane)
 
         if not self.selected_experiment_ids:
+            n_scans = len(self.selected_scan_ids)
+            none_text = f"{n_scans} XRD sample entr{'y' if n_scans == 1 else 'ies'} (no experiment)." if n_scans else "No experiments selected."
             placeholder = pn.pane.HTML(
                 "<span style='color: #64748b; font-size: 14px; font-style: italic; margin-right: 6px;'>"
-                "No experiments selected."
+                f"{none_text}"
                 "</span>",
                 margin=(6, 0, 0, 0),
             )

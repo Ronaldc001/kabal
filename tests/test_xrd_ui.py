@@ -514,3 +514,78 @@ def test_scans_stored_by_the_first_run_open_unchanged_in_the_integrated_app(app:
     assert ev._xrd.card.visible and "(filename" not in ev._xrd.info.object
     app._open_xrd_scan(_by_name(app, "precursor"))
     assert ev._xrd.card.visible and not ev._xrd.scan_view.p_tokens.visible
+
+
+# ------------------------------------------------------------------------------------------ feedback round (library, cards)
+
+
+def _group_titles(app: KabalApp) -> list[str]:
+    return [getattr(o, "title", "") for o in app.sidebar.tree_container.objects]
+
+
+def test_scans_are_listed_under_the_batch_of_their_file_name_not_under_no_batch(app: KabalApp) -> None:
+    """A3: the batch is read from the file name when it was not stored; the scan joins the experiments of that batch."""
+    store = XrdStore(app.catalog)
+    p = _scan("DischargeB04", 28.5, seed=9)
+    p.source_filename = "PSD7010_2026_10_13_B21_ZQ6_V2S3_Dischargeat_-0p13V.raw"
+    sid = store.add_scan(p, scan_type="ex-situ").scan_id  # no batch stored, no experiment
+    app.sidebar.rebuild_tree()
+    groups = {getattr(o, "title", ""): o for o in app.sidebar.tree_container.objects}
+    b21 = next(t for t in groups if t.startswith("Batch: B21"))
+    assert "DischargeB04" in _texts(groups[b21]) and b21.endswith("(3)")  # EXP-0001 + precursor + this scan
+    assert [t for t in groups if t.startswith("Batch: No batch")] == ["Batch: No batch (1)"]  # only the scan without any batch token
+    assert sid in app.sidebar._scan_checkbox_map
+    # case-insensitive: a lower-case batch token joins the existing group
+    p2 = _scan("lower", 28.5, seed=10)
+    p2.source_filename = "x_b21_ZQ6.raw"
+    store.add_scan(p2, scan_type="ex-situ")
+    app.sidebar.rebuild_tree()
+    assert sum(1 for t in _group_titles(app) if t.casefold().startswith("batch: b21")) == 1
+
+
+def test_sample_only_entries_have_a_checkbox_and_reach_compare(app: KabalApp) -> None:
+    """A5: a sample-only XRD entry can be added to Compare; with nothing else ticked it is shown as the XRD cascade."""
+    sb = app.sidebar
+    app.mode_switch.value = "Compare"
+    sid = _by_name(app, "precursor")
+    chk = sb._scan_checkbox_map[sid]
+    assert chk.visible and chk.value is False
+    chk.value = True
+    assert sb.compared_scan_ids == [sid] and app.compare_view.selected_scan_ids == [sid]
+    cmp_ = app.compare_view._xrd
+    assert app.compare_view.active_one_plot_type == "XRD cascade" and cmp_.is_active()
+    assert sid in cmp_.scans.value and "Sample · precursor" in cmp_.scans.options
+    assert len(app.compare_view._one_plot_pane.object.data) >= 1
+    sb.clear_comparison()
+    assert sb.compared_scan_ids == [] and app.compare_view.selected_scan_ids == []
+
+
+def test_a_card_is_shown_only_when_there_is_data_for_it(app: KabalApp) -> None:
+    """A6: an experiment with XRD only has no Profile / dQ/dV / efficiency / retention cards."""
+    app.catalog.create_experiment(experiment_id="EXP-0003", name="Cell C", batch="B23", cell_id="XX1")
+    XrdStore(app.catalog).add_scan(_scan("only", 28.4, seed=11), batch="B23", scan_type="ex-situ", experiment_id="EXP-0003")
+    ev = app.experiment_view
+    ev.set_active_experiment("EXP-0001")  # the fixture's cycling dataset has no points: no cycling cards, but its XRD card
+    assert not ev._grid_row_top.visible and ev._grid_row_xrd.visible and not ev._no_data_note.visible
+    import pandas as pd
+
+    real = ev._get_timeseries
+    ev._get_timeseries = lambda eid: pd.DataFrame({"voltage_V": [3.0, 3.1], "current_A": [0.001, 0.001], "time_s": [0.0, 1.0], "cycle": [1, 1]})
+    try:
+        ev.refresh()
+        assert ev._grid_row_top.visible and ev._grid_row_bottom.visible
+    finally:
+        ev._get_timeseries = real
+    ev.set_active_experiment("EXP-0003")
+    assert not ev._grid_row_top.visible and not ev._grid_row_bottom.visible and ev._grid_row_xrd.visible
+    assert not ev._no_data_note.visible
+    app.catalog.create_experiment(experiment_id="EXP-0004", name="Cell D", batch="B23", cell_id="XX2")
+    ev.set_active_experiment("EXP-0004")
+    assert ev._no_data_note.visible and not ev._grid_row_top.visible
+
+
+def test_a_sample_only_entry_shows_no_cycling_cards(app: KabalApp) -> None:
+    ev = app.experiment_view
+    ev.set_active_experiment("EXP-0001")
+    app._open_xrd_scan(_by_name(app, "precursor"))
+    assert not ev._grid_flex.visible and ev._sample_pane.visible and ev.active_experiment_id is None

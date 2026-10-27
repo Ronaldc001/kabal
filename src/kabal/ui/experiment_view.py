@@ -644,6 +644,10 @@ class ExperimentView:
             visible=False,
         )
         # a sample-only XRD entry (precursor, pristine, reference): the same card, alone in the Experiment area
+        self._no_data_note = pn.pane.HTML(
+            "<div style='color:#64748b; font-size:14px; padding:12px 0;'>This experiment has no data to plot yet.</div>",
+            visible=False, margin=0, css_classes=["kabal-no-data-note"],
+        )
         self._sample_header = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-sample-header"])
         self._sample_pane = pn.Column(
             self._sample_header, sizing_mode="stretch_width", visible=False, margin=0, css_classes=["kabal-xrd-sample-pane"],
@@ -654,6 +658,7 @@ class ExperimentView:
             self._grid_row_bottom,
             self._grid_row_eis,
             self._grid_row_xrd,
+            self._no_data_note,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
             styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
@@ -965,8 +970,17 @@ class ExperimentView:
         # 4. Render Summary Card
         self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate, first_q_nom)
 
-        # 5. Render Plots
+        # 5. Render Plots (a card is shown only when there is data for it: no cycling data, no cycling cards)
         self._render_all_plots(df, exp)
+        has_cycling = df is not None and not df.empty and "voltage_V" in df.columns
+        has_eis = bool(self.eis_spectra)
+
+        def _cards_for_data() -> None:
+            self._grid_row_top.visible = has_cycling
+            self._grid_row_bottom.visible = has_cycling
+            self._control_bar_pane.visible = has_cycling or has_eis
+            self._no_data_note.visible = not (has_cycling or has_eis or has_xrd)
+        _safe_execute(_cards_for_data)
 
         # 6. Show either grid or expanded plot
         def _toggle_view() -> None:

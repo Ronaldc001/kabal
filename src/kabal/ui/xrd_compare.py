@@ -108,8 +108,11 @@ class XrdCompare:
         return cat.experiments_with_xrd() if cat is not None else []
 
     def available(self) -> bool:
-        """The XRD plot types are offered when some experiment of the project has XRD, or the compared ones have a scan."""
-        return bool(self.experiments_with_xrd())
+        """The XRD plot types are offered when the project has XRD scans (linked to an experiment or sample-only)."""
+        if self.experiments_with_xrd():
+            return True
+        svc = self.svc
+        return svc is not None and bool(svc.store.list_scans())
 
     def is_active(self) -> bool:
         return self.host.active_one_plot_type in XRD_PLOT_TYPES
@@ -145,7 +148,7 @@ class XrdCompare:
 
     def ensure_synced(self) -> None:
         """Rebuild the scan list when the compared experiments (or the experiments with XRD) changed since the last time."""
-        key = (tuple(self.host.selected_experiment_ids), tuple(self.experiments_with_xrd()))
+        key = (tuple(self.host.selected_experiment_ids), tuple(self.host.selected_scan_ids), tuple(self.experiments_with_xrd()))
         if key != getattr(self, "_key", None):
             self._key = key
             self.sync_scans()
@@ -165,14 +168,20 @@ class XrdCompare:
                 pot = f" · {s.potential_V:.2f} V" if s.potential_V is not None else ""
                 opts[f"{label} · {s.name}{pot}"] = s.scan_id
                 default.append(s.scan_id)
+        ticked = set(self.host.selected_scan_ids)
         for s in svc.store.list_scans():
             if not s.experiment_id:
                 opts[f"Sample · {s.name}"] = s.scan_id
+                if s.scan_id in ticked:
+                    default.append(s.scan_id)
+        offered_before = getattr(self, "_offered", set())
+        self._offered = set(opts.values())
         keep = [v for v in self.scans.value if v in opts.values()]
+        fresh = [v for v in default if v not in offered_before and v not in keep]  # newly offered scans join the selection
         self._silent = True
         try:
             self.scans.options = opts
-            self.scans.value = keep or default
+            self.scans.value = keep + fresh
             # references and the profile experiment
             refs = svc.store.list_references()
             self.refs.options = {r.name: r.ref_id for r in refs}

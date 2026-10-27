@@ -138,6 +138,20 @@ def _tags_html(tags: list[str]) -> str:
     return f"<div style='margin-top:2px;'>{chips}</div>"
 
 
+def scan_batch(scan: Any) -> str:
+    """The batch an XRD scan is listed under: the stored batch, else the one read from its file name (shown amber in the scan view)."""
+    from kabal.core.xrd.filename import parse_xrd_filename
+
+    stored = (scan.batch or "").strip()
+    if stored:
+        return stored
+    tokens = getattr(scan, "meta", {}).get("filename_tokens") or {}
+    pending = tokens.get("batch")
+    if isinstance(pending, dict) and str(pending.get("value") or "").strip():
+        return str(pending["value"]).strip()
+    return parse_xrd_filename(scan.source_filename).batch or "" if scan.source_filename else ""
+
+
 class CatalogSidebar(param.Parameterized):
     """Left DATA panel for searching, grouping, and selecting experiments."""
 
@@ -167,6 +181,9 @@ class CatalogSidebar(param.Parameterized):
     #: While an XRD plot type is chosen in Compare: the ids of the experiments the picker offers (``None`` = all)
     picker_restriction = param.Parameter(default=None)
     active_xrd_scan_id = param.String(default="", allow_None=True)
+    #: Sample-only XRD entries ticked for Compare (experiments with XRD are compared through their experiment)
+    compared_scan_ids = param.List(default=[])
+    on_scan_comparison_changed = param.Parameter(default=None)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
@@ -188,6 +205,7 @@ class CatalogSidebar(param.Parameterized):
             css_classes=["kabal-data-panel"],
         )
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self.build_ui()
 
     def set_catalog(self, catalog: CatalogManager | None) -> None:
@@ -460,6 +478,35 @@ class CatalogSidebar(param.Parameterized):
         self.checkboxes_visible = visible
         for exp_id, chk in self._checkbox_map.items():
             chk.visible = visible and self._allowed(exp_id)
+        for chk in self._scan_checkbox_map.values():
+            chk.visible = visible
+
+    @property
+    def selected_comparison_scan_ids(self) -> list[str]:
+        """Sample-only XRD entries currently ticked for the comparison."""
+        return list(self.compared_scan_ids)
+
+    def toggle_scan_comparison(self, scan_id: str, is_compared: bool) -> None:
+        """Add or remove a sample-only XRD entry from the comparison."""
+        curr = list(self.compared_scan_ids)
+        if is_compared and scan_id not in curr:
+            curr.append(scan_id)
+        elif not is_compared and scan_id in curr:
+            curr.remove(scan_id)
+        else:
+            return
+        self.compared_scan_ids = curr
+        chk = self._scan_checkbox_map.get(scan_id)
+        if chk is not None and chk.value != is_compared:
+            chk.value = is_compared
+        if self.on_scan_comparison_changed:
+            self.on_scan_comparison_changed(list(curr))
+
+    def set_scan_comparison(self, scan_ids: list[str]) -> None:
+        """Set the ticked sample-only XRD entries directly (no callback)."""
+        self.compared_scan_ids = list(scan_ids)
+        for sid, chk in self._scan_checkbox_map.items():
+            chk.value = sid in self.compared_scan_ids
 
     def set_comparison(self, exp_ids: list[str]) -> None:
         """Set comparison set directly to a specific list of experiment IDs."""
@@ -469,9 +516,12 @@ class CatalogSidebar(param.Parameterized):
         self._update_selected_dataset_ids()
 
     def clear_comparison(self) -> None:
-        """Clear all experiments from comparison."""
+        """Clear all experiments (and sample-only XRD entries) from comparison."""
         self.compared_experiment_ids = []
+        self.compared_scan_ids = []
         for chk in self._checkbox_map.values():
+            chk.value = False
+        for chk in self._scan_checkbox_map.values():
             chk.value = False
         self._update_selected_dataset_ids()
 
@@ -502,6 +552,7 @@ class CatalogSidebar(param.Parameterized):
         """Re-render experiment rows grouped according to user preference."""
         self.tree_container.clear()
         self._checkbox_map.clear()
+        self._scan_checkbox_map.clear()
 
         if not self.catalog:
             self.tree_container.append(
@@ -553,8 +604,10 @@ class CatalogSidebar(param.Parameterized):
                 groups.setdefault(b, []).append(exp)
 
             scans_by_batch: dict[str, list[Any]] = {}
+            by_fold = {name.casefold(): name for name in groups}
             for scan in scans:
-                b = (scan.batch or "").strip() or "No batch"
+                b = scan_batch(scan) or "No batch"
+                b = by_fold.setdefault(b.casefold(), b)  # "b21" joins the group "B21"
                 scans_by_batch.setdefault(b, []).append(scan)
                 groups.setdefault(b, [])
 
@@ -837,8 +890,20 @@ class CatalogSidebar(param.Parameterized):
             margin=(0, 8, 0, 0), width=40, css_classes=["kabal-xrd-tag"],
         )  # fmt: skip
         content = pn.Column(label_btn, sub_btn, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"})
+        chk = pn.widgets.Checkbox(
+            value=scan.scan_id in self.compared_scan_ids, width=20, margin=(0, 8, 0, 0), visible=self.checkboxes_visible,
+            css_classes=["kabal-exp-checkbox", "kabal-xrd-checkbox"],
+        )  # fmt: skip
+        self._scan_checkbox_map[scan.scan_id] = chk
+
+        def on_chk(event: Any, sid=scan.scan_id) -> None:
+            if (sid in self.compared_scan_ids) == event.new:
+                return
+            run_busy(lambda: self.toggle_scan_comparison(sid, event.new), label="Updating the comparison…")
+
+        chk.param.watch(on_chk, "value")
         return pn.Row(
-            tag, content, sizing_mode="stretch_width",
+            chk, tag, content, sizing_mode="stretch_width",
             css_classes=["kabal-exp-row", "kabal-xrd-row"] + (["kabal-exp-row-active"] if is_active else []),
             styles={
                 "align-items": "center", "cursor": "pointer", "background": "#ede9fe" if is_active else "#f3f6f9", "border": "none",

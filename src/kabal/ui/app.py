@@ -198,6 +198,7 @@ class KabalApp:
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
+        self.sidebar.on_scan_comparison_changed = lambda ids: self.compare_view.set_selected_scans(ids)
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
@@ -1402,6 +1403,7 @@ class KabalApp:
             legacy_eids = comp_eids if comp_eids else ([self.editor.selected_id] if self.editor.selected_id else [])
             self._legacy_update(data_dataset_id=selected_ids[0] if selected_ids else None, compare_eids=legacy_eids)
             self.compare_view.set_selected_experiments(comp_eids)
+            self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
             self._save_current_session()
         except Exception as e:
             logger.exception("Error updating dataset selection")
