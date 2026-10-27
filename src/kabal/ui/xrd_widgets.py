@@ -10,7 +10,7 @@ from typing import Any
 
 import panel as pn
 
-from kabal.core.xrd.geometry import d_to_two_theta, q_to_two_theta
+from kabal.core.xrd.geometry import d_to_two_theta, q_to_two_theta, two_theta_to_d, two_theta_to_q
 from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.processing import BASELINE_METHODS, ProcessingParams
 from kabal.storage.xrd import XrdScan
@@ -21,14 +21,17 @@ DEFAULT_WINDOW_WIDTH = 10.0
 BASELINE_LABELS = {"None": "none", "Polynomial": "poly", "SNIP": "snip", "arPLS": "arpls"}
 NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen peak": "peak"}
 AXIS_OPTIONS = {"2θ": "2theta", "d (Å)": "d", "Q (Å⁻¹)": "Q"}
+#: unit of the window width for each x axis (the window itself is always stored in degrees 2θ)
+AXIS_UNITS = {"2theta": "°2θ", "d": "Å", "Q": "Å⁻¹"}
 
 
 class WindowNavigator:
-    """Window of ``width`` degrees 2θ with ◀ ▶ stepping, an editable width and a Full range button.
+    """Window with ◀ ▶ stepping, an editable width and a Full range button.
 
-    The window is always in degrees 2θ (whatever the x axis shows), ``None`` = the whole pattern. ``on_change`` is called after
-    the user changes it with a button or the width field; :meth:`set_from_axis` takes a zoom done in the plot (no callback,
-    the plot already shows it).
+    The window is stored in degrees 2θ (the spec and the figure functions use that), ``None`` = the whole pattern, but the width is
+    shown and typed in the unit of the x axis (°2θ, Å or Å⁻¹; :meth:`set_axis`): ◀ ▶ move by one width measured on that axis, and
+    ▶ always moves right on the plot (towards higher 2θ). ``on_change`` is called after the user changes it with a button or the width
+    field; :meth:`set_from_axis` takes a zoom done in the plot (no callback, the plot already shows it).
     """
 
     def __init__(self, on_change: Callable[[], None], width: float = DEFAULT_WINDOW_WIDTH) -> None:
@@ -36,6 +39,8 @@ class WindowNavigator:
         self._silent = False
         self.window: list[float] | None = None
         self.data_range: tuple[float, float] = (0.0, 180.0)
+        self.axis = "2theta"
+        self.wavelength: float | None = None  # Kα1 in Å, needed for the d and Q axes
         self.prev_btn = pn.widgets.Button(name="◀", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-prev"])
         self.next_btn = pn.widgets.Button(name="▶", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-next"])
         self.width_input = pn.widgets.FloatInput(
@@ -55,7 +60,52 @@ class WindowNavigator:
 
     @property
     def width(self) -> float:
+        """The typed width, in the unit of the x axis."""
         return float(self.width_input.value or DEFAULT_WINDOW_WIDTH)
+
+    # ---- axis conversion (the window itself stays in degrees 2θ)
+
+    def _x(self, tt: float) -> float:
+        tt = max(float(tt), 1e-6)
+        if self.axis == "2theta" or not self.wavelength:
+            return tt
+        fn = two_theta_to_d if self.axis == "d" else two_theta_to_q
+        return float(fn(tt, self.wavelength))
+
+    def _tt(self, x: float) -> float:
+        if self.axis == "2theta" or not self.wavelength:
+            return float(x)
+        fn = d_to_two_theta if self.axis == "d" else q_to_two_theta
+        return float(fn(float(x), self.wavelength))
+
+    def _advance(self, tt: float, width: float, direction: int) -> float:
+        """The 2θ reached by moving ``width`` (axis units) from ``tt`` towards higher (+1) or lower (-1) 2θ, kept inside the data range."""
+        lo, hi = self.data_range
+        if self.axis == "2theta" or not self.wavelength:
+            return tt + direction * width
+        sign = -1.0 if self.axis == "d" else 1.0  # d falls as 2θ rises, Q rises with it
+        x = self._x(tt) + sign * direction * width
+        out = self._tt(x) if x > 0 else math.nan
+        if math.isnan(out):  # beyond the sphere of reflection: stop at the end of the data
+            return hi if direction > 0 else lo
+        return min(max(out, lo), hi)
+
+    def set_axis(self, axis: str, wavelength: Wavelength | float | None) -> None:
+        """The x axis changed (or a scan with another wavelength was opened): width and label are shown in its unit."""
+        wl = wavelength.ka1 if isinstance(wavelength, Wavelength) and wavelength.known else (wavelength if isinstance(wavelength, float) else None)
+        if axis != "2theta" and not wl:
+            axis = "2theta"
+        self.axis, self.wavelength = axis, wl
+        self.width_input.name = f"Window width ({AXIS_UNITS[axis]})"
+        lo, hi = self.window if self.window is not None else (self.data_range[0], min(self.data_range[0] + DEFAULT_WINDOW_WIDTH, self.data_range[1]))
+        shown = abs(self._x(hi) - self._x(lo)) if axis != "2theta" else hi - lo
+        self._silent = True
+        try:
+            self.width_input.value = round(shown if shown > 0 else DEFAULT_WINDOW_WIDTH, 3)
+            self.width_input.step = 1.0 if axis == "2theta" else 0.1
+        finally:
+            self._silent = False
+        self._update_label()
 
     def set_range(self, lo: float, hi: float) -> None:
         """The 2θ extent of the data (steps stay inside it)."""
@@ -71,13 +121,17 @@ class WindowNavigator:
         a = min(max(self.window[0], lo), hi - w)
         self.window = [a, a + w]
 
+    def _axis_width(self) -> float:
+        assert self.window is not None
+        return abs(self._x(self.window[1]) - self._x(self.window[0])) if self.axis != "2theta" else self.window[1] - self.window[0]
+
     def _set(self, window: list[float] | None, notify: bool) -> None:
         self.window = window
         if window is not None:
             self._clamp()
             self._silent = True
             try:
-                self.width_input.value = round(self.window[1] - self.window[0], 3)  # type: ignore[index]
+                self.width_input.value = round(self._axis_width(), 3)
             finally:
                 self._silent = False
         self._update_label()
@@ -88,21 +142,24 @@ class WindowNavigator:
         lo, hi = self.data_range
         w = self.width
         if self.window is None:
-            start = lo if direction > 0 else hi - w
-            self._set([start, start + w], notify=True)
+            if direction > 0:
+                self._set([lo, self._advance(lo, w, +1)], notify=True)
+            else:
+                self._set([self._advance(hi, w, -1), hi], notify=True)
             return
-        cur_w = self.window[1] - self.window[0]
-        step = max(cur_w, 0.01)
-        start = self.window[0] + direction * step
-        self._set([start, start + cur_w], notify=True)
+        a, b = self.window
+        if direction > 0:
+            self._set([b, self._advance(b, self._axis_width(), +1)], notify=True)
+        else:
+            self._set([self._advance(a, self._axis_width(), -1), a], notify=True)
 
     def _width_changed(self, event: Any) -> None:
         if self._silent or event.new is None:
             return
-        w = max(float(event.new), 0.1)
+        w = max(float(event.new), 1e-3)
         lo, _hi = self.data_range
         start = self.window[0] if self.window is not None else lo
-        self._set([start, start + w], notify=True)
+        self._set([start, self._advance(start, w, +1)], notify=True)
 
     def set_from_axis(self, x_lo: float, x_hi: float, axis: str, wavelength: Wavelength | None) -> None:
         """A zoom done in the plot, given in axis units: convert to 2θ and remember it (no re-render)."""
@@ -120,7 +177,7 @@ class WindowNavigator:
         self.window = [lo, hi]
         self._silent = True
         try:
-            self.width_input.value = round(hi - lo, 3)
+            self.width_input.value = round(self._axis_width(), 3)
         finally:
             self._silent = False
         self._update_label()
@@ -130,8 +187,10 @@ class WindowNavigator:
         self._update_label()
 
     def _update_label(self) -> None:
-        lo, hi = self.data_range
-        text = f"{self.window[0]:.2f} – {self.window[1]:.2f}°" if self.window is not None else f"full range {lo:.1f} – {hi:.1f}°"
+        lo, hi = self.window if self.window is not None else self.data_range
+        a, b = (self._x(lo), self._x(hi)) if self.axis != "2theta" else (lo, hi)  # left to right on the plot (d reads high to low)
+        what = "" if self.window is not None else "full range "
+        text = f"{what}{a:.2f} – {b:.2f} {AXIS_UNITS[self.axis]}" if self.axis != "2theta" else f"{what}{a:.2f} – {b:.2f}°"
         self.label.object = f"<span>{html.escape(text)}</span>"
 
 

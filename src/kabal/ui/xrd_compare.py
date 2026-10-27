@@ -195,9 +195,18 @@ class XrdCompare:
 
     # --------------------------------------------------------------------------------------------------------- events
 
+    def _first_wavelength(self) -> Any:
+        svc = self.svc
+        for sid in self.scans.value:
+            scan = svc.store.get_scan(sid) if svc else None
+            if scan is not None and scan.has_wavelength:
+                return scan.wavelength
+        return None
+
     def _widget_changed(self, _event: Any) -> None:
         if self._silent or getattr(self.host, "_applying_spec", False):
             return
+        self.navigator.set_axis(self.axis.value, self._first_wavelength())  # the window width is shown in the unit of the x axis
         self._sync_boxes()
         self._changed()
 

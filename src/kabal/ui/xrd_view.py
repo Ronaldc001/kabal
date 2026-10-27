@@ -401,6 +401,7 @@ class XrdScanView:
         self.axis = self.axis_sel.value
         tt = svc.store.get_points(scan.scan_id)[0]
         self.navigator.set_range(float(tt[0]), float(tt[-1]))
+        self.navigator.set_axis(self.axis, scan.wavelength)
         self.export_pattern.filename = f"{scan.scan_id}_{scan.name}.csv".replace(" ", "_")
         self.pk_export.filename = f"{scan.scan_id}_{scan.name}_peaks.csv".replace(" ", "_")
         # processing controls
@@ -468,7 +469,7 @@ class XrdScanView:
             self.axis_sel.value = d.get("axis", "2theta") if self.axis_sel.options and d.get("axis", "2theta") in self.axis_sel.options.values() else "2theta"
             self.axis = self.axis_sel.value
             self.navigator.window = list(d["window"]) if d.get("window") else None
-            self.navigator._update_label()
+            self.navigator.set_axis(self.axis, self.scan.wavelength if self.scan else None)
             self.log_y.value = bool(d.get("log_y"))
             self.grid.value = bool(d.get("show_grid"))
             self.show_peaks.value = bool(d.get("show_peaks"))
@@ -540,6 +541,7 @@ class XrdScanView:
             return
         if event.obj is self.axis_sel:
             self.axis = self.axis_sel.value
+            self.navigator.set_axis(self.axis, self.scan.wavelength if self.scan else None)
         self._render_active()
 
     def _on_window_changed(self) -> None:
