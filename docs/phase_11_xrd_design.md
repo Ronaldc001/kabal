@@ -298,3 +298,95 @@ See the table at the end of this section (filled in as the steps were implemente
 | Stick bands | each reference phase gets its own band below the patterns (0.5 of the cascade spacing), in the phase colour, label outside the plot area; intensities scaled to the strongest line | |
 | Dashboard Edit of XRD panels | `xrd_pattern` opens the workspace of its experiment / sample with the panel's settings; the other kinds open Compare. Processing edited this way belongs to the panel; "Set as scan default" stores it in the scan | Update panel writes the current plot back |
 | Obsolete files | `ui/xrd_workspace.py`, `ui/xrd_import.py`, `ui/xrd_series_views.py` are no longer used by the app | not deleted (rule 11); delete them after review |
+
+
+---
+
+# Phase 11c — XRD feedback round (from screenshots of Phase 11b)
+
+Fixes and the processing flow the user asked for after trying 11b. Same principles: XRD is a technique, processing is stored with the
+scan and derived on read, every default is conservative and user-adjustable.
+
+## 11c.1 Bugs
+
+| # | Problem | Decision |
+|---|---|---|
+| A1 | `…_Dischargeat_-0p13V` read as +0.13 V | A potential token keeps its sign: `-0p13V` and `m0p13V` are −0.13 V. A "-" counts as a sign only when it starts a token; glued to letters (`LI-3p05V`) it is a separator, so that stays +3.05 V. `+` is accepted too. |
+| A2 | Scherrer sizes shown with K = 1.98 and instrumental FWHM 0 | K defaults to **0.9** (editable). No size is computed or shown unless the instrumental FWHM is **> 0** (typed, or fitted from a standard scan). 0 means "not known". |
+| A3 | XRD scans under "No batch" although the file name has B21 | A scan is listed under the stored batch, else the batch read from its file-name tokens (pending, amber), else the batch parsed from the source file name, else "No batch". Group names are compared case-insensitively ("b21" joins "B21"). A scan attaches to an experiment only by batch + cell; otherwise it is a sample entry inside the batch group. |
+| A4 | Window width in °2θ whatever the axis | The navigator shows and edits the width in the unit of the x axis (°2θ, Å, Å⁻¹). The window itself stays in degrees 2θ (spec, figures). ◀ ▶ move by one width measured on that axis; ▶ always moves right on the plot. |
+| A5 | No check box on XRD library entries | Sample-only entries have a check box (Compare mode). With nothing else ticked they are shown as the XRD cascade. Experiments with XRD are compared through their experiment. |
+| A6 | Experiment view of an XRD-only entry showed cycling cards | A plot card is shown only when there is data for it: no cycling data → no Profile / dQ/dV / Capacity / Retention cards; no EIS → no EIS card; nothing at all → one line "This experiment has no data to plot yet". Compare plots the experiments that have data for the chosen plot and names the others in the note above the plot. |
+
+## 11c.2 Workspace flow (Experiment → XRD card → Expand)
+
+* **Scan selector** at the top of the workspace (only when the experiment has several scans); every tab works on the selected scan.
+* **Tabs: Pattern | Processing | Peaks | Phases.**
+  * *Pattern*: a **Raw | Processed | Both** toggle (default Processed), peak markers.
+  * *Processing*: the scan's ACTIVE processing, in titled sections: Instrument & background (holder / capillary background, Kα2),
+    Baseline (with the comparison plot of polynomial / SNIP / arPLS and "Use …" buttons), Smoothing, Normalisation. It is stored with the
+    scan as soon as it changes (the stored points never change).
+  * *Peaks* and *Phases*: a **Data: Processed | Raw** selector (default Processed). Peaks: detection (prominence, distance, counting
+    test k), fitting, Scherrer. Phases: the reference-phase list and the matching.
+* **Active line** above the tabs, always visible: `Active: SNIP 60 it. · Kα2 off` (baseline and Kα2 always; background, smoothing and
+  normalisation only when on). While a dashboard panel is edited it reads `Panel processing: …`.
+* **☆** captures what the visible tab shows with everything needed to draw it again: scan, data (raw / processed), the full processing,
+  window, axis and the peak settings (`analysis.data`; `display.show_raw` for Both; the Peaks tab adds `show_fits`, `fit_window`,
+  `fit_mode`). A test compares the dashboard figure with the live one trace by trace.
+
+## 11c.3 Compare (XRD plot types)
+
+* **No baseline tools in Compare.** Every scan is drawn with its own *active* (stored) processing. The only per-scan choice is
+  **Processed | Raw**, in a list under the scan selector. "Normalise patterns to" (maximum by default / area / none / as processed in each
+  scan) is a *display* choice that puts the patterns on one scale; the window applies to all patterns at once.
+* Plot types, in dropdown order: **XRD cascade** (optional reference sticks below), **XRD overlay**, **XRD vs state of charge**
+  ("Ex-situ XRD at selected states of charge"), **XRD heatmap vs potential** (ordered by E, scans without E left out with a note,
+  normalisation required), **XRD difference** (every other scan minus a chosen reference, e.g. the pristine one, on one scale, each with a
+  zero line), **XRD reflection tracking** (position and d, FWHM and area against the potential, joined in the order of the potential)
+  and **XRD operando** only when a compared experiment has an XRD scan whose time lies inside its cycling data.
+* A comparison panel carries the processing of each scan at the time it was made (`analysis.scan_processing`, `analysis.raw_scans`;
+  `display.normalise`), so the panel keeps looking the same when a scan's processing changes later. Panels made before 11c (one
+  `processing` for all scans, no `display.normalise`) draw as before. Editing such a panel in Compare shows each scan's current active
+  processing and says so when it differs from the panel's.
+
+## 11c.4 Controls
+
+* **Titled sections** (small caps title, hairline, subtle background, spacing) in the workspace tabs and in Compare.
+* **Debounce:** numeric inputs recompute ~400 ms after the last change (`ui/debounce.py`); meanwhile a small "updating…" badge shows next
+  to the plot (the Compare view puts it above the figure). The full-screen busy overlay is not used for these changes. Selects and check
+  boxes act at once. In tests the delay is 0 (synchronous).
+* **Reference phases (N)** section in the Phases tab: search box, a scrollable list (~10 rows visible, then it scrolls), "Add to library"
+  and "Remove ticked". Phases that match the scan are marked ● in the list and shaded in the candidate table; ticked phases always stay
+  listed while searching.
+
+## 11c.5 Pending decisions of the previous round
+
+* E1 approved: `ui/xrd_workspace.py`, `ui/xrd_import.py`, `ui/xrd_series_views.py` deleted.
+* E2: "XRD operando" appears in Compare only when the compared experiments have XRD scans with timestamps inside the cycling time range
+  (`XrdService.time_in_cycling`). Reflection tracking covers peak tracking.
+* E3: the Library's Technique options are derived from the techniques present in the project (`CatalogManager.technique_inventory`):
+  GCPL/MB, PEIS (or GEIS / EIS), CV, OCV, XRD, only those that exist. A technique that disappears is dropped from the filter.
+
+## 11c.6 Defaults chosen without the user
+
+| Topic | Default | How to change |
+|---|---|---|
+| Pattern data | Processed | Raw / Both toggle |
+| Peaks / Phases data | Processed | Data selector of each tab |
+| Raw data in Peaks | no baseline, so the counting test (height above baseline > k·√counts) sees the background as height; peaks are found on the raw counts | switch to Processed |
+| Peak settings of the Pattern tab and of the Peaks tab | separate fields (the Pattern tab marks peaks for display, the Peaks tab detects and fits); the ☆ takes the ones of the visible tab | |
+| Compare normalisation | Maximum (new panels store it in `display.normalise`); old panels: as processed | "Normalise patterns to" |
+| Compare raw scans | none; the toggle is per scan and not stored in the project (a panel stores it) | per-scan toggle |
+| Difference reference | the first chosen scan | "Reference scan" selector |
+| Difference scale | maximum-normalised unless changed; the reference is interpolated onto each scan's 2θ points; scans with different wavelengths are refused | |
+| Reflection tracking start | the strongest point of the first scan; window 1°, max. shift 0.3°, may be missing in 2 scans; x = potential | fields in the section |
+| Reflection tracking order | the points are joined in the order of the potential (the tracking itself runs in the chosen scan order) | |
+| Heatmap order | rows sorted by potential | |
+| Operando in Compare | y = time, voltage profile shown | fields in the section |
+| Debounce | 400 ms (`ui/debounce.DELAY_S`) | |
+| Phases list height | 290 px (about ten rows) | |
+| Matched phase mark | a phase that matches at least 50 % of its strong peaks gets ● | |
+| Scan row label in Compare | scan name + potential (the experiment is in the tooltip) | |
+| Technique labels | GCPL/MB, PEIS (only PEIS measured), GEIS, EIS (both), CV, OCV, XRD | `core/techniques.filter_options` |
+| Sample scans in Compare | ticking one with nothing else ticked switches Compare to the XRD cascade; the ticked entries are not saved in the session | |
+| Edit of a Compare panel | a panel made with other processing than the scans have now is reported in the edit box; the panel keeps its own until updated | |
