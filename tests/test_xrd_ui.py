@@ -589,3 +589,17 @@ def test_a_sample_only_entry_shows_no_cycling_cards(app: KabalApp) -> None:
     ev.set_active_experiment("EXP-0001")
     app._open_xrd_scan(_by_name(app, "precursor"))
     assert not ev._grid_flex.visible and ev._sample_pane.visible and ev.active_experiment_id is None
+
+
+def test_compare_plots_what_has_data_and_lists_the_experiments_without(app: KabalApp) -> None:
+    """A6 (Compare): an experiment without cycling data is not plotted and is named in a note."""
+    app.catalog.create_experiment(experiment_id="EXP-0003", name="Cell C", batch="B23", cell_id="XX1")
+    XrdStore(app.catalog).add_scan(_scan("only", 28.4, seed=11), batch="B23", scan_type="ex-situ", experiment_id="EXP-0003")
+    app.mode_switch.value = "Compare"
+    cv = app.compare_view
+    cv.set_selected_experiments(["EXP-0002", "EXP-0003"])
+    assert len(cv._without_data()) == 1 and "XX1" in cv._without_data()[0]
+    assert cv._exclusion_banner.visible and "No cycling data, not plotted" in cv._exclusion_banner.object
+    assert "XX1" in cv._exclusion_banner.object
+    cv.set_selected_experiments(["EXP-0002"])
+    assert not cv._without_data()

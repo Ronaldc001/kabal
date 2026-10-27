@@ -1522,18 +1522,33 @@ class CompareView:
             cache_kind=cache_kind, cache_ctx=self._fig_ctx,
         )  # fmt: skip
 
-    def _update_exclusion_banner(self, excluded_names: list[str]) -> None:
-        """Update exclusion banner warning when experiments are skipped."""
-        if not excluded_names:
+    def _without_data(self) -> list[str]:
+        """Names of the compared experiments that have no data for the chosen plot (cycling, or EIS spectra): they are not drawn."""
+        if not self.catalog or not self.selected_experiment_ids:
+            return []
+        need = "eis" if self.active_one_plot_type in EIS_ONE_PLOT_TYPES else "cycling"
+        try:
+            keys = self.catalog.experiment_technique_keys()
+        except Exception:  # noqa: BLE001 - a note must never break the plot
+            logger.exception("Could not derive the technique keys")
+            return []
+        return [self._format_experiment_name(self.catalog.get_experiment(e), e) for e in self.selected_experiment_ids if need not in keys.get(e, [])]
+
+    def _update_exclusion_banner(self, excluded_names: list[str], no_data: list[str] | None = None) -> None:
+        """Update exclusion banner warning when experiments are skipped (no mass for the display, or no data for the plot)."""
+        parts = []
+        if excluded_names:
+            names_str = ", ".join(f"<b>{name}</b>" for name in excluded_names)
+            parts.append(f"⚠️ <b>Excluded from {self.capacity_mode} display:</b> {names_str}.")
+        if no_data:
+            what = "EIS" if self.active_one_plot_type in EIS_ONE_PLOT_TYPES else "cycling"
+            parts.append(f"ℹ️ <b>No {what} data, not plotted:</b> " + ", ".join(f"<b>{name}</b>" for name in no_data) + ".")
+        if not parts:
             self._exclusion_banner.visible = False
             return
-
-        names_str = ", ".join(f"<b>{name}</b>" for name in excluded_names)
         self._exclusion_banner.object = (
-            f"<div style='background:#fffbeb; border:1px solid #fde68a; border-radius:6px; "
-            f"padding:8px 12px; color:#92400e; font-size:0.85rem;'>"
-            f"⚠️ <b>Excluded from {self.capacity_mode} display:</b> {names_str}."
-            f"</div>"
+            "<div style='background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:8px 12px; color:#92400e; font-size:0.85rem;'>"
+            + "<br>".join(parts) + "</div>"
         )
         self._exclusion_banner.visible = True
 
@@ -1730,7 +1745,7 @@ class CompareView:
             excluded,
         ) = self._prepare_experiment_data()
 
-        self._update_exclusion_banner(excluded)
+        self._update_exclusion_banner(excluded, self._without_data())
         self._update_unconfirmed_mass_summary()
         ref_el = self._get_common_reference_electrode()
 
