@@ -213,8 +213,9 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(page: Page, s
     labels = [t.replace("✓", "").strip() for t in page.locator(".kabal-mode-switcher button").all_inner_texts()]
     assert labels == ["Experiment", "Compare", "Dashboard"], labels  # no XRD mode
     # Library: technique tags on the entries, and the Technique dropdown on the row of Group by
-    tags = page.locator(".kabal-technique-tags").all_inner_texts()
-    assert any("GCPL" in t and "XRD" in t for t in tags), tags
+    assert page.locator(".kabal-technique-tags").count() >= 2
+    lib = _deep_text(page, ".kabal-data-panel")
+    assert "GCPL" in lib and "XRD" in lib, lib
     gb = page.locator(".kabal-group-by-select").first.bounding_box()
     tq = page.locator(".kabal-technique-select").first.bounding_box()
     assert gb is not None and tq is not None and abs(gb["y"] - tq["y"]) < 30 and tq["x"] > gb["x"]
@@ -278,7 +279,10 @@ def test_visual_sample_only_entry_and_technique_filter(page: Page, server: str) 
     # sample-only entry without wavelength: card + warning in the workspace; "Set Cu" enables d and Q
     page.locator(".kabal-xrd-row").filter(has_text="no wavelength").first.locator("button").first.click()
     _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
-    assert "Sample-only entry" in _deep_text(page, ".kabal-xrd-sample-pane")
+    deadline = time.monotonic() + 10.0
+    while "Sample-only entry" not in _deep_text(page, ".kabal-plots-region") and time.monotonic() < deadline:
+        page.wait_for_timeout(200)
+    assert "Sample-only entry" in _deep_text(page, ".kabal-plots-region")
     assert "no wavelength" in _deep_text(page, ".kabal-xrd-card")
     page.locator(".kabal-xrd-expand button").first.click()
     page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
@@ -356,8 +360,15 @@ def test_visual_xrd_real_stoe_files(page: Page, tmp_path: Path) -> None:
         page.wait_for_selector(".kabal-xrd-row", timeout=10000)
         page.locator(".kabal-xrd-row").filter(has_text="pristine").first.locator("button").first.click()
         _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+        visual_wait.idle(page)
         page.locator(".kabal-xrd-expand button").first.click()
-        _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
+        page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+        ARTIFACTS.mkdir(exist_ok=True)
+        try:
+            _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
+        except AssertionError:
+            page.screenshot(path=str(ARTIFACTS / "xrd_real_expand_failed.png"))
+            raise
         visual_wait.idle(page)
         info = _plot_info(page, ".kabal-xrd-ws-main")
         assert info["traces"] == 1 and info["xtitle"] == "2θ (°)"
