@@ -36,3 +36,18 @@ def test_controls_clamp_the_order_and_report_changed_params() -> None:
     pc._debounce.cancel()
     pc._apply()
     assert got and got[-1].smooth_window == 7 and got[-1].smooth_order == 5
+
+
+def test_xrd_only_summary_shows_sample_info_not_cycling_fields() -> None:
+    from types import SimpleNamespace
+
+    from kabal.ui.experiment_view import ExperimentView
+
+    scans = [
+        SimpleNamespace(scan_type="pristine", radiation="Cu", acquired_at="2026-10-05T15:49:00"),
+        SimpleNamespace(scan_type="post-mortem", radiation="Cu", acquired_at="2026-10-07T10:00:00"),
+    ]
+    html_text = ExperimentView._xrd_summary_html({"batch": "B21"}, scans)
+    for needle in ("B21", "XRD scans", "Cu", "2026-10-05 – 2026-10-07", "Pristine"):
+        assert needle in html_text
+    assert "Missing mass" not in html_text and "Active mass" not in html_text

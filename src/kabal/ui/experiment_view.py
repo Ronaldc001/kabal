@@ -976,7 +976,9 @@ class ExperimentView:
         first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
 
         # 4. Render Summary Card
-        self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate, first_q_nom)
+        has_cycling_data = df is not None and not df.empty and "voltage_V" in df.columns
+        xrd_only = has_xrd and not has_cycling_data and not self.eis_spectra
+        self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate, first_q_nom, xrd_scans=list(self._xrd.scans) if xrd_only else None)
 
         # 5. Render Plots (a card is shown only when there is data for it: no cycling data, no cycling cards)
         self._render_all_plots(df, exp)
@@ -1091,6 +1093,37 @@ class ExperimentView:
 
         return None, unit_str, "—", None
 
+    @staticmethod
+    def _xrd_summary_html(exp: dict[str, Any], scans: list[Any]) -> str:
+        """Sample information of an XRD-only experiment: batch, scan type(s), number of scans, radiation and dates."""
+        import html as _html
+
+        from kabal.core.xrd.model import SCAN_TYPE_LABELS
+
+        types = sorted({SCAN_TYPE_LABELS.get(sc.scan_type, str(sc.scan_type).replace("-", " ").capitalize()) for sc in scans})
+        rads = sorted({str(sc.radiation) for sc in scans if sc.radiation and sc.radiation != "unknown"})
+        dates = sorted(str(sc.acquired_at)[:10] for sc in scans if sc.acquired_at)
+        if not dates:
+            date_txt = "—"
+        elif dates[0] == dates[-1]:
+            date_txt = dates[0]
+        else:
+            date_txt = f"{dates[0]} – {dates[-1]}"
+        items = [
+            ("Batch", str(exp.get("batch") or "—")),
+            ("Sample type", ", ".join(types) or "—"),
+            ("XRD scans", str(len(scans))),
+            ("Radiation", ", ".join(rads) or "—"),
+            ("Scan dates", date_txt),
+        ]
+        cell = "display: flex; flex-direction: column; gap: 4px;"
+        cells = "".join(
+            f"<div style='{cell}'><span style='font-size: 13px; color: #5b5e64;'>{_html.escape(k)}</span>"
+            f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 16px; font-weight: 500; color: #1c1d1f;\">{_html.escape(v)}</span></div>"
+            for k, v in items
+        )
+        return f"<div class='kabal-xrd-summary-grid' style='display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px; min-width: 480px;'>{cells}</div>"
+
     def _render_summary_card(
         self,
         exp: dict[str, Any],
@@ -1098,8 +1131,12 @@ class ExperimentView:
         first_q_unit: str,
         computed_c_rate: str = "—",
         first_q_nom_mAh: float | None = None,
+        xrd_scans: list[Any] | None = None,
     ) -> None:
-        """Render the top summary card matching Clean Laboratory mockup."""
+        """Render the top summary card matching Clean Laboratory mockup.
+
+        ``xrd_scans`` is given for an experiment that has XRD scans only: the card then shows sample information instead of cycling fields.
+        """
         clean_label = format_experiment_row_label(exp)
         start_date = exp.get("start_date") or "—"
         c_rate = exp.get("nominal_c_rate") or exp.get("c_rate") or (computed_c_rate if computed_c_rate != "—" else None) or "—"
@@ -1292,15 +1329,18 @@ class ExperimentView:
             margin=0,
         )
 
+        if xrd_scans is not None:
+            metrics_col = pn.pane.HTML(self._xrd_summary_html(exp, xrd_scans), margin=0, css_classes=["kabal-xrd-summary"])
+
         unconfirmed_updates: dict[str, Any] = {}
-        if mass_g is not None and mass_g > 0 and not mass_conf:
+        if xrd_scans is None and mass_g is not None and mass_g > 0 and not mass_conf:
             unconfirmed_updates["active_mass_confirmed"] = True
-        if area_cm2 is not None and area_cm2 > 0 and not area_conf:
+        if xrd_scans is None and area_cm2 is not None and area_cm2 > 0 and not area_conf:
             unconfirmed_updates["area_confirmed"] = True
-        if theo_cap is not None and theo_cap > 0 and not theo_conf:
+        if xrd_scans is None and theo_cap is not None and theo_cap > 0 and not theo_conf:
             unconfirmed_updates["theoretical_capacity_confirmed"] = True
         nom_cap = exp.get("nominal_capacity_mAh")
-        if nom_cap is not None and nom_cap > 0 and not bool(exp.get("nominal_capacity_confirmed")):
+        if xrd_scans is None and nom_cap is not None and nom_cap > 0 and not bool(exp.get("nominal_capacity_confirmed")):
             unconfirmed_updates["nominal_capacity_confirmed"] = True
 
         actions_list: list[pn.viewable.Viewable] = [edit_btn]

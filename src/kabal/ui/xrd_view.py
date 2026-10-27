@@ -231,6 +231,7 @@ class XrdScanView:
         self._build_pattern_tab()
         self._build_processing_tab()
         self._build_peaks_tab()
+        self.prominence, self.min_dist = self.pk_prom, self.pk_dist  # detection settings live in Peaks only; "Mark peaks" uses them
         self._build_phases_tab()
         self.tabs = pn.Tabs(
             ("Pattern", self.pattern_tab), ("Processing", self.processing_tab), ("Peaks", self.peaks_tab), ("Phases", self.phases_tab),
@@ -324,9 +325,7 @@ class XrdScanView:
             name="Show", options=PATTERN_VIEWS, value="processed", button_type="default", margin=(0, 0, 4, 0), css_classes=["kabal-xrd-pattern-view"],
         )  # fmt: skip
         self.show_peaks = pn.widgets.Checkbox(name="Mark peaks", value=False, margin=(8, 6, 0, 6), css_classes=["kabal-xrd-showpeaks"])
-        self.prominence = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=2.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
-        self.min_dist = pn.widgets.FloatInput(name="Min. distance (°)", value=xr.DEFAULT_PEAK_MIN_DISTANCE, start=0.01, end=20.0, step=0.05, width=130, margin=(0, 6))
-        for wd in (self.pat_view, self.show_peaks, self.prominence, self.min_dist):
+        for wd in (self.pat_view, self.show_peaks):
             wd.param.watch(self._display_changed, "value")
         self.pattern_plot = plot_pane()
         self.pattern_plot.param.watch(self._relayout, "relayout_data")
@@ -334,7 +333,7 @@ class XrdScanView:
         self.pattern_tab = pn.Column(
             section_card(
                 "Pattern", pn.FlexBox(pn.Column(pn.pane.HTML("<span style='font-size:12px; color:#475569;'>Data</span>", margin=0), self.pat_view, margin=0),
-                                      self.show_peaks, self.prominence, self.min_dist, margin=0, align_items="flex-end"),
+                                      self.show_peaks, margin=0, align_items="flex-end"),
                 css="kabal-xrd-sec-pattern",
             ),
             self._plot_head("Pattern"), self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0,
