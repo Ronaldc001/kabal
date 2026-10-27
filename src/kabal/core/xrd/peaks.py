@@ -12,6 +12,8 @@ from kabal.core.xrd.model import Wavelength, require_wavelength
 
 #: A fitted area below this many times its own 1σ uncertainty is flagged ``low_significance`` (probably noise).
 LOW_SIGNIFICANCE = 3.0
+#: Default noise floor of the detection (prominence at least this many times the robust noise level).
+NOISE_SIGMAS = 5.0
 FWHM_TO_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 PEAK_FIT_MODES = ("window", "peak")
 
@@ -37,14 +39,26 @@ class DetectedPeak:
     index: int
 
 
+def robust_noise(y: np.ndarray) -> float:
+    """White-noise standard deviation of ``y`` from its second differences (median absolute deviation; peaks and a smooth
+    background hardly contribute): 1.4826 x MAD(y[i-1] - 2 y[i] + y[i+1]) / sqrt(6)."""
+    yy = np.asarray(y, dtype=float)
+    if yy.size < 5:
+        return 0.0
+    d2 = yy[2:] - 2.0 * yy[1:-1] + yy[:-2]
+    return float(1.4826 * np.median(np.abs(d2 - np.median(d2))) / np.sqrt(6.0))
+
+
 def detect_peaks(
     two_theta: np.ndarray,
     y: np.ndarray,
     prominence_rel: float = 0.01,
     min_distance_deg: float = 0.2,
     min_height: float | None = None,
+    noise_sigmas: float = NOISE_SIGMAS,
 ) -> list[DetectedPeak]:
-    """Local maxima whose prominence is at least ``prominence_rel`` x (max - min) of ``y`` and that are
+    """Local maxima whose prominence is at least ``prominence_rel`` x (max - min) of ``y`` and ``noise_sigmas`` x the robust noise
+    level (from the second differences, so a low-count pattern does not fill with noise bumps), and that are
     ``min_distance_deg`` apart (the higher one wins). Detection runs on a lightly smoothed copy; reported heights are ``y``'s."""
     tt = np.asarray(two_theta, dtype=float)
     yy = np.asarray(y, dtype=float)
@@ -58,7 +72,8 @@ def detect_peaks(
     win = min(win, (yy.size - 1) | 1)
     smooth = savgol_filter(yy, win, 2) if win >= 5 and win < yy.size else yy
     distance = max(1, round(min_distance_deg / step))
-    kwargs = {"prominence": prominence_rel * span, "distance": distance}
+    noise = robust_noise(yy)
+    kwargs = {"prominence": max(prominence_rel * span, noise_sigmas * noise), "distance": distance}
     if min_height is not None:
         kwargs["height"] = min_height
     idx, props = find_peaks(smooth, **kwargs)

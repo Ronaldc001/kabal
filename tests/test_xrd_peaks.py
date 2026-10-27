@@ -108,3 +108,15 @@ def test_a_fit_on_pure_noise_is_flagged_low_significance_and_real_peaks_are_not(
     flat = rng.poisson(100.0, x.size).astype(float)
     noise = pk.fit_peaks(x, flat, [35.0], window_deg=1.0, sigma=np.sqrt(np.maximum(flat, 1.0)))[0]
     assert "low_significance" in noise.flags
+
+
+def test_the_noise_floor_keeps_a_low_count_pattern_free_of_noise_bumps() -> None:
+    x, y, _ = synthetic_pattern([(28.4, 0.12, 0.5, 60.0), (47.3, 0.15, 0.5, 40.0)], (40.0, 0.0, 0.0), 10.0, 70.0, 0.015)
+    counts = np.random.default_rng(21).poisson(y).astype(float)
+    sigma = pk.robust_noise(counts)
+    assert sigma == pytest.approx(np.sqrt(40.0), rel=0.15)  # Poisson noise of the background level
+    loose = pk.detect_peaks(x, counts, prominence_rel=0.01, min_distance_deg=0.3, noise_sigmas=0.0)
+    floored = pk.detect_peaks(x, counts, prominence_rel=0.01, min_distance_deg=0.3)
+    assert len(loose) > 10  # without a noise floor the noise bumps of a 1 % threshold are found
+    assert [round(p.two_theta, 1) for p in floored] == [28.4, 47.3]
+    assert all(p.prominence >= pk.NOISE_SIGMAS * sigma * 0.99 for p in floored)
