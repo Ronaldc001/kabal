@@ -36,5 +36,6 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
+Phase 11 (XRD) was built in one unattended run and awaits review: see `docs/xrd_run_report.md` and `docs/phase_11_xrd_design.md`. Schema v11 is taken by XRD, so Phase 8d moves to v12.
 Next: Phase 8d — Create Figure studio (Figure styles, style editor, real-size preview, generic export sizes, multi-panel export).
 

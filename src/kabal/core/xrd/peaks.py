@@ -10,6 +10,8 @@ from scipy.signal import find_peaks, peak_widths, savgol_filter
 
 from kabal.core.xrd.model import Wavelength, require_wavelength
 
+#: A fitted area below this many times its own 1σ uncertainty is flagged ``low_significance`` (probably noise).
+LOW_SIGNIFICANCE = 3.0
 FWHM_TO_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 PEAK_FIT_MODES = ("window", "peak")
 
@@ -191,6 +193,8 @@ def fit_peaks(
                 flags.append("eta_at_bound")
             if fwhm >= window_deg * 0.95:
                 flags.append("fwhm_at_window")
+            if not (np.isfinite(e[3]) and e[3] > 0 and area / e[3] >= LOW_SIGNIFICANCE):
+                flags.append("low_significance")
             out.append(
                 PeakFit(
                     float(pos), float(fwhm), float(eta), float(area),

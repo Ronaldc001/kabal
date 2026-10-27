@@ -223,8 +223,13 @@ def build_baseline_figure(
     show_grid: bool = False,
     legend_position: str = "auto",
     max_points: int = DEFAULT_MAX_POINTS,
+    clip_to_baselines: bool = False,
 ) -> go.Figure:
-    """Comparison view: the pattern with several baselines overlaid (top) and the residual of each below."""
+    """Comparison view: the pattern with several baselines overlaid (top) and the residual of each below.
+
+    ``clip_to_baselines`` cuts the top panel just above the baselines (and the background level of the pattern) so that their
+    differences are visible; the peaks run off the top.
+    """
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.66, 0.34])
     rng = axis_range(window, axis, wavelength)
     tt, yy = _visible_slice(two_theta, y, window)
@@ -247,6 +252,12 @@ def build_baseline_figure(
     apply_plotly_publication_theme(fig, show_grid)
     fig.add_hline(y=0, line={"color": "#94a3b8", "width": 1, "dash": "dot"}, row=2, col=1)
     yr = _y_range(top, False)
+    if clip_to_baselines and len(top) > 1:
+        base_vals = np.concatenate(top[1:])  # the visible values of every baseline (top[0] is the pattern)
+        lo = min(float(np.percentile(top[0], 5)), float(base_vals.min()))
+        hi = max(float(np.percentile(top[0], 90)), float(base_vals.max()))
+        span = max(hi - lo, 1e-9)
+        yr = [lo - 0.15 * span, hi + 0.35 * span]
     if yr is not None:
         fig.update_yaxes(range=yr, row=1, col=1)
     yr2 = _y_range(bottom, False) if bottom else None
@@ -363,7 +374,7 @@ def build_operando_figure(
     fig.add_trace(
         go.Heatmap(
             x=grid[m], y=y_values, z=z[:, m], colorscale="Viridis", colorbar={"title": {"text": ztitle, "side": "right"}, "len": 0.9,
-                                                                                "x": 0.745 if has_right else 1.02, "thickness": 12},
+                                                                                "x": 1.02, "thickness": 12},
             hovertemplate="2θ %{x:.3f}<br>" + y_title + " %{y:.3g}<br>%{z:.3g}<extra></extra>",
         ),
         row=1, col=1,
@@ -388,7 +399,7 @@ def build_operando_figure(
     if has_right:
         fig.update_xaxes(title_text="Voltage (V)", row=1, col=2)
     fig.update_yaxes(title_text=y_title, row=1, col=1)
-    fig.update_layout(uirevision=f"{UIREVISION}-op", margin={"l": 70, "r": 70 if not has_right else 30, "t": 30, "b": 55})
+    fig.update_layout(uirevision=f"{UIREVISION}-op", margin={"l": 70, "r": 110, "t": 30, "b": 55})
     return fig
 
 

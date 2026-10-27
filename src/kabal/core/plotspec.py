@@ -262,7 +262,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_pattern": {
         **_XRD_VIEW,
         "show_peaks": _f("bool", False),
-        "peak_prominence": _f("float", 0.01, lo=0.0, hi=1.0),
+        "peak_prominence": _f("float", 0.02, lo=0.0, hi=1.0),
         "peak_min_distance": _f("float", 0.2, lo=0.0, hi=20.0),
         "references": _f("strlist", []),
         "show_raw": _f("bool", False),

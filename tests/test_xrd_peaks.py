@@ -98,3 +98,13 @@ def test_instrument_fwhm_from_a_standard_scan() -> None:
     x, y, _ = synthetic_pattern([(28.44, 0.08, 0.5, 1000.0), (47.3, 0.09, 0.5, 600.0)], (20.0, 0.0, 0.0))
     assert pk.instrument_fwhm_from_standard(x, y, near=28.0) == pytest.approx(0.08, rel=0.03)
     assert pk.instrument_fwhm_from_standard(x, y, near=47.0) == pytest.approx(0.09, rel=0.03)
+
+
+def test_a_fit_on_pure_noise_is_flagged_low_significance_and_real_peaks_are_not() -> None:
+    x, counts, sigma = _noisy()
+    real = pk.fit_peaks(x, counts, [28.44], window_deg=1.5, sigma=sigma)[0]
+    assert "low_significance" not in real.flags
+    rng = np.random.default_rng(11)
+    flat = rng.poisson(100.0, x.size).astype(float)
+    noise = pk.fit_peaks(x, flat, [35.0], window_deg=1.0, sigma=np.sqrt(np.maximum(flat, 1.0)))[0]
+    assert "low_significance" in noise.flags

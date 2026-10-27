@@ -118,7 +118,8 @@ def peak_table_html(fits: list[pk.PeakFit], wl: Wavelength, scherrer: tuple[floa
         ]  # fmt: skip
         if scherrer is not None:
             cells.insert(4, size)
-        rows.append("<tr>" + "".join(f"<td style='padding:3px 8px; text-align:right;'>{c}</td>" for c in cells) + "</tr>")
+        grey = " color:#94a3b8;" if "low_significance" in f.flags else ""
+        rows.append("<tr>" + "".join(f"<td style='padding:3px 8px; text-align:right;{grey}'>{c}</td>" for c in cells) + "</tr>")
     th = "".join(f"<th style='padding:3px 8px; text-align:right; border-bottom:1px solid #cbd5e1;'>{h}</th>" for h in head)
     return (
         "<table class='kabal-xrd-peak-table' style='border-collapse:collapse; font-size:12.5px;'>"
@@ -171,9 +172,9 @@ class XrdScanView:
         self.star.widget.margin = (18, 6, 0, 6)
         for w in (self.axis_sel, self.log_y, self.grid):
             w.param.watch(self._display_changed, "value")
-        self.toolbar = pn.Row(
+        self.toolbar = pn.FlexBox(
             self.axis_sel, self.log_y, self.grid, self.navigator.row, self.export_pattern, self.star.widget,
-            margin=(0, 0, 4, 0), css_classes=["kabal-xrd-toolbar"],
+            margin=(0, 0, 4, 0), css_classes=["kabal-xrd-toolbar"], align_items="flex-end", sizing_mode="stretch_width",
         )  # fmt: skip
 
         # processing
@@ -237,7 +238,7 @@ class XrdScanView:
     def _build_pattern_tab(self) -> None:
         self.show_peaks = pn.widgets.Checkbox(name="Mark peaks", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-showpeaks"])
         self.show_raw = pn.widgets.Checkbox(name="Show unprocessed", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-showraw"])
-        self.prominence = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=1.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
+        self.prominence = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=2.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
         self.min_dist = pn.widgets.FloatInput(name="Min. distance (°)", value=xr.DEFAULT_PEAK_MIN_DISTANCE, start=0.01, end=20.0, step=0.05, width=130, margin=(0, 6))
         for wd in (self.show_peaks, self.show_raw, self.prominence, self.min_dist):
             wd.param.watch(self._display_changed, "value")
@@ -245,7 +246,7 @@ class XrdScanView:
         self.pattern_plot.param.watch(self._relayout, "relayout_data")
         self.pattern_notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"])
         self.pattern_tab = pn.Column(
-            pn.Row(self.show_peaks, self.prominence, self.min_dist, self.show_raw, margin=0), self.pattern_plot, self.pattern_notes,
+            pn.FlexBox(self.show_peaks, self.prominence, self.min_dist, self.show_raw, margin=0, align_items="flex-end"), self.pattern_plot, self.pattern_notes,
             sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
@@ -257,7 +258,8 @@ class XrdScanView:
         self.bl_snip_iter = pn.widgets.IntInput(name="Iterations", value=60, start=1, end=2000, width=100, margin=(0, 6))
         self.bl_arpls_lam = pn.widgets.FloatInput(name="λ", value=1e5, start=1e-6, width=100, margin=(0, 6))
         self.bl_arpls_ratio = pn.widgets.FloatInput(name="ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=90, margin=(0, 6))
-        for wd in (self.bl_use_poly, self.bl_use_snip, self.bl_use_arpls, self.bl_poly_order, self.bl_snip_iter, self.bl_arpls_lam, self.bl_arpls_ratio):
+        self.bl_full_height = pn.widgets.Checkbox(name="Show full peak height", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-bl-full"])
+        for wd in (self.bl_use_poly, self.bl_use_snip, self.bl_use_arpls, self.bl_poly_order, self.bl_snip_iter, self.bl_arpls_lam, self.bl_arpls_ratio, self.bl_full_height):
             wd.param.watch(self._display_changed, "value")
         self.bl_apply_poly = pn.widgets.Button(name="Use polynomial", width=130, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-poly"])
         self.bl_apply_snip = pn.widgets.Button(name="Use SNIP", width=100, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-use-snip"])
@@ -268,13 +270,14 @@ class XrdScanView:
         self.baseline_plot = plot_pane(PLOT_HEIGHT + 60)
         self.baseline_notes = pn.pane.HTML("", margin=0)
         self.baseline_tab = pn.Column(
-            pn.Row(self.bl_use_poly, self.bl_poly_order, self.bl_apply_poly, self.bl_use_snip, self.bl_snip_iter, self.bl_apply_snip,
-                   self.bl_use_arpls, self.bl_arpls_lam, self.bl_arpls_ratio, self.bl_apply_arpls, margin=0, css_classes=["kabal-xrd-bl-controls"]),
+            pn.FlexBox(self.bl_use_poly, self.bl_poly_order, self.bl_apply_poly, self.bl_use_snip, self.bl_snip_iter, self.bl_apply_snip,
+                       self.bl_use_arpls, self.bl_arpls_lam, self.bl_arpls_ratio, self.bl_apply_arpls, self.bl_full_height, margin=0,
+                       css_classes=["kabal-xrd-bl-controls"], align_items="flex-end"),
             self.baseline_plot, self.baseline_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
     def _build_peaks_tab(self) -> None:
-        self.pk_prom = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=1.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
+        self.pk_prom = pn.widgets.FloatInput(name="Min. prominence (% of range)", value=2.0, start=0.01, end=100.0, step=0.5, width=190, margin=(0, 6))
         self.pk_dist = pn.widgets.FloatInput(name="Min. distance (°)", value=xr.DEFAULT_PEAK_MIN_DISTANCE, start=0.01, end=20.0, step=0.05, width=130, margin=(0, 6))
         self.pk_window = pn.widgets.FloatInput(name="Fit window (°)", value=xr.DEFAULT_FIT_WINDOW, start=0.1, end=20.0, step=0.1, width=110, margin=(0, 6))
         self.pk_mode = pn.widgets.Select(name="Fit", options=FIT_MODES, value="window", width=250, margin=(0, 6))
@@ -291,8 +294,8 @@ class XrdScanView:
         self.peaks_table = pn.pane.HTML("", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-peaks-table"])
         self.peaks_notes = pn.pane.HTML("", margin=0)
         self.peaks_tab = pn.Column(
-            pn.Row(self.pk_prom, self.pk_dist, self.pk_window, self.pk_mode, self.pk_export, margin=0),
-            pn.Row(self.pk_k, self.pk_inst, self.pk_std, self.pk_std_btn, margin=0),
+            pn.FlexBox(self.pk_prom, self.pk_dist, self.pk_window, self.pk_mode, self.pk_export, margin=0, align_items="flex-end"),
+            pn.FlexBox(self.pk_k, self.pk_inst, self.pk_std, self.pk_std_btn, margin=0, align_items="flex-end"),
             self.peaks_plot, self.peaks_table, self.peaks_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
@@ -317,8 +320,9 @@ class XrdScanView:
                 "<div style='font-size:12px; color:#64748b;'>Candidates are ranked by the fraction of their strong reference peaks that coincide with a "
                 "fitted/detected peak of this scan. A high score is a hint to check, not an identification.</div>", margin=(0, 6, 4, 6),
             ),
-            pn.Row(self.ph_refs, pn.Column(pn.Row(self.ph_mode, self.ph_tol, self.ph_strong, margin=0),
-                                           pn.Row(self.ph_file, self.ph_name, self.ph_add, self.ph_del, margin=0), self.ph_info, margin=0), margin=0),
+            pn.FlexBox(self.ph_refs, pn.Column(pn.FlexBox(self.ph_mode, self.ph_tol, self.ph_strong, margin=0, align_items="flex-end"),
+                                               pn.FlexBox(self.ph_file, self.ph_name, self.ph_add, self.ph_del, margin=0, align_items="flex-end"),
+                                               self.ph_info, margin=0), margin=0),
             self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
@@ -494,7 +498,7 @@ class XrdScanView:
     def _render_pattern(self) -> None:
         out = xr.figure_pattern(
             self.svc, self.scan_id, self.processing, self.axis, self.navigator.window, bool(self.log_y.value), bool(self.show_peaks.value),
-            float(self.prominence.value or 1.0) / 100.0, float(self.min_dist.value or xr.DEFAULT_PEAK_MIN_DISTANCE), [], bool(self.show_raw.value),
+            float(self.prominence.value or 2.0) / 100.0, float(self.min_dist.value or xr.DEFAULT_PEAK_MIN_DISTANCE), [], bool(self.show_raw.value),
             bool(self.grid.value),
         )  # fmt: skip
         self.pattern_plot.object = out.figure
@@ -519,7 +523,8 @@ class XrdScanView:
             (("Polynomial", cands["Polynomial"], self.bl_use_poly.value), ("SNIP", cands["SNIP"], self.bl_use_snip.value),
              ("arPLS", cands["arPLS"], self.bl_use_arpls.value)) if use
         }  # fmt: skip
-        out = xr.figure_baseline(self.svc, self.scan_id, self.processing, chosen, self.axis, self.navigator.window, bool(self.grid.value))
+        out = xr.figure_baseline(self.svc, self.scan_id, self.processing, chosen, self.axis, self.navigator.window, bool(self.grid.value),
+                                 bool(self.bl_full_height.value))
         self.baseline_plot.object = out.figure
         self.baseline_notes.object = notes_html(out.notes)
 
@@ -534,7 +539,7 @@ class XrdScanView:
         assert scan is not None
         self.pk_k.disabled = self.pk_inst.disabled = self.pk_std.disabled = self.pk_std_btn.disabled = not scan.has_wavelength
         out = xr.figure_peaks(
-            self.svc, self.scan_id, self.processing, float(self.pk_prom.value or 1.0) / 100.0, float(self.pk_dist.value or 0.2),
+            self.svc, self.scan_id, self.processing, float(self.pk_prom.value or 2.0) / 100.0, float(self.pk_dist.value or 0.2),
             float(self.pk_window.value or 1.0), self.pk_mode.value, self.axis, self.navigator.window, bool(self.grid.value),
         )  # fmt: skip
         self.fits = out.fits
@@ -561,7 +566,7 @@ class XrdScanView:
         refs = self._selected_refs()
         out = xr.figure_pattern(
             self.svc, self.scan_id, self.processing, self.axis, self.navigator.window, bool(self.log_y.value), True,
-            float(self.prominence.value or 1.0) / 100.0, float(self.min_dist.value or 0.2), refs, False, bool(self.grid.value),
+            float(self.prominence.value or 2.0) / 100.0, float(self.min_dist.value or 0.2), refs, False, bool(self.grid.value),
         )  # fmt: skip
         self.phases_plot.object = out.figure
         rows = self._rank_candidates(out.peaks)
@@ -613,7 +618,7 @@ class XrdScanView:
         display: dict[str, Any] = {
             "axis": self.axis, "window": self.navigator.window, "log_y": bool(self.log_y.value), "show_grid": bool(self.grid.value),
             "show_peaks": bool(self.show_peaks.value) or tab in ("Peaks", "Phases"),
-            "peak_prominence": float(self.prominence.value or 1.0) / 100.0, "peak_min_distance": float(self.min_dist.value or 0.2),
+            "peak_prominence": float(self.prominence.value or 2.0) / 100.0, "peak_min_distance": float(self.min_dist.value or 0.2),
             "references": self._selected_refs() if tab == "Phases" else [], "show_raw": bool(self.show_raw.value),
         }  # fmt: skip
         try:

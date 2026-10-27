@@ -192,6 +192,12 @@ def _no_page_scroll(page: Page) -> None:
     assert sw <= iw + 1, f"horizontal page scroll: {sw} > {iw}"
 
 
+def _no_clipped_content(page: Page) -> None:
+    """The XRD workspace hides horizontal overflow, so content wider than its box would be cut off silently: it must not exist."""
+    sw, cw = page.locator(".kabal-xrd-workspace").first.evaluate("el => [el.scrollWidth, el.clientWidth]")
+    assert sw <= cw + 1, f"XRD workspace content is {sw}px wide in a {cw}px box (clipped)"
+
+
 def _open_scan(page: Page, name: str) -> None:
     rows = page.locator(".kabal-xrd-row")
     _wait_count(page, ".kabal-xrd-row", 1)
@@ -237,22 +243,26 @@ def test_visual_xrd_library_scan_view_tabs_and_navigator(page: Page, server: str
     visual_wait.idle(page, start_timeout_ms=500)
 
     # axes: d is reversed (large d on the left)
-    page.locator(".kabal-xrd-axis select").first.select_option("d")
+    page.locator(".kabal-xrd-axis select").first.select_option(label="d (Å)")
     visual_wait.idle(page, start_timeout_ms=500)
     assert _plot_info(page, ".kabal-xrd-scan-view")["xtitle"] == "d (Å)"
-    page.locator(".kabal-xrd-axis select").first.select_option("2theta")
+    page.locator(".kabal-xrd-axis select").first.select_option(label="2θ")
     visual_wait.idle(page, start_timeout_ms=500)
 
     # tabs
+    _no_clipped_content(page)
     _tab(page, "Baseline")
     assert _plot_info(page, ".kabal-xrd-scan-view")["traces"] == 1 + 3 + 3
+    _no_clipped_content(page)
     page.screenshot(path=str(ARTIFACTS / f"xrd_baseline_{size[0]}.png"), full_page=True)
     _tab(page, "Peaks")
     _wait_count(page, ".kabal-xrd-peak-table", 1)
     assert "FWHM" in _deep_text(page, ".kabal-xrd-peaks-table")
+    _no_clipped_content(page)
     page.screenshot(path=str(ARTIFACTS / f"xrd_peaks_{size[0]}.png"), full_page=True)
     _tab(page, "Phases")
     assert "not an identification" in _deep_text(page, ".kabal-xrd-scan-view") or "Candidates are ranked" in _deep_text(page, ".kabal-xrd-scan-view")
+    _no_clipped_content(page)
     page.screenshot(path=str(ARTIFACTS / f"xrd_phases_{size[0]}.png"), full_page=True)
     _no_page_scroll(page)
 
@@ -284,7 +294,7 @@ def test_visual_xrd_compare_cascade_and_operando(page: Page, server: str) -> Non
     ARTIFACTS.mkdir(exist_ok=True)
     info = _plot_info(page, ".kabal-xrd-compare-view")
     assert info["traces"] == 5
-    labels = page.locator(".kabal-xrd-compare-view .js-plotly-plot .annotation-text").all_inner_texts()
+    labels = page.locator(".kabal-xrd-compare-view .js-plotly-plot .annotation-text").evaluate_all("els => els.map(e => e.textContent)")
     assert sorted(labels) == ["op1", "op2", "op3", "op4", "op5"], labels
     # the labels sit outside the plot area (to the right of the axes)
     plot_right = page.locator(".kabal-xrd-compare-view .js-plotly-plot .nsewdrag").first.bounding_box()

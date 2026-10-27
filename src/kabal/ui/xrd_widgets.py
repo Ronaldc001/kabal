@@ -36,8 +36,8 @@ class WindowNavigator:
         self._silent = False
         self.window: list[float] | None = None
         self.data_range: tuple[float, float] = (0.0, 180.0)
-        self.prev_btn = pn.widgets.Button(name="◀", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-prev"], description="Previous window")
-        self.next_btn = pn.widgets.Button(name="▶", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-next"], description="Next window")
+        self.prev_btn = pn.widgets.Button(name="◀", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-prev"])
+        self.next_btn = pn.widgets.Button(name="▶", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-next"])
         self.width_input = pn.widgets.FloatInput(
             name="Window width (°2θ)", value=width, start=0.1, end=180.0, step=1.0, width=130, margin=(0, 6), css_classes=["kabal-xrd-win-width"]
         )

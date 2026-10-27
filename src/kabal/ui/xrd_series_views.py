@@ -55,7 +55,8 @@ class XrdCompareView:
             width=350, margin=(0, 12, 0, 0),
         )  # fmt: skip
         main = pn.Column(
-            pn.Row(self.navigator.row, self.star.widget, margin=(0, 0, 4, 0)), self.empty, self.plot, self.notes, sizing_mode="stretch_width", margin=0
+            pn.FlexBox(self.navigator.row, self.star.widget, margin=(0, 0, 4, 0), align_items="flex-end"), self.empty, self.plot, self.notes,
+            sizing_mode="stretch_width", margin=0
         )
         self._panel = pn.Row(side, main, sizing_mode="stretch_width", margin=(8, 12), css_classes=["kabal-xrd-compare-view"])
 
@@ -192,9 +193,9 @@ class XrdOperandoView:
             width=350, margin=(0, 12, 0, 0),
         )  # fmt: skip
         main = pn.Column(
-            pn.Row(self.navigator.row, self.star_map.widget, margin=(0, 0, 4, 0)), self.map_empty, self.map_plot, self.map_notes,
+            pn.FlexBox(self.navigator.row, self.star_map.widget, margin=(0, 0, 4, 0), align_items="flex-end"), self.map_empty, self.map_plot, self.map_notes,
             pn.pane.HTML("<div style='font-weight:600; color:#1f3a5f; margin-top:14px;'>Reflection tracking</div>", margin=0),
-            pn.Row(self.center, self.t_window, self.t_gate, self.t_gap, self.t_x, self.t_btn, self.star_track.widget, margin=0),
+            pn.FlexBox(self.center, self.t_window, self.t_gate, self.t_gap, self.t_x, self.t_btn, self.star_track.widget, margin=0, align_items="flex-end"),
             self.track_plot, self.track_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
         self._panel = pn.Row(side, main, sizing_mode="stretch_width", margin=(8, 12), css_classes=["kabal-xrd-operando-view"])

@@ -35,7 +35,7 @@ KIND_LABELS = {
     "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking",
 }  # fmt: skip
 #: Per-field defaults of the displayed things the views and the dashboard share.
-DEFAULT_PEAK_PROMINENCE = 0.01
+DEFAULT_PEAK_PROMINENCE = 0.02
 DEFAULT_PEAK_MIN_DISTANCE = 0.2
 DEFAULT_FIT_WINDOW = 1.0
 
@@ -155,12 +155,13 @@ def figure_baseline(
     axis: str = "2theta",
     window: list[float] | None = None,
     show_grid: bool = False,
+    full_height: bool = False,
 ) -> FigureOut:
-    return _guard(_figure_baseline, svc, scan_id, processing, candidates, axis, window, show_grid)
+    return _guard(_figure_baseline, svc, scan_id, processing, candidates, axis, window, show_grid, full_height)
 
 
 def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams, candidates: dict[str, ProcessingParams], axis: str,
-                     window: list[float] | None, show_grid: bool) -> FigureOut:  # fmt: skip
+                     window: list[float] | None, show_grid: bool, full_height: bool) -> FigureOut:  # fmt: skip
     from kabal.core.xrd.processing import baseline_comparison
 
     scan = svc.store.require_scan(scan_id)
@@ -171,8 +172,12 @@ def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams
     stage = replace(processing, baseline="none", smooth=False, normalise="none")
     res = svc.pattern(scan_id, stage)
     comp = baseline_comparison(res.two_theta, res.after_ka2, candidates)
-    fig = xp.build_baseline_figure(res.two_theta, res.after_ka2, comp, axis, window, scan.wavelength if scan.has_wavelength else None, show_grid)
-    return FigureOut(fig, list(res.notes), axis)
+    fig = xp.build_baseline_figure(res.two_theta, res.after_ka2, comp, axis, window, scan.wavelength if scan.has_wavelength else None, show_grid,
+                                   clip_to_baselines=not full_height)
+    notes = list(res.notes)
+    if not full_height:
+        notes.append("The top panel is cut off just above the baselines so that they can be compared; tick “Show full peak height” to see the peaks.")
+    return FigureOut(fig, notes, axis)
 
 
 # -------------------------------------------------------------------------------------------------------------- peaks

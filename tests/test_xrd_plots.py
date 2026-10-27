@@ -147,3 +147,13 @@ def test_message_figure_and_match_table() -> None:
     m = ph.match_phase([28.44], st, (10, 70), 0.1)
     rows = xp.match_table_rows([m])
     assert rows[0]["Matched"] == "1 / 1" and rows[0]["Result"].startswith("candidate")
+
+
+def test_baseline_figure_is_clipped_to_the_baselines_unless_the_full_height_is_asked() -> None:
+    tr = _trace()
+    bl = {"poly": (np.full_like(tr.y, 50.0), tr.y - 50.0), "snip": (np.full_like(tr.y, 52.0), tr.y - 52.0)}
+    clipped = xp.build_baseline_figure(tr.two_theta, tr.y, bl, wavelength=CU, clip_to_baselines=True)
+    full = xp.build_baseline_figure(tr.two_theta, tr.y, bl, wavelength=CU, clip_to_baselines=False)
+    assert clipped.layout.yaxis.range[1] < 0.25 * float(tr.y.max())  # the baselines (about 50 counts) fill the panel, the peaks run off it
+    assert full.layout.yaxis.range[1] > float(tr.y.max())
+    assert clipped.layout.yaxis.range[0] < 50.0 < clipped.layout.yaxis.range[1]
