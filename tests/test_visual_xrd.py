@@ -1,12 +1,15 @@
-"""Phase 11 visual tests: the XRD mode in a real browser (Library rows, scan view tabs, window navigator, compare, operando, dashboard).
+"""Phase 11b visual tests: XRD as a technique of the experiment, in a real browser.
 
-Every claim is read from the DOM / the Plotly figure; screenshots go to ``test-artifacts/`` (xrd_*.png).
+Library tags and the Technique dropdown, the XRD card and its workspace in the Experiment view, sample-only entries, Compare (cascade with
+sticks, ex-situ XRD at selected states of charge, heatmap) and dashboard panels. Every claim is read from the DOM / the Plotly figure;
+screenshots go to ``test-artifacts/`` (xrd_*.png).
 """
 
 from __future__ import annotations
 
 import _thread
 import contextlib
+import hashlib
 import socket
 import threading
 import time
@@ -18,7 +21,7 @@ import numpy as np
 import pandas as pd
 import panel as pn
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page
 
 from kabal.core.xrd.formats import parse_xrd_file
 from kabal.core.xrd.model import ParsedScan, Wavelength
@@ -37,6 +40,7 @@ pytestmark = [pytest.mark.visual]
 ARTIFACTS = Path("test-artifacts")
 CU = Wavelength.from_radiation("Cu", "file")
 SIZES = [(1903, 960), (1280, 720)]
+POTS = [2.4, 2.8, 3.2, 3.6]
 
 
 def _free_port() -> int:
@@ -81,44 +85,43 @@ def _stop(server: Any) -> None:
             server.join(timeout=3.0)
 
 
-def _scan(name: str, pos: float, stamp: str | None, seed: int, wl: Wavelength | None = CU) -> ParsedScan:
+def _scan(name: str, pos: float, seed: int, wl: Wavelength | None = CU) -> ParsedScan:
     x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0), (56.1, 0.18, 0.5, 150.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
     counts = np.random.default_rng(seed).poisson(y).astype(float)
     return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=wl if wl is not None else Wavelength(), format="ascii",
-                      source_filename=f"{name}.xy", file_hash=f"vh{seed}", acquired_at=stamp)  # fmt: skip
+                      source_filename=f"{name}.xy", file_hash=f"vh{seed}")  # fmt: skip
 
 
-def _project(tmp_path: Path, name: str, with_scans: bool = True, with_dashboard: bool = False) -> Path:
+def _project(tmp_path: Path, name: str, with_dashboard: bool = False) -> Path:
     db_file = tmp_path / name
     db = ProjectDatabase.create_new(db_file)
     cat = CatalogManager(db)
-    cat.con.execute(
-        "INSERT INTO datasets (dataset_id, name, source_filename, technique, header_extra_json, tags, created_at, updated_at) "
-        "VALUES ('cyc1', 'c', 'c.mpr', 'cycling', ?, 'user', '2026-01-01', '2026-01-01')",
-        ['{"acquisition_started_on": "09/22/2026 17:36:55.466"}'],
-    )
-    cat.create_experiment(experiment_id="EXP-0001", name="Cell A", batch="B21", cell_id="ZQ6")
-    cat.link_dataset_to_experiment("EXP-0001", "cyc1", sequence_order=1)
-    t = np.arange(0, 10801, 60.0)
-    cat.store_timeseries("cyc1", pd.DataFrame({"time_s": t, "voltage_V": 2.0 + 0.8 * np.sin(t / 3400.0), "current_A": 1e-3, "step_index": 1,
-                                               "step_type": "cc_charge", "half_cycle": 1, "cycle": 1, "temperature_C": 25.0}))  # fmt: skip
-    if with_scans:
-        svc = XrdService(cat)
-        svc.store.add_scan(_scan("precursor", 28.40, None, 1), batch="B21", scan_type="reference")
-        svc.store.add_scan(_scan("pristine", 28.45, "2026-09-22T17:30:00", 2), batch="B21", sample_name="ZQ6", scan_type="pristine")
-        svc.store.add_scan(_scan("no wavelength", 28.50, None, 3, wl=Wavelength()), scan_type="ex-situ")
-        for i, pos in enumerate([28.40, 28.50, 28.60, 28.70, 28.80]):
-            stamp = f"2026-09-22T{17 + (40 + i * 20) // 60}:{(40 + i * 20) % 60:02d}:00"
-            svc.store.add_scan(_scan(f"op{i + 1}", pos, stamp, 10 + i), batch="OP", scan_type="operando", experiment_id="EXP-0001")
-        if with_dashboard:
-            ids = [s.scan_id for s in svc.store.list_scans(batch="OP")]
-            store = DashboardStore(cat)
-            d = store.create_dashboard("XRD board")
-            store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_pattern", ids[:1], ProcessingParams(baseline="snip"), {"axis": "d", "show_peaks": True}), w=1, h=1)
-            store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_cascade", ids, ProcessingParams(normalise="max"), {}), w=1, h=1)
-            store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_operando", ids, ProcessingParams(), {}), w=2, h=2)
-            store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_peak_track", ids, ProcessingParams(), {}, {"tracking": {"center": 28.4, "window_deg": 1.0, "gate_deg": 0.3, "max_gap": 2}}), w=2, h=2)
-            store.set_last_dashboard_id(d.dashboard_id)
+    for ds, exp in (("cyc1", "EXP-0001"), ("cyc2", "EXP-0002")):
+        cat.con.execute(
+            "INSERT INTO datasets (dataset_id, name, source_filename, technique, header_extra_json, tags, created_at, updated_at) "
+            "VALUES (?, ?, 'c.mpr', 'cycling', '{}', 'user', '2026-01-01', '2026-01-01')", [ds, ds],
+        )  # fmt: skip
+        cat.create_experiment(experiment_id=exp, name=f"Cell {exp[-1]}", batch="B21" if exp.endswith("1") else "B22", cell_id="ZQ6" if exp.endswith("1") else "XCL08")
+        cat.link_dataset_to_experiment(exp, ds, sequence_order=1)
+        t = np.arange(0, 7201, 60.0)
+        cat.store_timeseries(ds, pd.DataFrame({"time_s": t, "voltage_V": 2.0 + 2.0 * t / 7200.0, "current_A": 1e-3, "capacity_Ah": 1e-3 * t / 3600.0,
+                                               "step_index": 1, "step_type": "cc_charge", "half_cycle": 1, "cycle": 1, "temperature_C": 25.0}))  # fmt: skip
+    svc = XrdService(cat)
+    svc.store.add_scan(_scan("precursor", 28.40, 1), batch="B21", scan_type="reference")  # sample-only
+    svc.store.add_scan(_scan("no wavelength", 28.50, 3, wl=Wavelength()), scan_type="ex-situ")  # sample-only, no wavelength
+    ids = []
+    for i, (e, pos) in enumerate(zip(POTS, (28.40, 28.50, 28.60, 28.70), strict=True)):
+        ids.append(svc.store.add_scan(_scan(f"state{i + 1}", pos, 10 + i), batch="B21", sample_name="ZQ6", scan_type="ex-situ", experiment_id="EXP-0001", potential_V=e).scan_id)
+    text = "d,I\n3.1356,100\n1.9201,55\n"
+    ref = svc.store.add_reference("Si list", "peaklist", text, "si.csv", hashlib.sha256(text.encode()).hexdigest()).ref_id
+    if with_dashboard:
+        store = DashboardStore(cat)
+        d = store.create_dashboard("XRD board")
+        prof = {"profile": {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}}
+        store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_soc", ids, ProcessingParams(normalise="max", baseline="snip"), {"references": [ref]}, prof), w=2, h=2)
+        store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_heatmap", ids, ProcessingParams(), {}, {"heatmap": {"normalise": "area", "ref_two_theta": None, "range": None}}), w=1, h=1)
+        store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_cascade", ids, ProcessingParams(normalise="max"), {"references": [ref]}), w=1, h=1)
+        store.set_last_dashboard_id(d.dashboard_id)
     db.close()
     return db_file
 
@@ -126,15 +129,6 @@ def _project(tmp_path: Path, name: str, with_scans: bool = True, with_dashboard:
 @pytest.fixture()
 def server(tmp_path: Path) -> Generator[str, None, None]:
     srv, url = _serve(_project(tmp_path, "xrd.batdb"))
-    try:
-        yield url
-    finally:
-        _stop(srv)
-
-
-@pytest.fixture()
-def server_empty(tmp_path: Path) -> Generator[str, None, None]:
-    srv, url = _serve(_project(tmp_path, "empty.batdb", with_scans=False))
     try:
         yield url
     finally:
@@ -182,7 +176,9 @@ def _plot_info(page: Page, container: str, index: int = 0) -> dict[str, Any]:
         page.locator(f"{container} .js-plotly-plot").nth(index).evaluate(
             """gd => ({traces: gd.data.length, xr: gd.layout.xaxis && gd.layout.xaxis.range ? gd.layout.xaxis.range.slice() : null,
                       xtitle: gd.layout.xaxis && gd.layout.xaxis.title ? gd.layout.xaxis.title.text : null,
-                      types: gd.data.map(d => d.type), w: gd.getBoundingClientRect().width, h: gd.getBoundingClientRect().height})"""
+                      types: gd.data.map(d => d.type), names: gd.data.map(d => d.name),
+                      annotations: (gd.layout.annotations || []).map(a => a.text),
+                      w: gd.getBoundingClientRect().width, h: gd.getBoundingClientRect().height})"""
         )
     )
 
@@ -192,18 +188,17 @@ def _no_page_scroll(page: Page) -> None:
     assert sw <= iw + 1, f"horizontal page scroll: {sw} > {iw}"
 
 
-def _no_clipped_content(page: Page) -> None:
-    """The XRD workspace hides horizontal overflow, so content wider than its box would be cut off silently: it must not exist."""
-    sw, cw = page.locator(".kabal-xrd-workspace").first.evaluate("el => [el.scrollWidth, el.clientWidth]")
+def _no_clipped_workspace(page: Page) -> None:
+    """The workspace hides horizontal overflow, so content wider than its box would be cut off silently: it must not exist."""
+    sw, cw = page.locator(".kabal-xrd-ws-main").first.evaluate("el => [el.scrollWidth, el.clientWidth]")
     assert sw <= cw + 1, f"XRD workspace content is {sw}px wide in a {cw}px box (clipped)"
+    sw2, cw2 = page.locator(".kabal-xrd-ws-side").first.evaluate("el => [el.scrollWidth, el.clientWidth]")
+    assert sw2 <= cw2 + 1, f"XRD side panel content is {sw2}px wide in a {cw2}px box (clipped)"
 
 
-def _open_scan(page: Page, name: str) -> None:
-    rows = page.locator(".kabal-xrd-row")
-    _wait_count(page, ".kabal-xrd-row", 1)
-    rows.filter(has_text=name).first.locator("button").first.click()
-    page.wait_for_selector(".kabal-xrd-scan-view", timeout=10000)
-    _wait_count(page, ".kabal-xrd-scan-view .js-plotly-plot", 1)
+def _open_experiment(page: Page) -> None:
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text="ZQ6").first.locator("button").first.click()
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
     visual_wait.idle(page)
 
 
@@ -213,110 +208,123 @@ def _tab(page: Page, name: str) -> None:
 
 
 @pytest.mark.parametrize("size", SIZES, ids=["1903", "1280"])
-def test_visual_xrd_library_scan_view_tabs_and_navigator(page: Page, server: str, size: tuple[int, int]) -> None:
+def test_visual_library_tags_technique_dropdown_card_and_workspace(page: Page, server: str, size: tuple[int, int]) -> None:
     _open_app(page, server, size)
     labels = [t.replace("✓", "").strip() for t in page.locator(".kabal-mode-switcher button").all_inner_texts()]
-    assert labels == ["Experiment", "Compare", "Dashboard", "XRD"], labels
-    # Library: the scans are listed under their batch with the XRD tag
-    _wait_count(page, ".kabal-xrd-row", 8)
-    assert page.locator(".kabal-xrd-tag").count() >= 8
-    assert "pristine" in _deep_text(page, ".kabal-data-panel") and "Batch: B21" in _deep_text(page, ".kabal-data-panel")
-    _open_scan(page, "pristine")
+    assert labels == ["Experiment", "Compare", "Dashboard"], labels  # no XRD mode
+    # Library: technique tags on the entries, and the Technique dropdown on the row of Group by
+    tags = page.locator(".kabal-technique-tags").all_inner_texts()
+    assert any("GCPL" in t and "XRD" in t for t in tags), tags
+    gb = page.locator(".kabal-group-by-select").first.bounding_box()
+    tq = page.locator(".kabal-technique-select").first.bounding_box()
+    assert gb is not None and tq is not None and abs(gb["y"] - tq["y"]) < 30 and tq["x"] > gb["x"]
+    # sample-only entries are rows of their own; the scans linked to the experiment are not
+    assert page.locator(".kabal-xrd-row").count() == 2
     ARTIFACTS.mkdir(exist_ok=True)
-    assert page.locator(".kabal-mode-switcher button:has-text('XRD')").first.get_attribute("class") is not None
-    assert "pristine" in _deep_text(page, ".kabal-xrd-header") and "Cu Kα1" in _deep_text(page, ".kabal-xrd-header")
-    info = _plot_info(page, ".kabal-xrd-scan-view")
-    assert info["traces"] == 1 and info["xtitle"] == "2θ (°)" and info["w"] > 500 and info["h"] > 300
-    _no_page_scroll(page)
-    page.screenshot(path=str(ARTIFACTS / f"xrd_pattern_{size[0]}.png"), full_page=True)
-
-    # window navigator: ▶ moves by the width (10°), the plot follows, the label says so
+    page.screenshot(path=str(ARTIFACTS / f"xrd_library_tags_{size[0]}.png"))
+    # the experiment shows an XRD card (cascade of its four scans) ...
+    _open_experiment(page)
+    info = _plot_info(page, ".kabal-xrd-card")
+    assert info["traces"] == 4 and info["w"] > 300 and info["h"] > 200
+    assert "X-ray diffraction" in _deep_text(page, ".kabal-xrd-card")
+    page.screenshot(path=str(ARTIFACTS / f"xrd_card_{size[0]}.png"), full_page=True)
+    # ... and Expand opens the workspace with the four tabs, the 10° navigator and the axes
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
+    visual_wait.idle(page)
+    text = _deep_text(page, ".kabal-xrd-ws-main")
+    assert all(t in text for t in ("Pattern", "Baseline", "Peaks", "Phases")) and "full range" in text
+    assert _plot_info(page, ".kabal-xrd-ws-main")["xtitle"] == "2θ (°)"
     page.locator(".kabal-xrd-win-next button").first.click()
     visual_wait.idle(page, start_timeout_ms=500)
-    assert "20.00 – 30.00" in _deep_text(page, ".kabal-xrd-win-label")
-    assert _plot_info(page, ".kabal-xrd-scan-view")["xr"] == [20.0, 30.0]
-    page.locator(".kabal-xrd-win-next button").first.click()
-    visual_wait.idle(page, start_timeout_ms=500)
-    assert _plot_info(page, ".kabal-xrd-scan-view")["xr"] == [30.0, 40.0]
-    page.screenshot(path=str(ARTIFACTS / f"xrd_pattern_window_{size[0]}.png"))
+    assert _plot_info(page, ".kabal-xrd-ws-main")["xr"] == [20.0, 30.0]
     page.locator(".kabal-xrd-win-full button").first.click()
     visual_wait.idle(page, start_timeout_ms=500)
-
-    # axes: d is reversed (large d on the left)
     page.locator(".kabal-xrd-axis select").first.select_option(label="d (Å)")
     visual_wait.idle(page, start_timeout_ms=500)
-    assert _plot_info(page, ".kabal-xrd-scan-view")["xtitle"] == "d (Å)"
+    assert _plot_info(page, ".kabal-xrd-ws-main")["xtitle"] == "d (Å)"
     page.locator(".kabal-xrd-axis select").first.select_option(label="2θ")
     visual_wait.idle(page, start_timeout_ms=500)
-
-    # tabs
-    _no_clipped_content(page)
+    _no_clipped_workspace(page)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_pattern_{size[0]}.png"), full_page=True)
     _tab(page, "Baseline")
-    assert _plot_info(page, ".kabal-xrd-scan-view")["traces"] == 1 + 3 + 3
-    _no_clipped_content(page)
-    page.screenshot(path=str(ARTIFACTS / f"xrd_baseline_{size[0]}.png"), full_page=True)
+    assert _plot_info(page, ".kabal-xrd-ws-main")["traces"] == 1 + 3 + 3
+    _no_clipped_workspace(page)
     _tab(page, "Peaks")
     _wait_count(page, ".kabal-xrd-peak-table", 1)
     assert "FWHM" in _deep_text(page, ".kabal-xrd-peaks-table")
-    _no_clipped_content(page)
-    page.screenshot(path=str(ARTIFACTS / f"xrd_peaks_{size[0]}.png"), full_page=True)
+    assert "counting-statistics test" in _deep_text(page, ".kabal-xrd-ws-main")
+    _no_clipped_workspace(page)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_workspace_peaks_{size[0]}.png"), full_page=True)
     _tab(page, "Phases")
-    assert "not an identification" in _deep_text(page, ".kabal-xrd-scan-view") or "Candidates are ranked" in _deep_text(page, ".kabal-xrd-scan-view")
-    _no_clipped_content(page)
-    page.screenshot(path=str(ARTIFACTS / f"xrd_phases_{size[0]}.png"), full_page=True)
+    assert "Candidates are ranked" in _deep_text(page, ".kabal-xrd-ws-main")
+    _no_clipped_workspace(page)
     _no_page_scroll(page)
+    page.locator(".kabal-expanded-close-btn button").first.click()
+    page.wait_for_selector(".kabal-xrd-card", timeout=10000)
 
 
-def test_visual_xrd_scan_without_wavelength_shows_the_warning_and_set_cu_fixes_it(page: Page, server: str) -> None:
+def test_visual_sample_only_entry_and_technique_filter(page: Page, server: str) -> None:
     _open_app(page, server)
-    _open_scan(page, "no wavelength")
-    assert "No X-ray wavelength" in _deep_text(page, ".kabal-xrd-scan-view")
+    # technique filter: choose XRD in the multi-select dropdown -> the experiment (it has XRD) and the two sample-only entries stay
+    page.locator(".kabal-technique-select").first.click()
+    page.locator(".kabal-technique-select .choices__item--choice", has_text="EIS").first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    assert page.locator(".kabal-exp-row").count() == 0, "no entry has EIS data"
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    visual_wait.idle(page)
+    # sample-only entry without wavelength: card + warning in the workspace; "Set Cu" enables d and Q
+    page.locator(".kabal-xrd-row").filter(has_text="no wavelength").first.locator("button").first.click()
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+    assert "Sample-only entry" in _deep_text(page, ".kabal-xrd-sample-pane")
+    assert "no wavelength" in _deep_text(page, ".kabal-xrd-card")
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    visual_wait.idle(page)
+    assert "No X-ray wavelength" in _deep_text(page, ".kabal-xrd-ws-main")
     assert page.locator(".kabal-xrd-axis select option").all_inner_texts() == ["2θ"]
     ARTIFACTS.mkdir(exist_ok=True)
-    page.screenshot(path=str(ARTIFACTS / "xrd_no_wavelength.png"), full_page=True)
+    page.screenshot(path=str(ARTIFACTS / "xrd_sample_no_wavelength.png"), full_page=True)
     page.locator(".kabal-xrd-set-cu button").first.click()
     visual_wait.idle(page)
     page.wait_for_function("() => !document.body.innerText.includes('No X-ray wavelength for this scan')", timeout=10000)
     assert page.locator(".kabal-xrd-axis select option").all_inner_texts() == ["2θ", "d (Å)", "Q (Å⁻¹)"]
 
 
-def test_visual_xrd_compare_cascade_and_operando(page: Page, server: str) -> None:
+def test_visual_compare_cascade_sticks_state_of_charge_and_heatmap(page: Page, server: str) -> None:
     _open_app(page, server)
-    _open_scan(page, "pristine")
-    page.locator(".kabal-xrd-section button:has-text('Compare')").first.click()
-    page.wait_for_selector(".kabal-xrd-compare-view", timeout=10000)
-    page.locator(".kabal-xrd-batch select").first.select_option("OP")
-    _wait_count(page, ".kabal-xrd-compare-view .js-plotly-plot", 1)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-select", timeout=10000)
+    page.locator(".kabal-exp-checkbox input").first.check()
     visual_wait.idle(page)
-    assert _plot_info(page, ".kabal-xrd-compare-view")["traces"] == 5
-    page.locator(".kabal-xrd-cmp-mode button:has-text('Cascade')").first.click()
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD vs state of charge")
+    page.wait_for_selector(".kabal-xrd-compare-controls", timeout=10000)
+    _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     visual_wait.idle(page)
+    # the picker offers only the experiment with XRD: the other check box is gone
+    visible_checks = page.locator(".kabal-exp-checkbox input:visible").count()
+    assert visible_checks == 1, visible_checks
+    info = _plot_info(page, ".kabal-compare-main-container")
+    assert "scan potentials" in info["names"]
+    ys = page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate("gd => gd.data.find(d => d.name === 'scan potentials').y")
+    assert [round(v, 3) for v in ys] == POTS  # marker E = scan E
+    assert "Ex-situ XRD" in _deep_text(page, ".kabal-xrd-compare-controls") or "voltage profile" in _deep_text(page, ".kabal-xrd-compare-controls")
     ARTIFACTS.mkdir(exist_ok=True)
-    info = _plot_info(page, ".kabal-xrd-compare-view")
-    assert info["traces"] == 5
-    labels = page.locator(".kabal-xrd-compare-view .js-plotly-plot .annotation-text").evaluate_all("els => els.map(e => e.textContent)")
-    assert sorted(labels) == ["op1", "op2", "op3", "op4", "op5"], labels
-    # the labels sit outside the plot area (to the right of the axes)
-    plot_right = page.locator(".kabal-xrd-compare-view .js-plotly-plot .nsewdrag").first.bounding_box()
-    label_box = page.locator(".kabal-xrd-compare-view .js-plotly-plot .annotation-text").first.bounding_box()
-    assert plot_right is not None and label_box is not None and label_box["x"] >= plot_right["x"] + plot_right["width"] - 2
+    page.screenshot(path=str(ARTIFACTS / "xrd_soc.png"), full_page=True)
+    _no_page_scroll(page)
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD cascade")
+    visual_wait.idle(page)
+    labels = page.locator(".kabal-compare-main-container .js-plotly-plot .annotation-text").evaluate_all("els => els.map(e => e.textContent)")
+    assert [t for t in labels if t.startswith("state")] == ["state1", "state2", "state3", "state4"], labels
     page.screenshot(path=str(ARTIFACTS / "xrd_cascade.png"), full_page=True)
-
-    page.locator(".kabal-xrd-section button:has-text('Operando')").first.click()
-    page.wait_for_selector(".kabal-xrd-operando-view", timeout=10000)
-    page.locator(".kabal-xrd-operando-view .kabal-xrd-batch select").first.select_option("OP")
-    _wait_count(page, ".kabal-xrd-operando-view .js-plotly-plot", 1)
+    page.locator(".kabal-compare-plot-select select").first.select_option(label="XRD heatmap vs potential")
     visual_wait.idle(page)
-    info = _plot_info(page, ".kabal-xrd-operando-view")
-    assert info["types"][0] == "heatmap" and "scatter" in info["types"]  # heatmap + cell voltage + scan potentials
-    page.locator(".kabal-xrd-track-center input").first.fill("28.4")
-    page.locator(".kabal-xrd-track-center input").first.press("Enter")
-    page.locator(".kabal-xrd-track-btn button").first.click()
-    _wait_count(page, ".kabal-xrd-operando-view .js-plotly-plot", 2)
-    visual_wait.idle(page)
-    tr = _plot_info(page, ".kabal-xrd-operando-view", 1)
-    assert tr["traces"] == 4
-    page.screenshot(path=str(ARTIFACTS / "xrd_operando.png"), full_page=True)
+    info = _plot_info(page, ".kabal-compare-main-container")
+    assert info["types"][0] == "heatmap" and any("Intensities are relative" in a for a in info["annotations"])
+    assert "relative" in _deep_text(page, ".kabal-xrd-compare-controls")
+    page.screenshot(path=str(ARTIFACTS / "xrd_heatmap.png"), full_page=True)
     _no_page_scroll(page)
 
 
@@ -324,26 +332,13 @@ def test_visual_xrd_panels_in_the_dashboard(page: Page, server_dashboard: str) -
     _open_app(page, server_dashboard)
     page.locator(".kabal-mode-switcher button:has-text('Dashboard')").first.click()
     page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
-    _wait_count(page, ".kabal-dash-panel .js-plotly-plot", 4, timeout_s=40.0)
+    _wait_count(page, ".kabal-dash-panel .js-plotly-plot", 3, timeout_s=40.0)
     visual_wait.idle(page)
     kinds = page.locator(".kabal-dash-panel").evaluate_all("els => els.map(e => e.className)")
-    assert sum("kabal-dash-kind-xrd" in k for k in kinds) == 4
+    assert sum("kabal-dash-kind-xrd" in k for k in kinds) == 3
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "xrd_dashboard.png"), full_page=True)
     _no_page_scroll(page)
-
-
-def test_visual_xrd_empty_state_offers_the_import(page: Page, server_empty: str) -> None:
-    page.set_viewport_size({"width": 1903, "height": 960})
-    page.goto(server_empty, wait_until="domcontentloaded", timeout=10000)
-    page.wait_for_selector(".kabal-exp-row", timeout=10000)
-    page.locator(".kabal-mode-switcher button:has-text('XRD')").first.click()
-    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
-    visual_wait.idle(page)
-    assert "No XRD scans in this project yet" in _deep_text(page, ".kabal-xrd-workspace")
-    expect(page.locator(".kabal-xrd-import-btn button").first).to_be_visible()
-    ARTIFACTS.mkdir(exist_ok=True)
-    page.screenshot(path=str(ARTIFACTS / "xrd_empty.png"))
 
 
 @pytest.mark.skipif(not (LOCAL_XRD / "PSD7010_2026_10_13_RC_B21_V2S3LI2S-1-1M_pristine.raw").is_file(), reason="local XRD files not present")
@@ -359,10 +354,14 @@ def test_visual_xrd_real_stoe_files(page: Page, tmp_path: Path) -> None:
         page.set_viewport_size({"width": 1903, "height": 960})
         page.goto(url, wait_until="domcontentloaded", timeout=10000)
         page.wait_for_selector(".kabal-xrd-row", timeout=10000)
-        _open_scan(page, "pristine")
-        info = _plot_info(page, ".kabal-xrd-scan-view")
+        page.locator(".kabal-xrd-row").filter(has_text="pristine").first.locator("button").first.click()
+        _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+        page.locator(".kabal-xrd-expand button").first.click()
+        _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
+        visual_wait.idle(page)
+        info = _plot_info(page, ".kabal-xrd-ws-main")
         assert info["traces"] == 1 and info["xtitle"] == "2θ (°)"
-        n_points = page.locator(".kabal-xrd-scan-view .js-plotly-plot").first.evaluate("gd => gd.data[0].x.length")
+        n_points = page.locator(".kabal-xrd-ws-main .js-plotly-plot").first.evaluate("gd => gd.data[0].x.length")
         assert n_points == 4000  # the 4000 points of the file are all drawn (no decimation below 6000 points)
         ARTIFACTS.mkdir(exist_ok=True)
         page.screenshot(path=str(ARTIFACTS / "xrd_real_pristine.png"), full_page=True)

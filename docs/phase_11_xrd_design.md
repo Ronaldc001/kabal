@@ -275,3 +275,26 @@ techniques of the members + `XRD` when scans are linked) and from the scan itsel
 ## 11b.5 Defaults chosen without the user
 
 See the table at the end of this section (filled in as the steps were implemented).
+
+| Topic | Default | Why / how to change |
+|---|---|---|
+| Library technique filter | multi-select, OR semantics (an entry with any selected technique stays); nothing selected = All; options Cycling / EIS / CV / XRD | the OCV tag is shown on entries but is not a filter option (the brief lists four) |
+| Technique tags | GCPL (cycling, MB, GCPL), EIS (PEIS, GEIS), CV, OCV, XRD, derived from the non-duplicate member datasets and the linked scans | `core/techniques.py` |
+| Sample-only entries | an XRD scan with no experiment; the Library lists it in the batch group (or "Samples (XRD only)" when grouped by cell / date); scans linked to an experiment are not rows of their own | they live on the experiment's XRD card |
+| Content detection of ASCII | a pattern needs at least 20 numeric rows of 2 or 3 columns, strictly increasing 2θ within 0–180°, a median step below 1° that is regular within 5 %, no negative counts, and no electrochemistry header words | otherwise the file goes to the electrochemistry parsers; a text file that fails only these checks still gets the exact ASCII error when read directly |
+| Filename cell token | the last token `[A-Z]{1,4}\d+` that is not the batch and not the first token (the first token of an instrument file is its scan counter, e.g. PSD7010) | always amber until confirmed; editable in the dialog |
+| Potential token | `NpM V` / `N.MV` / `NV` (capital V, preceded by a separator, not part of a longer word), no negative potentials | `2p4V` = 2.4 V, `LI-3p05V` = 3.05 V |
+| Filename date | stored in the scan's metadata only, never as the acquisition time | an acquisition time must come from the instrument file |
+| Unconfirmed values | stored with the scan, flagged in `meta.filename_tokens`; a filename potential has `potential_source = filename` (amber in the header and properties) until Confirm | same rule as the active mass |
+| Attach target | "Auto": the experiment with the same batch AND cell at import time (also experiments created in the same import); several matches or none = sample-only entry, with a message | batch alone never identifies an experiment |
+| Scan type on import | `ex-situ` (one selector for all files, one per file) | unchanged |
+| Peak counting-statistics test | k = 3 (`height above baseline > k * sqrt(raw counts)`), applied to peak markers, the peak table and the exports; k = 0 turns it off; the numbers before / after are shown in the notes | field "Peak test … k" under ⚙ Options; stored in `xrd_pattern` panels as `peak_poisson_k`. Reflection tracking keeps its own 5-sigma area rule |
+| Experiment card | one scan: its stored processing; several: a cascade of all scans normalised to the maximum; selector "All scans / one scan" | |
+| Suggested baseline | never applied by itself: patterns without a baseline show "Apply suggested baseline (SNIP)" and a note | to turn off set Baseline to None |
+| Compare XRD defaults | normalise to the maximum, automatic SNIP baseline ON (check box), 10° window width, cascade offset automatic, all scans of the compared experiments selected | advanced settings (Kα2, smoothing, polynomial / arPLS parameters) under ⚙ Options |
+| Compare picker | while an XRD type is chosen the Library check boxes of experiments without XRD are hidden and the rows dimmed; sample-only scans are offered in the scan list but not selected | |
+| Ex-situ XRD at selected states of charge | one shared voltage axis: each pattern's baseline sits at its scan's potential, the profile has a marker at the same potential; pattern height = 85 % of the smallest gap between potentials (4–35 % of the span); scans without a potential are left out with a note; profile in mAh (nominal); a potential outside the half-cycle's voltage range is marked x | overlapping potentials (< 2 % of the span apart) give a note advising the cascade |
+| Heatmap vs potential | normalisation REQUIRED, default area over the full common 2θ range; alternatives maximum and an internal reference reflection (maximum within ±0.3°); colour scale square root; rows sorted by potential; the note "Intensities are relative…" is drawn in the figure and shown in the side panel | processing normalisation is forced to none in the heatmap (it normalises itself) |
+| Stick bands | each reference phase gets its own band below the patterns (0.5 of the cascade spacing), in the phase colour, label outside the plot area; intensities scaled to the strongest line | |
+| Dashboard Edit of XRD panels | `xrd_pattern` opens the workspace of its experiment / sample with the panel's settings; the other kinds open Compare. Processing edited this way belongs to the panel; "Set as scan default" stores it in the scan | Update panel writes the current plot back |
+| Obsolete files | `ui/xrd_workspace.py`, `ui/xrd_import.py`, `ui/xrd_series_views.py` are no longer used by the app | not deleted (rule 11); delete them after review |

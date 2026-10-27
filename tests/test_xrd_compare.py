@@ -1,4 +1,4 @@
-"""Phase 11b (non-visual): XRD plot types in Compare - dropdown, picker restricted to experiments with XRD, side-panel controls, specs,
+﻿"""Phase 11b (non-visual): XRD plot types in Compare - dropdown, picker restricted to experiments with XRD, side-panel controls, specs,
 and the dashboard Edit round trip for XRD panels."""
 
 from __future__ import annotations
@@ -105,9 +105,9 @@ def test_choosing_an_xrd_type_restricts_the_picker_and_shows_the_xrd_controls(ap
     assert sb._checkbox_map["EXP-0001"].visible and not sb._checkbox_map["EXP-0002"].visible
     assert cv._xrd.box.visible and not cv._cycling.box.visible
     assert cv._xrd.offset.visible and cv._xrd._cascade_box.visible and not cv._xrd._overlay_box.visible
-    # defaults: scans of the compared experiments with XRD selected, normalised to the maximum, automatic baseline on, 10° window width
+    # defaults: scans of the compared experiments with XRD selected, normalised to the maximum, automatic baseline on, 10Â° window width
     labels = list(cv._xrd.scans.options)
-    assert any("scan1" in k for k in labels) and any("Sample · pristine" in k for k in labels)
+    assert any("scan1" in k for k in labels) and any("Sample Â· pristine" in k for k in labels)
     assert len(cv._xrd.scans.value) == 3  # the three scans of EXP-0001; the sample-only entry is offered, not selected
     prm = cv._xrd.processing()
     assert prm.normalise == "max" and prm.baseline == "snip" and cv._xrd.navigator.width == 10.0
@@ -179,7 +179,7 @@ def _dashboard_with(app: KabalApp, kind: str, extra: dict[str, Any] | None = Non
 
 
 def test_editing_a_series_panel_opens_compare_and_update_writes_it_back(app: KabalApp) -> None:
-    dash, pid = _dashboard_with(app, "xrd_soc", {"profile": {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}})
+    _dash, pid = _dashboard_with(app, "xrd_soc", {"profile": {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}})
     app._begin_edit_panel(pid)
     assert app.mode_switch.value == "Compare" and app._edit_session is not None
     cv = app.compare_view
@@ -194,7 +194,7 @@ def test_editing_a_series_panel_opens_compare_and_update_writes_it_back(app: Kab
 
 
 def test_editing_a_heatmap_panel_restores_its_normalisation(app: KabalApp) -> None:
-    dash, pid = _dashboard_with(app, "xrd_heatmap", {"heatmap": {"normalise": "peak", "ref_two_theta": 47.3, "range": None}})
+    _dash, pid = _dashboard_with(app, "xrd_heatmap", {"heatmap": {"normalise": "peak", "ref_two_theta": 47.3, "range": None}})
     app._begin_edit_panel(pid)
     x = app.compare_view._xrd
     assert app.compare_view.active_one_plot_type == "XRD heatmap vs potential" and x.hm_norm.value == "peak" and x.hm_peak.value == 47.3
@@ -203,7 +203,7 @@ def test_editing_a_heatmap_panel_restores_its_normalisation(app: KabalApp) -> No
 
 
 def test_editing_a_pattern_panel_opens_the_workspace_and_the_processing_stays_in_the_panel(app: KabalApp) -> None:
-    dash, pid = _dashboard_with(app, "xrd_pattern", display={"axis": "d", "window": [25.0, 35.0], "show_peaks": True})
+    _dash, pid = _dashboard_with(app, "xrd_pattern", display={"axis": "d", "window": [25.0, 35.0], "show_peaks": True})
     svc = XrdService(app.catalog)
     scan_id = DashboardStore(app.catalog).get_panel(pid).load_spec().spec.experiments[0].id
     stored_before = svc.store.require_scan(scan_id).processing
