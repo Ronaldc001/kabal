@@ -87,9 +87,21 @@ def idle(
         page.wait_for_timeout(120)
 
 
+#: the XRD plot types are views inside the XRD controls (the "XRD" button opens them)
+XRD_VIEW_OF = {
+    "XRD cascade": "Cascade", "XRD overlay": "Overlay", "XRD vs state of charge": "vs state of charge",
+    "XRD heatmap vs potential": "Heatmap vs potential", "XRD difference": "Difference", "XRD phase evolution": "Phase evolution", "XRD operando": "Operando",
+}
+
+
 def compare_plot(page: Page, label: str) -> None:
-    """Choose the plot type of the Compare side panel (its ``Plot`` dropdown)."""
-    page.locator(".kabal-compare-plot-select select").first.select_option(label=label)
+    """Choose the plot of the Compare side panel: one of its plot buttons (an XRD type: the XRD button, then the view selector)."""
+    buttons = page.locator(".kabal-compare-plot-buttons")
+    if label in XRD_VIEW_OF:
+        buttons.get_by_text("XRD", exact=True).first.click()
+        page.locator(".kabal-xrd-view-select select").first.select_option(label=XRD_VIEW_OF[label])
+    else:
+        buttons.get_by_text(label, exact=True).first.click()
 
 
 def open_experiments(page: Page) -> None:

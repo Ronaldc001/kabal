@@ -99,7 +99,7 @@ def _compare_app():
 
 def test_plot_buttons_show_only_the_plots_that_have_data(app_cmp) -> None:
     tc = _compare_app()
-    app = app_cmp
+    app = app_cmp  # noqa: F811
     cv = tc._to_compare(app, ["EXP-0001", "EXP-0002"])
     assert list(cv._plot_buttons.options) == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "XRD"]  # no EIS data, one XRD experiment
     cv._plot_buttons.value = "XRD"
@@ -120,7 +120,7 @@ def test_plot_buttons_show_only_the_plots_that_have_data(app_cmp) -> None:
 
 def test_each_experiment_has_one_row_to_choose_its_pattern_with_saved_versions(app_cmp) -> None:
     tc = _compare_app()
-    app = app_cmp
+    app = app_cmp  # noqa: F811
     store = XrdStore(app.catalog)
     for name in ("scan1", "scan2", "scan3"):
         store.save_version(tc._sid(app, name), "SNIP 60", ProcessingParams(baseline="snip", snip_iterations=60))
@@ -142,7 +142,7 @@ def test_each_experiment_has_one_row_to_choose_its_pattern_with_saved_versions(a
 
 def test_the_reference_phase_picker_searches_and_colours_the_ticked_phases(app_cmp) -> None:
     tc = _compare_app()
-    app = app_cmp
+    app = app_cmp  # noqa: F811
     store = XrdStore(app.catalog)
     store.add_reference("Li2S", "peaklist", "d,I\n3.3,100\n", "l.csv", "h1")
     cv = tc._to_compare(app, ["EXP-0001"])
@@ -165,9 +165,35 @@ def app_cmp(tmp_path):
 
     gen = tc.app.__wrapped__(tmp_path) if hasattr(tc.app, "__wrapped__") else None
     assert gen is not None
-    app = next(gen)
+    app = next(gen)  # noqa: F811
     try:
         yield app
     finally:
         with pytest.raises(StopIteration):
             next(gen)
+
+
+def test_a_panel_from_a_computation_has_a_recipe_with_methods_versions_and_engine(app: KabalApp) -> None:  # noqa: F811
+    from kabal.ui import xrd_render as xr
+    from kabal.ui.panel_render import RenderResult
+
+    store = XrdStore(app.catalog)
+    _sec, sv = _open(app, "pristine")
+    sv.proc.baseline.value = "snip"
+    sv.sv_name.value = "SNIP for the panel"
+    sv.sv_btn.clicks += 1
+    sv.version_sel.value = store.list_versions(sv.scan_id)[0].version_id
+    spec = sv._star_spec(True)
+    res = RenderResult(kind=spec.kind)
+    xr.render_xrd_spec(spec, app.catalog, res)
+    text = res.recipe
+    assert "SNIP for the panel" in text and "SNIP, 60 iterations" in text and "Kα2 stripping: off" in text
+    assert "XRD processing engine" in text and "file parser" in text and "Kabal " in text
+    # a comparison panel names the pattern behind each scan
+    ids = [_sid(app, "pristine"), _sid(app, "charged")]
+    svc = sv.svc
+    cmp_spec = xr.make_spec(svc, "xrd_cascade", ids, ProcessingParams(), {}, {"raw_scans": [ids[1]], "patterns": [f"{ids[0]}|active", f"{ids[1]}|raw"],
+                                                                             "scan_processing": {ids[0]: xr.processing_to_dict(ProcessingParams(baseline="snip"))}})  # fmt: skip
+    res2 = RenderResult(kind=cmp_spec.kind)
+    xr.render_xrd_spec(cmp_spec, app.catalog, res2)
+    assert "charged: raw counts" in res2.recipe and "pristine: active processing" in res2.recipe and "Baseline: SNIP" in res2.recipe

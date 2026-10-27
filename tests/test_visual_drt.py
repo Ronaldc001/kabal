@@ -574,7 +574,7 @@ def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_ser
     _open_compare_with_all_experiments(page, drt_server)
     _wait_idle(page)
     region = page.locator(".kabal-compare-main-container").first
-    plots = page.locator(".kabal-compare-plot-select select option").all_inner_texts()
+    plots = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     assert {"Nyquist", "Bode", "DRT"} <= set(plots), plots
     assert region.locator("button:has-text('KK')").count() == 0, "KK stays per experiment (Experiment workspace only)"
 

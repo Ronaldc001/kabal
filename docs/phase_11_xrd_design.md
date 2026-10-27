@@ -390,3 +390,78 @@ scan and derived on read, every default is conservative and user-adjustable.
 | Technique labels | GCPL/MB, PEIS (only PEIS measured), GEIS, EIS (both), CV, OCV, XRD | `core/techniques.filter_options` |
 | Sample scans in Compare | ticking one with nothing else ticked switches Compare to the XRD cascade; the ticked entries are not saved in the session | |
 | Edit of a Compare panel | a panel made with other processing than the scans have now is reported in the edit box; the panel keeps its own until updated | |
+
+
+---
+
+# Phase 11d — XRD UX round (from screenshots of Phase 11c)
+
+Written during the unattended run of 2026-10-27. Statements about code were read in this session; screenshots are cited by saved path
+(`test-artifacts/`, git-ignored). Schema stays at **v11** (nothing new is stored in a table: see C2), so Phase 8d keeps v12.
+
+## 11d.1 Bugs
+
+| # | Problem | Cause found / decision |
+|---|---|---|
+| A1 | Experiment view showed Profile / dQ/dV / … for an XRD-only experiment and an empty EIS card after an experiment with EIS | **Cause:** the row / card stylesheets (`EXP_GRID_ROW_CSS`, `EXP_PLOT_CARD_CSS`) forced `display: flex !important` and the layouts also had an inline `display: flex`; both beat Panel's `visible=False`, so the model said "hidden" while the browser drew the card. The model-level tests of 11c could not see it. **Fix:** the display rule is applied only to `:host(:not(.kabal-hidden))`, the inline `display` is gone, and `ui/visibility.py::hide_with_visible` mirrors `visible` into a `kabal-hidden` class that the object's own stylesheet turns into `display: none !important`. Applied to the four grid rows, the EIS card and the XRD card. A visual test reproduces the user's sequence (GCPL+EIS → XRD-only → GCPL-only → back) and reads which card titles are visible. |
+| A2 | Scans imported before the parser fix kept `+0.130 V` for `-0p13V` | "Re-read filename metadata" in Scan properties (this scan / all scans). `XrdStore.filename_changes` re-parses the stored source file name and lists the changes; a change is **locked** (unticked, labelled "confirmed value") when the stored value was typed or confirmed by the user; `apply_filename_changes` writes the ticked ones as **unconfirmed** (amber, `potential_source = filename`) so the user still confirms them. Nothing is written by listing. |
+| A3 | `2026_10_13_RC-B21_…` gave no batch | "-" is a token separator for batch / cell detection (the potential regex still reads the whole stem, so `LI-3p05V` stays +3.05 V and `-0p13V` stays −0.13 V). |
+| A4 | Heatmap y axis drew the cycling window (−0.6…2.4 V) for scans at −0.4…1.6 V | `xrd_plots.data_y_range`: min..max of the scans' potential plus 6 % pad (at least 0.05 V). Applied to the potential heatmap and to the operando figure (scan times). Other XRD axes were already data-driven (read in `xrd_plots`). |
+
+## 11d.2 Compare
+
+* **B1 plot buttons** `Profile · dQ/dV · Capacity & CE · Retention · Nyquist · Bode · DRT · XRD` (`kabal-compare-plot-buttons`, wrapping onto a second line); the
+  dropdown stays as the hidden state holder (`_one_plot_selector`). A button is shown only when at least one selected experiment has that data
+  (`catalog.experiment_technique_keys`); with nothing selected: the cycling plots, plus XRD when the project has scans. When the active plot has no data in the new
+  selection the first plot that has data is chosen. Plots show only the experiments that have data; the note lists the others (unchanged).
+* **B2 view selector** inside the XRD controls: Cascade · Overlay · vs state of charge · Heatmap vs potential · Difference · Phase evolution (· Operando when the
+  scans lie in the cycling). The XRD button reopens the view used last.
+* **B3 pattern rows.** The separate "Scans" picker is gone: the scans are those of the experiments selected in the Library (+ ticked sample entries). One row per
+  experiment (or sample scan): label + a dropdown **Active processing · Raw (as measured) · a saved processed pattern**. A saved pattern is chosen **by name**; a scan
+  without that name uses its active processing and the note says so. A panel made with different per-scan choices shows "Mixed (as in the panel)".
+* **B4 reference phases (CIF)**: search + scrolling check list (`RefPicker`), one colour and the name per ticked phase in a legend under the list, stick bands
+  below the patterns (cascade and state of charge) and the lines of the phase evolution.
+* **B5 phase evolution** replaces "reflection tracking" in the selector (`xrd_peak_track` panels still draw and open; the type is just not offered).
+  For each ticked phase the strongest calculated reflection (stick intensity, inside the scanned range) gives a 2θ; in every chosen pattern the area over that
+  position ± window/2 above the straight line through the window ends is integrated (`core/xrd/evolution.py`, tested on synthetic Gaussians within 2 %). x =
+  potential (or time / scan index); one line per phase; normalisation: relative to the largest area of the phase (default), relative to the first scan, or the
+  integrated area. The per-scan normalisation stage is off here (areas are compared across scans). One-line caption in the notes.
+
+## 11d.3 Experiment XRD workspace
+
+* **C1** one *Baseline* section (method + only its parameters) with a live preview plot on the right; "Compare methods" overlays the other two (with the
+  parameters now in the controls); "Show full peak height" stays. The duplicated right-hand "Use …" block is removed. Sections: Instrument & background · Baseline ·
+  Smoothing · Normalisation · Save processed pattern.
+* **C2 saved processed patterns.** "Save processed pattern…" stores a named **recipe** (the `ProcessingParams` + name + date + parser / engine / Kabal versions +
+  background name) in `xrd_scans.meta_json["pattern_versions"]`. The arrays are derived from the raw points and the recipe on read and cached by the service's LRU
+  (the "cached result"). **Default chosen:** no new table, so no schema bump. Optional check box "Also save for the other scans of this experiment" (default on) so a
+  series can be compared with one name. Rename / delete in the same section. The workspace has a **Processed pattern** selector (Active processing or a saved
+  pattern) that defines what "Processed" means in Pattern / Peaks / Phases and in the ☆; Compare and the Dashboard take the pattern by choice (above) and the panel stores
+  the full recipe, so it never changes later.
+* **C3 holder background**: scan type **"Background (holder/capillary)"** (`scan_type = background`, set at import or in Scan properties). Only tagged scans are
+  offered; default None; a file dropped into the field is stored with the tag and chosen. A project made before the tag keeps its chosen scan selectable, flagged with a
+  warning.
+* **C4** a ☆ on the head of the Pattern, Peaks and Phases plots (besides the panel's); each captures what the visible tab shows.
+
+## 11d.4 Dashboard
+
+* **D1** every XRD plot has a spec kind and a ☆ (new kind `xrd_phase_evol`; `analysis.version` for a single pattern made from a saved version; `analysis.patterns` for
+  comparisons); a panel draws from its own stored recipe (window, axis, data, display options), not from the scans' current state.
+* **D2 ⓘ** on every XRD panel: methods and values per scan, pattern version (name, id, date), display and analysis settings, Kabal / XRD engine / parser / figure
+  builder versions (`xrd_render.recipe_html`, shown in `RenderResult.recipe`).
+
+## 11d.5 Defaults chosen without the user
+
+| Topic | Default | How to change |
+|---|---|---|
+| Saved patterns store | recipe in `meta_json`, arrays derived and cached | — |
+| "Also save for the other scans of this experiment" | on | untick |
+| Saved pattern in Compare | chosen by **name**; a scan lacking it uses its active processing (noted) | save it for every scan |
+| Raw-per-scan in Compare | per experiment (a partial choice from an old panel shows "Mixed") | the row's dropdown |
+| Phase evolution window / normalisation / x | 1.0° / largest area of each phase / potential | fields of the section |
+| Phase evolution baseline | straight line through the window ends | — |
+| Heatmap y pad | 6 % of the potential span, at least 0.05 V | — |
+| Locked values when re-reading file names | user-set or confirmed values start unticked | tick to apply |
+| Scan type name | `background`, shown as "Background (holder/capillary)" | — |
+| Plot buttons with nothing selected | cycling plots + XRD if the project has scans | — |
+| ⓘ | only on XRD panels (the ones computed from a recipe stored in the spec) | — |

@@ -2256,7 +2256,7 @@ def test_visual_compare_selection_sync_and_toggle_fit(
     box = panel.bounding_box()
     assert box is not None, "Side panel missing bounding box"
     assert box["x"] >= 0 and box["x"] + box["width"] <= 1903
-    bar_box = page.locator(".kabal-compare-controls-card .kabal-compare-plot-select").first.bounding_box()
+    bar_box = page.locator(".kabal-compare-controls-card .kabal-compare-plot-buttons").first.bounding_box()
     assert bar_box is not None and bar_box["x"] + bar_box["width"] <= box["x"] + box["width"] + 1, "Controls overflow the side panel"
 
 

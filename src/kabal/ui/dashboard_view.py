@@ -146,8 +146,15 @@ class PanelCard:
             description="Show this panel full screen (Esc closes)",
         )  # fmt: skip
         self.expand_btn.on_click(lambda _e: self._on_expand(self.record.panel_id) if self._on_expand else None)
+        #: ⓘ: how this figure was computed (methods, values, pattern version, engine / parser versions); only panels that come from a computation
+        self.info_btn = pn.widgets.Button(
+            name="ⓘ", button_type="default", width=40, margin=0, visible=False, css_classes=["kabal-dash-info"],
+            description="Show how this plot was computed (recipe)",
+        )  # fmt: skip
+        self.recipe_pane = pn.pane.HTML("", visible=False, margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-recipe-pane"])
+        self.info_btn.on_click(lambda _e: setattr(self.recipe_pane, "visible", not self.recipe_pane.visible))
         header = pn.Row(
-            self.title_pane, self.expand_btn, self.edit_btn, self.size_sel,
+            self.title_pane, self.info_btn, self.expand_btn, self.edit_btn, self.size_sel,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel-header"], margin=0,
             styles={"align-items": "center", "gap": "8px", "min-height": "32px"},
         )  # fmt: skip
@@ -173,7 +180,7 @@ class PanelCard:
         self.compute_btn.on_click(lambda _e: self._on_compute(self.record.panel_id) if self._on_compute else None)
         self.footer = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-footer"])
         self.card = pn.Column(
-            header, self.subtitle_pane, self.wrapper, self.compute_btn, self.footer,
+            header, self.subtitle_pane, self.recipe_pane, self.wrapper, self.compute_btn, self.footer,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel", "kabal-plot-card", f"kabal-dash-kind-{record.kind}"],
             stylesheets=[_CARD_CSS], styles=self._card_styles(), margin=0,
         )  # fmt: skip
@@ -234,6 +241,10 @@ class PanelCard:
                 f"color:#475569; font-size:13px; text-align:center;'>{text}</div>"
             )
             self.skeleton.visible, self.plot.visible, self.message.visible = False, False, True
+        self.recipe_pane.object = result.recipe
+        self.info_btn.visible = bool(result.recipe)
+        if not result.recipe:
+            self.recipe_pane.visible = False
         notes = "".join(f"<div class='kabal-dash-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
         self.footer.object = _badge_html(result.badges) + notes
         self.compute_request = result.compute

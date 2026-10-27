@@ -485,7 +485,7 @@ def test_visual_a5_a6_compare_is_one_plot_area_with_a_side_panel(page: Page, ser
     buttons = [t.strip() for t in page.locator(".kabal-compare-controls-card button").all_inner_texts()]
     for expected in ("All", "Discharge", "mAh", "4:3"):
         assert expected in buttons, (expected, buttons)
-    plots = page.locator(".kabal-compare-plot-select select option").all_inner_texts()
+    plots = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     for expected in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
         assert expected in plots, (expected, plots)
     for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):

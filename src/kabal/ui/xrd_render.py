@@ -8,6 +8,7 @@ axis, a bad parameter, a missing holder scan) comes back as a message figure plu
 
 from __future__ import annotations
 
+import html
 import logging
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
@@ -800,6 +801,69 @@ def auto_subtitle(spec: PlotSpec) -> str:
     return " · ".join(bits)
 
 
+def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
+    """How a panel's figure was computed (the ⓘ button): the pattern behind each scan, every method with its values, the display and
+    analysis settings and the engine / parser versions. Everything comes from the spec and the stored scans, nothing is recomputed."""
+    from kabal.core.xrd.versions import recipe_lines
+
+    d, a, prov = spec.display, spec.analysis, spec.provenance or {}
+
+    def sect(title: str, lines: list[str]) -> str:
+        items = "".join(f"<li>{html.escape(x)}</li>" for x in lines)
+        return f"<div style='font-weight:600; margin-top:6px;'>{html.escape(title)}</div><ul style='margin:2px 0 2px 16px; padding:0;'>{items}</ul>"
+
+    def name_of(sid: str) -> str:
+        sc = svc.store.get_scan(sid)
+        return sc.name if sc is not None else sid
+
+    out = [sect("Plot", [KIND_LABELS.get(spec.kind, spec.kind)])]
+    refs = [r.id for r in spec.experiments]
+    if spec.kind == "xrd_pattern":
+        sid = refs[0]
+        ver = a.get("version") or {}
+        if a.get("data") == "raw":
+            out.append(sect("Pattern", [f"{name_of(sid)} ({sid}): raw counts, no processing"]))
+        else:
+            what = f"saved processed pattern “{ver['name']}” ({ver.get('id')}, saved {str(ver.get('created_at') or '')[:19].replace('T', ' ')})" if ver.get("name") else "active processing at the time of the ☆"
+            out.append(sect("Pattern", [f"{name_of(sid)} ({sid}): {what}", *recipe_lines(processing_from_dict(a.get("processing")))]))
+    else:
+        labels = {p.split("|")[0]: p for p in a.get("patterns") or []}
+        per = a.get("scan_processing") or {}
+        raw = set(a.get("raw_scans") or [])
+        lines: list[str] = []
+        for sid in refs:
+            parts = labels.get(sid, "").split("|")
+            if sid in raw:
+                lines.append(f"{name_of(sid)}: raw counts")
+                continue
+            kind = f"saved pattern “{parts[2]}” ({parts[1]})" if len(parts) == 3 and parts[1] != "raw" else "active processing"
+            lines.append(f"{name_of(sid)}: {kind}")
+            lines += ["    " + x for x in recipe_lines(processing_from_dict(per.get(sid) or a.get("processing")))]
+        out.append(sect("Patterns", lines))
+        if d.get("normalise") not in (None, "scan"):
+            out.append(sect("Display normalisation", [str(d["normalise"])]))
+    shown = []
+    if "axis" in d:
+        shown.append(f"x axis: {d['axis']}")
+    shown.append(f"window: {d['window'][0]:g}–{d['window'][1]:g}° 2θ" if d.get("window") else "window: full range")
+    for k in ("offset", "color_scale", "x_mode", "y_mode", "log_y", "show_peaks", "peak_prominence", "peak_min_distance", "peak_poisson_k", "fit_window", "fit_mode"):
+        if k in d and d[k] not in (None, False):
+            shown.append(f"{k}: {d[k]}")
+    refnames = [(svc.store.get_reference(r).name if svc.store.get_reference(r) else r) for r in d.get("references") or []]
+    if refnames:
+        shown.append("reference phases: " + ", ".join(refnames))
+    out.append(sect("Display", shown))
+    for key in ("evolution", "diff", "heatmap", "tracking", "profile"):
+        if a.get(key):
+            out.append(sect(key.capitalize(), [f"{k}: {v}" for k, v in a[key].items()]))
+    parsers = sorted({(svc.store.get_scan(s).parser_version or "?") for s in refs if svc.store.get_scan(s) is not None})
+    out.append(sect("Versions", [
+        f"Kabal {prov.get('app_version', '?')}", f"XRD processing engine {prov.get('xrd_processing_version', prov.get('engine_version', '?'))}",
+        "file parser " + ", ".join(parsers), f"figure builder {prov.get('figure_builder_revision', '?')}",
+    ]))  # fmt: skip
+    return "<div class='kabal-dash-recipe' style='font-size:12px; color:#334155; background:#f8fafc; border:1px solid #e8edf3; border-radius:6px; padding:6px 10px;'>" + "".join(out) + "</div>"
+
+
 def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResult) -> None:
     """Fill ``result`` for an XRD spec (the same figure functions as the views)."""
     svc = XrdService(catalog)
@@ -807,6 +871,10 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     present = [i for i in ids if svc.store.get_scan(i) is not None]
     result.title = auto_title(spec, catalog)
     result.subtitle = auto_subtitle(spec)
+    try:
+        result.recipe = recipe_html(spec, svc)
+    except Exception:
+        logger.exception("Could not build the recipe of a panel")
     for r in spec.experiments:
         if r.id not in present:
             result.notes.append(f"scan {r.id}{' (' + r.name + ')' if r.name else ''} no longer exists")

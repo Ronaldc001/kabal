@@ -86,6 +86,7 @@ class RenderResult:
     spec: PlotSpec | None = None
     title: str = ""  # generated from the spec (the user's title overrides it in the panel)
     subtitle: str = ""  # one line saying what is shown: cycles, direction, units / spectra
+    recipe: str = ""  # HTML of the ⓘ button: how the figure was computed (methods, values, pattern version, engine / parser versions)
     compute: ComputeRequest | None = None  # set when the panel waits for a computation (never started by opening a dashboard)
 
 
