@@ -1529,7 +1529,7 @@ class CompareView:
         need = "eis" if self.active_one_plot_type in EIS_ONE_PLOT_TYPES else "cycling"
         try:
             keys = self.catalog.experiment_technique_keys()
-        except Exception:  # noqa: BLE001 - a note must never break the plot
+        except Exception:
             logger.exception("Could not derive the technique keys")
             return []
         return [self._format_experiment_name(self.catalog.get_experiment(e), e) for e in self.selected_experiment_ids if need not in keys.get(e, [])]
