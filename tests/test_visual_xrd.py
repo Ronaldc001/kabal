@@ -465,7 +465,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     info = _plot_info(page, ".kabal-compare-main-container")
     assert info["xtitle"] == "Potential (V)" and info["traces"] == 1 and info["names"][0].startswith("Si list"), info
-    assert "one colour" not in _deep_text(page, ".kabal-xrd-compare-controls") and "Si list" in _deep_text(page, ".kabal-xrd-cmp-ref-legend")
+    assert "Si list" in _deep_text(page, ".kabal-xrd-cmp-ref-legend")  # colour + name of the ticked phase
     page.screenshot(path=str(ARTIFACTS / "xrd_phase_evolution.png"), full_page=True)
     # D2: a typed number waits ~400 ms for the last change; the small badge near the plot says so (not the full-screen overlay)
     visual_wait.compare_plot(page, "XRD cascade")

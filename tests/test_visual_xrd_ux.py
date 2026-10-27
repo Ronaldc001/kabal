@@ -194,7 +194,9 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
 
 
 def test_visual_workspace_save_processed_pattern_holder_background_stars_and_dashboard_recipe(page: Page, ux_server: str, tmp_path: Path) -> None:
-    from kabal.core.xrd.processing import ProcessingParams  # noqa: F401  (documents what the test saves)
+    from kabal.core.xrd.processing import (
+        ProcessingParams,  # noqa: F401  (documents what the test saves)
+    )
 
     _open_app(page, ux_server)
     ARTIFACTS.mkdir(exist_ok=True)

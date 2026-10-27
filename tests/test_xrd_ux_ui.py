@@ -197,3 +197,21 @@ def test_a_panel_from_a_computation_has_a_recipe_with_methods_versions_and_engin
     res2 = RenderResult(kind=cmp_spec.kind)
     xr.render_xrd_spec(cmp_spec, app.catalog, res2)
     assert "charged: raw counts" in res2.recipe and "pristine: active processing" in res2.recipe and "Baseline: SNIP" in res2.recipe
+
+
+def test_a_phase_evolution_panel_round_trips_through_compare(app_cmp) -> None:
+    tc = _compare_app()
+    app = app_cmp  # noqa: F811
+    cv = tc._to_compare(app, ["EXP-0001"])
+    cv._plot_buttons.value = "XRD"
+    x = cv._xrd
+    cv._xrd.view.value = "Phase evolution"
+    x.refs.value = [next(iter(x.refs.options.values()))]
+    x.evol_window.value = 0.8
+    x.evol_norm.value = "first"
+    spec = cv.to_plot_spec("xrd_phase_evol")
+    assert spec.analysis["evolution"] == {"window_deg": 0.8, "normalise": "first"} and spec.display["references"] == list(x.refs.value)
+    x.evol_window.value, x.evol_norm.value = 1.0, "max"
+    x.refs.value = []
+    cv.apply_plot_spec(spec)
+    assert cv.active_one_plot_type == "XRD phase evolution" and x.evol_window.value == 0.8 and x.evol_norm.value == "first" and len(x.refs.value) == 1
