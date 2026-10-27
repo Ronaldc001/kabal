@@ -884,6 +884,10 @@ class CatalogManager:
                 FROM experiments e
                 LEFT JOIN experiment_members m ON m.experiment_id = e.experiment_id AND NOT m.is_duplicate
                 LEFT JOIN datasets d ON d.dataset_id = m.dataset_id
+                UNION ALL
+                SELECT e.experiment_id, d.technique
+                FROM experiments e
+                JOIN datasets d ON d.dataset_id = e.merged_dataset_id
                 """
             ).fetchall()
             xrd_rows = self.con.execute("SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL").fetchall()
