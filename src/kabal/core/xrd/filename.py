@@ -7,7 +7,8 @@ Only these tokens are read; the rest of the name (concentration, composition, st
 * cell: the last token ``[A-Z]{1,4}\\d+`` that is not the batch and not the first token (the first token of an instrument file name
   is usually its scan counter, e.g. ``PSD7010``)
 * date: ``2026_10_06`` / ``2026-10-06`` / ``20261006``
-* potential: ``2p4V`` -> 2.4 V, ``LI-3p05V`` -> 3.05 V, ``4V`` -> 4.0 V (the unit is a capital V after the number)
+* potential: ``2p4V`` -> 2.4 V, ``LI-3p05V`` -> 3.05 V, ``4V`` -> 4.0 V (the unit is a capital V after the number); a sign that starts
+  a token is kept: ``_-0p13V`` / ``_m0p13V`` -> -0.13 V
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-_POTENTIAL = re.compile(r"(?<![0-9A-Za-z])(\d+)(?:[p.](\d+))?V(?![A-Za-z0-9])")
+_POTENTIAL = re.compile(r"(?P<sign>[-+]|m)?(?P<whole>\d+)(?:[p.](?P<frac>\d+))?V(?![A-Za-z0-9])")
 _DATE = re.compile(r"(?<!\d)(20\d{2})[_-]?(\d{2})[_-]?(\d{2})(?!\d)")
 _BATCH = re.compile(r"^[Bb]\d+$")
 _CELL = re.compile(r"^[A-Z]{1,4}\d+$")
@@ -36,12 +37,26 @@ class XrdFilenameTokens:
 
 
 def parse_potential_token(text: str) -> tuple[float, str] | None:
-    """``(volts, matched text)`` of the first potential in ``text`` using the "p" decimal convention, or ``None``."""
-    m = _POTENTIAL.search(text)
-    if not m:
-        return None
-    whole, frac = m.group(1), m.group(2)
-    return float(f"{whole}.{frac}") if frac is not None else float(whole), m.group(0)
+    """``(volts, matched text)`` of the first potential in ``text`` using the "p" decimal convention, or ``None``.
+
+    The value may be signed: ``-0p13V`` and ``m0p13V`` are -0.13 V. A "-" (or "m") counts as a sign only when it starts a token, i.e. it is
+    not glued to the letters or digits before it, so ``LI-3p05V`` is +3.05 V (the "-" there is a separator).
+    """
+    for m in _POTENTIAL.finditer(text):
+        sign, start = m.group("sign"), m.start()
+        before = text[start - 1] if start > 0 else ""
+        if sign and before.isalnum():
+            if sign == "m":
+                continue  # "m" inside a word ("Item0p1V"): the digits are glued to letters
+            sign, start = None, m.start("whole")  # "LI-3p05V": the "-" is a separator
+        elif not sign and before.isalnum():
+            continue
+        whole, frac = m.group("whole"), m.group("frac")
+        value = float(f"{whole}.{frac}") if frac is not None else float(whole)
+        if sign in ("-", "m"):
+            value = -value
+        return value, text[start : m.end()]
+    return None
 
 
 def parse_xrd_filename(filename: str) -> XrdFilenameTokens:

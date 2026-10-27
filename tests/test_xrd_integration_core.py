@@ -95,7 +95,24 @@ def test_potential_uses_the_p_decimal_convention(text: str, volts: float) -> Non
     assert got is not None and got[0] == pytest.approx(volts)
 
 
-@pytest.mark.parametrize("text", ["V2S3_pristine", "PSD7004_LPSCL_RC", "1M_electrolyte", "2p4Volt", "B22_V3"])
+@pytest.mark.parametrize(
+    ("text", "volts", "token"),
+    [
+        ("PSD7010_B21_ZQ6_Dischargeat_-0p13V", -0.13, "-0p13V"),  # the sign is part of the potential (A1)
+        ("PSD7010_B21_ZQ6_Dischargeat_m0p13V", -0.13, "m0p13V"),
+        ("B21_ZQ6_Chargeat_-2p5V_x", -2.5, "-2p5V"),
+        ("LI-3p05V", 3.05, "3p05V"),  # a "-" glued to letters is a separator, not a sign
+        ("B22_Li-2p4V_first", 2.4, "2p4V"),
+        ("x_+1p2V", 1.2, "1p2V"),
+    ],
+)
+def test_signed_potentials_keep_their_sign(text: str, volts: float, token: str) -> None:
+    got = parse_potential_token(text)
+    assert got is not None and got[0] == pytest.approx(volts) and got[1] == token
+    assert parse_xrd_filename(text + ".raw").potential_V == pytest.approx(volts)
+
+
+@pytest.mark.parametrize("text", ["Item0p1V", "V2S3_pristine", "PSD7004_LPSCL_RC", "1M_electrolyte", "2p4Volt", "B22_V3"])
 def test_no_potential_where_there_is_none(text: str) -> None:
     assert parse_potential_token(text) is None
 
