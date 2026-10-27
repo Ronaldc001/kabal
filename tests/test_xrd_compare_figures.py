@@ -170,3 +170,73 @@ def test_dashboard_round_trip_of_the_new_kinds(project) -> None:
     assert any(t.name == "scan potentials" for t in render_panel(panels[0], cat).figure.data)
     with pytest.raises(ValueError, match="cannot be saved"):
         xr.make_spec(svc, "xrd_heatmap", ids, ProcessingParams(), {}, {"heatmap": {"normalise": "none"}})
+
+
+# ---------------------------------------------------------------------------------------------------- Phase 11c: per-scan processing
+
+
+def test_scan_selection_uses_the_panel_then_the_stored_then_the_fallback_processing(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    stored = ProcessingParams(baseline="snip", snip_iterations=33)
+    svc.store.set_processing(ids[0], stored)
+    fallback = ProcessingParams(baseline="poly")
+    panel = {ids[1]: xr.processing_to_dict(ProcessingParams(baseline="arpls"))}
+    live = xr.scan_selection(svc, ids, None, fallback, [ids[2]], "scan", from_stored=True)
+    assert live[ids[0]] == stored and live[ids[1]] == ProcessingParams() and live[ids[2]] == ProcessingParams()  # raw: as measured
+    old = xr.scan_selection(svc, ids, None, fallback, None, "scan")  # a spec made before Phase 11c: one setting for every scan
+    assert all(v == fallback for v in old.values())
+    cap = xr.scan_selection(svc, ids, panel, fallback, None, "scan")
+    assert cap[ids[1]].baseline == "arpls" and cap[ids[0]] == fallback
+    normed = xr.scan_selection(svc, ids, panel, fallback, [ids[2]], "max")
+    assert all(v.normalise == "max" for v in normed.values()) and normed[ids[1]].baseline == "arpls"
+
+
+def test_difference_of_a_scan_with_itself_is_zero_and_of_a_shifted_one_is_the_shift(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    out = xr.figure_diff(svc, [ids[0], ids[1]], {ids[0]: ProcessingParams(), ids[1]: ProcessingParams()}, ids[0], "2theta", None, None, False)
+    assert [t.name for t in out.figure.data] == ["scan2 − scan1"]
+    y = np.asarray(out.figure.data[0].y, dtype=float)
+    assert np.isfinite(y).all() and np.abs(y).max() > 50  # two different patterns do differ
+    # the reference itself is never drawn; a scan against itself (listed twice) leaves nothing to draw
+    only = xr.figure_diff(svc, [ids[0]], ProcessingParams(), ids[0])
+    assert "at least one scan besides" in only.notes[0]
+    none = xr.figure_diff(svc, [ids[0], ids[1]], ProcessingParams(), None)
+    assert "Choose the reference scan" in none.notes[0]
+    # same data on both sides: exactly zero
+    svc.store.add_scan(_scan("scan1b", 28.40, 1), experiment_id="EXP-0001", potential_V=3.1)  # same seed and position as scan1
+    twin = next(s.scan_id for s in svc.store.list_scans() if s.name == "scan1b")
+    z = xr.figure_diff(svc, [ids[0], twin], ProcessingParams(), ids[0])
+    assert np.allclose(np.asarray(z.figure.data[0].y, dtype=float), 0.0)
+
+
+def test_the_heatmap_rows_follow_the_potential_not_the_order_of_the_scans(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    out = xr.figure_heatmap(svc, list(reversed(ids)), ProcessingParams(), None, {"normalise": "area"})
+    assert list(out.figure.data[0].y) == pytest.approx(sorted(POTENTIALS))
+
+
+def test_reflection_tracking_is_joined_in_the_order_of_the_potential(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    out = xr.figure_peak_track(svc, list(reversed(ids)), ProcessingParams(baseline="snip"), 28.55, 1.0, 0.3, 2, "potential")
+    assert list(out.figure.data[0].x) == pytest.approx(sorted(POTENTIALS))
+    assert [t.name for t in out.figure.data][:2] == ["Position 2θ (°)", "d (Å)"] and len(out.figure.data) == 4  # position, d, FWHM, area
+
+
+def test_a_comparison_spec_keeps_the_processing_of_each_scan_and_validates_the_map(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    sel = {ids[0]: ProcessingParams(baseline="snip"), ids[1]: ProcessingParams(), ids[2]: ProcessingParams()}
+    spec = xr.make_spec(
+        svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": "max"},
+        {"raw_scans": [ids[2]], "scan_processing": {k: xr.processing_to_dict(v) for k, v in sel.items()}},
+    )  # fmt: skip
+    assert spec.analysis["raw_scans"] == [ids[2]] and spec.analysis["scan_processing"][ids[0]]["baseline"] == "snip"
+    import kabal.core.plotspec as ps
+
+    again = ps.parse(ps.to_json(spec))
+    assert again.ok and again.spec is not None and again.spec.analysis == spec.analysis
+    bad = ps.to_dict(spec)
+    bad["analysis"]["scan_processing"][ids[0]]["baseline"] = "nonsense"
+    result = ps.parse(__import__("json").dumps(bad))
+    assert any("baseline" in i.path and i.level == "error" for i in result.issues)
+    # the subtitle says each scan keeps its processing
+    assert "each scan as processed" in xr.auto_subtitle(spec) and "1 raw" in xr.auto_subtitle(spec)

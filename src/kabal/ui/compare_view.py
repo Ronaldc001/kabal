@@ -66,7 +66,7 @@ from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
 from kabal.core.plotspec import XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
-from kabal.ui import figure_cache, spec_capture
+from kabal.ui import debounce, figure_cache, spec_capture
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
@@ -590,6 +590,8 @@ class CompareView:
             visible=False,
             margin=(0, 0, 8, 0),
         )
+        # the small "updating…" indicator of the XRD plot types (a number was typed; the plot follows ~400 ms after the last change)
+        self._updating = debounce.UpdatingBadge()
         # Summary line for unconfirmed mass in compare mode
         self._unconfirmed_mass_summary = pn.pane.HTML(
             "",
@@ -618,6 +620,7 @@ class CompareView:
 
         # Row (b): plots region (fits remaining height without page scroll)
         self._plots_region = pn.Column(
+            self._updating.pane,
             self._exclusion_banner,
             self._unconfirmed_mass_summary,
             self._one_plot_container,
@@ -678,7 +681,7 @@ class CompareView:
         # Build subcomponents
         #: Set by the app: the experiments the picker may offer while an XRD plot type is shown (``None`` = all)
         self.on_xrd_restriction: Callable[[list[str] | None], None] | None = None
-        self._xrd = XrdCompare(self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None)
+        self._xrd = XrdCompare(self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None, self._updating)
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()
@@ -725,11 +728,10 @@ class CompareView:
             return
         self.selected_scan_ids = ids
         if ids and not self.selected_experiment_ids and not self._xrd.is_active() and self._xrd.available():
-            label = next(iter(XRD_PLOT_TYPES))
-            label = "XRD cascade" if "XRD cascade" in XRD_PLOT_TYPES else label
+            label = "XRD cascade"
             opts = list(self._one_plot_selector.options)
             if label not in opts:
-                self._one_plot_selector.options = opts + [k for k in XRD_PLOT_TYPES if k not in opts]
+                self._one_plot_selector.options = opts + [k for k in self._xrd.plot_types() if k not in opts]
             self.active_one_plot_type = label
             before, self._applying_spec = self._applying_spec, True
             try:
@@ -880,7 +882,7 @@ class CompareView:
             target_opts.extend(EIS_ONE_PLOT_TYPES)
         has_xrd = self._xrd.available()
         if has_xrd:
-            target_opts.extend(XRD_PLOT_TYPES)
+            target_opts.extend(self._xrd.plot_types())
         if hasattr(self, "_one_plot_selector") and list(self._one_plot_selector.options) != target_opts:
             self._one_plot_selector.options = target_opts
             if not has_eis and self.active_one_plot_type in EIS_ONE_PLOT_TYPES:
@@ -889,6 +891,15 @@ class CompareView:
             if not has_xrd and self.active_one_plot_type in XRD_PLOT_TYPES:
                 self.active_one_plot_type = "Profile"
                 self._one_plot_selector.value = "Profile"
+                self._xrd.on_type_changed()
+            elif has_xrd and self.active_one_plot_type in XRD_PLOT_TYPES and self.active_one_plot_type not in target_opts:
+                # the type is no longer offered (operando needs scans taken during the cycling): back to the cascade
+                self.active_one_plot_type = "XRD cascade"
+                self._applying_spec = True
+                try:
+                    self._one_plot_selector.value = "XRD cascade"
+                finally:
+                    self._applying_spec = False
                 self._xrd.on_type_changed()
         self._attach_drt()
 

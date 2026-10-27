@@ -463,7 +463,8 @@ def build_peak_track_figure(
     for k, (title, vals, err) in enumerate(rows, start=1):
         if title.startswith("d ") and not has_wavelength:
             continue
-        good = np.isfinite(vals) & np.isfinite(xs)
+        good = np.flatnonzero(np.isfinite(vals) & np.isfinite(xs))
+        good = good[np.argsort(xs[good], kind="stable")]  # joined in the order of the horizontal axis (potential), not of the scans
         fig.add_trace(
             go.Scatter(
                 x=xs[good], y=vals[good], mode="lines+markers", name=title, showlegend=False, line={"color": get_dataset_color(0), "width": 1.4},

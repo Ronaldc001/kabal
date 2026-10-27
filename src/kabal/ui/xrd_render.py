@@ -500,6 +500,7 @@ def figure_heatmap(
         if len(rows) < 2:
             msg = "At least two of the scans need a potential (set it in the scan's properties or link the scan to an experiment)."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
+        rows.sort(key=lambda r: r[1])  # ordered by potential (the vertical axis), whatever the order the scans were chosen in
         res = normalise_rows(grid, mat[[r[0] for r in rows]], n.get("normalise") or DEFAULT_NORMALISATION, n.get("range"), n.get("ref_two_theta"))
         good = [k for k in range(len(rows)) if k not in res.skipped]
         if len(good) < 2:
@@ -692,7 +693,13 @@ def auto_subtitle(spec: PlotSpec) -> str:
     win = d.get("window")
     bits.append(f"window {win[0]:g}–{win[1]:g}°" if win else "full range")
     proc = [x for x in prm.describe() if x != "none"]
-    bits.append("; ".join(proc) if proc else "no processing")
+    per_scan, raw = spec.analysis.get("scan_processing"), spec.analysis.get("raw_scans")
+    if spec.kind != "xrd_pattern" and (per_scan or raw):  # a comparison: each scan keeps its own processing
+        bits.append("each scan as processed" + (f", {len(raw)} raw" if raw else ""))
+    elif spec.analysis.get("data") == "raw":
+        bits.append("raw counts")
+    else:
+        bits.append("; ".join(proc) if proc else "no processing")
     if spec.kind == "xrd_peak_track":
         t = spec.analysis.get("tracking", {})
         bits.insert(0, f"reflection near {t.get('center', 0):g}° (±{t.get('window_deg', 1) / 2:g}°)")

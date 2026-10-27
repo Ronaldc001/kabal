@@ -167,6 +167,20 @@ class XrdService:
             note += f"; the nearest cycling samples are {gap:.0f} s apart"
         return PotentialInfo(v, "cycling", note, True)
 
+    def time_in_cycling(self, scan: XrdScan) -> bool:
+        """The scan has a timestamp that lies inside the cycling data of its experiment (so it was measured during the cycling)."""
+        if not scan.experiment_id or not scan.acquired_at:
+            return False
+        start = self.experiment_start(scan.experiment_id)
+        when = parse_datetime_flexible(scan.acquired_at)
+        if start is None or when is None:
+            return False
+        df = self.catalog.get_experiment_timeseries(scan.experiment_id)
+        if df.empty or "time_s" not in df.columns:
+            return False
+        t = (when - start).total_seconds()
+        return bool(float(df["time_s"].min()) <= t <= float(df["time_s"].max()))
+
     # ------------------------------------------------------------------------------------------------- series
 
     def series(self, scan_ids: list[str], params: ProcessingParams | dict[str, ProcessingParams] | None = None) -> list[SeriesPoint]:
