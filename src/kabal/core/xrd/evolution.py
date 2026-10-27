@@ -19,6 +19,12 @@ NORMALISATION_LABELS = {
     "first": "relative to the first scan",
     "none": "integrated area (counts · °)",
 }
+#: vertical axis title for each normalisation
+Y_TITLES = {
+    "max": "Relative area (largest of each phase = 1)",
+    "first": "Relative area (first scan = 1)",
+    "none": "Integrated area (counts · °)",
+}
 
 
 @dataclass(frozen=True)

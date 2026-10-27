@@ -619,6 +619,7 @@ def figure_phase_evolution(
     patterns) against potential / time / scan index: one line per phase."""
     from kabal.core.xrd.evolution import (
         NORMALISATION_LABELS,
+        Y_TITLES,
         integrate_window,
         normalise_series,
         strongest_reflection,
@@ -673,7 +674,7 @@ def figure_phase_evolution(
         if not lines:
             msg = "None of the chosen phases has a reflection inside the scanned range."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
-        fig = xp.build_phase_evolution_figure(xs, x_title, lines, NORMALISATION_LABELS[normalise], show_grid)
+        fig = xp.build_phase_evolution_figure(xs, x_title, lines, Y_TITLES[normalise], show_grid)
         notes.append(f"Area of the strongest reflection of each phase: ±{window_deg / 2:g}° around its calculated position, straight background removed, "
                      f"{NORMALISATION_LABELS[normalise]}.")  # fmt: skip
         return FigureOut(fig, notes)

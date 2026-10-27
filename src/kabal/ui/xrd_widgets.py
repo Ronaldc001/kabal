@@ -122,7 +122,7 @@ class WindowNavigator:
         self.width_input.param.watch(self._width_changed, "value")
         self.row = pn.Row(
             self.prev_btn, self.width_input, self.next_btn, self.full_btn, self.label,
-            align="end", margin=0, css_classes=["kabal-xrd-win-nav"],
+            align="end", margin=0, css_classes=["kabal-xrd-win-nav"], styles={"flex-wrap": "wrap", "row-gap": "6px", "max-width": "100%", "min-width": "0"},
         )  # fmt: skip
         self._update_label()
 

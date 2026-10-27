@@ -75,5 +75,6 @@ def test_phase_evolution_figure_follows_the_growth_of_a_phase_against_potential(
         assert ya == pytest.approx([1.0, 2.0, 3.0], rel=0.05)  # phase A grows 1 : 2 : 3
         assert yb == pytest.approx([1.0, 1.0, 1.0], rel=0.05)  # phase B does not change
         assert list(out.figure.data[0].x) == [2.0, 3.0, 4.0]
+        assert out.figure.layout.yaxis.title.text == "Relative area (first scan = 1)"
         assert any("±0.5°" in n for n in out.notes)
         db.close()

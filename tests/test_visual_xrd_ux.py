@@ -160,14 +160,18 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     visual_wait.idle(page)
     views = page.locator(".kabal-xrd-view-select select option").all_inner_texts()
     assert views == ["Cascade", "Overlay", "vs state of charge", "Heatmap vs potential", "Difference", "Phase evolution"], views  # B2
-    # B3: one row for the experiment: its label and one dropdown, aligned; saved patterns are offered by name
+    # B3: one row for the experiment: its label above one full-width dropdown, aligned; saved patterns are offered by name
     rows = page.locator(".kabal-xrd-cmp-pattern-row")
     assert rows.count() == 1
     assert [t.strip() for t in rows.first.locator("select option").all_inner_texts()][:2] == ["Active processing", "Raw (as measured)"]
     label_box = rows.first.locator(".kabal-xrd-cmp-pattern-label").bounding_box()
     sel_box = rows.first.locator("select").bounding_box()
-    assert label_box is not None and sel_box is not None and abs((label_box["y"] + label_box["height"] / 2) - (sel_box["y"] + sel_box["height"] / 2)) < 20
-    assert label_box["x"] + label_box["width"] <= sel_box["x"] + 2  # the label never runs under the dropdown
+    assert label_box is not None and sel_box is not None and label_box["y"] + label_box["height"] <= sel_box["y"] + 2 and abs(label_box["x"] - sel_box["x"]) < 12
+    label_text = _deep_text(page, ".kabal-xrd-cmp-pattern-label")
+    assert "BBB1" in label_text and "…" not in label_text, label_text  # the experiment name is readable, not cut
+    win = page.locator(".kabal-xrd-win-nav").first.bounding_box()
+    panel = page.locator(".kabal-xrd-compare-controls").first.bounding_box()
+    assert win is not None and panel is not None and win["x"] + win["width"] <= panel["x"] + panel["width"] + 1  # the window navigator fits its panel
     # B4: the phase picker has a search and a list; a ticked phase shows its colour and name
     page.locator(".kabal-xrd-cmp-ref-search input").first.fill("si")
     page.locator(".kabal-xrd-cmp-ref-checks input").first.check()

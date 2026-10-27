@@ -511,7 +511,7 @@ def build_phase_evolution_figure(x_values: list[float], x_title: str, lines: lis
         )  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=x_title)
-    fig.update_yaxes(title_text=("Integrated area" if "area" in y_title else "Area") + (f" ({y_title})" if "area" not in y_title else " (counts · °)"))
+    fig.update_yaxes(title_text=y_title)
     fig.update_layout(uirevision=f"{UIREVISION}-evol", showlegend=True, legend={"orientation": "h", "y": -0.22, "x": 0.0}, margin={"l": 80, "r": 30, "t": 30, "b": 110})
     return fig
 

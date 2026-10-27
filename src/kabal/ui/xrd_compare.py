@@ -384,16 +384,17 @@ class XrdCompare:
             if cur not in opts.values():
                 cur = ACTIVE_CHOICE
             self.pattern_choice[key] = cur
-            sel = pn.widgets.Select(name="", options=opts, value=cur, width=200, margin=0, css_classes=["kabal-xrd-cmp-pattern-select"])
+            sel = pn.widgets.Select(name="", options=opts, value=cur, sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-cmp-pattern-select"])
             sel.param.watch(lambda e, k=key, m=tuple(members): self._pattern_changed(k, list(m), e.new), "value")
             self._row_selects[key] = sel
             text, tip = self._group_label(key, members)
             label = pn.pane.HTML(
-                f"<div style='font-size:13px; color:#1c1d1f; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;' title='{html.escape(tip, quote=True)}'>"
+                f"<div style='font-size:13px; font-weight:600; color:#1c1d1f; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;' title='{html.escape(tip, quote=True)}'>"
                 f"{html.escape(text)}</div>", margin=0, sizing_mode="stretch_width", min_width=0, css_classes=["kabal-xrd-cmp-pattern-label"],
             )  # fmt: skip
-            rows.append(pn.Row(label, sel, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-pattern-row"],
-                               styles={"align-items": "center", "gap": "10px", "min-height": "36px"}))  # fmt: skip
+            # the label on its own line (never cut by the dropdown), the dropdown full width under it: every row has the same shape
+            rows.append(pn.Column(label, sel, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-pattern-row"],
+                                  styles={"gap": "3px", "padding": "4px 0 6px 0", "border-bottom": "1px solid #eef2f6"}))  # fmt: skip
         self._pattern_rows.objects = rows or [pn.pane.HTML("<div style='font-size:12px; color:#64748b;'>Choose experiments with XRD in the Library.</div>", margin=0)]
 
     def _pattern_changed(self, key: str, members: list[str], value: str) -> None:
