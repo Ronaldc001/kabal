@@ -169,3 +169,23 @@ def test_peak_table_export(project) -> None:
     df = pd.read_csv(io.StringIO(text), comment="#")
     want = 1.540598 / (2 * np.sin(np.radians(df["position_2theta"].iloc[0] / 2)))
     assert len(df) == 2 and df["d_A"].iloc[0] == pytest.approx(want)
+
+
+def test_large_patterns_are_decimated_for_display_but_calculations_and_exports_use_every_point(project) -> None:
+    from kabal.ui import xrd_render as xr
+
+    _db, _cat, svc = project
+    x, y, _ = synthetic_pattern([(28.4, 0.1, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 10.0, 90.0, 0.0016)  # 50 001 points
+    counts = np.random.default_rng(5).poisson(y).astype(float)
+    big = ParsedScan(name="big", two_theta=x, intensity=counts, wavelength=CU, format="ascii", source_filename="big.xy", file_hash="hbig")
+    s = svc.store.add_scan(big)
+    assert s.n_points == x.size > 40000
+    out = xr.figure_pattern(svc, s.scan_id, ProcessingParams(), show_peaks=True, peak_prominence=0.05)
+    assert len(out.figure.data[0].x) <= 6000  # display: min/max per bin
+    assert max(out.figure.data[0].y) == pytest.approx(counts.max())  # the strongest point survives the decimation
+    assert [round(p.two_theta, 1) for p in out.peaks] == [28.4, 47.3]  # detection ran on every point
+    text = svc.export_pattern_csv(s.scan_id)
+    df = pd.read_csv(io.StringIO(text), comment="#")
+    assert len(df) == x.size  # the export has every point
+    fits = xr.fit_scan_peaks(svc, s.scan_id, ProcessingParams(baseline="snip"), 0.05, 0.3, 1.0, "window")[1]
+    assert fits[0].n_points > 600  # the fit window holds hundreds of the full-resolution points
