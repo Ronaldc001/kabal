@@ -424,7 +424,7 @@ def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: Kabal
         "xrd_diff": xr.make_spec(svc, "xrd_diff", ids, ProcessingParams(), {"normalise": "max"}, {**base, "diff": {"reference_scan_id": ids[1]}}),
         "xrd_peak_track": xr.make_spec(svc, "xrd_peak_track", ids, ProcessingParams(), {"x_mode": "potential"}, {**base, "tracking": {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}}),
     }  # fmt: skip
-    for kind, spec in specs.items():
+    for spec in specs.values():
         store.add_panel(d.dashboard_id, spec, w=2, h=1)
     panels = {store.get_panel(p.panel_id).load_spec().spec.kind: p.panel_id for p in store.list_panels(d.dashboard_id)}
     app._begin_edit_panel(panels["xrd_diff"])
