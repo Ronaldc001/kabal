@@ -72,3 +72,14 @@ def test_only_scans_tagged_background_are_offered_as_holder_background(app: Kaba
     store.update_scan(bg.scan_id, scan_type="reference")
     sv.refresh()
     assert any("not tagged as background" in k for k in sv.proc.background.options) and "not tagged" in sv.proc.bg_note.object
+
+
+def test_pattern_peaks_and_phases_plots_each_have_a_star(app: KabalApp) -> None:  # noqa: F811
+    _sec, sv = _open(app, "pristine")
+    heads = [o for o in sv.pattern_tab.objects + sv.peaks_tab.objects + sv.phases_tab.objects if "kabal-xrd-plot-head" in (getattr(o, "css_classes", None) or [])]
+    assert len(heads) == 3 and len(sv._plot_stars) == 3
+    for name, tab in (("Pattern", 0), ("Peaks", 2), ("Phases", 3)):
+        sv.tabs.active = tab
+        assert sv._star_spec(False).kind == "xrd_pattern"
+        for star in sv._plot_stars:
+            assert not star.widget.disabled or app.experiment_view.dashboard_hooks is None, name  # capturable whenever a dashboard exists

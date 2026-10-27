@@ -221,6 +221,8 @@ class XrdScanView:
         self.version_row = pn.Row(self.version_sel, self.active_line, margin=0, sizing_mode="stretch_width", styles={"align-items": "flex-end", "flex-wrap": "wrap"},
                                   css_classes=["kabal-xrd-version-row"])  # fmt: skip
 
+        #: one ☆ on the head of every plot (Pattern, Peaks, Phases), next to the one of the panel's chrome: all capture the visible tab
+        self._plot_stars: list[StarButton] = []
         # processing
         self.proc = ProcessingControls(self._processing_changed, badge=self.updating, on_background_file=self._add_background_file)
         # properties
@@ -302,6 +304,21 @@ class XrdScanView:
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
 
+    def _plot_head(self, title: str) -> pn.Row:
+        """Title of a plot with its own ☆ (it captures what the visible tab shows, exactly)."""
+        star = StarButton(self._star_spec, self.ctx.get_hooks)
+        self._plot_stars.append(star)
+        return pn.Row(
+            pn.pane.HTML(f"<div style='font-size:14px; font-weight:600; color:#1c1d1f;'>{html.escape(title)}</div>", margin=0), pn.Spacer(sizing_mode="stretch_width"),
+            star.widget, margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-plot-head"], styles={"align-items": "center"},
+        )  # fmt: skip
+
+    def refresh_stars(self) -> None:
+        """★ / ☆ of the panel's star and of the plots' stars."""
+        self.star.refresh()
+        for st in self._plot_stars:
+            st.refresh()
+
     def _build_pattern_tab(self) -> None:
         self.pat_view = pn.widgets.RadioButtonGroup(
             name="Show", options=PATTERN_VIEWS, value="processed", button_type="default", margin=(0, 0, 4, 0), css_classes=["kabal-xrd-pattern-view"],
@@ -320,7 +337,7 @@ class XrdScanView:
                                       self.show_peaks, self.prominence, self.min_dist, margin=0, align_items="flex-end"),
                 css="kabal-xrd-sec-pattern",
             ),
-            self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0,
+            self._plot_head("Pattern"), self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
     def _build_processing_tab(self) -> None:
@@ -406,7 +423,7 @@ class XrdScanView:
                 "Crystallite size (Scherrer)", pn.FlexBox(self.pk_k, self.pk_inst, self.pk_std, self.pk_std_btn, margin=0, align_items="flex-end"),
                 css="kabal-xrd-sec-scherrer", note="Sizes are shown only when the instrumental FWHM is above 0. K = 0.9 unless you change it.",
             ),
-            self.peaks_plot, self.peaks_table, self.peaks_notes, sizing_mode="stretch_width", margin=0,
+            self._plot_head("Peaks"), self.peaks_plot, self.peaks_table, self.peaks_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
     def _build_phases_tab(self) -> None:
@@ -443,7 +460,7 @@ class XrdScanView:
             ),
             self.ph_section,
             section_card("Matching", self.ph_data, pn.FlexBox(self.ph_mode, self.ph_tol, self.ph_strong, margin=0, align_items="flex-end"), css="kabal-xrd-sec-match"),
-            self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
+            self._plot_head("Phases"), self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
     # --------------------------------------------------------------------------------------------------------- public
@@ -543,7 +560,7 @@ class XrdScanView:
         # standard scans / references
         self.pk_std.options = {"(none)": ""} | {f"{s.name} ({s.scan_id})": s.scan_id for s in others}
         self._load_references()
-        self.star.refresh()
+        self.refresh_stars()
 
     def _update_active_line(self) -> None:
         """"Active: SNIP 60 it. · Kα2 off": the processing that every tab of this scan works with (the panel's, while one is edited)."""
@@ -797,7 +814,7 @@ class XrdScanView:
         try:
             tab = self.TABS[self.tabs.active or 0]
             {"Pattern": self._render_pattern, "Processing": self._render_baseline, "Peaks": self._render_peaks, "Phases": self._render_phases}[tab]()
-            self.star.refresh()
+            self.refresh_stars()
         except Exception as exc:
             logger.exception("Could not draw the XRD view")
             self.ctx.notify("error", f"Could not draw the pattern: {exc}")

@@ -257,7 +257,7 @@ class XrdSection:
             self.scan_view.tabs.active = XrdScanView.TABS.index(tab)
         self.scan_view.show_scan(sid)
         self._show_overlay(self.layout)
-        self.scan_view.star.refresh()
+        self.scan_view.refresh_stars()
 
     def edit_pattern_spec(self, spec: Any) -> None:
         """Dashboard Edit of an ``xrd_pattern`` panel: open the workspace of origin on the panel's scan with the panel's settings."""
@@ -284,7 +284,7 @@ class XrdSection:
 
     def refresh_stars(self) -> None:
         self.card_star.refresh()
-        self.scan_view.star.refresh()
+        self.scan_view.refresh_stars()
 
 
 __all__ = ["ALL_SCANS", "XrdSection"]
