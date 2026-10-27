@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -294,8 +295,13 @@ def build_cascade_figure(
     show_grid: bool = False,
     normalised: bool = False,
     max_points: int = DEFAULT_MAX_POINTS,
+    sticks: list[tuple[StickPattern, str]] | None = None,
 ) -> go.Figure:
-    """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right."""
+    """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
+
+    ``sticks`` = ``(StickPattern, colour)`` pairs of reference phases (from a CIF or a peak list): each phase gets its own band of
+    vertical lines BELOW the patterns, as in papers, in the phase colour with the phase name outside the plot area.
+    """
     fig = go.Figure()
     step = offset if offset is not None and offset > 0 else auto_offset(traces, window)
     wl0 = traces[0].wavelength if traces else None
@@ -319,10 +325,18 @@ def build_cascade_figure(
             xanchor="left", yanchor="middle", font={"size": 11, "color": color},
         )  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
+    floor = (min(base_levels) - 0.05 * step) if base_levels else 0.0
+    if sticks:
+        band = 0.5 * step
+        for k, (st, color) in enumerate(sticks):
+            base = floor - (k + 1) * band * 1.2
+            _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None)
+            fig.add_annotation(xref="paper", yref="y", x=1.005, y=base + 0.4 * band, text=_short(st.name), showarrow=False, xanchor="left",
+                               yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        floor = floor - len(sticks) * band * 1.2 - 0.1 * band
     if tops:
-        lo = min(base_levels) - 0.05 * step
         hi = max(tops) + 0.1 * step
-        fig.update_yaxes(range=[lo, hi])
+        fig.update_yaxes(range=[floor, hi])
     fig.update_yaxes(title_text=_y_title(normalised) + " + offset", showticklabels=normalised)
     fig.update_xaxes(title_text=AXIS_LABELS[axis])
     if rng is not None:
@@ -331,6 +345,30 @@ def build_cascade_figure(
         fig.update_xaxes(autorange="reversed")
     fig.update_layout(uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 190, "t": 30, "b": 55})
     return fig
+
+
+def _stick_x(st: StickPattern, axis: str) -> np.ndarray:
+    return {"2theta": st.two_theta, "d": st.d, "Q": 2.0 * np.pi / st.d}[axis]
+
+
+def _add_stick_band(
+    fig: go.Figure, st: StickPattern, color: str, axis: str, base: float, height: float, window: Any, col: int | None = None,
+) -> None:
+    """Vertical lines of a reference phase from ``base`` up to ``base + height * I / I_max``."""
+    xs_ref = _stick_x(st, axis)
+    imax = float(np.max(st.intensity)) if len(st.intensity) else 1.0
+    imax = imax if imax > 0 else 1.0
+    xx: list[float | None] = []
+    yy: list[float | None] = []
+    for xv, iv in zip(xs_ref, st.intensity, strict=True):
+        xx += [float(xv), float(xv), None]
+        yy += [base, base + height * float(iv) / imax, None]
+    kw = {"row": 1, "col": col} if col is not None else {}
+    fig.add_trace(
+        go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2},
+                   hovertemplate="%{x:.4f}<extra>" + st.name + "</extra>"),
+        **kw,
+    )  # fmt: skip
 
 
 def _short(label: str, n: int = 26) -> str:
@@ -448,3 +486,160 @@ def match_table_rows(results: list[MatchResult]) -> list[dict[str, Any]]:
         }
         for r in results
     ]  # fmt: skip
+
+
+# ------------------------------------------------------------------------------------- ex-situ XRD at states of charge
+
+
+@dataclass
+class ProfileCurve:
+    """A voltage profile (one half-cycle): capacity (x) and voltage (y), with the x title (e.g. ``Capacity (mAh)``)."""
+
+    capacity: np.ndarray
+    voltage: np.ndarray
+    x_title: str
+    label: str
+
+
+def marker_on_profile(curve: ProfileCurve, e_volt: float) -> tuple[float, float, bool]:
+    """``(capacity, voltage, inside)`` of the profile point closest to the potential ``e_volt``; ``inside`` = the potential lies in the
+    voltage range of the curve (otherwise the marker sits at the nearest end and the caller says so)."""
+    v = np.asarray(curve.voltage, dtype=float)
+    q = np.asarray(curve.capacity, dtype=float)
+    i = int(np.argmin(np.abs(v - e_volt)))
+    return float(q[i]), float(e_volt), bool(v.min() - 1e-9 <= e_volt <= v.max() + 1e-9)
+
+
+def soc_pattern_height(potentials: list[float], v_span: float) -> float:
+    """Height (in volts) of one pattern in the shared-voltage figure: most of the smallest gap between neighbouring potentials."""
+    pots = sorted(potentials)
+    gaps = [b - a for a, b in pairwise(pots) if b - a > 1e-6]
+    span = max(v_span, 1e-3)
+    h = 0.85 * min(gaps) if gaps else 0.2 * span
+    return float(min(max(h, 0.04 * span), 0.35 * span))
+
+
+def build_soc_figure(
+    scans: list[tuple[Trace, float]],
+    profile: ProfileCurve | None,
+    axis: str = "2theta",
+    window: tuple[float, float] | list[float] | None = None,
+    sticks: list[tuple[StickPattern, str]] | None = None,
+    show_grid: bool = False,
+    max_points: int = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    """Ex-situ XRD at selected states of charge: a voltage profile (left) and the patterns (right) on ONE shared voltage axis.
+
+    Every pattern's baseline sits at its scan's potential ``E`` (``scans`` = ``(Trace, E)`` sorted here by E) and the profile carries
+    a marker at the same ``E``, so a marker and its pattern are on one horizontal line. Patterns are scaled to a common height
+    (in volts) so they do not run into their neighbours; labels sit outside the plot area on the right.
+    """
+    ordered = sorted(scans, key=lambda t: t[1])
+    pots = [e for _tr, e in ordered]
+    has_profile = profile is not None
+    fig = make_subplots(
+        rows=1, cols=2 if has_profile else 1, shared_yaxes=True, column_widths=[0.3, 0.7] if has_profile else [1.0], horizontal_spacing=0.025
+    )
+    pcol = 2 if has_profile else 1
+    v_lo = min(pots + ([float(np.min(profile.voltage))] if profile is not None else [])) if pots else 0.0
+    v_hi = max(pots + ([float(np.max(profile.voltage))] if profile is not None else [])) if pots else 1.0
+    h = soc_pattern_height(pots, v_hi - v_lo)
+    wl0 = ordered[0][0].wavelength if ordered else None
+    rng = axis_range(window, axis, wl0)
+    if profile is not None:
+        fig.add_trace(go.Scatter(x=profile.capacity, y=profile.voltage, mode="lines", name=profile.label, showlegend=False,
+                                 line={"color": "#1f3a5f", "width": 1.6}, hovertemplate="%{x:.4g}<br>%{y:.4f} V<extra>" + profile.label + "</extra>"),
+                      row=1, col=1)  # fmt: skip
+    mx, my, mtext, mcolor, minside = [], [], [], [], []
+    for i, (tr, e) in enumerate(ordered):
+        color = tr.color or get_dataset_color(i)
+        tt, y = _visible_slice(np.asarray(tr.two_theta), np.asarray(tr.y), window)
+        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
+        ref = float(np.percentile(y[vis], 99.5)) if vis.any() else float(np.max(y))
+        floor_level = float(np.percentile(y[vis], 5)) if vis.any() else 0.0
+        scale = h / (ref - floor_level) if ref > floor_level else 1.0
+        x = _x(tt, axis, tr.wavelength)
+        yv = e + (y - floor_level) * scale
+        xd, yd = decimate(x, yv, max_points)
+        fig.add_trace(
+            go.Scatter(x=xd, y=yd, mode="lines", name=tr.label, showlegend=False, line={"color": color, "width": 1.3},
+                       hovertemplate="%{x:.4f}<extra>" + tr.label + f" · E = {e:.3f} V</extra>"),
+            row=1, col=pcol,
+        )  # fmt: skip
+        fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=e + 0.2 * h, text=f"{i + 1} · {_short(tr.label, 20)} · {e:.2f} V",
+                           showarrow=False, xanchor="left", yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        if profile is not None:
+            q, v, inside = marker_on_profile(profile, e)
+            mx.append(q)
+            my.append(v)
+            mtext.append(str(i + 1))
+            mcolor.append(color)
+            minside.append(inside)
+    if profile is not None and mx:
+        fig.add_trace(
+            go.Scatter(
+                x=mx, y=my, mode="markers+text", name="scan potentials", showlegend=False, text=mtext, textposition="middle right",
+                marker={"size": 10, "color": mcolor, "line": {"color": "#111827", "width": 1.2}, "symbol": ["circle" if k else "x" for k in minside]},
+                hovertemplate="scan %{text}<br>%{y:.3f} V<extra>potential of the scan</extra>",
+            ),
+            row=1, col=1,
+        )  # fmt: skip
+    floor = v_lo - 0.08 * (v_hi - v_lo + h)
+    if sticks:
+        band = 0.6 * h
+        for k, (st, color) in enumerate(sticks):
+            base = v_lo - 0.12 * (v_hi - v_lo + h) - (k + 1) * band * 1.2
+            _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None, col=pcol)
+            fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=base + 0.4 * band, text=_short(st.name), showarrow=False,
+                               xanchor="left", yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        floor = v_lo - 0.12 * (v_hi - v_lo + h) - (len(sticks) + 0.3) * band * 1.2
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.update_yaxes(range=[floor, v_hi + 1.15 * h], title_text="Potential (V)", col=1)
+    if has_profile:
+        fig.update_xaxes(title_text=profile.x_title, col=1)
+    fig.update_xaxes(title_text=AXIS_LABELS[axis], col=pcol)
+    if rng is not None:
+        fig.update_xaxes(range=rng, col=pcol)
+    elif axis == "d":
+        fig.update_xaxes(autorange="reversed", col=pcol)
+    fig.update_layout(uirevision=f"{UIREVISION}-soc-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 200, "t": 30, "b": 55})
+    return fig
+
+
+def build_potential_heatmap_figure(
+    grid: np.ndarray,
+    matrix: np.ndarray,
+    potentials: list[float],
+    window: tuple[float, float] | list[float] | None = None,
+    color_scale: str = "sqrt",
+    note: str = "",
+    show_grid: bool = False,
+    flagged: list[bool] | None = None,
+) -> go.Figure:
+    """Heatmap of normalised patterns (rows) against the potential of each scan (vertical axis, rows sorted by potential).
+
+    ``note`` (what the rows were normalised to) is always drawn above the plot: the intensities are relative. ``flagged`` marks the
+    scans whose potential was interpolated from the cycling data (open markers at the left edge).
+    """
+    order = np.argsort(np.asarray(potentials, dtype=float), kind="stable")
+    pots = np.asarray(potentials, dtype=float)[order]
+    z, ztitle = _transform(np.nan_to_num(np.asarray(matrix, dtype=float)[order]), color_scale)
+    m = window_mask(grid, window) if window is not None else np.ones(grid.shape, dtype=bool)
+    fig = go.Figure(
+        go.Heatmap(
+            x=grid[m], y=pots, z=z[:, m], colorscale="Viridis", zsmooth=False,
+            colorbar={"title": {"text": ztitle.replace("intensity", "relative intensity"), "side": "right"}, "len": 0.9, "x": 1.02, "thickness": 12},
+            hovertemplate="2θ %{x:.3f}<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
+        )
+    )
+    fig.add_trace(go.Scatter(x=[float(grid[m][0])] * len(pots) if m.any() else [], y=pots, mode="markers", showlegend=False, name="scan potentials",
+                             marker={"size": 7, "color": ["#ffffff" if (flagged and flagged[int(i)]) else "#dc2626" for i in order],
+                                     "line": {"color": "#dc2626", "width": 1.4}, "symbol": "triangle-right"},
+                             hovertemplate="%{y:.3f} V<extra>scan</extra>"))  # fmt: skip
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.update_xaxes(title_text=AXIS_LABELS["2theta"])
+    fig.update_yaxes(title_text="Potential (V)")
+    if note:
+        fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.07, text=note, showarrow=False, xanchor="left", font={"size": 11, "color": "#9a3412"})
+    fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": 70, "r": 110, "t": 50, "b": 55})
+    return fig
