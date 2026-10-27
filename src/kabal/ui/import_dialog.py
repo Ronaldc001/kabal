@@ -33,9 +33,11 @@ from kabal.core.linking import (
 from kabal.core.model import DatasetMetadata
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop
+from kabal.core.xrd.detect import detect_xrd_format
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.service import ImportService
 from kabal.ui.busy import get_busy_controller, run_busy
+from kabal.ui.xrd_import_section import XrdImportSection
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +67,10 @@ class ImportDialog(param.Parameterized):
         self._existing_extensions: dict[str, dict[str, Any]] = {}
         self._extension_actions: dict[str, str] = {}
         self._empty_file_actions: dict[str, str] = {}
+        #: the XRD files of the import (recognised by content), reviewed in their own card of this dialog (Phase 11b)
+        self.xrd = XrdImportSection(lambda: self.catalog)
+        #: ids of the XRD scans stored by the last import (the app opens the first one)
+        self.last_xrd_scan_ids: list[str] = []
         self._modal_content = pn.Column(
             sizing_mode="stretch_both",
             min_height=520,
@@ -133,11 +139,12 @@ class ImportDialog(param.Parameterized):
 
         header = pn.pane.Markdown("### 📂 Upload Battery Data Files (Browser Mode)")
         desc = pn.pane.Markdown(
-            "Select or drop data files (`.mpt`, `.mpr`, `.txt`, `.csv`) from your computer."
+            "Select or drop data files from your computer: electrochemistry (`.mpt`, `.mpr`, `.txt`, `.csv`) and XRD patterns "
+            "(STOE `.raw`, ASCII `.xy` `.dat` `.xye`, PANalytical `.xrdml`). What a file is is decided by its content."
         )
 
         file_input = pn.widgets.FileInput(
-            accept=".mpt,.mpr,.txt,.csv",
+            accept=".mpt,.mpr,.txt,.csv,.raw,.xy,.dat,.xye,.xrdml",
             multiple=True,
             sizing_mode="stretch_width",
         )
@@ -190,8 +197,13 @@ class ImportDialog(param.Parameterized):
         self._extension_actions = {}
         self._empty_file_actions = {}
         datasets_for_linking: list[tuple[Any, DatasetMetadata]] = []
+        self.xrd.reset()
 
         for p in self.candidate_paths:
+            # XRD files are recognised by content before the electrochemistry detectors look at the file
+            if detect_xrd_format(p) is not None:
+                self.xrd.add(p)
+                continue
             fmt = detect_file_format(p)
             if fmt == "biologic_loop":
                 try:
@@ -508,11 +520,14 @@ class ImportDialog(param.Parameterized):
         n_raw_only = len(undecoded_filenames)
         n_skipped = len(skipped_filenames)
         n_failed = len(failed_filenames)
-        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed
+        n_xrd = len(self.xrd.items)
+        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed - n_xrd
 
         summary_parts = [
             f"{n_will_import} will import",
         ]
+        if n_xrd:
+            summary_parts.append(f"{n_xrd} XRD")
         if n_raw_only > 0:
             summary_parts.append(f"{n_raw_only} raw only (undecoded)")
         summary_parts.extend([
@@ -845,8 +860,10 @@ class ImportDialog(param.Parameterized):
         )
 
         # Region 2 Body: The ONLY scroll container in the modal
+        xrd_card = self.xrd.card()
         dialog_body = pn.Column(
             *group_cards,
+            *([xrd_card] if xrd_card is not None else []),
             files_card,
             sizing_mode="stretch_width",
             css_classes=["kabal-import-dialog-body"],
@@ -902,7 +919,10 @@ class ImportDialog(param.Parameterized):
                 p.name for df, meta, warns, p in self._parsed_items
                 if meta.dataset_id in batch_dup_ds_ids
             }
+            xrd_paths = {it.path for it in self.xrd.items}
             for p in self.candidate_paths:
+                if p in xrd_paths:
+                    continue  # stored below, by the XRD section
                 if p.name in empty_skipped_filenames:
                     logger.info("ImportDialog: skipping empty file with no data %s", p.name)
                     continue
@@ -934,12 +954,22 @@ class ImportDialog(param.Parameterized):
                 from kabal.storage.service import ImportResult
                 res = ImportResult()
 
+            self.last_xrd_scan_ids = []
+            xrd_notes: list[str] = []
+            if self.xrd.items:
+                self._update_progress(70, "Storing XRD scans...")
+                x_ids, x_errors, xrd_notes = self.xrd.ingest()
+                self.last_xrd_scan_ids = x_ids
+                res.failed_files.extend(("XRD", e) for e in x_errors)
+                res.warnings.extend(xrd_notes)
+
             self._update_progress(80, "Building derived merged cycling cache...")
             if self.catalog:
                 for exp_id in res.imported_experiment_ids:
                     self.catalog.rebuild_experiment_merged_dataset(exp_id)
 
             n_imported = len(res.imported_files)
+            n_xrd_imported = len(self.last_xrd_scan_ids)
             n_updated = len(res.updated_files) + upgraded_count
             n_skipped = len([
                 p for p in self.candidate_paths
@@ -955,6 +985,10 @@ class ImportDialog(param.Parameterized):
                 summary_toast = f"{n_imported} imported, {n_updated} updated, {n_skipped} skipped as duplicates"
             else:
                 summary_toast = f"{n_imported} imported, {n_skipped} skipped as duplicates"
+            if n_xrd_imported:
+                summary_toast += f", {n_xrd_imported} XRD scan{'s' if n_xrd_imported != 1 else ''}"
+            if xrd_notes:
+                summary_toast += " (" + " ".join(xrd_notes) + ")"
 
             def _finish_ui() -> None:
                 self.is_importing = False

@@ -872,6 +872,33 @@ class CatalogManager:
             members.append(d)
         return members
 
+    def experiment_technique_keys(self) -> dict[str, list[str]]:
+        """Technique keys (``cycling`` / ``eis`` / ``cv`` / ``ocv`` / ``xrd``, see ``core.techniques``) of every experiment, derived from
+        the data it holds: the techniques of its non-duplicate member datasets, and ``xrd`` when XRD scans are linked to it."""
+        from kabal.core.techniques import technique_keys
+
+        with self.lock:
+            rows = self.con.execute(
+                """
+                SELECT e.experiment_id, d.technique
+                FROM experiments e
+                LEFT JOIN experiment_members m ON m.experiment_id = e.experiment_id AND NOT m.is_duplicate
+                LEFT JOIN datasets d ON d.dataset_id = m.dataset_id
+                """
+            ).fetchall()
+            xrd_rows = self.con.execute("SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL").fetchall()
+        techniques: dict[str, list[str | None]] = {}
+        for exp_id, tech in rows:
+            techniques.setdefault(exp_id, []).append(tech)
+        with_xrd = {r[0] for r in xrd_rows}
+        return {eid: technique_keys(ts, eid in with_xrd) for eid, ts in techniques.items()}
+
+    def experiments_with_xrd(self) -> list[str]:
+        """Ids of the experiments that have at least one XRD scan linked."""
+        with self.lock:
+            rows = self.con.execute("SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL").fetchall()
+        return sorted(r[0] for r in rows)
+
 
     # =========================================================================
     # Datasets CRUD & Metadata

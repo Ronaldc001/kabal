@@ -27,7 +27,8 @@ from kabal.storage.catalog import CatalogManager
 logger = logging.getLogger(__name__)
 
 NAME_MAX_LEN = 200
-POTENTIAL_SOURCES = ("user", "cycling")
+#: ``filename`` = read from the file name and not yet confirmed by the user (shown amber); ``user`` = typed or confirmed
+POTENTIAL_SOURCES = ("user", "cycling", "filename")
 
 
 class XrdStoreError(ValueError):
@@ -91,6 +92,12 @@ class XrdScan:
     @property
     def label(self) -> str:
         return self.name
+
+    @property
+    def unconfirmed_tokens(self) -> dict[str, Any]:
+        """Values read from the file name that the user has not confirmed yet (``{"batch": "B22", "potential": 2.4, ...}``)."""
+        tokens = self.meta.get("filename_tokens") or {}
+        return {k: v.get("value") for k, v in tokens.items() if isinstance(v, dict) and not v.get("confirmed", True)}
 
 
 _COLUMNS = [
@@ -322,7 +329,7 @@ class XrdStore:
                 raise XrdStoreError("The potential must be a finite number of volts.")
             vals.setdefault("potential_source", "user" if vals["potential_V"] is not None else None)
         if vals.get("potential_source") not in (None, *POTENTIAL_SOURCES):
-            raise XrdStoreError("The potential source must be 'user' or 'cycling'.")
+            raise XrdStoreError("The potential source must be 'user', 'cycling' or 'filename'.")
         if vals.get("acquired_at"):
             try:
                 datetime.fromisoformat(vals["acquired_at"])
@@ -337,6 +344,17 @@ class XrdStore:
         self._tx(
             lambda: self._con.execute(f"UPDATE xrd_scans SET {sets}, updated_at = ? WHERE scan_id = ?", [*vals.values(), _now(), scan_id])
         )
+        return self.require_scan(scan_id)
+
+    def confirm_filename_tokens(self, scan_id: str) -> XrdScan:
+        """The user confirms the values read from the file name: they stop being amber (a filename potential becomes the user's)."""
+        scan = self.require_scan(scan_id)
+        meta = dict(scan.meta)
+        tokens = {k: ({**v, "confirmed": True} if isinstance(v, dict) else v) for k, v in (meta.get("filename_tokens") or {}).items()}
+        meta["filename_tokens"] = tokens
+        self._tx(lambda: self._con.execute("UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?", [json.dumps(meta, default=str), _now(), scan_id]))
+        if scan.potential_source == "filename":
+            return self.update_scan(scan_id, potential_source="user")
         return self.require_scan(scan_id)
 
     def set_wavelength(self, scan_ids: list[str], wavelength: Wavelength) -> None:

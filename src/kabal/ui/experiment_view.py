@@ -81,6 +81,8 @@ from kabal.ui.plot_style import (
     build_profile_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.xrd_experiment import XrdSection
+from kabal.ui.xrd_view import XrdContext
 
 logger = logging.getLogger(__name__)
 
@@ -397,8 +399,15 @@ class ExperimentView:
         self.dashboard_hooks: DashboardHooks | None = None
         #: Set by the app while a dashboard panel is edited: the expanded view then offers Update panel / Cancel.
         self.edit_hooks: EditHooks | None = None
+        #: Set by the app: toast, Library refresh and scan deletion for the XRD card / workspace (Phase 11b).
+        self.xrd_notify: Callable[[str, str], None] = lambda _level, _msg: None
+        self.xrd_library_changed: Callable[[], None] = lambda: None
+        self.xrd_scan_deleted: Callable[[str], None] = lambda _sid: None
+        self._xrd_service: Any = None
         self._star_buttons: list[StarButton] = []
         self.active_experiment_id: str | None = None
+        #: A sample-only XRD entry shown instead of an experiment (no electrochemistry): its scan id
+        self.active_sample_scan_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"         # "All", "One", "Pick..."
         self.direction_mode: str = "Both"    # "Charge", "Discharge", "Both"
@@ -590,6 +599,13 @@ class ExperimentView:
         self._eis_card = self._build_eis_card()
         self._drt_card = DRTCard(self)
         self._eis_ws = EISWorkspace(self)
+        self._xrd = XrdSection(
+            XrdContext(
+                get_service=self._get_xrd_service, get_hooks=lambda: self.dashboard_hooks, notify=lambda lv, m: self.xrd_notify(lv, m),
+                library_changed=lambda: self.xrd_library_changed(), scan_deleted=self._on_xrd_scan_deleted,
+            ),
+            get_edit_hooks=lambda: self.edit_hooks, show_overlay=self._open_xrd_workspace, on_close=self.collapse_expanded_plot,
+        )  # fmt: skip
 
         self._grid_row_top = pn.Row(
             profiles_card,
@@ -618,10 +634,26 @@ class ExperimentView:
             margin=0,
             visible=False,
         )
+        self._grid_row_xrd = pn.Row(
+            self._xrd.card,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-exp-grid-row", "kabal-exp-grid-row-xrd"],
+            stylesheets=[EXP_GRID_ROW_CSS],
+            styles={"display": "flex", "flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            margin=0,
+            visible=False,
+        )
+        # a sample-only XRD entry (precursor, pristine, reference): the same card, alone in the Experiment area
+        self._sample_header = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-sample-header"])
+        self._sample_pane = pn.Column(
+            self._sample_header, sizing_mode="stretch_width", visible=False, margin=0, css_classes=["kabal-xrd-sample-pane"],
+            styles={"gap": "12px", "padding-top": "8px"},
+        )  # fmt: skip
         self._grid_flex = pn.Column(
             self._grid_row_top,
             self._grid_row_bottom,
             self._grid_row_eis,
+            self._grid_row_xrd,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
             styles={"display": "flex", "flex-direction": "column", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
@@ -662,6 +694,7 @@ class ExperimentView:
         self._plots_region = pn.Column(
             self._placeholder_pane,
             self._summary_card_pane,
+            self._sample_pane,
             self._grid_flex,
             self._expanded_container,
             sizing_mode="stretch_both",
@@ -742,6 +775,8 @@ class ExperimentView:
     def set_active_experiment(self, exp_id: str | None, refresh: bool = True) -> None:
         """Set active experiment and re-render (``refresh=False``: the caller renders, e.g. after loading a plot spec)."""
         self.active_experiment_id = exp_id
+        if exp_id:
+            self._leave_sample_mode()
         self.current_single_cycle = 1
         if self.eis_analysis is not None:
             self.eis_analysis.invalidate()
@@ -789,9 +824,89 @@ class ExperimentView:
         """Update every ☆ / ★ of the plot cards."""
         for star in self._star_buttons:
             star.refresh()
+        self._xrd.refresh_stars()
+
+    # ------------------------------------------------------------------------------------------ XRD (Phase 11b)
+
+    def _get_xrd_service(self) -> Any:
+        from kabal.storage.xrd_service import XrdService
+
+        if self.catalog is None:
+            return None
+        if self._xrd_service is None or self._xrd_service.catalog is not self.catalog:
+            self._xrd_service = XrdService(self.catalog)
+        return self._xrd_service
+
+    def _on_xrd_scan_deleted(self, scan_id: str) -> None:
+        """A scan was deleted in the workspace: close it and show what is left."""
+        self.xrd_scan_deleted(scan_id)
+        self.collapse_expanded_quiet()
+        if self.active_sample_scan_id == scan_id:
+            self.active_sample_scan_id = None
+        self.refresh()
+
+    def _open_xrd_workspace(self, layout: Any) -> None:
+        """Show the XRD workspace in the overlay (called by ``XrdSection.open_workspace``)."""
+
+        def _apply() -> None:
+            self.expanded_plot_key = "xrd"
+            self._show_expanded_container([layout])
+
+        _safe_execute(_apply)
+
+    def _leave_sample_mode(self) -> None:
+        if self.active_sample_scan_id is None:
+            return
+        self.active_sample_scan_id = None
+        _safe_execute(self._place_xrd_card)
+
+    def _place_xrd_card(self) -> None:
+        """The XRD card lives in the grid of an experiment, or alone in the sample pane of a sample-only entry."""
+        if self.active_sample_scan_id:
+            self._grid_row_xrd.objects = []
+            self._sample_pane.objects = [self._sample_header, self._xrd.card]
+            self._xrd.set_card_width("full")
+        else:
+            self._sample_pane.objects = [self._sample_header]
+            self._grid_row_xrd.objects = [self._xrd.card]
+            self._xrd.set_card_width("half")
+
+    def show_sample_scan(self, scan_id: str) -> None:
+        """Show a sample-only XRD entry (a scan without an experiment): its card, and Expand for the workspace."""
+        self.active_experiment_id = None
+        self.active_sample_scan_id = scan_id
+        self.refresh()
+
+    def _refresh_sample(self) -> None:
+        scan_id = self.active_sample_scan_id
+        svc = self._get_xrd_service()
+        scan = svc.store.get_scan(scan_id) if (svc and scan_id) else None
+
+        def _show() -> None:
+            self._placeholder_pane.visible = scan is None
+            self._summary_card_pane.visible = False
+            self._control_bar_pane.visible = False
+            self._grid_flex.visible = False
+            self._actions_bar_pane.visible = False
+            self._sample_pane.visible = scan is not None and not self.expanded_plot_key
+            if scan is not None:
+                self._place_xrd_card()
+                bits = " · ".join(b for b in (scan.batch, scan.sample_name, scan.scan_type) if b)
+                self._sample_header.object = (
+                    f"<div style='font-size:20px; font-weight:700; color:#1c1d1f;'>{scan.name}</div>"
+                    f"<div style='font-size:13px; color:#5b5e64;'>Sample-only entry (no electrochemistry){' · ' + bits if bits else ''} · {scan.scan_id}</div>"
+                )  # fmt: skip
+
+        _safe_execute(_show)
+        if scan is not None:
+            self._xrd.set_scan(scan.scan_id)
 
     def refresh(self) -> None:
         """Recompute metrics and re-render summary card, controls, and plots."""
+        if self.catalog and self.active_sample_scan_id and not self.active_experiment_id:
+            self._refresh_sample()
+            return
+        _safe_execute(lambda: setattr(self._sample_pane, "visible", False))
         if not self.catalog or not self.active_experiment_id:
             def _hide_empty() -> None:
                 self._placeholder_pane.visible = True
@@ -834,6 +949,9 @@ class ExperimentView:
         self._eis_follow_key = None
         self._eis_ws_init_key = None
         self._sync_eis_stepper_labels()
+        # XRD scans linked to this experiment: the card exists only when there are some (Phase 11b)
+        has_xrd = self._xrd.set_experiment(self.active_experiment_id)
+        _safe_execute(lambda: setattr(self._grid_row_xrd, "visible", has_xrd))
 
         # 3. Compute first discharge capacity dynamically
         first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
@@ -1636,6 +1754,7 @@ class ExperimentView:
         self._actions_bar_pane.visible = False
         self._control_bar_pane.visible = False
         self._summary_card_pane.visible = False
+        self._sample_pane.visible = False
         self._expanded_container.visible = True
 
     def _hide_expanded_container(self) -> None:
@@ -1650,10 +1769,12 @@ class ExperimentView:
             "pointer-events": "none",
             "visibility": "hidden",
         }
-        self._grid_flex.visible = True
-        self._actions_bar_pane.visible = True
-        self._control_bar_pane.visible = True
-        self._summary_card_pane.visible = True
+        sample = bool(self.active_sample_scan_id and not self.active_experiment_id)
+        self._grid_flex.visible = not sample
+        self._actions_bar_pane.visible = not sample
+        self._control_bar_pane.visible = not sample
+        self._summary_card_pane.visible = not sample
+        self._sample_pane.visible = sample
 
     def _open_eis_workspace(self) -> None:
         """Show the EIS workspace in the overlay (called by ``EISWorkspace.open``)."""
@@ -1681,7 +1802,7 @@ class ExperimentView:
     def show_edit_box(self, text_html: str | None) -> None:
         """The Update panel / Cancel box of the expanded view (``None`` hides it); the app calls it while a panel is edited."""
 
-        _safe_execute(lambda: [chrome.show_edit_box(text_html) for chrome in (self._expanded_chrome, self._eis_ws.chrome)])
+        _safe_execute(lambda: [chrome.show_edit_box(text_html) for chrome in (self._expanded_chrome, self._eis_ws.chrome, self._xrd.chrome)])
 
     # ------------------------------------------------------------------------------ shared side panel (ui/expanded_panel.py)
 
@@ -1749,9 +1870,12 @@ class ExperimentView:
         """Leave the expanded state without rendering (the app is about to show another view)."""
         self.expanded_plot_key = None
         self._expand_bridge.active = False
+        self._xrd.is_open = False
+        self._xrd.bridge.active = False
 
         def _apply() -> None:
             self._expanded_chrome.show_edit_box(None)
+            self._xrd.chrome.show_edit_box(None)
             self._hide_expanded_container()
 
         _safe_execute(_apply)
@@ -1803,6 +1927,8 @@ class ExperimentView:
             self.expanded_plot_key = None
             self._expand_bridge.active = False
             self._eis_ws.close()
+            if self._xrd.is_open:
+                self._xrd.close_workspace()
 
             def _apply():
                 self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]

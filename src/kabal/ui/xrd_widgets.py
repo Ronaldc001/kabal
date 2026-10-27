@@ -144,20 +144,20 @@ class ProcessingControls:
         self._params = ProcessingParams()
         self._with_background = with_background
         w = {"margin": (2, 6), "css_classes": ["kabal-xrd-proc"]}
-        self.background = pn.widgets.Select(name="Holder / capillary background", options={"None": ""}, value="", width=290, **w)
-        self.bg_scale = pn.widgets.FloatInput(name="Background scale", value=1.0, start=0.0, step=0.05, width=130, **w)
+        self.background = pn.widgets.Select(name="Holder / capillary background", options={"None": ""}, value="", sizing_mode="stretch_width", **w)
+        self.bg_scale = pn.widgets.FloatInput(name="Background scale", value=1.0, start=0.0, step=0.05, width=116, **w)
         self.strip = pn.widgets.Checkbox(name="Remove Kα2 (Rachinger)", value=False, **w)
-        self.ka2_ratio = pn.widgets.FloatInput(name="Kα2/Kα1 ratio (blank = scan value)", value=None, start=0.0, end=1.0, step=0.05, width=290, **w)
-        self.baseline = pn.widgets.Select(name="Baseline", options=BASELINE_LABELS, value="none", width=290, **w)
-        self.poly_order = pn.widgets.IntInput(name="Polynomial order", value=3, start=0, end=10, width=130, **w)
-        self.snip_iter = pn.widgets.IntInput(name="SNIP iterations", value=60, start=1, end=2000, width=130, **w)
-        self.arpls_lambda = pn.widgets.FloatInput(name="arPLS λ", value=1e5, start=1e-6, width=130, **w)
-        self.arpls_ratio = pn.widgets.FloatInput(name="arPLS ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=130, **w)
+        self.ka2_ratio = pn.widgets.FloatInput(name="Kα2/Kα1 ratio (blank = scan value)", value=None, start=0.0, end=1.0, step=0.05, sizing_mode="stretch_width", **w)
+        self.baseline = pn.widgets.Select(name="Baseline", options=BASELINE_LABELS, value="none", sizing_mode="stretch_width", **w)
+        self.poly_order = pn.widgets.IntInput(name="Polynomial order", value=3, start=0, end=10, width=116, **w)
+        self.snip_iter = pn.widgets.IntInput(name="SNIP iterations", value=60, start=1, end=2000, width=116, **w)
+        self.arpls_lambda = pn.widgets.FloatInput(name="arPLS λ", value=1e5, start=1e-6, width=116, **w)
+        self.arpls_ratio = pn.widgets.FloatInput(name="arPLS ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=116, **w)
         self.smooth = pn.widgets.Checkbox(name="Smooth (Savitzky–Golay)", value=False, **w)
-        self.smooth_window = pn.widgets.IntInput(name="Window (points, odd)", value=11, start=3, end=301, step=2, width=130, **w)
-        self.smooth_order = pn.widgets.IntInput(name="Order", value=3, start=1, end=9, width=130, **w)
-        self.normalise = pn.widgets.Select(name="Normalise to", options=NORMALISE_LABELS, value="none", width=290, **w)
-        self.norm_peak = pn.widgets.FloatInput(name="Peak position (°2θ)", value=None, start=0.0, end=180.0, step=0.1, width=290, **w)
+        self.smooth_window = pn.widgets.IntInput(name="Window (points, odd)", value=11, start=3, end=301, step=2, width=116, **w)
+        self.smooth_order = pn.widgets.IntInput(name="Order", value=3, start=1, end=9, width=116, **w)
+        self.normalise = pn.widgets.Select(name="Normalise to", options=NORMALISE_LABELS, value="none", sizing_mode="stretch_width", **w)
+        self.norm_peak = pn.widgets.FloatInput(name="Peak position (°2θ)", value=None, start=0.0, end=180.0, step=0.1, sizing_mode="stretch_width", **w)
         self.message = pn.pane.HTML("", margin=(2, 6), styles={"color": "#b91c1c", "font-size": "12px"}, css_classes=["kabal-xrd-proc-msg"])
         for wd in (self.background, self.bg_scale, self.strip, self.ka2_ratio, self.baseline, self.poly_order, self.snip_iter,
                    self.arpls_lambda, self.arpls_ratio, self.smooth, self.smooth_window, self.smooth_order, self.normalise, self.norm_peak):  # fmt: skip
@@ -167,7 +167,7 @@ class ProcessingControls:
             self.strip, self.ka2_ratio, self.baseline,
             pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
             self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), self.normalise, self.norm_peak, self.message,
-            margin=0, width=310, css_classes=["kabal-xrd-proc-box"],
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-proc-box"],
         )  # fmt: skip
         self._sync_visibility()
 

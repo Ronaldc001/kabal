@@ -23,6 +23,7 @@ from typing import Any
 import panel as pn
 import param
 
+from kabal.core.techniques import FILTER_OPTIONS, passes_filter, tag_labels
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
@@ -123,6 +124,20 @@ def format_experiment_row_label(
     return format_base_experiment_label(exp)
 
 
+_TAG_COLORS = {"GCPL": ("#1e3a8a", "#dbeafe"), "EIS": ("#065f46", "#d1fae5"), "CV": ("#92400e", "#fef3c7"), "OCV": ("#475569", "#e2e8f0"), "XRD": ("#5b21b6", "#ede9fe")}
+
+
+def _tags_html(tags: list[str]) -> str:
+    """Small coloured technique tags (GCPL, EIS, CV, OCV, XRD) of a Library row."""
+    chips = "".join(
+        f"<span class='kabal-tech-tag kabal-tech-{t.lower()}' style='display:inline-block; font-size:10px; font-weight:700; letter-spacing:0.04em; "
+        f"color:{_TAG_COLORS.get(t, ('#475569', '#e2e8f0'))[0]}; background:{_TAG_COLORS.get(t, ('#475569', '#e2e8f0'))[1]}; border-radius:4px; "
+        f"padding:1px 5px; margin-right:4px;'>{t}</span>"
+        for t in tags
+    )
+    return f"<div style='margin-top:2px;'>{chips}</div>"
+
+
 class CatalogSidebar(param.Parameterized):
     """Left DATA panel for searching, grouping, and selecting experiments."""
 
@@ -135,7 +150,8 @@ class CatalogSidebar(param.Parameterized):
     show_duplicates = param.Boolean(default=False)
     search_query = param.String(default="")
     group_by = param.String(default="Batch")
-    technique_filter = param.String(default="All")
+    #: selected technique keys of the Library's Technique dropdown (``cycling`` / ``eis`` / ``cv`` / ``xrd``); empty = All
+    technique_filter = param.List(default=[])
     cell_role_filter = param.String(default="All")
     is_collapsed = param.Boolean(default=False)
     checkboxes_visible = param.Boolean(default=False)
@@ -284,8 +300,9 @@ class CatalogSidebar(param.Parameterized):
             name="Group by",
             options=["Batch", "Cell", "Date", "None"],
             value=self.group_by,
-            sizing_mode="stretch_width",
-            margin=(0, 0, 10, 0),
+            width=118,
+            margin=(0, 6, 10, 0),
+            css_classes=["kabal-group-by-select"],
         )
 
         def on_group_by_change(event: Any) -> None:
@@ -296,6 +313,25 @@ class CatalogSidebar(param.Parameterized):
 
         self.group_by_select.param.watch(on_group_by_change, "value")
 
+        # 2b. Technique filter (multi-select dropdown; nothing selected = All), next to Group by
+        self.technique_select = pn.widgets.MultiChoice(
+            name="Technique",
+            options=list(FILTER_OPTIONS),
+            value=[label for label, key in FILTER_OPTIONS.items() if key in self.technique_filter],
+            placeholder="All",
+            width=190,
+            margin=(0, 0, 10, 0),
+            css_classes=["kabal-technique-select"],
+        )
+
+        def on_technique_change(event: Any) -> None:
+            if get_busy_controller().is_busy:
+                return
+            self.technique_filter = [FILTER_OPTIONS[label] for label in event.new if label in FILTER_OPTIONS]
+            self.rebuild_tree()
+
+        self.technique_select.param.watch(on_technique_change, "value")
+
         # 3. Experiments Tree / List Container
         self.tree_container = pn.Column(
             sizing_mode="stretch_width",
@@ -304,21 +340,6 @@ class CatalogSidebar(param.Parameterized):
         )
 
         # 4. Filters Section (Below)
-        self.tech_filter_select = pn.widgets.Select(
-            name="Technique",
-            options=["All", "cycling", "eis", "cv", "ocv", "xrd"],
-            value=self.technique_filter,
-            sizing_mode="stretch_width",
-        )
-
-        def on_tech_filter(event: Any) -> None:
-            if get_busy_controller().is_busy:
-                return
-            self.technique_filter = event.new
-            self.rebuild_tree()
-
-        self.tech_filter_select.param.watch(on_tech_filter, "value")
-
         self.role_filter_select = pn.widgets.Select(
             name="Cell Role",
             options=["All", "active", "control"],
@@ -349,7 +370,6 @@ class CatalogSidebar(param.Parameterized):
         self.dup_switch.param.watch(on_dup_toggle, "value")
 
         filters_card = pn.Card(
-            self.tech_filter_select,
             self.role_filter_select,
             pn.Row(
                 pn.pane.HTML("<small style='color: #64748b; font-size: 0.8rem;'>Include duplicate files</small>", margin=(4, 5, 0, 0)),
@@ -369,7 +389,7 @@ class CatalogSidebar(param.Parameterized):
         self._panel.extend([
             header_row,
             self.search_input,
-            self.group_by_select,
+            pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
             self.tree_container,
             filters_card,
         ])
@@ -381,14 +401,17 @@ class CatalogSidebar(param.Parameterized):
         self.rebuild_tree()
 
     def _visible_xrd_scans(self) -> list[Any]:
-        """XRD scans that pass the search box and the technique filter ("All" or "xrd"); the cell-role filter does not apply."""
-        if not self.catalog or self.technique_filter not in ("All", "xrd"):
+        """Sample-only XRD entries (scans without an experiment) that pass the search box and the Technique dropdown.
+
+        Scans linked to an experiment are not listed: they live on that experiment's XRD card. The cell-role filter does not apply."""
+        if not self.catalog or not passes_filter(["xrd"], self.technique_filter):
             return []
         try:
             scans = XrdStore(self.catalog).list_scans()
         except Exception:
             logger.exception("Could not list the XRD scans")
             return []
+        scans = [s for s in scans if not s.experiment_id]
         q = (self.search_query or "").casefold()
         if not q:
             return scans
@@ -479,31 +502,20 @@ class CatalogSidebar(param.Parameterized):
         # Fetch experiments matching search
         all_experiments = self.catalog.search_experiments(query=self.search_query)
 
-        # Apply technique and cell role filters
+        # Apply technique and cell role filters (technique keys come from each experiment's data, one query for the project)
+        try:
+            self._technique_keys = self.catalog.experiment_technique_keys()
+        except Exception:
+            logger.exception("Could not derive the technique tags")
+            self._technique_keys = {}
         filtered_experiments = []
         for exp in all_experiments:
-            exp_id = exp["experiment_id"]
-            members = self.catalog.get_experiment_members(exp_id)
-
             role = (exp.get("cell_role") or "active").lower()
             role_ok = (self.cell_role_filter == "All") or (role == self.cell_role_filter.lower())
-
-            matches_filter = False
-            for m in members:
-                ds = self.catalog.get_dataset(m["dataset_id"])
-                if not ds:
-                    continue
-                tech = (ds.get("technique") or "unknown").lower()
-                tech_ok = (self.technique_filter == "All") or (tech == self.technique_filter.lower())
-                if tech_ok and role_ok:
-                    matches_filter = True
-                    break
-
-            if matches_filter or (not members and self.technique_filter == "All" and self.cell_role_filter == "All"):
+            keys = self._technique_keys.get(exp["experiment_id"], [])
+            if role_ok and passes_filter(keys, self.technique_filter):
                 filtered_experiments.append(exp)
 
-        if self.technique_filter == "xrd":
-            filtered_experiments = []
         scans = self._visible_xrd_scans()
 
         if not filtered_experiments and not scans:
@@ -550,7 +562,7 @@ class CatalogSidebar(param.Parameterized):
                 section = self._render_group_section(f"Cell: {group_name}", exps)
                 self.tree_container.append(section)
             if scans:
-                self.tree_container.append(self._render_group_section("XRD scans", [], scans))
+                self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
 
         elif self.group_by == "Date":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -563,7 +575,7 @@ class CatalogSidebar(param.Parameterized):
                 section = self._render_group_section(f"Date: {group_name}", exps)
                 self.tree_container.append(section)
             if scans:
-                self.tree_container.append(self._render_group_section("XRD scans", [], scans))
+                self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
 
         else:  # None: flat list
             flat_rows = [self._render_experiment_row(exp) for exp in filtered_experiments]
@@ -720,6 +732,9 @@ class CatalogSidebar(param.Parameterized):
         label_btn.on_click(on_exp_click)
 
         content_items: list[Any] = [label_btn]
+        tags = tag_labels(getattr(self, "_technique_keys", {}).get(exp_id, []))
+        if tags:
+            content_items.append(pn.pane.HTML(_tags_html(tags), margin=0, css_classes=["kabal-technique-tags"]))
         # Line 2: description in muted grey (13 px, 400, #6b6e74, ellipsis)
         if desc:
             desc_btn = pn.widgets.Button(

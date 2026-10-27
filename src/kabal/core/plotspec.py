@@ -264,6 +264,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "show_peaks": _f("bool", False),
         "peak_prominence": _f("float", 0.02, lo=0.0, hi=1.0),
         "peak_min_distance": _f("float", 0.2, lo=0.0, hi=20.0),
+        "peak_poisson_k": _f("float", 3.0, lo=0.0, hi=50.0, nullable=True),  # counting-statistics test; null / 0 = off
         "references": _f("strlist", []),
         "show_raw": _f("bool", False),
         **_GRID,

@@ -494,6 +494,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         out = figure_pattern(
             svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
             [r for r in d["references"] if svc.store.get_reference(r) is not None], d["show_raw"], d["show_grid"], d["legend_position"],
+            d.get("peak_poisson_k"),
         )  # fmt: skip
         missing_refs = [r for r in d["references"] if svc.store.get_reference(r) is None]
         if missing_refs:

@@ -224,12 +224,13 @@ def ask_import_files() -> list[Path]:
     res = _run_tkinter_dialog_subprocess(
         "open_files",
         {
-            "title": "Import Battery Data Files",
+            "title": "Import Data Files",
             "filetypes": [
-                ("Battery Data Files", "*.mpt;*.mpr;*.txt;*.csv"),
+                ("Data files", "*.mpt;*.mpr;*.txt;*.csv;*.raw;*.xy;*.dat;*.xye;*.xrdml"),
                 ("BioLogic MPT", "*.mpt"),
                 ("BioLogic MPR", "*.mpr"),
                 ("Text / CSV", "*.txt;*.csv"),
+                ("XRD patterns (STOE .raw, ASCII, PANalytical)", "*.raw;*.xy;*.dat;*.xye;*.xrdml"),
                 ("All Files", "*.*"),
             ],
         },
@@ -239,28 +240,6 @@ def ask_import_files() -> list[Path]:
     paths = [Path(p) for p in res if p]
     logger.info("%d paths returned from dialog: %s", len(paths), [str(p) for p in paths])
     return paths
-
-
-def ask_import_xrd_files() -> list[Path]:
-    """Show native multi-file dialog to select XRD patterns (STOE .raw, ASCII, PANalytical .xrdml)."""
-    if not can_use_native_dialogs():
-        return []
-    res = _run_tkinter_dialog_subprocess(
-        "open_files",
-        {
-            "title": "Import XRD Scans",
-            "filetypes": [
-                ("XRD patterns", "*.raw;*.xy;*.dat;*.xye;*.txt;*.csv;*.xrdml"),
-                ("STOE WinXPOW", "*.raw"),
-                ("ASCII patterns", "*.xy;*.dat;*.xye;*.txt;*.csv"),
-                ("PANalytical", "*.xrdml"),
-                ("All Files", "*.*"),
-            ],
-        },
-    )
-    if not res:
-        return []
-    return [Path(p) for p in res if p]
 
 
 def ask_import_folder() -> list[Path] | None:
@@ -285,7 +264,8 @@ def ask_import_folder() -> list[Path] | None:
         logger.error(err_msg)
         raise DialogError(err_msg)
 
-    supported_exts = {".mpt", ".mpr", ".txt", ".csv"}
+    #: Candidate extensions only; what a file IS (electrochemistry or XRD) is decided by its content in the import dialog.
+    supported_exts = {".mpt", ".mpr", ".txt", ".csv", ".raw", ".xy", ".dat", ".xye", ".xrdml"}
     found_files: list[Path] = []
     ext_counts: dict[str, int] = {}
     for root, _, files in os.walk(folder):
@@ -305,7 +285,7 @@ def ask_import_folder() -> list[Path] | None:
     )
     if not found_files:
         logger.warning(
-            "No supported battery data files (.mpt, .mpr, .txt, .csv) discovered in folder: %s",
+            "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml) discovered in folder: %s",
             folder,
         )
     return found_files
