@@ -180,7 +180,8 @@ Each one is adjustable in the UI (or in the scan's properties) unless stated.
 | Radiation of a file without one | stays unknown unless the user picks one in the import dialog | a wavelength is never guessed |
 | Files already in the project (same sha256) | skipped, with a check box to import anyway | avoids silent duplicates |
 | Window navigator | width 10° 2θ, **initial state = full range**; ◀ ▶ start at the ends of the data | users first see the whole pattern |
-| Peak detection | prominence 1 % of the intensity range, minimum distance 0.2° | conservative: finds weak lines, the user raises it |
+| Peak detection | prominence 2 % of the intensity range **and** at least 5 x the robust noise level (second differences), minimum distance 0.2° | on the two low-count real patterns the 2 % rule alone gave 70 and 78 "reflections" (noise bumps); with the noise floor 35 and 33, the other real patterns unchanged (computed, `tests/tool_xrd_real_summary.py`) |
+| Fit significance | a fit whose area is below 3 x its own 1σ is flagged `low_significance` (grey in the table); a tracked reflection needs 5σ | |
 | Peak fit | joint fit of peaks whose windows overlap, window 1.0°, linear background, weights = counting statistics of the raw counts | shared background for overlapping lines |
 | Baselines | polynomial order 3 (stops at 0.1 % change), SNIP 60 iterations, arPLS λ = 1e5 and ratio 1e-3 | synthetic tests recover areas within 2 %; real patterns need the comparison view |
 | Smoothing | Savitzky–Golay, window 11 points, order 3 (off by default) | |
