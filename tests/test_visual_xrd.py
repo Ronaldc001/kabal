@@ -299,7 +299,7 @@ def test_visual_sample_only_entry_and_technique_filter(page: Page, server: str) 
     _open_app(page, server)
     # technique filter: choose XRD in the multi-select dropdown -> the experiment (it has XRD) and the two sample-only entries stay
     page.locator(".kabal-technique-select").first.click()
-    choices = page.locator(".kabal-technique-select .choices__item--choice").all_inner_texts()
+    choices = page.locator(".kabal-technique-select .choices__item--choice").all_text_contents()
     assert [c.strip() for c in choices] == ["GCPL/MB", "XRD"], choices  # E3: only the techniques this project has
     page.locator(".kabal-technique-select .choices__item--choice", has_text="XRD").first.click()
     visual_wait.idle(page, start_timeout_ms=500)
