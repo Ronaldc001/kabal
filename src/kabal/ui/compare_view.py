@@ -1121,7 +1121,7 @@ class CompareView:
         # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
         self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
         self._compare_section = pn.Column(
-            self._experiments_toggle, self._experiments_box, heading("Plot"), self._plot_buttons, heading("Shape"), self._shape_mode_btn,
+            self._experiments_toggle, self._experiments_box, self._plot_buttons, heading("Shape"), self._shape_mode_btn,
             sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
 
