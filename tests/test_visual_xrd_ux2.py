@@ -58,14 +58,6 @@ def test_visual_xrd_only_summary_card_shows_sample_info(page: Page, ux_server: s
     assert page.locator(".kabal-xrd-summary-grid").count() == 0 or not page.locator(".kabal-xrd-summary-grid").first.is_visible()
 
 
-def open_section(page: Page, css: str) -> None:
-    """Open a collapsible section (class ``css``) if it is collapsed."""
-    sec = page.locator(f".{css}").first
-    if not sec.locator(".kabal-xrd-section-body").first.is_visible():
-        sec.locator(".kabal-xrd-section-toggle button").first.click()
-        visual_wait.idle(page, start_timeout_ms=300)
-
-
 def _head_text(page: Page, css: str) -> str:
     return page.locator(f".{css} .kabal-xrd-section-toggle button").first.inner_text().strip()
 
@@ -103,7 +95,7 @@ def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page
     assert "Normalise to: None" in summary, summary
     page.screenshot(path=str(ARTIFACTS / f"xrd_ux2_cards_processing_{size[0]}.png"), full_page=True)
     # opening shows the controls, closing shows the summary again with the current value
-    open_section(page, "kabal-xrd-sec-smooth")
+    visual_wait.open_section(page, "kabal-xrd-sec-smooth")
     assert _body_visible(page, "kabal-xrd-sec-smooth")
     page.locator(".kabal-xrd-sec-smooth input[type=checkbox]").first.check()
     visual_wait.idle(page, start_timeout_ms=500)
@@ -117,9 +109,9 @@ def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page
     page.screenshot(path=str(ARTIFACTS / f"xrd_ux2_cards_smooth_open_{size[0]}.png"), full_page=True)
     page.locator(".kabal-xrd-sec-smooth .kabal-xrd-section-toggle button").first.click()
     visual_wait.idle(page, start_timeout_ms=300)
-    assert "Smooth" in _deep_text(page, ".kabal-xrd-sec-smooth .kabal-xrd-section-summary")
+    assert "window 11" in _deep_text(page, ".kabal-xrd-sec-smooth .kabal-xrd-section-summary")
     # the open / closed state is remembered while moving between tabs
-    open_section(page, "kabal-xrd-sec-norm")
+    visual_wait.open_section(page, "kabal-xrd-sec-norm")
     tabs.get_by_text("Peaks", exact=True).first.click()
     visual_wait.idle(page, start_timeout_ms=500)
     assert _head_text(page, "kabal-xrd-sec-detect").startswith("▾") and _head_text(page, "kabal-xrd-sec-fit").startswith("▸")

@@ -111,3 +111,11 @@ def open_experiments(page: Page) -> None:
     if "▾" in toggle.inner_text():
         toggle.click()
         page.locator(".kabal-compare-top-bar").first.wait_for(state="visible", timeout=10000)
+
+
+def open_section(page: Page, css: str) -> None:
+    """Open a collapsible XRD control section (class ``css``) if it is collapsed."""
+    sec = page.locator(f".{css}").first
+    if not sec.locator(".kabal-xrd-section-body").first.is_visible():
+        sec.locator(".kabal-xrd-section-toggle button").first.click()
+        idle(page, start_timeout_ms=300)

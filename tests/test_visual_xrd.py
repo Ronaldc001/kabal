@@ -460,6 +460,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     page.screenshot(path=str(ARTIFACTS / "xrd_difference.png"), full_page=True)
     visual_wait.compare_plot(page, "XRD phase evolution")
     visual_wait.idle(page)
+    visual_wait.open_section(page, "kabal-xrd-cmp-sec-refs")
     page.locator(".kabal-xrd-cmp-ref-checks input").first.check()  # B5: tick a phase of the library
     visual_wait.idle(page)
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
@@ -471,6 +472,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     visual_wait.compare_plot(page, "XRD cascade")
     visual_wait.idle(page)
     monkeypatch.setattr(debounce, "DELAY_S", 1.2)
+    visual_wait.open_section(page, "kabal-xrd-cmp-sec-display")
     field = page.locator(".kabal-xrd-offset input").first
     field.fill("0.7")
     field.press("Tab")
