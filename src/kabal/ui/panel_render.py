@@ -135,6 +135,36 @@ def auto_subtitle(spec: PlotSpec) -> str:
     return f"{cycles} · {spec.direction} · {units}"
 
 
+def _plain(v: Any) -> str:
+    if isinstance(v, float):
+        return f"{v:g}"
+    if isinstance(v, (list, tuple)):
+        return ", ".join(_plain(x) for x in v)
+    return str(v)
+
+
+def spec_recipe_html(spec: PlotSpec) -> str:
+    """The ⓘ of a cycling / EIS / DRT panel: the selection, the analysis and display settings of its spec and the versions that drew it."""
+    import html as _html
+
+    def sect(title: str, lines: list[str]) -> str:
+        items = "".join(f"<li>{_html.escape(x)}</li>" for x in lines)
+        return f"<div style='font-weight:600; margin-top:4px;'>{_html.escape(title)}</div><ul style='margin:2px 0 2px 16px; padding:0;'>{items}</ul>"
+
+    prov = spec.provenance or {}
+    versions = [f"{label}: {prov[k]}" for k, label in (("app_version", "Kabal"), ("engine", "Engine"), ("engine_version", "Engine version"),
+                                                      ("tracking_version", "Tracking"), ("figure_builder_revision", "Figure builder")) if prov.get(k)]  # fmt: skip
+    parts = [sect("Plot", [f"{KIND_LABELS.get(spec.kind, spec.kind)} · {auto_subtitle(spec)}"])]
+    if spec.analysis:
+        parts.append(sect("Analysis settings", [f"{k}: {_plain(v)}" for k, v in sorted(spec.analysis.items())]))
+    if spec.display:
+        parts.append(sect("Display settings", [f"{k}: {_plain(v)}" for k, v in sorted(spec.display.items()) if not isinstance(v, dict)]))
+    if versions:
+        parts.append(sect("Versions", versions))
+    return ("<div class='kabal-dash-recipe' style='font-size:12px; color:#334155; background:#f8fafc; border:1px solid #e8edf3; border-radius:6px; padding:6px 10px;'>"
+            + "".join(parts) + "</div>")
+
+
 # ------------------------------------------------------------------------------------------------------------ provenance
 
 
@@ -253,6 +283,8 @@ def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool =
             render_drt_overlay(spec, catalog, present, result)
         else:
             result.message = f"The {spec.kind.replace('_', ' ')} plot is not available in dashboards yet."
+        if result.figure is not None or result.compute is not None:
+            result.recipe = spec_recipe_html(spec)
     except Exception as exc:
         logger.exception("Could not render a %s panel", spec.kind)
         result.figure = None

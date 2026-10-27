@@ -51,3 +51,13 @@ def test_xrd_only_summary_shows_sample_info_not_cycling_fields() -> None:
     for needle in ("B21", "XRD scans", "Cu", "2026-10-05 – 2026-10-07", "Pristine"):
         assert needle in html_text
     assert "Missing mass" not in html_text and "Active mass" not in html_text
+
+
+def test_cycling_eis_and_drt_specs_get_a_recipe_for_the_info_button() -> None:
+    from kabal.core import plotspec as ps
+    from kabal.ui.panel_render import spec_recipe_html
+
+    for kind in ("profile", "nyquist", "drt_overlay"):
+        spec = ps.PlotSpec(kind=kind, experiments=(ps.ExperimentRef(id="EXP-1", name="x"),), provenance={"app_version": "9.9", "engine": "e"})
+        text = spec_recipe_html(spec)
+        assert "Plot" in text and "Kabal: 9.9" in text and "Engine: e" in text, (kind, text)
