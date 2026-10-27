@@ -57,3 +57,18 @@ def test_reread_never_treats_a_user_confirmed_value_as_free_to_overwrite(store: 
     assert changes["potential"].locked and changes["batch"].locked
     # nothing is written by listing the changes
     assert store.require_scan(scan.scan_id).potential_V == 0.5 and store.require_scan(scan.scan_id).batch == "B24"
+
+
+def test_heatmap_and_operando_y_range_follow_the_scans_not_the_cycling_window() -> None:
+    from kabal.ui import xrd_plots as xp
+
+    grid = np.linspace(20, 60, 50)
+    pots = [-0.4, 0.5, 1.6]  # the cell was cycled between -0.6 and 2.4 V, the scans only cover -0.4 ... 1.6 V
+    matrix = np.random.default_rng(0).random((3, 50))
+    fig = xp.build_potential_heatmap_figure(grid, matrix, pots)
+    lo, hi = fig.layout.yaxis.range
+    assert -0.6 < lo <= -0.4 and 1.6 <= hi < 1.8, (lo, hi)  # data min / max plus a small pad
+    op = xp.build_operando_figure(grid, matrix, [1.0, 2.0, 5.0], "Time (h)", voltage=(np.array([2.0, 3.0]), np.array([0.0, 9.0])))
+    lo, hi = op.layout.yaxis.range
+    assert 0.5 < lo <= 1.0 and 5.0 <= hi < 5.5, (lo, hi)
+    assert xp.data_y_range([]) is None and xp.data_y_range([2.0]) == [1.95, 2.05]

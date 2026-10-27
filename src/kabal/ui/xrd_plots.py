@@ -443,7 +443,7 @@ def build_operando_figure(
     fig.update_xaxes(title_text=AXIS_LABELS["2theta"], row=1, col=1)
     if has_right:
         fig.update_xaxes(title_text="Voltage (V)", row=1, col=2)
-    fig.update_yaxes(title_text=y_title, row=1, col=1)
+    fig.update_yaxes(title_text=y_title, row=1, col=1, range=data_y_range(y_values))
     fig.update_layout(uirevision=f"{UIREVISION}-op", margin={"l": 70, "r": 110, "t": 30, "b": 55})
     return fig
 
@@ -614,6 +614,17 @@ def build_soc_figure(
     return fig
 
 
+def data_y_range(values: list[float] | np.ndarray, pad_fraction: float = 0.06, min_pad: float = 0.05) -> list[float] | None:
+    """The y range that follows the DATA: min..max of ``values`` plus a small pad (never the cycling window of the experiment)."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return None
+    lo, hi = float(v.min()), float(v.max())
+    pad = max(pad_fraction * (hi - lo), min_pad)
+    return [lo - pad, hi + pad]
+
+
 def build_potential_heatmap_figure(
     grid: np.ndarray,
     matrix: np.ndarray,
@@ -646,7 +657,7 @@ def build_potential_heatmap_figure(
                              hovertemplate="%{y:.3f} V<extra>scan</extra>"))  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=AXIS_LABELS["2theta"])
-    fig.update_yaxes(title_text="Potential (V)")
+    fig.update_yaxes(title_text="Potential (V)", range=data_y_range(pots))
     if note:
         fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.07, text=note, showarrow=False, xanchor="left", font={"size": 11, "color": "#9a3412"})
     fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": 70, "r": 110, "t": 50, "b": 55})
