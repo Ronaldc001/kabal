@@ -6,7 +6,7 @@ Kabal is a fast, local-first battery cycling analytics workbench designed for el
 - **Lossless Ingestion**: High-speed parsing and storage of BioLogic (`.mpt`, `.mpr`, `.txt`) and Maccor (`.txt`) files into portable DuckDB `.batdb` project files.
 - **Experiment Linking**: Intelligent grouping of Modulo Bat (MB) half-cycles and PEIS steps into unified, continuous experiments.
 - **Visual Requirements System**: Real-time evaluation of data requirements (READY, INFO, WARNING, BLOCKED) per analysis.
-- **XRD**: STOE WinXPOW `.raw`, ASCII and PANalytical `.xrdml` patterns next to the electrochemistry (baselines, peak fitting, reference phases, operando maps). CIF reference phases need the optional extra: `uv sync --extra xrd`.
+- **XRD**: STOE WinXPOW `.raw`, ASCII and PANalytical `.xrdml` patterns next to the electrochemistry (baselines, peak fitting, reference phases, operando maps). XRD is a technique of an experiment, not a mode: import it with the same **Import data** button (files are recognised by content), see it as a card in the Experiment view, and compare it in Compare. CIF reference phases need the optional extra `uv sync --extra xrd` ([gemmi](https://github.com/project-gemmi/gemmi), licence MPL-2.0, used unmodified as a library).
 - **Catalog & Metadata**: Hierarchical tree navigation (`Batch -> Experiment -> Datasets`), duplicate resolution, and visual metadata inspection.
 
 ---

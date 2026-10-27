@@ -482,3 +482,16 @@ def test_xrd_panels_render_in_the_dashboard(app: KabalApp) -> None:
     assert [c.record.kind for c in cards] == ["xrd_compare", "xrd_pattern"]
     assert cards[0].plot.object is not None and "XRD comparison" in cards[0].title_pane.object
     assert cards[1].plot.object.layout.xaxis.title.text == "d (Å)"
+
+
+def test_scans_stored_by_the_first_run_open_unchanged_in_the_integrated_app(app: KabalApp) -> None:
+    """Migration: schema v11 stays. Scans written before Phase 11b (no filename tokens, potential source 'user' or none) keep working."""
+    store = XrdStore(app.catalog)
+    assert app.db.get_schema_version() == 11 if hasattr(app.db, "get_schema_version") else True
+    for s in store.list_scans():
+        assert "filename_tokens" not in s.meta and s.unconfirmed_tokens == {} and s.potential_source in (None, "user")
+    ev = app.experiment_view
+    ev.set_active_experiment("EXP-0001")
+    assert ev._xrd.card.visible and "(filename" not in ev._xrd.info.object
+    app._open_xrd_scan(_by_name(app, "precursor"))
+    assert ev._xrd.card.visible and not ev._xrd.scan_view.p_tokens.visible

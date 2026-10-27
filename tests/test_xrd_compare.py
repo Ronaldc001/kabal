@@ -1,4 +1,4 @@
-﻿"""Phase 11b (non-visual): XRD plot types in Compare - dropdown, picker restricted to experiments with XRD, side-panel controls, specs,
+"""Phase 11b (non-visual): XRD plot types in Compare - dropdown, picker restricted to experiments with XRD, side-panel controls, specs,
 and the dashboard Edit round trip for XRD panels."""
 
 from __future__ import annotations
@@ -105,9 +105,9 @@ def test_choosing_an_xrd_type_restricts_the_picker_and_shows_the_xrd_controls(ap
     assert sb._checkbox_map["EXP-0001"].visible and not sb._checkbox_map["EXP-0002"].visible
     assert cv._xrd.box.visible and not cv._cycling.box.visible
     assert cv._xrd.offset.visible and cv._xrd._cascade_box.visible and not cv._xrd._overlay_box.visible
-    # defaults: scans of the compared experiments with XRD selected, normalised to the maximum, automatic baseline on, 10Â° window width
+    # defaults: scans of the compared experiments with XRD selected, normalised to the maximum, automatic baseline on, 10° window width
     labels = list(cv._xrd.scans.options)
-    assert any("scan1" in k for k in labels) and any("Sample Â· pristine" in k for k in labels)
+    assert any("scan1" in k for k in labels) and any("Sample · pristine" in k for k in labels)
     assert len(cv._xrd.scans.value) == 3  # the three scans of EXP-0001; the sample-only entry is offered, not selected
     prm = cv._xrd.processing()
     assert prm.normalise == "max" and prm.baseline == "snip" and cv._xrd.navigator.width == 10.0
