@@ -1,0 +1,59 @@
+"""Phase 11d (non-visual, core / storage): file-name tokens separated by "-", and re-reading the file-name metadata of stored scans."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from kabal.core.xrd.filename import parse_xrd_filename
+from kabal.core.xrd.model import ParsedScan, Wavelength
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.database import ProjectDatabase
+from kabal.storage.xrd import XrdStore
+
+
+def test_a_hyphen_separates_tokens_so_the_batch_is_found() -> None:
+    t = parse_xrd_filename("2026_10_13_RC-B21_V2S3Li2S-1-1M_pristine.raw")
+    assert t.batch == "B21"
+    assert t.date == "2026-10-13"
+
+
+def test_a_hyphen_before_a_potential_is_still_a_separator_not_a_sign() -> None:
+    assert parse_xrd_filename("PSD7004_LI-3p05V.xy").potential_V == 3.05
+    assert parse_xrd_filename("PSD7004_Dischargeat_-0p13V.xy").potential_V == -0.13
+
+
+@pytest.fixture()
+def store(tmp_path: Path) -> XrdStore:
+    db = ProjectDatabase.create_new(tmp_path / "t.batdb")
+    return XrdStore(CatalogManager(db))
+
+
+def _parsed(filename: str, seed: int) -> ParsedScan:
+    x = np.arange(10.0, 60.0, 0.1)
+    return ParsedScan(name=Path(filename).stem, two_theta=x, intensity=np.full_like(x, 10.0), wavelength=Wavelength.from_radiation("Cu", "file"),
+                      format="ascii", source_filename=filename, file_hash=f"h{seed}")  # fmt: skip
+
+
+def test_reread_proposes_the_corrected_potential_and_applies_it_as_unconfirmed(store: XrdStore) -> None:
+    scan = store.add_scan(_parsed("2026_10_13_RC-B21_Dischargeat_-0p13V.xy", 1), potential_V=0.13)  # stored with the old (wrong) sign
+    store.update_scan(scan.scan_id, potential_source="filename")
+    changes = store.filename_changes([scan.scan_id])
+    by_field = {c.field: c for c in changes}
+    assert by_field["potential"].proposed == -0.13 and not by_field["potential"].locked
+    assert by_field["batch"].proposed == "B21" and by_field["batch"].current is None
+    store.apply_filename_changes(changes)
+    after = store.require_scan(scan.scan_id)
+    assert after.potential_V == -0.13 and after.potential_source == "filename"  # amber until confirmed
+    assert after.batch == "B21" and after.unconfirmed_tokens["batch"] == "B21"
+    assert store.filename_changes([scan.scan_id]) == []  # nothing left to change
+
+
+def test_reread_never_treats_a_user_confirmed_value_as_free_to_overwrite(store: XrdStore) -> None:
+    scan = store.add_scan(_parsed("2026_10_13_RC-B21_at_-0p13V.xy", 2), potential_V=0.5, batch="B24")  # typed by the user
+    changes = {c.field: c for c in store.filename_changes()}
+    assert changes["potential"].locked and changes["batch"].locked
+    # nothing is written by listing the changes
+    assert store.require_scan(scan.scan_id).potential_V == 0.5 and store.require_scan(scan.scan_id).batch == "B24"

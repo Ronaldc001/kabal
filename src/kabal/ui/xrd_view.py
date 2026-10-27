@@ -263,12 +263,23 @@ class XrdScanView:
         self.p_tokens = pn.pane.HTML("", visible=False, margin=(0, 6), css_classes=["kabal-xrd-filename-tokens"])
         self.p_tokens_btn = pn.widgets.Button(name="Confirm values from the filename", visible=False, margin=(2, 6), css_classes=["kabal-xrd-confirm-tokens"])
         self.p_tokens_btn.on_click(lambda _e: self._confirm_tokens())
+        # re-read the file-name metadata of existing scans with the current parser (changes shown amber, applied only when ticked)
+        self.p_reread_one = pn.widgets.Button(name="Re-read filename metadata", width=190, margin=(2, 6), css_classes=["kabal-xrd-reread-one"])
+        self.p_reread_all = pn.widgets.Button(name="Re-read all scans", width=130, margin=(2, 6), css_classes=["kabal-xrd-reread-all"])
+        self.p_reread_list = pn.widgets.CheckBoxGroup(name="", options={}, visible=False, margin=(0, 6), css_classes=["kabal-xrd-reread-list"])
+        self.p_reread_apply = pn.widgets.Button(name="Apply ticked changes", button_type="primary", width=170, visible=False, margin=(2, 6), css_classes=["kabal-xrd-reread-apply"])
+        self.p_reread_info = pn.pane.HTML("", margin=(0, 6), css_classes=["kabal-xrd-reread-info"], styles={"font-size": "12px"})
+        self._reread_changes: dict[str, Any] = {}
+        self.p_reread_one.on_click(lambda _e: self._reread(all_scans=False))
+        self.p_reread_all.on_click(lambda _e: self._reread(all_scans=True))
+        self.p_reread_apply.on_click(lambda _e: self._apply_reread())
         self.p_rad.param.watch(self._rad_changed, "value")
         self.p_save.on_click(lambda _e: self._save_properties())
         self.p_delete.on_click(lambda _e: self._ask_delete())
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
-            self.p_tokens, self.p_tokens_btn, self.p_name, self.p_batch, self.p_sample, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom,
+            self.p_tokens, self.p_tokens_btn,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -489,6 +500,8 @@ class XrdScanView:
         self._rad_changed(None)
         self.p_wl_src.object = f"wavelength source: {wl.source}" + (f" · ratio source: {wl.ratio_source}" if wl.ratio is not None else "")
         self.p_msg.object = ""
+        self.p_reread_list.visible = self.p_reread_apply.visible = False
+        self.p_reread_info.object = ""
         self.p_confirm.visible = False
         unconfirmed = scan.unconfirmed_tokens
         self.p_tokens.visible = self.p_tokens_btn.visible = bool(unconfirmed)
@@ -576,6 +589,42 @@ class XrdScanView:
             return
         self.svc.clear_cache()
         self.ctx.notify("success", "This processing is now the default of the scan.")
+
+    def _reread(self, all_scans: bool) -> None:
+        """List what re-reading the file names would change (amber: the new values stay unconfirmed; confirmed values are never overwritten unless ticked)."""
+        svc = self.svc
+        if svc is None or (not all_scans and self.scan_id is None):
+            return
+        try:
+            changes = svc.store.filename_changes(None if all_scans else [str(self.scan_id)])
+        except XrdStoreError as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self._reread_changes = {c.label: c for c in changes}
+        self.p_reread_list.options = list(self._reread_changes)
+        self.p_reread_list.value = [c.label for c in changes if not c.locked]
+        self.p_reread_list.visible = self.p_reread_apply.visible = bool(changes)
+        self.p_reread_info.object = (
+            "<div class='kabal-badge-amber' style='background:#fef3c7; padding:4px 8px; border-radius:6px;'>"
+            f"{len(changes)} change(s) found. Applied values stay amber until you confirm them; values you confirmed are unticked.</div>"
+            if changes else "<span style='color:#15803d;'>The file name gives the same values as the stored ones (or has none to read).</span>"
+        )  # fmt: skip
+
+    def _apply_reread(self) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        chosen = [self._reread_changes[k] for k in self.p_reread_list.value if k in self._reread_changes]
+        try:
+            n = svc.store.apply_filename_changes(chosen)
+        except XrdStoreError as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.p_reread_list.visible = self.p_reread_apply.visible = False
+        self._reread_changes = {}
+        self.ctx.library_changed()
+        self.refresh()
+        self.p_reread_info.object = f"<span style='color:#15803d;'>{n} change(s) applied (amber: confirm them above).</span>"
 
     def _confirm_tokens(self) -> None:
         if self.scan_id is None or self.svc is None:

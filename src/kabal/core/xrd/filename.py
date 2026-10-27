@@ -61,7 +61,7 @@ def parse_potential_token(text: str) -> tuple[float, str] | None:
 
 def parse_xrd_filename(filename: str) -> XrdFilenameTokens:
     stem = Path(filename).stem
-    tokens = [t for t in re.split(r"[_\s]+", stem) if t]
+    tokens = [t for t in re.split(r"[_\s-]+", stem) if t]
     batch = next((t.upper() for t in tokens if _BATCH.match(t)), None)
     cell = None
     for idx in range(len(tokens) - 1, 0, -1):

@@ -31,6 +31,29 @@ NAME_MAX_LEN = 200
 POTENTIAL_SOURCES = ("user", "cycling", "filename")
 
 
+@dataclass(frozen=True)
+class FilenameChange:
+    """One proposed change of a scan's metadata from re-reading its file name with the current parser.
+
+    ``field`` is ``batch`` | ``cell`` | ``potential``; ``locked`` = the stored value was typed or confirmed by the user, so the change is
+    only a suggestion (never applied unless the user ticks it).
+    """
+
+    scan_id: str
+    scan_name: str
+    field: str
+    current: str | float | None
+    proposed: str | float | None
+    locked: bool
+
+    @property
+    def label(self) -> str:
+        def show(v: Any) -> str:
+            return "(none)" if v is None else (f"{v:+.3f} V" if self.field == "potential" else str(v))
+
+        return f"{self.scan_name}: {self.field} {show(self.current)} → {show(self.proposed)}" + (" · confirmed value" if self.locked else "")
+
+
 class XrdStoreError(ValueError):
     """An XRD request that cannot be honoured (message for the user)."""
 
@@ -356,6 +379,55 @@ class XrdStore:
         if scan.potential_source == "filename":
             return self.update_scan(scan_id, potential_source="user")
         return self.require_scan(scan_id)
+
+    def filename_changes(self, scan_ids: list[str] | None = None) -> list[FilenameChange]:
+        """Re-read the source file name of the scans (all when ``scan_ids`` is None) with the current parser and list what would change.
+
+        Nothing is written. A change is ``locked`` when the stored value was typed or confirmed by the user.
+        """
+        from kabal.core.xrd.filename import parse_xrd_filename
+
+        out: list[FilenameChange] = []
+        for scan in (self.require_scan(i) for i in scan_ids) if scan_ids is not None else self.list_scans():
+            if not scan.source_filename:
+                continue
+            tok = parse_xrd_filename(scan.source_filename)
+            flags = scan.meta.get("filename_tokens") or {}
+
+            def pending(key: str, _flags: dict[str, Any] = flags) -> bool:
+                f = _flags.get(key)
+                return isinstance(f, dict) and not f.get("confirmed", True)
+
+            for field, key, cur, new in (("batch", "batch", scan.batch, tok.batch), ("cell", "cell", scan.sample_name, tok.cell_id)):
+                if new is not None and (cur or "").casefold() != new.casefold():
+                    out.append(FilenameChange(scan.scan_id, scan.name, field, cur, new, locked=bool(cur) and not pending(key)))
+            cur_e, new_e = scan.potential_V, tok.potential_V
+            differs = (new_e is not None and (cur_e is None or abs(cur_e - new_e) > 1e-9)) or (new_e is None and scan.potential_source == "filename")
+            if differs:
+                out.append(FilenameChange(scan.scan_id, scan.name, "potential", cur_e, new_e, locked=cur_e is not None and scan.potential_source in ("user", "cycling")))
+        return out
+
+    def apply_filename_changes(self, changes: list[FilenameChange]) -> int:
+        """Store the given changes as **unconfirmed** values read from the file name (amber until the user confirms them)."""
+        applied = 0
+        for ch in changes:
+            scan = self.require_scan(ch.scan_id)
+            if ch.field == "batch":
+                self.update_scan(ch.scan_id, batch=ch.proposed)
+            elif ch.field == "cell":
+                self.update_scan(ch.scan_id, sample_name=ch.proposed)
+            elif ch.field == "potential":
+                self.update_scan(ch.scan_id, potential_V=ch.proposed, potential_source="filename" if ch.proposed is not None else None)
+            else:
+                raise XrdStoreError(f"Unknown file-name field {ch.field!r}.")
+            if ch.proposed is not None:
+                meta = dict(scan.meta)
+                tokens = dict(meta.get("filename_tokens") or {})
+                tokens[ch.field] = {"value": ch.proposed, "confirmed": False}
+                meta["filename_tokens"] = tokens
+                self._tx(lambda m=meta, sid=ch.scan_id: self._con.execute("UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?", [json.dumps(m, default=str), _now(), sid]))
+            applied += 1
+        return applied
 
     def set_wavelength(self, scan_ids: list[str], wavelength: Wavelength) -> None:
         """Set the radiation of one or several scans (the source becomes 'user')."""
