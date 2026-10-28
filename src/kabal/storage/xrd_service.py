@@ -17,15 +17,18 @@ import numpy as np
 
 from kabal import __version__
 from kabal.core.linking import parse_datetime_flexible
+from kabal.core.xrd import peaks as _pk
 from kabal.core.xrd.geometry import two_theta_to_d, two_theta_to_q
 from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.operando import TrackResult, common_grid, heatmap_matrix, track_reflection
 from kabal.core.xrd.peaks import PeakFit
 from kabal.core.xrd.phases import (
+    PhaseInputError,
     ReferencePeaks,
     StickPattern,
     parse_peak_list,
     reference_from_cif,
+    reference_from_peaks,
     stick_pattern,
 )
 from kabal.core.xrd.processing import (
@@ -58,6 +61,9 @@ class SeriesPoint:
     pattern: ProcessedPattern
     potential: PotentialInfo
     time_s: float  # since the first scan of the series (0 when no timestamp)
+
+
+MEASURED_PREFIX = "scan:"
 
 
 class XrdService:
@@ -101,8 +107,69 @@ class XrdService:
 
     # ------------------------------------------------------------------------------------------------ references
 
+    @staticmethod
+    def is_measured(ref_id: str) -> bool:
+        """A measured reference is a scan of the project used like a library phase: its id is ``scan:<scan_id>``."""
+        return ref_id.startswith(MEASURED_PREFIX)
+
+    def reference_exists(self, ref_id: str) -> bool:
+        """True when ``ref_id`` is a library entry or a scan of the project (measured reference)."""
+        if self.is_measured(ref_id):
+            return self.store.get_scan(ref_id[len(MEASURED_PREFIX):]) is not None
+        return self.store.get_reference(ref_id) is not None
+
+    def reference_name(self, ref_id: str) -> str:
+        """The name shown for a reference (the library name, or the scan name with ``(measured)``); the id when it no longer exists."""
+        if self.is_measured(ref_id):
+            scan = self.store.get_scan(ref_id[len(MEASURED_PREFIX):])
+            return f"{scan.name} (measured)" if scan is not None else ref_id
+        ref = self.store.get_reference(ref_id)
+        return ref.name if ref is not None else ref_id
+
+    def measured_peaks(self, scan_id: str) -> ReferencePeaks:
+        """The peaks detected in a scan's processed pattern (the scan's stored processing, default detection settings) as a peak list."""
+        scan = self.store.require_scan(scan_id)
+        if not scan.has_wavelength:
+            raise PhaseInputError(f"The X-ray wavelength of '{scan.name}' is not known, so its peaks cannot be used as a reference. Set the radiation in its properties.")
+        res = self.pattern(scan_id)
+        found = _pk.detect_peaks(res.two_theta, res.final, 0.01, 0.2)
+        kept = _pk.poisson_filter(found, res.corrected, res.raw, _pk.POISSON_K).kept
+        ref = reference_from_peaks(f"{scan.name} (measured)", np.array([p.two_theta for p in kept]), np.array([p.height for p in kept]), float(scan.wavelength.ka1 or 0.0))
+        return ref
+
+    def measured_curve(self, scan_id: str) -> tuple[np.ndarray, np.ndarray, str]:
+        """``(2θ, intensity scaled to 0-1, name)`` of a scan's processed pattern, to draw a measured reference as a pattern."""
+        scan = self.store.require_scan(scan_id)
+        res = self.pattern(scan_id)
+        y = np.asarray(res.final, dtype=float)
+        lo, hi = float(np.nanmin(y)), float(np.nanmax(y))
+        return np.asarray(res.two_theta, dtype=float), (y - lo) / (hi - lo if hi > lo else 1.0), f"{scan.name} (measured)"
+
+    def add_reference_file(self, filename: str, data: bytes, name: str | None = None) -> str:
+        """Add an uploaded CIF or peak list to the project's library (the one library of the Experiment and Compare views).
+
+        Validates the content first; returns the name it was stored under. Raises ``PhaseInputError`` / ``CifUnavailableError`` /
+        ``XrdStoreError`` with a message fit for the user."""
+        text = data.decode("utf-8", "replace")
+        is_cif = filename.lower().endswith(".cif") or "_cell_length_a" in text
+        use = (name or "").strip() or filename.rsplit(".", 1)[0] or "reference"
+        if is_cif:
+            reference_from_cif(text, use)
+        else:
+            parse_peak_list(text, use)
+        self.store.add_reference(use, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest())
+        return use
+
     def reference(self, ref_id: str) -> ReferencePeaks:
-        """The wavelength-independent reflections of a library entry (a CIF is evaluated once and cached)."""
+        """The wavelength-independent reflections of a library entry (a CIF is evaluated once and cached) or of a measured scan."""
+        if self.is_measured(ref_id):
+            scan = self.store.require_scan(ref_id[len(MEASURED_PREFIX):])
+            mkey = (ref_id, f"{scan.updated_at}|{scan.processing.digest()}")
+            mhit = self._refs.get(mkey)
+            if mhit is None:
+                mhit = self.measured_peaks(scan.scan_id)
+                self._refs[mkey] = mhit
+            return mhit
         ref = self.store.get_reference(ref_id)
         if ref is None:
             raise XrdStoreError(f"Reference {ref_id} no longer exists.")

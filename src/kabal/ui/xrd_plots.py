@@ -298,6 +298,7 @@ def build_cascade_figure(
     sticks: list[tuple[StickPattern, str]] | None = None,
     y_title: str | None = None,
     zero_lines: bool = False,
+    bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
 ) -> go.Figure:
     """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
 
@@ -306,6 +307,7 @@ def build_cascade_figure(
 
     ``sticks`` = ``(StickPattern, colour)`` pairs of reference phases (from a CIF or a peak list): each phase gets its own band of
     vertical lines BELOW the patterns, as in papers, in the phase colour with the phase name outside the plot area.
+    ``bands`` = ``(name, 2θ, intensity 0-1, wavelength, colour)``: a measured reference drawn as its (scaled) pattern in such a band.
     """
     fig = go.Figure()
     step = offset if offset is not None and offset > 0 else auto_offset(traces, window)
@@ -341,6 +343,18 @@ def build_cascade_figure(
             fig.add_annotation(xref="paper", yref="y", x=1.005, y=base + 0.4 * band, text=_short(st.name), showarrow=False, xanchor="left",
                                yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
         floor = floor - len(sticks) * band * 1.2 - 0.1 * band
+    if bands:
+        band = 0.5 * step
+        for k, (name, btt, by, bwl, color) in enumerate(bands):
+            base = floor - (k + 1) * band * 1.2 + 0.1 * band
+            btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
+            bx = _x(btt_v, axis, bwl)
+            xd, yd = decimate(bx, base + band * 0.9 * by_v, max_points)
+            fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
+                                     hovertemplate="%{x:.4f}<extra>" + name + "</extra>"))  # fmt: skip
+            fig.add_annotation(xref="paper", yref="y", x=1.005, y=base + 0.4 * band, text=_short(name), showarrow=False, xanchor="left",
+                               yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        floor = floor - len(bands) * band * 1.2 - 0.1 * band
     if tops:
         hi = max(tops) + 0.1 * step
         fig.update_yaxes(range=[floor, hi])

@@ -133,7 +133,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
         "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
         "analysis": {"processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": [], "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip")}},
-        "display": {"axis": "Q", "window": None, "log_y": False, "normalise": "scan", "offset": 0.5, "references": ["REF-ab12cd34"], "show_grid": False},
+        "display": {"axis": "Q", "window": None, "log_y": False, "normalise": "scan", "offset": 0.5, "references": ["REF-ab12cd34", "scan:XRD-0002"], "measured_mode": "pattern", "show_grid": False},
     },
     "xrd_diff": {
         "experiments": [{"id": "XRD-0001", "name": "pristine"}, {"id": "XRD-0002", "name": "charged"}],

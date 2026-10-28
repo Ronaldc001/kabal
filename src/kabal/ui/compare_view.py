@@ -91,6 +91,7 @@ from kabal.ui.expanded_panel import (
     heading,
 )
 from kabal.ui.experiment_view import create_plot_skeleton
+from kabal.ui.plot_click_bridge import PlotClickBridge
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
@@ -690,6 +691,8 @@ class CompareView:
         # Build subcomponents
         #: Set by the app: the experiments the picker may offer while an XRD plot type is shown (``None`` = all)
         self.on_xrd_restriction: Callable[[list[str] | None], None] | None = None
+        #: Set by the app: a CIF / peak list was added here (the Experiment XRD tab lists the library again)
+        self.on_xrd_references_changed: Callable[[], None] = lambda: None
         self._xrd = XrdCompare(self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None, self._updating)
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
@@ -1127,11 +1130,14 @@ class CompareView:
         self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
         # the plot-type column and the shape are one card: "Plot: dQ/dV" when collapsed, and it collapses after a choice
         self._plot_card = section_card(
-            "Plot", self._plot_buttons, heading("Shape"), self._shape_mode_btn, css="kabal-compare-plot-card", open=False,
+            "Plot", self._plot_buttons, heading("Shape"), self._shape_mode_btn, css="kabal-compare-plot-card", open=True,
             summary=lambda: f"Shape {self.figure_shape}",
         )  # fmt: skip
+        # clicking the plot button that is already selected changes no value: the browser reports it, and the card folds like after any choice
+        self._plot_click = PlotClickBridge(margin=0, width=0, height=0)
+        self._plot_click.param.watch(lambda _e: self._plot_card.toggle(False), "same_click")
         self._compare_section = pn.Column(
-            self._experiments_card, self._plot_card,
+            self._experiments_card, self._plot_card, self._plot_click,
             sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
         self._update_plot_card_title()

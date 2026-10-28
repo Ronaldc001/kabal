@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -16,8 +17,13 @@ SECTION_STYLES = {
 #: open / closed state of each section for the session (keyed by the section's css class, else its title)
 _SECTION_OPEN: dict[str, bool] = {}
 
-#: Tests of other features open every card (they use controls that are folded by default); the tests of the cards themselves leave it False.
-FORCE_OPEN = False
+#: Test-only: tests of other features open every card (they use controls that are folded by default) by setting this environment
+#: variable to ``1``. Nothing in the app sets it; unset (the default) the cards keep their own defaults and the remembered state.
+FORCE_OPEN_ENV = "KABAL_TEST_CARDS_OPEN"
+
+
+def _force_open() -> bool:
+    return os.environ.get(FORCE_OPEN_ENV) == "1"
 
 SECTION_TOGGLE_CSS = """
 :host { width: 100% !important; margin: 0 !important; }
@@ -58,7 +64,7 @@ class SectionCard(pn.Column):
         self._title = title
         self._collapsible = collapsible
         self._summary_fn = summary
-        self._open = True if (FORCE_OPEN or not collapsible) else _SECTION_OPEN.get(self._key, open)
+        self._open = True if (_force_open() or not collapsible) else _SECTION_OPEN.get(self._key, open)
         self.head = pn.widgets.Button(name="", stylesheets=[SECTION_TOGGLE_CSS], sizing_mode="stretch_width", margin=0, button_type="light",
                                       css_classes=["kabal-xrd-section-title", "kabal-xrd-section-toggle"], disabled=not collapsible)  # fmt: skip
         self.summary_pane = pn.pane.HTML("", margin=(0, 0, 0, 16), sizing_mode="stretch_width", css_classes=["kabal-xrd-section-summary"],

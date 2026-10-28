@@ -408,6 +408,8 @@ class ExperimentView:
         #: Set by the app: toast, Library refresh and scan deletion for the XRD card / workspace (Phase 11b).
         self.xrd_notify: Callable[[str, str], None] = lambda _level, _msg: None
         self.xrd_library_changed: Callable[[], None] = lambda: None
+        #: Set by the app: a CIF / peak list was added to or removed from the library here (Compare reloads its list)
+        self.xrd_references_changed: Callable[[], None] = lambda: None
         self.xrd_scan_deleted: Callable[[str], None] = lambda _sid: None
         self._xrd_service: Any = None
         self._star_buttons: list[StarButton] = []
@@ -609,6 +611,7 @@ class ExperimentView:
             XrdContext(
                 get_service=self._get_xrd_service, get_hooks=lambda: self.dashboard_hooks, notify=lambda lv, m: self.xrd_notify(lv, m),
                 library_changed=lambda: self.xrd_library_changed(), scan_deleted=self._on_xrd_scan_deleted,
+                references_changed=lambda: self.xrd_references_changed(),
             ),
             get_edit_hooks=lambda: self.edit_hooks, show_overlay=self._open_xrd_workspace, on_close=self.collapse_expanded_plot,
         )  # fmt: skip

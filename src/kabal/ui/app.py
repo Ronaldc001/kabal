@@ -187,6 +187,8 @@ class KabalApp:
         self.compare_view.on_xrd_restriction = lambda ids: self.sidebar.set_picker_restriction(ids)
         self.experiment_view.xrd_notify = self._xrd_notify
         self.experiment_view.xrd_library_changed = self._xrd_library_changed
+        self.experiment_view.xrd_references_changed = lambda: self._xrd_references_changed("experiment")
+        self.compare_view.on_xrd_references_changed = lambda: self._xrd_references_changed("compare")
         self.experiment_view.xrd_scan_deleted = self._on_xrd_scan_deleted
         self._add_dialog = AddToDashboardDialog(
             catalog_getter=lambda: self.catalog,
@@ -922,6 +924,16 @@ class KabalApp:
         {"info": self.notify_info, "warning": self.notify_warning, "error": self.notify_error, "success": self.notify_success}.get(
             level, self.notify_info
         )(message)
+
+    def _xrd_references_changed(self, origin: str) -> None:
+        """The reference library (CIFs, peak lists) changed in the Experiment XRD tab or in Compare: the other one lists it again."""
+        try:
+            if origin != "experiment":
+                self.experiment_view._xrd.scan_view._load_references()
+            if origin != "compare":
+                self.compare_view._xrd.reload_references()
+        except Exception:
+            logger.exception("Could not refresh the reference phases")
 
     def _xrd_library_changed(self) -> None:
         """A scan was edited: its row in the Library follows."""

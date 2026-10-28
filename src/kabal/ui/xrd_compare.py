@@ -24,12 +24,15 @@ import panel as pn
 
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
+from kabal.core.xrd.phases import CifUnavailableError, PhaseInputError
 from kabal.core.xrd.processing import ProcessingParams
-from kabal.storage.xrd_service import XrdService
+from kabal.storage.xrd import XrdStoreError
+from kabal.storage.xrd_service import MEASURED_PREFIX, XrdService
 from kabal.ui import debounce
 from kabal.ui import xrd_render as xr
 from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.search_combo import SearchCombo
 from kabal.ui.xrd_widgets import AXIS_OPTIONS, RefPicker, WindowNavigator, section_card
 
 logger = logging.getLogger(__name__)
@@ -96,6 +99,22 @@ class XrdCompare:
         self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=0, css_classes=["kabal-xrd-grid"])
         self.ref_picker = RefPicker(title="Reference phases (CIF)")
         self.refs = self.ref_picker.choice  # options / value: the ticked phase ids, in the order they were ticked
+        # add a CIF / peak list to the project's library right here (the same library as the Experiment Phases tab)
+        self.ref_file = pn.widgets.FileInput(accept=".cif,.csv,.txt,.dat,.xy", multiple=False, margin=0, css_classes=["kabal-xrd-cmp-ref-file"], sizing_mode="stretch_width")
+        self.ref_name = pn.widgets.TextInput(name="", placeholder="Name of the new reference (optional)", margin=0, css_classes=["kabal-xrd-cmp-ref-name"], sizing_mode="stretch_width")
+        self.ref_add = pn.widgets.Button(name="Add to library", button_type="default", margin=0, css_classes=["kabal-xrd-cmp-ref-add"], sizing_mode="stretch_width")
+        self.ref_add.on_click(lambda _e: self._add_reference())
+        self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-cmp-ref-msg"], sizing_mode="stretch_width")
+        # a measured reference: any scan of the project (a pristine reagent, a precursor, an earlier cycle), drawn like a CIF phase
+        self.measured: list[str] = []  # scan ids, in the order they were chosen
+        self._meas_labels: dict[str, str] = {}  # label -> scan id (every scan of the project)
+        self.meas_combo = SearchCombo(options=[], placeholder="Search the project's scans…", css_classes=["kabal-xrd-meas-combo"], margin=0, sizing_mode="stretch_width")
+        self.meas_combo.param.watch(self._measured_chosen, "committed")
+        self.meas_mode = pn.widgets.RadioButtonGroup(
+            name="Draw as", options={"Peaks (sticks)": "sticks", "Pattern (scaled)": "pattern"}, value="sticks", button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-meas-mode"], margin=0, sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.meas_list = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-meas-list"], styles=dict(FLEX_COLUMN))
         # state of charge
         self.prof_exp = pn.widgets.Select(name="Voltage profile of experiment", options={}, css_classes=["kabal-xrd-prof-exp"], **w)
         self.prof_cycle = pn.widgets.IntInput(name="Cycle", value=1, start=1, css_classes=["kabal-xrd-prof-cycle"], **w)
@@ -125,7 +144,7 @@ class XrdCompare:
         self.evol_x = pn.widgets.Select(name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-evol-x"], **w)
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
-        for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.prof_exp, self.prof_cycle, self.prof_dir,
+        for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
                    self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
                    self.trk_x, self.op_y, self.op_voltage, self.evol_window, self.evol_norm, self.evol_x):  # fmt: skip
             wd.param.watch(self._widget_changed, "value")
@@ -138,8 +157,17 @@ class XrdCompare:
         self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, css="kabal-xrd-cmp-sec-axis",
                                       note="The window applies to all patterns at once.")  # fmt: skip
         self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, css="kabal-xrd-cmp-sec-display")
-        self._sec_refs = section_card("Reference phases", self.ref_picker.box, css="kabal-xrd-cmp-sec-refs",
-                                      note="Stick lines are drawn below the patterns, one colour and label per phase.")  # fmt: skip
+        self._sec_refs = section_card(
+            "Reference phases",
+            self.ref_picker.box,
+            pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Add a CIF or peak list to the library</div>", margin=0),
+            self.ref_file, self.ref_name, self.ref_add, self.ref_msg,
+            pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569; margin-top:4px;'>Measured reference</div>", margin=0),
+            self.meas_combo, self.meas_list, self.meas_mode,
+            css="kabal-xrd-cmp-sec-refs", open=True,
+            note="Stick lines (or a scaled pattern, for a measured reference) are drawn below the patterns, one colour and label per phase. "
+                 "The library is the same as in the Phases tab of the XRD workspace.",
+        )  # fmt: skip
         self._sec_soc = section_card(SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc")
         self._sec_heatmap = section_card("Heatmap", self.hm_norm, self.hm_peak, self.hm_scale, self.hm_note, css="kabal-xrd-cmp-sec-heatmap")
         self._sec_diff = section_card("Difference", self.diff_ref, css="kabal-xrd-cmp-sec-diff",
@@ -262,6 +290,90 @@ class XrdCompare:
             self._key = key
             self.sync_scans()
 
+    # ----------------------------------------------------------------------------------------------- references
+
+    def all_refs(self) -> list[str]:
+        """The references to draw: the ticked library phases, then the measured scans (``scan:<id>``), in the order they were chosen."""
+        return [*self.refs.value, *(MEASURED_PREFIX + s for s in self.measured)]
+
+    def reload_references(self) -> None:
+        """The library changed somewhere else (or here): list it again and draw."""
+        svc = self.svc
+        if svc is not None:
+            self.ref_picker.set_references(svc.store.list_references())
+        self._changed()
+
+    def _apply_references(self, ids: list[str]) -> None:
+        """Show the references of a spec: the library phases that still exist are ticked, the measured scans listed."""
+        self.refs.value = [r for r in ids if r in self.refs.options.values()]
+        self.measured = [r[len(MEASURED_PREFIX):] for r in ids if r.startswith(MEASURED_PREFIX) and r[len(MEASURED_PREFIX):] in self._meas_labels.values()]
+        self._build_measured_list()
+
+    def _add_reference(self) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        if not self.ref_file.value:
+            self.ref_msg.object = "<span style='color:#9a3412; font-size:12px;'>Choose a CIF or a peak-list file first.</span>"
+            return
+        try:
+            name = svc.add_reference_file(self.ref_file.filename or "reference", bytes(self.ref_file.value), self.ref_name.value)
+        except (PhaseInputError, CifUnavailableError, XrdStoreError) as exc:
+            logger.warning("Could not add the reference: %s", exc)
+            self.ref_msg.object = f"<span style='color:#b91c1c; font-size:12px;'>{html.escape(str(exc))}</span>"
+            return
+        self.ref_name.value = ""
+        self.ref_msg.object = f"<span style='color:#15803d; font-size:12px;'>Added '{html.escape(name)}' to the library.</span>"
+        self.reload_references()
+        self.host.on_xrd_references_changed()
+
+    def _refresh_measured_options(self, scans: list[Any]) -> None:
+        """The searchable list of the project's scans (sample-only references such as pristine reagents included)."""
+        labels: dict[str, str] = {}
+        for s in scans:
+            base = f"{s.name}" + (f" · {s.batch}" if s.batch else "") + ("" if s.experiment_id else " · sample")
+            for cand in (base, f"{base} · {s.scan_id}"):
+                if cand not in labels:
+                    labels[cand] = s.scan_id
+                    break
+        self._meas_labels = labels
+        self.measured = [m for m in self.measured if m in labels.values()]
+        self.meas_combo.options = list(labels)
+        self._build_measured_list()
+
+    def _measured_chosen(self, event: Any) -> None:
+        label = event.new[1] if event.new else ""
+        sid = self._meas_labels.get(label)
+        if sid is None or sid in self.measured:
+            return
+        self.measured = [*self.measured, sid]
+        self._build_measured_list()
+        self._changed()
+
+    def _remove_measured(self, sid: str) -> None:
+        self.measured = [m for m in self.measured if m != sid]
+        self._build_measured_list()
+        self._changed()
+
+    def _build_measured_list(self) -> None:
+        """The chosen measured references: a colour swatch, the name and a ✕ each (the colour follows the position among all references)."""
+        from kabal.ui.xrd_plots import REFERENCE_COLORS
+
+        names = {v: k for k, v in self._meas_labels.items()}
+        n_lib = len(self.refs.value)
+        rows = []
+        for i, sid in enumerate(self.measured):
+            color = REFERENCE_COLORS[(n_lib + i) % len(REFERENCE_COLORS)]
+            label = pn.pane.HTML(
+                f"<span style='display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#334155;'><span style='width:10px; height:10px; "
+                f"border-radius:2px; background:{color};'></span>{html.escape(names.get(sid, sid))}</span>", margin=0, sizing_mode="stretch_width",
+                css_classes=["kabal-xrd-meas-chip-label"],
+            )  # fmt: skip
+            rm = pn.widgets.Button(name="✕", button_type="light", width=30, height=26, margin=0, css_classes=["kabal-xrd-meas-chip-remove"])
+            rm.on_click(lambda _e, s=sid: self._remove_measured(s))
+            rows.append(pn.Row(label, rm, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-meas-chip"], styles={"align-items": "center", "gap": "4px"}))
+        self.meas_list.objects = rows
+
     def sync_scans(self) -> None:
         """Scan list = scans of the compared experiments (selected) + the sample-only entries (offered; selected when ticked in the Library)."""
         svc = self.svc
@@ -303,6 +415,7 @@ class XrdCompare:
             self.scans.value = keep + fresh
             # references and the profile experiment
             self.ref_picker.set_references(svc.store.list_references())
+            self._refresh_measured_options(svc.store.list_scans())
             offered = self.plot_types()
             self.view.options = [short for short, full in VIEW_LABELS.items() if full in offered]
             exp_opts = {self.host._format_experiment_name(self.host.catalog.get_experiment(e), e): e for e in self.host.selected_experiment_ids}
@@ -461,6 +574,8 @@ class XrdCompare:
     def _widget_changed(self, event: Any) -> None:
         if self._silent or getattr(self.host, "_applying_spec", False):
             return
+        if event.obj is self.refs:
+            self._build_measured_list()  # the colour of a measured reference follows its position after the ticked phases
         if event.obj is self.view:
             target = VIEW_LABELS.get(self.view.value)
             if target and self.host.active_one_plot_type != target:
@@ -535,9 +650,9 @@ class XrdCompare:
         if k == "xrd_compare":
             out = xr.figure_compare(svc, ids, sel, axis, win, bool(self.log_y.value), grid)
         elif k == "xrd_cascade":
-            out = xr.figure_cascade(svc, ids, sel, axis, win, self.offset.value, grid, list(self.refs.value))
+            out = xr.figure_cascade(svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value)
         elif k == "xrd_soc":
-            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), list(self.refs.value), grid)
+            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid)
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid)
         elif k == "xrd_diff":
@@ -546,7 +661,7 @@ class XrdCompare:
             t = self.tracking()
             out = xr.figure_peak_track(svc, ids, sel, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], self.trk_x.value, grid)
         elif k == "xrd_phase_evol":
-            out = xr.figure_phase_evolution(svc, ids, sel, list(self.refs.value), float(self.evol_window.value or 1.0), self.evol_norm.value, self.evol_x.value, grid)
+            out = xr.figure_phase_evolution(svc, ids, sel, self.all_refs(), float(self.evol_window.value or 1.0), self.evol_norm.value, self.evol_x.value, grid)
         else:
             out = xr.figure_operando(svc, ids, sel, win, self.op_y.value, self.hm_scale.value, bool(self.op_voltage.value), grid)
         out.notes.extend(self.version_map()[1])
@@ -581,9 +696,9 @@ class XrdCompare:
         if k == "xrd_compare":
             display["log_y"] = bool(self.log_y.value)
         elif k == "xrd_cascade":
-            display.update(offset=self.offset.value, references=list(self.refs.value))
+            display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_soc":
-            display["references"] = list(self.refs.value)
+            display["references"] = self.all_refs()
             extra["profile"] = self.profile()
         elif k == "xrd_diff":
             display["offset"] = self.offset.value
@@ -595,7 +710,7 @@ class XrdCompare:
             display = {"x_mode": self.trk_x.value, "show_grid": bool(self.grid.value)}
             extra["tracking"] = self.tracking()
         elif k == "xrd_phase_evol":
-            display = {"x_mode": self.evol_x.value, "references": list(self.refs.value), "show_grid": bool(self.grid.value)}
+            display = {"x_mode": self.evol_x.value, "references": self.all_refs(), "show_grid": bool(self.grid.value)}
             extra["evolution"] = {"window_deg": float(self.evol_window.value or 1.0), "normalise": self.evol_norm.value}
         else:
             display = {"window": self.navigator.window, "y_mode": self.op_y.value, "color_scale": self.hm_scale.value,
@@ -641,7 +756,8 @@ class XrdCompare:
             self.grid.value = bool(d.get("show_grid"))
             self.log_y.value = bool(d.get("log_y"))
             self.offset.value = d.get("offset")
-            self.refs.value = [r for r in d.get("references", []) if r in self.refs.options.values()]
+            self._apply_references(d.get("references", []))
+            self.meas_mode.value = d.get("measured_mode", "sticks")
             if spec.kind == "xrd_soc":
                 p = a.get("profile") or {}
                 if p.get("experiment_id") in self.prof_exp.options.values():
@@ -661,7 +777,7 @@ class XrdCompare:
                 e = a.get("evolution") or {}
                 self.evol_window.value, self.evol_norm.value = e.get("window_deg", 1.0), e.get("normalise", "max")
                 self.evol_x.value = d.get("x_mode", "potential")
-                self.refs.value = [r for r in d.get("references", []) if r in self.refs.options.values()]
+                self._apply_references(d.get("references", []))
             if spec.kind == "xrd_peak_track":
                 t = a.get("tracking") or {}
                 self.trk_center.value, self.trk_window.value = t.get("center"), t.get("window_deg", 1.0)

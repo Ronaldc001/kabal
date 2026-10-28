@@ -60,11 +60,12 @@ def synchronous_debounce(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def fresh_section_cards(request: pytest.FixtureRequest) -> Generator[None, None, None]:
+def fresh_section_cards(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The open / closed state of the collapsible side-panel cards lives for the session: every test starts from the defaults."""
     from kabal.ui import section_card
 
     section_card._SECTION_OPEN.clear()
-    section_card.FORCE_OPEN = bool(getattr(request.module, "CARDS_OPEN", False))  # a test module of another feature opts in
-    yield
-    section_card.FORCE_OPEN = False
+    if getattr(request.module, "CARDS_OPEN", False):  # a test module of another feature opts in (test-only environment variable)
+        monkeypatch.setenv(section_card.FORCE_OPEN_ENV, "1")
+    else:
+        monkeypatch.delenv(section_card.FORCE_OPEN_ENV, raising=False)

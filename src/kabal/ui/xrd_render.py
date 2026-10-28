@@ -324,8 +324,12 @@ def figure_compare(
     return _guard(_do)
 
 
-def reference_sticks(svc: XrdService, refs: list[str], scan: XrdScan, tt_range: tuple[float, float], notes: list[str]) -> list[tuple[Any, str]]:
-    """``(StickPattern, colour)`` for each reference of the library, calculated for the scan's wavelength; problems go to ``notes``."""
+def reference_sticks(
+    svc: XrdService, refs: list[str], scan: XrdScan, tt_range: tuple[float, float], notes: list[str], measured_mode: str = "sticks",
+) -> list[tuple[Any, str]]:
+    """``(StickPattern, colour)`` for each reference (a library phase, or a measured scan as a peak list), calculated for the scan's
+    wavelength; problems go to ``notes``. Measured references drawn as patterns (``measured_mode="pattern"``) are left to
+    :func:`reference_bands`. The colour follows the position in ``refs``."""
     out: list[tuple[Any, str]] = []
     if not refs:
         return out
@@ -333,13 +337,33 @@ def reference_sticks(svc: XrdService, refs: list[str], scan: XrdScan, tt_range: 
         notes.append("Reference phases need the X-ray wavelength; set the radiation of the scans.")
         return out
     for i, rid in enumerate(refs):
-        if svc.store.get_reference(rid) is None:
-            notes.append(f"reference phase {rid} is no longer in the library")
+        if not svc.reference_exists(rid):
+            notes.append(f"measured reference {rid} no longer exists" if svc.is_measured(rid) else f"reference phase {rid} is no longer in the library")
+            continue
+        if svc.is_measured(rid) and measured_mode == "pattern":
             continue
         try:
             out.append((svc.stick(rid, scan.wavelength, tt_range), xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
         except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the patterns
             notes.append(f"Reference {rid} could not be drawn: {exc}")
+    return out
+
+
+def reference_bands(svc: XrdService, refs: list[str], notes: list[str], measured_mode: str = "sticks") -> list[tuple[str, Any, Any, Any, str]]:
+    """``(name, 2θ, intensity 0-1, wavelength, colour)`` of the measured references drawn as their processed pattern (scaled)."""
+    out: list[tuple[str, Any, Any, Any, str]] = []
+    if measured_mode != "pattern":
+        return out
+    for i, rid in enumerate(refs):
+        if not svc.is_measured(rid) or not svc.reference_exists(rid):
+            continue
+        sid = rid[len("scan:") :]
+        try:
+            tt, y, name = svc.measured_curve(sid)
+        except Exception as exc:  # noqa: BLE001 - one broken scan must not hide the patterns
+            notes.append(f"Measured reference {rid} could not be drawn: {exc}")
+            continue
+        out.append((name, tt, y, svc.store.require_scan(sid).wavelength, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
     return out
 
 
@@ -349,7 +373,7 @@ def _scan_range(svc: XrdService, kept: list[XrdScan]) -> tuple[float, float]:
 
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
-    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None,
+    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
 ) -> FigureOut:  # fmt: skip
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -357,8 +381,9 @@ def figure_cascade(
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if use_axis != axis:
             notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
-        sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes)
-        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing), sticks=sticks or None)
+        sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode)
+        bands = reference_bands(svc, references or [], notes, measured_mode)
+        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing), sticks=sticks or None, bands=bands or None)
         return FigureOut(fig, notes, use_axis)
 
     return _guard(_do)
@@ -644,10 +669,10 @@ def figure_phase_evolution(
             notes.append("Phases need the X-ray wavelength; not used for: " + ", ".join(no_wl) + ".")
         lines: list[xp.PhaseLine] = []
         for i, rid in enumerate(references):
-            ref = svc.store.get_reference(rid)
-            if ref is None:
+            if not svc.reference_exists(rid):
                 notes.append(f"reference phase {rid} is no longer in the library")
                 continue
+            ref_name = svc.reference_name(rid)
             areas: list[float] = []
             refl_text = ""
             for p in series:
@@ -659,7 +684,7 @@ def figure_phase_evolution(
                 try:
                     refl = strongest_reflection(svc.stick(rid, scan.wavelength, (float(tt[0]), float(tt[-1]))))
                 except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the others
-                    notes.append(f"{ref.name}: {exc}")
+                    notes.append(f"{ref_name}: {exc}")
                     areas.append(float("nan"))
                     continue
                 if refl is None:
@@ -668,9 +693,9 @@ def figure_phase_evolution(
                 refl_text = refl_text or f"{refl.two_theta:.2f}°" + (f" ({refl.hkl})" if refl.hkl else "")
                 areas.append(integrate_window(tt, p.pattern.final, refl.two_theta, window_deg))
             if not any(np.isfinite(a) for a in areas):
-                notes.append(f"{ref.name}: no reflection could be integrated inside the scanned range.")
+                notes.append(f"{ref_name}: no reflection could be integrated inside the scanned range.")
                 continue
-            lines.append(xp.PhaseLine(ref.name, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)], refl_text, normalise_series(areas, normalise)))
+            lines.append(xp.PhaseLine(ref_name, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)], refl_text, normalise_series(areas, normalise)))
         if not lines:
             msg = "None of the chosen phases has a reflection inside the scanned range."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
@@ -853,7 +878,7 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
     for k in ("offset", "color_scale", "x_mode", "y_mode", "log_y", "show_peaks", "peak_prominence", "peak_min_distance", "peak_poisson_k", "fit_window", "fit_mode"):
         if k in d and d[k] not in (None, False):
             shown.append(f"{k}: {d[k]}")
-    refnames = [(svc.store.get_reference(r).name if svc.store.get_reference(r) else r) for r in d.get("references") or []]
+    refnames = [svc.reference_name(r) for r in d.get("references") or []]
     if refnames:
         shown.append("reference phases: " + ", ".join(refnames))
     out.append(sect("Display", shown))
@@ -903,16 +928,16 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         else:
             out = figure_pattern(
                 svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
-                [r for r in d["references"] if svc.store.get_reference(r) is not None], d["show_raw"], d["show_grid"], d["legend_position"],
+                [r for r in d["references"] if svc.reference_exists(r)], d["show_raw"], d["show_grid"], d["legend_position"],
                 d.get("peak_poisson_k"),
             )  # fmt: skip
-        missing_refs = [r for r in d["references"] if svc.store.get_reference(r) is None]
+        missing_refs = [r for r in d["references"] if not svc.reference_exists(r)]
         if missing_refs:
             out.notes.append("reference phase(s) no longer in the library: " + ", ".join(missing_refs))
     elif spec.kind == "xrd_compare":
         out = figure_compare(svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"])
     elif spec.kind == "xrd_cascade":
-        out = figure_cascade(svc, present, prm, d["axis"], win, d["offset"], d["show_grid"], d.get("references") or [])
+        out = figure_cascade(svc, present, prm, d["axis"], win, d["offset"], d["show_grid"], d.get("references") or [], d.get("measured_mode", "sticks"))
     elif spec.kind == "xrd_soc":
         out = figure_soc(svc, present, prm, d["axis"], win, spec.analysis.get("profile"), d.get("references") or [], d["show_grid"])
     elif spec.kind == "xrd_heatmap":
@@ -921,7 +946,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         out = figure_diff(svc, present, prm, spec.analysis.get("diff", {}).get("reference_scan_id"), d["axis"], win, None, d["show_grid"])
     elif spec.kind == "xrd_phase_evol":
         e = spec.analysis.get("evolution") or {}
-        refs = [r for r in d.get("references") or [] if svc.store.get_reference(r) is not None]
+        refs = [r for r in d.get("references") or [] if svc.reference_exists(r)]
         out = figure_phase_evolution(svc, present, prm, refs, e.get("window_deg", 1.0), e.get("normalise", "max"), d["x_mode"], d["show_grid"])
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])

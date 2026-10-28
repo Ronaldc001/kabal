@@ -65,6 +65,21 @@ class StickPattern:
 # ---------------------------------------------------------------------------------------------------------- peak lists
 
 
+def reference_from_peaks(name: str, two_theta: np.ndarray, intensity: np.ndarray, wavelength_A: float) -> ReferencePeaks:
+    """The detected peaks of a MEASURED scan as a reference (d in Å from the scan's own wavelength, intensity relative to the highest).
+
+    Raises :class:`PhaseInputError` when there is no peak, so a scan without reflections cannot silently become an empty reference."""
+    tt = np.asarray(two_theta, dtype=float)
+    inten = np.asarray(intensity, dtype=float)
+    d = two_theta_to_d(tt, wavelength_A)
+    ok = np.isfinite(d) & (d > 0) & np.isfinite(inten) & (inten > 0)
+    if not ok.any():
+        raise PhaseInputError(f"No peaks were detected in '{name}', so it cannot be used as a peak list.")
+    inten = 100.0 * inten[ok] / float(inten[ok].max())
+    order = np.argsort(-d[ok])
+    return ReferencePeaks(name, d[ok][order], inten[order], [""] * int(ok.sum()), "peaklist")
+
+
 def parse_peak_list(text: str, name: str = "peak list") -> ReferencePeaks:
     """CSV/whitespace table with d in Å and an optional relative intensity (header names ``d``, ``I``/``intensity`` optional).
 

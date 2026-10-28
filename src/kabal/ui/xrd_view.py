@@ -65,6 +65,8 @@ class XrdContext:
     notify: Callable[[str, str], None]  # (level: info | warning | error | success, message)
     library_changed: Callable[[], None]
     scan_deleted: Callable[[str], None] = lambda _sid: None
+    #: the reference library changed (a CIF was added or removed): every view that lists it reloads
+    references_changed: Callable[[], None] = lambda: None
 
 
 def plot_pane(height: int = PLOT_HEIGHT) -> pn.pane.Plotly:
@@ -1191,17 +1193,7 @@ class XrdScanView:
             self.ctx.notify("warning", "Choose a CIF or a peak-list file first.")
             return
         try:
-            filename = self.ph_file.filename or "reference"
-            text = bytes(self.ph_file.value).decode("utf-8", "replace")
-            is_cif = filename.lower().endswith(".cif") or "_cell_length_a" in text
-            name = (self.ph_name.value or "").strip() or filename.rsplit(".", 1)[0]
-            if is_cif:
-                ph.reference_from_cif(text, name)  # validates (raises CifUnavailableError / PhaseInputError)
-            else:
-                ph.parse_peak_list(text, name)
-            import hashlib
-
-            svc.store.add_reference(name, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest())
+            name = svc.add_reference_file(self.ph_file.filename or "reference", bytes(self.ph_file.value), self.ph_name.value)
         except (ph.PhaseInputError, ph.CifUnavailableError, XrdStoreError) as exc:
             self.ctx.notify("error", str(exc))
             return
@@ -1209,6 +1201,7 @@ class XrdScanView:
         self.ctx.notify("success", f"Added reference '{name}' to the library.")
         self._load_references()
         self._render_active()
+        self.ctx.references_changed()
 
     def _delete_references(self) -> None:
         svc = self.svc
@@ -1219,6 +1212,7 @@ class XrdScanView:
         svc.clear_cache()
         self._load_references()
         self._render_active()
+        self.ctx.references_changed()
 
 
 def _is_match(row: dict[str, Any]) -> bool:

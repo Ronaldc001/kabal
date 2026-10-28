@@ -317,7 +317,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_compare": {**_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), **_GRID, **_LEGEND},
     "xrd_cascade": {
         **_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), "offset": _f("float", None, lo=0.0, nullable=True),
-        "references": _f("strlist", []), **_GRID,
+        "references": _f("strlist", []), "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")), **_GRID,
     },
     "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
     "xrd_soc": {
