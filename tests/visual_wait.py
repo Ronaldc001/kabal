@@ -111,6 +111,8 @@ def open_plot_card(page: Page) -> None:
 
 def close_plot_card(page: Page) -> None:
     """Fold the plot-type card if it is open (it folds by itself only when the choice changes the plot)."""
+    idle(page, start_timeout_ms=500)
+    page.wait_for_timeout(400)  # a click on the selected button folds the card after a round trip to the server
     card = page.locator(".kabal-compare-plot-card").first
     if card.locator(".kabal-xrd-section-body").first.is_visible():
         card.locator(".kabal-xrd-section-toggle button").first.click()
