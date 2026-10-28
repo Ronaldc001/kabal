@@ -73,6 +73,7 @@ class XrdCompare:
         self._service: XrdService | None = None
         self._silent = False
         self._offered: set[str] = set()
+        self._ticked_before: set[str] = set()  # sample-only entries that were ticked in the Library at the last sync
         self.plot_type = "XRD cascade"
         #: the small "updating…" indicator near the plot (the Compare view puts its pane above the figure)
         self.updating = badge or debounce.UpdatingBadge()
@@ -269,23 +270,33 @@ class XrdCompare:
         exps = [e for e in self.host.selected_experiment_ids if e in set(self.experiments_with_xrd())]
         opts: dict[str, str] = {}
         default: list[str] = []
+
+        def add(label: str, scan: Any) -> None:
+            """Option labels are the dict keys: two scans with the same name must not collapse into one (batch, then id, tell them apart)."""
+            for candidate in (label, f"{label} · {scan.batch or 'no batch'}", f"{label} · {scan.batch or 'no batch'} · {scan.scan_id}"):
+                if candidate not in opts:
+                    opts[candidate] = scan.scan_id
+                    return
+
         for eid in exps:
             exp = self.host.catalog.get_experiment(eid)
             label = self.host._format_experiment_name(exp, eid)
             for s in svc.store.list_scans(experiment_id=eid):
                 pot = f" · {s.potential_V:.2f} V" if s.potential_V is not None else ""
-                opts[f"{label} · {s.name}{pot}"] = s.scan_id
+                add(f"{label} · {s.name}{pot}", s)
                 default.append(s.scan_id)
         ticked = set(self.host.selected_scan_ids)
         for s in svc.store.list_scans():
             if not s.experiment_id:
-                opts[f"Sample · {s.name}"] = s.scan_id
+                add(f"Sample · {s.name}", s)
                 if s.scan_id in ticked:
                     default.append(s.scan_id)
+        newly_ticked, unticked = ticked - self._ticked_before, self._ticked_before - ticked
+        self._ticked_before = ticked
         offered_before = self._offered
         self._offered = set(opts.values())
-        keep = [v for v in self.scans.value if v in opts.values()]
-        fresh = [v for v in default if v not in offered_before and v not in keep]  # newly offered scans join the selection
+        keep = [v for v in self.scans.value if v in opts.values() and v not in unticked]  # unticking in the Library removes the entry
+        fresh = [v for v in default if (v not in offered_before or v in newly_ticked) and v not in keep]  # newly offered / ticked scans join
         self._silent = True
         try:
             self.scans.options = opts

@@ -198,7 +198,7 @@ class KabalApp:
 
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
-        self.sidebar.on_scan_comparison_changed = lambda ids: self.compare_view.set_selected_scans(ids)
+        self.sidebar.on_scan_comparison_changed = self._on_scan_comparison_changed
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
@@ -665,6 +665,11 @@ class KabalApp:
         logger.info("Library panel collapsed: %s", collapsed)
 
 
+    def _on_scan_comparison_changed(self, ids: list[str]) -> None:
+        """A sample-only XRD entry was ticked / unticked in the Library: Compare follows and the session keeps the ticks."""
+        self.compare_view.set_selected_scans(ids)
+        self._save_current_session()
+
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
@@ -677,6 +682,7 @@ class KabalApp:
             self.sidebar.set_checkboxes_visible(False)
             self.sidebar.clear_comparison()
             self.compare_view.set_selected_experiments([])
+            self.compare_view.set_selected_scans([])  # clear_comparison also unticked the sample-only entries
             self._update_comparison_bar()
             self.properties_sidebar.panel().visible = False
             self._show_in_canvas(self.experiment_view.panel())
@@ -685,6 +691,7 @@ class KabalApp:
             self.sidebar.set_checkboxes_visible(True)
             self.properties_sidebar.panel().visible = False
             self._show_in_canvas(self.compare_view.panel())
+            self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
             self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
             self.compare_view.refresh()
         elif new_mode == "Dashboard":
@@ -966,6 +973,7 @@ class KabalApp:
                 "last_project_path": db_path_str,
                 "active_experiment_id": self.sidebar.active_experiment_id or None,
                 "compared_experiment_ids": list(self.sidebar.compared_experiment_ids),
+                "compared_scan_ids": list(self.sidebar.compared_scan_ids),
                 "active_xrd_scan_id": self.experiment_view.active_sample_scan_id,
                 "mode": str(mode_val).lower(),
                 "view_settings": {
@@ -1018,6 +1026,13 @@ class KabalApp:
                     filtered_comp = [cid for cid in comp_ids if cid in valid_ids]
                     if filtered_comp:
                         self.sidebar.set_comparison(filtered_comp)
+                scan_ids = state.get("compared_scan_ids") or []
+                if scan_ids and self.catalog:
+                    from kabal.storage.xrd import XrdStore
+
+                    store = XrdStore(self.catalog)
+                    ticked = [sid for sid in scan_ids if (sc := store.get_scan(sid)) is not None and not sc.experiment_id]
+                    self.sidebar.set_scan_comparison(ticked)
                 self.sidebar.set_checkboxes_visible(True)
                 self.mode_switch.value = "Compare"
             elif is_dashboard_mode:
