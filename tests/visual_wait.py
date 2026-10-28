@@ -109,6 +109,14 @@ def open_plot_card(page: Page) -> None:
         idle(page, start_timeout_ms=300)
 
 
+def close_plot_card(page: Page) -> None:
+    """Fold the plot-type card if it is open (it folds by itself only when the choice changes the plot)."""
+    card = page.locator(".kabal-compare-plot-card").first
+    if card.locator(".kabal-xrd-section-body").first.is_visible():
+        card.locator(".kabal-xrd-section-toggle button").first.click()
+        idle(page, start_timeout_ms=300)
+
+
 def compare_plot(page: Page, label: str) -> None:
     """Choose the plot of the Compare side panel: one of its plot buttons (an XRD type: the XRD button, then the view selector)."""
     open_plot_card(page)

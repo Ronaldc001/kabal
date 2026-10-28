@@ -176,6 +176,7 @@ def _shot(page: Page, kind: str, who: str) -> None:
 def _compare_open(page: Page, label: str) -> None:
     _to_compare(page)
     visual_wait.compare_plot(page, label)
+    visual_wait.close_plot_card(page)  # as the user first sees the panel: the plot card folded
     visual_wait.idle(page)
     page.wait_for_timeout(500)
 

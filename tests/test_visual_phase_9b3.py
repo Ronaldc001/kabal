@@ -41,6 +41,8 @@ from tests.test_visual_drt_evolution import (  # noqa: F401
 )
 
 pytestmark = [pytest.mark.visual]
+#: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
+CARDS_OPEN = True
 
 _CARD_TRACES_JS = "gd => gd.data.filter(t => t.mode === 'lines+markers').map(t => t.name)"
 

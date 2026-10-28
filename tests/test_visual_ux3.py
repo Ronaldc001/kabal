@@ -79,7 +79,7 @@ def test_visual_ticking_mixed_xrd_entries_draws_every_one(page: Page, mixed_serv
     page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     visual_wait.idle(page)
     _tick(page, "MIX1")  # an experiment with XRD
-    page.locator(".kabal-compare-plot-buttons button", has_text="XRD").first.click()
+    visual_wait.compare_plot(page, "XRD cascade")
     visual_wait.idle(page)
     _wait_count(page, ".kabal-one-plot .js-plotly-plot", 1)
     assert _plot_info(page, ".kabal-one-plot")["traces"] == 1 and _rows(page) == 1

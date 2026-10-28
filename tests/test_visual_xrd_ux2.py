@@ -39,7 +39,7 @@ def test_visual_compare_plot_buttons_are_one_column_without_overlap(page: Page, 
     assert len(xs) == 1 and len(widths) == 1, (xs, widths)  # one column, one width
     ys = [b["y"] for b in boxes if b]
     assert ys == sorted(ys) and all(b2["y"] >= b1["y"] + b1["height"] - 1 for b1, b2 in pairwise(boxes) if b1 and b2)
-    shape = page.locator("text=Shape").first.bounding_box()
+    shape = page.locator(".kabal-compare-plot-card .kabal-panel-heading", has_text="Shape").first.bounding_box()
     assert shape is not None and shape["y"] >= ys[-1] + boxes[-1]["height"] - 1, (shape, boxes[-1])  # the "Shape" label is below the last button
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_compare_buttons.png"), full_page=True)
 

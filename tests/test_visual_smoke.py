@@ -45,6 +45,8 @@ from tests import visual_wait
 DATA_DIR = Path(__file__).parent / "data"
 
 pytestmark = [pytest.mark.visual]
+#: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
+CARDS_OPEN = True
 
 
 def find_free_port() -> int:

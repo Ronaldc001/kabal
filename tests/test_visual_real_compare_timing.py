@@ -35,6 +35,9 @@ LOCAL_MPR_DIR = Path(__file__).parent / "data" / "local_mpr"
 FOLDERS = ("1-3M V2S3 Li2S", "1-8M V2S3 Li2S")
 LIMIT_S = 600.0
 
+#: this test is about other features and uses controls that are folded by default: open every side-panel card (see conftest)
+CARDS_OPEN = True
+
 pytestmark = [
     pytest.mark.visual,
     pytest.mark.timeout(LIMIT_S),

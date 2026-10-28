@@ -325,6 +325,7 @@ class CyclingControls:
             if self._locked():
                 return
             h.pick_cycle_spec = str(e.new).strip()
+            self.cycles_section.refresh_summary()
             self._on_change("pick")
 
         def on_direction(e: Any) -> None:
@@ -409,6 +410,7 @@ class CyclingControls:
     def sync_cycle_visibility(self) -> None:
         self.stepper_box.visible = self.host.cycle_mode == "One"
         self.pick_input.visible = self.host.cycle_mode == PICK
+        self.cycles_section.refresh_summary()  # the card's own watchers run before the host state is set
 
     def sync_peaks_visibility(self) -> None:
         on = bool(self.host.show_dqdv_peaks)

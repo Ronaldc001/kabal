@@ -29,6 +29,8 @@ from tests import visual_wait
 from tests.evolution_fixtures import create_evolution_experiment
 
 pytestmark = [pytest.mark.visual]
+#: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
+CARDS_OPEN = True
 
 ARTIFACTS = Path("test-artifacts")
 IDS = ["EXP-A", "EXP-B"]

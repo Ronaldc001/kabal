@@ -27,6 +27,8 @@ from tests import visual_wait
 from tests.test_eis_ui import _create_mock_eis_experiment
 
 pytestmark = [pytest.mark.visual]
+#: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
+CARDS_OPEN = True
 
 ARTIFACTS = Path("test-artifacts")
 

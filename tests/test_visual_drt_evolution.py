@@ -42,6 +42,8 @@ from tests.test_visual_drt import (  # noqa: F401  (fixtures are used by name)
 )
 
 pytestmark = [pytest.mark.visual]
+#: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
+CARDS_OPEN = True
 
 SIZES = [(1280, 720), (1903, 960)]
 

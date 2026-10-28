@@ -16,6 +16,9 @@ SECTION_STYLES = {
 #: open / closed state of each section for the session (keyed by the section's css class, else its title)
 _SECTION_OPEN: dict[str, bool] = {}
 
+#: Tests of other features open every card (they use controls that are folded by default); the tests of the cards themselves leave it False.
+FORCE_OPEN = False
+
 SECTION_TOGGLE_CSS = """
 :host { width: 100% !important; margin: 0 !important; }
 .bk-btn { background: transparent !important; border: none !important; box-shadow: none !important; padding: 4px 0 !important;
@@ -55,7 +58,7 @@ class SectionCard(pn.Column):
         self._title = title
         self._collapsible = collapsible
         self._summary_fn = summary
-        self._open = _SECTION_OPEN.get(self._key, open) if collapsible else True
+        self._open = True if (FORCE_OPEN or not collapsible) else _SECTION_OPEN.get(self._key, open)
         self.head = pn.widgets.Button(name="", stylesheets=[SECTION_TOGGLE_CSS], sizing_mode="stretch_width", margin=0, button_type="light",
                                       css_classes=["kabal-xrd-section-title", "kabal-xrd-section-toggle"], disabled=not collapsible)  # fmt: skip
         self.summary_pane = pn.pane.HTML("", margin=(0, 0, 0, 16), sizing_mode="stretch_width", css_classes=["kabal-xrd-section-summary"],
