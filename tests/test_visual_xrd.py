@@ -149,6 +149,7 @@ def _open_app(page: Page, url: str, size: tuple[int, int] = (1903, 960)) -> None
     page.goto(url, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     visual_wait.idle(page, start_timeout_ms=1000)
+    visual_wait.assert_viewport(page, *size)
 
 
 def _wait_count(page: Page, selector: str, n: int, timeout_s: float = 20.0) -> None:
@@ -333,7 +334,7 @@ def test_visual_sample_only_entry_and_technique_filter(page: Page, server: str) 
 def test_visual_compare_cascade_sticks_state_of_charge_and_heatmap(page: Page, server: str) -> None:
     _open_app(page, server)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
-    page.wait_for_selector(".kabal-compare-plot-buttons", timeout=10000)
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     page.locator(".kabal-exp-checkbox input").first.check()
     visual_wait.idle(page)
     visual_wait.compare_plot(page, "XRD vs state of charge")
@@ -426,7 +427,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
 
     _open_app(page, server)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
-    page.wait_for_selector(".kabal-compare-plot-buttons", timeout=10000)
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     visual_wait.idle(page)
     # A5: the sample-only entries have a check box in the Library
     sample_checks = page.locator(".kabal-xrd-row .kabal-xrd-checkbox input:visible")

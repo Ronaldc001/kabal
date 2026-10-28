@@ -124,6 +124,7 @@ def _open_app(page: Page, url: str, size: tuple[int, int] = (1903, 960)) -> None
     page.goto(url, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     visual_wait.idle(page, start_timeout_ms=1000)
+    visual_wait.assert_viewport(page, *size)
 
 
 def _to_dashboard(page: Page) -> None:

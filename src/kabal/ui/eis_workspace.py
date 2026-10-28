@@ -21,10 +21,10 @@ from kabal.ui.expanded_panel import (
     ExpandedChrome,
     SpectraFilterControls,
     divider,
-    heading,
 )
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.section_card import section_card
 
 TABS = ["Nyquist", "Bode", "KK", "DRT"]
 #: The PlotSpec kind of each tab ("drt_overlay" has no dashboard renderer yet: its star is disabled with that reason).
@@ -186,23 +186,20 @@ class EISWorkspace:
         v = self.view
         drt = v._drt_card
 
+        # collapsible cards (ui/section_card.py): the shared ones start collapsed with a one-line summary, the section of the tab is open
+        self.selection_card = section_card(
+            "Spectrum selection", self.mode_btn, self.stepper_box, self.pick_input, css="kabal-eis-ws-selection", summary=self._selection_summary,
+        )  # fmt: skip
+        self.kk_shared_card = section_card("Lin-KK threshold", v._kk_panel.shared_box, css="kabal-eis-ws-kk-shared", summary=self._kk_threshold_summary)
+        self.display_card = section_card("Display", self.area_chk, self.real_size_toggle, css="kabal-eis-ws-display")
         self.shared_box = pn.Column(
-            self.filter.box,
-            self.mode_btn, self.stepper_box, self.pick_input,
-            v._kk_panel.shared_box,
-            self.area_chk, self.real_size_toggle,
+            self.filter.box, self.selection_card, self.kk_shared_card, self.display_card,
             sizing_mode="stretch_width", css_classes=["kabal-eis-ws-shared"], styles=FLEX_COLUMN, margin=0,
         )  # fmt: skip
         self.section_nyquist = self.eis_opts.nyquist_box
         self.section_bode = self.eis_opts.bode_box
-        self.section_kk = pn.Column(
-            heading("Lin-KK"), v._kk_panel.box, v._kk_summary_pane,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-kk"], styles=FLEX_COLUMN, margin=0,
-        )  # fmt: skip
-        self.section_drt = pn.Column(
-            heading("DRT"), drt.controls,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-drt"], styles=FLEX_COLUMN, margin=0,
-        )  # fmt: skip
+        self.section_kk = section_card("Lin-KK", v._kk_panel.box, v._kk_summary_pane, css="kabal-eis-ws-kk", open=True)
+        self.section_drt = pn.Column(drt.controls, sizing_mode="stretch_width", css_classes=["kabal-eis-ws-drt"], styles=FLEX_COLUMN, margin=0)
         self.sections = {"Nyquist": self.section_nyquist, "Bode": self.section_bode, "KK": self.section_kk, "DRT": self.section_drt}
 
         side = self.chrome.build(
@@ -229,6 +226,18 @@ class EISWorkspace:
             side, self.plot_area, sizing_mode="stretch_both", margin=0,
             styles={"display": "flex", "flex-direction": "row", "gap": "20px", "width": "100%", "height": "100%", "min-width": "0"},
         )  # fmt: skip
+
+    def _selection_summary(self) -> str:
+        v = self.view
+        mode = v.eis_spectrum_mode
+        if mode == "Pick...":
+            return f"Spectra: {v.eis_pick_spec}" if v.eis_pick_spec else "Spectra: pick…"
+        return "One spectrum" if mode == "One" else "All spectra"
+
+    def _kk_threshold_summary(self) -> str:
+        panel = self.view._kk_panel
+        text = f"Threshold: {panel.threshold_btn.value}"
+        return text + (" · exclusion on" if panel.exclude_chk.value else "")
 
     @staticmethod
     def _wrapper_styles(real_size: bool) -> dict[str, str]:

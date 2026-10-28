@@ -482,9 +482,11 @@ def test_visual_a5_a6_compare_is_one_plot_area_with_a_side_panel(page: Page, ser
     panel = page.locator(".kabal-compare-controls-card").first.bounding_box()
     wrapper = page.locator(".kabal-one-plot-wrapper").first.bounding_box()
     assert panel and wrapper and panel["x"] + panel["width"] <= wrapper["x"] + 2 and panel["height"] > 400
+    visual_wait.open_plot_card(page)  # the plot card starts folded
     buttons = [t.strip() for t in page.locator(".kabal-compare-controls-card button").all_inner_texts()]
     for expected in ("All", "Discharge", "mAh", "4:3"):
         assert expected in buttons, (expected, buttons)
+    visual_wait.open_plot_card(page)  # the plot card starts folded
     plots = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     for expected in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
         assert expected in plots, (expected, plots)

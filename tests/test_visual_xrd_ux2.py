@@ -27,10 +27,11 @@ def test_visual_compare_plot_buttons_are_one_column_without_overlap(page: Page, 
     _open_app(page, ux_server)
     ARTIFACTS.mkdir(exist_ok=True)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
-    page.wait_for_selector(".kabal-compare-plot-buttons", timeout=10000)
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     visual_wait.idle(page)
     _tick(page, "AAA1")
     _tick(page, "BBB1")
+    visual_wait.open_plot_card(page)  # the plot card starts folded
     boxes = [b.bounding_box() for b in page.locator(".kabal-compare-plot-buttons button").all()]
     assert len(boxes) == 8 and all(b is not None for b in boxes)
     xs = {round(b["x"]) for b in boxes if b}
@@ -79,8 +80,7 @@ def _open_workspace(page: Page) -> None:
 
 @pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
 def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page: Page, ux_server: str, size: tuple[int, int]) -> None:
-    page.set_viewport_size({"width": size[0], "height": size[1]})
-    _open_app(page, ux_server)
+    _open_app(page, ux_server, size)  # sets the viewport and asserts it (it used to be reset to 1903 x 960 here)
     ARTIFACTS.mkdir(exist_ok=True)
     _open_workspace(page)
     tabs = page.locator(".kabal-xrd-tabs")

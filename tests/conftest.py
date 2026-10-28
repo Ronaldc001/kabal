@@ -57,3 +57,11 @@ def synchronous_debounce(monkeypatch: pytest.MonkeyPatch) -> None:
     from kabal.ui import debounce
 
     monkeypatch.setattr(debounce, "DELAY_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def fresh_section_cards() -> None:
+    """The open / closed state of the collapsible side-panel cards lives for the session: every test starts from the defaults."""
+    from kabal.ui import section_card
+
+    section_card._SECTION_OPEN.clear()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import io
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -35,6 +36,7 @@ from kabal.ui.eis_analysis_plots import (
     peak_hover,
 )
 from kabal.ui.kk_panel import c0_evidence_text
+from kabal.ui.section_card import section_card
 
 logger = logging.getLogger(__name__)
 
@@ -233,9 +235,9 @@ class DRTCard:
     # ------------------------------------------------------------------ layout
 
     def _build_controls(self) -> pn.Column:
-        """The DRT section of the workspace side panel."""
-        head = "font-size:13px; font-weight:600; color:#1c1d1f;"
-        return pn.Column(
+        """The DRT section of the workspace side panel: three collapsible cards (DRT open, Lin-KK input and DRT details collapsed) and the exports."""
+        main = section_card(
+            "DRT",
             pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
             self.evo.controls,
             self.method_sel,
@@ -245,13 +247,12 @@ class DRTCard:
             pn.Row(self.sens_chk, self.sens_tip, styles={"align-items": "center", "gap": "4px", "min-width": "0"}, margin=0),
             self.peaks_chk,
             self.readout,
-            pn.pane.HTML(f"<div style='{head}'>Lin-KK input</div>", margin=0),
-            self.kk_used,
-            self.kk_link,
-            pn.pane.HTML(f"<div style='{head}'>DRT details</div>", margin=0),
-            self.exp_spectrum_sel,
-            self.exp_criterion_pane,
-            self.exp_params,
+            css="kabal-drt-main", open=True,
+        )  # fmt: skip
+        kk_input = section_card("Lin-KK input", self.kk_used, self.kk_link, css="kabal-drt-kk-input", summary=lambda: re.sub(r"<[^>]+>", " ", str(self.kk_used.object)).strip())
+        details = section_card("DRT details", self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params, css="kabal-drt-details")
+        return pn.Column(
+            main, kk_input, details,
             self.exports.row,
             sizing_mode="stretch_width",
             css_classes=["kabal-drt-controls"],

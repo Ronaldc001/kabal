@@ -98,6 +98,7 @@ from kabal.ui.plot_style import (
     build_nyquist_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.section_card import section_card
 from kabal.ui.xrd_compare import XRD_PLOT_TYPES, XrdCompare
 
 logger = logging.getLogger(__name__)
@@ -931,9 +932,20 @@ class CompareView:
 
     def _update_experiments_toggle(self) -> None:
         """The label of the collapsible experiments row: the number of compared experiments and the open / closed arrow."""
-        if hasattr(self, "_experiments_toggle"):
-            arrow = "▴" if self._experiments_box.visible else "▾"
-            self._experiments_toggle.name = f"Experiments ({len(self.selected_experiment_ids)}) {arrow}"
+        card = getattr(self, "_experiments_card", None)
+        if card is not None:
+            card.set_title(f"Experiments ({len(self.selected_experiment_ids)})")
+
+    def _experiments_summary(self) -> str:
+        """The names of the compared experiments (the collapsed experiments card shows them in one line)."""
+        names = [self._format_experiment_name(self.catalog.get_experiment(e) if self.catalog else None, e) for e in self.selected_experiment_ids]
+        return ", ".join(names) if names else "None selected"
+
+    def _update_plot_card_title(self) -> None:
+        """``Plot: dQ/dV``: the collapsed plot card tells which plot is shown."""
+        card = getattr(self, "_plot_card", None)
+        if card is not None:
+            card.set_title(f"Plot: {self._button_of(self.active_one_plot_type)}")
 
     def _update_chips_bar(self) -> None:
         """Rebuild top chips bar with Okabe-Ito colors and removal buttons matching mockup 2b."""
@@ -1013,7 +1025,7 @@ class CompareView:
         c = CyclingControls(self, self._on_shared_change, self._on_dqdv_fields_edit)
         c.peaks_card_allowed = False  # the peak tracking table lists the peaks of ONE experiment (its rows carry no experiment)
         self._cycling = c
-        o = EisOptions(self, lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label), self._on_save_markers)
+        o = EisOptions(self, lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label), self._on_save_markers, open_options=False)
         self._eis_opts = o
         self._spectra_filter = SpectraFilterControls(lambda: self.eis_filter, self._set_eis_filter, self._count_filtered_spectra, self.controls_locked)
         self._eis_area_box = pn.Column(o.area_chk, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-eis-area-box"])
@@ -1053,19 +1065,11 @@ class CompareView:
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS, PLOT_BUTTONS_CSS], css_classes=["kabal-compare-plot-buttons"],
         )  # fmt: skip
         self._plot_buttons.param.watch(self._on_plot_button, "value")
-        # the experiments row: collapsed to "Experiments (N) ▾" so the shared controls start near the top of the panel
-        self._experiments_toggle = pn.widgets.Button(
-            name="Experiments (0) ▾", button_type="light", sizing_mode="stretch_width", margin=0,
-            css_classes=["kabal-compare-experiments-toggle"],
-        )  # fmt: skip
-        # the bar has an inline / class ``display: flex``, which would defeat ``visible``: the box around it is what hides
-        self._experiments_box = pn.Column(self._top_bar, margin=0, sizing_mode="stretch_width", visible=False)
-
-        def on_experiments_toggle(_e: Any) -> None:
-            self._experiments_box.visible = not self._experiments_box.visible
-            self._update_experiments_toggle()
-
-        self._experiments_toggle.on_click(on_experiments_toggle)
+        # the experiments card: collapsed to "Experiments (N)" + the names, so the shared controls start near the top of the panel
+        # (the bar has an inline / class ``display: flex``, which would defeat ``visible``: the box around it is what hides)
+        self._experiments_box = pn.Column(self._top_bar, margin=0, sizing_mode="stretch_width")
+        self._experiments_card = section_card("Experiments (0)", self._experiments_box, css="kabal-compare-experiments-toggle", summary=self._experiments_summary)
+        self._experiments_toggle = self._experiments_card.head
         self._update_experiments_toggle()
 
         def on_one_plot_select(event: Any) -> None:
@@ -1121,10 +1125,16 @@ class CompareView:
         self._one_star.set_visible(False)
         # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
         self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
+        # the plot-type column and the shape are one card: "Plot: dQ/dV" when collapsed, and it collapses after a choice
+        self._plot_card = section_card(
+            "Plot", self._plot_buttons, heading("Shape"), self._shape_mode_btn, css="kabal-compare-plot-card", open=False,
+            summary=lambda: f"Shape {self.figure_shape}",
+        )  # fmt: skip
         self._compare_section = pn.Column(
-            self._experiments_toggle, self._experiments_box, self._plot_buttons, heading("Shape"), self._shape_mode_btn,
+            self._experiments_card, self._plot_card,
             sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
+        self._update_plot_card_title()
 
     def _build_side_panel(self) -> None:
         """Assemble the side panel (after the DRT controls exist) and put it before the plots."""
@@ -1286,6 +1296,7 @@ class CompareView:
                 self._xrd.on_type_changed()  # what the selector's handler does besides drawing (the refresh in progress draws)
                 self._attach_drt()
                 self._update_advanced_settings_visibility()
+        self._update_plot_card_title()
         self._buttons_syncing = True
         try:
             if list(self._plot_buttons.options) != opts:
@@ -1303,6 +1314,7 @@ class CompareView:
             self._one_plot_selector.options = [*self._one_plot_selector.options, target]
         if self._one_plot_selector.value != target:
             self._one_plot_selector.value = target  # the selector's handler renders it
+        self._plot_card.toggle(False)  # a choice was made: the card folds up and the shared controls come back near the top
 
     def _has_eis_spectra(self) -> bool:
         """Check if any currently selected experiment has EIS spectra."""
@@ -1367,16 +1379,11 @@ class CompareView:
 
         # DRT overlay controls (shown when the plot type is DRT): a section of the side panel, like the DRT section of the
         # Experiment EIS workspace
-        self._one_drt_card = pn.Column(
-            heading("DRT"),
-            self._drt_cmp.one_controls_slot,
-            self._drt_cmp.one_exports_slot,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-one-drt-card", "kabal-eis-ws-drt"],
-            visible=False,
-            styles=dict(FLEX_COLUMN),
-            margin=0,
-        )
+        self._one_drt_card = section_card(
+            "DRT", self._drt_cmp.one_controls_slot, self._drt_cmp.one_exports_slot, css="kabal-one-drt-card", classes=["kabal-eis-ws-drt"], open=True,
+            summary=lambda: f"{self._drt_cmp.method_sel.value} · λ {self._drt_cmp.lambda_sel.value}",
+        )  # fmt: skip
+        self._one_drt_card.visible = False
 
         self._one_plot_container.extend([
             self._one_plot_card,

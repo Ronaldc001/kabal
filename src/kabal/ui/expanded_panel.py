@@ -23,6 +23,7 @@ import panel as pn
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.dqdv_settings import DqdvFields
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.section_card import SectionCard, section_card
 
 #: Label of the "pick cycles" mode (the state value in both views).
 PICK = "Pick..."
@@ -228,10 +229,8 @@ class CyclingControls:
         # dQ/dV settings and Peak Detection
         self.dqdv_fields = DqdvFields(on_dqdv_edit, input_width=84, css="kabal-dqdv-expanded-fields")
         self.dqdv_fields.set_values(host.delta_v_mv, host.smoothing_window_mv, host.savgol_order)
-        self.dqdv_box = pn.Column(
-            heading("dQ/dV settings"), self.dqdv_fields.row,
-            sizing_mode="stretch_width", visible=False, margin=0, css_classes=["kabal-dqdv-expanded-settings"],
-        )  # fmt: skip
+        self.dqdv_box = section_card("dQ/dV settings", self.dqdv_fields.row, css="kabal-dqdv-expanded-settings")
+        self.dqdv_box.visible = False
         self.peaks_toggle = pn.widgets.Switch(name="Peaks", value=host.show_dqdv_peaks, width=40, align="center", margin=0, css_classes=["kabal-peaks-switch"])
         peaks_label = pn.pane.HTML(
             "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
@@ -253,10 +252,11 @@ class CyclingControls:
         self.peaks_card = pn.Card(
             self.peaks_table_pane, title="Peak tracking", collapsed=False, sizing_mode="stretch_width", visible=host.show_dqdv_peaks, margin=(0, 0, 8, 0),
         )  # fmt: skip
-        self.peaks_box = pn.Column(
-            heading("Peak Detection"), peaks_toggle_row, self.prom_slider, self.max_peaks_slider, self.peaks_card,
-            sizing_mode="stretch_width", visible=False, margin=0,
+        self.peaks_box = section_card(
+            "Peak Detection", peaks_toggle_row, self.prom_slider, self.max_peaks_slider, self.peaks_card, css="kabal-peaks-section",
+            summary=self._peaks_summary,
         )  # fmt: skip
+        self.peaks_box.visible = False
 
         # Capacity & CE
         self.show_ce_chk = pn.widgets.Checkbox(name="Show CE (◆)", value=host.show_ce, margin=0)
@@ -264,10 +264,10 @@ class CyclingControls:
         self.ce_min_input = pn.widgets.FloatInput(name="CE min (%)", value=host.ce_range_min, step=5.0, sizing_mode="stretch_width", margin=0)
         self.ce_max_input = pn.widgets.FloatInput(name="CE max (%)", value=host.ce_range_max, step=5.0, sizing_mode="stretch_width", margin=0)
         self.incomplete_chk = pn.widgets.Checkbox(name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0)
-        self.ce_box = pn.Column(
-            heading("Capacity & CE"), self.show_ce_chk, self.ce_autoscale_chk, self.ce_min_input, self.ce_max_input, self.incomplete_chk,
-            sizing_mode="stretch_width", visible=False, margin=0, styles=FLEX_COLUMN, css_classes=["kabal-ce-options"],
+        self.ce_box = section_card(
+            "Capacity & CE", self.show_ce_chk, self.ce_autoscale_chk, self.ce_min_input, self.ce_max_input, self.incomplete_chk, css="kabal-ce-options",
         )  # fmt: skip
+        self.ce_box.visible = False
 
         # Retention
         self.ret_ref_input = pn.widgets.IntInput(name="Reference cycle", value=host.retention_ref_cycle, start=1, sizing_mode="stretch_width", margin=0)
@@ -275,19 +275,17 @@ class CyclingControls:
             name="Retention basis", options=["discharge", "charge"], value=host.retention_basis, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
         self.ret_incomplete_chk = pn.widgets.Checkbox(name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0)
-        self.ret_box = pn.Column(
-            heading("Retention"), self.ret_ref_input, self.ret_basis_select, self.ret_incomplete_chk,
-            sizing_mode="stretch_width", visible=False, margin=0, styles=FLEX_COLUMN, css_classes=["kabal-retention-options"],
-        )  # fmt: skip
+        self.ret_box = section_card("Retention", self.ret_ref_input, self.ret_basis_select, self.ret_incomplete_chk, css="kabal-retention-options")
+        self.ret_box.visible = False
 
         # section boxes, in order
-        self.cycles_section = pn.Column(
-            heading("Cycles"), self.cycle_mode_btn, self.stepper_box, self.pick_input,
-            sizing_mode="stretch_width", margin=0, styles=FLEX_COLUMN,
+        # collapsible cards (ui/section_card.py): Cycles is open by default, the others show a one-line summary of their values
+        self.cycles_section = section_card(
+            "Cycles", self.cycle_mode_btn, self.stepper_box, self.pick_input, css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
         )  # fmt: skip
-        self.direction_section = pn.Column(heading("Direction"), self.direction_btn, sizing_mode="stretch_width", margin=0, styles=FLEX_COLUMN)
-        self.units_section = pn.Column(heading("Units"), self.unit_btn, sizing_mode="stretch_width", margin=0, styles=FLEX_COLUMN)
-        self.options_section = pn.Column(heading("Plot Options"), self.grid_chk, sizing_mode="stretch_width", margin=0, styles=FLEX_COLUMN)
+        self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
+        self.units_section = section_card("Units", self.unit_btn, css="kabal-sec-units")
+        self.options_section = section_card("Plot Options", self.grid_chk, css="kabal-sec-options", summary=lambda: "Grid on" if self.grid_chk.value else "Grid off")
         self.box = pn.Column(
             self.cycles_section, self.direction_section, self.units_section, self.options_section,
             self.dqdv_box, self.peaks_box, self.ce_box, self.ret_box,
@@ -387,8 +385,22 @@ class CyclingControls:
 
     # ---- state -> widgets
 
+    def _cycles_summary(self) -> str:
+        h = self.host
+        if h.cycle_mode == "One":
+            return f"Cycle {h.current_single_cycle} of {h.max_available_cycle}"
+        if h.cycle_mode == PICK:
+            return f"Cycles: {h.pick_cycle_spec}" if h.pick_cycle_spec else "Cycles: pick…"
+        return "All cycles"
+
+    def _peaks_summary(self) -> str:
+        if not self.peaks_toggle.value:
+            return "Peaks off"
+        return f"Peaks on · min prominence {self.prom_slider.value:g} · max {self.max_peaks_slider.value}"
+
     def refresh_cycle_label(self) -> None:
         h = self.host
+        self.cycles_section.refresh_summary()
         self.cycle_label.object = (
             f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>"
             f"Cycle {h.current_single_cycle} of {h.max_available_cycle}</span>"
@@ -446,7 +458,10 @@ class CyclingControls:
         """The headers of the boxes currently shown, in order (what a test compares between the views)."""
         out: list[str] = []
         for section in self.box.objects:
-            if section.visible and section.objects:
+            if isinstance(section, SectionCard):
+                if section.visible:
+                    out.append(section.title)
+            elif section.visible and section.objects:
                 first = section.objects[0]
                 if isinstance(first, pn.pane.HTML):
                     out.append(_strip_tags(str(first.object)))
@@ -477,7 +492,7 @@ class EisHost(Protocol):
 class EisOptions:
     """Area, Nyquist options (equal axes, Z′ filter, max Z′, frequency markers) and the Bode note."""
 
-    def __init__(self, host: EisHost, on_change: Callable[[str, str], None], on_save_markers: Callable[[Any], None]) -> None:
+    def __init__(self, host: EisHost, on_change: Callable[[str, str], None], on_save_markers: Callable[[Any], None], open_options: bool = True) -> None:
         """``on_change(attr, label)``: the attribute was set on the host; ``label`` names the work for the busy overlay."""
         self.host = host
         self._on_change = on_change
@@ -514,15 +529,13 @@ class EisOptions:
         self.custom_freq_input.param.watch(lambda e: self._set("eis_freq_custom_list", e.new.strip(), "Updating frequency markers…"), "value")
         self.freq_label_on_sel.param.watch(lambda e: self._set("eis_freq_label_on", e.new, "Updating frequency markers…"), "value")
 
-        self.nyquist_box = pn.Column(
-            heading("Nyquist options"), self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input,
-            self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn,
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-nyquist"], styles=FLEX_COLUMN, margin=0,
+        self.nyquist_box = section_card(
+            "Nyquist options", self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input,
+            self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn, css="kabal-eis-ws-nyquist", open=open_options,
         )  # fmt: skip
-        self.bode_box = pn.Column(
-            heading("Bode options"),
-            pn.pane.HTML("<div style='font-size:12px; color:#5b5e64;'>No extra options for the Bode plot.</div>", margin=0),
-            sizing_mode="stretch_width", css_classes=["kabal-eis-ws-bode"], styles=FLEX_COLUMN, margin=0,
+        self.bode_box = section_card(
+            "Bode options", pn.pane.HTML("<div style='font-size:12px; color:#5b5e64;'>No extra options for the Bode plot.</div>", margin=0),
+            css="kabal-eis-ws-bode", open=open_options,
         )  # fmt: skip
         self.sync_visibility()
 
@@ -598,11 +611,7 @@ class SpectraFilterControls:
         self.match_label = pn.pane.HTML("", margin=0, css_classes=["kabal-eis-filter-match"], styles={"font-size": "12px", "color": "#5b5e64"})
         for w in (self.filter_sel, self.window_target, self.window_tol):
             w.param.watch(lambda _e: self._changed(), "value")
-        self.heading = heading("Spectra")
-        self.box = pn.Column(
-            self.heading, self.filter_sel, self.window_target, self.window_tol, self.match_label,
-            sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-eis-filter-box"],
-        )  # fmt: skip
+        self.box = section_card("Spectra", self.filter_sel, self.window_target, self.window_tol, self.match_label, css="kabal-eis-filter-box")
         self.sync_from_host()
 
     def read(self) -> Any:

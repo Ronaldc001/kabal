@@ -63,6 +63,13 @@ READ_PANEL_JS = """
       if (!visible(el)) return;
       const cls = el.classList;
       if (cls.contains('kabal-compare-only-section') || cls.contains('kabal-expanded-actions') || cls.contains('kabal-expanded-edit-box')) return;
+      if (cls.contains('kabal-xrd-section-toggle')) {  // the title of a collapsible card (the cards are all opened before reading)
+        const btn = el.shadowRoot ? el.shadowRoot.querySelector('button') : el.querySelector('button');
+        const title = (btn ? btn.textContent : el.textContent).replace(/[▸▾]/g, '').replace(/\\s+/g, ' ').trim();
+        out.push(['header', title]);
+        tops[title] = Math.round(el.getBoundingClientRect().top - root.getBoundingClientRect().top);
+        return;
+      }
       if (cls.contains('kabal-panel-heading')) {
         out.push(['header', el.textContent.trim()]);
         tops[el.textContent.trim()] = Math.round(el.getBoundingClientRect().top - root.getBoundingClientRect().top);
@@ -88,7 +95,7 @@ READ_PANEL_JS = """
 """
 
 #: how much lower than in the Experiment expand the first shared section may start in Compare (the Compare-only rows)
-COMPARE_ONLY_MAX_PX = 430  # the plot-type buttons are one column of up to eight rows (Phase 11e): about 407 px measured with all eight
+COMPARE_ONLY_MAX_PX = 230  # the Experiments and Plot cards are collapsed cards (Phase 11f); it was 430 while the plot buttons were an open column
 
 #: plot type -> (expand button of the Experiment card, Compare plot-type button, first header of the options that must match for EIS)
 CYCLING = {
@@ -119,9 +126,45 @@ def server(tmp_path: Path) -> Generator[str, None, None]:
         _stop(srv)
 
 
+#: Clicks every collapsed card title of the visible side panel (through shadow roots); returns how many it clicked.
+OPEN_CARDS_JS = """
+(sel) => {
+  let root = null;
+  const find = (n) => { if (root || !n) return; if (n.nodeType === 1 && n.matches && n.matches(sel) && n.getClientRects().length > 0) { root = n; return; }
+    if (n.shadowRoot) n.shadowRoot.childNodes.forEach(find); n.childNodes && n.childNodes.forEach(find); };
+  find(document.body);
+  if (!root) return -1;
+  let clicked = 0;
+  const walk = (n) => {
+    if (n.nodeType === 1 && n.classList && n.classList.contains('kabal-xrd-section-toggle') && n.getClientRects().length > 0) {
+      const btn = n.shadowRoot ? n.shadowRoot.querySelector('button') : n.querySelector('button');
+      if (btn && btn.textContent.includes('▸')) { btn.click(); clicked += 1; }
+      return;
+    }
+    if (n.shadowRoot) n.shadowRoot.childNodes.forEach(walk); n.childNodes && n.childNodes.forEach(walk);
+  };
+  walk(root);
+  return clicked;
+}
+"""
+
+
+def _open_all_cards(page: Page) -> None:
+    """The side panel's cards start collapsed: open them all so the controls can be compared (opening one can show nested cards)."""
+    for _ in range(4):
+        clicked = page.evaluate(OPEN_CARDS_JS, ".kabal-expanded-side-panel")
+        visual_wait.idle(page, start_timeout_ms=300)
+        if clicked <= 0:
+            break
+
+
 def _read(page: Page) -> dict[str, Any]:
+    first = page.evaluate(READ_PANEL_JS, ".kabal-expanded-side-panel")
+    assert first is not None, "no visible side panel"
+    _open_all_cards(page)
     panel = page.evaluate(READ_PANEL_JS, ".kabal-expanded-side-panel")
     assert panel is not None, "no visible side panel"
+    panel["tops"] = first["tops"]  # the offsets of the sections as the user first sees them (cards in their default state)
     return panel  # type: ignore[no-any-return]
 
 

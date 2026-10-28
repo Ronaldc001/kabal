@@ -94,8 +94,24 @@ XRD_VIEW_OF = {
 }
 
 
+def assert_viewport(page: Page, width: int, height: int) -> None:
+    """The browser window really has the size the test asked for (read from the page, not assumed)."""
+    got = page.evaluate("[window.innerWidth, window.innerHeight]")
+    assert list(got) == [width, height], f"viewport is {got}, the test asked for {[width, height]}"
+
+
+def open_plot_card(page: Page) -> None:
+    """The plot-type card of the Compare side panel folds up after a choice: open it if it is folded."""
+    card = page.locator(".kabal-compare-plot-card").first
+    card.wait_for(state="attached", timeout=10000)
+    if not card.locator(".kabal-xrd-section-body").first.is_visible():
+        card.locator(".kabal-xrd-section-toggle button").first.click()
+        idle(page, start_timeout_ms=300)
+
+
 def compare_plot(page: Page, label: str) -> None:
     """Choose the plot of the Compare side panel: one of its plot buttons (an XRD type: the XRD button, then the view selector)."""
+    open_plot_card(page)
     buttons = page.locator(".kabal-compare-plot-buttons")
     if label in XRD_VIEW_OF:
         buttons.get_by_text("XRD", exact=True).first.click()
@@ -108,7 +124,7 @@ def open_experiments(page: Page) -> None:
     """Expand the collapsible "Experiments (N)" row of the Compare-only section (chips and placeholder live under it)."""
     toggle = page.locator(".kabal-compare-experiments-toggle button").first
     toggle.wait_for(state="visible", timeout=10000)
-    if "▾" in toggle.inner_text():
+    if "▸" in toggle.inner_text():
         toggle.click()
         page.locator(".kabal-compare-top-bar").first.wait_for(state="visible", timeout=10000)
 

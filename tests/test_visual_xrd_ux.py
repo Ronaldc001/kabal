@@ -143,10 +143,11 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     _open_app(page, ux_server)
     ARTIFACTS.mkdir(exist_ok=True)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
-    page.wait_for_selector(".kabal-compare-plot-buttons", timeout=10000)
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     visual_wait.idle(page)
     _tick(page, "AAA1")  # GCPL + EIS
     _tick(page, "BBB1")  # XRD only
+    visual_wait.open_plot_card(page)  # the plot card starts folded
     texts = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     assert texts == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "Nyquist", "Bode", "DRT", "XRD"], texts  # B1
     page.screenshot(path=str(ARTIFACTS / "xrd_ux_compare_buttons.png"), full_page=True)
