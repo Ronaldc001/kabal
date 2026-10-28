@@ -81,14 +81,16 @@ def compare(tmp_path: Path):
     db.close()
 
 
-def test_compare_plot_card_is_folded_titled_with_the_plot_and_folds_again_after_a_choice(compare: CompareView) -> None:
+def test_compare_plot_card_starts_open_and_folds_after_every_choice_even_the_same_one(compare: CompareView) -> None:
     card = compare._plot_card
-    assert not card.is_open and card.title == "Plot: Profile"
-    card.toggle(True)
-    compare._plot_buttons.value = "dQ/dV"  # the user chooses a plot
+    assert card.is_open and card.title == "Plot: Profile"  # open on the first visit
+    compare._plot_buttons.value = "dQ/dV"  # the user chooses another plot
     assert compare.active_one_plot_type == "dQ/dV"
     assert not card.is_open and card.title == "Plot: dQ/dV"
     assert "Shape 4:3" in card.summary_pane.object
+    card.toggle(True)
+    compare._plot_click.same_click += 1  # the browser saw a click on the button that was already selected
+    assert not card.is_open
     exp = compare._experiments_card
     assert exp.title == "Experiments (0)" and not exp.is_open
 

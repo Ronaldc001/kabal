@@ -178,10 +178,8 @@ def test_visual_compare_plot_card_folds_after_a_choice_and_controls_start_near_t
     page.wait_for_selector(".kabal-compare-plot-card", timeout=10000)
     visual_wait.idle(page)
     _tick(page, "AAA1")
-    assert _head(page, "kabal-compare-plot-card").startswith("▸") and not _body_visible(page, "kabal-compare-plot-card")  # folded from the start
+    assert _head(page, "kabal-compare-plot-card").startswith("▾") and _body_visible(page, "kabal-compare-plot-card")  # open on the first visit
     assert "plot: profile" in _head(page, "kabal-compare-plot-card")
-    _toggle(page, "kabal-compare-plot-card")
-    assert _head(page, "kabal-compare-plot-card").startswith("▾") and _body_visible(page, "kabal-compare-plot-card")
     page.locator(".kabal-compare-plot-buttons button", has_text="dQ/dV").first.click()
     visual_wait.idle(page)
     assert _head(page, "kabal-compare-plot-card").startswith("▸") and "plot: dq/dv" in _head(page, "kabal-compare-plot-card")
@@ -198,9 +196,13 @@ def test_visual_compare_plot_card_folds_after_a_choice_and_controls_start_near_t
         assert _head(page, css).startswith("▸") and not _body_visible(page, css), css
     assert "Direction: " in _summary(page, "kabal-sec-direction") and "mAh" in _summary(page, "kabal-sec-units")
     page.screenshot(path=str(ARTIFACTS / f"ux3_compare_cards_{size[0]}.png"))
-    # open again by hand: the state is remembered while another plot is chosen
+    # open again by hand, then click the button that is ALREADY selected: it changes no value, the browser reports the click and the card folds
     _toggle(page, "kabal-compare-plot-card")
     assert _body_visible(page, "kabal-compare-plot-card")
+    page.locator(".kabal-compare-plot-buttons button.bk-active").first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    page.wait_for_timeout(300)
+    assert not _body_visible(page, "kabal-compare-plot-card") and _head(page, "kabal-compare-plot-card").startswith("▸")
 
 
 @pytest.mark.parametrize("size", SIZES)
