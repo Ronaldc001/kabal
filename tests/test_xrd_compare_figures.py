@@ -194,9 +194,10 @@ def test_scan_selection_uses_the_panel_then_the_stored_then_the_fallback_process
 def test_difference_of_a_scan_with_itself_is_zero_and_of_a_shifted_one_is_the_shift(project) -> None:
     _db, _cat, svc, ids, _ref = project
     out = xr.figure_diff(svc, [ids[0], ids[1]], {ids[0]: ProcessingParams(), ids[1]: ProcessingParams()}, ids[0], "2theta", None, None, False)
-    assert [t.name for t in out.figure.data] == ["scan2 − scan1"]
-    y = np.asarray(out.figure.data[0].y, dtype=float)
-    assert np.isfinite(y).all() and np.abs(y).max() > 50  # two different patterns do differ
+    # one stacked pair per scan: the reference and the scan overlaid on top, their difference below
+    assert [t.name for t in out.figure.data] == ["scan1", "scan2", "scan2 − scan1"]
+    y = np.asarray(out.figure.data[2].y, dtype=float)
+    assert np.isfinite(y).all() and np.abs(y).max() > 0.01  # two different patterns do differ (put on one scale: relative units)
     # the reference itself is never drawn; a scan against itself (listed twice) leaves nothing to draw
     only = xr.figure_diff(svc, [ids[0]], ProcessingParams(), ids[0])
     assert "at least one scan besides" in only.notes[0]
@@ -206,7 +207,33 @@ def test_difference_of_a_scan_with_itself_is_zero_and_of_a_shifted_one_is_the_sh
     svc.store.add_scan(_scan("scan1b", 28.40, 1), experiment_id="EXP-0001", potential_V=3.1)  # same seed and position as scan1
     twin = next(s.scan_id for s in svc.store.list_scans() if s.name == "scan1b")
     z = xr.figure_diff(svc, [ids[0], twin], ProcessingParams(), ids[0])
-    assert np.allclose(np.asarray(z.figure.data[0].y, dtype=float), 0.0)
+    assert np.allclose(np.asarray(z.figure.data[2].y, dtype=float), 0.0)
+
+
+def test_difference_aligns_a_shifted_scan_warns_about_a_different_sample_and_smooths(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    # scan1 (28.40) and scan3 (28.70) differ by a peak shift: aligned, the main peak no longer leaves a derivative-shaped residual
+    plain = xr.figure_diff(svc, [ids[0], ids[2]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False)
+    aligned = xr.figure_diff(svc, [ids[0], ids[2]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False, True, 0)
+    d_plain, d_aligned = (np.nanmax(np.abs(np.asarray(o.figure.data[2].y, dtype=float))) for o in (plain, aligned))
+    assert d_aligned < 0.6 * d_plain
+    assert any("Δ2θ = " in (a.text or "") for a in aligned.figure.layout.annotations)  # the shift is part of the label
+    assert not any("Δ2θ" in (a.text or "") for a in plain.figure.layout.annotations)
+    assert not any("different samples" in n for n in plain.notes)  # the scans share an experiment
+    # a scan of another experiment is a different sample
+    svc.store.add_scan(_scan("other", 28.40, 9), potential_V=3.1)
+    other = next(s.scan_id for s in svc.store.list_scans() if s.name == "other")
+    warn = xr.figure_diff(svc, [ids[0], other], ProcessingParams(normalise="max"), ids[0])
+    assert any("different samples" in n for n in warn.notes)
+    # smoothing touches the difference only
+    smooth = xr.figure_diff(svc, [ids[0], ids[1]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False, False, 21)
+    raw = xr.figure_diff(svc, [ids[0], ids[1]], ProcessingParams(normalise="max"), ids[0])
+    assert np.nanstd(np.diff(np.asarray(smooth.figure.data[2].y, dtype=float))) < np.nanstd(np.diff(np.asarray(raw.figure.data[2].y, dtype=float)))
+    assert list(smooth.figure.data[1].y) == list(raw.figure.data[1].y)
+    # layout: per scan an overlay row and a difference row with the zero line, the difference rows share one symmetric scale
+    assert len(raw.figure.layout.shapes) >= 1 and any(s.y0 == 0 and s.y1 == 0 for s in raw.figure.layout.shapes)
+    lo, hi = raw.figure.layout.yaxis2.range
+    assert lo == pytest.approx(-hi)
 
 
 def test_the_heatmap_rows_follow_the_potential_not_the_order_of_the_scans(project) -> None:
@@ -240,3 +267,28 @@ def test_a_comparison_spec_keeps_the_processing_of_each_scan_and_validates_the_m
     assert any("baseline" in i.path and i.level == "error" for i in result.issues)
     # the subtitle says each scan keeps its processing
     assert "each scan as processed" in xr.auto_subtitle(spec) and "1 raw" in xr.auto_subtitle(spec)
+
+
+def test_vs_state_of_charge_honours_the_sticks_pattern_toggle_of_a_measured_reference(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    measured = "scan:" + ids[0]
+    sel = {i: ProcessingParams(normalise="max") for i in ids}
+    sticks = xr.figure_soc(svc, ids, sel, "2theta", None, PROFILE, [measured], False, "sticks")
+    pattern = xr.figure_soc(svc, ids, sel, "2theta", None, PROFILE, [measured], False, "pattern")
+    names = lambda o: [t.name for t in o.figure.data]  # noqa: E731
+    assert names(sticks).count("scan1 (measured)") == 1 and names(pattern).count("scan1 (measured)") == 1
+    stick_trace = next(t for t in sticks.figure.data if t.name == "scan1 (measured)")
+    pattern_trace = next(t for t in pattern.figure.data if t.name == "scan1 (measured)")
+    assert len(pattern_trace.x) > 10 * len(stick_trace.x)  # a whole scaled pattern, not a handful of reflections
+    assert any((a.text or "").startswith("scan1 (measured)") for a in pattern.figure.layout.annotations)
+
+
+def test_a_measured_reference_follows_the_data_version_chosen_for_that_scan(project) -> None:
+    _db, _cat, svc, ids, _ref = project
+    measured = "scan:" + ids[0]
+    raw_sel = {i: ProcessingParams() for i in ids}  # the counts as measured
+    proc_sel = {i: ProcessingParams(baseline="snip", smooth=True, normalise="max") for i in ids}
+    assert xr.ref_params(svc, measured, raw_sel) == ProcessingParams()
+    assert xr.ref_params(svc, measured, proc_sel).baseline == "snip"
+    assert xr.ref_params(svc, measured, ProcessingParams()) is None and xr.ref_params(svc, measured, None) is None
+    assert xr.ref_params(svc, "some-library-id", proc_sel) is None

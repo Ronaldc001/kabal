@@ -185,8 +185,8 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     page.locator(".kabal-xrd-view-select select").first.select_option(label="Phase evolution")
     visual_wait.idle(page)
     info = _plot_info(page, ".kabal-compare-main-container")
-    assert info["xtitle"] == "Potential (V)" and info["traces"] == 1, info
-    assert "straight background removed" in _deep_text(page, ".kabal-xrd-notes")
+    assert info["xtitle"] == "Potential (V)" and info["traces"] == 5, info  # the phase line + 4 legend keys
+    assert "order of measurement" in _deep_text(page, ".kabal-xrd-notes")
     page.screenshot(path=str(ARTIFACTS / "xrd_ux_phase_evolution.png"), full_page=True)
     # the pattern choice: Raw from the dropdown
     page.locator(".kabal-xrd-view-select select").first.select_option(label="Cascade")

@@ -223,9 +223,10 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     cv._one_plot_selector.value = "XRD difference"
     assert x._sec_diff.visible and x.diff_ref.value == _sid(app, "scan1")
     fig = cv._one_plot_pane.object
-    assert sorted(t.name for t in fig.data) == ["scan2 − scan1", "scan3 − scan1"] and "Difference" in fig.layout.yaxis.title.text
+    diffs = lambda f: sorted(t.name for t in f.data if " − " in t.name)  # noqa: E731 - the overlays carry the plain scan names
+    assert diffs(fig) == ["scan2 − scan1", "scan3 − scan1"] and "Difference" in fig.layout.yaxis2.title.text
     x.diff_ref.value = _sid(app, "scan3")
-    assert sorted(t.name for t in cv._one_plot_pane.object.data) == ["scan1 − scan3", "scan2 − scan3"]
+    assert diffs(cv._one_plot_pane.object) == ["scan1 − scan3", "scan2 − scan3"]
     # phase evolution against the potential (B5)
     cv._one_plot_selector.value = "XRD phase evolution"
     assert x._sec_evol.visible and x._sec_refs.visible and not x._sec_axis.visible
@@ -233,9 +234,10 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     assert "reference phase" in x.notes.object  # nothing chosen yet: it says what to do
     x.refs.value = [ref]
     fig = cv._one_plot_pane.object
-    assert len(fig.data) == 1 and fig.layout.xaxis.title.text == "Potential (V)" and fig.data[0].name.startswith("Si list")
-    assert list(fig.data[0].x) == pytest.approx(sorted(POTS))
-    assert "one line per phase" not in x.notes.object and "straight background removed" in x.notes.object
+    lines = [t for t in fig.data if t.name and t.name.startswith("Si list")]
+    assert len(lines) == 1 and fig.layout.xaxis.title.text == "Potential (V)"
+    assert sorted(lines[0].x) == pytest.approx(POTS)  # drawn in the order of measurement (acquisition time), whatever the potentials do
+    assert "one line per phase" not in x.notes.object and "order of measurement" in x.notes.object
 
 
 def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> None:

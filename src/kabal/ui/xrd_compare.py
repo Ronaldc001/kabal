@@ -129,6 +129,8 @@ class XrdCompare:
         self.hm_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-hm-note"], sizing_mode="stretch_width")
         # difference
         self.diff_ref = pn.widgets.Select(name="Reference scan (subtracted from the others)", options={}, css_classes=["kabal-xrd-diff-ref"], **w)
+        self.diff_align = pn.widgets.Checkbox(name="Align each scan in 2θ to the reference first", value=False, margin=0, css_classes=["kabal-xrd-diff-align"])
+        self.diff_smooth = pn.widgets.IntInput(name="Noise filter on the difference (points, 0 = off)", value=0, start=0, end=201, step=2, css_classes=["kabal-xrd-diff-smooth"], **w)
         # reflection tracking
         self.trk_center = pn.widgets.FloatInput(name="Reflection near (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-trk-center"], **w)
         self.trk_window = pn.widgets.FloatInput(name="Fit window (°)", value=1.0, start=0.05, end=20.0, step=0.1, css_classes=["kabal-xrd-trk-window"], **w)
@@ -145,7 +147,7 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
-                   self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
+                   self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
                    self.trk_x, self.op_y, self.op_voltage, self.evol_window, self.evol_norm, self.evol_x):  # fmt: skip
             wd.param.watch(self._widget_changed, "value")
 
@@ -170,8 +172,9 @@ class XrdCompare:
         )  # fmt: skip
         self._sec_soc = section_card(SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc")
         self._sec_heatmap = section_card("Heatmap", self.hm_norm, self.hm_peak, self.hm_scale, self.hm_note, css="kabal-xrd-cmp-sec-heatmap")
-        self._sec_diff = section_card("Difference", self.diff_ref, css="kabal-xrd-cmp-sec-diff",
-                                      note="Every other scan minus the reference (for example the pristine one), on the same scale.")  # fmt: skip
+        self._sec_diff = section_card("Difference", self.diff_ref, self.diff_align, self.diff_smooth, css="kabal-xrd-cmp-sec-diff",
+                                      note="One pair per scan: the scan and the reference overlaid (same scale), and their difference below with a zero line. "
+                                           "Aligning shifts the scan in 2θ by the cross-correlation with the reference (the shift is shown in the label).")  # fmt: skip
         self._sec_track = section_card("Reflection tracking", self.trk_center, self.trk_window, self.trk_gate, self.trk_gap, self.trk_x,
                                        css="kabal-xrd-cmp-sec-track", note="Position (and d), FWHM and area of one reflection against the potential.")  # fmt: skip
         self._sec_operando = section_card("Operando", self.op_y, self.op_voltage, css="kabal-xrd-cmp-sec-operando")
@@ -262,7 +265,7 @@ class XrdCompare:
         self._sec_display.visible = patterns
         self.norm.visible = patterns
         self.log_y.visible = k == "xrd_compare"
-        self.offset.visible = k in ("xrd_cascade", "xrd_diff")
+        self.offset.visible = k == "xrd_cascade"
         self._sec_soc.visible = k == "xrd_soc"
         self._sec_heatmap.visible = k == "xrd_heatmap"
         self._sec_diff.visible = k == "xrd_diff"
@@ -652,11 +655,11 @@ class XrdCompare:
         elif k == "xrd_cascade":
             out = xr.figure_cascade(svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value)
         elif k == "xrd_soc":
-            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid)
+            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value)
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid)
         elif k == "xrd_diff":
-            out = xr.figure_diff(svc, ids, sel, self.diff_ref.value, axis, win, self.offset.value, grid)
+            out = xr.figure_diff(svc, ids, sel, self.diff_ref.value, axis, win, None, grid, bool(self.diff_align.value), int(self.diff_smooth.value or 0))
         elif k == "xrd_peak_track":
             t = self.tracking()
             out = xr.figure_peak_track(svc, ids, sel, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], self.trk_x.value, grid)
@@ -698,11 +701,10 @@ class XrdCompare:
         elif k == "xrd_cascade":
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_soc":
-            display["references"] = self.all_refs()
+            display.update(references=self.all_refs(), measured_mode=self.meas_mode.value)
             extra["profile"] = self.profile()
         elif k == "xrd_diff":
-            display["offset"] = self.offset.value
-            extra["diff"] = {"reference_scan_id": self.diff_ref.value}
+            extra["diff"] = {"reference_scan_id": self.diff_ref.value, "align": bool(self.diff_align.value), "smooth": int(self.diff_smooth.value or 0)}
         elif k == "xrd_heatmap":
             display = {"window": self.navigator.window, "color_scale": self.hm_scale.value, "show_grid": bool(self.grid.value)}
             extra["heatmap"] = self.heatmap_norm()
@@ -770,9 +772,11 @@ class XrdCompare:
                 self.hm_peak.value = h.get("ref_two_theta")
                 self.hm_scale.value = d.get("color_scale", "sqrt")
             if spec.kind == "xrd_diff":
-                ref = (a.get("diff") or {}).get("reference_scan_id")
+                dd = a.get("diff") or {}
+                ref = dd.get("reference_scan_id")
                 if ref in self.diff_ref.options.values():
                     self.diff_ref.value = ref
+                self.diff_align.value, self.diff_smooth.value = bool(dd.get("align")), int(dd.get("smooth") or 0)
             if spec.kind == "xrd_phase_evol":
                 e = a.get("evolution") or {}
                 self.evol_window.value, self.evol_norm.value = e.get("window_deg", 1.0), e.get("normalise", "max")

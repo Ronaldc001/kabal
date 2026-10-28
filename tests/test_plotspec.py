@@ -139,7 +139,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "experiments": [{"id": "XRD-0001", "name": "pristine"}, {"id": "XRD-0002", "name": "charged"}],
         "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
         "analysis": {"processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": [], "scan_processing": {},
-                     "diff": {"reference_scan_id": "XRD-0001"}},
+                     "diff": {"reference_scan_id": "XRD-0001", "align": False, "smooth": 0}},
         "display": {"axis": "2theta", "window": [20.0, 40.0], "log_y": False, "normalise": "max", "show_grid": False},
     },
     "xrd_soc": {
@@ -147,7 +147,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
         "analysis": {"processing": dict(XRD_PROC, normalise="max"), "raw_scans": [], "patterns": [], "scan_processing": {},
                      "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"}},
-        "display": {"axis": "2theta", "window": [15.0, 35.0], "normalise": "max", "references": ["REF-ab12cd34"], "show_grid": False},
+        "display": {"axis": "2theta", "window": [15.0, 35.0], "normalise": "max", "references": ["REF-ab12cd34"], "measured_mode": "sticks", "show_grid": False},
     },
     "xrd_heatmap": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],

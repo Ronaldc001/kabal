@@ -457,7 +457,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     visual_wait.compare_plot(page, "XRD difference")
     visual_wait.idle(page)
     info = _plot_info(page, ".kabal-compare-main-container")
-    assert info["traces"] == 4 and all("−" in n for n in info["names"]), info["names"]
+    assert info["traces"] == 12 and sum("−" in n for n in info["names"]) == 4, info["names"]  # per scan: reference, scan, difference
     page.screenshot(path=str(ARTIFACTS / "xrd_difference.png"), full_page=True)
     visual_wait.compare_plot(page, "XRD phase evolution")
     visual_wait.idle(page)
@@ -466,7 +466,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     visual_wait.idle(page)
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     info = _plot_info(page, ".kabal-compare-main-container")
-    assert info["xtitle"] == "Potential (V)" and info["traces"] == 1 and info["names"][0].startswith("Si list"), info
+    assert info["xtitle"] == "Potential (V)" and info["traces"] == 5 and info["names"][0].startswith("Si list"), info  # + 4 legend keys
     assert "Si list" in _deep_text(page, ".kabal-xrd-cmp-ref-legend")  # colour + name of the ticked phase
     page.screenshot(path=str(ARTIFACTS / "xrd_phase_evolution.png"), full_page=True)
     # D2: a typed number waits ~400 ms for the last change; the small badge near the plot says so (not the full-screen overlay)

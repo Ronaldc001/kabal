@@ -16,6 +16,10 @@ LOW_SIGNIFICANCE = 3.0
 NOISE_SIGMAS = 5.0
 FWHM_TO_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 PEAK_FIT_MODES = ("window", "peak")
+#: Detection settings the Peaks tab starts with (prominence as a fraction of the range, minimum distance in °); the
+#: measured references and the phase evolution use the same.
+DEFAULT_PROMINENCE = 0.02
+DEFAULT_MIN_DISTANCE = 0.2
 
 
 def pseudo_voigt(x: np.ndarray, pos: float, fwhm: float, eta: float, area: float) -> np.ndarray:

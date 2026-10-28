@@ -8,7 +8,7 @@ numbers behind any calculation come from the full data (``storage.xrd_service``)
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
 
@@ -368,6 +368,83 @@ def build_cascade_figure(
     return fig
 
 
+@dataclass
+class DiffPanel:
+    """One scan of a difference figure: the scan and the reference on the scan's (possibly shifted) 2θ, and their difference."""
+
+    label: str
+    two_theta: np.ndarray
+    scan_y: np.ndarray
+    ref_y: np.ndarray
+    diff: np.ndarray
+    wavelength: Wavelength | None
+    color: str
+    #: 2θ shift applied to the scan to align it to the reference (``None`` = no alignment asked)
+    shift: float | None = None
+
+
+def build_difference_figure(
+    panels: list[DiffPanel], ref_name: str, axis: str = "2theta", window: tuple[float, float] | list[float] | None = None,
+    show_grid: bool = False, y_title: str = "Intensity", max_points: int = DEFAULT_MAX_POINTS,
+) -> go.Figure:
+    """Per scan a stacked pair: the scan and the reference overlaid on top, their difference below with a zero line.
+
+    All overlays share one vertical range and all differences share another (symmetric about zero), so the scans can be compared;
+    the horizontal axis is shared. Labels (with the 2θ shift when the scan was aligned) sit outside the plot area on the right."""
+    n = len(panels)
+    rows = 2 * n
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=min(0.03, 0.5 / max(rows, 2)), row_heights=[0.62, 0.38] * n)
+    wl0 = panels[0].wavelength if panels else None
+    rng = axis_range(window, axis, wl0)
+    top_vals: list[np.ndarray] = []
+    diff_vals: list[np.ndarray] = []
+    for i, pn_ in enumerate(panels):
+        tt = np.asarray(pn_.two_theta, dtype=float)
+        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
+        x = _x(tt, axis, pn_.wavelength)
+        r_top, r_bot = 2 * i + 1, 2 * i + 2
+        xd, yd = decimate(x, pn_.ref_y, max_points)
+        fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=ref_name, showlegend=False, line={"color": "#94a3b8", "width": 1.2},
+                                 hovertemplate="%{x:.4f}<br>%{y:.4g}<extra>" + ref_name + "</extra>"), row=r_top, col=1)  # fmt: skip
+        xd, yd = decimate(x, pn_.scan_y, max_points)
+        fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=pn_.label, showlegend=False, line={"color": pn_.color, "width": 1.3},
+                                 hovertemplate="%{x:.4f}<br>%{y:.4g}<extra>" + pn_.label + "</extra>"), row=r_top, col=1)  # fmt: skip
+        xd, yd = decimate(x, pn_.diff, max_points)
+        fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=f"{pn_.label} − {ref_name}", showlegend=False, line={"color": pn_.color, "width": 1.3},
+                                 hovertemplate="%{x:.4f}<br>%{y:.4g}<extra>" + f"{pn_.label} − {ref_name}" + "</extra>"), row=r_bot, col=1)  # fmt: skip
+        fig.add_hline(y=0.0, line={"color": "#64748b", "width": 1, "dash": "dot"}, row=r_bot, col=1)
+        for v, bucket in ((pn_.scan_y, top_vals), (pn_.ref_y, top_vals), (pn_.diff, diff_vals)):
+            vv = np.asarray(v, dtype=float)[vis]
+            vv = vv[np.isfinite(vv)]
+            if vv.size:
+                bucket.append(vv)
+        shift = f" · aligned, Δ2θ = {pn_.shift:+.3f}°" if pn_.shift is not None else ""
+        fig.add_annotation(xref="x domain", yref="y domain", x=1.01, y=0.5, text=f"{_short(pn_.label, 24)}<br><sub>− {_short(ref_name, 20)}{shift}</sub>",
+                           showarrow=False, xanchor="left", yanchor="middle", font={"size": 11, "color": pn_.color}, row=r_bot, col=1)  # fmt: skip
+    apply_plotly_publication_theme(fig, show_grid)
+    if top_vals:
+        allv = np.concatenate(top_vals)
+        lo, hi = float(allv.min()), float(allv.max())
+        pad = 0.05 * ((hi - lo) or 1.0)
+        for i in range(n):
+            fig.update_yaxes(range=[lo - pad, hi + pad], row=2 * i + 1, col=1)
+    if diff_vals:
+        m = 1.1 * float(np.max(np.abs(np.concatenate(diff_vals)))) or 1.0
+        for i in range(n):
+            fig.update_yaxes(range=[-m, m], row=2 * i + 2, col=1)
+    for i in range(n):
+        fig.update_yaxes(title_text=y_title if i == 0 else None, row=2 * i + 1, col=1)
+        fig.update_yaxes(title_text="Difference" if i == 0 else None, row=2 * i + 2, col=1)
+    fig.update_xaxes(title_text=AXIS_LABELS[axis], row=rows, col=1)
+    if rng is not None:
+        fig.update_xaxes(range=rng)
+    elif axis == "d":
+        fig.update_xaxes(autorange="reversed")
+    fig.update_layout(uirevision=f"{UIREVISION}-diff-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 190, "t": 30, "b": 55},
+                      height=max(420, 190 * n + 90))  # fmt: skip
+    return fig
+
+
 def _stick_x(st: StickPattern, axis: str) -> np.ndarray:
     return {"2theta": st.two_theta, "d": st.d, "Q": 2.0 * np.pi / st.d}[axis]
 
@@ -507,26 +584,66 @@ class PhaseLine:
     color: str
     reflection: str
     values: list[float]
+    #: 1σ of each value on the same scale (0 for a phase that was not detected)
+    errors: list[float] = field(default_factory=list)
+    #: ``detected`` / ``not_detected`` / ``overlapped`` / ``no_data`` per scan (see ``core.xrd.evolution``)
+    status: list[str] = field(default_factory=list)
+    overlapped_with: list[str] = field(default_factory=list)
 
 
-def build_phase_evolution_figure(x_values: list[float], x_title: str, lines: list[PhaseLine], y_title: str, show_grid: bool = False) -> go.Figure:
-    """Integrated area of each phase's strongest reflection against potential / time / scan index (one line per phase, joined in the order
-    of the horizontal axis; scans without a value leave a gap)."""
+_LEG_SYMBOL = {"charge": "triangle-up", "discharge": "triangle-down", "": "circle"}
+
+
+def build_phase_evolution_figure(
+    x_values: list[float], x_title: str, lines: list[PhaseLine], y_title: str, show_grid: bool = False, legs: list[str] | None = None,
+) -> go.Figure:
+    """Amount of each phase (fitted area of its reflection) per scan, one line per phase, points joined in the ORDER OF MEASUREMENT (the
+    order of ``x_values``; they are not sorted by x).
+
+    Filled markers are detections (with the fit's 1σ as error bars); a hollow marker at 0 is "not detected"; a cross at 0 is "overlapped
+    with another phase" (no area assigned, the line is broken there). ``legs`` (``charge`` / ``discharge`` / ``""`` per scan) picks the
+    marker shape: ▲ charge, ▼ discharge, ● unknown."""
     xs = np.asarray(x_values, dtype=float)
+    n = xs.size
+    legs = legs if legs and len(legs) == n else [""] * n
     fig = go.Figure()
     for ln in lines:
         vals = np.asarray(ln.values, dtype=float)
-        good = np.flatnonzero(np.isfinite(vals) & np.isfinite(xs))
-        good = good[np.argsort(xs[good], kind="stable")]
+        errs = np.asarray(ln.errors if len(ln.errors) == n else [0.0] * n, dtype=float)
+        stat = ln.status if len(ln.status) == n else ["detected"] * n
+        with_ = ln.overlapped_with if len(ln.overlapped_with) == n else [""] * n
         label = f"{ln.name} · {ln.reflection}" if ln.reflection else ln.name
+        idx = [i for i in range(n) if np.isfinite(xs[i]) and stat[i] in ("detected", "not_detected", "overlapped")]
+        lx = [float(xs[i]) for i in idx]
+        ly = [None if stat[i] == "overlapped" else float(vals[i]) for i in idx]  # None breaks the line at an overlap
+        symbols = [_LEG_SYMBOL[legs[i]] + ("-open" if stat[i] == "not_detected" else "") for i in idx]
+        hover = [
+            f"{label}<br>" + ("not detected" if stat[i] == "not_detected" else (f"overlapped with {with_[i]}: no area assigned" if stat[i] == "overlapped"
+                                                                                    else f"{vals[i]:.4g} ± {errs[i]:.2g}")) for i in idx
+        ]  # fmt: skip
         fig.add_trace(
-            go.Scatter(x=xs[good], y=vals[good], mode="lines+markers", name=label, line={"color": ln.color, "width": 1.8}, marker={"size": 8, "color": ln.color},
-                       hovertemplate="%{x:.4g}<br>%{y:.4g}<extra>" + label + "</extra>")
+            go.Scatter(
+                x=lx, y=ly, mode="lines+markers", name=label, connectgaps=False, line={"color": ln.color, "width": 1.6},
+                marker={"size": 9, "color": ln.color, "symbol": symbols, "line": {"color": ln.color, "width": 1.5}},
+                error_y={"type": "data", "array": [0.0 if stat[i] != "detected" else float(errs[i]) for i in idx], "visible": True, "thickness": 1, "width": 3},
+                text=hover, hovertemplate="%{x:.4g} · %{text}<extra></extra>",
+            )
         )  # fmt: skip
+        ov = [i for i in idx if stat[i] == "overlapped"]
+        if ov:
+            fig.add_trace(
+                go.Scatter(
+                    x=[float(xs[i]) for i in ov], y=[0.0] * len(ov), mode="markers", showlegend=False, name=label + " (overlapped)",
+                    marker={"size": 10, "color": ln.color, "symbol": "x"}, text=[f"{label}<br>overlapped with {with_[i]}: no area assigned" for i in ov],
+                    hovertemplate="%{x:.4g} · %{text}<extra></extra>",
+                )
+            )  # fmt: skip
+    for text, sym in (("charge", "triangle-up"), ("discharge", "triangle-down"), ("not detected (hollow, at 0)", "circle-open"), ("overlapped (no area)", "x")):
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=text, marker={"size": 9, "color": "#64748b", "symbol": sym}, hoverinfo="skip"))
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=x_title)
-    fig.update_yaxes(title_text=y_title)
-    fig.update_layout(uirevision=f"{UIREVISION}-evol", showlegend=True, legend={"orientation": "h", "y": -0.22, "x": 0.0}, margin={"l": 80, "r": 30, "t": 30, "b": 110})
+    fig.update_yaxes(title_text=y_title, rangemode="tozero")
+    fig.update_layout(uirevision=f"{UIREVISION}-evol", showlegend=True, legend={"orientation": "h", "y": -0.25, "x": 0.0}, margin={"l": 80, "r": 30, "t": 30, "b": 130})
     return fig
 
 
@@ -580,8 +697,12 @@ def build_soc_figure(
     sticks: list[tuple[StickPattern, str]] | None = None,
     show_grid: bool = False,
     max_points: int = DEFAULT_MAX_POINTS,
+    bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
 ) -> go.Figure:
     """Ex-situ XRD at selected states of charge: a voltage profile (left) and the patterns (right) on ONE shared voltage axis.
+
+    ``bands`` = ``(name, 2θ, intensity 0-1, wavelength, colour)``: a measured reference drawn as its scaled pattern in a band below
+    the sticks (as in the cascade).
 
     Every pattern's baseline sits at its scan's potential ``E`` (``scans`` = ``(Trace, E)`` sorted here by E) and the profile carries
     a marker at the same ``E``, so a marker and its pattern are on one horizontal line. Patterns are scaled to a common height
@@ -646,6 +767,19 @@ def build_soc_figure(
             fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=base + 0.4 * band, text=_short(st.name), showarrow=False,
                                xanchor="left", yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
         floor = v_lo - 0.12 * (v_hi - v_lo + h) - (len(sticks) + 0.3) * band * 1.2
+    if bands:
+        band = 0.6 * h
+        top = floor if sticks else v_lo - 0.12 * (v_hi - v_lo + h) + 0.3 * band * 1.2
+        yref = "y2" if has_profile else "y"
+        for k, (name, btt, by, bwl, color) in enumerate(bands):
+            base = top - (k + 1) * band * 1.2
+            btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
+            xd, yd = decimate(_x(btt_v, axis, bwl), base + band * 0.9 * by_v, max_points)
+            fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
+                                     hovertemplate="%{x:.4f}<extra>" + name + "</extra>"), row=1, col=pcol)  # fmt: skip
+            fig.add_annotation(xref="paper", yref=yref, x=1.005, y=base + 0.4 * band, text=_short(name), showarrow=False, xanchor="left",
+                               yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        floor = top - (len(bands) + 0.3) * band * 1.2
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_yaxes(range=[floor, v_hi + 1.15 * h], title_text="Potential (V)", col=1)
     if has_profile:

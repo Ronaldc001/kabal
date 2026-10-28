@@ -126,21 +126,25 @@ class XrdService:
         ref = self.store.get_reference(ref_id)
         return ref.name if ref is not None else ref_id
 
-    def measured_peaks(self, scan_id: str) -> ReferencePeaks:
-        """The peaks detected in a scan's processed pattern (the scan's stored processing, default detection settings) as a peak list."""
+    def measured_peaks(self, scan_id: str, params: ProcessingParams | None = None) -> ReferencePeaks:
+        """The peaks detected in a scan's processed pattern as a peak list.
+
+        ``params`` is the data version chosen for the scan (a saved processed pattern, or ``ProcessingParams()`` for the counts as
+        measured); without it the scan's active processing is used. Detection uses the settings the Peaks tab starts with (these are
+        not stored per scan) and the counting-statistics test."""
         scan = self.store.require_scan(scan_id)
         if not scan.has_wavelength:
             raise PhaseInputError(f"The X-ray wavelength of '{scan.name}' is not known, so its peaks cannot be used as a reference. Set the radiation in its properties.")
-        res = self.pattern(scan_id)
-        found = _pk.detect_peaks(res.two_theta, res.final, 0.01, 0.2)
+        res = self.pattern(scan_id, params)
+        found = _pk.detect_peaks(res.two_theta, res.final, _pk.DEFAULT_PROMINENCE, _pk.DEFAULT_MIN_DISTANCE)
         kept = _pk.poisson_filter(found, res.corrected, res.raw, _pk.POISSON_K).kept
         ref = reference_from_peaks(f"{scan.name} (measured)", np.array([p.two_theta for p in kept]), np.array([p.height for p in kept]), float(scan.wavelength.ka1 or 0.0))
         return ref
 
-    def measured_curve(self, scan_id: str) -> tuple[np.ndarray, np.ndarray, str]:
+    def measured_curve(self, scan_id: str, params: ProcessingParams | None = None) -> tuple[np.ndarray, np.ndarray, str]:
         """``(2θ, intensity scaled to 0-1, name)`` of a scan's processed pattern, to draw a measured reference as a pattern."""
         scan = self.store.require_scan(scan_id)
-        res = self.pattern(scan_id)
+        res = self.pattern(scan_id, params)
         y = np.asarray(res.final, dtype=float)
         lo, hi = float(np.nanmin(y)), float(np.nanmax(y))
         return np.asarray(res.two_theta, dtype=float), (y - lo) / (hi - lo if hi > lo else 1.0), f"{scan.name} (measured)"
@@ -160,14 +164,16 @@ class XrdService:
         self.store.add_reference(use, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest())
         return use
 
-    def reference(self, ref_id: str) -> ReferencePeaks:
-        """The wavelength-independent reflections of a library entry (a CIF is evaluated once and cached) or of a measured scan."""
+    def reference(self, ref_id: str, params: ProcessingParams | None = None) -> ReferencePeaks:
+        """The wavelength-independent reflections of a library entry (a CIF is evaluated once and cached) or of a measured scan.
+
+        ``params`` only matters for a measured scan: the data version its peaks are detected on (default: its active processing)."""
         if self.is_measured(ref_id):
             scan = self.store.require_scan(ref_id[len(MEASURED_PREFIX):])
-            mkey = (ref_id, f"{scan.updated_at}|{scan.processing.digest()}")
+            mkey = (ref_id, f"{scan.updated_at}|{(params or scan.processing).digest()}")
             mhit = self._refs.get(mkey)
             if mhit is None:
-                mhit = self.measured_peaks(scan.scan_id)
+                mhit = self.measured_peaks(scan.scan_id, params)
                 self._refs[mkey] = mhit
             return mhit
         ref = self.store.get_reference(ref_id)
@@ -181,9 +187,9 @@ class XrdService:
             self._refs[key] = hit
         return hit
 
-    def stick(self, ref_id: str, wavelength: Wavelength, two_theta_range: tuple[float, float]) -> StickPattern:
-        """The reference on the 2θ axis of ``wavelength`` (needs λ)."""
-        return stick_pattern(self.reference(ref_id), wavelength, two_theta_range)
+    def stick(self, ref_id: str, wavelength: Wavelength, two_theta_range: tuple[float, float], params: ProcessingParams | None = None) -> StickPattern:
+        """The reference on the 2θ axis of ``wavelength`` (needs λ). ``params``: see :meth:`reference`."""
+        return stick_pattern(self.reference(ref_id, params), wavelength, two_theta_range)
 
     # --------------------------------------------------------------------------------------------------- potential
 

@@ -70,7 +70,7 @@ def test_all_ticked_entries_are_drawn(app: KabalApp, kind: str) -> None:
     cv.refresh()
     assert len(cv._xrd.scans.value) == 6, list(cv._xrd.scans.options)
     n = len(cv._one_plot_pane.object.data)
-    assert n == (5 if kind == "XRD difference" else 6)
+    assert n == (15 if kind == "XRD difference" else 6)  # a difference: per scan the reference, the scan and their difference
     app.sidebar.toggle_scan_comparison(samples[0], False)
     assert len(cv._xrd.scans.value) == 5
 

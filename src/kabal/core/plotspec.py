@@ -189,8 +189,13 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
     "ref_two_theta": _f("float", None, lo=0.0, hi=180.0, nullable=True),
     "range": _f("pair", None, nullable=True),
 }
-#: The reference scan of a difference plot (every other scan is shown minus this one).
-XRD_DIFF_FIELDS: dict[str, Field] = {"reference_scan_id": _f("str", None, nullable=True)}
+#: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
+#: reference first, and the smoothing window (points; 0 = off) of the difference.
+XRD_DIFF_FIELDS: dict[str, Field] = {
+    "reference_scan_id": _f("str", None, nullable=True),
+    "align": _f("bool", False),
+    "smooth": _f("int", 0, lo=0, hi=201),
+}
 #: Phase evolution: the integration window around each phase's strongest reflection, and how the areas are put on one scale.
 XRD_EVOL_FIELDS: dict[str, Field] = {
     "window_deg": _f("float", 1.0, lo=0.1, hi=20.0),
@@ -322,7 +327,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
     "xrd_soc": {
         "axis": _f("enum", "2theta", choices=XRD_AXES), "window": _f("pair", None, nullable=True), "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
-        "references": _f("strlist", []), **_GRID,
+        "references": _f("strlist", []), "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")), **_GRID,
     },
     "xrd_heatmap": {"window": _f("pair", None, nullable=True), "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES), **_GRID},
     "xrd_operando": {
