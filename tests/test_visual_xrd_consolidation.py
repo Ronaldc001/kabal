@@ -57,7 +57,7 @@ def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_com
     visual_wait.idle(page)
     f = _fig(page)
     names = [t["name"] for t in f["traces"]]
-    assert len(names) == 6 and sum("âˆ’" in n for n in names) == 2, (
+    assert len(names) == 6 and sum("−" in n for n in names) == 2, (
         names
     )  # three scans: the reference is not subtracted from itself
     assert f["zero_lines"] == 2, f["zero_lines"]  # one zero line under each scan's difference
@@ -69,12 +69,12 @@ def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_com
     assert diff_axes[0]["range"] == diff_axes[1]["range"]  # the same y scale for every scan
     assert axes["yaxis"]["range"] == axes["yaxis3"]["range"]  # and the overlays share theirs
     assert f["h"] > 420 and f["w"] > 500, (f["h"], f["w"])
-    assert not any("Î”2Î¸" in str(t) for t in f["labels"])  # not aligned: no shift in the labels
+    assert not any("Δ2θ" in str(t) for t in f["labels"])  # not aligned: no shift in the labels
     visual_wait.open_section(page, "kabal-xrd-cmp-sec-diff")
     page.locator(".kabal-xrd-diff-align input").first.check()
     visual_wait.idle(page)
     f2 = _fig(page)
-    assert sum("Î”2Î¸ = " in str(t) for t in f2["labels"]) == 2, f2["labels"]  # the shift found is part of each label
+    assert sum("Δ2θ = " in str(t) for t in f2["labels"]) == 2, f2["labels"]  # the shift found is part of each label
     page.screenshot(path=str(ARTIFACTS / "xrd_consol_difference.png"), full_page=True)
     _no_page_scroll(page)
 
@@ -91,7 +91,7 @@ def test_visual_phase_evolution_marks_detections_not_detected_and_the_order_of_m
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     f = _fig(page)
     line = next(t for t in f["traces"] if (t["name"] or "").startswith("Si list"))
-    assert line["name"].startswith("Si list Â· 28."), line[
+    assert line["name"].startswith("Si list · 28."), line[
         "name"
     ]  # a peak list has no Miller indices; a CIF phase would show {hkl}
     assert all(v is None or v >= 0 for v in line["y"]), line["y"]  # never a negative area
