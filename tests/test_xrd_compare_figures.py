@@ -280,6 +280,10 @@ def test_difference_aligns_a_shifted_scan_warns_about_a_different_sample_and_smo
     assert d_aligned < 0.6 * d_plain
     assert any("Δ2θ = " in (a.text or "") for a in aligned.figure.layout.annotations)  # the shift is part of the label
     assert not any("Δ2θ" in (a.text or "") for a in plain.figure.layout.annotations)
+    labels = [a for a in aligned.figure.layout.annotations if "Δ2θ" in (a.text or "")]
+    assert labels and all(
+        a.font.size == 12 and "<sub>" not in a.text for a in labels
+    )  # normal annotation size, not subscript
     assert not any("different samples" in n for n in plain.notes)  # the scans share an experiment
     # a scan of another experiment is a different sample
     svc.store.add_scan(_scan("other", 28.40, 9), potential_V=3.1)

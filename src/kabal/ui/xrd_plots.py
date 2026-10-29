@@ -457,9 +457,9 @@ def build_difference_figure(
             vv = vv[np.isfinite(vv)]
             if vv.size:
                 bucket.append(vv)
-        shift = f" · aligned, Δ2θ = {pn_.shift:+.3f}°" if pn_.shift is not None else ""
-        fig.add_annotation(xref="x domain", yref="y domain", x=1.01, y=0.5, text=f"{_short(pn_.label, 24)}<br><sub>− {_short(ref_name, 20)}{shift}</sub>",
-                           showarrow=False, xanchor="left", yanchor="middle", font={"size": 11, "color": pn_.color}, row=r_bot, col=1)  # fmt: skip
+        shift = f"<br>aligned, Δ2θ = {pn_.shift:+.3f}°" if pn_.shift is not None else ""
+        fig.add_annotation(xref="x domain", yref="y domain", x=1.01, y=0.5, text=f"{_short(pn_.label, 24)}<br>− {_short(ref_name, 20)}{shift}",
+                           showarrow=False, xanchor="left", yanchor="middle", font={"size": 12, "color": pn_.color}, row=r_bot, col=1)  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
     if top_vals:
         allv = np.concatenate(top_vals)

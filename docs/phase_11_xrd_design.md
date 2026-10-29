@@ -421,7 +421,7 @@ Written during the unattended run of 2026-10-27. Statements about code were read
   without that name uses its active processing and the note says so. A panel made with different per-scan choices shows "Mixed (as in the panel)".
 * **B4 reference phases (CIF)**: search + scrolling check list (`RefPicker`), one colour and the name per ticked phase in a legend under the list, stick bands
   below the patterns (cascade and state of charge) and the lines of the phase evolution.
-* **B5 phase evolution** replaces "reflection tracking" in the selector (`xrd_peak_track` panels still draw and open; the type is just not offered).
+* **B5 phase evolution** (the integration method described here is **superseded by Phase 11e below**: areas now come from fitted peaks) replaces "reflection tracking" in the selector (`xrd_peak_track` panels still draw and open; the type is just not offered).
   For each ticked phase the strongest calculated reflection (stick intensity, inside the scanned range) gives a 2θ; in every chosen pattern the area over that
   position ± window/2 above the straight line through the window ends is integrated (`core/xrd/evolution.py`, tested on synthetic Gaussians within 2 %). x =
   potential (or time / scan index); one line per phase; normalisation: relative to the largest area of the phase (default), relative to the first scan, or the
@@ -464,4 +464,52 @@ Written during the unattended run of 2026-10-27. Statements about code were read
 | Locked values when re-reading file names | user-set or confirmed values start unticked | tick to apply |
 | Scan type name | `background`, shown as "Background (holder/capillary)" | — |
 | Plot buttons with nothing selected | cycling plots + XRD if the project has scans | — |
+
+---
+
+# Phase 11e — Consolidation round (phase evolution from fitted peaks, stacked difference, measured references)
+
+Current behaviour; supersedes the integration method of B5 and the single-axis Difference of 11c.3. See also `docs/run_report_consolidation.md`.
+
+## 11e.1 Phase evolution (`core/xrd/evolution.py`, `ui/xrd_plots.py`, `ui/xrd_render.py`)
+
+* **Data.** Per scan, peaks are detected on the chosen data version, filtered by the counting-statistics test (height above baseline > k·√raw counts, k = 3) and
+  fitted with a pseudo-Voigt. A phase is followed through up to 3 of its strongest reflections (≥ 20 % of the strongest); **the reflection is chosen once for all
+  scans** (identity = its d-spacing) as the one detected in most scans, ties to the stronger. Reflections are shown as `{hkl}`.
+* **Point status per phase and scan** (every phase has a point for every scan):
+  *detected* (fitted area ± 1σ), *not detected* (no passing peak within ±window/2: area 0, never negative or noise-derived), *overlapped* (a reflection of another
+  phase, ≥ 10 % of its strongest, lies within the fitted FWHM: no area assigned, the other phase is named), *out of range* (the reflection lies outside that scan's
+  2θ range) and *no data* (the scan has no wavelength). A *weak fit* is a detection whose uncertainty ≥ its area.
+* **Drawing.** Normalised per phase to its largest POSITIVE area (or first detection, or counts · °). Filled marker = detection with error bars that never go below 0;
+  weak fit = semi-transparent marker, bar clipped at 0, tooltip "uncertainty ≥ value"; not detected = hollow marker at 0; overlapped = ✖ and out of range / no data =
+  grey dash, both in a shaded strip below 0 (no tick labels there) so they are not read as an area of 0. The tooltip gives the relative value, the absolute fitted
+  area ± uncertainty (counts · °) or the reason there is no area. The legend explains every marker.
+* **Order and lines.** Points are in measurement order (acquisition time when every scan has one), x = potential / time / scan index. A line joins two consecutive
+  scans only when both are detections on the same charge or discharge branch; any other neighbour breaks it (`None` gap), so a line never runs through a 0, a strip
+  marker or another branch. A scan with unknown state is a marker only.
+* **Charge / discharge.** ▲/▼ are used only when the scans were measured during cycling (their potentials come from the cycling data; direction from the potentials)
+  or when the scan's metadata `leg` is `charge` / `discharge` (no screen sets it yet). Otherwise (an ex-situ series with stored potentials) the state is unknown
+  (● filled circle): it is never defaulted to charge.
+* **Why a reflection could be missing in the earlier version** (found on a real ex-situ series, not re-run on those data here): candidate reflections were ranked
+  per scan inside that scan's 2θ range, so "rank k" was a different reflection in scans with different ranges and a scan lacking the reflection got no point at all
+  (no-data points were not drawn). Fixed by choosing the reflection once and marking the scans outside its range.
+
+## 11e.2 Difference (`core/xrd/difference.py`)
+
+* One stacked pair per scan: scan and reference overlaid on top (same normalisation, shared y range), difference below with a zero line (shared symmetric y range).
+  Optional 2θ alignment by cross-correlation (search ±1°, parabolic refinement; the shift is in the label) and an optional Savitzky–Golay noise filter on the
+  difference. A reference from another sample than the scan gives a warning. The labels beside each pair (scan, `− reference`, `aligned, Δ2θ = …°`) use the normal
+  annotation size (12 px), not a subscript.
+
+## 11e.3 Measured references and library
+
+* A measured reference (`scan:<id>`) uses the chosen data version of that scan; its peaks use the Peaks-tab starting values (prominence 2 %, minimum distance 0.2°,
+  k = 3), because per-scan Peaks settings are not stored (**DESIGN_BACKLOG §13**: persist them so measured references and phase evolution reuse the user's fit).
+  "vs state of charge" honours the sticks / pattern toggle.
+* The Library panel can be resized by dragging its right border (220 px to half the window, remembered in the browser); plots re-lay out after the drag.
+
+## 11e.4 Still unverified
+
+Mo `.raw` files, STOE header fields, the 0.3062 float, real operando series and CIF intensities beyond Si; the phase evolution has only been run on synthetic scans and
+the ex-situ fixtures of the test project, not on the V2S3 / Li2S series that exposed the problems above.
 | ⓘ | only on XRD panels (the ones computed from a recipe stored in the spec) | — |
