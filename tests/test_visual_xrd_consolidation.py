@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page
 
+from tests import test_visual_xrd_ux as _ux
 from tests import visual_wait
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
@@ -17,7 +18,9 @@ from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-expo
     configure_page,
     enforce_test_timeout,
 )
-from tests.test_visual_xrd_ux import _tick, ux_server  # noqa: F401
+from tests.test_visual_xrd_ux import _tick
+
+ux_server = _ux.ux_server  # the fixture, re-exported so it applies here
 
 pytestmark = [pytest.mark.visual]
 
@@ -48,7 +51,7 @@ def _fig(page: Page) -> dict:
 
 def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_common_scale(
     page: Page, ux_server: str
-) -> None:  # noqa: F811
+) -> None:
     _open_xrd_compare(page, ux_server)
     page.locator(".kabal-xrd-view-select select").first.select_option(label="Difference")
     visual_wait.idle(page)
@@ -78,7 +81,7 @@ def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_com
 
 def test_visual_phase_evolution_marks_detections_not_detected_and_the_order_of_measurement(
     page: Page, ux_server: str
-) -> None:  # noqa: F811
+) -> None:
     _open_xrd_compare(page, ux_server)
     page.locator(".kabal-xrd-view-select select").first.select_option(label="Phase evolution")
     visual_wait.idle(page)
