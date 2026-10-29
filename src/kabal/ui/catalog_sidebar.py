@@ -30,6 +30,15 @@ from kabal.ui.busy import get_busy_controller, run_busy
 
 logger = logging.getLogger(__name__)
 
+#: Width of the expanded Library panel: ``--kabal-lib-w`` is set on the document by the drag handle (see ``app.py``) and remembered
+#: in the browser; the panel never gets narrower than 220 px nor wider than half the window.
+LIBRARY_WIDTH_STYLES = {
+    "width": "var(--kabal-lib-w, 340px)",
+    "min-width": "220px",
+    "max-width": "50vw",
+    "flex": "0 0 auto",
+}
+
 EXP_ROW_LABEL_CSS = """
 :host, .bk-btn, .bk-btn-label {
     text-align: left !important;
@@ -195,11 +204,8 @@ class CatalogSidebar(param.Parameterized):
         super().__init__(catalog=catalog, **params)
         self._panel = pn.Column(
             sizing_mode="stretch_height",
-            width=340,
             styles={
-                "min-width": "300px",
-                "max-width": "360px",
-                "width": "340px",
+                **LIBRARY_WIDTH_STYLES,
                 "font-size": "15px",
                 "background-color": "#ffffff",
                 "border-right": "1px solid #e3e1dc",
@@ -243,6 +249,9 @@ class CatalogSidebar(param.Parameterized):
         """Initialize search, grouping, filters, and experiments tree."""
         self._panel.clear()
 
+        self._panel.css_classes = (
+            ["kabal-data-panel"] if self.is_collapsed else ["kabal-data-panel", "kabal-lib-expanded"]
+        )
         if self.is_collapsed:
             self._panel.width = 44
             self._panel.styles = {
@@ -274,11 +283,9 @@ class CatalogSidebar(param.Parameterized):
             self._panel.extend([expand_btn, vertical_label])
             return
 
-        self._panel.width = 340
+        self._panel.width = None
         self._panel.styles = {
-            "min-width": "300px",
-            "max-width": "360px",
-            "width": "340px",
+            **LIBRARY_WIDTH_STYLES,
             "font-size": "15px",
             "background-color": "#ffffff",
             "border-right": "1px solid #e3e1dc",

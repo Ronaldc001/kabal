@@ -2769,6 +2769,65 @@ class KabalApp:
                     });
                     observer.observe(modal, { attributes: true, attributeFilter: ['style', 'hidden'] });
                 }
+                // Draggable right border of the Library panel (220 px .. half the window); the width is remembered in this browser.
+                function setupLibraryResizer() {
+                    if (document.querySelector('.kabal-lib-resizer')) return;
+                    const KEY = 'kabal.libraryWidth', MIN_W = 220;
+                    const root = document.documentElement;
+                    try {
+                        const saved = parseInt(window.localStorage.getItem(KEY), 10);
+                        if (saved >= MIN_W) root.style.setProperty('--kabal-lib-w', saved + 'px');
+                    } catch (e) {}
+                    const handle = document.createElement('div');
+                    handle.className = 'kabal-lib-resizer';
+                    handle.title = 'Drag to resize the library';
+                    handle.style.cssText = 'position:fixed;width:10px;cursor:col-resize;z-index:1000;display:none;touch-action:none;background:transparent;';
+                    document.body.appendChild(handle);
+                    function panel() { return queryDeep('.kabal-lib-expanded'); }
+                    function place() {
+                        const p = panel();
+                        const r = p ? p.getBoundingClientRect() : null;
+                        if (!r || r.width < 100 || r.height < 50) { handle.style.display = 'none'; return; }
+                        handle.style.display = 'block';
+                        handle.style.left = Math.round(r.right - 5) + 'px';
+                        handle.style.top = Math.round(r.top) + 'px';
+                        handle.style.height = Math.round(r.height) + 'px';
+                    }
+                    let dragging = false;
+                    function widthFor(clientX) {
+                        const p = panel();
+                        const left = p ? p.getBoundingClientRect().left : 0;
+                        return Math.round(Math.min(Math.max(clientX - left, MIN_W), window.innerWidth * 0.5));
+                    }
+                    handle.addEventListener('pointerdown', function(e) {
+                        dragging = true;
+                        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+                        handle.style.background = 'rgba(31,58,95,0.25)';
+                        e.preventDefault();
+                    });
+                    handle.addEventListener('pointermove', function(e) {
+                        if (!dragging) return;
+                        root.style.setProperty('--kabal-lib-w', widthFor(e.clientX) + 'px');
+                        place();
+                    });
+                    function endDrag(e) {
+                        if (!dragging) return;
+                        dragging = false;
+                        handle.style.background = 'transparent';
+                        const w = widthFor(e.clientX);
+                        root.style.setProperty('--kabal-lib-w', w + 'px');
+                        try { window.localStorage.setItem(KEY, String(w)); } catch (err) {}
+                        place();
+                        [0, 150, 400].forEach(function(d) { setTimeout(function() { place(); triggerPlotResize(); }, d); });
+                    }
+                    handle.addEventListener('pointerup', endDrag);
+                    handle.addEventListener('pointercancel', endDrag);
+                    handle.addEventListener('mouseenter', function() { if (!dragging) handle.style.background = 'rgba(31,58,95,0.15)'; });
+                    handle.addEventListener('mouseleave', function() { if (!dragging) handle.style.background = 'transparent'; });
+                    window.addEventListener('resize', place);
+                    setInterval(function() { if (!dragging) place(); }, 400);
+                    place();
+                }
                 window.recomputeCompareLayout = recomputeCompareLayout;
                 window.triggerPlotResize = triggerPlotResize;
                 window.queryAllDeep = queryAllDeep;
@@ -2818,11 +2877,13 @@ class KabalApp:
                         setupModalObserver();
                         setupCanvasObserver();
                         setupResizeObserver();
+                        setupLibraryResizer();
                     });
                 } else {
                     setupModalObserver();
                     setupCanvasObserver();
                     setupResizeObserver();
+                    setupLibraryResizer();
                 }
             })();
             </script>
