@@ -646,8 +646,8 @@ class PhaseLine:
     detail: list[str] = field(default_factory=list)
 
 
-_LEG_SYMBOL = {"charge": "triangle-up", "discharge": "triangle-down", "": "circle"}
-_LEG_NAME = {"charge": "charge", "discharge": "discharge", "": "state unknown"}
+_LEG_SYMBOL = {"charge": "triangle-up", "discharge": "triangle-down", "pristine": "square", "": "circle"}
+_LEG_NAME = {"charge": "charged", "discharge": "discharged", "pristine": "pristine", "": "state unknown"}
 #: marker colour of a point with no area (out of range / no data)
 _NO_AREA_GREY = "#94a3b8"
 WEAK_OPACITY = 0.4
@@ -663,7 +663,7 @@ def _nonnegative_ticks(top: float) -> list[float]:
 
 def _connected(legs: list[str], stat: list[str], i: int, j: int) -> bool:
     """Two scans that follow each other are joined by a line only when both have an area and lie on the same charge/discharge branch."""
-    return stat[i] == "detected" and stat[j] == "detected" and legs[i] != "" and legs[i] == legs[j]
+    return stat[i] == "detected" and stat[j] == "detected" and legs[i] in ("charge", "discharge") and legs[i] == legs[j]
 
 
 def build_phase_evolution_figure(
@@ -792,6 +792,7 @@ def build_phase_evolution_figure(
     keys = [
         ("charge", "triangle-up", 1.0, {}),
         ("discharge", "triangle-down", 1.0, {}),
+        ("pristine", "square", 1.0, {}),
         ("state unknown", "circle", 1.0, {}),
         ("weak fit (uncertainty ≥ value)", "circle", WEAK_OPACITY, {}),
         ("not detected (hollow, at 0)", "circle-open", 1.0, {}),

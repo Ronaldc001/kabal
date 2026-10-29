@@ -399,3 +399,43 @@ def test_lines_join_only_neighbours_on_the_same_branch_and_never_run_through_a_g
     ys = list(_traces(fig, "P")["main"].y)
     # 0.5-0.6 joined (charge); 0.7 alone (its neighbour has an unknown state); 0.8 alone (unknown); 0.9-1.0 joined (discharge)
     assert ys == [0.5, 0.6, None, 0.7, None, 0.8, None, 0.9, 1.0, None]
+
+
+def test_scan_states_map_to_branches_and_the_older_leg_key_still_counts() -> None:
+    from kabal.core.xrd.evolution import STATES, leg_of_state, state_of
+
+    assert STATES == ("charged", "discharged", "pristine", "unknown")
+    assert [leg_of_state(s) for s in STATES] == ["charge", "discharge", "pristine", ""]
+    assert state_of({"state": "charged"}) == "charged" and state_of({"state": "bogus"}) == "unknown"
+    assert state_of(None) == "unknown" and state_of({}) == "unknown"
+    assert state_of({"leg": "discharge"}) == "discharged" and state_of({"leg": "charge"}) == "charged"
+
+
+def test_the_store_sets_the_state_of_several_scans_at_once_and_rejects_nonsense(tmp_path) -> None:
+    from kabal.storage.xrd import XrdStoreError
+
+    db, svc = _service(tmp_path)
+    ids = [_add(svc, f"s{i}", [(28.44, 50.0)], i, 3.0, leg="charge" if i == 0 else None) for i in range(3)]
+    assert svc.store.set_scan_state(ids[:2], "discharged") == 2
+    assert [svc.store.require_scan(i).meta.get("state") for i in ids] == ["discharged", "discharged", None]
+    assert "leg" not in svc.store.require_scan(ids[0]).meta  # the older key is replaced
+    assert svc.store.set_scan_state(ids[:2], "discharged") == 0  # nothing to change
+    assert svc.store.set_scan_state(ids, "unknown") == 2
+    assert all("state" not in svc.store.require_scan(i).meta for i in ids)
+    with pytest.raises(XrdStoreError, match="Unknown state"):
+        svc.store.set_scan_state(ids, "half-charged")
+    db.close()
+
+
+def test_pristine_scans_are_squares_and_never_joined_by_a_line() -> None:
+    from kabal.ui import xrd_plots as xp
+
+    ln = xp.PhaseLine("P", "#000000", "", [0.5, 0.6, 0.7], [0.01] * 3, ["detected"] * 3, [""] * 3)
+    fig = xp.build_phase_evolution_figure([1.0, 2.0, 3.0], "x", [ln], "y", False, ["pristine", "pristine", "charge"])
+    main = _traces(fig, "P")["main"]
+    assert [s for s, y in zip(main.marker.symbol, main.y, strict=True) if y is not None] == [
+        "square",
+        "square",
+        "triangle-up",
+    ]
+    assert list(main.y) == [0.5, None, 0.6, None, 0.7, None]  # a start point is a marker, not a branch

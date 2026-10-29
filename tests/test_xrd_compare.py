@@ -560,3 +560,42 @@ def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: Kabal
     app._update_edited_panel()
     got = store.get_panel(panels["xrd_peak_track"]).load_spec().spec
     assert got.analysis["tracking"] == {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}
+
+
+def test_the_scan_state_action_sets_the_state_of_the_chosen_scans_and_the_phase_evolution_uses_it(
+    app: KabalApp,
+) -> None:
+    cv = _to_compare(app, ["EXP-0001"])
+    x = cv._xrd
+    cv._one_plot_selector.value = "XRD phase evolution"
+    assert x._sec_state.visible
+    x.refs.value = [next(iter(x.refs.options.values()))]
+    main = lambda: next(
+        t
+        for t in cv._one_plot_pane.object.data
+        if t.name and t.name.startswith("Si list") and t.mode == "lines+markers"
+    )
+    symbols = lambda: [s for s, y in zip(main().marker.symbol, main().y, strict=True) if y is not None]
+    assert set(symbols()) == {"circle"}  # no state known: markers only
+    ids = [
+        sid for label, sid in x.state_pick.options.items() if not label.startswith("Sample")
+    ]  # the three scans of the experiment
+    assert len(ids) == 3 and all("unknown" in label for label in x.state_pick.options)
+    x.state_apply.clicks += 1  # nothing chosen yet
+    assert "Choose the scans first" in x.state_msg.object
+    x.state_pick.value = ids[:2]
+    x.state_value.value = "discharged"
+    x.state_apply.clicks += 1
+    assert "2 of 2 scan(s) set to discharged" in x.state_msg.object
+    store = XrdStore(app.catalog)
+    assert [store.require_scan(i).meta.get("state") for i in ids] == ["discharged", "discharged", None]
+    assert sum("discharged" in label for label in x.state_pick.options) == 2  # the list shows the new state
+    assert symbols().count("triangle-down") == 2  # ▼ for the two discharged scans
+    x.state_pick.value = [ids[2]]
+    x.state_value.value = "pristine"
+    x.state_apply.clicks += 1
+    assert "square" in symbols()
+    x.state_pick.value = ids
+    x.state_value.value = "unknown"
+    x.state_apply.clicks += 1
+    assert [store.require_scan(i).meta.get("state") for i in ids] == [None, None, None] and set(symbols()) == {"circle"}

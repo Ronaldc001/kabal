@@ -20,12 +20,14 @@ Per PRD Section 11.4, Phase 4 specifications, and Phase 5 UX redesign:
 
 from __future__ import annotations
 
+import html
 import logging
 from typing import Any
 
 import panel as pn
 import param
 
+from kabal.core import reference_electrode as rel
 from kabal.core.requirements import get_field_status
 from kabal.storage.catalog import CatalogManager
 
@@ -888,11 +890,36 @@ class MetadataEditor(param.Parameterized):
 
         # 1.6 Reference Electrode
         ref_val = exp.get("reference_electrode") or ""
+        batch_name = str(exp.get("batch") or "").strip()
+        batch_default = self.catalog.batch_reference_electrode(batch_name)
         ref_input = pn.widgets.TextInput(
             name="Reference Electrode",
             value=ref_val,
-            placeholder="e.g. Li-In, Li/Li⁺ (optional)",
+            placeholder=(f"{batch_default} (from the batch)" if batch_default else "e.g. Li-In, Li+/Li (optional)"),
             sizing_mode="stretch_width",
+            css_classes=["kabal-ref-electrode-input"],
+        )
+
+        def _ref_hint(own: str, inherited: str) -> str:
+            shown = own or inherited
+            if not shown:
+                return "Optional reference electrode the potentials are against (e.g. Li-In)."
+            off = rel.offset_vs_li(shown)
+            where = "" if own else f" (inherited from batch “{html.escape(batch_name)}”)"
+            if off is None:
+                return f"{html.escape(shown)}{where}: its offset to Li+/Li is not known, so “vs Li+/Li” leaves its potentials as they are."
+            return f"{html.escape(rel.canonical(shown))}{where}: {off:+.2f} V vs Li+/Li."
+
+        ref_subtext = pn.pane.HTML(
+            f"<div class='kabal-field-subtext'>{_ref_hint(ref_val, batch_default)}</div>",
+            css_classes=["kabal-ref-electrode-hint"],
+        )
+        ref_batch_btn = pn.widgets.Button(
+            name=f"Use for the whole batch “{batch_name}”" if batch_name else "Use for the whole batch",
+            button_type="default",
+            sizing_mode="stretch_width",
+            visible=bool(batch_name),
+            css_classes=["kabal-ref-electrode-batch"],
         )
 
         def on_ref_change(event: Any) -> None:
@@ -903,17 +930,32 @@ class MetadataEditor(param.Parameterized):
                 reference_electrode_confirmed=bool(new_val),
                 reference_electrode_source="user" if new_val else "none",
             )
+            ref_subtext.object = f"<div class='kabal-field-subtext'>{_ref_hint(new_val, batch_default)}</div>"
+            self._show_toast()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        def on_ref_batch(_event: Any) -> None:
+            value = (ref_input.value or "").strip()
+            self.catalog.set_batch_reference_electrode(batch_name, value)
+            nonlocal batch_default
+            batch_default = value
+            ref_subtext.object = (
+                f"<div class='kabal-field-subtext'>{_ref_hint(value, value)} Every experiment of batch “{html.escape(batch_name)}” "
+                "that does not state its own now uses it.</div>"
+                if value
+                else "<div class='kabal-field-subtext'>The batch default was cleared.</div>"
+            )
             self._show_toast()
             if self.on_change_callback:
                 self.on_change_callback()
 
         ref_input.param.watch(on_ref_change, "value")
-        ref_subtext = pn.pane.HTML(
-            "<div class='kabal-field-subtext'>Optional reference electrode for voltage axis labels (e.g. Li-In)</div>"
-        )
+        ref_batch_btn.on_click(on_ref_batch)
         ref_container = pn.Column(
             ref_input,
             ref_subtext,
+            ref_batch_btn,
             css_classes=["kabal-field-container", "kabal-field-normal"],
             sizing_mode="stretch_width",
         )

@@ -88,3 +88,33 @@ def test_a_scan_potential_carries_the_reference_it_is_against(tmp_path) -> None:
     svc.store.update_scan(scan.scan_id, reference_electrode="Li+/Li")  # a scan that states its own
     assert svc.potential(svc.store.require_scan(scan.scan_id)).reference == "Li+/Li"
     db.close()
+
+
+def test_the_metadata_editor_shows_the_inherited_reference_and_can_set_it_for_the_whole_batch(tmp_path) -> None:
+    from kabal.ui.metadata_editor import MetadataEditor
+
+    db, cat = _catalog(tmp_path)
+    editor = MetadataEditor(catalog=cat)
+    cat.create_experiment(experiment_id="EXP-0001", name="a", batch="V2S3")
+    cat.create_experiment(experiment_id="EXP-0002", name="b", batch="V2S3")
+    editor.set_selection("EXP-0001", "experiment")
+
+    def widgets(css: str) -> list:
+        return [w for w in editor._panel.select() if css in (getattr(w, "css_classes", None) or [])]
+
+    ref_input = widgets("kabal-ref-electrode-input")[0]
+    batch_btn = widgets("kabal-ref-electrode-batch")[0]
+    assert ref_input.value == "" and batch_btn.visible and "V2S3" in batch_btn.name
+    ref_input.value = "Li-In"  # the experiment's own value
+    assert cat.get_experiment("EXP-0001")["reference_electrode"] == "Li-In"
+    assert "+0.62 V vs Li+/Li" in widgets("kabal-ref-electrode-hint")[0].object
+    batch_btn.clicks += 1  # make it the default of the batch
+    assert cat.batch_reference_electrode("V2S3") == "Li-In"
+    other = cat.get_experiment("EXP-0002")
+    assert other["reference_electrode"] in ("", None) and other["effective_reference_electrode"] == "Li-In"
+    assert other["reference_electrode_inherited"] is True
+    editor.set_selection("EXP-0002", "experiment")
+    ref_input = widgets("kabal-ref-electrode-input")[0]
+    assert ref_input.value == "" and "Li-In" in ref_input.placeholder  # inherited, shown as the placeholder
+    assert "inherited from batch" in widgets("kabal-ref-electrode-hint")[0].object
+    db.close()

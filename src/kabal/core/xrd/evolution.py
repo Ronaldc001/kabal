@@ -333,6 +333,27 @@ def normalise_series(values: list[float], mode: str) -> list[float]:
     return [float(v / ref) for v in arr]
 
 
+#: The electrochemical state of an ex-situ scan, set by the user (``scan.meta["state"]``): where the sample was taken from.
+STATES = ("charged", "discharged", "pristine", "unknown")
+STATE_LABELS = {"charged": "Charged", "discharged": "Discharged", "pristine": "Pristine", "unknown": "Unknown"}
+_LEG_OF_STATE = {"charged": "charge", "discharged": "discharge", "pristine": "pristine"}
+
+
+def state_of(meta: dict[str, object] | None) -> str:
+    """The state stored in a scan's metadata (``unknown`` when none; the older ``leg`` key, ``charge`` / ``discharge``, still counts)."""
+    meta = meta or {}
+    state = meta.get("state")
+    if state in STATES:
+        return str(state)
+    legacy = {"charge": "charged", "discharge": "discharged"}.get(str(meta.get("leg")))
+    return legacy or "unknown"
+
+
+def leg_of_state(state: str) -> str:
+    """The branch a state puts a scan on: ``charge`` / ``discharge`` / ``pristine`` (a start point: marker only), else ``""``."""
+    return _LEG_OF_STATE.get(state, "")
+
+
 def legs_from_potentials(potentials: list[float]) -> list[str]:
     """``"charge"`` (potential rising towards the next scan), ``"discharge"`` (falling) or ``""`` (unknown / flat) per scan, in the
     order given; the last scan takes the direction of the step before it. Inferred from the potentials only."""

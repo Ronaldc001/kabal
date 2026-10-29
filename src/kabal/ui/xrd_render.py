@@ -873,8 +873,10 @@ def figure_phase_evolution(
         OVERLAPPED,
         Y_TITLES,
         ScanInput,
+        leg_of_state,
         legs_from_potentials,
         normalise_reference,
+        state_of,
         track_phases,
     )
 
@@ -933,7 +935,7 @@ def figure_phase_evolution(
             else []
         )
         # Charge / discharge is only known from cycling data (the scans were taken during it, so their potentials come from it) or when
-        # the user stated it in the scan's metadata (``leg``); anything else (an ex-situ series with stored potentials) is "state unknown".
+        # the user set the scan's state (Compare: "Scan state"); anything else (an ex-situ series with stored potentials) is "state unknown".
         inferred = (
             legs_from_potentials(
                 [p.potential.value_V if p.potential.value_V is not None else float("nan") for p in series]
@@ -941,10 +943,7 @@ def figure_phase_evolution(
             if series and all(p.potential.source == "cycling" for p in series)
             else [""] * len(series)
         )
-        legs = [
-            str(p.scan.meta.get("leg")) if p.scan.meta.get("leg") in ("charge", "discharge") else inferred[k]
-            for k, p in enumerate(series)
-        ]
+        legs = [leg_of_state(state_of(p.scan.meta)) or inferred[k] for k, p in enumerate(series)]
         lines: list[xp.PhaseLine] = []
         for (i, _rid), ps_ in zip(live, tracked, strict=True):
             if not ps_.reflection:
@@ -997,7 +996,7 @@ def figure_phase_evolution(
         notes.append(f"Fitted pseudo-Voigt area of each phase's reflection (peak within ±{window_deg / 2:g}° of its calculated position, passing the "
                      f"counting-statistics test), {NORMALISATION_LABELS[normalise]}; points joined in the order of measurement. "
                      "Hollow = not detected (0), cross below 0 = overlapped with another phase (no area), grey dash = reflection outside the scan. "
-                     "▲ charge / ▼ discharge only for scans measured during cycling (or with the state set in the scan's metadata, key 'leg'); "
+                     "▲ charge / ▼ discharge only for scans measured during cycling (or with the scan's state set under \"Scan state\": charged ▲, discharged ▼, pristine ■); "
                      "● = state unknown: markers only, no line.")  # fmt: skip
         return FigureOut(fig, notes)
 

@@ -529,6 +529,30 @@ class XrdStore:
             )
         )
 
+    # ------------------------------------------------------------------------------------------------ electrochemical state
+
+    def set_scan_state(self, scan_ids: list[str], state: str) -> int:
+        """Set the electrochemical state (``charged`` / ``discharged`` / ``pristine`` / ``unknown``) of several scans at once.
+
+        Stored in each scan's ``meta["state"]`` (``unknown`` removes it); the older ``leg`` key is dropped. Returns how many scans changed."""
+        from kabal.core.xrd.evolution import STATES
+
+        if state not in STATES:
+            raise XrdStoreError(f"Unknown state '{state}' (use one of {', '.join(STATES)}).")
+        n = 0
+        for sid in scan_ids:
+            scan = self.require_scan(sid)
+            meta = dict(scan.meta)
+            meta.pop("leg", None)
+            if state == "unknown":
+                meta.pop("state", None)
+            else:
+                meta["state"] = state
+            if meta != scan.meta:
+                self._write_meta(sid, meta)
+                n += 1
+        return n
+
     # ------------------------------------------------------------------------------------------------ pattern versions
 
     def _write_meta(self, scan_id: str, meta: dict[str, Any]) -> None:
