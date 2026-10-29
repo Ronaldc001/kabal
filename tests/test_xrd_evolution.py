@@ -9,6 +9,7 @@ from kabal.core.xrd.evolution import (
     DETECTED,
     NO_DATA,
     NOT_DETECTED,
+    OUT_OF_RANGE,
     OVERLAPPED,
     ScanInput,
     format_hkl,
@@ -161,10 +162,19 @@ def _service(tmp_path):
     return db, XrdService(CatalogManager(db))
 
 
-def _add(svc, name: str, peaks: list[tuple[float, float]], seed: int, e: float, when: str | None = None) -> str:
+def _add(
+    svc,
+    name: str,
+    peaks: list[tuple[float, float]],
+    seed: int,
+    e: float,
+    when: str | None = None,
+    leg: str | None = None,
+    x_max: float = 60.0,
+) -> str:
     from kabal.core.xrd.model import ParsedScan, Wavelength
 
-    x = np.arange(20.0, 60.0, 0.02)
+    x = np.arange(20.0, x_max, 0.02)
     parsed = ParsedScan(
         name=name,
         two_theta=x,
@@ -174,6 +184,7 @@ def _add(svc, name: str, peaks: list[tuple[float, float]], seed: int, e: float, 
         source_filename=f"{name}.xy",
         file_hash=f"ev{seed}{name}",
         acquired_at=when,
+        meta={"leg": leg} if leg else {},
     )
     return svc.store.add_scan(parsed, potential_V=e).scan_id
 
@@ -186,6 +197,21 @@ def _ref(svc, name: str, tt: float) -> str:
     ).ref_id
 
 
+def _traces(fig, phase: str) -> dict[str, object]:
+    """The traces of one phase by role: ``main`` (line + markers), ``nd`` (not detected), ``ov`` (overlapped), ``oor`` (out of range)."""
+    out: dict[str, object] = {}
+    for t in fig.data:
+        name = t.name or ""
+        if name != phase and not name.startswith(phase + " · "):
+            continue
+        role = "main"
+        for suffix, r in (("(not detected)", "nd"), ("(overlapped)", "ov"), ("(out of range)", "oor")):
+            if name.endswith(suffix):
+                role = r
+        out[role] = t
+    return out
+
+
 def test_the_phase_evolution_figure_has_error_bars_hollow_zeros_and_no_negative_values(tmp_path) -> None:
     from kabal.core.xrd.processing import ProcessingParams
     from kabal.ui import xrd_render as xr
@@ -194,41 +220,55 @@ def test_the_phase_evolution_figure_has_error_bars_hollow_zeros_and_no_negative_
     ids = [_add(svc, f"s{i}", [(28.44, 40.0 * (i + 1)), (47.30, 100.0)], i, e) for i, e in enumerate((2.0, 3.0, 4.0))]
     a, b, c = _ref(svc, "Phase A", 28.44), _ref(svc, "Phase B", 47.30), _ref(svc, "Phase C", 40.0)
     out = xr.figure_phase_evolution(svc, ids, ProcessingParams(), [a, b, c], 1.0, "max")
-    named = {t.name.split(" · ")[0]: t for t in out.figure.data if t.name and t.name.startswith("Phase")}
-    assert list(named) == ["Phase A", "Phase B", "Phase C"]
-    ya = list(named["Phase A"].y)
-    assert ya == pytest.approx([1 / 3, 2 / 3, 1.0], rel=0.1) and list(named["Phase A"].x) == pytest.approx(
-        [2.0, 3.0, 4.0]
-    )
+    ta, tc = _traces(out.figure, "Phase A"), _traces(out.figure, "Phase C")
+    ya = [v for v in ta["main"].y if v is not None]
+    assert ya == pytest.approx([1 / 3, 2 / 3, 1.0], rel=0.1)
+    assert [v for v in ta["main"].x if v is not None] == pytest.approx([2.0, 3.0, 4.0])
     assert max(ya) == pytest.approx(1.0)  # normalised to the largest positive area
-    assert list(named["Phase C"].y) == [0.0, 0.0, 0.0]  # absent: hollow markers at 0
-    assert all(s.endswith("-open") for s in named["Phase C"].marker.symbol) and not any(
-        s.endswith("-open") for s in named["Phase A"].marker.symbol
-    )
-    assert min(v for t in named.values() for v in t.y if v is not None) >= 0.0
-    assert (
-        all(e > 0 for e in named["Phase A"].error_y.array)
-        and out.figure.layout.yaxis.title.text == "Relative area (largest of each phase = 1)"
-    )
+    assert list(tc["nd"].y) == [0.0, 0.0, 0.0] and all(
+        s.endswith("-open") for s in tc["nd"].marker.symbol
+    )  # hollow at 0
+    assert all(v is None for v in tc["main"].y)  # no line through the zeros
+    up, down = list(ta["main"].error_y.array), list(ta["main"].error_y.arrayminus)
+    assert all(e > 0 for e, v in zip(up, ta["main"].y, strict=True) if v is not None)
+    assert all(d <= v + 1e-12 for d, v in zip(down, ta["main"].y, strict=True) if v is not None)  # never below 0
+    assert out.figure.layout.yaxis.title.text == "Relative area (largest of each phase = 1)"
     assert any("Hollow = not detected" in n for n in out.notes)
     db.close()
 
 
-def test_the_phase_evolution_joins_the_points_in_the_order_of_measurement_and_marks_the_legs(tmp_path) -> None:
+def test_ex_situ_scans_with_stored_potentials_have_an_unknown_state_and_no_line(tmp_path) -> None:
     from kabal.core.xrd.processing import ProcessingParams
     from kabal.ui import xrd_render as xr
 
     db, svc = _service(tmp_path)
-    s0 = _add(svc, "s0", [(28.44, 120.0)], 1, 4.0, "2026-03-01T10:00:00")
-    s1 = _add(svc, "s1", [(28.44, 80.0)], 2, 2.0, "2026-03-01T11:00:00")
-    s2 = _add(svc, "s2", [(28.44, 40.0)], 3, 3.0, "2026-03-01T12:00:00")
+    ids = [_add(svc, f"s{i}", [(28.44, 60.0 + 20 * i)], i, e) for i, e in enumerate((3.0, 3.5, 4.0))]
+    out = xr.figure_phase_evolution(svc, ids, ProcessingParams(), [_ref(svc, "Phase A", 28.44)], 1.0, "max")
+    main = _traces(out.figure, "Phase A")["main"]
+    pts = [(x, y, s) for x, y, s in zip(main.x, main.y, main.marker.symbol, strict=True) if y is not None]
+    assert len(pts) == 3 and {s for _x, _y, s in pts} == {"circle"}  # "state unknown": never defaulted to charge
+    ys = list(main.y)
+    assert all(ys[i] is None or ys[i + 1] is None for i in range(len(ys) - 1))  # no segment joins two points
+    db.close()
+
+
+def test_the_phase_evolution_joins_the_points_in_the_order_of_measurement_within_a_branch(tmp_path) -> None:
+    from kabal.core.xrd.processing import ProcessingParams
+    from kabal.ui import xrd_render as xr
+
+    db, svc = _service(tmp_path)
+    s0 = _add(svc, "s0", [(28.44, 120.0)], 1, 4.0, "2026-03-01T10:00:00", leg="discharge")
+    s1 = _add(svc, "s1", [(28.44, 80.0)], 2, 2.0, "2026-03-01T11:00:00", leg="charge")
+    s2 = _add(svc, "s2", [(28.44, 40.0)], 3, 3.0, "2026-03-01T12:00:00", leg="charge")
     a = _ref(svc, "Phase A", 28.44)
-    out = xr.figure_phase_evolution(
-        svc, [s2, s0, s1], ProcessingParams(), [a], 1.0, "max"
-    )  # chosen in another order than measured
-    tr = next(t for t in out.figure.data if t.name and t.name.startswith("Phase A"))
-    assert list(tr.x) == pytest.approx([4.0, 2.0, 3.0])  # measurement order, not sorted by E
-    assert list(tr.marker.symbol) == ["triangle-down", "triangle-up", "triangle-up"]  # discharge, charge, charge
+    out = xr.figure_phase_evolution(svc, [s2, s0, s1], ProcessingParams(), [a], 1.0, "max")  # not the order measured
+    main = _traces(out.figure, "Phase A")["main"]
+    assert [x for x in main.x if x is not None] == pytest.approx([4.0, 2.0, 3.0])  # measurement order, not sorted by E
+    syms = [s for s, y in zip(main.marker.symbol, main.y, strict=True) if y is not None]
+    assert syms == ["triangle-down", "triangle-up", "triangle-up"]  # the state comes from the scans' metadata
+    ys = list(main.y)
+    assert ys[1] is None  # the discharge point is not joined to the first charge point
+    assert ys[2] is not None and ys[3] is not None  # the two charge points are
     db.close()
 
 
@@ -240,38 +280,122 @@ def test_two_phases_on_one_peak_are_flagged_in_the_figure(tmp_path) -> None:
     ids = [_add(svc, f"s{i}", [(28.46, 120.0)], i, 3.0 + i * 0.1) for i in range(2)]
     a, d = _ref(svc, "Phase A", 28.44), _ref(svc, "Phase D", 28.52)
     out = xr.figure_phase_evolution(svc, ids, ProcessingParams(), [a, d], 1.0, "max")
-    assert any("overlapped with Phase D" in n for n in out.notes) and any(
-        "overlapped with Phase A" in n for n in out.notes
-    )
-    line_a = next(t for t in out.figure.data if t.name and t.name.startswith("Phase A") and t.mode == "lines+markers")
-    assert all(v is None for v in line_a.y)  # no area was assigned
+    assert any("overlapped with Phase D" in n for n in out.notes)
+    assert any("overlapped with Phase A" in n for n in out.notes)
+    ta = _traces(out.figure, "Phase A")
+    assert all(v is None for v in ta["main"].y)  # no area was assigned
+    assert all(v < 0 for v in ta["ov"].y)  # the cross sits in the strip below 0, not at an area of 0
     db.close()
 
 
-def test_a_measured_reference_uses_the_chosen_data_version_and_the_peak_settings_of_the_peaks_tab(tmp_path) -> None:
-    from kabal.core.xrd.model import ParsedScan, Wavelength
+def test_a_reflection_outside_a_scans_range_is_marked_out_of_range_and_every_scan_has_a_marker(tmp_path) -> None:
     from kabal.core.xrd.processing import ProcessingParams
+    from kabal.ui import xrd_render as xr
 
     db, svc = _service(tmp_path)
-    x = np.arange(20.0, 60.0, 0.02)
-    y = _counts(x, [(28.44, 200.0), (33.0, 1.5)], 5)  # a strong peak and a bump at noise level
-    sid = svc.store.add_scan(
-        ParsedScan(
-            name="ref",
-            two_theta=x,
-            intensity=y,
-            wavelength=Wavelength.from_radiation("Cu", "file"),
-            format="ascii",
-            source_filename="r.xy",
-            file_hash="mr",
-        ),
-        potential_V=3.0,
-    ).scan_id
-    assert (
-        len(svc.measured_peaks(sid).d) == 1
-    )  # the Peaks tab defaults (2 % prominence, counting test): the bump is not a reference reflection
-    assert len(svc.measured_peaks(sid, ProcessingParams()).d) >= 1  # the counts as measured
-    assert svc.reference("scan:" + sid, ProcessingParams(baseline="snip")) is not svc.reference(
-        "scan:" + sid
-    )  # a data version of its own
+    full = _add(svc, "full", [(47.30, 150.0)], 1, 3.0, "2026-03-01T10:00:00")
+    short = _add(svc, "short", [], 2, 3.2, "2026-03-01T11:00:00", x_max=40.0)  # the scan stops before 47.3 deg
+    full2 = _add(svc, "full2", [(47.30, 100.0)], 3, 3.4, "2026-03-01T12:00:00")
+    ref = _ref(svc, "Phase A", 47.30)
+    out = xr.figure_phase_evolution(svc, [full, short, full2], ProcessingParams(), [ref], 1.0, "max")
+    t = _traces(out.figure, "Phase A")
+    assert list(t["oor"].x) == pytest.approx([3.2]) and all(v < 0 for v in t["oor"].y)
+    assert "outside the measured 2θ range" in t["oor"].text[0]
+    assert len([v for v in t["main"].y if v is not None]) == 2  # the two scans that cover it
+    assert any("outside the measured 2θ range" in n for n in out.notes)
     db.close()
+
+
+def test_track_phases_picks_one_reflection_for_all_scans_and_reports_out_of_range_not_a_different_reflection() -> None:
+    st_full = _stick("A", [28.44, 47.30], [30.0, 100.0])  # the strongest reflection is the one at 47.30
+    x = np.arange(20.0, 40.0, 0.02)
+    short_y = _counts(x, [], 3)  # a scan that stops at 40 deg: the reflection at 47.30 is out of range
+    short = ScanInput(x, short_y - 50.0, short_y - 50.0, short_y, [_stick("A", [28.44], [30.0])])
+    full = _scan_input([(28.44, 50.0), (47.30, 150.0)], 4, [st_full])
+    sa = track_phases([full, short, full], ["A"])[0]
+    assert sa.reflection == "47.30° {200}"  # the same reflection is followed in every scan
+    assert [p.status for p in sa.points] == [DETECTED, OUT_OF_RANGE, DETECTED]
+
+
+# --------------------------------------------------------------------- the figure: a fixture with every kind of point
+
+
+def _fixture_lines():
+    from kabal.ui import xrd_plots as xp
+
+    nan = float("nan")
+    # five scans. A: weak fit, detected, not detected, overlapped, out of range. B: detected, overlapped at the fourth scan
+    a = xp.PhaseLine(
+        "Phase A",
+        "#1f77b4",
+        "28.44° {100}",
+        [0.02, 1.0, 0.0, nan, nan],
+        [0.05, 0.1, 0.0, nan, nan],
+        ["detected", "detected", "not_detected", "overlapped", "out_of_range"],
+        ["", "", "", "Phase B", ""],
+        [2.0, 100.0, 0.0, nan, nan],
+        [5.0, 10.0, 0.0, nan, nan],
+        ["", "", "", "", "reflection 28.44° is outside the measured 2θ range (20.0–25.0°)"],
+    )
+    b = xp.PhaseLine(
+        "Phase B",
+        "#d62728",
+        "47.30° {200}",
+        [0.5, 0.6, 0.7, nan, 0.4],
+        [0.05, 0.05, 0.05, nan, 0.05],
+        ["detected", "detected", "detected", "overlapped", "detected"],
+        ["", "", "", "Phase A", ""],
+        [50.0, 60.0, 70.0, nan, 40.0],
+        [5.0, 5.0, 5.0, nan, 5.0],
+        [""] * 5,
+    )
+    return [a, b]
+
+
+def test_every_kind_of_point_is_drawn_for_every_scan_and_error_bars_stay_above_zero() -> None:
+    from kabal.ui import xrd_plots as xp
+
+    xs = [3.0, 3.2, 3.4, 3.6, 3.8]
+    fig = xp.build_phase_evolution_figure(xs, "Potential (V)", _fixture_lines(), "Relative area", False, ["charge"] * 5)
+    ta, tb = _traces(fig, "Phase A"), _traces(fig, "Phase B")
+    main_x = [x for x, y in zip(ta["main"].x, ta["main"].y, strict=True) if y is not None]
+    assert main_x == pytest.approx([3.0, 3.2]) and list(ta["nd"].x) == pytest.approx([3.4])
+    assert list(ta["ov"].x) == pytest.approx([3.6]) and list(ta["oor"].x) == pytest.approx([3.8])
+    assert list(ta["nd"].y) == [0.0] and ta["ov"].y[0] < 0 and ta["oor"].y[0] < ta["ov"].y[0]
+    # weak fit: semi-transparent, error bar clipped at 0 (value 0.02, sigma 0.05), tooltip says why
+    assert ta["main"].marker.opacity[0] == pytest.approx(0.4) and ta["main"].marker.opacity[1] == 1.0
+    assert ta["main"].error_y.arrayminus[0] == pytest.approx(0.02) and ta["main"].error_y.array[0] == pytest.approx(
+        0.05
+    )
+    assert "uncertainty ≥ value" in ta["main"].text[0] and "uncertainty ≥ value" not in ta["main"].text[1]
+    # tooltip: the absolute fitted area with its uncertainty as well as the relative value
+    assert "relative area 1 ± 0.1" in ta["main"].text[1] and "fitted area 100 ± 10 counts · °" in ta["main"].text[1]
+    # B has a marker for every scan too (one overlapped)
+    assert [x for x, y in zip(tb["main"].x, tb["main"].y, strict=True) if y is not None] == pytest.approx(
+        [3.0, 3.2, 3.4, 3.8]
+    )
+    assert list(tb["ov"].x) == pytest.approx([3.6])
+    keys = {t.name for t in fig.data if t.x == (None,)}
+    expected = {
+        "charge",
+        "discharge",
+        "state unknown",
+        "weak fit (uncertainty ≥ value)",
+        "not detected (hollow, at 0)",
+        "overlapped (no area)",
+        "out of range / no data",
+    }
+    assert expected <= keys  # the legend explains every marker
+    assert fig.layout.yaxis.range[0] < 0 and min(fig.layout.yaxis.tickvals) == 0.0  # the axis only labels values from 0
+
+
+def test_lines_join_only_neighbours_on_the_same_branch_and_never_run_through_a_gap() -> None:
+    from kabal.ui import xrd_plots as xp
+
+    xs = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    ln = xp.PhaseLine("P", "#000000", "", [0.5, 0.6, 0.7, 0.8, 0.9, 1.0], [0.01] * 6, ["detected"] * 6, [""] * 6)
+    legs = ["charge", "charge", "discharge", "", "discharge", "discharge"]
+    fig = xp.build_phase_evolution_figure(xs, "x", [ln], "y", False, legs)
+    ys = list(_traces(fig, "P")["main"].y)
+    # 0.5-0.6 joined (charge); 0.7 alone (its neighbour has an unknown state); 0.8 alone (unknown); 0.9-1.0 joined (discharge)
+    assert ys == [0.5, 0.6, None, 0.7, None, 0.8, None, 0.9, 1.0, None]

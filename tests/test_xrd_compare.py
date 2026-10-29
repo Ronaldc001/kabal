@@ -268,9 +268,9 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     assert "reference phase" in x.notes.object  # nothing chosen yet: it says what to do
     x.refs.value = [ref]
     fig = cv._one_plot_pane.object
-    lines = [t for t in fig.data if t.name and t.name.startswith("Si list")]
+    lines = [t for t in fig.data if t.name and t.name.startswith("Si list") and t.mode == "lines+markers"]
     assert len(lines) == 1 and fig.layout.xaxis.title.text == "Potential (V)"
-    assert sorted(lines[0].x) == pytest.approx(
+    assert sorted(x_ for x_ in lines[0].x if x_ is not None) == pytest.approx(
         POTS
     )  # drawn in the order of measurement (acquisition time), whatever the potentials do
     assert "one line per phase" not in x.notes.object and "order of measurement" in x.notes.object

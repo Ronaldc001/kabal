@@ -38,6 +38,7 @@ DETECTED = "detected"
 NOT_DETECTED = "not_detected"
 OVERLAPPED = "overlapped"
 NO_DATA = "no_data"
+OUT_OF_RANGE = "out_of_range"
 #: A phase is followed through at most this many of its strongest reflections (the one detected in most scans is kept).
 N_CANDIDATES = 3
 #: Reflections weaker than this fraction of the phase's strongest in the scanned range are not candidates.
@@ -137,12 +138,17 @@ class ScanInput:
 class PhasePoint:
     """What one scan says about one phase."""
 
-    status: str  # DETECTED | NOT_DETECTED | OVERLAPPED | NO_DATA
+    status: str  # DETECTED | NOT_DETECTED | OVERLAPPED | OUT_OF_RANGE | NO_DATA
     area: float = float("nan")  # counts · degrees: fitted area when detected, 0 when not detected, NaN otherwise
     area_err: float = float("nan")
     position: float = float("nan")  # fitted 2θ of the peak (detected / overlapped)
     fwhm: float = float("nan")
     overlapped_with: str = ""
+
+    @property
+    def weak(self) -> bool:
+        """A detection whose uncertainty is as large as its area (the fit cannot tell the amount from zero)."""
+        return self.status == DETECTED and bool(self.area_err >= self.area)
 
 
 @dataclass
@@ -165,22 +171,65 @@ def _good_fit(f: pk.PeakFit) -> bool:
     )
 
 
+def _reflection_key(d: float) -> float:
+    """Identity of a reflection across scans: its d-spacing (independent of the wavelength a scan was measured with)."""
+    return round(float(d), 3)
+
+
+def _reflections_in_range(st: StickPattern | None, lo: float, hi: float) -> dict[float, Reflection]:
+    """Every calculated reflection of a phase inside ``[lo, hi]`` (2θ), by :func:`_reflection_key`; the strongest wins a tie."""
+    out: dict[float, Reflection] = {}
+    if st is None:
+        return out
+    tt = np.asarray(st.two_theta, dtype=float)
+    inten = np.asarray(st.intensity, dtype=float)
+    for i in range(min(tt.size, inten.size, len(st.d))):
+        if not (np.isfinite(tt[i]) and np.isfinite(inten[i]) and lo <= tt[i] <= hi):
+            continue
+        key = _reflection_key(st.d[i])
+        if key not in out or inten[i] > out[key].intensity:
+            out[key] = Reflection(float(tt[i]), float(st.d[i]), st.hkl[i] if i < len(st.hkl) else "", float(inten[i]))
+    return out
+
+
+def _candidates(per_scan: list[dict[float, Reflection]]) -> list[tuple[float, Reflection]]:
+    """The reflections a phase may be followed through, chosen ONCE over all the scans (so a point means the same reflection in every
+    scan): the strongest ones inside the 2θ range of any scan, at least ``MIN_CANDIDATE_REL`` of the strongest."""
+    merged: dict[float, Reflection] = {}
+    for refl in per_scan:
+        for key, r in refl.items():
+            if key not in merged or r.intensity > merged[key].intensity:
+                merged[key] = r
+    ranked = sorted(merged.items(), key=lambda kv: -kv[1].intensity)
+    if not ranked:
+        return []
+    top = ranked[0][1].intensity
+    out = []
+    for key, r in ranked[:N_CANDIDATES]:
+        if top > 0 and r.intensity < MIN_CANDIDATE_REL * top:
+            break
+        out.append((key, r))
+    return out
+
+
 def track_phases(
     scans: list[ScanInput], names: list[str], window_deg: float = 1.0, prominence: float = 0.02, min_distance: float = 0.2,
     poisson_k: float | None = pk.POISSON_K,
 ) -> list[PhaseSeries]:  # fmt: skip
     """Follow every phase through the scans (see the module text). ``window_deg`` is the fit window; a reflection is matched to a
-    peak within ``window_deg / 2`` of its calculated 2θ."""
+    peak within ``window_deg / 2`` of its calculated 2θ. Every scan gets a point for every phase: a reflection outside a scan's 2θ
+    range is ``OUT_OF_RANGE`` there, and a phase that could not be placed on a scan's axis (no wavelength) is ``NO_DATA``."""
     tol = window_deg / 2.0
     n_ph = len(names)
-    # per scan: for each phase, for each candidate rank -> (reflection, point)
+    ranges = [(float(sc.two_theta[0]), float(sc.two_theta[-1])) if sc.two_theta.size else (0.0, -1.0) for sc in scans]
+    in_range = [
+        [_reflections_in_range(st, lo, hi) for st in sc.sticks] for sc, (lo, hi) in zip(scans, ranges, strict=True)
+    ]
+    cands = [_candidates([in_range[s][p] for s in range(len(scans))]) for p in range(n_ph)]
+    # per scan: for each phase, for each candidate -> (reflection followed in this scan, point)
     grid: list[list[list[tuple[Reflection, PhasePoint]]]] = []
-    for sc in scans:
-        cands: list[list[Reflection]] = [
-            ranked_reflections(st, (float(sc.two_theta[0]), float(sc.two_theta[-1]))) if st is not None else []
-            for st in sc.sticks
-        ]
-        targets = [r.two_theta for c in cands for r in c]
+    for s, sc in enumerate(scans):
+        targets = [in_range[s][p][key].two_theta for p in range(n_ph) for key, _r in cands[p] if key in in_range[s][p]]
         fits: list[pk.PeakFit] = []
         if targets and sc.two_theta.size >= 5:
             found = pk.detect_peaks(sc.two_theta, sc.final, prominence, min_distance)
@@ -206,7 +255,14 @@ def track_phases(
         per_phase: list[list[tuple[Reflection, PhasePoint]]] = []
         for p in range(n_ph):
             row: list[tuple[Reflection, PhasePoint]] = []
-            for refl in cands[p]:
+            for key, pool_refl in cands[p]:
+                if sc.sticks[p] is None:
+                    row.append((pool_refl, PhasePoint(NO_DATA)))
+                    continue
+                refl = in_range[s][p].get(key)
+                if refl is None:
+                    row.append((pool_refl, PhasePoint(OUT_OF_RANGE)))
+                    continue
                 match = min(
                     (f for f in fits if abs(f.position - refl.two_theta) <= tol),
                     key=lambda f, r=refl: abs(f.position - r.two_theta),
@@ -233,24 +289,22 @@ def track_phases(
         grid.append(per_phase)
     out: list[PhaseSeries] = []
     for p in range(n_ph):
-        n_rank = max((len(g[p]) for g in grid), default=0)
-        if n_rank == 0:
+        if not cands[p]:
             out.append(PhaseSeries(names[p], "", [PhasePoint(NO_DATA) for _ in scans]))
             continue
 
         def score(k: int, p: int = p) -> tuple[int, int]:
-            n_det = sum(1 for g in grid if k < len(g[p]) and g[p][k][1].status == DETECTED)
-            n_ovl = sum(1 for g in grid if k < len(g[p]) and g[p][k][1].status == OVERLAPPED)
+            n_det = sum(1 for g in grid if g[p][k][1].status == DETECTED)
+            n_ovl = sum(1 for g in grid if g[p][k][1].status == OVERLAPPED)
             return (
                 n_det,
                 -n_ovl,
             )  # most detections first, then the fewest overlaps; a tie keeps the stronger reflection
 
-        best = max(range(n_rank), key=lambda k: (score(k), -k))
-        first = next(g[p][best][0] for g in grid if best < len(g[p]))
+        best = max(range(len(cands[p])), key=lambda k: (score(k), -k))
+        first = cands[p][best][1]
         label = f"{first.two_theta:.2f}°" + (f" {format_hkl(first.hkl)}" if first.hkl else "")
-        pts = [g[p][best][1] if best < len(g[p]) else PhasePoint(NO_DATA) for g in grid]
-        out.append(PhaseSeries(names[p], label, pts))
+        out.append(PhaseSeries(names[p], label, [g[p][best][1] for g in grid]))
     return out
 
 

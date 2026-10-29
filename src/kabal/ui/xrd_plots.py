@@ -634,12 +634,34 @@ class PhaseLine:
     values: list[float]
     #: 1σ of each value on the same scale (0 for a phase that was not detected)
     errors: list[float] = field(default_factory=list)
-    #: ``detected`` / ``not_detected`` / ``overlapped`` / ``no_data`` per scan (see ``core.xrd.evolution``)
+    #: ``detected`` / ``not_detected`` / ``overlapped`` / ``out_of_range`` / ``no_data`` per scan (see ``core.xrd.evolution``)
     status: list[str] = field(default_factory=list)
     overlapped_with: list[str] = field(default_factory=list)
+    #: the fitted area and its 1σ in counts · degrees (what the tooltip shows next to the relative value)
+    abs_values: list[float] = field(default_factory=list)
+    abs_errors: list[float] = field(default_factory=list)
+    #: why a scan has no area (shown in the tooltip of an ``out_of_range`` / ``no_data`` point)
+    detail: list[str] = field(default_factory=list)
 
 
 _LEG_SYMBOL = {"charge": "triangle-up", "discharge": "triangle-down", "": "circle"}
+_LEG_NAME = {"charge": "charge", "discharge": "discharge", "": "state unknown"}
+#: marker colour of a point with no area (out of range / no data)
+_NO_AREA_GREY = "#94a3b8"
+WEAK_OPACITY = 0.4
+
+
+def _nonnegative_ticks(top: float) -> list[float]:
+    """Round tick values from 0 up to ``top`` (the axis also extends below 0 for the strip of points that have no area)."""
+    raw = max(top, 1e-12) / 5.0
+    mag = 10.0 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1.0, 2.0, 2.5, 5.0, 10.0) if m * mag >= raw)
+    return [float(v) for v in np.arange(0.0, top + 0.01 * step, step)]
+
+
+def _connected(legs: list[str], stat: list[str], i: int, j: int) -> bool:
+    """Two scans that follow each other are joined by a line only when both have an area and lie on the same charge/discharge branch."""
+    return stat[i] == "detected" and stat[j] == "detected" and legs[i] != "" and legs[i] == legs[j]
 
 
 def build_phase_evolution_figure(
@@ -650,71 +672,161 @@ def build_phase_evolution_figure(
     show_grid: bool = False,
     legs: list[str] | None = None,
 ) -> go.Figure:
-    """Amount of each phase (fitted area of its reflection) per scan, one line per phase, points joined in the ORDER OF MEASUREMENT (the
-    order of ``x_values``; they are not sorted by x).
+    """Amount of each phase (fitted area of its reflection) per scan, one line per phase, points in the ORDER OF MEASUREMENT (the order
+    of ``x_values``; they are not sorted by x).
 
-    Filled markers are detections (with the fit's 1σ as error bars); a hollow marker at 0 is "not detected"; a cross at 0 is "overlapped
-    with another phase" (no area assigned, the line is broken there). ``legs`` (``charge`` / ``discharge`` / ``""`` per scan) picks the
-    marker shape: ▲ charge, ▼ discharge, ● unknown."""
+    Every phase has a marker for every scan:
+
+    * filled marker (▲ charge, ▼ discharge, ● state unknown) = a detection, with the fit's 1σ as an error bar that never goes below 0;
+      a *weak fit* (uncertainty ≥ area) is semi-transparent;
+    * hollow marker at 0 = not detected;
+    * ✖ in the strip below 0 = overlapped with another phase (no area assigned);
+    * grey dash in the strip below that = the reflection is outside the scan's 2θ range (or the scan has no wavelength).
+
+    Lines join consecutive scans only when both are detections on the same branch (``legs``: ``charge`` / ``discharge``); a scan whose
+    state is unknown (``""``) is drawn as a marker only. ``None`` gaps keep the line from running through 0, strips or other branches."""
     xs = np.asarray(x_values, dtype=float)
     n = xs.size
-    legs = legs if legs and len(legs) == n else [""] * n
-    fig = go.Figure()
+    legs = list(legs) if legs and len(legs) == n else [""] * n
+    seq = [i for i in range(n) if np.isfinite(xs[i])]
+    top = 0.0
     for ln in lines:
         vals = np.asarray(ln.values, dtype=float)
         errs = np.asarray(ln.errors if len(ln.errors) == n else [0.0] * n, dtype=float)
         stat = ln.status if len(ln.status) == n else ["detected"] * n
+        for i in range(n):
+            if stat[i] == "detected" and np.isfinite(vals[i]):
+                top = max(top, float(vals[i] + errs[i]))
+    top = top if top > 0 else 1.0
+    y_ov, y_oor = -0.06 * top, -0.12 * top
+    any_ov = any_oor = False
+    fig = go.Figure()
+    for ln in lines:
+        vals = np.asarray(ln.values, dtype=float)
+        errs = np.asarray(ln.errors if len(ln.errors) == n else [0.0] * n, dtype=float)
+        avals = ln.abs_values if len(ln.abs_values) == n else [float("nan")] * n
+        aerrs = ln.abs_errors if len(ln.abs_errors) == n else [float("nan")] * n
+        stat = ln.status if len(ln.status) == n else ["detected"] * n
         with_ = ln.overlapped_with if len(ln.overlapped_with) == n else [""] * n
+        detail = ln.detail if len(ln.detail) == n else [""] * n
         label = f"{ln.name} · {ln.reflection}" if ln.reflection else ln.name
-        idx = [i for i in range(n) if np.isfinite(xs[i]) and stat[i] in ("detected", "not_detected", "overlapped")]
-        lx = [float(xs[i]) for i in idx]
-        ly = [None if stat[i] == "overlapped" else float(vals[i]) for i in idx]  # None breaks the line at an overlap
-        symbols = [_LEG_SYMBOL[legs[i]] + ("-open" if stat[i] == "not_detected" else "") for i in idx]
-        hover = [
-            f"{label}<br>" + ("not detected" if stat[i] == "not_detected" else (f"overlapped with {with_[i]}: no area assigned" if stat[i] == "overlapped"
-                                                                                    else f"{vals[i]:.4g} ± {errs[i]:.2g}")) for i in idx
-        ]  # fmt: skip
+        px: list[float | None] = []
+        py: list[float | None] = []
+        sym: list[str] = []
+        opa: list[float] = []
+        txt: list[str] = []
+        up: list[float] = []
+        down: list[float] = []
+        for k, i in enumerate(seq):
+            if stat[i] != "detected" or not np.isfinite(vals[i]):
+                continue
+            weak = bool(errs[i] >= vals[i])
+            text = f"{label}<br>{_LEG_NAME[legs[i]]}<br>relative area {vals[i]:.4g} ± {errs[i]:.2g}"
+            if np.isfinite(avals[i]):
+                text += f"<br>fitted area {avals[i]:.4g} ± {aerrs[i]:.2g} counts · °"
+            if weak:
+                text += "<br>weak fit: uncertainty ≥ value"
+            px.append(float(xs[i]))
+            py.append(float(vals[i]))
+            sym.append(_LEG_SYMBOL[legs[i]])
+            opa.append(WEAK_OPACITY if weak else 1.0)
+            txt.append(text)
+            up.append(float(errs[i]))
+            down.append(float(min(errs[i], vals[i])))  # an error bar never reaches below 0
+            nxt = seq[k + 1] if k + 1 < len(seq) else None
+            if nxt is None or not _connected(legs, stat, i, nxt):
+                px.append(None)  # break the line
+                py.append(None)
+                sym.append("circle")
+                opa.append(0.0)
+                txt.append("")
+                up.append(0.0)
+                down.append(0.0)
         fig.add_trace(
             go.Scatter(
-                x=lx, y=ly, mode="lines+markers", name=label, connectgaps=False, line={"color": ln.color, "width": 1.6},
-                marker={"size": 9, "color": ln.color, "symbol": symbols, "line": {"color": ln.color, "width": 1.5}},
-                error_y={"type": "data", "array": [0.0 if stat[i] != "detected" else float(errs[i]) for i in idx], "visible": True, "thickness": 1, "width": 3},
-                text=hover, hovertemplate="%{x:.4g} · %{text}<extra></extra>",
+                x=px,
+                y=py,
+                mode="lines+markers",
+                name=label,
+                connectgaps=False,
+                line={"color": ln.color, "width": 1.6},
+                marker={"size": 9, "color": ln.color, "symbol": sym, "opacity": opa, "line": {"color": ln.color, "width": 1.5}},
+                error_y={"type": "data", "symmetric": False, "array": up, "arrayminus": down, "visible": True, "thickness": 1, "width": 3},
+                text=txt,
+                hovertemplate="%{x:.4g} · %{text}<extra></extra>",
             )
         )  # fmt: skip
-        ov = [i for i in idx if stat[i] == "overlapped"]
-        if ov:
+        nd = [i for i in seq if stat[i] == "not_detected"]
+        if nd:
             fig.add_trace(
                 go.Scatter(
-                    x=[float(xs[i]) for i in ov], y=[0.0] * len(ov), mode="markers", showlegend=False, name=label + " (overlapped)",
-                    marker={"size": 10, "color": ln.color, "symbol": "x"}, text=[f"{label}<br>overlapped with {with_[i]}: no area assigned" for i in ov],
+                    x=[float(xs[i]) for i in nd], y=[0.0] * len(nd), mode="markers", showlegend=False, name=label + " (not detected)",
+                    marker={"size": 9, "color": ln.color, "symbol": [_LEG_SYMBOL[legs[i]] + "-open" for i in nd], "line": {"color": ln.color, "width": 1.5}},
+                    text=[f"{label}<br>{_LEG_NAME[legs[i]]}<br>not detected (area 0)" for i in nd], hovertemplate="%{x:.4g} · %{text}<extra></extra>",
+                )
+            )  # fmt: skip
+        ov = [i for i in seq if stat[i] == "overlapped"]
+        if ov:
+            any_ov = True
+            fig.add_trace(
+                go.Scatter(
+                    x=[float(xs[i]) for i in ov], y=[y_ov] * len(ov), mode="markers", showlegend=False, name=label + " (overlapped)",
+                    marker={"size": 10, "color": ln.color, "symbol": "x"},
+                    text=[f"{label}<br>{_LEG_NAME[legs[i]]}<br>overlapped with {with_[i]}: no area assigned" for i in ov],
                     hovertemplate="%{x:.4g} · %{text}<extra></extra>",
                 )
             )  # fmt: skip
-    for text, sym in (
-        ("charge", "triangle-up"),
-        ("discharge", "triangle-down"),
-        ("not detected (hollow, at 0)", "circle-open"),
-        ("overlapped (no area)", "x"),
-    ):
+        oor = [i for i in seq if stat[i] in ("out_of_range", "no_data")]
+        if oor:
+            any_oor = True
+            fig.add_trace(
+                go.Scatter(
+                    x=[float(xs[i]) for i in oor], y=[y_oor] * len(oor), mode="markers", showlegend=False, name=label + " (out of range)",
+                    marker={"size": 10, "color": _NO_AREA_GREY, "symbol": "line-ew", "line": {"color": _NO_AREA_GREY, "width": 2}},
+                    text=[f"{label}<br>{_LEG_NAME[legs[i]]}<br>{detail[i] or 'no data for this scan'}" for i in oor],
+                    hovertemplate="%{x:.4g} · %{text}<extra></extra>",
+                )
+            )  # fmt: skip
+    keys = [
+        ("charge", "triangle-up", 1.0, {}),
+        ("discharge", "triangle-down", 1.0, {}),
+        ("state unknown", "circle", 1.0, {}),
+        ("weak fit (uncertainty ≥ value)", "circle", WEAK_OPACITY, {}),
+        ("not detected (hollow, at 0)", "circle-open", 1.0, {}),
+        ("overlapped (no area)", "x", 1.0, {}),
+        ("out of range / no data", "line-ew", 1.0, {"line": {"color": _NO_AREA_GREY, "width": 2}}),
+    ]
+    for text, symbol, opacity, extra in keys:
         fig.add_trace(
             go.Scatter(
-                x=[None],
-                y=[None],
-                mode="markers",
-                name=text,
-                marker={"size": 9, "color": "#64748b", "symbol": sym},
-                hoverinfo="skip",
+                x=[None], y=[None], mode="markers", name=text, hoverinfo="skip",
+                marker={"size": 9, "color": _NO_AREA_GREY if symbol == "line-ew" else "#64748b", "symbol": symbol, "opacity": opacity, **extra},
             )
-        )
+        )  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
+    y_lo = -0.18 * top if any_oor else (-0.11 * top if any_ov else -0.06 * top)
+    y_hi = 1.08 * top
+    if any_ov or any_oor:  # the strip below 0 holds the points that have no area
+        fig.add_shape(
+            type="rect",
+            xref="paper",
+            x0=0,
+            x1=1,
+            yref="y",
+            y0=y_lo,
+            y1=0,
+            fillcolor="rgba(148,163,184,0.12)",
+            line={"width": 0},
+            layer="below",
+        )
+    fig.add_hline(y=0, line={"color": "#94a3b8", "width": 1})
     fig.update_xaxes(title_text=x_title)
-    fig.update_yaxes(title_text=y_title, rangemode="tozero")
+    fig.update_yaxes(title_text=y_title, range=[y_lo, y_hi], tickvals=_nonnegative_ticks(y_hi), zeroline=False)
     fig.update_layout(
         uirevision=f"{UIREVISION}-evol",
         showlegend=True,
         legend={"orientation": "h", "y": -0.25, "x": 0.0},
-        margin={"l": 80, "r": 30, "t": 30, "b": 130},
+        margin={"l": 80, "r": 30, "t": 30, "b": 150},
     )
     return fig
 

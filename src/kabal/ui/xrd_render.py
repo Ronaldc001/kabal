@@ -883,9 +883,19 @@ def figure_phase_evolution(
             if names
             else []
         )
-        legs = legs_from_potentials(
-            [p.potential.value_V if p.potential.value_V is not None else float("nan") for p in series]
+        # Charge / discharge is only known from cycling data (the scans were taken during it, so their potentials come from it) or when
+        # the user stated it in the scan's metadata (``leg``); anything else (an ex-situ series with stored potentials) is "state unknown".
+        inferred = (
+            legs_from_potentials(
+                [p.potential.value_V if p.potential.value_V is not None else float("nan") for p in series]
+            )
+            if series and all(p.potential.source == "cycling" for p in series)
+            else [""] * len(series)
         )
+        legs = [
+            str(p.scan.meta.get("leg")) if p.scan.meta.get("leg") in ("charge", "discharge") else inferred[k]
+            for k, p in enumerate(series)
+        ]
         lines: list[xp.PhaseLine] = []
         for (i, _rid), ps_ in zip(live, tracked, strict=True):
             if not ps_.reflection:
@@ -896,6 +906,7 @@ def figure_phase_evolution(
                 for pt in ps_.points
             ]
             errs = [pt.area_err if pt.status == DETECTED else 0.0 for pt in ps_.points]
+            abs_areas, abs_errs = list(areas), list(errs)  # counts · degrees, for the tooltip
             ref_val = normalise_reference(areas, normalise)
             if ref_val is not None:
                 areas = [a / ref_val for a in areas]
@@ -907,17 +918,38 @@ def figure_phase_evolution(
                     msg = f"{ps_.name}: overlapped with {pt.overlapped_with} in some scans (no area assigned there)."
                     if msg not in notes:
                         notes.append(msg)
+            detail = []
+            for pt, p in zip(ps_.points, series, strict=True):
+                tt = p.pattern.two_theta
+                if pt.status == "out_of_range":
+                    detail.append(
+                        f"reflection {ps_.reflection.split(' ')[0]} is outside the measured 2θ range ({tt[0]:.1f}–{tt[-1]:.1f}°)"
+                    )
+                elif pt.status == "no_data":
+                    detail.append("no X-ray wavelength for this scan: the reflection cannot be placed")
+                else:
+                    detail.append("")
+            if any(pt.status == "out_of_range" for pt in ps_.points):
+                notes.append(
+                    f"{ps_.name}: the reflection is outside the measured 2θ range of some scans (grey dash below 0)."
+                )
             lines.append(xp.PhaseLine(
                 ps_.name, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)], ps_.reflection, areas, errs,
-                [pt.status for pt in ps_.points], [pt.overlapped_with for pt in ps_.points],
+                [pt.status for pt in ps_.points], [pt.overlapped_with for pt in ps_.points], abs_areas, abs_errs, detail,
             ))  # fmt: skip
+            if any(pt.weak for pt in ps_.points):
+                msg = f"{ps_.name}: weak fit (uncertainty ≥ area) in some scans: semi-transparent markers."
+                if msg not in notes:
+                    notes.append(msg)
         if not lines:
             msg = "None of the chosen phases has a reflection inside the scanned range."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
         fig = xp.build_phase_evolution_figure(xs, x_title, lines, Y_TITLES[normalise], show_grid, legs)
         notes.append(f"Fitted pseudo-Voigt area of each phase's reflection (peak within ±{window_deg / 2:g}° of its calculated position, passing the "
                      f"counting-statistics test), {NORMALISATION_LABELS[normalise]}; points joined in the order of measurement. "
-                     "Hollow = not detected (0), cross = overlapped with another phase (no area). ▲ charge / ▼ discharge are inferred from the potentials.")  # fmt: skip
+                     "Hollow = not detected (0), cross below 0 = overlapped with another phase (no area), grey dash = reflection outside the scan. "
+                     "▲ charge / ▼ discharge only for scans measured during cycling (or with the state set in the scan's metadata, key 'leg'); "
+                     "● = state unknown: markers only, no line.")  # fmt: skip
         return FigureOut(fig, notes)
 
     return _guard(_do)
