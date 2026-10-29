@@ -28,6 +28,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 19. Shell is Windows PowerShell 5.1: no `&&` (use `;` or separate commands), no grep/sed/cat (use Select-String, Get-Content), quote git args containing + or $ with single quotes.
 20. Never describe a screenshot or UI state you did not capture in this session. Visual claims must cite a saved image path or values read from the DOM/figure.
 21. In PowerShell never pass code containing > or < inline (python -c, uv run python -c); write a scratch file instead.
+22. Never edit source/test files with PowerShell Set-Content/Out-File (it breaks UTF-8); use the editor tools.
 
 ## Commands
 - Run app: `uv run kabal`
