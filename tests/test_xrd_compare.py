@@ -223,7 +223,7 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     cv._one_plot_selector.value = "XRD difference"
     assert x._sec_diff.visible and x.diff_ref.value == _sid(app, "scan1")
     fig = cv._one_plot_pane.object
-    diffs = lambda f: sorted(t.name for t in f.data if " − " in t.name)  # noqa: E731 - the overlays carry the plain scan names
+    diffs = lambda f: sorted(t.name for t in f.data if " − " in t.name)
     assert diffs(fig) == ["scan2 − scan1", "scan3 − scan1"] and "Difference" in fig.layout.yaxis2.title.text
     x.diff_ref.value = _sid(app, "scan3")
     assert diffs(cv._one_plot_pane.object) == ["scan1 − scan3", "scan2 − scan3"]

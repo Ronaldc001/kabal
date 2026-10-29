@@ -275,7 +275,7 @@ def test_vs_state_of_charge_honours_the_sticks_pattern_toggle_of_a_measured_refe
     sel = {i: ProcessingParams(normalise="max") for i in ids}
     sticks = xr.figure_soc(svc, ids, sel, "2theta", None, PROFILE, [measured], False, "sticks")
     pattern = xr.figure_soc(svc, ids, sel, "2theta", None, PROFILE, [measured], False, "pattern")
-    names = lambda o: [t.name for t in o.figure.data]  # noqa: E731
+    names = lambda o: [t.name for t in o.figure.data]
     assert names(sticks).count("scan1 (measured)") == 1 and names(pattern).count("scan1 (measured)") == 1
     stick_trace = next(t for t in sticks.figure.data if t.name == "scan1 (measured)")
     pattern_trace = next(t for t in pattern.figure.data if t.name == "scan1 (measured)")
