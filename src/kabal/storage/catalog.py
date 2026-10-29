@@ -381,12 +381,16 @@ class CatalogManager:
         """The reference electrode set as the default of a batch ('' when none)."""
         if not batch:
             return ""
-        row = self.con.execute("SELECT reference_electrode FROM batches WHERE batch_id = ?", [batch]).fetchone()
+        try:
+            row = self.con.execute("SELECT reference_electrode FROM batches WHERE batch_id = ?", [batch]).fetchone()
+        except duckdb.Error:  # a project made before batches had a default: no column yet, so no default
+            return ""
         return str(row[0] or "").strip() if row else ""
 
     def set_batch_reference_electrode(self, batch: str, reference_electrode: str) -> None:
         """Make ``reference_electrode`` the default of every experiment of ``batch`` that does not state its own."""
         value = (reference_electrode or "").strip()
+        self.con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS reference_electrode VARCHAR DEFAULT ''")
         if self.get_batch(batch) is None:
             self.create_batch(batch, batch_id=batch)
         self.update_batch(batch, reference_electrode=value)
