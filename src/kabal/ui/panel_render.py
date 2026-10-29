@@ -25,6 +25,7 @@ from kabal.core.analysis.engine import ENGINE_NAME, ENGINE_VERSION
 from kabal.core.plotspec import Badge, Issue, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import figure_cache
+from kabal.ui import potential_scale as pscale
 from kabal.ui.cycling_render import (
     CyclingDisplay,
     CyclingInputs,
@@ -398,7 +399,7 @@ def _render_cycling(
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
         return
-    ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display)
+    ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display, pscale.get_scale())
     result.figure = build_cycling_figure(
         spec.kind, data, inputs, display,
         reference_electrode=ref_el, cycle_label=cycle_label, uirevision=uirevision, is_dashboard=is_dashboard,

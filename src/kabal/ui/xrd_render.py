@@ -18,6 +18,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 from kabal.core import plotspec as ps
+from kabal.core import reference_electrode as rel
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd import peaks as pk
 from kabal.core.xrd.geometry import comparison_plan
@@ -27,6 +28,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdScan, XrdStoreError
 from kabal.storage.xrd_service import XrdService
 from kabal.ui import figure_cache
+from kabal.ui import potential_scale as pscale
 from kabal.ui import xrd_plots as xp
 from kabal.ui.panel_render import RenderResult
 
@@ -482,12 +484,16 @@ def profile_curve(
     if not traces:
         return None, [f"cycle {cycle} of {exp.get('name') or experiment_id} has no {direction} data"]
     t = traces[0]
+    ref, _src = svc.catalog.effective_reference_electrode(experiment_id)
+    sh = rel.shift_for(ref, pscale.get_scale())
+    notes = [f"voltage profile: {sh.warning}"] if sh.warning else []
     return xp.ProfileCurve(
         np.asarray(t.capacity_display),
-        np.asarray(t.voltage_V),
+        np.asarray(t.voltage_V) + sh.offset_V,
         "Capacity (mAh)",
         f"{t.display_name} · cycle {cycle} {direction}",
-    ), []
+        sh.label,
+    ), notes
 
 
 def figure_soc(
@@ -504,13 +510,14 @@ def figure_soc(
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
         items: list[tuple[xp.Trace, float]] = []
         flagged = 0
-        for tr, scan in zip(traces, kept, strict=True):
-            pot = svc.potential(scan)
-            if pot.value_V is None:
+        infos = [svc.potential(scan) for scan in kept]
+        pot_values, pot_label = scaled_potentials(infos, notes)
+        for tr, scan, pot, value in zip(traces, kept, infos, pot_values, strict=True):
+            if value is None:
                 notes.append(f"{scan.name}: no potential ({pot.note}), left out")
                 continue
             flagged += int(pot.flagged)
-            items.append((tr, float(pot.value_V)))
+            items.append((tr, float(value)))
         if not items:
             msg = "None of the chosen scans has a potential. Set it in the scan's properties, or link the scan to an experiment with cycling data."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
@@ -529,6 +536,11 @@ def figure_soc(
                 str(profile.get("direction") or "charge"),
             )
             notes += pnotes
+            if curve is not None and curve.scale_label != pot_label:
+                pot_label = rel.common_label([pot_label, curve.scale_label])
+                notes.append(
+                    "The scans and the voltage profile are against different references; choose “vs Li+/Li” to put them on one scale."
+                )
             if curve is not None:
                 outside = [tr.label for tr, e in items if not (curve.voltage.min() <= e <= curve.voltage.max())]
                 if outside:
@@ -547,7 +559,9 @@ def figure_soc(
             svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing
         )
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
-        fig = xp.build_soc_figure(items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None)
+        fig = xp.build_soc_figure(
+            items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label
+        )
         return FigureOut(fig, notes, use_axis)
 
     return _guard(_do)
@@ -671,11 +685,8 @@ def figure_heatmap(
         grid, mat, series = svc.operando_grid(
             scan_ids, without_normalisation(processing)
         )  # the heatmap does its own normalisation
-        rows = [
-            (i, p.potential.value_V, p.potential.flagged)
-            for i, p in enumerate(series)
-            if p.potential.value_V is not None
-        ]
+        pot_values, pot_label = scaled_potentials([p.potential for p in series], notes)
+        rows = [(i, pot_values[i], p.potential.flagged) for i, p in enumerate(series) if pot_values[i] is not None]
         for p in series:
             if p.potential.value_V is None:
                 notes.append(f"{p.scan.name}: no potential ({p.potential.note}), left out")
@@ -700,7 +711,8 @@ def figure_heatmap(
         if any(r[2] for r in rows):
             notes.append("Some potentials are interpolated from the cycling data at the scan time (open markers).")
         fig = xp.build_potential_heatmap_figure(
-            grid, res.matrix[good], [rows[k][1] for k in good], window, color_scale, res.note, show_grid, [rows[k][2] for k in good]
+            grid, res.matrix[good], [rows[k][1] for k in good], window, color_scale, res.note, show_grid, [rows[k][2] for k in good],
+            pot_label,
         )  # fmt: skip
         return FigureOut(fig, notes)
 
@@ -735,10 +747,9 @@ def figure_operando(
         notes = list(notes)
         if y_mode == "time" and y_title.startswith("Scan"):
             notes.append("The scans have no timestamps: the vertical axis is the scan index.")
+        pot_values, pot_label = scaled_potentials([p.potential for p in series], notes)
         pots = [
-            (p.potential.value_V, y, p.potential.flagged)
-            for p, y in zip(series, y_values, strict=True)
-            if p.potential.value_V is not None
+            (v, y, p.potential.flagged) for p, y, v in zip(series, y_values, pot_values, strict=True) if v is not None
         ]
         flagged = sum(1 for p in series if p.potential.flagged)
         if flagged:
@@ -748,10 +759,19 @@ def figure_operando(
         voltage = None
         if show_voltage and y_title.startswith("Time"):
             voltage = _voltage_profile(svc, series)
+            if voltage is not None:
+                first = next((p.scan for p in series if p.scan.experiment_id), None)
+                ref, _src = svc.catalog.effective_reference_electrode(first.experiment_id if first else None)
+                sh = rel.shift_for(ref, pscale.get_scale())
+                voltage = (voltage[0] + sh.offset_V, voltage[1])
+                if sh.warning and sh.warning not in notes:
+                    notes.append("Voltage profile: " + sh.warning + ".")
+                pot_label = rel.common_label([pot_label, sh.label]) if pots else sh.label
             if voltage is None and not pots:
                 notes.append("No voltage profile: the scans are not linked to an experiment with cycling data.")
         fig = xp.build_operando_figure(
-            grid, mat, y_values, y_title, window, color_scale, voltage if show_voltage else None, pots if show_voltage else None, show_grid
+            grid, mat, y_values, y_title, window, color_scale, voltage if show_voltage else None, pots if show_voltage else None, show_grid,
+            pot_label,
         )  # fmt: skip
         return FigureOut(fig, notes)
 
@@ -787,10 +807,39 @@ def _voltage_profile(svc: XrdService, series: list[Any]) -> tuple[np.ndarray, np
 # ---------------------------------------------------------------------------------------------------------- tracking
 
 
+def scaled_potentials(infos: list[Any], notes: list[str] | None = None) -> tuple[list[float | None], str]:
+    """The potentials of ``PotentialInfo`` objects on the chosen potential scale (``potential_scale``): ``(values, scale label)``.
+
+    Each value is shifted by the offset of the reference electrode it is against (``vs Li+/Li``) or kept (``vs reference``); the label is
+    the one scale every value ends up on (``"mixed references"`` when they differ, blank when no reference is stated). What could not
+    be converted is added to ``notes``."""
+    mode = pscale.get_scale()
+    values: list[float | None] = []
+    labels: list[str] = []
+    for p in infos:
+        if p.value_V is None:
+            values.append(None)
+            continue
+        sh = rel.shift_for(p.reference, mode)
+        values.append(float(p.value_V) + sh.offset_V)
+        labels.append(sh.label)
+        if sh.warning and notes is not None and sh.warning not in notes:
+            notes.append("Potential scale: " + sh.warning + ".")
+    label = rel.common_label(labels)
+    if label == "mixed references" and notes is not None:
+        notes.append(
+            "The potentials are against different reference electrodes; choose “vs Li+/Li” to put them on one scale (offsets known for: "
+            + ", ".join(k for k in rel.KNOWN_OFFSETS_V)
+            + ")."
+        )
+    return values, label
+
+
 def _x_axis(scans: list[XrdScan], series: list[Any], x_mode: str, notes: list[str]) -> tuple[list[float], str] | str:
     """Horizontal values of a series figure: potential, time or scan index. A string is returned instead when nothing can be drawn."""
     if x_mode == "potential":
-        xs = [p.potential.value_V if p.potential.value_V is not None else np.nan for p in series]
+        vals, label = scaled_potentials([p.potential for p in series], notes)
+        xs = [v if v is not None else np.nan for v in vals]
         miss = sum(1 for v in xs if not np.isfinite(v))
         if miss == len(xs):
             return (
@@ -800,7 +849,7 @@ def _x_axis(scans: list[XrdScan], series: list[Any], x_mode: str, notes: list[st
             notes.append(f"{miss} scan(s) have no potential and are not drawn.")
         if any(p.potential.flagged for p in series):
             notes.append("Some potentials are interpolated from the cycling data at the scan time.")
-        return list(xs), "Potential (V)"
+        return list(xs), rel.axis_title("Potential (V)", label)
     if x_mode == "time" and any(s.acquired_at for s in scans):
         return [p.time_s / 3600.0 for p in series], "Time (h)"
     if x_mode == "time":
@@ -968,8 +1017,9 @@ def figure_peak_track(
         track, series = svc.track(scan_ids, center, processing, window_deg, gate_deg, max_gap)
         notes: list[str] = []
         if x_mode == "potential":
-            xs = [p.potential.value_V if p.potential.value_V is not None else np.nan for p in series]
-            title = "Potential (V)"
+            vals, label = scaled_potentials([p.potential for p in series], notes)
+            xs = [v if v is not None else np.nan for v in vals]
+            title = rel.axis_title("Potential (V)", label)
             miss = sum(1 for v in xs if not np.isfinite(v))
             if miss == len(xs):
                 msg = "None of the scans has a potential (set it in the scan's properties or link the scan to an experiment)."

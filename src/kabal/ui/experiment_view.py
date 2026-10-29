@@ -60,6 +60,7 @@ from kabal.core.plotspec import EIS_KINDS, XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
+from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
@@ -1326,7 +1327,7 @@ class ExperimentView:
             details_parts.append(f"started {start_date}")
         if c_rate != "—":
             details_parts.append(f"{c_rate}")
-        ref_elec = exp.get("reference_electrode")
+        ref_elec = exp.get("effective_reference_electrode")
         if ref_elec:
             details_parts.append(str(ref_elec))
         details_line = " · ".join(details_parts)
@@ -3087,7 +3088,7 @@ class ExperimentView:
             df = self._get_timeseries(self.active_experiment_id)
 
         selected_cycles = self._resolve_selected_cycles()
-        ref_electrode = exp.get("reference_electrode") or ""
+        ref_electrode = exp.get("effective_reference_electrode") or ""
         cell_role = exp.get("cell_role", "active")
         active_ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
 
@@ -3129,7 +3130,7 @@ class ExperimentView:
         # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
         base_key = (
             data_fp, meta_fp, self.capacity_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
-            active_ref_mass, self.show_grid, uirevision,
+            active_ref_mass, self.show_grid, uirevision, ref_electrode, pscale.get_scale(),
         )  # fmt: skip
 
         # 1. Profiles plot

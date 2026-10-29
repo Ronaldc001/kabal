@@ -67,6 +67,7 @@ from kabal.core.model import CYCLE_COL
 from kabal.core.plotspec import XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import debounce, figure_cache, spec_capture
+from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
@@ -1849,9 +1850,9 @@ class CompareView:
         if not self.catalog:
             return ""
         refs = {
-            str(exp["reference_electrode"]).strip()
+            str(exp["effective_reference_electrode"]).strip()
             for eid in self.selected_experiment_ids
-            if (exp := self.catalog.get_experiment(eid)) and exp.get("reference_electrode")
+            if (exp := self.catalog.get_experiment(eid)) and exp.get("effective_reference_electrode")
         }
         refs.discard("")
         return next(iter(refs)) if len(refs) == 1 else ""
@@ -1865,7 +1866,7 @@ class CompareView:
         return (
             tuple(self._bundle_keys), ref_el, cycle_lbl, uirevision, self.capacity_mode, self.direction_mode, self.show_grid,
             self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
-            self.retention_ref_cycle, self.retention_basis, self.figure_shape, self.layout_mode,
+            self.retention_ref_cycle, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
         )  # fmt: skip
 
     def _cached_figure(self, kind: str, build: Any) -> Any:

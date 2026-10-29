@@ -30,6 +30,7 @@ from kabal.core import plotspec as ps
 from kabal.core.analysis.efficiency import compute_cycle_summary_cached
 from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
+from kabal.core.reference_electrode import SCALE_LABELS, SCALE_LI, SCALE_REFERENCE
 from kabal.logging import get_log_dir, open_log_folder, setup_logging, start_ioloop_heartbeat
 from kabal.platform import disable_windows_quick_edit
 from kabal.storage.catalog import CatalogManager
@@ -38,6 +39,7 @@ from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.storage.session import load_session_state, save_session_state
 from kabal.ui import panel_render, spec_capture
+from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks, EditHooks
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import (
@@ -712,6 +714,24 @@ class KabalApp:
             self._show_in_canvas(self.dashboard_view.panel())
             self.dashboard_view.refresh()
         self._save_current_session()
+
+    def _on_potential_scale_changed(self, event: Any) -> None:
+        """The potential scale toggle: every figure drawn from now on uses it, and the open view is drawn again."""
+        pscale.set_scale(event.new)
+
+        def _redraw() -> None:
+            mode = self.mode_switch.value
+            if mode == "Experiment":
+                self.experiment_view.refresh()
+            elif mode == "Compare":
+                self.compare_view.refresh()
+            elif mode == "Dashboard":
+                self.dashboard_view.refresh()
+
+        if self.busy.is_busy:
+            _redraw()
+        else:
+            run_busy(_redraw, label="Changing the potential scale…")
 
     def _show_in_canvas(self, view_panel: Any) -> None:
         """The edit banner (hidden unless a panel is being edited) above the view of the current mode."""
@@ -2436,9 +2456,24 @@ class KabalApp:
         )
         import_btn.on_click(lambda _e: not self.busy.is_busy and self._trigger_unified_import())
 
+        # Potential scale: every potential axis (cycling voltage, XRD vs potential, heatmap, phase evolution) against each experiment's
+        # own reference electrode, or all against Li+/Li (offsets known for the references in ``core.reference_electrode``)
+        self.potential_scale_toggle = pn.widgets.RadioButtonGroup(
+            name="Potential scale",
+            options={SCALE_LABELS[k]: k for k in (SCALE_REFERENCE, SCALE_LI)},
+            value=pscale.get_scale(),
+            button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            css_classes=["kabal-potential-scale"],
+            margin=0,
+        )
+        self.potential_scale_toggle.param.watch(self._on_potential_scale_changed, "value")
+
         header_row = pn.Row(
             self.mode_switch,
             pn.Spacer(),
+            pn.pane.HTML("<span style='font-size:12px; color:#6b6e74;'>Potentials</span>", margin=(0, 4, 0, 0)),
+            self.potential_scale_toggle,
             self._project_title_pane,
             project_menu,
             import_btn,

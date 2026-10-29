@@ -139,9 +139,9 @@ def common_reference_electrode(catalog: CatalogManager | None, experiment_ids: l
     if not catalog:
         return ""
     refs = {
-        str(exp["reference_electrode"]).strip()
+        str(exp["effective_reference_electrode"]).strip()
         for eid in experiment_ids
-        if (exp := catalog.get_experiment(eid)) and exp.get("reference_electrode")
+        if (exp := catalog.get_experiment(eid)) and exp.get("effective_reference_electrode")
     }
     refs.discard("")
     return next(iter(refs)) if len(refs) == 1 else ""

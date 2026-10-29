@@ -628,6 +628,11 @@ class CatalogManager:
         else:
             exp["conflict_warnings"] = []
         exp["members"] = self.get_experiment_members(experiment_id)
+        # what the plots use: the experiment's own reference electrode, else the default of its batch (``reference_electrode`` stays as stored)
+        own = str(exp.get("reference_electrode") or "").strip()
+        inherited = "" if own else self.batch_reference_electrode(exp.get("batch"))
+        exp["effective_reference_electrode"] = own or inherited
+        exp["reference_electrode_inherited"] = bool(inherited)
         return exp
 
     def get_experiment_for_dataset(self, dataset_id: str) -> dict[str, Any] | None:

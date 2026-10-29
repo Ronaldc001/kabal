@@ -16,6 +16,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from kabal.core.reference_electrode import axis_title
 from kabal.core.xrd.display import DEFAULT_MAX_POINTS, decimate, window_mask
 from kabal.core.xrd.geometry import AXIS_LABELS, axis_values
 from kabal.core.xrd.model import Wavelength
@@ -540,6 +541,7 @@ def build_operando_figure(
     voltage: tuple[np.ndarray, np.ndarray] | None = None,
     scan_potentials: list[tuple[float, float, bool]] | None = None,
     show_grid: bool = False,
+    potential_label: str = "",
 ) -> go.Figure:
     """Heatmap (2θ x time or scan index) beside the voltage profile; both share the vertical (time / index) axis.
 
@@ -579,7 +581,7 @@ def build_operando_figure(
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=AXIS_LABELS["2theta"], row=1, col=1)
     if has_right:
-        fig.update_xaxes(title_text="Voltage (V)", row=1, col=2)
+        fig.update_xaxes(title_text=axis_title("Voltage (V)", potential_label), row=1, col=2)
     fig.update_yaxes(title_text=y_title, row=1, col=1, range=data_y_range(y_values))
     fig.update_layout(uirevision=f"{UIREVISION}-op", margin={"l": 70, "r": 110, "t": 30, "b": 55})
     return fig
@@ -853,6 +855,8 @@ class ProfileCurve:
     voltage: np.ndarray
     x_title: str
     label: str
+    #: the potential scale the voltage is on (``"Li-In"``, ``"Li+/Li"``; blank when no reference is stated)
+    scale_label: str = ""
 
 
 def marker_on_profile(curve: ProfileCurve, e_volt: float) -> tuple[float, float, bool]:
@@ -882,6 +886,7 @@ def build_soc_figure(
     show_grid: bool = False,
     max_points: int = DEFAULT_MAX_POINTS,
     bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
+    potential_label: str = "",
 ) -> go.Figure:
     """Ex-situ XRD at selected states of charge: a voltage profile (left) and the patterns (right) on ONE shared voltage axis.
 
@@ -969,7 +974,7 @@ def build_soc_figure(
                                yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
         floor = top - (len(bands) + 0.3) * band * 1.2
     apply_plotly_publication_theme(fig, show_grid)
-    fig.update_yaxes(range=[floor, v_hi + 1.15 * h], title_text="Potential (V)", col=1)
+    fig.update_yaxes(range=[floor, v_hi + 1.15 * h], title_text=axis_title("Potential (V)", potential_label), col=1)
     if has_profile:
         fig.update_xaxes(title_text=profile.x_title, col=1)
     fig.update_xaxes(title_text=AXIS_LABELS[axis], col=pcol)
@@ -1005,6 +1010,7 @@ def build_potential_heatmap_figure(
     note: str = "",
     show_grid: bool = False,
     flagged: list[bool] | None = None,
+    potential_label: str = "",
 ) -> go.Figure:
     """Heatmap of normalised patterns (rows) against the potential of each scan (vertical axis, rows sorted by potential).
 
@@ -1037,7 +1043,7 @@ def build_potential_heatmap_figure(
                              hovertemplate="%{y:.3f} V<extra>scan</extra>"))  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=AXIS_LABELS["2theta"])
-    fig.update_yaxes(title_text="Potential (V)", range=data_y_range(pots))
+    fig.update_yaxes(title_text=axis_title("Potential (V)", potential_label), range=data_y_range(pots))
     if note:
         fig.add_annotation(
             xref="paper",

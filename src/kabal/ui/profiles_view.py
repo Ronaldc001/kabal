@@ -313,9 +313,9 @@ class ProfilesView:
             self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
         )
         ref_electrodes = {
-            str(e[2].get("reference_electrode", "")).strip()
+            str(e[2].get("effective_reference_electrode", "")).strip()
             for e in experiment_entries
-            if e[2].get("reference_electrode") and str(e[2].get("reference_electrode", "")).strip()
+            if e[2].get("effective_reference_electrode") and str(e[2].get("effective_reference_electrode", "")).strip()
         }
         ref_el = ref_electrodes.pop() if len(ref_electrodes) == 1 else ""
 
@@ -436,9 +436,9 @@ class ProfilesView:
             self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
         )
         ref_electrodes = {
-            str(e[2].get("reference_electrode", "")).strip()
+            str(e[2].get("effective_reference_electrode", "")).strip()
             for e in experiment_entries
-            if e[2].get("reference_electrode") and str(e[2].get("reference_electrode", "")).strip()
+            if e[2].get("effective_reference_electrode") and str(e[2].get("effective_reference_electrode", "")).strip()
         }
         ref_el = ref_electrodes.pop() if len(ref_electrodes) == 1 else ""
 

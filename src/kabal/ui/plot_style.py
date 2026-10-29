@@ -512,6 +512,30 @@ def format_plot_legend_name(full_name: str, max_len: int = 32) -> str:
     return full_name[: max_len - 1] + "…"
 
 
+def _apply_potential_scale(traces: list[Any], reference_electrode: str | None) -> tuple[list[Any], str]:
+    """Put the voltages of profile / dQ/dV traces on the chosen potential scale (``kabal.ui.potential_scale``).
+
+    ``reference_electrode`` is the one reference the compared experiments share ('' when none or when they differ: then nothing is
+    converted). Returns ``(traces, label of the scale the voltages are on)``; the label is what the axis title names."""
+    from dataclasses import replace
+
+    from kabal.core import reference_electrode as rel
+    from kabal.ui import potential_scale as pscale
+
+    ref = (reference_electrode or "").strip()
+    if not ref:
+        return traces, ""
+    sh = rel.shift_for(ref, pscale.get_scale())
+    if sh.offset_V == 0.0:
+        return traces, sh.label
+    out = []
+    for t in traces:
+        peaks = getattr(t, "peaks", None)
+        extra = {"peaks": [replace(p, voltage_V=p.voltage_V + sh.offset_V) for p in peaks]} if peaks else {}
+        out.append(replace(t, voltage_V=np.asarray(t.voltage_V, dtype=float) + sh.offset_V, **extra))
+    return out, sh.label
+
+
 def build_profile_figure(
     traces: list[ProfileTraceData],
     is_single_exp: bool = True,
@@ -579,10 +603,8 @@ def build_profile_figure(
     else:
         x_title = "Capacity (mAh)"
 
-    if reference_electrode and reference_electrode.strip():
-        y_title = f"Voltage (V vs {reference_electrode.strip()})"
-    else:
-        y_title = "Voltage (V)"
+    traces, scale_label = _apply_potential_scale(traces, reference_electrode)
+    y_title = f"Voltage (V vs {scale_label})" if scale_label else "Voltage (V)"
 
     unit_str = "mAh" if mode == "nominal" else ("mAh/g" if mode == "specific" else "mAh/cm²")
 
@@ -974,10 +996,8 @@ def build_dqdv_figure(
         tick_w = SCREEN_TICK_WIDTH
 
     # Axis titles
-    if reference_electrode and reference_electrode.strip():
-        x_title = f"Voltage (V vs {reference_electrode.strip()})"
-    else:
-        x_title = "Voltage (V)"
+    traces, scale_label = _apply_potential_scale(traces, reference_electrode)
+    x_title = f"Voltage (V vs {scale_label})" if scale_label else "Voltage (V)"
     if mode == "specific":
         y_title = f"dQ/dV (mAh·g⁻¹·V⁻¹ [ref: {reference_label}])" if reference_label else "dQ/dV (mAh·g⁻¹·V⁻¹)"
     elif mode == "areal":
