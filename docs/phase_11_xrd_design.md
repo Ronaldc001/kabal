@@ -508,6 +508,19 @@ Current behaviour; supersedes the integration method of B5 and the single-axis D
   "vs state of charge" honours the sticks / pattern toggle.
 * The Library panel can be resized by dragging its right border (220 px to half the window, remembered in the browser); plots re-lay out after the drag.
 
+## 11e.5 Reference electrode, potential scale and scan state
+
+* **Reference electrode.** Every experiment has a free-text *reference electrode*; a **batch default** (`batches.reference_electrode`, set with "Use for the whole
+  batch" in the metadata editor) is inherited by the experiments and scans of the batch that state none (`effective_reference_electrode`). A scan's potential
+  carries the reference it is against (`PotentialInfo.reference`). Known offsets (`core/reference_electrode.py`): `E(vs Li+/Li) = E(vs ref) + offset`, Li-In = **+0.62 V**,
+  Li+/Li = 0; other references have no offset (their potentials are never converted, with a note).
+* **Potential scale toggle** (header, "Potentials: vs reference / vs Li+/Li", one app-wide display preference `ui/potential_scale.py`): every potential axis follows
+  it — cycling voltage profile and dQ/dV (when the compared experiments share one reference), and in XRD the phase-evolution and peak-track x axis, the heatmap, the
+  state-of-charge figure (scans and profile) and the operando voltage. The axis title always names the scale ("Potential (V vs Li-In)", "Voltage (V vs Li+/Li)");
+  potentials against different references show "mixed references" and a note. Dashboard panels follow the current setting (the recipe does not store it).
+* **Scan state.** Compare, Phase evolution, section "Scan state (ex-situ)": choose scans, set *charged / discharged / pristine / unknown* (stored in each scan's
+  `meta["state"]`, `XrdStore.set_scan_state`). Charged ▲ and discharged ▼ join lines along their branch; pristine ■ and unknown ● are markers only. The older `leg` key still counts.
+
 ## 11e.4 Still unverified
 
 Mo `.raw` files, STOE header fields, the 0.3062 float, real operando series and CIF intensities beyond Si; the phase evolution has only been run on synthetic scans and
