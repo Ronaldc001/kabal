@@ -52,7 +52,9 @@ def test_pattern_figure_axes_window_titles_and_y_range() -> None:
     assert tuple(fig.layout.xaxis.range) == (25.0, 35.0) and fig.layout.xaxis.title.text == "2θ (°)"
     assert fig.layout.yaxis.title.text == "Intensity (counts)"
     visible_max = max(_trace().y[(_trace().two_theta >= 25) & (_trace().two_theta <= 35)])
-    assert fig.layout.yaxis.range[1] > visible_max and fig.layout.yaxis.range[1] < 1.2 * visible_max  # fitted to the window
+    assert (
+        fig.layout.yaxis.range[1] > visible_max and fig.layout.yaxis.range[1] < 1.2 * visible_max
+    )  # fitted to the window
     d_fig = xp.build_pattern_figure([_trace()], axis="d")
     assert d_fig.layout.xaxis.autorange == "reversed" and d_fig.layout.xaxis.title.text == "d (Å)"
     assert min(d_fig.data[0].x) > 1.0
@@ -69,7 +71,9 @@ def test_pattern_figure_with_peaks_fits_and_reference_sticks() -> None:
     fits = pk.fit_peaks(tr.two_theta, tr.y, [f.two_theta for f in found], window_deg=1.5)
     ref = ph.parse_peak_list("d,I\n3.1356,100\n1.9201,55\n1.6375,30\n", "Si")
     stick = ph.stick_pattern(ref, CU)
-    fig = xp.build_pattern_figure([tr], peaks=[(f.two_theta, f.height) for f in found], fits=fits, sticks=[(stick, xp.REFERENCE_COLORS[0])])
+    fig = xp.build_pattern_figure(
+        [tr], peaks=[(f.two_theta, f.height) for f in found], fits=fits, sticks=[(stick, xp.REFERENCE_COLORS[0])]
+    )
     names = [t.name for t in fig.data]
     assert "peaks" in names and "Si" in names and names.count("fit") == 3
     stick_trace = next(t for t in fig.data if t.name == "Si")
@@ -78,11 +82,17 @@ def test_pattern_figure_with_peaks_fits_and_reference_sticks() -> None:
     assert fig.layout.yaxis2.range == (0, 110)  # the reference strip under the pattern
     # sticks follow the axis: in d they sit at the reference d values
     fig_d = xp.build_pattern_figure([tr], axis="d", sticks=[(stick, "#b91c1c")])
-    assert sorted({v for v in next(t for t in fig_d.data if t.name == "Si").x if v is not None}) == pytest.approx(sorted(stick.d.tolist()))
+    assert sorted({v for v in next(t for t in fig_d.data if t.name == "Si").x if v is not None}) == pytest.approx(
+        sorted(stick.d.tolist())
+    )
 
 
 def test_cascade_offsets_labels_outside_and_auto_offset() -> None:
-    traces = [_trace("scan A"), _trace("scan B", shift=0.2), _trace("a very long scan name that has to be shortened", shift=0.4)]
+    traces = [
+        _trace("scan A"),
+        _trace("scan B", shift=0.2),
+        _trace("a very long scan name that has to be shortened", shift=0.4),
+    ]
     auto = xp.auto_offset(traces, None)
     assert auto > 0
     fig = xp.build_cascade_figure(traces, offset=None)
@@ -93,7 +103,9 @@ def test_cascade_offsets_labels_outside_and_auto_offset() -> None:
     lows = [float(np.min(t.y)) for t in fig.data]
     base0 = np.asarray(fig.data[0].y)
     base1 = np.asarray(fig.data[1].y)
-    assert float(np.median(base1 - base0)) == pytest.approx(auto, rel=0.2, abs=auto * 0.3) or lows  # shifted up by one step
+    assert (
+        float(np.median(base1 - base0)) == pytest.approx(auto, rel=0.2, abs=auto * 0.3) or lows
+    )  # shifted up by one step
     fixed = xp.build_cascade_figure(traces, offset=1000.0)
     assert float(np.min(fixed.data[1].y)) > float(np.min(fixed.data[0].y)) + 500
     d_fig = xp.build_cascade_figure(traces, axis="d")
@@ -119,7 +131,10 @@ def test_operando_figure_has_heatmap_voltage_profile_and_scan_markers() -> None:
     assert kinds == ["Heatmap", "Scatter", "Scatter"]
     assert fig.data[0].z.shape == (5, int(((grid >= 22) & (grid <= 34)).sum()))
     assert fig.layout.xaxis2.title.text == "Voltage (V)" and fig.layout.yaxis.title.text == "Time (h)"
-    assert fig.data[2].marker.color == ("#dc2626", "#ffffff")  # the second scan has an interpolated potential: open marker
+    assert fig.data[2].marker.color == (
+        "#dc2626",
+        "#ffffff",
+    )  # the second scan has an interpolated potential: open marker
     alone = xp.build_operando_figure(grid, mat, [0, 1, 2, 3, 4], "Scan index", color_scale="log")
     assert [type(t).__name__ for t in alone.data] == ["Heatmap"] and "log10" in alone.data[0].colorbar.title.text
 
@@ -154,6 +169,8 @@ def test_baseline_figure_is_clipped_to_the_baselines_unless_the_full_height_is_a
     bl = {"poly": (np.full_like(tr.y, 50.0), tr.y - 50.0), "snip": (np.full_like(tr.y, 52.0), tr.y - 52.0)}
     clipped = xp.build_baseline_figure(tr.two_theta, tr.y, bl, wavelength=CU, clip_to_baselines=True)
     full = xp.build_baseline_figure(tr.two_theta, tr.y, bl, wavelength=CU, clip_to_baselines=False)
-    assert clipped.layout.yaxis.range[1] < 0.25 * float(tr.y.max())  # the baselines (about 50 counts) fill the panel, the peaks run off it
+    assert clipped.layout.yaxis.range[1] < 0.25 * float(
+        tr.y.max()
+    )  # the baselines (about 50 counts) fill the panel, the peaks run off it
     assert full.layout.yaxis.range[1] > float(tr.y.max())
     assert clipped.layout.yaxis.range[0] < 50.0 < clipped.layout.yaxis.range[1]

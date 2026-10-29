@@ -113,8 +113,7 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
 
     # User confirms active mass on EXP-0001
     canonical_mpr = next(
-        d for d in catalog.list_datasets()
-        if "03_MB" in d["source_filename"] and d["source_filename"].endswith(".mpr")
+        d for d in catalog.list_datasets() if "03_MB" in d["source_filename"] and d["source_filename"].endswith(".mpr")
     )
     catalog.update_experiment(
         "EXP-0001",
@@ -169,7 +168,6 @@ def test_project_full_lifecycle_and_fidelity(tmp_path: Path):
     pd.testing.assert_frame_equal(pre_ts, post_ts)
 
     reopened_db.close()
-
 
 
 # =========================================================================
@@ -553,7 +551,6 @@ except Exception as e:
     proc = subprocess.run([sys.executable, "-c", test_script], capture_output=True, text=True, check=False)
     db.close()
 
-
     assert proc.returncode == 42
     assert "This project is already open in another window or is locked by another program (e.g. sync)." in proc.stdout
 
@@ -637,9 +634,7 @@ def test_million_row_ingestion_performance(tmp_path: Path):
     assert elapsed < 15.0, f"Ingestion took {elapsed:.2f} s, which exceeds 15.0 s limit!"
 
     # Verify rows stored
-    row_count = db.connection.execute(
-        "SELECT count(*) FROM timeseries WHERE dataset_id = ?", [ds_id]
-    ).fetchone()[0]
+    row_count = db.connection.execute("SELECT count(*) FROM timeseries WHERE dataset_id = ?", [ds_id]).fetchone()[0]
     assert row_count == n_rows
 
     db.close()
@@ -701,10 +696,7 @@ def test_cross_import_value_duplicate_detection(tmp_path: Path):
     assert "start date" in match["extra_metadata_description"]
 
     # Warning toast message names matched experiment and file
-    assert any(
-        txt_file.name in w and (exp_before.get("name") or exp_id) in w
-        for w in res2.warnings
-    )
+    assert any(txt_file.name in w and (exp_before.get("name") or exp_id) in w for w in res2.warnings)
 
     # 3. Use higher-fidelity .mpr file as source
     service.use_file_as_source(match)
@@ -735,7 +727,9 @@ def test_import_sequence_with_step_number_gap(tmp_path: Path):
     - Assert all files link into one experiment.
     - Assert no warning is raised regarding missing steps or step numbering gaps.
     """
-    ocv_file = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__01_OCV_C04.mpr"
+    ocv_file = (
+        DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__01_OCV_C04.mpr"
+    )
     mb_file = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
     assert ocv_file.is_file(), f"Expected real test file not found: {ocv_file}"
     assert mb_file.is_file(), f"Expected real test file not found: {mb_file}"
@@ -812,4 +806,3 @@ def test_cross_import_duplicate_detection_renamed_file(tmp_path: Path):
     assert dup_match_mpr["has_more_metadata"] is True
 
     db.close()
-

@@ -108,9 +108,13 @@ def test_legend_test_vs_slow_paths(page: Page, app_server: str, capsys: Any) -> 
             checks: list[tuple[str, ...]] = []
             orig_evaluate = pg.evaluate
 
-            def traced(script: str, *a: Any, _orig: Any = orig_evaluate, _pg: Page = pg, _checks: list = checks, **k: Any) -> Any:
+            def traced(
+                script: str, *a: Any, _orig: Any = orig_evaluate, _pg: Page = pg, _checks: list = checks, **k: Any
+            ) -> Any:
                 if "queryAllDeep" in script:
-                    st = _pg.evaluate("() => ({ busy: document.body.classList.contains('kabal-busy'), inflight: window.__perf.inflight, age: performance.now() - window.__perf.lastDraw })")
+                    st = _pg.evaluate(
+                        "() => ({ busy: document.body.classList.contains('kabal-busy'), inflight: window.__perf.inflight, age: performance.now() - window.__perf.lastDraw })"
+                    )
                     now = time.time()
                     _checks.append((
                         f"server in flight={handler.in_flight}", f"page busy={st['busy']}", f"plotly in flight={st['inflight']}",
@@ -132,14 +136,21 @@ def test_legend_test_vs_slow_paths(page: Page, app_server: str, capsys: Any) -> 
             last = checks[-1] if checks else ("-",) * 5
             rows.append((str(run), result, f"{wall:5.1f}", str(len(checks)), last[0], last[1], last[3], last[4]))
             if result != "pass":
-                details.append(f"[perf] run {run} {result}: {message}\n[perf]   state at each check: " + " | ".join("; ".join(c) for c in checks))
+                details.append(
+                    f"[perf] run {run} {result}: {message}\n[perf]   state at each check: "
+                    + " | ".join("; ".join(c) for c in checks)
+                )
         slow = sorted(handler.blocks, key=lambda b: -b[1])[:6]
         details.append("[perf] slowest server blocks over all runs: " + ", ".join(f"{n} {d:.2f}s" for _t, d, n in slow))
     finally:
         lg.removeHandler(handler)
         with capsys.disabled():
-            print("\n" + fmt_table(
-                f"legend test x{N_RUNS} on the smoke app (state at the LAST overlap check of each run)", rows,
-                ("run", "result", "wall s", "checks", "server", "page", "last plotly draw", "last server block"),
-            ))
+            print(
+                "\n"
+                + fmt_table(
+                    f"legend test x{N_RUNS} on the smoke app (state at the LAST overlap check of each run)",
+                    rows,
+                    ("run", "result", "wall s", "checks", "server", "page", "last plotly draw", "last server block"),
+                )
+            )
             print("\n".join(details))

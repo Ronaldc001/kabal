@@ -85,17 +85,36 @@ def test_golden_core_results(project: dict[str, Any], name: str) -> None:
         for mode in ("nominal", "specific", "areal"):
             try:
                 summary, rows = compute_cycle_summary(
-                    df, first_half_cycle=first_hc, mode=mode, active_mass_g=exp.get("active_mass_g"), area_cm2=exp.get("area_cm2"),
+                    df,
+                    first_half_cycle=first_hc,
+                    mode=mode,
+                    active_mass_g=exp.get("active_mass_g"),
+                    area_cm2=exp.get("area_cm2"),
                 )
                 out[f"summary_{mode}"] = {"df": canon(summary), "rows": canon(rows)}
             except ValueError as exc:
                 out[f"summary_{mode}"] = {"error": str(exc)}
         for mode in ("nominal", "specific"):
-            for label, steps, cycles in (("all", ("charge", "discharge"), None), ("dis", ("discharge",), None), ("chg12", ("charge",), [1, 2])):
+            for label, steps, cycles in (
+                ("all", ("charge", "discharge"), None),
+                ("dis", ("discharge",), None),
+                ("chg12", ("charge",), [1, 2]),
+            ):
                 try:
-                    out[f"profile_{mode}_{label}"] = canon(prepare_profile_series(df, exp, mode=mode, cycle_filter=cycles, step_types=steps))
+                    out[f"profile_{mode}_{label}"] = canon(
+                        prepare_profile_series(df, exp, mode=mode, cycle_filter=cycles, step_types=steps)
+                    )
                     out[f"dqdv_{mode}_{label}"] = canon(
-                        prepare_dqdv_series(df, exp, mode=mode, cycle_filter=cycles, step_types=steps, find_peaks_enabled=True, peak_prominence=0.05, max_peaks_per_trace=3)
+                        prepare_dqdv_series(
+                            df,
+                            exp,
+                            mode=mode,
+                            cycle_filter=cycles,
+                            step_types=steps,
+                            find_peaks_enabled=True,
+                            peak_prominence=0.05,
+                            max_peaks_per_trace=3,
+                        )
                     )
                 except ValueError as exc:
                     out[f"profile_{mode}_{label}"] = {"error": str(exc)}
@@ -142,7 +161,9 @@ def test_golden_experiment_view(project: dict[str, Any], name: str) -> None:
         out["specific"] = _exp_figs(view)
         view._unit_mode_btn.value = "mAh"
         out["back_to_default"] = _exp_figs(view)
-        assert not diff(_data_only(out["open"]), _data_only(out["back_to_default"])), diff(_data_only(out["open"]), _data_only(out["back_to_default"]))
+        assert not diff(_data_only(out["open"]), _data_only(out["back_to_default"])), diff(
+            _data_only(out["open"]), _data_only(out["back_to_default"])
+        )
         check(f"experiment_{name}", out)
     finally:
         _close(app)
@@ -168,7 +189,13 @@ def test_reference_capacities_of_ec_lab(project: dict[str, Any]) -> None:
 def _cmp_figs(view: Any) -> dict[str, Any]:
     """The One plot figure of every plot type (Compare has no four-plot layout any more), Nyquist when the selection has spectra."""
     out: dict[str, Any] = {}
-    kinds = (("profile", "Profile"), ("dqdv", "dQ/dV"), ("efficiency", "Capacity & CE"), ("retention", "Retention"), ("nyquist", "Nyquist"))
+    kinds = (
+        ("profile", "Profile"),
+        ("dqdv", "dQ/dV"),
+        ("efficiency", "Capacity & CE"),
+        ("retention", "Retention"),
+        ("nyquist", "Nyquist"),
+    )
     for key, label in kinds:
         if label not in view._one_plot_selector.options:
             out[f"one_{key}"] = figure_canon(None)

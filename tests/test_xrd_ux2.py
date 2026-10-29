@@ -58,6 +58,10 @@ def test_cycling_eis_and_drt_specs_get_a_recipe_for_the_info_button() -> None:
     from kabal.ui.panel_render import spec_recipe_html
 
     for kind in ("profile", "nyquist", "drt_overlay"):
-        spec = ps.PlotSpec(kind=kind, experiments=(ps.ExperimentRef(id="EXP-1", name="x"),), provenance={"app_version": "9.9", "engine": "e"})
+        spec = ps.PlotSpec(
+            kind=kind,
+            experiments=(ps.ExperimentRef(id="EXP-1", name="x"),),
+            provenance={"app_version": "9.9", "engine": "e"},
+        )
         text = spec_recipe_html(spec)
         assert "Plot" in text and "Kabal: 9.9" in text and "Engine: e" in text, (kind, text)

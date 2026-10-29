@@ -82,8 +82,7 @@ def test_ce_first_cycle_low_point_inside_y2_range():
 
     # Verify no below-range clamped marker trace exists
     clamped_traces = [
-        t for t in fig.data
-        if getattr(t, "marker", None) and getattr(t.marker, "symbol", "") == "triangle-down"
+        t for t in fig.data if getattr(t, "marker", None) and getattr(t.marker, "symbol", "") == "triangle-down"
     ]
     assert len(clamped_traces) == 0, "Point at 62 % must not be clamped"
 

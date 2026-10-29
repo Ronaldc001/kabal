@@ -50,7 +50,11 @@ def classify_label(label: str) -> tuple[str, int]:
     The labels come from ``derive_eis_spectrum_labels`` (``Before cycling``, ``After discharge N``,
     ``After charge N``, optionally followed by `` · E V``); a Compare label may have a ``name: `` prefix.
     """
-    text = label.split(": ", 1)[1] if ": " in label and not label.lstrip().lower().startswith(("before", "after")) else label
+    text = (
+        label.split(": ", 1)[1]
+        if ": " in label and not label.lstrip().lower().startswith(("before", "after"))
+        else label
+    )
     m = _LABEL_RE.match(text)
     if not m:
         return "other", -1
@@ -211,7 +215,9 @@ class GroupTracks:
     """Tracks of one experiment per direction: ``{direction: (series, tracks, assigned names)}``."""
 
     group: EvoGroup
-    by_direction: dict[str, tuple[list[SeriesSpectrum], list[Track], dict[int, TrackName]]] = field(default_factory=dict)
+    by_direction: dict[str, tuple[list[SeriesSpectrum], list[Track], dict[int, TrackName]]] = field(
+        default_factory=dict
+    )
 
 
 # ---------------------------------------------------------------------------------------------------- names

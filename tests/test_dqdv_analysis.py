@@ -139,11 +139,7 @@ def test_synthetic_double_plateau_resolution():
     """Verify that a double plateau separated by 80 mV (1.500 V and 1.580 V) remains resolved with default smoothing."""
     v = np.linspace(1.2, 1.9, 1500)
     # Double plateau separated by 80 mV: V1 = 1.500 V, V2 = 1.580 V
-    q = (
-        0.4 / (1.0 + np.exp(-(v - 1.500) / 0.015))
-        + 0.4 / (1.0 + np.exp(-(v - 1.580) / 0.015))
-        + 0.02 * (v - 1.2)
-    )
+    q = 0.4 / (1.0 + np.exp(-(v - 1.500) / 0.015)) + 0.4 / (1.0 + np.exp(-(v - 1.580) / 0.015)) + 0.02 * (v - 1.2)
 
     res = compute_dqdv_half_cycle(
         voltage_V=v,
@@ -229,21 +225,27 @@ def test_rest_and_cv_exclusion_in_prepare_dqdv_series():
     n = 100
     # Create DF with CC charge, CV charge, and Rest
     data = {
-        VOLTAGE_COL: np.concatenate([
-            np.linspace(1.0, 3.0, n),   # CC charge
-            np.full(n, 3.0),            # CV charge (constant voltage!)
-            np.full(n, 2.9),            # Rest
-        ]),
-        CAPACITY_COL: np.concatenate([
-            np.linspace(0.0, 0.001, n),
-            np.linspace(0.001, 0.0015, n),
-            np.full(n, 0.0015),
-        ]),
-        CURRENT_COL: np.concatenate([
-            np.full(n, 0.001),          # CC 1 mA
-            np.linspace(0.001, 0.0001, n), # CV decaying current
-            np.zeros(n),                # Rest 0 A
-        ]),
+        VOLTAGE_COL: np.concatenate(
+            [
+                np.linspace(1.0, 3.0, n),  # CC charge
+                np.full(n, 3.0),  # CV charge (constant voltage!)
+                np.full(n, 2.9),  # Rest
+            ]
+        ),
+        CAPACITY_COL: np.concatenate(
+            [
+                np.linspace(0.0, 0.001, n),
+                np.linspace(0.001, 0.0015, n),
+                np.full(n, 0.0015),
+            ]
+        ),
+        CURRENT_COL: np.concatenate(
+            [
+                np.full(n, 0.001),  # CC 1 mA
+                np.linspace(0.001, 0.0001, n),  # CV decaying current
+                np.zeros(n),  # Rest 0 A
+            ]
+        ),
         STEP_TYPE_COL: ["cc_charge"] * n + ["cv_charge"] * n + ["rest"] * n,
         CYCLE_COL: [1] * (3 * n),
         HALF_CYCLE_COL: [1] * (3 * n),

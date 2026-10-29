@@ -276,8 +276,7 @@ def test_app_integration_view_cycle_table_fallback_notice(populated_db: tuple[Pa
     assert app._action_modal.visible is True
     modal_objs = list(app._action_modal)
     has_notice = any(
-        "Active mass missing — showing nominal capacity (mAh)" in str(getattr(o, "object", ""))
-        for o in modal_objs
+        "Active mass missing — showing nominal capacity (mAh)" in str(getattr(o, "object", "")) for o in modal_objs
     )
     assert has_notice is True
 

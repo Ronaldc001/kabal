@@ -63,6 +63,7 @@ def _safe_execute(
         current_async_loop = None
         try:
             import asyncio
+
             current_async_loop = asyncio.get_running_loop()
         except RuntimeError:
             current_async_loop = None
@@ -209,6 +210,7 @@ class BusyController:
         self.active_loop: Any = None
         try:
             import tornado.ioloop
+
             self.active_loop = tornado.ioloop.IOLoop.current()
         except (ImportError, RuntimeError, AttributeError):
             self.active_loop = None
@@ -321,7 +323,9 @@ class BusyController:
             self.bridge.working = False
             self.hide_overlay()
             if self.on_error_notification:
-                self.on_error_notification(f"Task '{label}' made no progress for {WATCHDOG_S:g} seconds and was cancelled.")
+                self.on_error_notification(
+                    f"Task '{label}' made no progress for {WATCHDOG_S:g} seconds and was cancelled."
+                )
 
         _safe_execute(_clear_ui)
 
@@ -405,6 +409,7 @@ class BusyController:
         loop = None
         try:
             import tornado.ioloop
+
             loop = tornado.ioloop.IOLoop.current()
         except (ImportError, RuntimeError, AttributeError):
             loop = None
@@ -455,7 +460,9 @@ class BusyController:
 
                 if next_task is not None:
                     p_task, p_on_done, p_label, p_delay = next_task
-                    self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable)
+                    self.run_busy(
+                        p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable
+                    )
             return True
 
         with self._lock:
@@ -521,7 +528,9 @@ class BusyController:
                         if next_task is not None:
                             p_task, p_on_done, p_label, p_delay = next_task
                             logger.info("run_busy executing queued task (latest wins): '%s'", p_label)
-                            self.run_busy(p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable)
+                            self.run_busy(
+                                p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable
+                            )
                         if deferred:
                             self._start_deferred(deferred)
 
@@ -554,4 +563,6 @@ def run_busy(
     cancellable: bool = False,
 ) -> bool:
     """Convenience helper delegating to the active BusyController."""
-    return get_busy_controller().run_busy(task, on_done=on_done, label=label, delay_ms=delay_ms, cancellable=cancellable)
+    return get_busy_controller().run_busy(
+        task, on_done=on_done, label=label, delay_ms=delay_ms, cancellable=cancellable
+    )

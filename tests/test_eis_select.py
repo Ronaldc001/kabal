@@ -36,7 +36,15 @@ LABELS = {
     "d3": "After discharge 3 · 1.55 V",
     "c3": "After charge 3 · 3.47 V",
 }
-SPECS = [Spec("s0", 3.00), Spec("d1", 1.50), Spec("c1", 3.50), Spec("d2", 1.52), Spec("c2", 3.48), Spec("d3", 1.55), Spec("c3", 3.47)]
+SPECS = [
+    Spec("s0", 3.00),
+    Spec("d1", 1.50),
+    Spec("c1", 3.50),
+    Spec("d2", 1.52),
+    Spec("c2", 3.48),
+    Spec("d3", 1.55),
+    Spec("c3", 3.47),
+]
 
 
 def ids(specs) -> list[str]:

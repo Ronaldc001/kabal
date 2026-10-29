@@ -456,6 +456,7 @@ COMPARE_CONTROLS_CARD_CSS = """
 }
 """
 
+
 class CompareChip(pn.Row):
     """Interactive chip badge containing experiment label, color dot, and nested remove button."""
 
@@ -503,7 +504,9 @@ class CompareView:
         on_comparison_changed: Callable[[list[str]], None] | None = None,
         on_add_requested: Callable[[], None] | None = None,
         on_create_figure_requested: Callable[[], None] | None = None,
-        on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None] | Callable[[pd.DataFrame, str], None] | None = None,
+        on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None]
+        | Callable[[pd.DataFrame, str], None]
+        | None = None,
     ) -> None:
         self.catalog = catalog
         self.on_comparison_changed = on_comparison_changed
@@ -520,11 +523,15 @@ class CompareView:
         self.selected_experiment_ids: list[str] = []
         #: sample-only XRD entries ticked in the Library (they have no experiment): drawn by the XRD plot types only
         self.selected_scan_ids: list[str] = []
-        self.layout_mode: str = "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
+        self.layout_mode: str = (
+            "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
+        )
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"  # "All", "One", "Pick..."
-        self.eis_filter: SpectrumFilter = SpectrumFilter()  # the EIS spectra filter (every compared experiment), then Cycles selects
+        self.eis_filter: SpectrumFilter = (
+            SpectrumFilter()
+        )  # the EIS spectra filter (every compared experiment), then Cycles selects
         self.direction_mode: str = "Discharge"  # "Discharge", "Charge", "Both"
         self.current_single_cycle: int = 1
         self.max_available_cycle: int = 1
@@ -539,7 +546,9 @@ class CompareView:
         self.savgol_order: int = DEFAULT_SAVGOL_ORDER
         self.delta_v_mv: float = DEFAULT_DELTA_V_MV
         self.dqdv_settings = DqdvSettings()  # replaced by the app's shared one (use_dqdv_settings)
-        self._applying_spec = False  # set while a spec / the settings are shown in the controls: their handlers must not render
+        self._applying_spec = (
+            False  # set while a spec / the settings are shown in the controls: their handlers must not render
+        )
         self.peak_prominence: float = 0.05
         self.show_dqdv_peaks: bool = False
         self.dqdv_max_peaks: int = 3
@@ -679,13 +688,16 @@ class CompareView:
         # of the app's resize and Panel's own resize_layout)
         self._one_plot_pane = pn.pane.Plotly(
             css_classes=["kabal-one-plot"],
-            sizing_mode="stretch_both", margin=0,
+            sizing_mode="stretch_both",
+            margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._one_plot_loading = create_plot_skeleton("Rendering Plot...")
         # measured width of the plot domain: the multi-panel DRT views choose their panel spacing from it
-        self._one_plot_probe = PlotSizeProbe(wrapper_class="kabal-one-plot-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self._one_plot_probe = PlotSizeProbe(
+            wrapper_class="kabal-one-plot-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES
+        )
         self._one_plot_probe.param.watch(lambda e: self._on_one_plot_size(e.new), "size")
 
         # Build subcomponents
@@ -693,7 +705,9 @@ class CompareView:
         self.on_xrd_restriction: Callable[[list[str] | None], None] | None = None
         #: Set by the app: a CIF / peak list was added here (the Experiment XRD tab lists the library again)
         self.on_xrd_references_changed: Callable[[], None] = lambda: None
-        self._xrd = XrdCompare(self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None, self._updating)
+        self._xrd = XrdCompare(
+            self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None, self._updating
+        )
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()
@@ -725,7 +739,9 @@ class CompareView:
 
     def set_selected_experiments(self, experiment_ids: list[str]) -> None:
         """Update selected comparison experiments and re-render."""
-        if set(self.selected_experiment_ids) == set(experiment_ids) and len(self.selected_experiment_ids) == len(experiment_ids):
+        if set(self.selected_experiment_ids) == set(experiment_ids) and len(self.selected_experiment_ids) == len(
+            experiment_ids
+        ):
             # Same experiments in same order, no-op
             return
         self.selected_experiment_ids = list(experiment_ids)
@@ -781,6 +797,7 @@ class CompareView:
         if hasattr(self, "_label_map") and exp_id in self._label_map:
             return self._label_map[exp_id]
         from kabal.core.linking import format_base_experiment_label
+
         return format_base_experiment_label(exp, exp_id)
 
     # ------------------------------------------------------------------------------------------ dashboards (Phase 10)
@@ -798,7 +815,9 @@ class CompareView:
         """
         if spec.kind in XRD_KINDS:
             return self._apply_xrd_spec(spec)
-        self.selected_experiment_ids = [e.id for e in spec.experiments if self.catalog and self.catalog.get_experiment(e.id)]
+        self.selected_experiment_ids = [
+            e.id for e in spec.experiments if self.catalog and self.catalog.get_experiment(e.id)
+        ]
         self._update_chips_bar()
         self._detect_max_available_cycle()
         notes = spec_capture.apply_compare(self, spec)
@@ -854,19 +873,31 @@ class CompareView:
 
     def _on_dqdv_fields_edit(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
         """The user changed ΔV, the window or the order in the side panel: save, share, redraw."""
-        changed = (delta_v_mV, smoothing_window_mV, savgol_order) != (self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        changed = (delta_v_mV, smoothing_window_mV, savgol_order) != (
+            self.delta_v_mv,
+            self.smoothing_window_mv,
+            self.savgol_order,
+        )
         if self.dqdv_settings.set(delta_v_mV, smoothing_window_mV, savgol_order) and changed:
             run_busy(lambda: self.refresh(), label="Updating dQ/dV…")
 
     def set_dqdv_values(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
         """Show the settings in force: the state and every input that displays them (nothing is rendered)."""
-        self.delta_v_mv, self.smoothing_window_mv, self.savgol_order = float(delta_v_mV), float(smoothing_window_mV), int(savgol_order)
+        self.delta_v_mv, self.smoothing_window_mv, self.savgol_order = (
+            float(delta_v_mV),
+            float(smoothing_window_mV),
+            int(savgol_order),
+        )
         fields = getattr(self, "_dqdv_fields", None)
         if fields is not None:
             fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
         before, self._applying_spec = self._applying_spec, True
         try:
-            for name, value in (("_adv_delta_v_input", self.delta_v_mv), ("_adv_window_input", self.smoothing_window_mv), ("_adv_order_input", self.savgol_order)):
+            for name, value in (
+                ("_adv_delta_v_input", self.delta_v_mv),
+                ("_adv_window_input", self.smoothing_window_mv),
+                ("_adv_order_input", self.savgol_order),
+            ):
                 spec_capture._silent(getattr(self, name, None), value)
         finally:
             self._applying_spec = before
@@ -875,7 +906,10 @@ class CompareView:
         """Update the ☆ / ★ of the plot (hidden for the plot types that have no dashboard recipe yet)."""
         one = getattr(self, "_one_star", None)
         if one is not None:
-            shown = self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT or self.active_one_plot_type in XRD_PLOT_TYPES
+            shown = (
+                self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT
+                or self.active_one_plot_type in XRD_PLOT_TYPES
+            )
             one.set_visible(shown)
             if shown or not self.selected_experiment_ids:
                 one.refresh()
@@ -908,7 +942,9 @@ class CompareView:
                 self.active_one_plot_type = "Profile"
                 self._one_plot_selector.value = "Profile"
                 self._xrd.on_type_changed()
-            elif has_xrd and self.active_one_plot_type in XRD_PLOT_TYPES and self.active_one_plot_type not in target_opts:
+            elif (
+                has_xrd and self.active_one_plot_type in XRD_PLOT_TYPES and self.active_one_plot_type not in target_opts
+            ):
                 # the type is no longer offered (operando needs scans taken during the cycling): back to the cascade
                 self.active_one_plot_type = "XRD cascade"
                 self._applying_spec = True
@@ -941,7 +977,10 @@ class CompareView:
 
     def _experiments_summary(self) -> str:
         """The names of the compared experiments (the collapsed experiments card shows them in one line)."""
-        names = [self._format_experiment_name(self.catalog.get_experiment(e) if self.catalog else None, e) for e in self.selected_experiment_ids]
+        names = [
+            self._format_experiment_name(self.catalog.get_experiment(e) if self.catalog else None, e)
+            for e in self.selected_experiment_ids
+        ]
         return ", ".join(names) if names else "None selected"
 
     def _update_plot_card_title(self) -> None:
@@ -963,7 +1002,11 @@ class CompareView:
 
         if not self.selected_experiment_ids:
             n_scans = len(self.selected_scan_ids)
-            none_text = f"{n_scans} XRD sample entr{'y' if n_scans == 1 else 'ies'} (no experiment)." if n_scans else "No experiments selected."
+            none_text = (
+                f"{n_scans} XRD sample entr{'y' if n_scans == 1 else 'ies'} (no experiment)."
+                if n_scans
+                else "No experiments selected."
+            )
             placeholder = pn.pane.HTML(
                 "<span style='color: #64748b; font-size: 14px; font-style: italic; margin-right: 6px;'>"
                 f"{none_text}"
@@ -975,11 +1018,16 @@ class CompareView:
             return
 
         compared_exps = (
-            [self.catalog.get_experiment(eid) for eid in self.selected_experiment_ids if self.catalog.get_experiment(eid)]
+            [
+                self.catalog.get_experiment(eid)
+                for eid in self.selected_experiment_ids
+                if self.catalog.get_experiment(eid)
+            ]
             if self.catalog
             else []
         )
         from kabal.core.linking import disambiguate_experiment_labels
+
         self._label_map = disambiguate_experiment_labels(compared_exps)
 
         for idx, exp_id in enumerate(self.selected_experiment_ids):
@@ -997,6 +1045,7 @@ class CompareView:
             def make_remove_cb(target_eid: str):
                 def _cb(_e: Any) -> None:
                     run_busy(lambda: self.remove_experiment(target_eid), label="Removing from comparison…")
+
                 return _cb
 
             chip = CompareChip(chip_html, make_remove_cb(exp_id))
@@ -1007,9 +1056,16 @@ class CompareView:
                 name="Clear all",
                 button_type="default",
                 width=80,
-                styles={"font-size": "13px", "color": "#5b5e64", "background": "transparent", "border": "none", "cursor": "pointer"},
+                styles={
+                    "font-size": "13px",
+                    "color": "#5b5e64",
+                    "background": "transparent",
+                    "border": "none",
+                    "cursor": "pointer",
+                },
                 margin=(2, 0, 0, 6),
             )
+
             def on_clear_click(_e: Any) -> None:
                 run_busy(self.clear_all, label="Clearing comparison…")
 
@@ -1026,12 +1082,23 @@ class CompareView:
         """Build the controls of the side panel: the shared cycling and EIS controls, and the Compare-only section."""
         # the shared controls (ui/expanded_panel.py): the same widgets, order and wording as the Experiment expand
         c = CyclingControls(self, self._on_shared_change, self._on_dqdv_fields_edit)
-        c.peaks_card_allowed = False  # the peak tracking table lists the peaks of ONE experiment (its rows carry no experiment)
+        c.peaks_card_allowed = (
+            False  # the peak tracking table lists the peaks of ONE experiment (its rows carry no experiment)
+        )
         self._cycling = c
-        o = EisOptions(self, lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label), self._on_save_markers, open_options=False)
+        o = EisOptions(
+            self,
+            lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label),
+            self._on_save_markers,
+            open_options=False,
+        )
         self._eis_opts = o
-        self._spectra_filter = SpectraFilterControls(lambda: self.eis_filter, self._set_eis_filter, self._count_filtered_spectra, self.controls_locked)
-        self._eis_area_box = pn.Column(o.area_chk, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-eis-area-box"])
+        self._spectra_filter = SpectraFilterControls(
+            lambda: self.eis_filter, self._set_eis_filter, self._count_filtered_spectra, self.controls_locked
+        )
+        self._eis_area_box = pn.Column(
+            o.area_chk, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-eis-area-box"]
+        )
 
         # the names the spec capture, the tests and the dQ/dV settings use
         self._cycle_mode_btn = self._one_cycle_mode_btn = c.cycle_mode_btn
@@ -1043,13 +1110,29 @@ class CompareView:
         self._direction_mode_btn = self._one_direction_mode_btn = self._one_cap_direction_btn = c.direction_btn
         self._unit_mode_btn = self._one_unit_mode_btn = self._one_cap_unit_btn = c.unit_btn
         self._dqdv_fields, self._dqdv_box = c.dqdv_fields, c.dqdv_box
-        self._adv_delta_v_input, self._adv_window_input, self._adv_order_input = c.dqdv_fields.delta, c.dqdv_fields.window, c.dqdv_fields.order
-        self._adv_show_peaks_check, self._adv_peak_prom_input, self._adv_max_peaks_input = c.peaks_toggle, c.prom_slider, c.max_peaks_slider
+        self._adv_delta_v_input, self._adv_window_input, self._adv_order_input = (
+            c.dqdv_fields.delta,
+            c.dqdv_fields.window,
+            c.dqdv_fields.order,
+        )
+        self._adv_show_peaks_check, self._adv_peak_prom_input, self._adv_max_peaks_input = (
+            c.peaks_toggle,
+            c.prom_slider,
+            c.max_peaks_slider,
+        )
         self._adv_show_ce_check, self._adv_ce_autoscale_check = c.show_ce_chk, c.ce_autoscale_chk
         self._adv_ce_min_input, self._adv_ce_max_input = c.ce_min_input, c.ce_max_input
         self._adv_show_incomplete_check, self._adv_ret_incomplete_check = c.incomplete_chk, c.ret_incomplete_chk
-        self._adv_ret_ref_input, self._adv_ret_basis_select, self._adv_show_grid_check = c.ret_ref_input, c.ret_basis_select, c.grid_chk
-        self._compare_eis_area_checkbox, self._compare_eis_equal_axes_chk, self._compare_eis_exclude_neg_chk = o.area_chk, o.equal_axes_chk, o.exclude_neg_chk
+        self._adv_ret_ref_input, self._adv_ret_basis_select, self._adv_show_grid_check = (
+            c.ret_ref_input,
+            c.ret_basis_select,
+            c.grid_chk,
+        )
+        self._compare_eis_area_checkbox, self._compare_eis_equal_axes_chk, self._compare_eis_exclude_neg_chk = (
+            o.area_chk,
+            o.equal_axes_chk,
+            o.exclude_neg_chk,
+        )
         self._compare_eis_max_z_input = o.max_z_input
 
         # Compare-only: which plot is shown (there is no card to expand it from) and its shape
@@ -1071,7 +1154,12 @@ class CompareView:
         # the experiments card: collapsed to "Experiments (N)" + the names, so the shared controls start near the top of the panel
         # (the bar has an inline / class ``display: flex``, which would defeat ``visible``: the box around it is what hides)
         self._experiments_box = pn.Column(self._top_bar, margin=0, sizing_mode="stretch_width")
-        self._experiments_card = section_card("Experiments (0)", self._experiments_box, css="kabal-compare-experiments-toggle", summary=self._experiments_summary)
+        self._experiments_card = section_card(
+            "Experiments (0)",
+            self._experiments_box,
+            css="kabal-compare-experiments-toggle",
+            summary=self._experiments_summary,
+        )
         self._experiments_toggle = self._experiments_card.head
         self._update_experiments_toggle()
 
@@ -1119,15 +1207,26 @@ class CompareView:
             name="Export as multi-panel figure", button_type="primary", width=220, visible=False, css_classes=["kabal-btn-primary"],
         )  # fmt: skip
         if self.on_create_figure_requested:
-            self._create_fig_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested())
+            self._create_fig_btn.on_click(
+                lambda _e: not get_busy_controller().is_busy and self.on_create_figure_requested()
+            )
 
         self._one_star = StarButton(
-            lambda with_prov: self.to_plot_spec(XRD_PLOT_TYPES.get(self.active_one_plot_type) or spec_capture.KIND_OF_ONE_PLOT[self.active_one_plot_type], with_prov),
+            lambda with_prov: self.to_plot_spec(
+                XRD_PLOT_TYPES.get(self.active_one_plot_type)
+                or spec_capture.KIND_OF_ONE_PLOT[self.active_one_plot_type],
+                with_prov,
+            ),
             lambda: self.dashboard_hooks,
         )
         self._one_star.set_visible(False)
         # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
-        self._expanded_chrome = ExpandedChrome(on_close=None, star=self._one_star, get_edit_hooks=lambda: self.edit_hooks, title=f"{self.active_one_plot_type} (Expanded)")
+        self._expanded_chrome = ExpandedChrome(
+            on_close=None,
+            star=self._one_star,
+            get_edit_hooks=lambda: self.edit_hooks,
+            title=f"{self.active_one_plot_type} (Expanded)",
+        )
         # the plot-type column and the shape are one card: "Plot: dQ/dV" when collapsed, and it collapses after a choice
         self._plot_card = section_card(
             "Plot", self._plot_buttons, heading("Shape"), self._shape_mode_btn, css="kabal-compare-plot-card", open=True,
@@ -1209,7 +1308,9 @@ class CompareView:
 
         self.max_available_cycle = max(1, max_c)
         self.min_available_cycle = min(1, min_c)
-        self.current_single_cycle = max(self.min_available_cycle, min(self.current_single_cycle, self.max_available_cycle))
+        self.current_single_cycle = max(
+            self.min_available_cycle, min(self.current_single_cycle, self.max_available_cycle)
+        )
         self._update_cycle_stepper_label()
 
     def _eis_overlay_entries(self) -> list[dict[str, Any]]:
@@ -1234,7 +1335,9 @@ class CompareView:
             )
             kept = filter_spectra(specs, derived, self.eis_filter)
             if selected_cycles is not None:
-                chosen = [s for s in kept if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)]
+                chosen = [
+                    s for s in kept if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
+                ]
                 if not chosen:
                     chosen = kept[:1]
             else:
@@ -1246,10 +1349,16 @@ class CompareView:
                 label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
                 entries.append(
                     {
-                        "spectrum_id": s.spectrum_id, "label": label, "color": color, "dataset_id": s.dataset_id,
-                        "experiment_id": eid, "experiment_name": clean_name, "spec_desc": spec_desc,
+                        "spectrum_id": s.spectrum_id,
+                        "label": label,
+                        "color": color,
+                        "dataset_id": s.dataset_id,
+                        "experiment_id": eid,
+                        "experiment_name": clean_name,
+                        "spec_desc": spec_desc,
                         "time_s": float(derived_times.get(s.spectrum_id, s.time_s)),
-                        "e_dc_V": s.e_dc_V, "spectrum_index": s.spectrum_index,
+                        "e_dc_V": s.e_dc_V,
+                        "spectrum_index": s.spectrum_index,
                     }
                 )
         return entries
@@ -1289,7 +1398,7 @@ class CompareView:
         active = self._button_of(self.active_one_plot_type)
         if opts and active not in opts and not self._applying_spec:
             # the chosen plot has no data in this selection (for example the cycling plots for an XRD-only experiment): the first plot that has
-            target = (self._xrd.last_type if opts[0] == XRD_BUTTON else opts[0])
+            target = self._xrd.last_type if opts[0] == XRD_BUTTON else opts[0]
             if target in list(self._one_plot_selector.options) or opts[0] == XRD_BUTTON:
                 self.active_one_plot_type = target
                 self._applying_spec = True
@@ -1320,7 +1429,9 @@ class CompareView:
             self._one_plot_selector.options = [*self._one_plot_selector.options, target]
         if self._one_plot_selector.value != target:
             self._one_plot_selector.value = target  # the selector's handler renders it
-        self._plot_card.toggle(False)  # a choice was made: the card folds up and the shared controls come back near the top
+        self._plot_card.toggle(
+            False
+        )  # a choice was made: the card folds up and the shared controls come back near the top
 
     def _has_eis_spectra(self) -> bool:
         """Check if any currently selected experiment has EIS spectra."""
@@ -1391,10 +1502,13 @@ class CompareView:
         )  # fmt: skip
         self._one_drt_card.visible = False
 
-        self._one_plot_container.extend([
-            self._one_plot_card,
-            export_card,
-        ])
+        self._one_plot_container.extend(
+            [
+                self._one_plot_card,
+                export_card,
+            ]
+        )
+
     def _build_export_card(self) -> pn.Row:
         """The export bar below the plot (SVG / PNG / CSV downloads)."""
         self._export_csv_download = pn.widgets.FileDownload(
@@ -1458,7 +1572,10 @@ class CompareView:
         )
 
         export_card = pn.Row(
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Export</span>", margin=(6, 4, 0, 0)),
+            pn.pane.HTML(
+                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Export</span>",
+                margin=(6, 4, 0, 0),
+            ),
             export_svg_btn,
             export_png_btn,
             self._export_csv_download,
@@ -1578,7 +1695,9 @@ class CompareView:
         self._exclusion_banner.visible = False
         self._one_plot_pane.object = None
 
-    def _prepare_experiment_data(self) -> tuple[
+    def _prepare_experiment_data(
+        self,
+    ) -> tuple[
         list[dict[str, Any]],
         list[ProfileTraceData],
         list[DQDVTraceData],
@@ -1621,11 +1740,24 @@ class CompareView:
             ce_range=(self.ce_range_min, self.ce_range_max),
         )
 
-    def _cycling_figure(self, kind: str, data_args: Any, cache_kind: str, *, ref_el: str, cycle_lbl: str | None, uirevision: str, is_dashboard: bool) -> go.Figure:
+    def _cycling_figure(
+        self,
+        kind: str,
+        data_args: Any,
+        cache_kind: str,
+        *,
+        ref_el: str,
+        cycle_lbl: str | None,
+        uirevision: str,
+        is_dashboard: bool,
+    ) -> go.Figure:
         """One of the four cycling figures through the shared builder (cache context: the view's ``_fig_ctx``)."""
         comp_info, profile_traces, dqdv_traces, eff_summaries = data_args
         data = CyclingData(
-            comparison_info=comp_info, profile_traces=profile_traces, dqdv_traces=dqdv_traces, datasets_summary=eff_summaries
+            comparison_info=comp_info,
+            profile_traces=profile_traces,
+            dqdv_traces=dqdv_traces,
+            datasets_summary=eff_summaries,
         )
         return build_cycling_figure(
             kind, data, self._cycling_inputs(), self._cycling_display(),
@@ -1643,7 +1775,11 @@ class CompareView:
         except Exception:
             logger.exception("Could not derive the technique keys")
             return []
-        return [self._format_experiment_name(self.catalog.get_experiment(e), e) for e in self.selected_experiment_ids if need not in keys.get(e, [])]
+        return [
+            self._format_experiment_name(self.catalog.get_experiment(e), e)
+            for e in self.selected_experiment_ids
+            if need not in keys.get(e, [])
+        ]
 
     def _update_exclusion_banner(self, excluded_names: list[str], no_data: list[str] | None = None) -> None:
         """Update exclusion banner warning when experiments are skipped (no mass for the display, or no data for the plot)."""
@@ -1653,13 +1789,16 @@ class CompareView:
             parts.append(f"⚠️ <b>Excluded from {self.capacity_mode} display:</b> {names_str}.")
         if no_data:
             what = "EIS" if self.active_one_plot_type in EIS_ONE_PLOT_TYPES else "cycling"
-            parts.append(f"ℹ️ <b>No {what} data, not plotted:</b> " + ", ".join(f"<b>{name}</b>" for name in no_data) + ".")
+            parts.append(
+                f"ℹ️ <b>No {what} data, not plotted:</b> " + ", ".join(f"<b>{name}</b>" for name in no_data) + "."
+            )
         if not parts:
             self._exclusion_banner.visible = False
             return
         self._exclusion_banner.object = (
             "<div style='background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:8px 12px; color:#92400e; font-size:0.85rem;'>"
-            + "<br>".join(parts) + "</div>"
+            + "<br>".join(parts)
+            + "</div>"
         )
         self._exclusion_banner.visible = True
 
@@ -1804,8 +1943,7 @@ class CompareView:
             kept = filter_spectra(specs, derived_labels, self.eis_filter)
             if selected_cycles is not None:
                 filtered_specs = [
-                    s for s in kept
-                    if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
+                    s for s in kept if (s.cycle in selected_cycles) or ((s.spectrum_index + 1) in selected_cycles)
                 ]
                 if not filtered_specs:
                     filtered_specs = kept[:1]
@@ -1827,17 +1965,19 @@ class CompareView:
                     spec_desc = derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
                     label = f"{clean_name}: {spec_desc}" if len(self.selected_experiment_ids) > 1 else spec_desc
 
-                    eis_spectra_data.append({
-                        "points_df": df_pts,
-                        "label": label,
-                        "color": color,
-                        "area_cm2": area,
-                        "area_confirmed": area_conf,
-                        "show_legend": True,
-                        "step_str": step_str,
-                        "spectrum_index": disp_idx,
-                        "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
-                    })
+                    eis_spectra_data.append(
+                        {
+                            "points_df": df_pts,
+                            "label": label,
+                            "color": color,
+                            "area_cm2": area,
+                            "area_confirmed": area_conf,
+                            "show_legend": True,
+                            "step_str": step_str,
+                            "spectrum_index": disp_idx,
+                            "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
+                        }
+                    )
         return eis_spectra_data
 
     def _render_one_plot(self) -> None:
@@ -1863,7 +2003,11 @@ class CompareView:
         exp_key = ",".join(sorted(self.selected_experiment_ids))
         cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
         uirevision = f"{exp_key}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
-        cycle_lbl = str(self.current_single_cycle) if self.cycle_mode == "One" else (self.pick_cycle_spec if self.cycle_mode == "Pick..." else None)
+        cycle_lbl = (
+            str(self.current_single_cycle)
+            if self.cycle_mode == "One"
+            else (self.pick_cycle_spec if self.cycle_mode == "Pick..." else None)
+        )
 
         self._fig_ctx = self._figure_context(ref_el, cycle_lbl, uirevision)
         if self.active_one_plot_type == "Profile":
@@ -1915,7 +2059,9 @@ class CompareView:
                 msg = "Select spectra and click Compute DRT" if self._drt_cmp.selection else "No EIS spectra selected"
                 fig = go.Figure()
                 fig.update_layout(
-                    template="simple_white", xaxis={"visible": False}, yaxis={"visible": False},
+                    template="simple_white",
+                    xaxis={"visible": False},
+                    yaxis={"visible": False},
                     annotations=[{"text": msg, "showarrow": False, "font": {"size": 15, "color": "#5b5e64"}}],
                 )
         else:  # Retention

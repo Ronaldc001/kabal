@@ -146,7 +146,9 @@ class ProfilesView:
         if self.on_banner_action:
             self.on_banner_action(action_type)
 
-    def _get_experiment_dataset(self, exp_id: str) -> tuple[Any, DatasetMetadata | dict[str, Any], dict[str, Any]] | None:
+    def _get_experiment_dataset(
+        self, exp_id: str
+    ) -> tuple[Any, DatasetMetadata | dict[str, Any], dict[str, Any]] | None:
         """Fetch timeseries dataframe, metadata, and experiment record for an experiment.
 
         Uses the merged cycling dataset for multi-file experiments, and canonical dataset for single-file.
@@ -238,9 +240,21 @@ class ProfilesView:
 
         all_exps = [exp for _, _, exp in experiment_entries]
         from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
         label_map = disambiguate_experiment_labels(all_exps)
 
-        cycle_label = self.cycle_spec if (self.cycle_spec.isdigit() or (self.cycle_spec not in ("all", "default") and "," not in self.cycle_spec and "-" not in self.cycle_spec)) else None
+        cycle_label = (
+            self.cycle_spec
+            if (
+                self.cycle_spec.isdigit()
+                or (
+                    self.cycle_spec not in ("all", "default")
+                    and "," not in self.cycle_spec
+                    and "-" not in self.cycle_spec
+                )
+            )
+            else None
+        )
 
         for df, _meta, exp in experiment_entries:
             exp_id = exp.get("experiment_id", "")
@@ -276,18 +290,17 @@ class ProfilesView:
                 except ValueError as e:
                     logger.warning("Error preparing profile traces for experiment %s: %s", exp_id, e)
 
-            comparison_info.append({
-                "experiment_id": exp_id,
-                "display_name": dname,
-                "has_traces": len(exp_traces) > 0,
-            })
+            comparison_info.append(
+                {
+                    "experiment_id": exp_id,
+                    "display_name": dname,
+                    "has_traces": len(exp_traces) > 0,
+                }
+            )
 
         if not all_traces:
             c_msg = f"cycle {cycle_label}" if cycle_label else "the current selection"
-            self._placeholder_pane.object = (
-                f"### No Profile Curves to Display\n"
-                f"*No matching curves found for {c_msg}.*"
-            )
+            self._placeholder_pane.object = f"### No Profile Curves to Display\n*No matching curves found for {c_msg}.*"
             self._placeholder_pane.visible = True
             self._plot_pane.visible = False
             return
@@ -296,7 +309,9 @@ class ProfilesView:
         total_visible_pts = sum(len(t.voltage_V) for t in all_traces)
         use_webgl = total_visible_pts > 50000
 
-        ref_lbl = self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        ref_lbl = (
+            self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        )
         ref_electrodes = {
             str(e[2].get("reference_electrode", "")).strip()
             for e in experiment_entries
@@ -361,9 +376,21 @@ class ProfilesView:
 
         all_exps = [exp for _, _, exp in experiment_entries]
         from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
         label_map = disambiguate_experiment_labels(all_exps)
 
-        cycle_label = self.cycle_spec if (self.cycle_spec.isdigit() or (self.cycle_spec not in ("all", "default") and "," not in self.cycle_spec and "-" not in self.cycle_spec)) else None
+        cycle_label = (
+            self.cycle_spec
+            if (
+                self.cycle_spec.isdigit()
+                or (
+                    self.cycle_spec not in ("all", "default")
+                    and "," not in self.cycle_spec
+                    and "-" not in self.cycle_spec
+                )
+            )
+            else None
+        )
 
         for df, _meta, exp in experiment_entries:
             exp_id = exp.get("experiment_id", "")
@@ -397,13 +424,17 @@ class ProfilesView:
                 except ValueError:
                     pass
 
-            comparison_info.append({
-                "experiment_id": exp_id,
-                "display_name": dname,
-                "has_traces": len(exp_traces) > 0,
-            })
+            comparison_info.append(
+                {
+                    "experiment_id": exp_id,
+                    "display_name": dname,
+                    "has_traces": len(exp_traces) > 0,
+                }
+            )
 
-        ref_lbl = self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        ref_lbl = (
+            self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        )
         ref_electrodes = {
             str(e[2].get("reference_electrode", "")).strip()
             for e in experiment_entries

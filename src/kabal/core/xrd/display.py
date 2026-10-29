@@ -9,7 +9,9 @@ import numpy as np
 DEFAULT_MAX_POINTS = 6000
 
 
-def window_mask(two_theta: np.ndarray, window: tuple[float, float] | list[float] | None, pad: float = 0.0) -> np.ndarray:
+def window_mask(
+    two_theta: np.ndarray, window: tuple[float, float] | list[float] | None, pad: float = 0.0
+) -> np.ndarray:
     """Boolean mask of the points inside ``window`` (degrees 2θ, padded by ``pad``); all points for ``None``."""
     if window is None:
         return np.ones(two_theta.shape, dtype=bool)

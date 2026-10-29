@@ -40,7 +40,14 @@ from kabal.ui.section_card import section_card
 
 logger = logging.getLogger(__name__)
 
-LAMBDA_MODE_LABELS = {"GCV + tol": "gcvtol", "GCV": "gcv", "mGCV": "mgcv", "rGCV": "rgcv", "L-curve": "lcurve", "Manual": "manual"}
+LAMBDA_MODE_LABELS = {
+    "GCV + tol": "gcvtol",
+    "GCV": "gcv",
+    "mGCV": "mgcv",
+    "rGCV": "rgcv",
+    "L-curve": "lcurve",
+    "Manual": "manual",
+}
 SAME_LAMBDA_TIP = (
     "Use one regularisation parameter (the median of the per-spectrum optima) for every shown spectrum. "
     "Different lambdas smooth spectra differently, which creates apparent peak shifts between cycles."
@@ -55,8 +62,7 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
     """All parameters of one DRT result (shown in the expanded view)."""
     r = entry.result
     kk_txt = (
-        f"excluded {entry.excluded_count} of {entry.n_total} points (Lin-KK threshold "
-        f"{entry.kk_threshold_pct:g} %)"
+        f"excluded {entry.excluded_count} of {entry.n_total} points (Lin-KK threshold {entry.kk_threshold_pct:g} %)"
         if entry.kk_threshold_pct is not None
         else "no points excluded"
     )
@@ -73,7 +79,8 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
         ),
         *(
             [("⚠ Warning", NOT_FOUND_NOTE)]
-            if (own := entry.search if entry.search is not None else r).lambda_criterion != "manual" and not own.lambda_found
+            if (own := entry.search if entry.search is not None else r).lambda_criterion != "manual"
+            and not own.lambda_found
             else []
         ),
         ("R∞", f"{r.r_inf:.4g} Ω"),
@@ -109,7 +116,7 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
 
 
 class ExportButtons:
-    """"Export DRT CSV" and "Export spectrum CSV (DRTtools)" download buttons.
+    """ "Export DRT CSV" and "Export spectrum CSV (DRTtools)" download buttons.
 
     ``get_context`` returns ``None`` (nothing computed) or a dict with ``catalog``, ``service``,
     ``selection`` (spectrum_id / label / dataset_id), ``entries``, ``kk_opts`` and ``stem``.
@@ -125,7 +132,13 @@ class ExportButtons:
             label="Export spectrum CSV (DRTtools)", filename="spectrum.csv", callback=lambda: self._payload("spectrum"),
             button_type="default", sizing_mode="stretch_width", disabled=True, margin=0,
         )  # fmt: skip
-        self.row = pn.Column(self.drt_btn, self.spec_btn, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, margin=(8, 0, 0, 0))
+        self.row = pn.Column(
+            self.drt_btn,
+            self.spec_btn,
+            sizing_mode="stretch_width",
+            styles={"gap": "8px", "min-width": "0"},
+            margin=(8, 0, 0, 0),
+        )
 
     def update(self) -> None:
         """Enable the buttons and set the download names from the current results."""
@@ -171,20 +184,40 @@ class DRTCard:
 
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=(0, 0, 0, 0))
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
-        self.method_sel = pn.widgets.Select(name="Method", options=["TR-RBF"], value="TR-RBF", disabled=True, sizing_mode="stretch_width", margin=0)
+        self.method_sel = pn.widgets.Select(
+            name="Method", options=["TR-RBF"], value="TR-RBF", disabled=True, sizing_mode="stretch_width", margin=0
+        )
 
-        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", sizing_mode="stretch_width", margin=0)
-        self.lambda_input = pn.widgets.TextInput(name="λ (e.g. 3e-5)", placeholder="3e-5", sizing_mode="stretch_width", visible=False, margin=0)
+        self.lambda_sel = pn.widgets.Select(
+            name="λ selection",
+            options=list(LAMBDA_MODE_LABELS),
+            value="GCV + tol",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self.lambda_input = pn.widgets.TextInput(
+            name="λ (e.g. 3e-5)", placeholder="3e-5", sizing_mode="stretch_width", visible=False, margin=0
+        )
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
-        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, visible=False, margin=(4, 0, 0, 0), css_classes=["kabal-same-lambda"])
+        self.same_lambda_chk = pn.widgets.Checkbox(
+            name="Same λ for all spectra",
+            value=True,
+            visible=False,
+            margin=(4, 0, 0, 0),
+            css_classes=["kabal-same-lambda"],
+        )
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, visible=False, margin=(4, 0, 0, 0))
-        self.sens_chk = pn.widgets.Checkbox(name="Sensitivity (λ/10, ×10)", value=True, margin=(4, 0, 0, 0), css_classes=["kabal-sensitivity"])
+        self.sens_chk = pn.widgets.Checkbox(
+            name="Sensitivity (λ/10, ×10)", value=True, margin=(4, 0, 0, 0), css_classes=["kabal-sensitivity"]
+        )
         self.sens_tip = pn.widgets.TooltipIcon(value=SENSITIVITY_TOOLTIP, margin=(4, 0, 0, 0))
         self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=True, margin=(4, 0, 0, 0))
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
 
         self.kk_used = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
-        self.kk_link = pn.widgets.Button(name="view residuals (KK tab)", button_type="light", sizing_mode="stretch_width", margin=0)
+        self.kk_link = pn.widgets.Button(
+            name="view residuals (KK tab)", button_type="light", sizing_mode="stretch_width", margin=0
+        )
 
         self.pane = pn.pane.Plotly(
             sizing_mode="stretch_both", visible=False, margin=0,
@@ -193,7 +226,8 @@ class DRTCard:
         )  # fmt: skip
         self.hint = pn.pane.HTML(
             EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to analyse the shown spectra."),
-            visible=True, sizing_mode="stretch_both",
+            visible=True,
+            sizing_mode="stretch_both",
         )
 
         # side-panel details: criterion curve of one spectrum and all its parameters
@@ -249,8 +283,16 @@ class DRTCard:
             self.readout,
             css="kabal-drt-main", open=True,
         )  # fmt: skip
-        kk_input = section_card("Lin-KK input", self.kk_used, self.kk_link, css="kabal-drt-kk-input", summary=lambda: re.sub(r"<[^>]+>", " ", str(self.kk_used.object)).strip())
-        details = section_card("DRT details", self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params, css="kabal-drt-details")
+        kk_input = section_card(
+            "Lin-KK input",
+            self.kk_used,
+            self.kk_link,
+            css="kabal-drt-kk-input",
+            summary=lambda: re.sub(r"<[^>]+>", " ", str(self.kk_used.object)).strip(),
+        )
+        details = section_card(
+            "DRT details", self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params, css="kabal-drt-details"
+        )
         return pn.Column(
             main, kk_input, details,
             self.exports.row,
@@ -340,7 +382,9 @@ class DRTCard:
         catalog = self.view.catalog
         return catalog.get_drt_track_names(experiment_id) if catalog is not None else []
 
-    def _rename_track(self, experiment_id: str, direction: str, track: Track, band: TrackName | None, new_name: str, only_dir: bool) -> None:
+    def _rename_track(
+        self, experiment_id: str, direction: str, track: Track, band: TrackName | None, new_name: str, only_dir: bool
+    ) -> None:
         """Store (or clear) the user's name of a track; names are kept per experiment."""
         catalog = self.view.catalog
         if catalog is None:
@@ -407,7 +451,9 @@ class DRTCard:
         def _ui() -> None:
             self.same_lambda_chk.visible = len(specs) > 1 and self.lambda_sel.value != "Manual"
             self.same_lambda_tip.visible = self.same_lambda_chk.visible
-            self.sens_chk.disabled = len(specs) != 1 or not self.evo.is_overlay  # sensitivity: Overlay of ONE spectrum only
+            self.sens_chk.disabled = (
+                len(specs) != 1 or not self.evo.is_overlay
+            )  # sensitivity: Overlay of ONE spectrum only
             self._apply_view_state()
             self.kk_used.object = self.kk_summary_text()
 
@@ -546,7 +592,11 @@ class DRTCard:
         self.evo.update_exports(f"kabal_{safe_name(str(self.view.active_experiment_id))}")
         first = self.entries[self.shown_ids[0]].result if self.shown_ids and self.shown_ids[0] in self.entries else None
         if first is not None:
-            if n > 1 and all(e.result.lambda_criterion == "manual" for e in self.entries.values()) and self.lambda_sel.value != "Manual":
+            if (
+                n > 1
+                and all(e.result.lambda_criterion == "manual" for e in self.entries.values())
+                and self.lambda_sel.value != "Manual"
+            ):
                 text = f"λ = {first.lam:.2g} (median of {n} optima, {self.lambda_sel.value})"
             else:
                 text = lambda_readout(first)
@@ -594,7 +644,12 @@ class DRTCard:
         search = entry.search
         if search is not None and len(search.criterion_values):
             self.exp_criterion_pane.object = build_criterion_figure(
-                search, entry.result.lam, label, show_grid=self.view.show_grid, uirevision=f"crit|{sid}", result=entry.result
+                search,
+                entry.result.lam,
+                label,
+                show_grid=self.view.show_grid,
+                uirevision=f"crit|{sid}",
+                result=entry.result,
             )
         else:
             self.exp_criterion_pane.object = None

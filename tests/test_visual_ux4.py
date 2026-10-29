@@ -85,7 +85,9 @@ def _upload_cif(page: Page, cif: Path, name: str) -> None:
     visual_wait.idle(page)
 
 
-def test_visual_a_cif_added_in_compare_is_listed_in_compare_and_in_the_experiment_phases_tab(page: Page, server: str, cif_file: Path) -> None:
+def test_visual_a_cif_added_in_compare_is_listed_in_compare_and_in_the_experiment_phases_tab(
+    page: Page, server: str, cif_file: Path
+) -> None:
     assert ph.cif_available()
     _open_app(page, server)
     ARTIFACTS.mkdir(exist_ok=True)
@@ -113,7 +115,9 @@ def _meas_items(page: Page) -> list[str]:
     return [t.strip() for t in page.locator(".kabal-xrd-meas-combo .item:visible").all_inner_texts()]
 
 
-def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_measured_reference(page: Page, server: str, cif_file: Path) -> None:
+def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_measured_reference(
+    page: Page, server: str, cif_file: Path
+) -> None:
     _open_app(page, server)
     ARTIFACTS.mkdir(exist_ok=True)
     _to_cascade(page)
@@ -125,7 +129,12 @@ def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_mea
     combo.click()  # a click shows the FULL list (like the dashboard picker)
     page.wait_for_selector(".kabal-xrd-meas-combo .item", state="visible", timeout=10000)
     full = _meas_items(page)
-    assert len(full) == 3 and any("pristine reagent" in t for t in full) and any("precursor" in t for t in full) and any("op0" in t for t in full), full
+    assert (
+        len(full) == 3
+        and any("pristine reagent" in t for t in full)
+        and any("precursor" in t for t in full)
+        and any("op0" in t for t in full)
+    ), full
     combo.fill("prec")  # typing filters
     page.wait_for_timeout(200)
     assert len(_meas_items(page)) == 1 and "precursor" in _meas_items(page)[0], _meas_items(page)
@@ -135,7 +144,11 @@ def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_mea
     _wait_count(page, ".kabal-xrd-meas-chip", 1)
     assert "precursor" in _deep_text(page, ".kabal-xrd-meas-list")
     info = _plot_info(page, ".kabal-one-plot")
-    assert info["traces"] == 3 and "Si standard" in info["names"] and any("precursor" in (n or "") and "(measured)" in (n or "") for n in info["names"]), info
+    assert (
+        info["traces"] == 3
+        and "Si standard" in info["names"]
+        and any("precursor" in (n or "") and "(measured)" in (n or "") for n in info["names"])
+    ), info
     # a second measured reference: the list opens in full again, the chosen scan is still offered
     combo.click()
     page.wait_for_selector(".kabal-xrd-meas-combo .item", state="visible", timeout=10000)
@@ -148,9 +161,15 @@ def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_mea
     # as the scaled pattern: the measured references become lines with many points (sticks have 3 points per line)
     page.locator(".kabal-xrd-meas-mode button", has_text="Pattern").first.click()
     visual_wait.idle(page)
-    sizes = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate("gd => gd.data.map(d => [d.name, d.x.length])")
+    sizes = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(
+        "gd => gd.data.map(d => [d.name, d.x.length])"
+    )
     by_name = dict(sizes)
-    assert by_name["precursor (measured)"] > 100 and by_name["pristine reagent (measured)"] > 100 and by_name["Si standard"] < 100, by_name
+    assert (
+        by_name["precursor (measured)"] > 100
+        and by_name["pristine reagent (measured)"] > 100
+        and by_name["Si standard"] < 100
+    ), by_name
     page.screenshot(path=str(ARTIFACTS / "ux4_cascade_cif_and_measured_pattern.png"), full_page=True)
     # remove one
     page.locator(".kabal-xrd-meas-chip").first.locator("button").first.click()

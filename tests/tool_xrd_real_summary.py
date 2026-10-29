@@ -16,7 +16,11 @@ from kabal.core.xrd.geometry import two_theta_to_d
 from kabal.core.xrd.processing import ProcessingParams, process
 from tests.xrd_fixtures import LOCAL_XRD
 
-TWINS = {"PSD7002_V2S3-Mix.raw": "PSD7002_V2S3-Mix.xy", "PSD7004_2026_10_06_LPSCL_RC.raw": "PSD7004.xy", "PSD7013_V2S3_reactivo.raw": "PSD7013_V2S3_reactivo.xy"}
+TWINS = {
+    "PSD7002_V2S3-Mix.raw": "PSD7002_V2S3-Mix.xy",
+    "PSD7004_2026_10_06_LPSCL_RC.raw": "PSD7004.xy",
+    "PSD7013_V2S3_reactivo.raw": "PSD7013_V2S3_reactivo.xy",
+}
 
 
 def test_summary_of_the_local_xrd_files() -> None:
@@ -30,13 +34,19 @@ def test_summary_of_the_local_xrd_files() -> None:
               f"λ(Kα1) {wl.ka1} Å ({wl.source}), acquired {s.acquired_at}, name '{s.name}', comment '{s.comment}'")  # fmt: skip
         if f.name in TWINS:
             twin = parse_xrd_file(LOCAL_XRD / TWINS[f.name])
-            same = np.array_equal(s.intensity, twin.intensity) and np.allclose(s.two_theta, twin.two_theta, atol=5e-7, rtol=0)
+            same = np.array_equal(s.intensity, twin.intensity) and np.allclose(
+                s.two_theta, twin.two_theta, atol=5e-7, rtol=0
+            )
             print(f"   raw == ASCII export point by point: {same}")
         res = process(s.two_theta, s.intensity, ProcessingParams(baseline="snip"), wl)
         found = pk.detect_peaks(res.two_theta, res.corrected, prominence_rel=0.05, min_distance_deg=0.3)
-        fits = pk.fit_peaks(res.two_theta, res.corrected, [p.two_theta for p in found], 1.2, "window", np.sqrt(np.maximum(res.raw, 1.0)))
+        fits = pk.fit_peaks(
+            res.two_theta, res.corrected, [p.two_theta for p in found], 1.2, "window", np.sqrt(np.maximum(res.raw, 1.0))
+        )
         top = sorted(fits, key=lambda x: -x.area if np.isfinite(x.area) else 0)[:8]
         print(f"   {len(found)} reflections above 5 % prominence (SNIP baseline); strongest by area:")
         for fit in sorted(top, key=lambda x: x.position):
             d = float(two_theta_to_d(fit.position, wl.ka1)) if wl.known else float("nan")
-            print(f"     2θ {fit.position:8.3f} ± {fit.position_err:.3f}  d {d:7.4f} Å  FWHM {fit.fwhm:.3f}°  area {fit.area:10.1f}  {','.join(fit.flags)}")
+            print(
+                f"     2θ {fit.position:8.3f} ± {fit.position_err:.3f}  d {d:7.4f} Å  FWHM {fit.fwhm:.3f}°  area {fit.area:10.1f}  {','.join(fit.flags)}"
+            )

@@ -47,6 +47,8 @@ class DRTCancelled(Exception):
         self.done = done
         self.total = total
         self.phase = phase
+
+
 LAMBDA_MODES = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve", "manual")
 
 
@@ -164,10 +166,17 @@ class EISAnalysisService:
         if hit is not None:
             return hit
         f, z_re, z_im = self.arrays(spectrum_id)
-        shared_key = (engine.arrays_digest(f, z_re, z_im), self.backend, engine.get_backend(self.backend).version, *opts.kk_key())
+        shared_key = (
+            engine.arrays_digest(f, z_re, z_im),
+            self.backend,
+            engine.get_backend(self.backend).version,
+            *opts.kk_key(),
+        )
         res = _KK_SHARED.peek(shared_key)
         if res is None:
-            res = engine.run_kk(f, z_re, z_im, backend=self.backend, c=opts.c, fit_type=opts.fit_type, c0_mode=opts.c0_mode)
+            res = engine.run_kk(
+                f, z_re, z_im, backend=self.backend, c=opts.c, fit_type=opts.fit_type, c0_mode=opts.c0_mode
+            )
             _KK_SHARED.put(shared_key, res)
         with self._lock:
             self._kk[key] = res

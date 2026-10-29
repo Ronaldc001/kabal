@@ -46,9 +46,13 @@ def compute_drt_task(
         ctl.report_progress(progress_label(done, total, phase))
 
     try:
-        return "ok", svc.drt(ids, kk_opts, d_opts, compute=True, progress=_progress, should_cancel=lambda: ctl.cancel_requested)
+        return "ok", svc.drt(
+            ids, kk_opts, d_opts, compute=True, progress=_progress, should_cancel=lambda: ctl.cancel_requested
+        )
     except DRTCancelled as exc:
-        logger.info("%s cancelled after %d of %d spectra (%s)", log_name, exc.done, exc.total, exc.phase or "first pass")
+        logger.info(
+            "%s cancelled after %d of %d spectra (%s)", log_name, exc.done, exc.total, exc.phase or "first pass"
+        )
         return "cancelled", exc
     except Exception as exc:
         logger.exception("%s failed", log_name)

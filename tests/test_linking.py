@@ -111,10 +111,10 @@ def test_batch_and_cell_id_extraction_edge_cases():
 
     # Invalid cell IDs: lowercase, >4 letters, or no digits -> cell_id is None
     invalid_cases = [
-        "Run_B01_ses08",      # lowercase letters
-        "Run_B01_ABCDE12",    # 5 uppercase letters (> 4)
-        "Run_B01_SES",        # no digits
-        "Run_B01_123",        # no letters
+        "Run_B01_ses08",  # lowercase letters
+        "Run_B01_ABCDE12",  # 5 uppercase letters (> 4)
+        "Run_B01_SES",  # no digits
+        "Run_B01_123",  # no letters
     ]
     for fn in invalid_cases:
         res = extract_filename_metadata(fn)
@@ -204,7 +204,9 @@ def test_real_ses08_experiment_linking_and_merging(tmp_path: Path):
     f_03_mpr = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
     f_03_mpt = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
     f_03_txt = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.txt"
-    f_04_peis = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpt"
+    f_04_peis = (
+        DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpt"
+    )
     f_05_mpr = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__05_MB_C04.mpr"
     f_05_mpt = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__05_MB_C04.mpt"
 
@@ -237,7 +239,7 @@ def test_real_ses08_experiment_linking_and_merging(tmp_path: Path):
     canonical_mems = [m for m in exp.members if not m.is_duplicate]
     dup_mems = [m for m in exp.members if m.is_duplicate]
     assert len(canonical_mems) == 4  # 01_OCV, 03_MB.mpt, 04_PEIS.mpt, 05_MB.mpt
-    assert len(dup_mems) == 3        # 03_MB.mpr, 03_MB.txt, 05_MB.mpr
+    assert len(dup_mems) == 3  # 03_MB.mpr, 03_MB.txt, 05_MB.mpr
 
     # Merged cycling verification
     assert exp.merged_dataset is not None
@@ -390,14 +392,16 @@ def test_ambiguity_test_different_channel():
 def test_restart_at_zero_with_absolute_timestamps():
     """Verify that restart-at-zero files with absolute timestamps are cleanly offset."""
     # Member 1: 0 to 3600s, starts at 10:00:00
-    df1 = pd.DataFrame({
-        TIME_COL: np.linspace(0, 3600, 100),
-        VOLTAGE_COL: np.linspace(3.0, 2.0, 100),
-        CURRENT_COL: np.full(100, -0.001),
-        CYCLE_COL: 1,
-        HALF_CYCLE_COL: 1,
-        CAPACITY_COL: np.linspace(0, 0.001, 100),
-    })
+    df1 = pd.DataFrame(
+        {
+            TIME_COL: np.linspace(0, 3600, 100),
+            VOLTAGE_COL: np.linspace(3.0, 2.0, 100),
+            CURRENT_COL: np.full(100, -0.001),
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            CAPACITY_COL: np.linspace(0, 0.001, 100),
+        }
+    )
     meta1 = DatasetMetadata(
         name="Exp1__01_MB_C01",
         technique="cycling",
@@ -408,14 +412,16 @@ def test_restart_at_zero_with_absolute_timestamps():
     )
 
     # Member 2: starts at 0s, but absolute start is 12:00:00 (2 hours = 7200s later)
-    df2 = pd.DataFrame({
-        TIME_COL: np.linspace(0, 3600, 100),
-        VOLTAGE_COL: np.linspace(2.0, 3.5, 100),
-        CURRENT_COL: np.full(100, 0.001),
-        CYCLE_COL: 1,
-        HALF_CYCLE_COL: 1,
-        CAPACITY_COL: np.linspace(0, 0.001, 100),
-    })
+    df2 = pd.DataFrame(
+        {
+            TIME_COL: np.linspace(0, 3600, 100),
+            VOLTAGE_COL: np.linspace(2.0, 3.5, 100),
+            CURRENT_COL: np.full(100, 0.001),
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            CAPACITY_COL: np.linspace(0, 0.001, 100),
+        }
+    )
     meta2 = DatasetMetadata(
         name="Exp1__02_MB_C01",
         technique="cycling",
@@ -442,11 +448,13 @@ def test_restart_at_zero_with_absolute_timestamps():
 def test_restart_at_zero_without_absolute_timestamps_flagged_ambiguous():
     """Verify restart-at-zero without absolute timestamp is flagged ambiguous (no gap guessing)."""
     # Member 1: 0 to 3600s
-    df1 = pd.DataFrame({
-        TIME_COL: np.linspace(0, 3600, 100),
-        VOLTAGE_COL: np.linspace(3.0, 2.0, 100),
-        CURRENT_COL: np.full(100, -0.001),
-    })
+    df1 = pd.DataFrame(
+        {
+            TIME_COL: np.linspace(0, 3600, 100),
+            VOLTAGE_COL: np.linspace(3.0, 2.0, 100),
+            CURRENT_COL: np.full(100, -0.001),
+        }
+    )
     df1, _ = segment_timeseries(df1)
     meta1 = DatasetMetadata(
         name="Exp2__01_MB_C01",
@@ -458,11 +466,13 @@ def test_restart_at_zero_without_absolute_timestamps_flagged_ambiguous():
     )
 
     # Member 2: restarts at 0, NO timestamp
-    df2 = pd.DataFrame({
-        TIME_COL: np.linspace(0, 3600, 100),
-        VOLTAGE_COL: np.linspace(2.0, 3.5, 100),
-        CURRENT_COL: np.full(100, 0.001),
-    })
+    df2 = pd.DataFrame(
+        {
+            TIME_COL: np.linspace(0, 3600, 100),
+            VOLTAGE_COL: np.linspace(2.0, 3.5, 100),
+            CURRENT_COL: np.full(100, 0.001),
+        }
+    )
     df2, _ = segment_timeseries(df2)
     meta2 = DatasetMetadata(
         name="Exp2__02_MB_C01",
@@ -489,16 +499,20 @@ def test_restart_at_zero_without_absolute_timestamps_flagged_ambiguous():
 
 def test_member_metadata_disagreement_warning():
     """Verify warning when members have conflicting active mass."""
-    df1 = pd.DataFrame({
-        TIME_COL: np.linspace(0, 100, 10),
-        VOLTAGE_COL: np.full(10, 3.0),
-        CURRENT_COL: np.full(10, -0.001),
-    })
-    df2 = pd.DataFrame({
-        TIME_COL: np.linspace(101, 200, 10),
-        VOLTAGE_COL: np.full(10, 3.0),
-        CURRENT_COL: np.full(10, 0.001),
-    })
+    df1 = pd.DataFrame(
+        {
+            TIME_COL: np.linspace(0, 100, 10),
+            VOLTAGE_COL: np.full(10, 3.0),
+            CURRENT_COL: np.full(10, -0.001),
+        }
+    )
+    df2 = pd.DataFrame(
+        {
+            TIME_COL: np.linspace(101, 200, 10),
+            VOLTAGE_COL: np.full(10, 3.0),
+            CURRENT_COL: np.full(10, 0.001),
+        }
+    )
 
     meta1 = DatasetMetadata(
         name="Exp3_CellC__01_MB_C01",
@@ -560,7 +574,10 @@ def test_linking_report_table_format(tmp_path: Path):
     # Check table columns
     assert "| Member File | Seq | Tech | Time Interleaving" in content
     assert "| Canonical File | Duplicate File | Shared Time Window | Action |" in content
-    assert "| Half-Cycle | Direction / Step Type | Cycle | Start Time (h) | End Time (h) | Duration (h) | Capacity (mAh) | C-rate |" in content
+    assert (
+        "| Half-Cycle | Direction / Step Type | Cycle | Start Time (h) | End Time (h) | Duration (h) | Capacity (mAh) | C-rate |"
+        in content
+    )
 
 
 def test_column_175_unsupported_mpr_message():
@@ -634,4 +651,3 @@ def test_linking_confidence_breakdown_sum():
     # Average confidence of canonical members equals exp.link_confidence
     canonical_scores = [m.score_breakdown.total_score for m in exp.members if not m.is_duplicate and m.score_breakdown]
     assert round(float(np.mean(canonical_scores)), 4) == round(exp.link_confidence, 4)
-

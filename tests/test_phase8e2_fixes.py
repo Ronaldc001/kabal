@@ -239,7 +239,9 @@ def test_p2_float32_precision_tolerance():
     )
     mem2 = ExperimentMember(
         dataset_id="ds2",
-        metadata=DatasetMetadata(dataset_id="ds2", name="f2.mpr", source_filename="f2.mpr", active_mass_g=0.005710999965667725),
+        metadata=DatasetMetadata(
+            dataset_id="ds2", name="f2.mpr", source_filename="f2.mpr", active_mass_g=0.005710999965667725
+        ),
         df=pd.DataFrame(),
     )
 
@@ -512,4 +514,3 @@ def test_p8_import_dialog_layout_features(tmp_path: Path):
     assert body_styles.get("overflow-y") == "auto"
     assert body_styles.get("overflow-x") == "hidden"
     db.close()
-

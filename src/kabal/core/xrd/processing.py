@@ -57,8 +57,12 @@ class ProcessingParams:
             raise ValueError("Iteration counts must be at least 1.")
         if self.arpls_lambda <= 0 or not 0 < self.arpls_ratio < 1:
             raise ValueError("arPLS needs λ > 0 and a ratio between 0 and 1.")
-        if self.smooth and (self.smooth_window < 3 or self.smooth_window % 2 == 0 or self.smooth_order > self.smooth_window - 2):
-            raise ValueError("Smoothing needs an odd window of at least 3 points and an order of at most window − 2 (a high order barely smooths).")
+        if self.smooth and (
+            self.smooth_window < 3 or self.smooth_window % 2 == 0 or self.smooth_order > self.smooth_window - 2
+        ):
+            raise ValueError(
+                "Smoothing needs an odd window of at least 3 points and an order of at most window − 2 (a high order barely smooths)."
+            )
         if self.normalise == "peak" and self.norm_peak_two_theta is None:
             raise ValueError("Normalising to a peak needs the peak's 2θ.")
         if self.background_scale < 0:
@@ -100,7 +104,9 @@ class ProcessingParams:
         if self.background_scan_id:
             out.append(f"holder background: scan {self.background_scan_id} x {self.background_scale:g}")
         if self.strip_ka2:
-            out.append(f"Ka2 stripping (Rachinger), ratio {'scan value' if self.ka2_ratio is None else format(self.ka2_ratio, 'g')}")
+            out.append(
+                f"Ka2 stripping (Rachinger), ratio {'scan value' if self.ka2_ratio is None else format(self.ka2_ratio, 'g')}"
+            )
         if self.baseline == "poly":
             out.append(f"baseline: polynomial order {self.poly_order}, {self.poly_iterations} iterations")
         elif self.baseline == "snip":
@@ -161,7 +167,9 @@ def strip_ka2(two_theta: np.ndarray, y: np.ndarray, ka1: float, ka2: float, rati
     return out
 
 
-def baseline_poly(two_theta: np.ndarray, y: np.ndarray, order: int = 3, iterations: int = 30, tol: float = 1e-3) -> np.ndarray:
+def baseline_poly(
+    two_theta: np.ndarray, y: np.ndarray, order: int = 3, iterations: int = 30, tol: float = 1e-3
+) -> np.ndarray:
     """Modified polynomial fit (Lieber & Mahadevan-Jansen): fit, clip the data to the fit from above, repeat.
 
     Stops after ``iterations`` or when the fit changes by less than ``tol`` (relative); iterating far beyond that only ratchets
@@ -239,7 +247,9 @@ def peak_height(two_theta: np.ndarray, y: np.ndarray, at: float, half_window: fl
     return float(y[sel].max())
 
 
-def normalise(two_theta: np.ndarray, y: np.ndarray, how: str, peak_two_theta: float | None = None) -> tuple[np.ndarray, float]:
+def normalise(
+    two_theta: np.ndarray, y: np.ndarray, how: str, peak_two_theta: float | None = None
+) -> tuple[np.ndarray, float]:
     """``(y / factor, factor)``; ``factor`` is 1 for "none". Raises ``ValueError`` when the reference is not positive."""
     if how == "none":
         return y, 1.0
@@ -309,7 +319,9 @@ def process(
             raise WavelengthRequired("Kα2 stripping needs λ(Kα2); set the radiation in the scan's properties.")
         ratio = params.ka2_ratio
         if ratio is None:
-            ratio = wavelength.ratio if wavelength is not None and wavelength.ratio is not None else DEFAULT_KA2_KA1_RATIO
+            ratio = (
+                wavelength.ratio if wavelength is not None and wavelength.ratio is not None else DEFAULT_KA2_KA1_RATIO
+            )
         y = strip_ka2(tt, y, ka1, ka2, ratio)
     after_ka2 = y
     base = compute_baseline(tt, y, params)

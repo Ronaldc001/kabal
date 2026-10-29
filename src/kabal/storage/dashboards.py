@@ -172,12 +172,21 @@ class DashboardStore:
     def rename_dashboard(self, dashboard_id: str, name: str) -> DashboardInfo:
         self._require(dashboard_id)
         clean = self._check_name(name, ignore_id=dashboard_id)
-        self._tx(lambda: self._con.execute("UPDATE dashboards SET name = ?, updated_at = ? WHERE dashboard_id = ?", [clean, _now(), dashboard_id]))
+        self._tx(
+            lambda: self._con.execute(
+                "UPDATE dashboards SET name = ?, updated_at = ? WHERE dashboard_id = ?", [clean, _now(), dashboard_id]
+            )
+        )
         return self._require(dashboard_id)
 
     def set_description(self, dashboard_id: str, description: str) -> DashboardInfo:
         self._require(dashboard_id)
-        self._tx(lambda: self._con.execute("UPDATE dashboards SET description = ?, updated_at = ? WHERE dashboard_id = ?", [description or "", _now(), dashboard_id]))
+        self._tx(
+            lambda: self._con.execute(
+                "UPDATE dashboards SET description = ?, updated_at = ? WHERE dashboard_id = ?",
+                [description or "", _now(), dashboard_id],
+            )
+        )
         return self._require(dashboard_id)
 
     def set_columns(self, dashboard_id: str, columns: int) -> DashboardInfo:
@@ -188,8 +197,13 @@ class DashboardStore:
 
         def _do() -> None:
             now = _now()
-            self._con.execute("UPDATE dashboards SET columns = ?, updated_at = ? WHERE dashboard_id = ?", [columns, now, dashboard_id])
-            self._con.execute("UPDATE dashboard_panels SET w = ?, updated_at = ? WHERE dashboard_id = ? AND w > ?", [columns, now, dashboard_id, columns])
+            self._con.execute(
+                "UPDATE dashboards SET columns = ?, updated_at = ? WHERE dashboard_id = ?", [columns, now, dashboard_id]
+            )
+            self._con.execute(
+                "UPDATE dashboard_panels SET w = ?, updated_at = ? WHERE dashboard_id = ? AND w > ?",
+                [columns, now, dashboard_id, columns],
+            )
 
         self._tx(_do)
         return self._require(dashboard_id)
@@ -216,7 +230,9 @@ class DashboardStore:
             self._con.execute("DELETE FROM dashboard_panels WHERE dashboard_id = ?", [dashboard_id])
             self._con.execute("DELETE FROM dashboards WHERE dashboard_id = ?", [dashboard_id])
             for order, d in enumerate(self.list_dashboards()):
-                self._con.execute("UPDATE dashboards SET sort_order = ? WHERE dashboard_id = ?", [order, d.dashboard_id])
+                self._con.execute(
+                    "UPDATE dashboards SET sort_order = ? WHERE dashboard_id = ?", [order, d.dashboard_id]
+                )
 
         self._tx(_do)
         if self.get_last_dashboard_id() == dashboard_id:
@@ -264,7 +280,9 @@ class DashboardStore:
         return [self._record(r) for r in rows]
 
     def get_panel(self, panel_id: str) -> PanelRecord | None:
-        row = self._con.execute(f"SELECT {self._PANEL_COLS} FROM dashboard_panels WHERE panel_id = ?", [panel_id]).fetchone()
+        row = self._con.execute(
+            f"SELECT {self._PANEL_COLS} FROM dashboard_panels WHERE panel_id = ?", [panel_id]
+        ).fetchone()
         return self._record(row) if row else None
 
     def _require_panel(self, panel_id: str) -> PanelRecord:
@@ -280,7 +298,17 @@ class DashboardStore:
         if h not in PANEL_HEIGHTS:
             raise DashboardError(f"A panel is {' or '.join(map(str, PANEL_HEIGHTS))} cells high.")
 
-    def _insert_panel(self, dashboard_id: str, position: int, w: int, h: int, title: str | None, kind: str, version: int, spec_json: str) -> str:
+    def _insert_panel(
+        self,
+        dashboard_id: str,
+        position: int,
+        w: int,
+        h: int,
+        title: str | None,
+        kind: str,
+        version: int,
+        spec_json: str,
+    ) -> str:
         panel_id = _new_id("PNL", lambda i: self.get_panel(i) is not None)
         now = _now()
         self._con.execute(
@@ -334,7 +362,11 @@ class DashboardStore:
         info = self._require(panel.dashboard_id)
         new_w, new_h = (panel.w if w is None else w), (panel.h if h is None else h)
         self._check_size(info.columns, new_w, new_h)
-        new_title = panel.title if title is _UNSET else ((title or None) if isinstance(title, (str, type(None))) else str(title))
+        new_title = (
+            panel.title
+            if title is _UNSET
+            else ((title or None) if isinstance(title, (str, type(None))) else str(title))
+        )
         if isinstance(new_title, str):
             new_title = " ".join(new_title.split()) or None
 
@@ -345,7 +377,10 @@ class DashboardStore:
                     "UPDATE dashboard_panels SET kind = ?, spec_version = ?, spec_json = ? WHERE panel_id = ?",
                     [spec.kind, spec.spec_version, plotspec.to_json(spec), panel_id],
                 )
-            self._con.execute("UPDATE dashboard_panels SET w = ?, h = ?, title = ?, updated_at = ? WHERE panel_id = ?", [new_w, new_h, new_title, now, panel_id])
+            self._con.execute(
+                "UPDATE dashboard_panels SET w = ?, h = ?, title = ?, updated_at = ? WHERE panel_id = ?",
+                [new_w, new_h, new_title, now, panel_id],
+            )
             self._con.execute("UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [now, panel.dashboard_id])
 
         self._tx(_do)
@@ -360,7 +395,9 @@ class DashboardStore:
             ids.remove(panel_id)
             ids.insert(max(0, min(new_position, len(ids))), panel_id)
             self._renumber(panel.dashboard_id, ids)
-            self._con.execute("UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [_now(), panel.dashboard_id])
+            self._con.execute(
+                "UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [_now(), panel.dashboard_id]
+            )
 
         self._tx(_do)
         return self.list_panels(panel.dashboard_id)
@@ -381,12 +418,27 @@ class DashboardStore:
             ids = [p.panel_id for p in self.list_panels(dashboard_id)]
             self._con.execute(
                 f"INSERT INTO dashboard_panels ({self._PANEL_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [panel_id, dashboard_id, len(ids), new_w, panel.h, panel.title, panel.kind, panel.spec_version, panel.spec_json, panel.created_at, now],
+                [
+                    panel_id,
+                    dashboard_id,
+                    len(ids),
+                    new_w,
+                    panel.h,
+                    panel.title,
+                    panel.kind,
+                    panel.spec_version,
+                    panel.spec_json,
+                    panel.created_at,
+                    now,
+                ],
             )
             ids.insert(len(ids) if position is None else max(0, min(position, len(ids))), panel_id)
             self._renumber(dashboard_id, ids)
             self._renumber(panel.dashboard_id, [p.panel_id for p in self.list_panels(panel.dashboard_id)])
-            self._con.execute("UPDATE dashboards SET updated_at = ? WHERE dashboard_id IN (?, ?)", [now, dashboard_id, panel.dashboard_id])
+            self._con.execute(
+                "UPDATE dashboards SET updated_at = ? WHERE dashboard_id IN (?, ?)",
+                [now, dashboard_id, panel.dashboard_id],
+            )
 
         self._tx(_do)
         return self._require_panel(panel_id)
@@ -397,10 +449,21 @@ class DashboardStore:
 
         def _do() -> str:
             ids = [p.panel_id for p in self.list_panels(panel.dashboard_id)]
-            pid = self._insert_panel(panel.dashboard_id, len(ids), panel.w, panel.h, panel.title, panel.kind, panel.spec_version, panel.spec_json)
+            pid = self._insert_panel(
+                panel.dashboard_id,
+                len(ids),
+                panel.w,
+                panel.h,
+                panel.title,
+                panel.kind,
+                panel.spec_version,
+                panel.spec_json,
+            )
             ids.insert(ids.index(panel_id) + 1, pid)
             self._renumber(panel.dashboard_id, ids)
-            self._con.execute("UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [_now(), panel.dashboard_id])
+            self._con.execute(
+                "UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [_now(), panel.dashboard_id]
+            )
             return pid
 
         return self._require_panel(self._tx(_do))
@@ -411,7 +474,9 @@ class DashboardStore:
         def _do() -> None:
             self._con.execute("DELETE FROM dashboard_panels WHERE panel_id = ?", [panel_id])
             self._renumber(panel.dashboard_id, [p.panel_id for p in self.list_panels(panel.dashboard_id)])
-            self._con.execute("UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [_now(), panel.dashboard_id])
+            self._con.execute(
+                "UPDATE dashboards SET updated_at = ? WHERE dashboard_id = ?", [_now(), panel.dashboard_id]
+            )
 
         self._tx(_do)
 

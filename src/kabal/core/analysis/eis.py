@@ -336,6 +336,7 @@ def derive_eis_spectrum_labels(
 
     return result
 
+
 def half_cycle_end_times(timeseries: Any) -> list[tuple[float, str, int]]:
     """``(end_time_s, "charge" | "discharge", cycle)`` of every constant-current half-cycle.
 

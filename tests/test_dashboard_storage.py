@@ -23,7 +23,9 @@ from kabal.storage.schema import CURRENT_SCHEMA_VERSION
 def _pks(con) -> dict[str, list[str]]:
     return {
         r[0]: list(r[2])
-        for r in con.execute("SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints()").fetchall()
+        for r in con.execute(
+            "SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints()"
+        ).fetchall()
         if r[1] == "PRIMARY KEY"
     }
 
@@ -35,7 +37,19 @@ def test_schema_is_v10_and_new_database_has_both_tables(tmp_path: Path) -> None:
         d = {r[0]: r[1] for r in db.connection.execute("DESCRIBE dashboards").fetchall()}
         p = {r[0]: r[1] for r in db.connection.execute("DESCRIBE dashboard_panels").fetchall()}
         assert set(d) == {"dashboard_id", "name", "description", "columns", "sort_order", "created_at", "updated_at"}
-        assert set(p) == {"panel_id", "dashboard_id", "position", "w", "h", "title", "kind", "spec_version", "spec_json", "created_at", "updated_at"}
+        assert set(p) == {
+            "panel_id",
+            "dashboard_id",
+            "position",
+            "w",
+            "h",
+            "title",
+            "kind",
+            "spec_version",
+            "spec_json",
+            "created_at",
+            "updated_at",
+        }
         pks = _pks(db.connection)
         assert pks["dashboards"] == ["dashboard_id"] and pks["dashboard_panels"] == ["panel_id"]
         idx = [r[0] for r in db.connection.execute("SELECT index_name FROM duckdb_indexes()").fetchall()]
@@ -64,7 +78,10 @@ def test_migration_v9_to_v10_backs_up_and_adds_the_tables(tmp_path: Path) -> Non
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         pks = _pks(db.connection)
         assert "dashboards" in pks and "dashboard_panels" in pks
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == CURRENT_SCHEMA_VERSION
+        assert (
+            int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0])
+            == CURRENT_SCHEMA_VERSION
+        )
         store = DashboardStore(CatalogManager(db))
         assert store.list_dashboards() == []  # usable straight after the migration
         store.create_dashboard("After migration")
@@ -86,7 +103,10 @@ def test_migration_chain_from_v8_reaches_the_current_version(tmp_path: Path) -> 
     db = ProjectDatabase.open(path)
     try:
         assert {"drt_track_names", "dashboards", "dashboard_panels"} <= set(_pks(db.connection))
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == CURRENT_SCHEMA_VERSION
+        assert (
+            int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0])
+            == CURRENT_SCHEMA_VERSION
+        )
     finally:
         db.close()
 
@@ -127,8 +147,15 @@ def test_create_list_rename_and_name_rules(project) -> None:
     _db, _cat, store = project
     a = store.create_dashboard("V2S3 cathodes")
     b = store.create_dashboard("  DRT   evolution ZQ6 ", columns=3)
-    assert [d.name for d in store.list_dashboards()] == ["V2S3 cathodes", "DRT evolution ZQ6"]  # spaces normalised, creation order
-    assert (a.columns, b.columns, a.panel_count) == (2, 3, 0) and a.dashboard_id.startswith("DASH-") and a.dashboard_id != b.dashboard_id
+    assert [d.name for d in store.list_dashboards()] == [
+        "V2S3 cathodes",
+        "DRT evolution ZQ6",
+    ]  # spaces normalised, creation order
+    assert (
+        (a.columns, b.columns, a.panel_count) == (2, 3, 0)
+        and a.dashboard_id.startswith("DASH-")
+        and a.dashboard_id != b.dashboard_id
+    )
     for bad in ("", "   ", "x" * (NAME_MAX_LEN + 1)):
         with pytest.raises(DashboardError):
             store.create_dashboard(bad)
@@ -138,7 +165,9 @@ def test_create_list_rename_and_name_rules(project) -> None:
         store.create_dashboard("Four", columns=4)
     renamed = store.rename_dashboard(a.dashboard_id, "V2S3 cathodes (final)")
     assert renamed.name == "V2S3 cathodes (final)" and renamed.updated_at >= a.updated_at
-    assert store.rename_dashboard(a.dashboard_id, "v2s3 cathodes (FINAL)").name == "v2s3 cathodes (FINAL)"  # own name: allowed
+    assert (
+        store.rename_dashboard(a.dashboard_id, "v2s3 cathodes (FINAL)").name == "v2s3 cathodes (FINAL)"
+    )  # own name: allowed
     with pytest.raises(DashboardError):
         store.rename_dashboard(b.dashboard_id, "V2S3 cathodes (final)")
     with pytest.raises(DashboardError, match="no longer exists"):
@@ -174,7 +203,10 @@ def test_duplicate_dashboard_copies_panels_with_new_ids(project) -> None:
     copy2 = store.duplicate_dashboard(a.dashboard_id)
     assert (copy1.name, copy2.name) == ("Base (copy)", "Base (copy 2)") and copy1.columns == 3
     panels = store.list_panels(copy1.dashboard_id)
-    assert [(p.kind, p.w, p.h, p.title, p.position) for p in panels] == [("dqdv", 2, 2, "Wide one", 0), ("retention", 1, 1, None, 1)]
+    assert [(p.kind, p.w, p.h, p.title, p.position) for p in panels] == [
+        ("dqdv", 2, 2, "Wide one", 0),
+        ("retention", 1, 1, None, 1),
+    ]
     assert [p.spec_json for p in panels] == [p1.spec_json, p2.spec_json]
     assert {p.panel_id for p in panels}.isdisjoint({p1.panel_id, p2.panel_id})
     assert store.duplicate_dashboard(a.dashboard_id, name="Named copy").name == "Named copy"
@@ -247,7 +279,9 @@ def test_move_panel_within_and_between_dashboards(project) -> None:
     assert [x.panel_id for x in store.move_panel(p[2].panel_id, 0)] == [p[2].panel_id, p[0].panel_id, p[1].panel_id]
     assert [x.position for x in store.list_panels(a.dashboard_id)] == [0, 1, 2]
     assert store.move_panel(p[2].panel_id, 99)[-1].panel_id == p[2].panel_id
-    wide = store.move_panel_to_dashboard(p[1].panel_id, b.dashboard_id)  # 3 cells wide into a 2-column dashboard: narrowed
+    wide = store.move_panel_to_dashboard(
+        p[1].panel_id, b.dashboard_id
+    )  # 3 cells wide into a 2-column dashboard: narrowed
     assert (wide.dashboard_id, wide.w, wide.position) == (b.dashboard_id, 2, 0)
     assert [x.panel_id for x in store.list_panels(a.dashboard_id)] == [p[0].panel_id, p[2].panel_id]
     assert [x.position for x in store.list_panels(a.dashboard_id)] == [0, 1]
@@ -260,7 +294,12 @@ def test_duplicate_and_remove_panel_renumber(project) -> None:
     d = store.create_dashboard("D")
     p = [store.add_panel(d.dashboard_id, _spec("profile")) for _ in range(3)]
     dup = store.duplicate_panel(p[0].panel_id)
-    assert [x.panel_id for x in store.list_panels(d.dashboard_id)] == [p[0].panel_id, dup.panel_id, p[1].panel_id, p[2].panel_id]
+    assert [x.panel_id for x in store.list_panels(d.dashboard_id)] == [
+        p[0].panel_id,
+        dup.panel_id,
+        p[1].panel_id,
+        p[2].panel_id,
+    ]
     assert dup.spec_json == p[0].spec_json and dup.panel_id != p[0].panel_id
     store.remove_panel(p[1].panel_id)
     assert [x.position for x in store.list_panels(d.dashboard_id)] == [0, 1, 2]
@@ -310,7 +349,9 @@ def test_recipe_lookup_ignores_provenance_title_and_names(project) -> None:
                            "experiments": (ps.ExperimentRef("EXP-0001", "renamed"),)})  # fmt: skip
     hits = store.find_panels_with_recipe(again)
     assert [(h[0].name, h[1].kind) for h in hits] == [("D", "dqdv")]
-    changed = ps.PlotSpec(**{**spec.__dict__, "display": {**spec.display, "show_peaks": not spec.display["show_peaks"]}})
+    changed = ps.PlotSpec(
+        **{**spec.__dict__, "display": {**spec.display, "show_peaks": not spec.display["show_peaks"]}}
+    )
     assert store.find_panels_with_recipe(changed) == []
     assert len(store.panels_using_experiment("EXP-0002")) == 1 and store.panels_using_experiment("EXP-9") == []
 
@@ -323,7 +364,10 @@ def test_unreadable_stored_spec_is_reported_not_fatal(project) -> None:
     store._con.execute("UPDATE dashboard_panels SET spec_json = '{broken' WHERE panel_id = ?", [bad.panel_id])
     result = store.get_panel(bad.panel_id).load_spec()  # type: ignore[union-attr]
     assert result.spec is None and result.issues[0].code == "invalid_json"
-    assert store.find_panels_with_recipe(_spec()) and store.panels_using_experiment("EXP-0001")[0].panel_id == good.panel_id
+    assert (
+        store.find_panels_with_recipe(_spec())
+        and store.panels_using_experiment("EXP-0001")[0].panel_id == good.panel_id
+    )
 
 
 def test_deleting_an_experiment_keeps_its_panels(project) -> None:
@@ -335,7 +379,10 @@ def test_deleting_an_experiment_keeps_its_panels(project) -> None:
     spec = panel.load_spec().spec
     assert spec is not None
     issues = ps.validate_against(spec, lambda eid: catalog.get_experiment(eid) is not None)
-    assert [i.code for i in issues] == ["missing_experiment", "all_experiments_missing"]  # the panel shows a placeholder
+    assert [i.code for i in issues] == [
+        "missing_experiment",
+        "all_experiments_missing",
+    ]  # the panel shows a placeholder
 
 
 # ------------------------------------------------------------------------------------------- Compact, copy and persistence
@@ -347,17 +394,24 @@ def test_compact_keeps_dashboards_byte_for_byte_and_constraints(project) -> None
     store.add_panel(d.dashboard_id, _spec("dqdv", "EXP-0001", "EXP-0002", title="Título"), w=2, h=2)
     store.add_panel(d.dashboard_id, _spec("drt_tracking", "EXP-0001"))
     store.set_last_dashboard_id(d.dashboard_id)
-    before = [(p.panel_id, p.position, p.w, p.h, p.title, p.kind, p.spec_version, p.spec_json, p.created_at, p.updated_at) for p in store.list_panels(d.dashboard_id)]
+    before = [
+        (p.panel_id, p.position, p.w, p.h, p.title, p.kind, p.spec_version, p.spec_json, p.created_at, p.updated_at)
+        for p in store.list_panels(d.dashboard_id)
+    ]
     info = store.get_dashboard(d.dashboard_id)
     db.compact()
-    after = [(p.panel_id, p.position, p.w, p.h, p.title, p.kind, p.spec_version, p.spec_json, p.created_at, p.updated_at) for p in store.list_panels(d.dashboard_id)]
+    after = [
+        (p.panel_id, p.position, p.w, p.h, p.title, p.kind, p.spec_version, p.spec_json, p.created_at, p.updated_at)
+        for p in store.list_panels(d.dashboard_id)
+    ]
     assert after == before and store.get_dashboard(d.dashboard_id) == info
     assert store.get_last_dashboard_id() == d.dashboard_id
     pks = _pks(db.connection)
     assert pks["dashboards"] == ["dashboard_id"] and pks["dashboard_panels"] == ["panel_id"]
     with pytest.raises(duckdb.ConstraintException):
         db.connection.execute(
-            "INSERT INTO dashboard_panels VALUES (?, 'x', 0, 1, 1, NULL, 'profile', 1, '{}', 'now', 'now')", [before[0][0]]
+            "INSERT INTO dashboard_panels VALUES (?, 'x', 0, 1, 1, NULL, 'profile', 1, '{}', 'now', 'now')",
+            [before[0][0]],
         )
     idx = [r[0] for r in db.connection.execute("SELECT index_name FROM duckdb_indexes()").fetchall()]
     assert "idx_dashboard_panels_dashboard_id" in idx

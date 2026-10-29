@@ -36,7 +36,14 @@ from tests.xrd_fixtures import synthetic_pattern
 pytestmark = [pytest.mark.visual]
 
 CU = Wavelength.from_radiation("Cu", "file")
-CARD_TITLES = ["Voltage profile", "dQ/dV", "Capacity & efficiency", "Retention vs cycle 1", "Electrochemical Impedance (EIS)", "X-ray diffraction (XRD)"]
+CARD_TITLES = [
+    "Voltage profile",
+    "dQ/dV",
+    "Capacity & efficiency",
+    "Retention vs cycle 1",
+    "Electrochemical Impedance (EIS)",
+    "X-ray diffraction (XRD)",
+]
 
 
 def _cycling(cat: CatalogManager, exp: str, ds: str, name: str, with_eis: bool = False) -> None:
@@ -44,7 +51,16 @@ def _cycling(cat: CatalogManager, exp: str, ds: str, name: str, with_eis: bool =
         "INSERT INTO datasets (dataset_id, name, source_filename, technique, header_extra_json, tags, created_at, updated_at) "
         "VALUES (?, ?, 'c.mpr', 'cycling', '{}', 'user', '2026-01-01', '2026-01-01')", [ds, ds],
     )  # fmt: skip
-    cat.create_experiment(experiment_id=exp, name=name, batch="B21", cell_id=name.split()[0] + "1", active_mass_g=0.005, active_mass_confirmed=True, area_cm2=1.0, area_confirmed=True)
+    cat.create_experiment(
+        experiment_id=exp,
+        name=name,
+        batch="B21",
+        cell_id=name.split()[0] + "1",
+        active_mass_g=0.005,
+        active_mass_confirmed=True,
+        area_cm2=1.0,
+        area_confirmed=True,
+    )
     cat.link_dataset_to_experiment(exp, ds, sequence_order=1)
     t = np.arange(0, 7201, 60.0)
     cat.store_timeseries(ds, pd.DataFrame({"time_s": t, "voltage_V": 2.0 + 2.0 * t / 7200.0, "current_A": 1e-3, "capacity_Ah": 1e-3 * t / 3600.0,
@@ -65,9 +81,19 @@ def _cycling(cat: CatalogManager, exp: str, ds: str, name: str, with_eis: bool =
 
 
 def _xrd_scan(name: str, pos: float, seed: int, e: float | None = None, **kw: object) -> tuple[ParsedScan, dict]:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
-    parsed = ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=CU, format="ascii", source_filename=f"{name}.xy", file_hash=f"ux{seed}")
+    parsed = ParsedScan(
+        name=name,
+        two_theta=x,
+        intensity=counts,
+        wavelength=CU,
+        format="ascii",
+        source_filename=f"{name}.xy",
+        file_hash=f"ux{seed}",
+    )
     return parsed, {"potential_V": e, **kw}
 
 
@@ -104,7 +130,11 @@ def _open_row(page: Page, text: str) -> None:
 
 def _visible_cards(page: Page) -> list[str]:
     """Titles of the plot cards that are really displayed (a hidden card has no layout box)."""
-    return [t for t in CARD_TITLES if any(loc.is_visible() for loc in page.locator(".kabal-plot-card-title", has_text=t).all())]
+    return [
+        t
+        for t in CARD_TITLES
+        if any(loc.is_visible() for loc in page.locator(".kabal-plot-card-title", has_text=t).all())
+    ]
 
 
 def test_visual_cards_follow_the_current_experiment(page: Page, ux_server: str) -> None:
@@ -135,7 +165,9 @@ def test_visual_cards_follow_the_current_experiment(page: Page, ux_server: str) 
 
 
 def _tick(page: Page, text: str) -> None:
-    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text=text).first.locator(".kabal-exp-checkbox input").first.check()
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text=text).first.locator(
+        ".kabal-exp-checkbox input"
+    ).first.check()
     visual_wait.idle(page)
 
 
@@ -151,7 +183,9 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     texts = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     assert texts == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "Nyquist", "Bode", "DRT", "XRD"], texts  # B1
     page.screenshot(path=str(ARTIFACTS / "xrd_ux_compare_buttons.png"), full_page=True)
-    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text="AAA1").first.locator(".kabal-exp-checkbox input").first.uncheck()
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text="AAA1").first.locator(
+        ".kabal-exp-checkbox input"
+    ).first.uncheck()
     visual_wait.idle(page)
     texts = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     assert texts == ["XRD"], texts  # only an XRD experiment is compared: only its button
@@ -160,20 +194,37 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     visual_wait.idle(page)
     views = page.locator(".kabal-xrd-view-select select option").all_inner_texts()
-    assert views == ["Cascade", "Overlay", "vs state of charge", "Heatmap vs potential", "Difference", "Phase evolution"], views  # B2
+    assert views == [
+        "Cascade",
+        "Overlay",
+        "vs state of charge",
+        "Heatmap vs potential",
+        "Difference",
+        "Phase evolution",
+    ], views  # B2
     # B3: one row for the experiment: its label above one full-width dropdown, aligned; saved patterns are offered by name
     rows = page.locator(".kabal-xrd-cmp-pattern-row")
     assert rows.count() == 1
-    assert [t.strip() for t in rows.first.locator("select option").all_inner_texts()][:2] == ["Active processing", "Raw (as measured)"]
+    assert [t.strip() for t in rows.first.locator("select option").all_inner_texts()][:2] == [
+        "Active processing",
+        "Raw (as measured)",
+    ]
     label_box = rows.first.locator(".kabal-xrd-cmp-pattern-label").bounding_box()
     sel_box = rows.first.locator("select").bounding_box()
-    assert label_box is not None and sel_box is not None and label_box["y"] + label_box["height"] <= sel_box["y"] + 2 and abs(label_box["x"] - sel_box["x"]) < 12
+    assert (
+        label_box is not None
+        and sel_box is not None
+        and label_box["y"] + label_box["height"] <= sel_box["y"] + 2
+        and abs(label_box["x"] - sel_box["x"]) < 12
+    )
     label_text = _deep_text(page, ".kabal-xrd-cmp-pattern-label")
     assert "BBB1" in label_text and "…" not in label_text, label_text  # the experiment name is readable, not cut
     visual_wait.open_section(page, "kabal-xrd-cmp-sec-axis")
     win = page.locator(".kabal-xrd-win-nav").first.bounding_box()
     panel = page.locator(".kabal-xrd-compare-controls").first.bounding_box()
-    assert win is not None and panel is not None and win["x"] + win["width"] <= panel["x"] + panel["width"] + 1  # the window navigator fits its panel
+    assert (
+        win is not None and panel is not None and win["x"] + win["width"] <= panel["x"] + panel["width"] + 1
+    )  # the window navigator fits its panel
     # B4: the phase picker has a search and a list; a ticked phase shows its colour and name
     visual_wait.open_section(page, "kabal-xrd-cmp-sec-refs")
     page.locator(".kabal-xrd-cmp-ref-search input").first.fill("si")
@@ -196,7 +247,9 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     _no_page_scroll(page)
 
 
-def test_visual_workspace_save_processed_pattern_holder_background_stars_and_dashboard_recipe(page: Page, ux_server: str, tmp_path: Path) -> None:
+def test_visual_workspace_save_processed_pattern_holder_background_stars_and_dashboard_recipe(
+    page: Page, ux_server: str, tmp_path: Path
+) -> None:
     from kabal.core.xrd.processing import (
         ProcessingParams,  # noqa: F401  (documents what the test saves)
     )
@@ -218,7 +271,9 @@ def test_visual_workspace_save_processed_pattern_holder_background_stars_and_das
     visual_wait.idle(page, start_timeout_ms=500)
     # C3: only scans tagged as background are offered (none here: only "None")
     visual_wait.open_section(page, "kabal-xrd-sec-instrument")
-    assert [t.strip() for t in page.locator(".kabal-xrd-sec-instrument select option").all_inner_texts()][:1] == ["None"]
+    assert [t.strip() for t in page.locator(".kabal-xrd-sec-instrument select option").all_inner_texts()][:1] == [
+        "None"
+    ]
     assert page.locator(".kabal-xrd-sec-instrument select option").count() == 1
     assert "No scan is tagged" in _deep_text(page, ".kabal-xrd-bg-note")
     # C1: one baseline section; choosing SNIP previews it live

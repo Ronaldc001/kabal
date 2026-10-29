@@ -44,7 +44,9 @@ def test_cached_equals_uncached_and_hits_the_second_time() -> None:
     ref = compute_cycle_summary(df, first_half_cycle="discharge", mode="nominal")
     h0, m0 = _SUMMARY_MEMO.hits, _SUMMARY_MEMO.misses
     first = compute_cycle_summary_cached(df, first_half_cycle="discharge", mode="nominal")
-    second = compute_cycle_summary_cached(df.copy(), first_half_cycle="discharge", mode="nominal")  # an equal frame, another object
+    second = compute_cycle_summary_cached(
+        df.copy(), first_half_cycle="discharge", mode="nominal"
+    )  # an equal frame, another object
     _same(ref, first)
     _same(ref, second)
     assert (_SUMMARY_MEMO.misses - m0, _SUMMARY_MEMO.hits - h0) == (1, 1)
@@ -76,7 +78,10 @@ def test_one_changed_value_changes_the_fingerprint() -> None:
     df2.loc[17, "voltage_V"] += 1e-9
     df3 = df.copy()
     df3.loc[5, "step_type"] = "rest"
-    assert len({f0, frame_fingerprint(df2, cols), frame_fingerprint(df3, cols), frame_fingerprint(df.iloc[:-1], cols)}) == 4
+    assert (
+        len({f0, frame_fingerprint(df2, cols), frame_fingerprint(df3, cols), frame_fingerprint(df.iloc[:-1], cols)})
+        == 4
+    )
     assert frame_fingerprint(df, [*cols, "missing"]) != f0
 
 

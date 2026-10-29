@@ -66,9 +66,16 @@ def figure_canon(fig: Any) -> dict[str, Any]:
     traces = []
     for tr in fig.data:
         d = tr.to_plotly_json()
-        traces.append({k: (canon(v) if isinstance(v, (np.ndarray, list, tuple)) else repr(v)) for k, v in sorted(d.items())})
+        traces.append(
+            {k: (canon(v) if isinstance(v, (np.ndarray, list, tuple)) else repr(v)) for k, v in sorted(d.items())}
+        )
     layout = json.loads(fig.layout.to_json())
-    return {"json": sha(text.encode()), "n_traces": len(fig.data), "traces": traces, "layout": {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in layout.items()}}
+    return {
+        "json": sha(text.encode()),
+        "n_traces": len(fig.data),
+        "traces": traces,
+        "layout": {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in layout.items()},
+    }
 
 
 def diff(a: Any, b: Any, path: str = "") -> list[str]:

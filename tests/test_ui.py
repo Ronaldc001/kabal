@@ -110,7 +110,6 @@ def test_ses08_active_mass_and_area_display(tmp_path: Path):
     db.close()
 
 
-
 # =========================================================================
 # 2. No Values from Filenames other than Batch & Cell ID (Correction 2)
 # =========================================================================
@@ -196,7 +195,7 @@ def test_dialog_cancelling_returns_cleanly():
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value.returncode = 0
-        mock_run.return_value.stdout = '[]\n'
+        mock_run.return_value.stdout = "[]\n"
         res = _run_tkinter_dialog_subprocess("open_files", {})
         assert res == []
 
@@ -792,7 +791,6 @@ def test_metadata_tab_is_first_tab_and_contains_required_fields(tmp_path: Path):
     app.db.close()
 
 
-
 def test_data_tab_stacked_layout_no_overlap(tmp_path: Path):
     """Verify bug fix 3: Data tab sections stack cleanly inside cards without overlapping."""
     db_file = tmp_path / "data_tab_layout.batdb"
@@ -920,7 +918,6 @@ def test_replace_file_preserves_confirmed_metadata(tmp_path: Path):
     assert updated_meta.area_cm2 == pytest.approx(0.85)
     assert updated_meta.theoretical_capacity_mAh_g == pytest.approx(180.0)
 
-
     # Assert new raw file is stored in raw_files table
     raw_row = app.db.connection.execute(
         "SELECT filename, filesize_bytes FROM raw_files WHERE filename = ?", ["replacement_file_C10.mpt"]
@@ -1007,6 +1004,7 @@ def test_modal_container_and_import_dialog_dimensions(tmp_path: Path):
     app.import_dialog.open_for_files([f])
     assert app.import_dialog.modal.visible is True
     assert app.import_dialog._dialog_body.styles.get("overflow-y") == "auto"
+
 
 def test_import_dialog_review_stage_cross_import_duplicate_check(tmp_path: Path):
     """Verify cross-import duplicate check in the Import Review dialog."""

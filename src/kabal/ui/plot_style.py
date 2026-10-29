@@ -66,9 +66,9 @@ MINOR_TICK_IN = 3
 
 # Screen vs publication export styling (Phase 8e)
 EXPORT_LINE_WIDTH = 1.5
-EXPORT_AXIS_FONT_PX = 16.0   # 12 pt at 96 DPI
+EXPORT_AXIS_FONT_PX = 16.0  # 12 pt at 96 DPI
 EXPORT_TICK_FONT_PX = 13.33  # 10 pt at 96 DPI
-EXPORT_LEGEND_FONT_PX = 12.0 # 9 pt
+EXPORT_LEGEND_FONT_PX = 12.0  # 9 pt
 EXPORT_TITLE_FONT_PX = 16.0  # 12 pt
 EXPORT_TICK_LEN = 5
 EXPORT_TICK_WIDTH = 1.0
@@ -90,8 +90,7 @@ DISCHARGE_LINE_DASH: str | list[int] = [5, 4]
 # Prevents high-cycle traces from rendering as pale yellow on white background
 VIRIDIS_TRUNCATED: list[str] = list(viridis(256)[:230])
 PLOTLY_VIRIDIS_TRUNCATED: list[list[float | str]] = [
-    [i / (len(VIRIDIS_TRUNCATED) - 1), col]
-    for i, col in enumerate(VIRIDIS_TRUNCATED)
+    [i / (len(VIRIDIS_TRUNCATED) - 1), col] for i, col in enumerate(VIRIDIS_TRUNCATED)
 ]
 
 
@@ -198,10 +197,7 @@ def apply_publication_theme(
     # 3. Mirrored axes (full box enclosing the plot area)
     if mirrored_axes:
         # Check if already added to avoid duplicate axes on re-runs
-        has_top_mirror = any(
-            isinstance(a, LinearAxis) and getattr(a, "name", "") == "mirror_top"
-            for a in fig.above
-        )
+        has_top_mirror = any(isinstance(a, LinearAxis) and getattr(a, "name", "") == "mirror_top" for a in fig.above)
         if not has_top_mirror:
             top_axis = LinearAxis(
                 name="mirror_top",
@@ -221,8 +217,7 @@ def apply_publication_theme(
             fig.add_layout(top_axis, "above")
 
         has_right_mirror = any(
-            isinstance(a, LinearAxis) and getattr(a, "name", "") == "mirror_right"
-            for a in fig.right
+            isinstance(a, LinearAxis) and getattr(a, "name", "") == "mirror_right" for a in fig.right
         )
         if not has_right_mirror:
             right_axis = LinearAxis(
@@ -442,7 +437,9 @@ def choose_legend_placement(
         axes = [(traces_pts, y0, y_span, False)]
         if traces_pts_y2 and y2_range is not None:
             y2_0, y2_1 = min(y2_range[0], y2_range[1]), max(y2_range[0], y2_range[1])
-            axes.append((traces_pts_y2, y2_0, max(1e-9, y2_1 - y2_0), True))  # out-of-range points are drawn at the axis edge
+            axes.append(
+                (traces_pts_y2, y2_0, max(1e-9, y2_1 - y2_0), True)
+            )  # out-of-range points are drawn at the axis edge
         for pts, ax_y0, ax_span, clip in axes:
             for x_arr, y_arr in pts:
                 if len(x_arr) > 0 and len(y_arr) > 0:
@@ -574,7 +571,9 @@ def build_profile_figure(
 
     # Axis titles
     if mode == "specific":
-        x_title = f"Specific Capacity (mAh/g [ref: {reference_label}])" if reference_label else "Specific Capacity (mAh/g)"
+        x_title = (
+            f"Specific Capacity (mAh/g [ref: {reference_label}])" if reference_label else "Specific Capacity (mAh/g)"
+        )
     elif mode == "areal":
         x_title = "Areal Capacity (mAh/cm²)"
     else:
@@ -659,12 +658,18 @@ def build_profile_figure(
         for t in traces:
             color = get_cycle_color(t.cycle, min_c, max_c)
             dash_style = "solid" if t.direction == "charge" else "dash"
-            custom_data = np.column_stack([
-                np.full(len(t.voltage_V), t.display_name),
-                np.full(len(t.voltage_V), t.cycle),
-                np.full(len(t.voltage_V), t.direction),
-                np.full(len(t.voltage_V), unit_str),
-            ]) if len(t.voltage_V) > 0 else None
+            custom_data = (
+                np.column_stack(
+                    [
+                        np.full(len(t.voltage_V), t.display_name),
+                        np.full(len(t.voltage_V), t.cycle),
+                        np.full(len(t.voltage_V), t.direction),
+                        np.full(len(t.voltage_V), unit_str),
+                    ]
+                )
+                if len(t.voltage_V) > 0
+                else None
+            )
 
             fig.add_trace(
                 scatter_cls(
@@ -724,7 +729,11 @@ def build_profile_figure(
         # If comparison_info provided, use its sequence to preserve stable colors
         if comparison_info:
             exp_order = [str(info.get("experiment_id", "")) for info in comparison_info]
-            exp_name_map = {str(info.get("experiment_id", "")): str(info.get("display_name", "")) for info in comparison_info if info.get("display_name")}
+            exp_name_map = {
+                str(info.get("experiment_id", "")): str(info.get("display_name", ""))
+                for info in comparison_info
+                if info.get("display_name")
+            }
         else:
             exp_order = list(dict.fromkeys(t.experiment_id for t in traces))
             exp_name_map = {}
@@ -738,12 +747,18 @@ def build_profile_figure(
 
             exp_display = exp_name_map.get(t.experiment_id) or t.display_name
 
-            custom_data = np.column_stack([
-                np.full(len(t.voltage_V), exp_display),
-                np.full(len(t.voltage_V), t.cycle),
-                np.full(len(t.voltage_V), t.direction),
-                np.full(len(t.voltage_V), unit_str),
-            ]) if len(t.voltage_V) > 0 else None
+            custom_data = (
+                np.column_stack(
+                    [
+                        np.full(len(t.voltage_V), exp_display),
+                        np.full(len(t.voltage_V), t.cycle),
+                        np.full(len(t.voltage_V), t.direction),
+                        np.full(len(t.voltage_V), unit_str),
+                    ]
+                )
+                if len(t.voltage_V) > 0
+                else None
+            )
 
             fig.add_trace(
                 scatter_cls(
@@ -784,7 +799,9 @@ def build_profile_figure(
                         )
                     )
                 else:
-                    missing_name = f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
+                    missing_name = (
+                        f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
+                    )
                     fig.add_trace(
                         go.Scatter(
                             x=[None],
@@ -833,7 +850,9 @@ def build_profile_figure(
         "title": {
             "text": title or "",
             "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
-        } if title else None,
+        }
+        if title
+        else None,
         "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
         "showlegend": placement["showlegend"],
@@ -887,6 +906,7 @@ def build_profile_figure(
     )
 
     from kabal.logging import log_plotly_figure_metrics
+
     log_plotly_figure_metrics(fig, f"Voltage profile ({'single' if is_single_exp else 'multi'})")
 
     return fig
@@ -1082,12 +1102,14 @@ def build_dqdv_figure(
                 continue
             color = get_cycle_color(t.cycle, min_c, max_c)
             dash_style = "solid" if t.direction == "charge" else "dash"
-            custom_data = np.column_stack([
-                np.full(len(t.voltage_V), t.display_name),
-                np.full(len(t.voltage_V), t.cycle),
-                np.full(len(t.voltage_V), t.direction),
-                np.full(len(t.voltage_V), unit_str),
-            ])
+            custom_data = np.column_stack(
+                [
+                    np.full(len(t.voltage_V), t.display_name),
+                    np.full(len(t.voltage_V), t.cycle),
+                    np.full(len(t.voltage_V), t.direction),
+                    np.full(len(t.voltage_V), unit_str),
+                ]
+            )
 
             fig.add_trace(
                 scatter_cls(
@@ -1122,11 +1144,13 @@ def build_dqdv_figure(
                             "line": {"color": "#0f172a", "width": 1},
                         },
                         showlegend=False,
-                        customdata=np.column_stack([
-                            np.full(len(p_v), t.cycle),
-                            np.full(len(p_v), t.direction),
-                            np.full(len(p_v), unit_str),
-                        ]),
+                        customdata=np.column_stack(
+                            [
+                                np.full(len(p_v), t.cycle),
+                                np.full(len(p_v), t.direction),
+                                np.full(len(p_v), unit_str),
+                            ]
+                        ),
                         hovertemplate=(
                             "<b>Peak (Cycle %{customdata[0]} · %{customdata[1]})</b><br>"
                             "Voltage: %{x:.4f} V<br>"
@@ -1194,12 +1218,14 @@ def build_dqdv_figure(
                 seen_exp_legend.add(t.experiment_id)
 
             exp_display = exp_name_map.get(t.experiment_id) or t.display_name
-            custom_data = np.column_stack([
-                np.full(len(t.voltage_V), exp_display),
-                np.full(len(t.voltage_V), t.cycle),
-                np.full(len(t.voltage_V), t.direction),
-                np.full(len(t.voltage_V), unit_str),
-            ])
+            custom_data = np.column_stack(
+                [
+                    np.full(len(t.voltage_V), exp_display),
+                    np.full(len(t.voltage_V), t.cycle),
+                    np.full(len(t.voltage_V), t.direction),
+                    np.full(len(t.voltage_V), unit_str),
+                ]
+            )
 
             fig.add_trace(
                 scatter_cls(
@@ -1237,12 +1263,14 @@ def build_dqdv_figure(
                         },
                         legendgroup=t.experiment_id,
                         showlegend=False,
-                        customdata=np.column_stack([
-                            np.full(len(p_v), exp_display),
-                            np.full(len(p_v), t.cycle),
-                            np.full(len(p_v), t.direction),
-                            np.full(len(p_v), unit_str),
-                        ]),
+                        customdata=np.column_stack(
+                            [
+                                np.full(len(p_v), exp_display),
+                                np.full(len(p_v), t.cycle),
+                                np.full(len(p_v), t.direction),
+                                np.full(len(p_v), unit_str),
+                            ]
+                        ),
                         hovertemplate=(
                             "<b>Peak: %{customdata[0]} (Cycle %{customdata[1]} · %{customdata[2]})</b><br>"
                             "Voltage: %{x:.4f} V<br>"
@@ -1271,7 +1299,9 @@ def build_dqdv_figure(
                         )
                     )
                 else:
-                    missing_name = f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
+                    missing_name = (
+                        f"{dname} (no cycle {cycle_label})" if cycle_label else f"{dname} (no matching cycles)"
+                    )
                     fig.add_trace(
                         go.Scatter(
                             x=[None],
@@ -1320,7 +1350,9 @@ def build_dqdv_figure(
         "title": {
             "text": title or "",
             "font": {"family": PLOT_FONT_FAMILY, "size": title_font_px, "color": "#000000"},
-        } if title else None,
+        }
+        if title
+        else None,
         "margin": {"l": 65, "r": right_margin, "t": top_margin, "b": 55},
         "annotations": annotations,
         "showlegend": placement["showlegend"],
@@ -1374,6 +1406,7 @@ def build_dqdv_figure(
     )
 
     from kabal.logging import log_plotly_figure_metrics
+
     log_plotly_figure_metrics(fig, f"dQ/dV ({'single' if is_single_exp else 'multi'})")
 
     return fig
@@ -1552,16 +1585,14 @@ def build_efficiency_figure(
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
                         showlegend=not is_dashboard,
-                        hovertemplate=(
-                            f"<b>{exp_name}</b><br>"
-                            "Cycle %{x}<br>"
-                            "Retention: %{y:.2f} %<extra></extra>"
-                        ),
+                        hovertemplate=(f"<b>{exp_name}</b><br>Cycle %{{x}}<br>Retention: %{{y:.2f}} %<extra></extra>"),
                     )
                 )
 
             if show_incomplete_cycles and incomplete_rows:
-                inc_ret = [r for r in incomplete_rows if r.retention_pct is not None and not math.isnan(r.retention_pct)]
+                inc_ret = [
+                    r for r in incomplete_rows if r.retention_pct is not None and not math.isnan(r.retention_pct)
+                ]
                 if inc_ret:
                     xs_inc = [r.cycle for r in inc_ret]
                     ys_inc = [r.retention_pct for r in inc_ret]
@@ -1572,7 +1603,12 @@ def build_efficiency_figure(
                             y=ys_inc,
                             mode="markers",
                             name="Incomplete cycle",
-                            marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                            marker={
+                                "symbol": "x",
+                                "size": 8,
+                                "color": "#94a3b8",
+                                "line": {"width": 1.5, "color": "#94a3b8"},
+                            },
                             legendgroup=f"exp_{exp_id}",
                             showlegend=False,
                             hovertemplate=(
@@ -1681,17 +1717,13 @@ def build_efficiency_figure(
             all_caps.extend(
                 r.q_discharge_disp
                 for r in target_rows
-                if r.q_discharge_Ah > 1e-9
-                and r.q_discharge_disp is not None
-                and not math.isnan(r.q_discharge_disp)
+                if r.q_discharge_Ah > 1e-9 and r.q_discharge_disp is not None and not math.isnan(r.q_discharge_disp)
             )
         if cap_dir_clean in ("Charge", "Both"):
             all_caps.extend(
                 r.q_charge_disp
                 for r in target_rows
-                if r.q_charge_Ah > 1e-9
-                and r.q_charge_disp is not None
-                and not math.isnan(r.q_charge_disp)
+                if r.q_charge_Ah > 1e-9 and r.q_charge_disp is not None and not math.isnan(r.q_charge_disp)
             )
 
     finite_caps = [float(c) for c in all_caps if math.isfinite(c)]
@@ -1747,7 +1779,12 @@ def build_efficiency_figure(
                 x=[None],
                 y=[None],
                 mode="markers",
-                marker={"symbol": "circle-open", "size": 7, "color": "#475569", "line": {"width": 1.5, "color": "#475569"}},
+                marker={
+                    "symbol": "circle-open",
+                    "size": 7,
+                    "color": "#475569",
+                    "line": {"width": 1.5, "color": "#475569"},
+                },
                 name="Charge",
                 legendgroup="__style_charge",
                 showlegend=True,
@@ -1785,7 +1822,9 @@ def build_efficiency_figure(
 
     total_out_of_range_ce = 0
     all_cap_pts: list[tuple[Sequence[float], Sequence[float]]] = []
-    all_ce_pts: list[tuple[Sequence[float], Sequence[float]]] = []  # on the secondary axis: tested in its own coordinates
+    all_ce_pts: list[
+        tuple[Sequence[float], Sequence[float]]
+    ] = []  # on the secondary axis: tested in its own coordinates
 
     for exp_idx, (exp_id, exp_name, rows, _blocks) in enumerate(datasets_summary):
         col = get_dataset_color(exp_idx)
@@ -1851,7 +1890,11 @@ def build_efficiency_figure(
 
         # CE trace (diamonds on right axis y2 with clamping for out-of-range points)
         if show_ce:
-            ce_rows = [r for r in complete_rows if r.coulombic_efficiency_pct is not None and not math.isnan(r.coulombic_efficiency_pct)]
+            ce_rows = [
+                r
+                for r in complete_rows
+                if r.coulombic_efficiency_pct is not None and not math.isnan(r.coulombic_efficiency_pct)
+            ]
             if ce_rows:
                 ce_col = col
                 ce_min = y2_range[0] if not ce_autoscale else None
@@ -1869,7 +1912,6 @@ def build_efficiency_figure(
                 line_x: list[int] = []
                 line_y: list[float | None] = []
 
-
                 for r in ce_rows:
                     cyc = r.cycle
                     val = r.coulombic_efficiency_pct
@@ -1877,18 +1919,14 @@ def build_efficiency_figure(
                     if ce_min is not None and val < ce_min:
                         below_x.append(cyc)
                         below_y_clamped.append(ce_min)
-                        below_hover.append(
-                            f"<b>{exp_name}</b><br>Cycle {cyc}<br>CE: {val:.2f} %<extra></extra>"
-                        )
+                        below_hover.append(f"<b>{exp_name}</b><br>Cycle {cyc}<br>CE: {val:.2f} %<extra></extra>")
                         line_x.append(cyc)
                         line_y.append(None)
                         total_out_of_range_ce += 1
                     elif ce_max is not None and val > ce_max:
                         above_x.append(cyc)
                         above_y_clamped.append(ce_max)
-                        above_hover.append(
-                            f"<b>{exp_name}</b><br>Cycle {cyc}<br>CE: {val:.2f} %<extra></extra>"
-                        )
+                        above_hover.append(f"<b>{exp_name}</b><br>Cycle {cyc}<br>CE: {val:.2f} %<extra></extra>")
                         line_x.append(cyc)
                         line_y.append(None)
                         total_out_of_range_ce += 1
@@ -1931,11 +1969,7 @@ def build_efficiency_figure(
                             marker={"symbol": "diamond", "size": 7, "color": ce_col},
                             legendgroup=f"exp_{exp_id}",
                             showlegend=show_leg,
-                            hovertemplate=(
-                                f"<b>{exp_name}</b><br>"
-                                "Cycle %{x}<br>"
-                                "CE: %{y:.2f} %<extra></extra>"
-                            ),
+                            hovertemplate=(f"<b>{exp_name}</b><br>Cycle %{{x}}<br>CE: %{{y:.2f}} %<extra></extra>"),
                         )
                     )
 
@@ -1985,9 +2019,13 @@ def build_efficiency_figure(
         if show_incomplete_cycles and incomplete_rows:
             inc_cap_rows: list[tuple[int, float, str]] = []
             if cap_dir_clean in ("Discharge", "Both"):
-                inc_cap_rows.extend([(r.cycle, r.q_discharge_disp, "Discharge") for r in incomplete_rows if r.q_discharge_Ah > 1e-9])
+                inc_cap_rows.extend(
+                    [(r.cycle, r.q_discharge_disp, "Discharge") for r in incomplete_rows if r.q_discharge_Ah > 1e-9]
+                )
             if cap_dir_clean in ("Charge", "Both"):
-                inc_cap_rows.extend([(r.cycle, r.q_charge_disp, "Charge") for r in incomplete_rows if r.q_charge_Ah > 1e-9])
+                inc_cap_rows.extend(
+                    [(r.cycle, r.q_charge_disp, "Charge") for r in incomplete_rows if r.q_charge_Ah > 1e-9]
+                )
             if inc_cap_rows:
                 inc_x = [pt[0] for pt in inc_cap_rows]
                 inc_y = [pt[1] for pt in inc_cap_rows]
@@ -1998,7 +2036,12 @@ def build_efficiency_figure(
                         y=inc_y,
                         mode="markers",
                         name="Incomplete cycle",
-                        marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                        marker={
+                            "symbol": "x",
+                            "size": 8,
+                            "color": "#94a3b8",
+                            "line": {"width": 1.5, "color": "#94a3b8"},
+                        },
                         legendgroup=f"exp_{exp_id}",
                         showlegend=False,
                         hovertemplate=(
@@ -2125,6 +2168,7 @@ def build_efficiency_figure(
         )
 
     from kabal.logging import log_plotly_figure_metrics
+
     log_plotly_figure_metrics(fig, f"Efficiency/Retention ({view_type})")
 
     return fig
@@ -2224,8 +2268,7 @@ def build_nyquist_figure(
 
     scale_factor = float(area_cm2) if (normalize_area and area_cm2 and area_confirmed) else 1.0
     is_any_normalized = (scale_factor != 1.0) or any(
-        (normalize_area and bool(s.get("area_cm2")) and bool(s.get("area_confirmed")))
-        for s in spectra_data
+        (normalize_area and bool(s.get("area_cm2")) and bool(s.get("area_confirmed"))) for s in spectra_data
     )
     unit_str = "Ω·cm²" if is_any_normalized else "Ω"
     x_title = f"Z′ ({unit_str})"
@@ -2329,23 +2372,21 @@ def build_nyquist_figure(
             )
         )
 
-        processed_spectra.append({
-            "s_idx": s_idx,
-            "label": label,
-            "color": color,
-            "x_vals": x_vals,
-            "y_vals": y_vals,
-            "freq_vals": freq_vals,
-            "custom_data": custom_data,
-            "hovertemp": hovertemp,
-        })
+        processed_spectra.append(
+            {
+                "s_idx": s_idx,
+                "label": label,
+                "color": color,
+                "x_vals": x_vals,
+                "y_vals": y_vals,
+                "freq_vals": freq_vals,
+                "custom_data": custom_data,
+                "hovertemp": hovertemp,
+            }
+        )
 
     # Filter points for range calculation based on exclude_negative_z_re
-    valid_pts = [
-        (x, y)
-        for x, y in zip(all_x, all_y, strict=False)
-        if (not exclude_negative_z_re or x >= 0)
-    ]
+    valid_pts = [(x, y) for x, y in zip(all_x, all_y, strict=False) if (not exclude_negative_z_re or x >= 0)]
     if not valid_pts:
         valid_pts = list(zip(all_x, all_y, strict=False))
 
@@ -2452,9 +2493,13 @@ def build_nyquist_figure(
                     raw_items.append((pt_idx, float(meas_f), format_measured_freq(meas_f)))
             else:  # "Every decade" or "Custom"
                 if eff_marker_mode == "Every decade":
-                    target_freqs = parse_frequency_markers("every decade", f_min=float(np.min(f_v)), f_max=float(np.max(f_v)))
+                    target_freqs = parse_frequency_markers(
+                        "every decade", f_min=float(np.min(f_v)), f_max=float(np.max(f_v))
+                    )
                 else:
-                    target_freqs = parse_frequency_markers(custom_frequency_markers, f_min=float(np.min(f_v)), f_max=float(np.max(f_v)))
+                    target_freqs = parse_frequency_markers(
+                        custom_frequency_markers, f_min=float(np.min(f_v)), f_max=float(np.max(f_v))
+                    )
                 pts = find_nearest_freq_indices(f_v, target_freqs)
                 for pt_idx, meas_f, nom_f in pts:
                     raw_items.append((pt_idx, float(meas_f), format_nominal_freq(nom_f)))
@@ -2526,25 +2571,27 @@ def build_nyquist_figure(
                     b_top = pt_screen_y - text_h / 2.0
                     b_bottom = pt_screen_y + text_h / 2.0
 
-                all_candidates.append({
-                    "spec_idx": spec_idx,
-                    "pt_idx": pt_idx,
-                    "freq": freq_hz,
-                    "text": text_str,
-                    "px": px,
-                    "py": py,
-                    "xshift": xshift,
-                    "yshift": yshift,
-                    "xanchor": xanchor,
-                    "yanchor": yanchor,
-                    "b_left": b_left,
-                    "b_right": b_right,
-                    "b_top": b_top,
-                    "b_bottom": b_bottom,
-                    "c_color": c_color,
-                    "c_data": c_data,
-                    "h_temp": h_temp,
-                })
+                all_candidates.append(
+                    {
+                        "spec_idx": spec_idx,
+                        "pt_idx": pt_idx,
+                        "freq": freq_hz,
+                        "text": text_str,
+                        "px": px,
+                        "py": py,
+                        "xshift": xshift,
+                        "yshift": yshift,
+                        "xanchor": xanchor,
+                        "yanchor": yanchor,
+                        "b_left": b_left,
+                        "b_right": b_right,
+                        "b_top": b_top,
+                        "b_bottom": b_bottom,
+                        "c_color": c_color,
+                        "c_data": c_data,
+                        "h_temp": h_temp,
+                    }
+                )
 
         # Overlap collision avoidance across all shown spectra:
         # Processing in ascending frequency order ensures lower frequency is accepted first,
@@ -2709,12 +2756,14 @@ def build_nyquist_figure(
         "griddash": "dash",
     }
     if equal_axes:
-        y_axis_kwargs.update({
-            "scaleanchor": "x",
-            "scaleratio": 1,
-            "constrain": "range",
-            "constraintoward": "bottom",
-        })
+        y_axis_kwargs.update(
+            {
+                "scaleanchor": "x",
+                "scaleratio": 1,
+                "constrain": "range",
+                "constraintoward": "bottom",
+            }
+        )
     fig.update_yaxes(**y_axis_kwargs)
 
     from kabal.logging import log_plotly_figure_metrics
@@ -2779,8 +2828,7 @@ def build_bode_figure(
 
     scale_factor = float(area_cm2) if (normalize_area and area_cm2 and area_confirmed) else 1.0
     is_any_normalized = (scale_factor != 1.0) or any(
-        (normalize_area and bool(s.get("area_cm2")) and bool(s.get("area_confirmed")))
-        for s in spectra_data
+        (normalize_area and bool(s.get("area_cm2")) and bool(s.get("area_confirmed"))) for s in spectra_data
     )
     unit_str = "Ω·cm²" if is_any_normalized else "Ω"
 
@@ -2810,11 +2858,7 @@ def build_bode_figure(
         custom_data = list(zip(mod_vals, phase_vals, freq_str_list, strict=False))
 
         # Top subplot: |Z| vs frequency
-        hover_top = (
-            f"<b>{label}</b><br>"
-            + "f: %{customdata[2]}<br>"
-            + f"|Z|: %{{y:.3f}} {unit_str}<extra></extra>"
-        )
+        hover_top = f"<b>{label}</b><br>" + "f: %{customdata[2]}<br>" + f"|Z|: %{{y:.3f}} {unit_str}<extra></extra>"
         fig.add_trace(
             go.Scatter(
                 x=freq_vals,
@@ -2833,11 +2877,7 @@ def build_bode_figure(
         )
 
         # Bottom subplot: Phase vs frequency
-        hover_bot = (
-            f"<b>{label}</b><br>"
-            + "f: %{customdata[2]}<br>"
-            + "Phase: %{y:.2f}°<extra></extra>"
-        )
+        hover_bot = f"<b>{label}</b><br>" + "f: %{customdata[2]}<br>" + "Phase: %{y:.2f}°<extra></extra>"
         fig.add_trace(
             go.Scatter(
                 x=freq_vals,
@@ -2882,7 +2922,10 @@ def build_bode_figure(
 
     # Subplot 1 (Top: |Z|): Log scale Y, Log scale X
     fig.update_yaxes(
-        title={"text": f"|Z| ({unit_str})", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        title={
+            "text": f"|Z| ({unit_str})",
+            "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"},
+        },
         type="log",
         mirror=True,
         ticks="inside",
@@ -2933,7 +2976,10 @@ def build_bode_figure(
         col=1,
     )
     fig.update_xaxes(
-        title={"text": "Frequency (Hz)", "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"}},
+        title={
+            "text": "Frequency (Hz)",
+            "font": {"family": PLOT_FONT_FAMILY, "size": axis_font_px, "color": "#000000"},
+        },
         type="log",
         mirror=True,
         ticks="inside",
@@ -2954,6 +3000,3 @@ def build_bode_figure(
 
     log_plotly_figure_metrics(fig, "Bode Plot")
     return fig
-
-
-

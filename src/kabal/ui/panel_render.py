@@ -46,14 +46,31 @@ META_STAMP_FIELDS = (
 
 #: Names of the plot kinds in panel titles.
 KIND_LABELS = {
-    "profile": "Voltage profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention",
-    "nyquist": "Nyquist", "bode": "Bode", "kk": "Lin-KK residuals", "drt_overlay": "DRT",
-    "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
-    "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
-    "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking", "xrd_diff": "XRD difference", "xrd_phase_evol": "XRD phase evolution",
+    "profile": "Voltage profile",
+    "dqdv": "dQ/dV",
+    "capacity_ce": "Capacity & CE",
+    "retention": "Retention",
+    "nyquist": "Nyquist",
+    "bode": "Bode",
+    "kk": "Lin-KK residuals",
+    "drt_overlay": "DRT",
+    "drt_cascade": "DRT cascade",
+    "drt_heatmap": "DRT heatmap",
+    "drt_tracking": "DRT peak tracking",
+    "xrd_pattern": "XRD pattern",
+    "xrd_compare": "XRD comparison",
+    "xrd_cascade": "XRD cascade",
+    "xrd_operando": "XRD operando",
+    "xrd_peak_track": "XRD peak tracking",
+    "xrd_diff": "XRD difference",
+    "xrd_phase_evol": "XRD phase evolution",
 }
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
-_CYCLE_MODE_VIEW = {"all": "All", "one": "One", "pick": "Pick..."}  # the strings the Compare view uses in its keys and labels
+_CYCLE_MODE_VIEW = {
+    "all": "All",
+    "one": "One",
+    "pick": "Pick...",
+}  # the strings the Compare view uses in its keys and labels
 _DIRECTION_VIEW = {"both": "Both", "charge": "Charge", "discharge": "Discharge"}
 
 
@@ -87,7 +104,9 @@ class RenderResult:
     title: str = ""  # generated from the spec (the user's title overrides it in the panel)
     subtitle: str = ""  # one line saying what is shown: cycles, direction, units / spectra
     recipe: str = ""  # HTML of the ⓘ button: how the figure was computed (methods, values, pattern version, engine / parser versions)
-    compute: ComputeRequest | None = None  # set when the panel waits for a computation (never started by opening a dashboard)
+    compute: ComputeRequest | None = (
+        None  # set when the panel waits for a computation (never started by opening a dashboard)
+    )
 
 
 # --------------------------------------------------------------------------------------------------------------- titles
@@ -129,7 +148,13 @@ def auto_subtitle(spec: PlotSpec) -> str:
         flt = sp.filter.mode.replace("_", " ")
         if sp.filter.mode == "potential_window" and sp.filter.target_V is not None:
             flt += f" {sp.filter.target_V:g} ± {sp.filter.tol_V:g} V"
-        sel = "" if sp.select.mode == "all" else f" · spectrum {sp.select.one}" if sp.select.mode == "one" else f" · spectra {sp.select.pick}"
+        sel = (
+            ""
+            if sp.select.mode == "all"
+            else f" · spectrum {sp.select.one}"
+            if sp.select.mode == "one"
+            else f" · spectra {sp.select.pick}"
+        )
         return f"{flt}{sel}"
     units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
     return f"{cycles} · {spec.direction} · {units}"
@@ -158,11 +183,19 @@ def spec_recipe_html(spec: PlotSpec) -> str:
     if spec.analysis:
         parts.append(sect("Analysis settings", [f"{k}: {_plain(v)}" for k, v in sorted(spec.analysis.items())]))
     if spec.display:
-        parts.append(sect("Display settings", [f"{k}: {_plain(v)}" for k, v in sorted(spec.display.items()) if not isinstance(v, dict)]))
+        parts.append(
+            sect(
+                "Display settings",
+                [f"{k}: {_plain(v)}" for k, v in sorted(spec.display.items()) if not isinstance(v, dict)],
+            )
+        )
     if versions:
         parts.append(sect("Versions", versions))
-    return ("<div class='kabal-dash-recipe' style='font-size:12px; color:#334155; background:#f8fafc; border:1px solid #e8edf3; border-radius:6px; padding:6px 10px;'>"
-            + "".join(parts) + "</div>")
+    return (
+        "<div class='kabal-dash-recipe' style='font-size:12px; color:#334155; background:#f8fafc; border:1px solid #e8edf3; border-radius:6px; padding:6px 10px;'>"
+        + "".join(parts)
+        + "</div>"
+    )
 
 
 # ------------------------------------------------------------------------------------------------------------ provenance
@@ -211,7 +244,9 @@ def experiment_stamps(catalog: CatalogManager, experiment_ids: list[str]) -> dic
         dataset_ids = [str(m.get("dataset_id")) for m in catalog.get_experiment_members(eid) if m.get("dataset_id")]
         for ds_id in sorted(dataset_ids):
             ds = catalog.get_dataset(ds_id)
-            parts.append(f"{ds_id}:{(ds or {}).get('file_hash') or ''}:parser={_stored_version(ds)}:{_stored_data_fingerprint(catalog, ds_id)}")
+            parts.append(
+                f"{ds_id}:{(ds or {}).get('file_hash') or ''}:parser={_stored_version(ds)}:{_stored_data_fingerprint(catalog, ds_id)}"
+            )
         merged_id = exp.get("merged_dataset_id")
         if merged_id:
             parts.append(f"merged:{merged_id}:{_stored_data_fingerprint(catalog, str(merged_id))}")
@@ -235,13 +270,19 @@ def current_provenance(catalog: CatalogManager, experiment_ids: list[str]) -> di
 # -------------------------------------------------------------------------------------------------------------- rendering
 
 
-def render_record(spec_json: str, catalog: CatalogManager, *, title: str | None = None, is_dashboard: bool = True) -> RenderResult:
+def render_record(
+    spec_json: str, catalog: CatalogManager, *, title: str | None = None, is_dashboard: bool = True
+) -> RenderResult:
     """Parse a stored spec and render it. Never raises."""
     parsed = ps.parse(spec_json)
     if parsed.spec is None:
         kind = parsed.raw.get("kind") if isinstance(parsed.raw, dict) else None
         first = next((i for i in parsed.issues if i.level == "error"), None)
-        return RenderResult(kind=str(kind or "?"), message=first.message if first else "This panel cannot be read.", issues=parsed.issues)
+        return RenderResult(
+            kind=str(kind or "?"),
+            message=first.message if first else "This panel cannot be read.",
+            issues=parsed.issues,
+        )
     spec = parsed.spec
     if title and not spec.title:
         spec = ps.PlotSpec(**{**spec.__dict__, "title": title})
@@ -327,7 +368,9 @@ def cycling_display_from_spec(spec: PlotSpec) -> CyclingDisplay:
     )
 
 
-def _render_cycling(spec: PlotSpec, catalog: CatalogManager, ids: list[str], is_dashboard: bool, result: RenderResult) -> None:
+def _render_cycling(
+    spec: PlotSpec, catalog: CatalogManager, ids: list[str], is_dashboard: bool, result: RenderResult
+) -> None:
     inputs = cycling_inputs_from_spec(spec, catalog, ids)
     display = cycling_display_from_spec(spec)
     data = prepare_cycling_data(catalog, ids, inputs)
@@ -335,10 +378,21 @@ def _render_cycling(spec: PlotSpec, catalog: CatalogManager, ids: list[str], is_
     if data.excluded_names:
         result.notes.append(f"Excluded from {spec.capacity_mode} display: " + ", ".join(data.excluded_names))
     uirevision, cycle_label = compare_uirevision(
-        ids, _CYCLE_MODE_VIEW[spec.cycles.mode], spec.cycles.one, spec.cycles.pick, _DIRECTION_VIEW[spec.direction], spec.capacity_mode
+        ids,
+        _CYCLE_MODE_VIEW[spec.cycles.mode],
+        spec.cycles.one,
+        spec.cycles.pick,
+        _DIRECTION_VIEW[spec.direction],
+        spec.capacity_mode,
     )
     ref_el = common_reference_electrode(catalog, ids)
-    has_data = bool(data.profile_traces) if spec.kind == "profile" else bool(data.dqdv_traces) if spec.kind == "dqdv" else bool(data.datasets_summary)
+    has_data = (
+        bool(data.profile_traces)
+        if spec.kind == "profile"
+        else bool(data.dqdv_traces)
+        if spec.kind == "dqdv"
+        else bool(data.datasets_summary)
+    )
     if not has_data:
         result.message = "No data to plot for this selection."
         if spec.kind in ("capacity_ce", "retention"):

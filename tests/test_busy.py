@@ -286,7 +286,9 @@ def test_cancel_request_reaches_a_cancellable_task_and_is_cleared_for_the_next()
     assert controller.bridge.cancellable is False
 
     # next task starts with a clean flag
-    controller.run_busy(lambda: controller.cancel_requested, on_done=results.append, label="Next…", delay_ms=10, cancellable=True)
+    controller.run_busy(
+        lambda: controller.cancel_requested, on_done=results.append, label="Next…", delay_ms=10, cancellable=True
+    )
     _wait_idle(controller)
     assert results[-1] is False
 
@@ -314,7 +316,11 @@ def test_run_after_busy_runs_inline_without_a_session() -> None:
 
     def task() -> None:
         order.append("task start")
-        deferred.append(controller.run_after_busy(lambda: order.append("follow-up"), "Later…", on_defer=lambda: order.append("placeholder")))
+        deferred.append(
+            controller.run_after_busy(
+                lambda: order.append("follow-up"), "Later…", on_defer=lambda: order.append("placeholder")
+            )
+        )
         order.append("task end")
 
     controller.run_busy(task, label="Main…")

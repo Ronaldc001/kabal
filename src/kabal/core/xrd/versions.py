@@ -53,7 +53,9 @@ def recipe_lines(p: ProcessingParams, background_name: str | None = None) -> lis
     """The methods and their values, one per line (what the ⓘ buttons and the exports show)."""
     lines = []
     if p.background_scan_id:
-        lines.append(f"Holder / capillary background: {background_name or p.background_scan_id} × {p.background_scale:g}")
+        lines.append(
+            f"Holder / capillary background: {background_name or p.background_scan_id} × {p.background_scale:g}"
+        )
     if p.strip_ka2:
         lines.append("Kα2 stripping (Rachinger): on" + (f", ratio {p.ka2_ratio:g}" if p.ka2_ratio is not None else ""))
     else:
@@ -66,9 +68,17 @@ def recipe_lines(p: ProcessingParams, background_name: str | None = None) -> lis
         lines.append(f"Baseline: arPLS, λ = {p.arpls_lambda:g}, ratio = {p.arpls_ratio:g}")
     else:
         lines.append("Baseline: none")
-    lines.append(f"Smoothing: Savitzky–Golay, window {p.smooth_window} points, order {p.smooth_order}" if p.smooth else "Smoothing: off")
+    lines.append(
+        f"Smoothing: Savitzky–Golay, window {p.smooth_window} points, order {p.smooth_order}"
+        if p.smooth
+        else "Smoothing: off"
+    )
     if p.normalise == "peak":
-        lines.append(f"Normalisation: to the peak at {p.norm_peak_two_theta:g}° 2θ" if p.norm_peak_two_theta is not None else "Normalisation: to a peak")
+        lines.append(
+            f"Normalisation: to the peak at {p.norm_peak_two_theta:g}° 2θ"
+            if p.norm_peak_two_theta is not None
+            else "Normalisation: to a peak"
+        )
     elif p.normalise == "none":
         lines.append("Normalisation: none")
     else:

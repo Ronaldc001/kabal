@@ -276,7 +276,9 @@ class EfficiencyView:
             return
 
         # 2. Check requirements
-        plot_type = f"retention_{self.capacity_mode}" if self.view_type == "retention" else f"efficiency_{self.capacity_mode}"
+        plot_type = (
+            f"retention_{self.capacity_mode}" if self.view_type == "retention" else f"efficiency_{self.capacity_mode}"
+        )
         req_check = self.banner.update_evaluation(
             plot_type=plot_type,
             datasets=req_eval_datasets,
@@ -284,10 +286,7 @@ class EfficiencyView:
         )
 
         if req_check.status == "BLOCKED":
-            self._placeholder_pane.object = (
-                f"### Efficiency Display Blocked\n"
-                f"**{req_check.message}**"
-            )
+            self._placeholder_pane.object = f"### Efficiency Display Blocked\n**{req_check.message}**"
             self._placeholder_pane.visible = True
             self._plot_pane.visible = False
             self._table_card.visible = False
@@ -302,6 +301,7 @@ class EfficiencyView:
 
         all_exps = [exp for _, _, exp in experiment_entries]
         from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
         label_map = disambiguate_experiment_labels(all_exps)
 
         for df, meta, exp in experiment_entries:
@@ -323,7 +323,10 @@ class EfficiencyView:
             if indiv_check.status == "BLOCKED":
                 logger.info(
                     "Excluding experiment %s (%s) from efficiency display in %s mode: %s",
-                    exp_id, exp_name, self.capacity_mode, indiv_check.message,
+                    exp_id,
+                    exp_name,
+                    self.capacity_mode,
+                    indiv_check.message,
                 )
                 continue
 
@@ -350,10 +353,7 @@ class EfficiencyView:
                 max_seen_cycle = max(max_seen_cycle, max(r.cycle for r in rows))
 
         if not summary_payloads:
-            self._placeholder_pane.object = (
-                f"### Efficiency Display Blocked\n"
-                f"**{req_check.message}**"
-            )
+            self._placeholder_pane.object = f"### Efficiency Display Blocked\n**{req_check.message}**"
             self._placeholder_pane.visible = True
             self._plot_pane.visible = False
             self._table_card.visible = False
@@ -432,15 +432,17 @@ class EfficiencyView:
         else:
             tabs = []
             for name, df in table_dfs:
-                tabs.append((
-                    name,
-                    pn.pane.DataFrame(
-                        df,
-                        sizing_mode="stretch_width",
-                        max_rows=100,
-                        styles={"overflow-x": "auto", "font-family": "monospace", "font-size": "0.85rem"},
-                    ),
-                ))
+                tabs.append(
+                    (
+                        name,
+                        pn.pane.DataFrame(
+                            df,
+                            sizing_mode="stretch_width",
+                            max_rows=100,
+                            styles={"overflow-x": "auto", "font-family": "monospace", "font-size": "0.85rem"},
+                        ),
+                    )
+                )
                 combined_csv_buffer.write(f"# Experiment: {name}\n")
                 df.to_csv(combined_csv_buffer, index=False)
                 combined_csv_buffer.write("\n")
@@ -464,9 +466,12 @@ class EfficiencyView:
             if item:
                 experiment_entries.append(item)
 
-        plot_type = f"retention_{self.capacity_mode}" if self.view_type == "retention" else f"efficiency_{self.capacity_mode}"
+        plot_type = (
+            f"retention_{self.capacity_mode}" if self.view_type == "retention" else f"efficiency_{self.capacity_mode}"
+        )
         all_exps = [exp for _, _, exp in experiment_entries]
         from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
         label_map = disambiguate_experiment_labels(all_exps)
 
         summary_payloads = []

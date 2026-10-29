@@ -39,7 +39,11 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Any
     service = ImportService(db, catalog)
     ids: dict[str, str] = {}
     for name, folder in FOLDERS.items():
-        files = sorted(f for f in DATA_DIR.glob("*XCL08*") if f.is_file()) if name == "XCL08" else [f for f in (LOCAL_MPR_DIR / folder).rglob("*.*") if f.is_file()]
+        files = (
+            sorted(f for f in DATA_DIR.glob("*XCL08*") if f.is_file())
+            if name == "XCL08"
+            else [f for f in (LOCAL_MPR_DIR / folder).rglob("*.*") if f.is_file()]
+        )
         res = service.import_files(files, skip_hash_duplicates=True, skip_format_duplicates=True)
         ids[name] = res.imported_experiment_ids[0]
     db.close()
@@ -72,6 +76,7 @@ def test_bench_open(project: dict[str, Any], name: str, capsys: Any) -> None:
     for _ in range(3):
         app = KabalApp(initial_db_path=project["db"])
         try:
+
             def click() -> None:
                 app.sidebar.set_active_experiment(eid)
                 app._on_item_inspected(eid, "experiment")
@@ -84,7 +89,9 @@ def test_bench_open(project: dict[str, Any], name: str, capsys: Any) -> None:
             if app.db:
                 app.db.close()
     with capsys.disabled():
-        print(f"\n[bench] open {name}: cold {statistics.median(cold):.2f} s (runs {', '.join(f'{c:.2f}' for c in cold)}), warm {statistics.median(warm):.2f} s (runs {', '.join(f'{c:.2f}' for c in warm)})")
+        print(
+            f"\n[bench] open {name}: cold {statistics.median(cold):.2f} s (runs {', '.join(f'{c:.2f}' for c in cold)}), warm {statistics.median(warm):.2f} s (runs {', '.join(f'{c:.2f}' for c in warm)})"
+        )
 
 
 def test_bench_compare(project: dict[str, Any], capsys: Any) -> None:
@@ -111,4 +118,10 @@ def test_bench_compare(project: dict[str, Any], capsys: Any) -> None:
             if app.db:
                 app.db.close()
     with capsys.disabled():
-        print("\n" + "\n".join(f"[bench] compare {k}: {statistics.median(v):.2f} s (runs {', '.join(f'{x:.2f}' for x in v)})" for k, v in runs.items()))
+        print(
+            "\n"
+            + "\n".join(
+                f"[bench] compare {k}: {statistics.median(v):.2f} s (runs {', '.join(f'{x:.2f}' for x in v)})"
+                for k, v in runs.items()
+            )
+        )

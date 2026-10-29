@@ -42,7 +42,11 @@ def _curves(fig: Any) -> list[tuple[str, list[float], list[float], tuple[Any, ..
     for t in fig.data:
         if t.x is None or len(t.x) == 0:
             continue
-        symbols = tuple(t.marker.symbol) if t.marker is not None and isinstance(t.marker.symbol, (list, tuple)) else (t.marker.symbol if t.marker is not None else None,)
+        symbols = (
+            tuple(t.marker.symbol)
+            if t.marker is not None and isinstance(t.marker.symbol, (list, tuple))
+            else (t.marker.symbol if t.marker is not None else None,)
+        )
         out.append((str(t.name), [float(v) for v in t.x], [float(v) for v in t.y], symbols))
     return out
 
@@ -52,16 +56,33 @@ def _curves(fig: Any) -> list[tuple[str, list[float], list[float], tuple[Any, ..
 
 def test_card_capture_follows_cycles_and_direction_and_the_kk_options(project) -> None:
     view = _view(project)
-    view._kk_panel.opts = type(view._kk_panel.opts)(threshold_pct=2.5, exclude_flagged=True, c0_mode="auto", fit_type="complex", c=0.8)
+    view._kk_panel.opts = type(view._kk_panel.opts)(
+        threshold_pct=2.5, exclude_flagged=True, c0_mode="auto", fit_type="complex", c=0.8
+    )
     view.eis_normalize_area = True
     view.eis_max_z_re = 120.0
     view.eis_freq_marker_mode = "Every decade"
     view.cycle_mode, view.pick_cycle_spec, view.direction_mode = "Pick...", "1, 2", "Discharge"
     spec = view.to_plot_spec("nyquist")
-    assert spec.kind == "nyquist" and spec.experiment_ids == ["EXP-A"] and spec.spectra is not None and spec.spectra.by == "cycles"
+    assert (
+        spec.kind == "nyquist"
+        and spec.experiment_ids == ["EXP-A"]
+        and spec.spectra is not None
+        and spec.spectra.by == "cycles"
+    )
     assert (spec.cycles.mode, spec.cycles.pick, spec.direction) == ("pick", "1, 2", "discharge")
-    assert spec.analysis["kk"] == {"threshold_pct": 2.5, "exclude_flagged": True, "c0_mode": "auto", "c": 0.8, "fit_type": "complex"}
-    assert spec.display["normalize_area"] is True and spec.display["max_z_re"] == 120.0 and spec.display["frequency_markers"]["mode"] == "every_decade"
+    assert spec.analysis["kk"] == {
+        "threshold_pct": 2.5,
+        "exclude_flagged": True,
+        "c0_mode": "auto",
+        "c": 0.8,
+        "fit_type": "complex",
+    }
+    assert (
+        spec.display["normalize_area"] is True
+        and spec.display["max_z_re"] == 120.0
+        and spec.display["frequency_markers"]["mode"] == "every_decade"
+    )
     assert ps.parse(ps.to_json(spec)).ok and spec.provenance["experiments"]["EXP-A"]["data_stamp"]
 
 
@@ -72,12 +93,21 @@ def test_workspace_capture_uses_the_filter_and_the_selection_not_the_cycles(proj
     view.eis_spectrum_mode, view.eis_current_single_idx = "One", 2
     spec = view.to_plot_spec("bode", source="workspace")
     sp = spec.spectra
-    assert sp is not None and sp.by == "filter" and sp.filter.mode == "after_discharge" and (sp.select.mode, sp.select.one) == ("one", 2)
+    assert (
+        sp is not None
+        and sp.by == "filter"
+        and sp.filter.mode == "after_discharge"
+        and (sp.select.mode, sp.select.one) == ("one", 2)
+    )
     assert spec.cycles == ps.CycleSelection() and spec.direction == "both"
     view.eis_filter = type(view.eis_filter)(mode="Potential window", target_V=2.1, tol_V=0.05)
     view.eis_spectrum_mode, view.eis_pick_spec = "Pick...", "1-3"
     spec = view.to_plot_spec("kk", source="workspace")
-    assert spec.spectra.filter.mode == "potential_window" and spec.spectra.filter.target_V == 2.1 and spec.spectra.select.pick == "1-3"
+    assert (
+        spec.spectra.filter.mode == "potential_window"
+        and spec.spectra.filter.target_V == 2.1
+        and spec.spectra.select.pick == "1-3"
+    )
 
 
 def test_the_drt_kinds_and_an_experiment_without_spectra_are_refused_with_a_reason(project, tmp_path: Path) -> None:
@@ -110,17 +140,37 @@ def _spec(kind: str = "nyquist", ids: list[str] | None = None, **fields: Any) ->
 def test_the_filter_rule_filters_first_then_picks_by_position(project) -> None:
     specs, labels = _specs_and_labels(project)
     assert len(specs) == 7
-    after_dis = select_spectra(_spec(spectra=ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"))), specs, labels, None)
+    after_dis = select_spectra(
+        _spec(spectra=ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"))), specs, labels, None
+    )
     assert after_dis and all(labels[s.spectrum_id].startswith("After discharge") for s in after_dis)
     one = select_spectra(
-        _spec(spectra=ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("one", 2))), specs, labels, None
+        _spec(
+            spectra=ps.SpectraSpec(
+                by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("one", 2)
+            )
+        ),
+        specs,
+        labels,
+        None,
     )
     assert one == [after_dis[1]]
     pick = select_spectra(
-        _spec(spectra=ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("pick", 1, "1, 3"))), specs, labels, None
+        _spec(
+            spectra=ps.SpectraSpec(
+                by="filter",
+                filter=ps.SpectrumFilterSpec("after_discharge"),
+                select=ps.SpectrumSelect("pick", 1, "1, 3"),
+            )
+        ),
+        specs,
+        labels,
+        None,
     )
     assert pick == [after_dis[0], after_dis[2]]
-    before = select_spectra(_spec(spectra=ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("before_cycling"))), specs, labels, None)
+    before = select_spectra(
+        _spec(spectra=ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("before_cycling"))), specs, labels, None
+    )
     assert len(before) == 1 and labels[before[0].spectrum_id].startswith("Before cycling")
 
 
@@ -130,7 +180,9 @@ def test_the_cycles_rule_is_the_cards_rule(project) -> None:
     specs, labels = _specs_and_labels(project)
     for cycles, direction in ((None, "both"), ([1, 2], "discharge"), ([3], "charge"), ([1], "both")):
         spec = _spec(direction=direction)
-        assert select_spectra(spec, specs, labels, cycles) == card_spectra(specs, labels, cycles, direction.capitalize()), (cycles, direction)
+        assert select_spectra(spec, specs, labels, cycles) == card_spectra(
+            specs, labels, cycles, direction.capitalize()
+        ), (cycles, direction)
 
 
 # ------------------------------------------------------------------------------------------------------------ rendering
@@ -156,7 +208,9 @@ def test_kk_options_reach_the_figure_like_the_card(project) -> None:
     strict_card = _curves(view._eis_pane.object)
     strict_panel = _curves(panel_render.render_spec(view.to_plot_spec("nyquist"), project, is_dashboard=False).figure)
     assert strict_panel == strict_card
-    assert sum(len(c[1]) for c in strict_panel) < sum(len(c[1]) for c in loose)  # excluding the flagged points removes some
+    assert sum(len(c[1]) for c in strict_panel) < sum(
+        len(c[1]) for c in loose
+    )  # excluding the flagged points removes some
 
 
 def test_bode_and_kk_panels_draw_one_curve_per_spectrum(project) -> None:
@@ -172,8 +226,12 @@ def test_bode_and_kk_panels_draw_one_curve_per_spectrum(project) -> None:
 
 
 def test_several_experiments_get_one_colour_each_and_prefixed_labels(project) -> None:
-    sel = ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("one", 1))
-    result = panel_render.render_spec(_spec("nyquist", ids=["EXP-A", "EXP-B"], spectra=sel), project, is_dashboard=False)
+    sel = ps.SpectraSpec(
+        by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("one", 1)
+    )
+    result = panel_render.render_spec(
+        _spec("nyquist", ids=["EXP-A", "EXP-B"], spectra=sel), project, is_dashboard=False
+    )
     assert result.figure is not None
     names = [t.name for t in result.figure.data if t.name and t.mode == "lines+markers"]
     assert len(names) == 2 and names[0].startswith("Cell A") and names[1].startswith("Cell B")
@@ -186,7 +244,9 @@ def test_messages_instead_of_exceptions(project) -> None:
     assert "no EIS spectra" in (panel_render.render_spec(_spec(ids=["EXP-NONE"]), project).message or "")
     empty = ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("potential_window", 9.9, 0.001))
     result = panel_render.render_spec(_spec(spectra=empty), project)
-    assert result.figure is not None or "No spectra match" in (result.message or "")  # a window without a target keeps everything
+    assert result.figure is not None or "No spectra match" in (
+        result.message or ""
+    )  # a window without a target keeps everything
     gone = panel_render.render_spec(_spec(ids=["EXP-GONE"]), project)
     assert "no longer exist" in (gone.message or "")
 
@@ -210,7 +270,9 @@ def test_the_stars_of_the_card_and_the_workspace(project) -> None:
     assert not ws.star.widget.disabled  # the DRT overlay has a recipe now
     view._drt_card.evo.view_sel.value = "Heatmap"
     ws.star.refresh()
-    assert ws.star.widget.disabled and "Only the DRT Overlay" in ws.star.widget.description  # the other DRT views: a later step
+    assert (
+        ws.star.widget.disabled and "Only the DRT Overlay" in ws.star.widget.description
+    )  # the other DRT views: a later step
 
 
 # ------------------------------------------------------------------------------------------------------------ the app
@@ -266,7 +328,9 @@ def test_add_the_eis_card_to_a_dashboard_and_see_it_there(app) -> None:
 
 
 def _drt_spec(ids: list[str] | None = None, **analysis: Any) -> ps.PlotSpec:
-    sel = ps.SpectraSpec(by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("pick", 1, "1-2"))
+    sel = ps.SpectraSpec(
+        by="filter", filter=ps.SpectrumFilterSpec("after_discharge"), select=ps.SpectrumSelect("pick", 1, "1-2")
+    )
     base = _spec("drt_overlay", ids=ids, spectra=sel)
     drt = {**ps.default_analysis("drt_overlay")["drt"], **analysis.pop("drt", {})}
     return ps.PlotSpec(**{**base.__dict__, "analysis": {**base.analysis, "drt": drt, **analysis}})
@@ -296,7 +360,9 @@ def test_a_drt_overlay_view_other_than_overlay_is_refused_with_a_reason(project)
         view.to_plot_spec("drt_overlay", source="workspace")
 
 
-def test_opening_a_drt_panel_never_computes_and_offers_the_estimated_compute(project, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_opening_a_drt_panel_never_computes_and_offers_the_estimated_compute(
+    project, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from kabal.core.analysis import engine
 
     def _no_compute(*_a: Any, **_k: Any) -> None:
@@ -307,7 +373,9 @@ def test_opening_a_drt_panel_never_computes_and_offers_the_estimated_compute(pro
     assert result.figure is None and result.message is not None and result.message.startswith("Not computed")
     req = result.compute
     assert req is not None and req.n_to_compute == 2 and len(req.spectrum_ids) == 2
-    assert req.seconds == pytest.approx(2 * 1.3) and req.button_label == "Compute (≈ 3 s)"  # 2 x the initial 1.3 s per spectrum
+    assert (
+        req.seconds == pytest.approx(2 * 1.3) and req.button_label == "Compute (≈ 3 s)"
+    )  # 2 x the initial 1.3 s per spectrum
 
 
 def test_computing_then_drawing_gives_the_cached_curves_and_records_the_time(project) -> None:
@@ -319,10 +387,14 @@ def test_computing_then_drawing_gives_the_cached_curves_and_records_the_time(pro
     assert first.compute is not None
     kind, entries = compute_drt_for_panel(project, first.compute)
     assert kind == "ok" and len(entries) == 2
-    assert project.get_meta("drt_seconds_samples") == "2" and project.get_drt_seconds_per_spectrum() != 1.3  # measured now
+    assert (
+        project.get_meta("drt_seconds_samples") == "2" and project.get_drt_seconds_per_spectrum() != 1.3
+    )  # measured now
     drawn = panel_render.render_spec(spec, project)
     assert drawn.compute is None and drawn.figure is not None, drawn.message
-    cached = EISAnalysisService(project).drt(first.compute.spectrum_ids, kk_options_of(spec), drt_options_of(spec), compute=False)
+    cached = EISAnalysisService(project).drt(
+        first.compute.spectrum_ids, kk_options_of(spec), drt_options_of(spec), compute=False
+    )
     curves = [t for t in drawn.figure.data if t.mode == "lines" and t.name]
     main = [(list(t.x), list(t.y)) for t in curves if "λ" not in (t.name or "")]
     for sid, (x, y) in zip(first.compute.spectrum_ids, main[: len(first.compute.spectrum_ids)], strict=False):
@@ -334,10 +406,16 @@ def test_the_running_seconds_per_spectrum(project) -> None:
     assert project.get_drt_seconds_per_spectrum() == 1.3
     assert project.record_drt_time(6.0, 3) == pytest.approx(2.0)  # the first measurement replaces the initial value
     assert project.record_drt_time(4.0, 1) == pytest.approx(2.5)  # the mean over the 4 spectra measured so far
-    assert project.record_drt_time(0.0, 3) == pytest.approx(2.5) and project.record_drt_time(5.0, 0) == pytest.approx(2.5)  # nothing measured
+    assert project.record_drt_time(0.0, 3) == pytest.approx(2.5) and project.record_drt_time(5.0, 0) == pytest.approx(
+        2.5
+    )  # nothing measured
     assert project.get_drt_seconds_per_spectrum() == pytest.approx(2.5)
     panel = panel_render.render_spec(_drt_spec(), project)
-    assert panel.compute is not None and panel.compute.seconds == pytest.approx(5.0) and panel.compute.button_label == "Compute (≈ 5 s)"
+    assert (
+        panel.compute is not None
+        and panel.compute.seconds == pytest.approx(5.0)
+        and panel.compute.button_label == "Compute (≈ 5 s)"
+    )
 
 
 def test_the_compute_button_of_a_dashboard_panel(app) -> None:

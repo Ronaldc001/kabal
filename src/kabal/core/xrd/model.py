@@ -77,7 +77,9 @@ class Wavelength:
     @classmethod
     def from_radiation(cls, name: str, source: str = "user", ratio: float | None = None) -> Wavelength:
         rad = RADIATIONS[name]
-        return cls(rad.ka1, rad.ka2, rad.ratio if ratio is None else ratio, source, "user" if ratio is not None else "default")
+        return cls(
+            rad.ka1, rad.ka2, rad.ratio if ratio is None else ratio, source, "user" if ratio is not None else "default"
+        )
 
 
 def require_wavelength(wl: Wavelength | None, what: str = "this calculation") -> float:

@@ -59,13 +59,19 @@ def test_local_mpr_e2e_import(tmp_path: Path):
             exp_view.set_active_experiment(exp_id)
             assert exp_view.available_cycles, f"No available cycles for {exp_id}"
             if "T02" in exp.get("name", ""):
-                assert exp_view.max_available_cycle == 10, f"Expected 10 cycles for T02, got {exp_view.max_available_cycle}"
+                assert exp_view.max_available_cycle == 10, (
+                    f"Expected 10 cycles for T02, got {exp_view.max_available_cycle}"
+                )
                 assert exp_view.available_cycles == list(range(1, 11))
             elif "T01" in exp.get("name", ""):
-                assert exp_view.max_available_cycle == 4, f"Expected 4 cycles for T01, got {exp_view.max_available_cycle}"
+                assert exp_view.max_available_cycle == 4, (
+                    f"Expected 4 cycles for T01, got {exp_view.max_available_cycle}"
+                )
                 assert exp_view.available_cycles == list(range(1, 5))
             elif "ZQ6" in exp.get("name", ""):
-                assert exp_view.max_available_cycle == 4, f"Expected 4 cycles for ZQ6, got {exp_view.max_available_cycle}"
+                assert exp_view.max_available_cycle == 4, (
+                    f"Expected 4 cycles for ZQ6, got {exp_view.max_available_cycle}"
+                )
                 assert exp_view.available_cycles == list(range(1, 5))
             else:
                 assert exp_view.max_available_cycle > 0
@@ -86,11 +92,14 @@ def test_local_mpr_e2e_import(tmp_path: Path):
                 if c == 0:
                     continue
                 dis_hcs = grp[grp["step_type"] == "cc_discharge"]["half_cycle"].unique()
-                assert len(dis_hcs) == 1, f"Cycle {c} of {exp.get('name')} has {len(dis_hcs)} discharge half-cycles (expected 1)"
+                assert len(dis_hcs) == 1, (
+                    f"Cycle {c} of {exp.get('name')} has {len(dis_hcs)} discharge half-cycles (expected 1)"
+                )
 
             # 4c. CE uses matching convention (discharge-first -> CE = Q_charge / Q_discharge)
             if "T01" in exp.get("name", ""):
                 from kabal.core.analysis.efficiency import compute_cycle_summary
+
                 _, rows = compute_cycle_summary(df, first_half_cycle="discharge")
                 assert rows and rows[0].coulombic_efficiency_pct is not None
                 expected_ce = (rows[0].q_charge_Ah / rows[0].q_discharge_Ah) * 100.0
@@ -99,7 +108,8 @@ def test_local_mpr_e2e_import(tmp_path: Path):
 
             # 5. PEIS imported with spectra (Phase 9a)
             peis_members = [
-                m for m in members
+                m
+                for m in members
                 if "peis" in (m.get("source_filename") or "").lower() or (m.get("technique") or "").lower() == "peis"
             ]
             for pm in peis_members:
@@ -206,7 +216,9 @@ def test_real_import_flow_committed_files(tmp_path: Path):
     f_ocv = data_dir / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__01_OCV_C04.mpr"
     f_peis = data_dir / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__02_PEIS_C04.mpr"
     f_mb3 = data_dir / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
-    f_mb3_txt = data_dir / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.txt"
+    f_mb3_txt = (
+        data_dir / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.txt"
+    )
     f_mb5 = data_dir / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__05_MB_C04.mpr"
 
     test_files = [f_ocv, f_peis, f_mb3, f_mb3_txt, f_mb5]

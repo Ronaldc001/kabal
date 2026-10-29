@@ -78,8 +78,7 @@ class DQDVView:
         self.banner.on_action_requested = self._handle_banner_action
 
         self._placeholder_pane = pn.pane.Markdown(
-            "### Differential Capacity (dQ/dV)\n"
-            "*Select or check an experiment in the catalog to view dQ/dV curves.*",
+            "### Differential Capacity (dQ/dV)\n*Select or check an experiment in the catalog to view dQ/dV curves.*",
             sizing_mode="stretch_both",
             styles={"padding": "40px 20px", "text-align": "center", "color": "#64748b"},
         )
@@ -253,8 +252,7 @@ class DQDVView:
         if not experiment_entries:
             self.banner.update_evaluation("dq_dv_nominal", [])
             self._placeholder_pane.object = (
-                "### No Dataset Found\n"
-                "*The selected experiment has no linked cycling datasets.*"
+                "### No Dataset Found\n*The selected experiment has no linked cycling datasets.*"
             )
             self._placeholder_pane.visible = True
             self._plot_pane.visible = False
@@ -276,10 +274,7 @@ class DQDVView:
         )
 
         if check.status == "BLOCKED":
-            self._placeholder_pane.object = (
-                f"### Cannot Display dQ/dV\n"
-                f"**{check.message}**"
-            )
+            self._placeholder_pane.object = f"### Cannot Display dQ/dV\n**{check.message}**"
             self._placeholder_pane.visible = True
             self._plot_pane.visible = False
             self._peaks_card.visible = False
@@ -310,11 +305,19 @@ class DQDVView:
 
         all_exps = [exp for _, _, exp in experiment_entries]
         from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
         label_map = disambiguate_experiment_labels(all_exps)
 
         cycle_label = (
             self.cycle_spec
-            if (self.cycle_spec.isdigit() or (self.cycle_spec not in ("all", "default") and "," not in self.cycle_spec and "-" not in self.cycle_spec))
+            if (
+                self.cycle_spec.isdigit()
+                or (
+                    self.cycle_spec not in ("all", "default")
+                    and "," not in self.cycle_spec
+                    and "-" not in self.cycle_spec
+                )
+            )
             else None
         )
 
@@ -358,17 +361,18 @@ class DQDVView:
                 except ValueError as e:
                     logger.warning("Error preparing dQ/dV traces for experiment %s: %s", exp_id, e)
 
-            comparison_info.append({
-                "experiment_id": exp_id,
-                "display_name": dname,
-                "has_traces": len(exp_traces) > 0,
-            })
+            comparison_info.append(
+                {
+                    "experiment_id": exp_id,
+                    "display_name": dname,
+                    "has_traces": len(exp_traces) > 0,
+                }
+            )
 
         if not all_traces:
             c_msg = f"cycle {cycle_label}" if cycle_label else "the current selection"
             self._placeholder_pane.object = (
-                f"### No dQ/dV Curves to Display\n"
-                f"*No matching constant-current curves found for {c_msg}.*"
+                f"### No dQ/dV Curves to Display\n*No matching constant-current curves found for {c_msg}.*"
             )
             self._placeholder_pane.visible = True
             self._plot_pane.visible = False
@@ -379,7 +383,9 @@ class DQDVView:
 
         total_visible_pts = sum(len(t.voltage_V) for t in all_traces)
         use_webgl = total_visible_pts > 50000
-        ref_lbl = self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        ref_lbl = (
+            self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        )
         ref_electrodes = {
             str(e[2].get("reference_electrode", "")).strip()
             for e in experiment_entries
@@ -443,18 +449,23 @@ class DQDVView:
         rows = []
         for t in traces:
             for p in t.peaks:
-                rows.append({
-                    "Experiment": t.display_name,
-                    "Cycle": t.cycle,
-                    "Direction": t.direction.capitalize(),
-                    "Voltage (V)": f"{p.voltage_V:.4f}",
-                    f"Peak Height ({t.unit_str})": f"{p.height:.4f}",
-                    "Prominence": f"{p.prominence:.4f}",
-                })
+                rows.append(
+                    {
+                        "Experiment": t.display_name,
+                        "Cycle": t.cycle,
+                        "Direction": t.direction.capitalize(),
+                        "Voltage (V)": f"{p.voltage_V:.4f}",
+                        f"Peak Height ({t.unit_str})": f"{p.height:.4f}",
+                        "Prominence": f"{p.prominence:.4f}",
+                    }
+                )
 
         if not rows:
             self._peaks_table_pane.append(
-                pn.pane.Markdown("*No distinct peaks detected above prominence threshold.*", styles={"color": "#64748b", "font-size": "0.85rem"})
+                pn.pane.Markdown(
+                    "*No distinct peaks detected above prominence threshold.*",
+                    styles={"color": "#64748b", "font-size": "0.85rem"},
+                )
             )
             self._peaks_card.visible = True
             return
@@ -486,11 +497,19 @@ class DQDVView:
 
         all_exps = [exp for _, _, exp in experiment_entries]
         from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
+
         label_map = disambiguate_experiment_labels(all_exps)
 
         cycle_label = (
             self.cycle_spec
-            if (self.cycle_spec.isdigit() or (self.cycle_spec not in ("all", "default") and "," not in self.cycle_spec and "-" not in self.cycle_spec))
+            if (
+                self.cycle_spec.isdigit()
+                or (
+                    self.cycle_spec not in ("all", "default")
+                    and "," not in self.cycle_spec
+                    and "-" not in self.cycle_spec
+                )
+            )
             else None
         )
 
@@ -534,13 +553,17 @@ class DQDVView:
                 except ValueError as e:
                     logger.warning("Export error preparing dQ/dV traces: %s", e)
 
-            comparison_info.append({
-                "experiment_id": exp_id,
-                "display_name": dname,
-                "has_traces": len(exp_traces) > 0,
-            })
+            comparison_info.append(
+                {
+                    "experiment_id": exp_id,
+                    "display_name": dname,
+                    "has_traces": len(exp_traces) > 0,
+                }
+            )
 
-        ref_lbl = self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        ref_lbl = (
+            self.reference_mass_label if any(e[2].get("cell_role") == "control" for e in experiment_entries) else None
+        )
         ref_electrodes = {
             str(e[2].get("reference_electrode", "")).strip()
             for e in experiment_entries

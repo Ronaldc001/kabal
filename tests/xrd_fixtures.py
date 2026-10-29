@@ -27,7 +27,11 @@ def synthetic_pattern(
     step: float = 0.015,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``(two_theta, total, background)`` with peaks ``(pos, fwhm, eta, area)`` on a polynomial background (c0, c1, c2)."""
-    peaks = peaks if peaks is not None else [(28.44, 0.12, 0.5, 400.0), (47.30, 0.15, 0.5, 250.0), (56.12, 0.18, 0.5, 150.0)]
+    peaks = (
+        peaks
+        if peaks is not None
+        else [(28.44, 0.12, 0.5, 400.0), (47.30, 0.15, 0.5, 250.0), (56.12, 0.18, 0.5, 150.0)]
+    )
     x = np.round(np.arange(start, end + step / 2, step), 6)
     t = (x - start) / (end - start)
     bg = background[0] + background[1] * (x - start) + background[2] * (x - start) ** 2

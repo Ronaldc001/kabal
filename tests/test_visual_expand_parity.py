@@ -164,7 +164,9 @@ def _read(page: Page) -> dict[str, Any]:
     _open_all_cards(page)
     panel = page.evaluate(READ_PANEL_JS, ".kabal-expanded-side-panel")
     assert panel is not None, "no visible side panel"
-    panel["tops"] = first["tops"]  # the offsets of the sections as the user first sees them (cards in their default state)
+    panel["tops"] = first[
+        "tops"
+    ]  # the offsets of the sections as the user first sees them (cards in their default state)
     return panel  # type: ignore[no-any-return]
 
 
@@ -188,11 +190,18 @@ def _from(items: list[list[str]], header: str) -> list[list[str]]:
     raise AssertionError(f"no header {header!r} in {items}")
 
 
-def _assert_same(experiment: dict[str, Any], compare: dict[str, Any], *, from_header: str | None = None, until_header: str | None = None) -> None:
+def _assert_same(
+    experiment: dict[str, Any],
+    compare: dict[str, Any],
+    *,
+    from_header: str | None = None,
+    until_header: str | None = None,
+) -> None:
     a, b = experiment["items"], compare["items"]
     if from_header is not None:
         a, b = _from(a, from_header), _from(b, from_header)
     if until_header is not None:  # the EIS option sections up to the next section
+
         def cut(items: list[list[str]]) -> list[list[str]]:
             idx = [i for i, (k, t) in enumerate(items) if k == "header" and i > 0]
             return items[: idx[0]] if idx else items
@@ -223,7 +232,10 @@ def test_visual_expand_parity_cycling(page: Page, server: str, kind: str) -> Non
     _shot(page, kind, "compare")
     _assert_same(experiment, compare)
     # compact Compare-only section: the shared controls start near the top, like in the Experiment expand
-    assert compare["tops"]["Cycles"] <= experiment["tops"]["Cycles"] + COMPARE_ONLY_MAX_PX, (compare["tops"], experiment["tops"])
+    assert compare["tops"]["Cycles"] <= experiment["tops"]["Cycles"] + COMPARE_ONLY_MAX_PX, (
+        compare["tops"],
+        experiment["tops"],
+    )
 
 
 def _eis_experiment(page: Page, tab: str) -> dict[str, Any]:
@@ -279,14 +291,20 @@ def test_visual_compare_spectra_filter(page: Page, server: str, tab: str) -> Non
 
     _compare_open(page, tab)
     compare = _read(page)
-    assert _spectra_head(compare["items"]) == _spectra_head(experiment["items"]) == [["header", "Spectra"], ["select", "Filter"]]
+    assert (
+        _spectra_head(compare["items"])
+        == _spectra_head(experiment["items"])
+        == [["header", "Spectra"], ["select", "Filter"]]
+    )
     select = page.locator(".kabal-compare-controls-card .kabal-eis-filter select").first
     assert select.input_value() == "All"
     before = page.evaluate("document.querySelectorAll('.js-plotly-plot .legendtext, .js-plotly-plot .trace').length")
     select.select_option(label="Before cycling")
     visual_wait.idle(page)
     page.wait_for_timeout(300)
-    page.locator(".kabal-compare-controls-card").get_by_text(re.compile(r"\d+ spectrum matches|\d+ spectra match")).first.wait_for(state="visible", timeout=5000)
+    page.locator(".kabal-compare-controls-card").get_by_text(
+        re.compile(r"\d+ spectrum matches|\d+ spectra match")
+    ).first.wait_for(state="visible", timeout=5000)
     after = page.evaluate("document.querySelectorAll('.js-plotly-plot .legendtext, .js-plotly-plot .trace').length")
     assert after <= before, (before, after)
     if tab == "DRT":
@@ -325,9 +343,9 @@ def test_visual_compare_drt_controls_fill_the_panel_width(page: Page, server: st
     assert heatmap_x and min(heatmap_x) >= (panel_w - 60) / 2 - 12, (heatmap_x, panel_w)
     view.select_option(label="Peak tracking")
     visual_wait.idle(page)
-    tracking = page.locator(".kabal-compare-controls-card select:visible, .kabal-compare-controls-card input[type=number]:visible").evaluate_all(
-        "els => els.map(e => e.getBoundingClientRect().width)"
-    )
+    tracking = page.locator(
+        ".kabal-compare-controls-card select:visible, .kabal-compare-controls-card input[type=number]:visible"
+    ).evaluate_all("els => els.map(e => e.getBoundingClientRect().width)")
     assert tracking and min(tracking) >= (panel_w - 60) / 2 - 12, (tracking, panel_w)
 
 
@@ -345,12 +363,16 @@ def _assert_panel_size_is_container(page: Page, scope: str, what: str) -> None:
     info = plots.first.evaluate(_HOST_VS_CONTAINER_JS)
     (hw, hh), (cw, ch) = info["host"], info["container"]
     assert cw > 50 and ch > 50, f"{what}: the plot is not shown ({info})"
-    assert abs(hw - cw) <= 1.5 and abs(hh - ch) <= 1.5, f"{what}: Panel would size the figure {hw}x{hh} but its container is {cw:.1f}x{ch:.1f} ({info})"
+    assert abs(hw - cw) <= 1.5 and abs(hh - ch) <= 1.5, (
+        f"{what}: Panel would size the figure {hw}x{hh} but its container is {cw:.1f}x{ch:.1f} ({info})"
+    )
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("kind", list(CYCLING))
-def test_visual_experiment_panel_size_equals_the_plot_container_cycling(page: Page, server: str, kind: str, size: tuple[int, int]) -> None:
+def test_visual_experiment_panel_size_equals_the_plot_container_cycling(
+    page: Page, server: str, kind: str, size: tuple[int, int]
+) -> None:
     """Experiment card and expanded view of every cycling plot type (see the Compare test: a lost resize race made the figure bigger)."""
     card, _label = CYCLING[kind]
     _open_app(page, server, size)
@@ -366,7 +388,9 @@ def test_visual_experiment_panel_size_equals_the_plot_container_cycling(page: Pa
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_visual_experiment_panel_size_equals_the_plot_container_eis(page: Page, server: str, size: tuple[int, int]) -> None:
+def test_visual_experiment_panel_size_equals_the_plot_container_eis(
+    page: Page, server: str, size: tuple[int, int]
+) -> None:
     """The EIS card and the EIS workspace plots (Nyquist, Bode)."""
     _open_app(page, server, size)
     page.wait_for_selector(".kabal-eis-card .js-plotly-plot", timeout=15000)

@@ -89,8 +89,13 @@ def idle(
 
 #: the XRD plot types are views inside the XRD controls (the "XRD" button opens them)
 XRD_VIEW_OF = {
-    "XRD cascade": "Cascade", "XRD overlay": "Overlay", "XRD vs state of charge": "vs state of charge",
-    "XRD heatmap vs potential": "Heatmap vs potential", "XRD difference": "Difference", "XRD phase evolution": "Phase evolution", "XRD operando": "Operando",
+    "XRD cascade": "Cascade",
+    "XRD overlay": "Overlay",
+    "XRD vs state of charge": "vs state of charge",
+    "XRD heatmap vs potential": "Heatmap vs potential",
+    "XRD difference": "Difference",
+    "XRD phase evolution": "Phase evolution",
+    "XRD operando": "Operando",
 }
 
 

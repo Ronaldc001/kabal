@@ -91,14 +91,8 @@ def test_extract_filename_description_edge_cases():
 
 def test_format_experiment_display_name_with_description():
     """Verify format_experiment_display_name incorporates description."""
-    assert (
-        format_experiment_display_name(batch="B22", cell_id="ZQ6", description="1-1M")
-        == "B22 · ZQ6 · 1-1M"
-    )
-    assert (
-        format_experiment_display_name(batch="B22", cell_id="ZQ6", description="")
-        == "B22 · ZQ6"
-    )
+    assert format_experiment_display_name(batch="B22", cell_id="ZQ6", description="1-1M") == "B22 · ZQ6 · 1-1M"
+    assert format_experiment_display_name(batch="B22", cell_id="ZQ6", description="") == "B22 · ZQ6"
     assert (
         format_experiment_display_name(notebook_id="NB42", batch="B22", cell_id="ZQ6", description="1-1M")
         == "NB42 · B22 · ZQ6 · 1-1M"
@@ -118,10 +112,34 @@ def test_disambiguate_experiment_labels():
 
     # 2. Collision on batch + cell_id -> append description (truncated to ~24 chars with ellipsis)
     exps = [
-        {"experiment_id": "EXP-001", "batch": "B22", "cell_id": "ZQ6", "description": "1-1M", "start_date": "2026-09-22"},
-        {"experiment_id": "EXP-002", "batch": "B22", "cell_id": "ZQ6", "description": "1-3M", "start_date": "2026-09-22"},
-        {"experiment_id": "EXP-003", "batch": "B22", "cell_id": "ZQ6", "description": "1-1M", "start_date": "2026-09-23"},
-        {"experiment_id": "EXP-004", "batch": "B22", "cell_id": "ZQ6", "description": "1-1M", "start_date": "2026-09-23"},
+        {
+            "experiment_id": "EXP-001",
+            "batch": "B22",
+            "cell_id": "ZQ6",
+            "description": "1-1M",
+            "start_date": "2026-09-22",
+        },
+        {
+            "experiment_id": "EXP-002",
+            "batch": "B22",
+            "cell_id": "ZQ6",
+            "description": "1-3M",
+            "start_date": "2026-09-22",
+        },
+        {
+            "experiment_id": "EXP-003",
+            "batch": "B22",
+            "cell_id": "ZQ6",
+            "description": "1-1M",
+            "start_date": "2026-09-23",
+        },
+        {
+            "experiment_id": "EXP-004",
+            "batch": "B22",
+            "cell_id": "ZQ6",
+            "description": "1-1M",
+            "start_date": "2026-09-23",
+        },
     ]
 
     labels = disambiguate_experiment_labels(exps)
@@ -181,8 +199,12 @@ def test_linking_hard_constraint_different_descriptions(tmp_path: Path):
     (e.g. '..._1-1M_...' vs '..._1-3M_...') and import together; assert 2 experiments.
     Never modify tests/data.
     """
-    src_ocv = Path("tests/data/2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__01_OCV_C04.mpr")
-    src_peis = Path("tests/data/2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__02_PEIS_C04.mpr")
+    src_ocv = Path(
+        "tests/data/2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__01_OCV_C04.mpr"
+    )
+    src_peis = Path(
+        "tests/data/2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__02_PEIS_C04.mpr"
+    )
 
     assert src_ocv.exists()
     assert src_peis.exists()
@@ -344,13 +366,16 @@ def _create_v2_database(db_path: Path) -> None:
             'B24', 'XCL08', '2026-09-22T00:00:00Z', '2026-09-22T00:00:00Z'
         )
     """)
-    con.execute("""
+    con.execute(
+        """
         INSERT INTO datasets (
             dataset_id, name, source_filename, imported_at, updated_at
         ) VALUES (
             'ds-1', 'OCV', ?, '2026-09-22T00:00:00Z', '2026-09-22T00:00:00Z'
         )
-    """, [src_fn])
+    """,
+        [src_fn],
+    )
     con.execute("""
         INSERT INTO experiment_members (
             experiment_id, dataset_id, sequence_order

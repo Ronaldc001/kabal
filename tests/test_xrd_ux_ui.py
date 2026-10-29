@@ -16,7 +16,9 @@ def test_reread_filename_metadata_shows_changes_and_applies_only_ticked(app: Kab
     sid = _sid(app, "pristine")
     store.update_scan(sid, potential_V=0.13, potential_source="filename")
     # the stored file name of the fixture scan has no tokens: give it one (what an older import would have stored)
-    app.catalog.con.execute("UPDATE xrd_scans SET source_filename = ? WHERE scan_id = ?", ["2026_10_13_RC-B21_Dischargeat_-0p13V.xy", sid])
+    app.catalog.con.execute(
+        "UPDATE xrd_scans SET source_filename = ? WHERE scan_id = ?", ["2026_10_13_RC-B21_Dischargeat_-0p13V.xy", sid]
+    )
     _sec, view = _open(app, "pristine")
     view.p_reread_one.clicks += 1
     labels = list(view.p_reread_list.options)
@@ -38,7 +40,9 @@ def test_save_rename_delete_and_select_a_processed_pattern(app: KabalApp) -> Non
     sv.sv_btn.clicks += 1
     versions = store.list_versions(sv.scan_id)
     assert [v.name for v in versions] == ["SNIP + max"]
-    assert [v.name for v in store.list_versions(_sid(app, "charged"))] == ["SNIP + max"]  # "also for the other scans of this experiment"
+    assert [v.name for v in store.list_versions(_sid(app, "charged"))] == [
+        "SNIP + max"
+    ]  # "also for the other scans of this experiment"
     assert "SNIP + max (saved)" in sv.version_sel.options
     # the version can differ from the active processing afterwards
     sv.proc.baseline.value = "none"
@@ -47,7 +51,9 @@ def test_save_rename_delete_and_select_a_processed_pattern(app: KabalApp) -> Non
     assert sv.shown_processing.baseline == "snip" and sv.processing.baseline == "none"
     assert "Saved pattern “SNIP + max”" in sv.active_line.object
     spec = sv._star_spec(True)
-    assert spec.analysis["processing"]["baseline"] == "snip" and spec.analysis["version"]["name"] == "SNIP + max"  # the panel is exact
+    assert (
+        spec.analysis["processing"]["baseline"] == "snip" and spec.analysis["version"]["name"] == "SNIP + max"
+    )  # the panel is exact
     sv.sv_rename.value = "Final"
     sv.sv_rename_btn.clicks += 1
     assert store.list_versions(sv.scan_id)[0].name == "Final"
@@ -73,18 +79,27 @@ def test_only_scans_tagged_background_are_offered_as_holder_background(app: Kaba
     # a project made before the tag: a chosen scan that is not a background stays selectable, with a warning
     store.update_scan(bg.scan_id, scan_type="reference")
     sv.refresh()
-    assert any("not tagged as background" in k for k in sv.proc.background.options) and "not tagged" in sv.proc.bg_note.object
+    assert (
+        any("not tagged as background" in k for k in sv.proc.background.options)
+        and "not tagged" in sv.proc.bg_note.object
+    )
 
 
 def test_pattern_peaks_and_phases_plots_each_have_a_star(app: KabalApp) -> None:  # noqa: F811
     _sec, sv = _open(app, "pristine")
-    heads = [o for o in sv.pattern_tab.objects + sv.peaks_tab.objects + sv.phases_tab.objects if "kabal-xrd-plot-head" in (getattr(o, "css_classes", None) or [])]
+    heads = [
+        o
+        for o in sv.pattern_tab.objects + sv.peaks_tab.objects + sv.phases_tab.objects
+        if "kabal-xrd-plot-head" in (getattr(o, "css_classes", None) or [])
+    ]
     assert len(heads) == 3 and len(sv._plot_stars) == 3
     for name, tab in (("Pattern", 0), ("Peaks", 2), ("Phases", 3)):
         sv.tabs.active = tab
         assert sv._star_spec(False).kind == "xrd_pattern"
         for star in sv._plot_stars:
-            assert not star.widget.disabled or app.experiment_view.dashboard_hooks is None, name  # capturable whenever a dashboard exists
+            assert not star.widget.disabled or app.experiment_view.dashboard_hooks is None, (
+                name
+            )  # capturable whenever a dashboard exists
 
 
 # ------------------------------------------------------------------------------------------------- Compare (B1 - B5)
@@ -101,12 +116,25 @@ def test_plot_buttons_show_only_the_plots_that_have_data(app_cmp) -> None:
     tc = _compare_app()
     app = app_cmp  # noqa: F811
     cv = tc._to_compare(app, ["EXP-0001", "EXP-0002"])
-    assert list(cv._plot_buttons.options) == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "XRD"]  # no EIS data, one XRD experiment
+    assert list(cv._plot_buttons.options) == [
+        "Profile",
+        "dQ/dV",
+        "Capacity & CE",
+        "Retention",
+        "XRD",
+    ]  # no EIS data, one XRD experiment
     cv._plot_buttons.value = "XRD"
     assert cv.active_one_plot_type == "XRD cascade" and cv._xrd.box.visible
     assert cv._xrd.view.value == "Cascade"
     # B2: the compact view selector inside the XRD controls
-    assert list(cv._xrd.view.options) == ["Cascade", "Overlay", "vs state of charge", "Heatmap vs potential", "Difference", "Phase evolution"]
+    assert list(cv._xrd.view.options) == [
+        "Cascade",
+        "Overlay",
+        "vs state of charge",
+        "Heatmap vs potential",
+        "Difference",
+        "Phase evolution",
+    ]
     cv._xrd.view.value = "Heatmap vs potential"
     assert cv.active_one_plot_type == "XRD heatmap vs potential" and cv._plot_buttons.value == "XRD"
     cv._plot_buttons.value = "dQ/dV"
@@ -136,7 +164,9 @@ def test_each_experiment_has_one_row_to_choose_its_pattern_with_saved_versions(a
     after = np.asarray(cv._one_plot_pane.object.data[0].y, dtype=float)
     assert after.mean() < before.mean() - 20  # the SNIP baseline of the saved pattern is subtracted
     spec = cv.to_plot_spec("xrd_cascade")
-    assert all(p.split("|")[1:] == ["V1", "SNIP 60"] for p in spec.analysis["patterns"])  # the ⓘ of the panel can say which pattern it is
+    assert all(
+        p.split("|")[1:] == ["V1", "SNIP 60"] for p in spec.analysis["patterns"]
+    )  # the ⓘ of the panel can say which pattern it is
     assert all(v["baseline"] == "snip" for v in spec.analysis["scan_processing"].values())
 
 
@@ -196,7 +226,11 @@ def test_a_panel_from_a_computation_has_a_recipe_with_methods_versions_and_engin
                                                                              "scan_processing": {ids[0]: xr.processing_to_dict(ProcessingParams(baseline="snip"))}})  # fmt: skip
     res2 = RenderResult(kind=cmp_spec.kind)
     xr.render_xrd_spec(cmp_spec, app.catalog, res2)
-    assert "charged: raw counts" in res2.recipe and "pristine: active processing" in res2.recipe and "Baseline: SNIP" in res2.recipe
+    assert (
+        "charged: raw counts" in res2.recipe
+        and "pristine: active processing" in res2.recipe
+        and "Baseline: SNIP" in res2.recipe
+    )
 
 
 def test_a_phase_evolution_panel_round_trips_through_compare(app_cmp) -> None:
@@ -210,8 +244,15 @@ def test_a_phase_evolution_panel_round_trips_through_compare(app_cmp) -> None:
     x.evol_window.value = 0.8
     x.evol_norm.value = "first"
     spec = cv.to_plot_spec("xrd_phase_evol")
-    assert spec.analysis["evolution"] == {"window_deg": 0.8, "normalise": "first"} and spec.display["references"] == list(x.refs.value)
+    assert spec.analysis["evolution"] == {"window_deg": 0.8, "normalise": "first"} and spec.display[
+        "references"
+    ] == list(x.refs.value)
     x.evol_window.value, x.evol_norm.value = 1.0, "max"
     x.refs.value = []
     cv.apply_plot_spec(spec)
-    assert cv.active_one_plot_type == "XRD phase evolution" and x.evol_window.value == 0.8 and x.evol_norm.value == "first" and len(x.refs.value) == 1
+    assert (
+        cv.active_one_plot_type == "XRD phase evolution"
+        and x.evol_window.value == 0.8
+        and x.evol_norm.value == "first"
+        and len(x.refs.value) == 1
+    )

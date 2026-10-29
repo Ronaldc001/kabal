@@ -193,9 +193,24 @@ class _Meter:
         from kabal.ui.experiment_view import ExperimentView
 
         self.spans.time_db(_Cat)
-        for n in ("get_timeseries", "get_experiment_timeseries", "get_experiment_eis_spectra", "get_eis_points", "get_experiment", "get_experiment_members", "get_dataset"):
+        for n in (
+            "get_timeseries",
+            "get_experiment_timeseries",
+            "get_experiment_eis_spectra",
+            "get_eis_points",
+            "get_experiment",
+            "get_experiment_members",
+            "get_dataset",
+        ):
             self.spans.wrap(_Cat, n, f"catalog.{n}")
-        for n in ("refresh", "_render_all_plots", "_rerender_active_plots", "_render_eis_plot", "_compute_first_discharge_capacity", "_render_summary_card"):
+        for n in (
+            "refresh",
+            "_render_all_plots",
+            "_rerender_active_plots",
+            "_render_eis_plot",
+            "_compute_first_discharge_capacity",
+            "_render_summary_card",
+        ):
             self.spans.wrap(ExperimentView, n, f"ExperimentView.{n}")
         from kabal.ui.compare_view import CompareView
 
@@ -204,7 +219,13 @@ class _Meter:
         self._h = _H()
         logging.getLogger("kabal.ui.busy").addHandler(self._h)
         logging.getLogger("kabal.ui.busy").setLevel(logging.INFO)
-        page.on("websocket", lambda ws: ws.on("framereceived", lambda p: self.frames.append((time.time(), len(p if isinstance(p, (bytes, str)) else str(p))))))
+        page.on(
+            "websocket",
+            lambda ws: ws.on(
+                "framereceived",
+                lambda p: self.frames.append((time.time(), len(p if isinstance(p, (bytes, str)) else str(p)))),
+            ),
+        )
 
     def close(self) -> None:
         logging.getLogger("kabal.ui.busy").removeHandler(self._h)
@@ -220,7 +241,9 @@ class _Meter:
         self.page.wait_for_timeout(500)
 
     def action(self, label: str, fn: Any) -> None:
-        self.page.evaluate("() => { if (window.__perf) { window.__perf.plotly.length = 0; window.__perf.longtasks.length = 0; } }")
+        self.page.evaluate(
+            "() => { if (window.__perf) { window.__perf.plotly.length = 0; window.__perf.longtasks.length = 0; } }"
+        )
         self.spans.clear()
         t_wall = time.time()
         t0 = time.perf_counter()
@@ -258,6 +281,7 @@ def test_browser_flows(page: Page, perf_server: tuple[str, dict[str, str]], caps
     meter = _Meter(page)
     details: list[str] = []
     try:
+
         def load() -> None:
             page.goto(url, wait_until="domcontentloaded")
             page.wait_for_selector(".kabal-exp-row")
@@ -277,7 +301,12 @@ def test_browser_flows(page: Page, perf_server: tuple[str, dict[str, str]], caps
             open_exp(lab)
             details.append(_detail(meter))
 
-        meter.action("switch to Compare", lambda: page.locator(".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')").first.click())
+        meter.action(
+            "switch to Compare",
+            lambda: page.locator(
+                ".kabal-mode-switcher button:has-text('Compare'), button:has-text('Compare')"
+            ).first.click(),
+        )
         details.append(_detail(meter))
         for lab in ("ZQ6", "T02", "XCL08"):
             box = page.locator(f".kabal-exp-row:has-text('{lab}') input[type='checkbox']").first
@@ -297,7 +326,13 @@ def test_browser_flows(page: Page, perf_server: tuple[str, dict[str, str]], caps
 def _detail(meter: _Meter) -> str:
     label, busy, plotly, ui, spans, db_ms = meter.detail
     b = ", ".join(f"{name} {d:.2f}s" for _t, d, name in busy) or "-"
-    p = ", ".join(f"{x['fn']}[{x['traces']}tr/{x['points']}pt]={x['ms'] / 1000:.2f}s" for x in sorted(plotly, key=lambda r: -r["ms"])[:6]) or "-"
+    p = (
+        ", ".join(
+            f"{x['fn']}[{x['traces']}tr/{x['points']}pt]={x['ms'] / 1000:.2f}s"
+            for x in sorted(plotly, key=lambda r: -r["ms"])[:6]
+        )
+        or "-"
+    )
     sp = "; ".join(f"{k} {t.strip()} ms x{n}" for k, t, n in spans[:8]) or "-"
     return (
         f"[perf] detail {label}: server blocks: {b}\n"

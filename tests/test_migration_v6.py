@@ -275,9 +275,7 @@ def test_migration_v5_to_v6_synthetic(tmp_path: Path):
     ).fetchone()[0]
     assert stored_merged == 0
 
-    stored_merged_ts = con.execute(
-        "SELECT COUNT(*) FROM timeseries WHERE dataset_id = 'ds_exp1_merged'"
-    ).fetchone()[0]
+    stored_merged_ts = con.execute("SELECT COUNT(*) FROM timeseries WHERE dataset_id = 'ds_exp1_merged'").fetchone()[0]
     assert stored_merged_ts == 0
 
     # 8. Check dynamic on-read experiment timeseries
@@ -562,9 +560,7 @@ def test_migration_v5_to_v6_user_dump(tmp_path: Path):
 
         # Cycles match
         cycles_read = sorted(ts_merged["cycle"].unique().tolist())
-        assert cycles_read == expected["cycles"], (
-            f"{exp_id}: cycles mismatch: {cycles_read} vs {expected['cycles']}"
-        )
+        assert cycles_read == expected["cycles"], f"{exp_id}: cycles mismatch: {cycles_read} vs {expected['cycles']}"
 
         # Cycle capacities match within 0.001%
         for c, exp_q in expected["cycle_capacities"].items():

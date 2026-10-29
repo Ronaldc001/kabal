@@ -112,7 +112,9 @@ def test_catalog_eis_save_and_read(tmp_path: Path):
 
     # 1. Create a dataset and experiment
     ds_id = "ds_peis_01"
-    catalog.create_dataset(DatasetMetadata(dataset_id=ds_id, name="PEIS Sweep 1", technique="peis", instrument="biologic"))
+    catalog.create_dataset(
+        DatasetMetadata(dataset_id=ds_id, name="PEIS Sweep 1", technique="peis", instrument="biologic")
+    )
     exp_id = "EXP-0001"
     catalog.create_experiment(name="Cell A", experiment_id=exp_id)
     catalog.link_dataset_to_experiment(exp_id, ds_id, sequence_order=1)
@@ -135,14 +137,16 @@ def test_catalog_eis_save_and_read(tmp_path: Path):
     # Point 0: Z' = 50, -Z'' = 0 -> |Z| = 50, phase = 0 deg
     # Point 1: Z' = 50, -Z'' = 50 -> Z'' = -50 -> |Z| = 50*sqrt(2) ~ 70.7107, phase = -45 deg
     # Point 2: Z' = 0, -Z'' = 100 -> Z'' = -100 -> |Z| = 100, phase = -90 deg
-    points_df = pd.DataFrame({
-        "point_index": [0, 1, 2],
-        "freq_Hz": [100000.0, 1000.0, 0.1],
-        "z_re_Ohm": [50.0, 50.0, 0.0],
-        "minus_z_im_Ohm": [0.0, 50.0, 100.0],
-        "z_we_ce_re": [50.0, 50.0, 0.0],
-        "minus_z_we_ce_im": [0.0, 50.0, 100.0],
-    })
+    points_df = pd.DataFrame(
+        {
+            "point_index": [0, 1, 2],
+            "freq_Hz": [100000.0, 1000.0, 0.1],
+            "z_re_Ohm": [50.0, 50.0, 0.0],
+            "minus_z_im_Ohm": [0.0, 50.0, 100.0],
+            "z_we_ce_re": [50.0, 50.0, 0.0],
+            "minus_z_we_ce_im": [0.0, 50.0, 100.0],
+        }
+    )
 
     catalog.save_eis_spectrum(spectrum, points_df)
 

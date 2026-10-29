@@ -124,8 +124,8 @@ def test_hover_tooltip_template():
     assert "%{customdata[0]}" in ht  # display name
     assert "%{customdata[1]}" in ht  # cycle
     assert "%{customdata[2]}" in ht  # direction
-    assert "%{x:.4f}" in ht          # capacity
-    assert "%{y:.4f}" in ht          # voltage
+    assert "%{x:.4f}" in ht  # capacity
+    assert "%{y:.4f}" in ht  # voltage
 
 
 def test_vector_export_guarantees_go_scatter():
@@ -399,6 +399,6 @@ def test_multi_experiment_cycle_missing_legend_fallback():
 
     # Cell A must have color 0 (Blue) and Cell B must have color 1 (Vermillion)
     from kabal.ui.plot_style import get_dataset_color
+
     assert exp_legend_traces[0].line.color == get_dataset_color(0)
     assert exp_legend_traces[1].line.color == get_dataset_color(1)
-

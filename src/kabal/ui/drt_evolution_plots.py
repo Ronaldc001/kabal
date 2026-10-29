@@ -45,11 +45,14 @@ from kabal.ui.plot_style import (
 )
 
 _LOG_2PI = math.log10(2.0 * math.pi)
-KIND_COLORS = {"discharge": OKABE_ITO_PALETTE[0], "charge": OKABE_ITO_PALETTE[1], "before": "#6b7280", "other": "#6b7280"}
+KIND_COLORS = {
+    "discharge": OKABE_ITO_PALETTE[0],
+    "charge": OKABE_ITO_PALETTE[1],
+    "before": "#6b7280",
+    "other": "#6b7280",
+}
 X_MODES = ("Cycle", "E_dc", "Time")
-HEATMAP_NOTE = (
-    "Each column is one measured spectrum; nothing is interpolated between spectra."
-)
+HEATMAP_NOTE = "Each column is one measured spectrum; nothing is interpolated between spectra."
 ORDINAL_NOTE = " Column spacing is by order, not by value."
 FADED_OPACITY = 0.3
 
@@ -133,8 +136,11 @@ def _limits(s: SeriesSpectrum) -> CurveLimits:
 
 
 def cascade_step(
-    groups: list[EvoGroup], offset: float | None, normalize: bool = False,
-    tau_min: float | None = None, tau_max: float | None = None,
+    groups: list[EvoGroup],
+    offset: float | None,
+    normalize: bool = False,
+    tau_min: float | None = None,
+    tau_max: float | None = None,
 ) -> float:
     """Vertical offset between curves: the user's value, else 0.6 x the largest curve maximum.
 
@@ -168,6 +174,7 @@ def build_cascade_figure(
         return message_figure("Compute the DRT to draw the cascade.")
     n_cols = len(groups)
     step = cascade_step(groups, offset, normalize, tau_min, tau_max)
+
     # the labels stand right of each panel: room for the longest one (~6.5 px per character), in the gap between panels
     # and in the right margin. ``plot_width_px`` is the measured width of the plot domain (all panels and gaps);
     # without a measurement the figure is assumed to be about 800 px wide
@@ -250,14 +257,25 @@ def build_cascade_figure(
         )  # fmt: skip
     # no auto-expanding margins: in the two-panel layout Plotly pushed the bottom margin to ~300 px and squeezed the plots
     _layout(fig, uirevision, {"l": 25, "r": r_margin, "t": 90 if n_cols == 1 else 120, "b": 55, "autoexpand": False})
-    fig.update_layout(meta={"offset": step, "normalized": normalize, "tau_window": [tau_min, tau_max],
-                            "label_px": label_px, "plot_width_px": avail, "measured_width": bool(plot_width_px), "spacing": spacing})
+    fig.update_layout(
+        meta={
+            "offset": step,
+            "normalized": normalize,
+            "tau_window": [tau_min, tau_max],
+            "label_px": label_px,
+            "plot_width_px": avail,
+            "measured_width": bool(plot_width_px),
+            "spacing": spacing,
+        }
+    )
     for a in fig.layout.annotations:
         if n_cols > 1 and a.text in {g.name for g in groups}:
             a.yshift = 56  # the panel title sits above the f_c axis (ticks + title)
     fc_ticks = _fc_ticks(x_range)
     if n_cols > 1:
-        fc_ticks = fc_ticks[::2]  # narrow panels: every other tick, horizontal labels (rotated ones collided with the panel title)
+        fc_ticks = fc_ticks[
+            ::2
+        ]  # narrow panels: every other tick, horizontal labels (rotated ones collided with the panel title)
     for c in range(1, n_cols + 1):
         fig.update_xaxes(**_axis_fixed(show_grid, type="log", range=x_range, mirror=False), row=1, col=c)
         _x_title_annotation(fig, c, "τ (s)")
@@ -284,7 +302,9 @@ def build_cascade_figure(
 # ---------------------------------------------------------------------------------------------------- heatmap
 
 
-def heatmap_x(spectra: list[SeriesSpectrum], mode: str, true_spacing: bool) -> tuple[list[SeriesSpectrum], list[float], list[str]]:
+def heatmap_x(
+    spectra: list[SeriesSpectrum], mode: str, true_spacing: bool
+) -> tuple[list[SeriesSpectrum], list[float], list[str]]:
     """Order, x positions and tick labels of the columns of one panel.
 
     Ordinal (default): positions 0, 1, 2... in cycle order; the tick labels show the selected quantity.
@@ -347,7 +367,7 @@ def build_heatmap_figure(
         for s in sel:
             curves.append((s.tau, s.gamma))  # type: ignore[arg-type]
     grid, _ = heatmap_grid(curves)
-    lo, hi = log10_window(10.0 ** grid, tau_min, tau_max)
+    lo, hi = log10_window(10.0**grid, tau_min, tau_max)
     every = [s for _c, _d, sel in panels for s in sel]
     limit = heatmap_color_limit([(x.tau, x.gamma, _limits(x)) for x in every], normalize, tau_min, tau_max)  # type: ignore[arg-type]
     unit = "" if normalize else "Ω"
@@ -380,7 +400,9 @@ def build_heatmap_figure(
             cols.append((sp.tau, g_arr))
         _, z = heatmap_grid(cols, grid=grid)  # type: ignore[misc]
         scaled = scale_z(z, limit, color_scale)
-        if collect is not None:  # the data behind the panel (raw gamma in Ohm, whatever the display scaling) for the CSV export
+        if (
+            collect is not None
+        ):  # the data behind the panel (raw gamma in Ohm, whatever the display scaling) for the CSV export
             raw = heatmap_grid([(sp.tau, sp.gamma) for sp in ordered], grid=grid)[1] if normalize else z  # type: ignore[misc]
             collect.append({"group": groups[c - 1], "direction": d, "spectra": ordered, "grid": grid, "z": raw})
         clipped_total += scaled.clipped_cells
@@ -603,14 +625,21 @@ def build_tracking_by_name_figure(
                 else:
                     unnamed += 1
     if not by_name:
-        return message_figure(f"No named tracks to match. Name tracks in the Experiment view ({unnamed} unnamed).") if unnamed else message_figure(
+        return message_figure(
+            f"No named tracks to match. Name tracks in the Experiment view ({unnamed} unnamed)."
+        ) if unnamed else message_figure(
             "No tracks to match: compute the DRT of at least two spectra of one direction."
         ), unnamed
-    names = sorted(by_name, key=lambda k: np.mean([t.median_log10_tau for lst in by_name[k].values() for _d, _s, t in lst]))
+    names = sorted(
+        by_name, key=lambda k: np.mean([t.median_log10_tau for lst in by_name[k].values() for _d, _s, t in lst])
+    )
     n_cols = min(len(names), 3)
     n_rows = math.ceil(len(names) / n_cols)
     fig = make_subplots(rows=2 * n_rows, cols=n_cols, vertical_spacing=0.1 / n_rows, horizontal_spacing=0.08)
-    exp_color = {gt.group.experiment_id: gt.group.color or OKABE_ITO_PALETTE[i % len(OKABE_ITO_PALETTE)] for i, gt in enumerate(gts)}
+    exp_color = {
+        gt.group.experiment_id: gt.group.color or OKABE_ITO_PALETTE[i % len(OKABE_ITO_PALETTE)]
+        for i, gt in enumerate(gts)
+    }
     exp_name = {gt.group.experiment_id: gt.group.name for gt in gts}
     legend_seen: set[tuple[str, str]] = set()
     for ni, key in enumerate(names):
@@ -621,7 +650,14 @@ def build_tracking_by_name_figure(
                 xs = {i: v for i, v in xs.items() if v is not None}
                 pos = [p for p in t.positions if p in xs]
                 for sub, kind in ((0, "τ"), (1, "R")):
-                    ys = {p: ((t.members[p].tau_s if y_mode == "τ" else t.members[p].f_c_Hz) if kind == "τ" else t.members[p].r_peak_Ohm) for p in pos}
+                    ys = {
+                        p: (
+                            (t.members[p].tau_s if y_mode == "τ" else t.members[p].f_c_Hz)
+                            if kind == "τ"
+                            else t.members[p].r_peak_Ohm
+                        )
+                        for p in pos
+                    }
                     (sx, sy), (dx, dy) = _segments(t, xs, ys)
                     color = exp_color[eid]
                     row = 2 * r0 + 1 + sub

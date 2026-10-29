@@ -513,9 +513,8 @@ class MetadataEditor(param.Parameterized):
             notebook_id=exp.get("notebook_id"),
             fallback=f"Experiment {exp_id}",
         )
-        if (
-            raw_name in ("", auto_name, computed_label, exp_id, exp.get("base_name"))
-            or (" · " in raw_name and (exp.get("start_date") or "") in raw_name)
+        if raw_name in ("", auto_name, computed_label, exp_id, exp.get("base_name")) or (
+            " · " in raw_name and (exp.get("start_date") or "") in raw_name
         ):
             current_override = ""
         else:
@@ -551,7 +550,7 @@ class MetadataEditor(param.Parameterized):
                 <div style="background: #fffbeb; border: 1.5px solid #f59e0b; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px;">
                     <div style="font-weight: 600; color: #b45309; font-size: 13px;">⚠️ Discrepancies Detected Among Member Files</div>
                     <ul style="margin: 6px 0 6px 18px; color: #78350f; font-size: 12px; line-height: 1.4;">
-                        {''.join(conflict_items)}
+                        {"".join(conflict_items)}
                     </ul>
                     <div style="font-size: 11px; color: #92400e; font-style: italic;">
                         Please verify and confirm the desired values below. Confirming a value marks it as user-approved.
@@ -780,6 +779,7 @@ class MetadataEditor(param.Parameterized):
                 description=new_val,
             )
             from kabal.core.linking import format_experiment_display_name
+
             new_name = format_experiment_display_name(
                 batch=exp.get("batch"),
                 cell_id=exp.get("cell_id"),
@@ -794,7 +794,9 @@ class MetadataEditor(param.Parameterized):
                 self.on_change_callback()
 
         desc_input.param.watch(on_desc_change, "value")
-        desc_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Filename experiment description (free-form)</div>")
+        desc_subtext = pn.pane.HTML(
+            "<div class='kabal-field-subtext'>Filename experiment description (free-form)</div>"
+        )
         desc_container = pn.Column(
             desc_input,
             desc_subtext,
@@ -990,11 +992,7 @@ class MetadataEditor(param.Parameterized):
         char_mass_g = exp.get("characteristic_mass_g")
         char_mass_mg = (char_mass_g * 1000.0) if char_mass_g is not None else None
         mass_discrepancy_box = None
-        if (
-            mass_val_mg is not None
-            and char_mass_mg is not None
-            and not exp.get("active_mass_confirmed")
-        ):
+        if mass_val_mg is not None and char_mass_mg is not None and not exp.get("active_mass_confirmed"):
             rel_diff = abs(mass_val_mg - char_mass_mg) / max(mass_val_mg, char_mass_mg)
             if rel_diff > 0.001:
                 btn_act = pn.widgets.Button(
@@ -1107,14 +1105,15 @@ class MetadataEditor(param.Parameterized):
                 self.on_change_callback()
 
         act_frac_input.param.watch(on_act_frac_change, "value")
-        frac_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Mass fraction of active material (0.0 to 1.0)</div>")
+        frac_subtext = pn.pane.HTML(
+            "<div class='kabal-field-subtext'>Mass fraction of active material (0.0 to 1.0)</div>"
+        )
         act_frac_container = pn.Column(
             act_frac_input,
             frac_subtext,
             css_classes=["kabal-field-container", "kabal-field-normal"],
             sizing_mode="stretch_width",
         )
-
 
         # 2.4 Electrode Area (cm²)
         area_val = exp.get("area_cm2")
@@ -1279,7 +1278,9 @@ class MetadataEditor(param.Parameterized):
                 self.on_change_callback()
 
         role_input.param.watch(on_role_change, "value")
-        role_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>'active' working electrode or 'control' cell</div>")
+        role_subtext = pn.pane.HTML(
+            "<div class='kabal-field-subtext'>'active' working electrode or 'control' cell</div>"
+        )
         role_container = pn.Column(
             role_input,
             role_subtext,
@@ -1319,7 +1320,9 @@ class MetadataEditor(param.Parameterized):
             joined_comment = "\n".join(file_comments)
             file_comment_elements.append(
                 pn.Column(
-                    pn.pane.HTML("<div style='font-size: 11px; font-weight: 600; color: #71717a; text-transform: uppercase; margin-bottom: 3px;'>File comment (read-only from file header)</div>"),
+                    pn.pane.HTML(
+                        "<div style='font-size: 11px; font-weight: 600; color: #71717a; text-transform: uppercase; margin-bottom: 3px;'>File comment (read-only from file header)</div>"
+                    ),
                     pn.pane.HTML(
                         f"<div class='kabal-mono' style='background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 6px 10px; font-size: 0.85rem; color: #334155; white-space: pre-wrap; margin-bottom: 8px;'>{joined_comment}</div>",
                         sizing_mode="stretch_width",
@@ -1343,7 +1346,9 @@ class MetadataEditor(param.Parameterized):
                 self.on_change_callback()
 
         exp_notes_input.param.watch(on_exp_notes_change, "value")
-        notes_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>User notes (never overwritten by file headers)</div>")
+        notes_subtext = pn.pane.HTML(
+            "<div class='kabal-field-subtext'>User notes (never overwritten by file headers)</div>"
+        )
         notes_container = pn.Column(
             exp_notes_input,
             notes_subtext,
@@ -1392,6 +1397,7 @@ class MetadataEditor(param.Parameterized):
                 def _h(_e: Any) -> None:
                     if self.on_replace_file_callback:
                         self.on_replace_file_callback(target_id)
+
                 return _h
 
             rep_btn.on_click(make_rep_handler(m_ds_id))
@@ -1444,12 +1450,16 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
-        card_items: list[pn.viewable.Viewable] = list(file_rows) if file_rows else [pn.pane.Markdown("*No files linked.*")]
-        card_items.extend([
-            pn.layout.Divider(margin=(10, 0, 8, 0)),
-            reprocess_btn,
-            reprocess_desc,
-        ])
+        card_items: list[pn.viewable.Viewable] = (
+            list(file_rows) if file_rows else [pn.pane.Markdown("*No files linked.*")]
+        )
+        card_items.extend(
+            [
+                pn.layout.Divider(margin=(10, 0, 8, 0)),
+                reprocess_btn,
+                reprocess_desc,
+            ]
+        )
 
         files_card = pn.Card(
             *card_items,

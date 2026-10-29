@@ -94,7 +94,8 @@ def test_build_dqdv_figure_vector_and_markers():
 
     # 3. Peak diamond markers are present
     peak_traces = [
-        t for t in fig.data
+        t
+        for t in fig.data
         if getattr(t, "mode", None) == "markers" and getattr(t, "marker", None) and t.marker.symbol == "diamond"
     ]
     assert len(peak_traces) == len(traces)
@@ -258,7 +259,8 @@ def test_dqdv_cycle_tool_filtering(tmp_path: Path):
     view.set_controls(cycle_spec="2")
     fig = view._plot_pane.object
     line_traces = [
-        t for t in fig.data
+        t
+        for t in fig.data
         if getattr(t, "mode", None) == "lines" and getattr(t, "customdata", None) is not None and len(t.customdata) > 0
     ]
     plotted_cycles = {int(t.customdata[0][1]) for t in line_traces}
@@ -268,7 +270,8 @@ def test_dqdv_cycle_tool_filtering(tmp_path: Path):
     view.set_controls(cycle_spec="all", step_types=("charge",))
     fig_chg = view._plot_pane.object
     line_traces_chg = [
-        t for t in fig_chg.data
+        t
+        for t in fig_chg.data
         if getattr(t, "mode", None) == "lines" and getattr(t, "customdata", None) is not None and len(t.customdata) > 0
     ]
     plotted_dirs = {t.customdata[0][2] for t in line_traces_chg}

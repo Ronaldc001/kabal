@@ -78,7 +78,6 @@ def test_eis_card_hidden_without_spectra_and_no_drt_card_in_grid(tmp_path: Path)
         db2.close()
 
 
-
 def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -> None:
     db, _, view, _ = _setup(tmp_path)
     card = view._drt_card
@@ -116,7 +115,6 @@ def test_not_computed_state_then_one_click_compute(tmp_path: Path, count_runs) -
         db.close()
 
 
-
 def test_cache_hit_on_new_view_does_not_recompute(tmp_path: Path, count_runs) -> None:
     db, catalog, view, _ = _setup(tmp_path, n_spectra=1)
     try:
@@ -133,7 +131,6 @@ def test_cache_hit_on_new_view_does_not_recompute(tmp_path: Path, count_runs) ->
         assert len(count_runs) == n_first
     finally:
         db.close()
-
 
 
 def test_manual_lambda_and_invalid_input(tmp_path: Path) -> None:
@@ -177,7 +174,6 @@ def test_selection_modes_and_stepper(tmp_path: Path) -> None:
         assert card.label_of(spectra[0]) == view._eis_derived_labels[spectra[0].spectrum_id]
     finally:
         db.close()
-
 
 
 def test_kk_exclusion_changes_the_drt_input_and_cache_key(tmp_path: Path, count_runs) -> None:
@@ -224,7 +220,6 @@ def test_workspace_drt_tab_shows_criterion_curve_and_parameters(tmp_path: Path) 
         assert view.expanded_plot_key is None and not ws.is_open
     finally:
         db.close()
-
 
 
 def test_params_table_reports_near_limit_and_exclusion(tmp_path: Path) -> None:
@@ -293,6 +288,7 @@ def test_criterion_figure_gcv_tolerance_marks_minimum_and_threshold() -> None:
         assert "common" not in fig.layout.title.text
     assert fig.layout.shapes[0].y0 == pytest.approx(float(vals[k]) * (1 + GCV_TOLERANCE))
 
+
 def test_kk_controls_are_one_shared_state_across_tabs(tmp_path: Path, count_runs) -> None:
     db, catalog, view, spectra = _setup(tmp_path, n_spectra=1, outlier=True)
     card, panel, ws = view._drt_card, view._kk_panel, view._eis_ws
@@ -331,7 +327,6 @@ def test_kk_controls_are_one_shared_state_across_tabs(tmp_path: Path, count_runs
         db.close()
 
 
-
 def test_drt_tab_follows_selection_and_kk_tab_shows_residuals(tmp_path: Path) -> None:
     db, _, view, spectra = _setup(tmp_path, n_spectra=3)
     card, ws = view._drt_card, view._eis_ws
@@ -367,7 +362,6 @@ def test_drt_tab_follows_selection_and_kk_tab_shows_residuals(tmp_path: Path) ->
         db.close()
 
 
-
 def test_drt_ranges_come_from_the_shown_spectra_only() -> None:
     from kabal.ui.eis_analysis_plots import build_drt_figure
 
@@ -391,8 +385,14 @@ def test_unstable_peaks_are_faded_and_labelled_in_hover() -> None:
         DRTPeak("P1", 1e-4, 1591.5, 1.0, False, robust=True),
         DRTPeak("P2", 1e-2, 15.9, 1.0, False, robust=False),
     ]
-    fig = build_drt_figure([{"label": "A", "tau": tau, "gamma": gam, "peaks": peaks, "color": "#0072B2"}], show_sensitivity=False)
-    pk = [t for t in fig.data if t.mode in ("markers", "markers+text") and t.x is not None and len(t.x) == 1 and t.y[0] is not None]
+    fig = build_drt_figure(
+        [{"label": "A", "tau": tau, "gamma": gam, "peaks": peaks, "color": "#0072B2"}], show_sensitivity=False
+    )
+    pk = [
+        t
+        for t in fig.data
+        if t.mode in ("markers", "markers+text") and t.x is not None and len(t.x) == 1 and t.y[0] is not None
+    ]
     by_x = {float(t.x[0]): t for t in pk}
     assert by_x[1e-4].opacity == 1.0 and by_x[1e-4].text == ("P1",)
     assert by_x[1e-2].opacity < 0.5 and by_x[1e-2].text is None
@@ -414,7 +414,9 @@ def test_sensitivity_curves_only_for_a_single_spectrum() -> None:
     one = build_drt_figure([item("A")], show_sensitivity=True)
     assert n_sens(one) == 2
     # one legend entry per sensitivity kind, neutral grey, with the smoothing wording
-    legend_grey = [t.name for t in one.data if t.line is not None and t.line.color == SENSITIVITY_COLOR and t.showlegend]
+    legend_grey = [
+        t.name for t in one.data if t.line is not None and t.line.color == SENSITIVITY_COLOR and t.showlegend
+    ]
     assert sorted(legend_grey) == ["λ/10 (less smoothing)", "λ×10 (more smoothing)"]
     fig = build_drt_figure([item("A"), item("B")], show_sensitivity=True)
     assert n_sens(fig) == 0
@@ -445,7 +447,9 @@ def test_expanded_lambda_in_use_reads_from_one_state(tmp_path: Path) -> None:
         card.lambda_input.value = "1e-07"
         card.compute()
         entry = card.entries[spectra[0].spectrum_id]
-        assert "1e-07" in lambda_in_use_text(entry.result, entry.search) and "Manual" in lambda_in_use_text(entry.result, entry.search)
+        assert "1e-07" in lambda_in_use_text(entry.result, entry.search) and "Manual" in lambda_in_use_text(
+            entry.result, entry.search
+        )
         assert html_mod.escape(lambda_in_use_text(entry.result, entry.search)) in card.exp_params.object
     finally:
         db.close()
@@ -473,7 +477,14 @@ def test_lambda_not_found_is_visible_in_view_hover_and_csv(tmp_path: Path) -> No
         hovers = [r["hover"] for r in card.peak_rows()]
         assert hovers and all("no interior optimum" in h for h in hovers)
         assert "Warning" in drt_params_html(entry, "label") and NOT_FOUND_NOTE in drt_params_html(entry, "label")
-        text = drt_csv(entry, label="x", spectrum_id=sid, source_filename="f.mpr", source_sha256="ab" * 32, kk_opts=view._kk_panel.opts)
+        text = drt_csv(
+            entry,
+            label="x",
+            spectrum_id=sid,
+            source_filename="f.mpr",
+            source_sha256="ab" * 32,
+            kk_opts=view._kk_panel.opts,
+        )
         assert "# lambda_found_inside_search_range: false" in text
         assert f"# lambda_criterion_status: {NOT_FOUND_STATUS}" in text
         assert "WARNING: lambda criterion not found" in text

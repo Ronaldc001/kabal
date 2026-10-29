@@ -27,9 +27,7 @@ def extract_biologic_eis_spectra(
     def get_col(candidates: list[str]) -> np.ndarray | None:
         for c in candidates:
             if (isinstance(data_dict_or_df, pd.DataFrame) and c in data_dict_or_df.columns) or (
-                hasattr(data_dict_or_df, "dtype")
-                and data_dict_or_df.dtype.names
-                and c in data_dict_or_df.dtype.names
+                hasattr(data_dict_or_df, "dtype") and data_dict_or_df.dtype.names and c in data_dict_or_df.dtype.names
             ):
                 return np.asarray(data_dict_or_df[c], dtype=float)
         return None

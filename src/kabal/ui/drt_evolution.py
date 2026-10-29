@@ -115,7 +115,9 @@ def group_meta(entries: dict[str, Any], kk_opts: Any) -> list[str]:
         f"engine: {first.engine} {first.engine_version}",
     ]
     if not_found:
-        lines.append("WARNING: lambda criterion found no interior optimum; boundary value used; peak positions unreliable")
+        lines.append(
+            "WARNING: lambda criterion found no interior optimum; boundary value used; peak positions unreliable"
+        )
     return lines
 
 
@@ -137,7 +139,14 @@ class EvolutionControls:
         self._suspend = False
         self._reset_handler: Callable[[], None] | None = None
 
-        self.view_sel = pn.widgets.Select(name="View", options=VIEWS, value="Overlay", sizing_mode="stretch_width", margin=0, css_classes=["kabal-drt-view"])
+        self.view_sel = pn.widgets.Select(
+            name="View",
+            options=VIEWS,
+            value="Overlay",
+            sizing_mode="stretch_width",
+            margin=0,
+            css_classes=["kabal-drt-view"],
+        )
         self.note = pn.pane.HTML("", margin=(2, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
         self.lambda_note = pn.pane.HTML(
             f"<div style='{_SMALL}'>{html.escape(SAME_LAMBDA_REQUIRED_NOTE)}</div>", margin=0, visible=False
@@ -151,15 +160,21 @@ class EvolutionControls:
                                        sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.track_x_sel = pn.widgets.Select(name="x axis", options=list(X_MODES), value="Cycle",
                                              sizing_mode="stretch_width", margin=0)  # fmt: skip
-        self.true_spacing_chk = pn.widgets.Checkbox(name="True x spacing", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-true-spacing"])
+        self.true_spacing_chk = pn.widgets.Checkbox(
+            name="True x spacing", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-true-spacing"]
+        )
         self.color_sel = pn.widgets.Select(name="Colour scale", options=list(COLOR_SCALES), value="sqrt",
                                            sizing_mode="stretch_width", margin=0)  # fmt: skip
-        self.normalize_spec_chk = pn.widgets.Checkbox(name="Normalize per spectrum", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-spectrum"])
+        self.normalize_spec_chk = pn.widgets.Checkbox(
+            name="Normalize per spectrum", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-spectrum"]
+        )
         self.scale_note = pn.pane.HTML(
             f"<div style='{_SMALL}'>" + _esc(SCALE_NOTE_COMPARE if compare else SCALE_NOTE) + "</div>", margin=0, css_classes=["kabal-colour-scale-note"],
         )  # fmt: skip
         # cascade + heatmap: tau range crop and curve normalisation
-        self.normalize_chk = pn.widgets.Checkbox(name="Normalize each curve", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-curves"])
+        self.normalize_chk = pn.widgets.Checkbox(
+            name="Normalize each curve", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-normalize-curves"]
+        )
         self.tau_min_input = pn.widgets.TextInput(name="τ min (s)", value="", placeholder="auto", css_classes=["kabal-tau-min"],
                                                   sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.tau_max_input = pn.widgets.TextInput(name="τ max (s)", value="", placeholder="auto", css_classes=["kabal-tau-max"],
@@ -169,17 +184,38 @@ class EvolutionControls:
         # tracking
         self.y_sel = pn.widgets.Select(name="y axis", options=["τ", "f_c"], value="τ",
                                        sizing_mode="stretch_width", margin=0)  # fmt: skip
-        self.before_chk = pn.widgets.Checkbox(name="Include Before cycling as cycle 0", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-before-cycle"])
+        self.before_chk = pn.widgets.Checkbox(
+            name="Include Before cycling as cycle 0",
+            value=False,
+            margin=(4, 0, 0, 0),
+            css_classes=["kabal-before-cycle"],
+        )
         self.fade_input = pn.widgets.FloatInput(name="Fade tracks with robust share up to (%)", value=FADE_ROBUST_SHARE * 100.0, start=0.0, end=100.0, step=5.0,
                                                 sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.gate_input = pn.widgets.FloatInput(name="Link gate (decades)", value=LINK_GATE_DECADES, start=0.01, end=2.0, step=0.05,
                                                 sizing_mode="stretch_width", margin=0)  # fmt: skip
         self.gap_input = pn.widgets.IntInput(name="Gap tolerance (spectra)", value=MAX_GAP, start=0, end=3, step=1,
                                              sizing_mode="stretch_width", margin=0)  # fmt: skip
-        self.match_sel = pn.widgets.Select(name="Tracks", options=MATCH_MODES, value=MATCH_MODES[0], sizing_mode="stretch_width", margin=0, visible=compare)
-        self.only_dir_chk = pn.widgets.Checkbox(name="Rename applies to this direction only", value=False, margin=(4, 0, 0, 0), visible=not compare)
-        self.track_box = pn.Column(sizing_mode="stretch_width", styles={"gap": "6px", "min-width": "0", **NO_SHRINK}, margin=0, css_classes=["kabal-track-list"])
-        self.reset_names_btn = pn.widgets.Button(name="Reset track names", button_type="light", sizing_mode="stretch_width", margin=0, visible=not compare)
+        self.match_sel = pn.widgets.Select(
+            name="Tracks",
+            options=MATCH_MODES,
+            value=MATCH_MODES[0],
+            sizing_mode="stretch_width",
+            margin=0,
+            visible=compare,
+        )
+        self.only_dir_chk = pn.widgets.Checkbox(
+            name="Rename applies to this direction only", value=False, margin=(4, 0, 0, 0), visible=not compare
+        )
+        self.track_box = pn.Column(
+            sizing_mode="stretch_width",
+            styles={"gap": "6px", "min-width": "0", **NO_SHRINK},
+            margin=0,
+            css_classes=["kabal-track-list"],
+        )
+        self.reset_names_btn = pn.widgets.Button(
+            name="Reset track names", button_type="light", sizing_mode="stretch_width", margin=0, visible=not compare
+        )
         self.tracks_btn = pn.widgets.FileDownload(label="Export tracks CSV", filename="tracks.csv", callback=lambda: self._payload(False),
                                                   button_type="default", sizing_mode="stretch_width", disabled=True, margin=0)  # fmt: skip
         self.tracks_zip_btn = pn.widgets.FileDownload(label="Export one CSV per track (.zip)", filename="tracks_per_track.zip",
@@ -191,7 +227,14 @@ class EvolutionControls:
         self._stem = "kabal"
 
         head = "font-size:13px; font-weight:600; color:#1c1d1f;"
-        self.section_cascade = pn.Column(self.offset_input, self.normalize_chk, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False)
+        self.section_cascade = pn.Column(
+            self.offset_input,
+            self.normalize_chk,
+            sizing_mode="stretch_width",
+            styles={"gap": "8px", "min-width": "0", **NO_SHRINK},
+            margin=0,
+            visible=False,
+        )
         self.section_heatmap = pn.Column(
             self.x_sel, self.true_spacing_chk, self.color_sel, self.normalize_spec_chk, self.scale_note, self.heatmap_btn,
             sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0", **NO_SHRINK}, margin=0, visible=False,
@@ -267,7 +310,17 @@ class EvolutionControls:
         tau_min, tau_max, tau_msg = parse_tau_range(self.tau_min_input.value, self.tau_max_input.value)
         if v == "Cascade":
             norm = bool(self.normalize_chk.value)
-            fig = build_cascade_figure(groups, self.offset_input.value, show_peaks, show_grid, uirevision, norm, tau_min, tau_max, self.plot_width_px)
+            fig = build_cascade_figure(
+                groups,
+                self.offset_input.value,
+                show_peaks,
+                show_grid,
+                uirevision,
+                norm,
+                tau_min,
+                tau_max,
+                self.plot_width_px,
+            )
             step = cascade_step(groups, self.offset_input.value, norm, tau_min, tau_max)
             if norm:
                 note = f"Spectra in time order, earliest at the bottom. Each curve divided by its own maximum; offset {step:.3g} per spectrum."
@@ -296,7 +349,9 @@ class EvolutionControls:
         _safe_execute(lambda: setattr(self.note, "object", note))
         return fig
 
-    def _tracking_figure(self, groups: list[EvoGroup], names_for: Callable[[str], list[TrackName]], show_grid: bool, uirevision: Any):
+    def _tracking_figure(
+        self, groups: list[EvoGroup], names_for: Callable[[str], list[TrackName]], show_grid: bool, uirevision: Any
+    ):
         p = self.params()
         gts: list[GroupTracks] = []
         for g in groups:
@@ -310,21 +365,30 @@ class EvolutionControls:
         enough = any(len(series) >= 2 for gt in gts for (series, _t, _a) in gt.by_direction.values())
         if not enough:
             self._fill_track_rows()
-            return message_figure("Peak tracking needs the DRT of at least two spectra of one direction (After discharge N or After charge N)."), \
-                _esc("Show at least two spectra of one direction.")
+            return message_figure(
+                "Peak tracking needs the DRT of at least two spectra of one direction (After discharge N or After charge N)."
+            ), _esc("Show at least two spectra of one direction.")
         n_tracks = sum(len(t) for gt in gts for (_s, t, _a) in gt.by_direction.values())
-        n_faded = sum(1 for gt in gts for (_s, tracks, _a) in gt.by_direction.values() for t in tracks if t.faded(p["fade_share"]))
+        n_faded = sum(
+            1 for gt in gts for (_s, tracks, _a) in gt.by_direction.values() for t in tracks if t.faded(p["fade_share"])
+        )
         note = (
             f"{n_tracks} tracks ({n_faded} faded: one spectrum only, or robust share up to {p['fade_share'] * 100:g} %). "
             f"Peaks are linked by τ proximity (±{p['gate']:g} decade, gap tolerance {p['max_gap']}); filled marker = robust peak, "
             "hollow = not robust, ! = near the measurement limit. No physical meaning is attached to a track."
         )
         if self.compare and self.match_sel.value == MATCH_MODES[0]:
-            fig, unnamed = build_tracking_by_name_figure(gts, self.y_sel.value, self.track_x_sel.value, show_grid, uirevision)
+            fig, unnamed = build_tracking_by_name_figure(
+                gts, self.y_sel.value, self.track_x_sel.value, show_grid, uirevision
+            )
             if unnamed:
-                note += f" {unnamed} unnamed tracks are not matched across experiments — name them in the Experiment view."
+                note += (
+                    f" {unnamed} unnamed tracks are not matched across experiments — name them in the Experiment view."
+                )
         else:
-            fig = build_tracking_figure(gts, self.y_sel.value, self.track_x_sel.value, p["fade_share"], show_grid, uirevision)
+            fig = build_tracking_figure(
+                gts, self.y_sel.value, self.track_x_sel.value, p["fade_share"], show_grid, uirevision
+            )
         self._fill_track_rows()
         return fig, _esc(note)
 
@@ -355,10 +419,15 @@ class EvolutionControls:
                     pos = t.positions
                     first, last = t.members[pos[0]].r_peak_Ohm, t.members[pos[-1]].r_peak_Ohm
                     faded = t.faded(p.get("fade_share", FADE_ROBUST_SHARE))
-                    tags = ("faded" if faded else "") + (", " if faded and t.near_limit else "") + ("! near limit" if t.near_limit else "")
+                    tags = (
+                        ("faded" if faded else "")
+                        + (", " if faded and t.near_limit else "")
+                        + ("! near limit" if t.near_limit else "")
+                    )
                     label = (
                         f"{d.capitalize()} T{t.track_id} · {t.n}/{len(series)} spectra · τ {lo:.2g}–{hi:.2g} s · "
-                        f"R {first:.3g}→{last:.3g} Ω · robust {t.robust_share * 100:.0f} %" + (f" · {tags}" if tags else "")
+                        f"R {first:.3g}→{last:.3g} Ω · robust {t.robust_share * 100:.0f} %"
+                        + (f" · {tags}" if tags else "")
                     )
                     band = assigned.get(t.track_id)
                     ti = pn.widgets.TextInput(
@@ -382,7 +451,9 @@ class EvolutionControls:
     def update_exports(self, stem: str) -> None:
         """Enable the track export buttons when tracks exist."""
         self._stem = stem
-        ok = bool(self.last_gts) and any(tracks for gt in self.last_gts for (_s, tracks, _a) in gt.by_direction.values())
+        ok = bool(self.last_gts) and any(
+            tracks for gt in self.last_gts for (_s, tracks, _a) in gt.by_direction.values()
+        )
 
         def _ui() -> None:
             self.tracks_btn.disabled = self.tracks_zip_btn.disabled = not ok
@@ -413,5 +484,3 @@ class EvolutionControls:
         for d, (_s, tracks, assigned) in self.last_gts[0].by_direction.items():
             out[d] = [display_name(t, assigned) for t in tracks]
         return out
-
-

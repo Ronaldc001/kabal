@@ -59,4 +59,3 @@ __all__ = [
     "parse_maccor_txt",
     "validate_loop_indexes",
 ]
-

@@ -21,7 +21,9 @@ class PresentBridge(pn.reactive.ReactiveHTML):
     """The *Present* button and the key / full-screen events of the overlay (``key_event`` is ``"<key>:<n>"``)."""
 
     active = param.Boolean(default=False)  # a full-screen panel view is open: capture Esc / ← / →
-    fullscreen = param.Boolean(default=False)  # Python's wish: browser full screen on / off (turning it off is done here)
+    fullscreen = param.Boolean(
+        default=False
+    )  # Python's wish: browser full screen on / off (turning it off is done here)
     key_event = param.String(default="")
     present_clicks = param.Integer(default=0)
     fullscreen_exits = param.Integer(default=0)  # the browser left full screen
@@ -84,9 +86,15 @@ class PanelOverlay:
         self._bridge = bridge
         self.title = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-overlay-title"])
         self.counter = pn.pane.HTML("", margin=(6, 8, 0, 8), css_classes=["kabal-dash-overlay-counter"])
-        self.prev_btn = pn.widgets.Button(name="‹", width=40, margin=0, button_type="default", css_classes=["kabal-dash-overlay-prev"])
-        self.next_btn = pn.widgets.Button(name="›", width=40, margin=0, button_type="default", css_classes=["kabal-dash-overlay-next"])
-        self.close_btn = pn.widgets.Button(name="✕ Close", width=90, margin=0, button_type="default", css_classes=["kabal-dash-overlay-close"])
+        self.prev_btn = pn.widgets.Button(
+            name="‹", width=40, margin=0, button_type="default", css_classes=["kabal-dash-overlay-prev"]
+        )
+        self.next_btn = pn.widgets.Button(
+            name="›", width=40, margin=0, button_type="default", css_classes=["kabal-dash-overlay-next"]
+        )
+        self.close_btn = pn.widgets.Button(
+            name="✕ Close", width=90, margin=0, button_type="default", css_classes=["kabal-dash-overlay-close"]
+        )
         self.prev_btn.on_click(lambda _e: on_step(-1))
         self.next_btn.on_click(lambda _e: on_step(1))
         self.close_btn.on_click(lambda _e: on_close())
@@ -98,7 +106,9 @@ class PanelOverlay:
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%"}, config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip
-        self.message = pn.pane.HTML("", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-overlay-message"])
+        self.message = pn.pane.HTML(
+            "", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-overlay-message"]
+        )
         self.footer = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-overlay-footer"])
         self.wrapper = pn.Column(
             self.plot, self.message, css_classes=["kabal-dash-overlay-plot"], stylesheets=[_WRAPPER_CSS],
@@ -113,14 +123,18 @@ class PanelOverlay:
             styles={**_OVERLAY_STYLES, "display": "none"}, margin=0,
         )  # fmt: skip
 
-    def show(self, title: str, subtitle: str, figure: Any | None, message: str | None, position: int, total: int, footer: str) -> None:
+    def show(
+        self, title: str, subtitle: str, figure: Any | None, message: str | None, position: int, total: int, footer: str
+    ) -> None:
         """Display one panel (its figure, or a message when it cannot be drawn) as panel ``position`` of ``total`` (1-based)."""
         self.title.object = (
             f"<div style='font-size:16px; font-weight:600; color:#1c1d1f; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;' "
             f"title='{html.escape(title, quote=True)}'>{html.escape(title)}"
             f"<span style='font-size:12px; font-weight:400; color:#5b5e64; margin-left:10px;'>{html.escape(subtitle)}</span></div>"
         )
-        self.counter.object = f"<span class='kabal-dash-overlay-count' style='font-size:13px; color:#475569;'>{position} / {total}</span>"
+        self.counter.object = (
+            f"<span class='kabal-dash-overlay-count' style='font-size:13px; color:#475569;'>{position} / {total}</span>"
+        )
         self.prev_btn.disabled = total <= 1
         self.next_btn.disabled = total <= 1
         if figure is not None:
@@ -134,7 +148,10 @@ class PanelOverlay:
             )
             self.plot.visible, self.message.visible = False, True
         self.footer.object = footer
-        self.layout.styles = {**_OVERLAY_STYLES, "display": "flex"}  # an explicit display wins over Panel hiding the layout
+        self.layout.styles = {
+            **_OVERLAY_STYLES,
+            "display": "flex",
+        }  # an explicit display wins over Panel hiding the layout
         self.layout.visible = True
         self._bridge.active = True
 

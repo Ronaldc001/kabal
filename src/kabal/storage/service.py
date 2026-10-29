@@ -113,9 +113,7 @@ class ImportResult:
 class ImportService:
     """Coordinates parsing, deduplication, experiment linking, and DuckDB storage."""
 
-    def __init__(
-        self, db: ProjectDatabase, catalog: CatalogManager | None = None
-    ) -> None:
+    def __init__(self, db: ProjectDatabase, catalog: CatalogManager | None = None) -> None:
         self.db = db
         self.catalog = catalog or CatalogManager(db)
 
@@ -251,9 +249,18 @@ class ImportService:
                 new_fmt_prio = FORMAT_PRIORITY.get(
                     meta.header_extra.get("format", meta.instrument) if meta.header_extra else meta.instrument, 5
                 )
-                ex_fmt_prio = FORMAT_PRIORITY.get(
-                    (ex_meta.header_extra.get("format", ex_meta.instrument) if ex_meta and ex_meta.header_extra else "unknown"), 5
-                ) if ex_meta else 5
+                ex_fmt_prio = (
+                    FORMAT_PRIORITY.get(
+                        (
+                            ex_meta.header_extra.get("format", ex_meta.instrument)
+                            if ex_meta and ex_meta.header_extra
+                            else "unknown"
+                        ),
+                        5,
+                    )
+                    if ex_meta
+                    else 5
+                )
                 if new_fmt_prio < ex_fmt_prio:
                     has_more_metadata = True
                     extra_desc.append(f"higher-fidelity format {path.suffix}")
@@ -605,7 +612,9 @@ class ImportService:
                 for d_rec in existing_datasets:
                     src_fn = d_rec.get("source_filename") or ""
                     d_stem = Path(src_fn).stem
-                    if d_stem and (d_stem == target_stem or d_stem.startswith(target_stem) or target_stem.startswith(d_stem)):
+                    if d_stem and (
+                        d_stem == target_stem or d_stem.startswith(target_stem) or target_stem.startswith(d_stem)
+                    ):
                         matched = True
                         d_id = d_rec["dataset_id"]
                         d_meta = self.catalog.get_dataset_metadata(d_id)
@@ -635,9 +644,7 @@ class ImportService:
             return result
 
         # 2. Duplicate detection by values & experiment linking
-        groups = group_datasets_into_experiments(
-            parsed_items, gap_threshold_hours=gap_threshold_hours
-        )
+        groups = group_datasets_into_experiments(parsed_items, gap_threshold_hours=gap_threshold_hours)
 
         # Remove skipped format duplicates from raw_files_info so they are not inserted into raw_files
         if skip_format_duplicates:
@@ -656,7 +663,10 @@ class ImportService:
             for mem in grp.members:
                 hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
                 dt = parse_datetime_flexible(
-                    hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+                    hdr.get("started")
+                    or hdr.get("startdate")
+                    or hdr.get("acquisition_started_on")
+                    or hdr.get("timestamp")
                 )
                 if dt:
                     exp_start_dt = dt
@@ -782,12 +792,13 @@ class ImportService:
                         self.catalog.create_dataset(mem.metadata, is_merged=False, batch_id=batch_id)
 
                         # 4. Link dataset to experiment
-                        score_dict = (
-                            mem.score_breakdown.__dict__ if mem.score_breakdown else None
-                        )
+                        score_dict = mem.score_breakdown.__dict__ if mem.score_breakdown else None
                         hdr = mem.metadata.header_extra if mem.metadata and mem.metadata.header_extra else {}
                         m_dt = parse_datetime_flexible(
-                            hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+                            hdr.get("started")
+                            or hdr.get("startdate")
+                            or hdr.get("acquisition_started_on")
+                            or hdr.get("timestamp")
                         )
                         t_start = float(mem.df[TIME_COL].iloc[0]) if mem.df is not None and len(mem.df) > 0 else 0.0
                         time_offset_s = 0.0
@@ -801,9 +812,7 @@ class ImportService:
                             is_canonical=not mem.is_duplicate,
                             is_duplicate=mem.is_duplicate,
                             duplicate_of_id=mem.duplicate_of_id,
-                            linking_score=(
-                                mem.score_breakdown.total_score if mem.score_breakdown else 0.0
-                            ),
+                            linking_score=(mem.score_breakdown.total_score if mem.score_breakdown else 0.0),
                             score_breakdown=score_dict,
                             time_offset_s=time_offset_s,
                         )
@@ -841,7 +850,13 @@ class ImportService:
         # Post-batch: set merged_dataset_id on experiments with 2+ cycling members
         for exp_id in result.imported_experiment_ids:
             members = self.catalog.get_experiment_members(exp_id)
-            cycling_count = len([m for m in members if not m.get("is_duplicate") and m.get("technique") in ("cycling", "mb", "gcpl", "cyc")])
+            cycling_count = len(
+                [
+                    m
+                    for m in members
+                    if not m.get("is_duplicate") and m.get("technique") in ("cycling", "mb", "gcpl", "cyc")
+                ]
+            )
             if cycling_count >= 2:
                 merged_id = f"{exp_id}_merged"
                 self.catalog.update_experiment(exp_id, merged_dataset_id=merged_id)

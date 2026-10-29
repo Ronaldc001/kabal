@@ -67,9 +67,7 @@ def detect_maccor_turnarounds(
     if n == 0:
         return signed_current, []
 
-    warnings = [
-        "Charge/discharge inferred from voltage; re-export with State column for reliable results."
-    ]
+    warnings = ["Charge/discharge inferred from voltage; re-export with State column for reliable results."]
 
     i_abs = np.abs(current)
     max_i = float(np.max(i_abs))
@@ -105,11 +103,7 @@ def detect_maccor_turnarounds(
 
         if curr_state == "discharge":
             # Looking for reversal from discharge to charge (dv > 0)
-            reached_limit = (
-                disch_min_v is not None
-                and voltage[idx_prev] <= disch_min_v + tol
-                and dv > ir_jump_min
-            )
+            reached_limit = disch_min_v is not None and voltage[idx_prev] <= disch_min_v + tol and dv > ir_jump_min
             local_valley = (
                 dv > ir_jump_min
                 and (k - last_rev_active_k >= min_pts_between_reversals)
@@ -121,11 +115,7 @@ def detect_maccor_turnarounds(
 
         elif curr_state == "charge":
             # Looking for reversal from charge to discharge (dv < 0)
-            reached_limit = (
-                ch_max_v is not None
-                and voltage[idx_prev] >= ch_max_v - tol
-                and dv < -ir_jump_min
-            )
+            reached_limit = ch_max_v is not None and voltage[idx_prev] >= ch_max_v - tol and dv < -ir_jump_min
             local_peak = (
                 dv < -ir_jump_min
                 and (k - last_rev_active_k >= min_pts_between_reversals)
@@ -336,9 +326,7 @@ def parse_maccor_txt(
         c_rate_basis_source = "theoretical_user"
         capacity_basis_Ah = c_rate_basis_mAh * 1e-3
     else:
-        warnings.append(
-            "No confirmed C-rate basis or theoretical capacity available; c_rate set to NaN."
-        )
+        warnings.append("No confirmed C-rate basis or theoretical capacity available; c_rate set to NaN.")
 
     # Active mass: Simplification Rule -> dedicated fields only.
     # No dedicated mass field exists in Maccor header.
@@ -378,14 +366,14 @@ def parse_maccor_txt(
     )
 
     if amp_hr_col is not None:
-        canonical_df["instrument_capacity_Ah"] = pd.to_numeric(
-            df_raw[amp_hr_col], errors="coerce"
-        ).abs().to_numpy(dtype=float)
+        canonical_df["instrument_capacity_Ah"] = (
+            pd.to_numeric(df_raw[amp_hr_col], errors="coerce").abs().to_numpy(dtype=float)
+        )
 
     if cycle_col is not None:
-        canonical_df["instrument_cycle"] = pd.to_numeric(
-            df_raw[cycle_col], errors="coerce"
-        ).fillna(0).to_numpy(dtype=int)
+        canonical_df["instrument_cycle"] = (
+            pd.to_numeric(df_raw[cycle_col], errors="coerce").fillna(0).to_numpy(dtype=int)
+        )
 
     # Run segmentation pipeline
     canonical_df, detected_first_dir = segment_timeseries(

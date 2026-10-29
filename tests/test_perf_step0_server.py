@@ -39,7 +39,9 @@ DATA_DIR = Path(__file__).parent / "data"
 FOLDERS = {"ZQ6": "1-3M V2S3 Li2S", "T02": "1-8M V2S3 Li2S", "XCL08": ""}
 
 pytestmark = [
-    pytest.mark.timeout(300),  # opt-in measurement study (not part of the normal suite): longer than the 60 s of regular tests
+    pytest.mark.timeout(
+        300
+    ),  # opt-in measurement study (not part of the normal suite): longer than the 60 s of regular tests
     pytest.mark.skipif(os.environ.get("KABAL_PERF") != "1", reason="performance study: set KABAL_PERF=1"),
     pytest.mark.skipif(not LOCAL_MPR_DIR.exists(), reason="local_mpr folder not present"),
 ]
@@ -72,7 +74,8 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Any
         eid = res.imported_experiment_ids[0]
         ids[name] = eid
         n_ts = db.connection.execute(
-            "SELECT count(*) FROM timeseries t JOIN experiment_members m ON m.dataset_id = t.dataset_id WHERE m.experiment_id = ?", [eid]
+            "SELECT count(*) FROM timeseries t JOIN experiment_members m ON m.dataset_id = t.dataset_id WHERE m.experiment_id = ?",
+            [eid],
         ).fetchone()[0]
         sizes[name] = {"timeseries_rows": int(n_ts), "eis_spectra": len(catalog.get_experiment_eis_spectra(eid))}
     db.close()
@@ -87,16 +90,30 @@ def _out(capsys: Any, *texts: str) -> None:
 
 def _stage_table(title: str, p: Any) -> str:
     rows = [(label, f"{t * 1e3:9.1f}", n) for label, t, n in breakdown(p)]
-    return fmt_table(f"{title}: stages (cumulative or own time as marked in the label; overlapping, not additive)", rows, ("stage", "ms", "calls"))
+    return fmt_table(
+        f"{title}: stages (cumulative or own time as marked in the label; overlapping, not additive)",
+        rows,
+        ("stage", "ms", "calls"),
+    )
 
 
 def _top_table(title: str, p: Any, n: int = 10) -> str:
-    cum_rows = [(f"{c * 1e3:9.1f}", f"{t * 1e3:9.1f}", k, name[:96]) for name, k, t, c in top(p, n, key=3, only_kabal=True)]
+    cum_rows = [
+        (f"{c * 1e3:9.1f}", f"{t * 1e3:9.1f}", k, name[:96]) for name, k, t, c in top(p, n, key=3, only_kabal=True)
+    ]
     own_rows = [(f"{t * 1e3:9.1f}", f"{c * 1e3:9.1f}", k, name[:96]) for name, k, t, c in top(p, n, key=2)]
     return "\n".join(
         [
-            fmt_table(f"{title}: top {n} kabal functions by cumulative time", cum_rows, ("cum ms", "own ms", "calls", "function")),
-            fmt_table(f"{title}: top {n} functions by own time (anywhere)", own_rows, ("own ms", "cum ms", "calls", "function")),
+            fmt_table(
+                f"{title}: top {n} kabal functions by cumulative time",
+                cum_rows,
+                ("cum ms", "own ms", "calls", "function"),
+            ),
+            fmt_table(
+                f"{title}: top {n} functions by own time (anywhere)",
+                own_rows,
+                ("own ms", "cum ms", "calls", "function"),
+            ),
         ]
     )
 
@@ -110,7 +127,13 @@ def _callers_text(title: str, p: Any) -> str:
                      ("catalog.get_dataset", r"catalog\.py:\d+\(get_dataset\)"), ("catalog.get_eis_points", r"catalog\.py:\d+\(get_eis_points\)")):  # fmt: skip
         rows = [(f"{c * 1e3:9.1f}", n, k[:100]) for k, n, c in callers_of(p, rx, 6)]
         if rows:
-            out.append(fmt_table(f"{title}: who calls {what} (cumulative ms attributed to each caller)", rows, ("cum ms", "calls", "caller")))
+            out.append(
+                fmt_table(
+                    f"{title}: who calls {what} (cumulative ms attributed to each caller)",
+                    rows,
+                    ("cum ms", "calls", "caller"),
+                )
+            )
     return "\n".join(out)
 
 
@@ -120,7 +143,11 @@ def _callees_text(title: str, p: Any) -> str:
                      ("ExperimentView.set_active_experiment", r"\(set_active_experiment\)")):  # fmt: skip
         rows = [(f"{c * 1e3:9.1f}", n, k[:96]) for k, n, c in callees_of(p, rx, 9)]
         if rows:
-            out.append(fmt_table(f"{title}: what {what} spends its time in (cumulative ms)", rows, ("cum ms", "calls", "callee")))
+            out.append(
+                fmt_table(
+                    f"{title}: what {what} spends its time in (cumulative ms)", rows, ("cum ms", "calls", "callee")
+                )
+            )
     return "\n".join(out)
 
 
@@ -129,8 +156,22 @@ def _figure_table(title: str, panes: dict[str, Any]) -> str:
     for name, pane in panes.items():
         f = figure_facts(getattr(pane, "object", None))
         if f:
-            rows.append((name, f"{f['kb']:9.0f}", f["traces"], f["points"], f["max_points_per_trace"], f"{f['to_plotly_json_ms']:.0f}", f"{f['json_dumps_ms']:.0f}"))
-    return fmt_table(f"{title}: figures as sent to the browser", rows, ("figure", "KB", "traces", "points", "max pts/trace", "to_plotly_json ms", "json.dumps ms"))
+            rows.append(
+                (
+                    name,
+                    f"{f['kb']:9.0f}",
+                    f["traces"],
+                    f["points"],
+                    f["max_points_per_trace"],
+                    f"{f['to_plotly_json_ms']:.0f}",
+                    f"{f['json_dumps_ms']:.0f}",
+                )
+            )
+    return fmt_table(
+        f"{title}: figures as sent to the browser",
+        rows,
+        ("figure", "KB", "traces", "points", "max pts/trace", "to_plotly_json ms", "json.dumps ms"),
+    )
 
 
 def _experiment_panes(view: Any) -> dict[str, Any]:
@@ -178,7 +219,11 @@ def _span_text(title: str, sp: Spans, wall: float) -> str:
         [
             f"[perf] --- {title}: wall {wall:.2f} s without profiler; time inside DuckDB {sp.db_total_ms():.0f} ms",
             fmt_table("catalog calls (outermost, ms)", sp.span_rows(), ("function", "ms", "calls")),
-            fmt_table("DuckDB statements (ms; execute and fetch/convert separately)", sp.db_rows(8), ("statement", "ms", "calls")),
+            fmt_table(
+                "DuckDB statements (ms; execute and fetch/convert separately)",
+                sp.db_rows(8),
+                ("statement", "ms", "calls"),
+            ),
         ]
     )
 
@@ -192,6 +237,7 @@ def test_open_one_experiment(project: dict[str, Any], name: str, capsys: Any) ->
     t_app = time.perf_counter() - t0
     sp = _spans()
     try:
+
         def click() -> None:
             app.sidebar.set_active_experiment(eid)
             app._on_item_inspected(eid, "experiment")
@@ -238,7 +284,9 @@ def test_compare_flow(project: dict[str, Any], capsys: Any) -> None:
             chk = app.sidebar._checkbox_map[ids[name]]
             out.append((f"tick {name}", runner(lambda c=chk: setattr(c, "value", True))))
         out.append(("plot type: dQ/dV", runner(lambda: setattr(app.compare_view._one_plot_selector, "value", "dQ/dV"))))
-        out.append(("plot type: Profile", runner(lambda: setattr(app.compare_view._one_plot_selector, "value", "Profile"))))
+        out.append(
+            ("plot type: Profile", runner(lambda: setattr(app.compare_view._one_plot_selector, "value", "Profile")))
+        )
         return out
 
     app = KabalApp(initial_db_path=project["db"])
@@ -258,7 +306,11 @@ def test_compare_flow(project: dict[str, Any], capsys: Any) -> None:
 
         for label, (wall, text) in flow(app, plain):
             texts.append(f"[perf] ### {label}" + text.replace("[perf] --- :", "[perf] ---"))
-        texts.append(_figure_table("figures after the flow (Dashboard rebuilt for 3 experiments)", _compare_panes(app.compare_view)))
+        texts.append(
+            _figure_table(
+                "figures after the flow (Dashboard rebuilt for 3 experiments)", _compare_panes(app.compare_view)
+            )
+        )
     finally:
         sp.restore()
         if app.db:
@@ -272,7 +324,12 @@ def test_compare_flow(project: dict[str, Any], capsys: Any) -> None:
         app.catalog._timeseries_cache.clear()
         texts = ["[perf] === Compare flow under cProfile (fresh app; the profiler inflates Python-heavy code)"]
         for label, p in flow(app, profile_call):
-            texts += [f"[perf] ### {label}: wall {p.wall_s:.2f} s under cProfile", _stage_table(label, p), _top_table(label, p, 8), _callers_text(label, p)]
+            texts += [
+                f"[perf] ### {label}: wall {p.wall_s:.2f} s under cProfile",
+                _stage_table(label, p),
+                _top_table(label, p, 8),
+                _callers_text(label, p),
+            ]
         _out(capsys, *texts)
     finally:
         if app.db:
@@ -313,7 +370,11 @@ def test_open_with_bokeh_document_attached(project: dict[str, Any], name: str, c
         click()
         wall = time.perf_counter() - t0
         rows = [("Plotly pane model syncs (_update_model)", f"{sum(sync) * 1e3:9.1f}", len(sync))]
-        _out(capsys, _span_text(f"{name} cold click with models attached to a Bokeh document", sp, wall), fmt_table("Panel model sync", rows, ("what", "ms", "calls")))
+        _out(
+            capsys,
+            _span_text(f"{name} cold click with models attached to a Bokeh document", sp, wall),
+            fmt_table("Panel model sync", rows, ("what", "ms", "calls")),
+        )
     finally:
         plotly_cls._update_model = orig
         sp.restore()

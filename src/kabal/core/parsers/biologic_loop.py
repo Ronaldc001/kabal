@@ -76,7 +76,7 @@ def validate_loop_indexes(
 
     # Identify row indices where half-cycle transitions occur
     hc_series = df[HALF_CYCLE_COL]
-    boundary_mask = (hc_series != hc_series.shift(1))
+    boundary_mask = hc_series != hc_series.shift(1)
     boundary_rows = set(df.index[boundary_mask].tolist())
     boundary_rows.add(0)
 

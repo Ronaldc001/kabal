@@ -36,7 +36,12 @@ def create_option(text: str) -> str:
 
 def parse_create_option(value: str | None) -> str | None:
     """The name inside a ``+ Create "<name>"`` entry, or None when ``value`` is not one."""
-    if value and value.startswith(_CREATE_PREFIX) and value.endswith(_CREATE_SUFFIX) and len(value) > len(_CREATE_PREFIX):
+    if (
+        value
+        and value.startswith(_CREATE_PREFIX)
+        and value.endswith(_CREATE_SUFFIX)
+        and len(value) > len(_CREATE_PREFIX)
+    ):
         return clean_name(value[len(_CREATE_PREFIX) : -len(_CREATE_SUFFIX)]) or None
     return None
 
@@ -70,7 +75,10 @@ def menu_entries(typed: str | None, labels: list[str], *, filtering: bool) -> li
     text = clean_name(typed)
     low = text.casefold()
     shown = [label for label in labels if low in clean_name(label).casefold()] if (filtering and text) else list(labels)
-    exists = any(clean_name(label).casefold() == low or _LABEL_SUFFIX.sub("", clean_name(label)).casefold() == low for label in labels)
+    exists = any(
+        clean_name(label).casefold() == low or _LABEL_SUFFIX.sub("", clean_name(label)).casefold() == low
+        for label in labels
+    )
     entries = [("existing", label) for label in shown]
     entries.append(("new", NEW_ENTRY) if (not text or exists) else ("create", create_option(text)))
     return entries
@@ -81,7 +89,9 @@ class DashboardCombo(pn.reactive.ReactiveHTML):
 
     options = param.List(default=[], doc="Labels of the existing dashboards, e.g. 'Board 1  (2 panels)'")
     text = param.String(default="", doc="The text in the field (typed or chosen)")
-    committed = param.List(default=[0, ""], doc="[counter, value] of the last choice (Enter, a click on an entry, or a typed name + Enter)")
+    committed = param.List(
+        default=[0, ""], doc="[counter, value] of the last choice (Enter, a click on an entry, or a typed name + Enter)"
+    )
     placeholder = param.String(default=PLACEHOLDER)
 
     _template = """

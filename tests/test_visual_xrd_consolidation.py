@@ -1,4 +1,4 @@
-﻿"""Consolidation run, visual: the stacked Difference figure and the redesigned Phase evolution, read back from the running app.
+"""Consolidation run, visual: the stacked Difference figure and the redesigned Phase evolution, read back from the running app.
 
 Claims come from the Plotly figure in the DOM; screenshots go to ``test-artifacts/`` (xrd_consol_*.png)."""
 
@@ -46,17 +46,23 @@ def _fig(page: Page) -> dict:
     return dict(page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate(_FIG))
 
 
-def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_common_scale(page: Page, ux_server: str) -> None:  # noqa: F811
+def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_common_scale(
+    page: Page, ux_server: str
+) -> None:  # noqa: F811
     _open_xrd_compare(page, ux_server)
     page.locator(".kabal-xrd-view-select select").first.select_option(label="Difference")
     visual_wait.idle(page)
     f = _fig(page)
     names = [t["name"] for t in f["traces"]]
-    assert len(names) == 6 and sum("âˆ’" in n for n in names) == 2, names  # three scans: the reference is not subtracted from itself
+    assert len(names) == 6 and sum("âˆ’" in n for n in names) == 2, (
+        names
+    )  # three scans: the reference is not subtracted from itself
     assert f["zero_lines"] == 2, f["zero_lines"]  # one zero line under each scan's difference
     axes = {a["k"]: a for a in f["yr"]}
     diff_axes = [axes["yaxis2"], axes["yaxis4"]]
-    assert all(a["range"] and abs(a["range"][0] + a["range"][1]) < 1e-9 for a in diff_axes), diff_axes  # symmetric about zero
+    assert all(a["range"] and abs(a["range"][0] + a["range"][1]) < 1e-9 for a in diff_axes), (
+        diff_axes
+    )  # symmetric about zero
     assert diff_axes[0]["range"] == diff_axes[1]["range"]  # the same y scale for every scan
     assert axes["yaxis"]["range"] == axes["yaxis3"]["range"]  # and the overlays share theirs
     assert f["h"] > 420 and f["w"] > 500, (f["h"], f["w"])
@@ -70,7 +76,9 @@ def test_visual_difference_is_a_stacked_pair_per_scan_with_a_zero_line_and_a_com
     _no_page_scroll(page)
 
 
-def test_visual_phase_evolution_marks_detections_not_detected_and_the_order_of_measurement(page: Page, ux_server: str) -> None:  # noqa: F811
+def test_visual_phase_evolution_marks_detections_not_detected_and_the_order_of_measurement(
+    page: Page, ux_server: str
+) -> None:  # noqa: F811
     _open_xrd_compare(page, ux_server)
     page.locator(".kabal-xrd-view-select select").first.select_option(label="Phase evolution")
     visual_wait.idle(page)
@@ -80,7 +88,9 @@ def test_visual_phase_evolution_marks_detections_not_detected_and_the_order_of_m
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     f = _fig(page)
     line = next(t for t in f["traces"] if (t["name"] or "").startswith("Si list"))
-    assert line["name"].startswith("Si list Â· 28."), line["name"]  # a peak list has no Miller indices; a CIF phase would show {hkl}
+    assert line["name"].startswith("Si list Â· 28."), line[
+        "name"
+    ]  # a peak list has no Miller indices; a CIF phase would show {hkl}
     assert all(v is None or v >= 0 for v in line["y"]), line["y"]  # never a negative area
     keys = [t["name"] for t in f["traces"]]
     assert {"charge", "discharge", "not detected (hollow, at 0)", "overlapped (no area)"} <= set(keys), keys

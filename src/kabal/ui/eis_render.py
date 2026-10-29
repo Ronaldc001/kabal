@@ -51,7 +51,9 @@ def kk_options_of(spec: PlotSpec) -> KKOptions:
     )  # fmt: skip
 
 
-def select_spectra(spec: PlotSpec, specs: list[Any], labels: dict[str, str], cycle_filter: list[int] | None) -> list[Any]:
+def select_spectra(
+    spec: PlotSpec, specs: list[Any], labels: dict[str, str], cycle_filter: list[int] | None
+) -> list[Any]:
     """The spectra of one experiment that the spec asks for (see the module doc for the two rules)."""
     sp = spec.spectra or ps.SpectraSpec()
     if sp.by == "filter":
@@ -81,7 +83,9 @@ def build_spectra_data(
             continue
         n_with += 1
         labels = experiment_eis_labels(catalog, exp, all_specs)
-        starts = absolute_spectrum_start_times(catalog, exp, all_specs, exp.get("members") or catalog.get_experiment_members(eid))
+        starts = absolute_spectrum_start_times(
+            catalog, exp, all_specs, exp.get("members") or catalog.get_experiment_members(eid)
+        )
         chosen = select_spectra(spec, all_specs, labels, cycle_filter)
         has_zero_idx = any(sp.spectrum_index == 0 for sp in all_specs)
         datasets: dict[str, Any] = {}
@@ -120,7 +124,9 @@ def build_spectra_data(
 def drt_options_of(spec: PlotSpec) -> DRTOptions:
     """The DRT options stored in the spec (``analysis.drt``)."""
     d = ps.default_analysis(spec.kind).get("drt", {}) | dict(spec.analysis.get("drt", {}))
-    return DRTOptions(lambda_mode=str(d["lambda_mode"]), lam=d.get("lam"), same_lambda=bool(d["same_lambda"]), method=str(d["method"]))
+    return DRTOptions(
+        lambda_mode=str(d["lambda_mode"]), lam=d.get("lam"), same_lambda=bool(d["same_lambda"]), method=str(d["method"])
+    )
 
 
 def render_drt_overlay(spec: PlotSpec, catalog: CatalogManager, ids: list[str], result: Any) -> None:
@@ -131,7 +137,9 @@ def render_drt_overlay(spec: PlotSpec, catalog: CatalogManager, ids: list[str], 
     service = EISAnalysisService(catalog)
     _min_c, max_c = max_cycle_of(catalog, ids)
     cycle_filter = resolve_cycle_filter(spec.cycles.mode, spec.cycles.one, spec.cycles.pick, max_c)
-    items, n_with = build_spectra_data(spec, catalog, ids, service, list(cycle_filter) if cycle_filter is not None else None)
+    items, n_with = build_spectra_data(
+        spec, catalog, ids, service, list(cycle_filter) if cycle_filter is not None else None
+    )
     if n_with == 0:
         result.message = "These experiments have no EIS spectra."
         return
@@ -170,7 +178,11 @@ def render_drt_overlay(spec: PlotSpec, catalog: CatalogManager, ids: list[str], 
     if flagged:
         result.notes.append(f"{NOT_FOUND_NOTE} ({'; '.join(flagged)})" if len(drt_items) > 1 else NOT_FOUND_NOTE)
     first = entries[sids[0]].result
-    if len(sids) > 1 and all(e.result.lambda_criterion == "manual" for e in entries.values()) and d_opts.lambda_mode != "manual":
+    if (
+        len(sids) > 1
+        and all(e.result.lambda_criterion == "manual" for e in entries.values())
+        and d_opts.lambda_mode != "manual"
+    ):
         result.notes.append(f"λ = {first.lam:.2g} (median of {len(sids)} optima, one for every spectrum)")
     elif len(sids) == 1:
         result.notes.append(f"λ = {first.lam:.2g}")
@@ -192,7 +204,9 @@ def compute_drt_for_panel(catalog: CatalogManager, request: Any) -> tuple[str, A
 
     service = EISAnalysisService(catalog)
     t0 = time.perf_counter()
-    outcome = compute_drt_task(service, list(request.spectrum_ids), request.kk, request.drt, log_name="Dashboard DRT computation")
+    outcome = compute_drt_task(
+        service, list(request.spectrum_ids), request.kk, request.drt, log_name="Dashboard DRT computation"
+    )
     if outcome[0] == "ok":
         try:
             catalog.record_drt_time(time.perf_counter() - t0, int(request.n_to_compute))
@@ -201,14 +215,18 @@ def compute_drt_for_panel(catalog: CatalogManager, request: Any) -> tuple[str, A
     return outcome
 
 
-def render_eis_spec(spec: PlotSpec, catalog: CatalogManager, ids: list[str], result: Any, *, is_dashboard: bool = True) -> None:
+def render_eis_spec(
+    spec: PlotSpec, catalog: CatalogManager, ids: list[str], result: Any, *, is_dashboard: bool = True
+) -> None:
     """Fill ``result`` (a ``panel_render.RenderResult``) with the figure of a Nyquist / Bode / KK spec, or a message."""
     from kabal.ui.cycling_render import max_cycle_of, resolve_cycle_filter
 
     service = EISAnalysisService(catalog)
     _min_c, max_c = max_cycle_of(catalog, ids)
     cycle_filter = resolve_cycle_filter(spec.cycles.mode, spec.cycles.one, spec.cycles.pick, max_c)
-    items, n_with = build_spectra_data(spec, catalog, ids, service, list(cycle_filter) if cycle_filter is not None else None)
+    items, n_with = build_spectra_data(
+        spec, catalog, ids, service, list(cycle_filter) if cycle_filter is not None else None
+    )
     if n_with == 0:
         result.message = "These experiments have no EIS spectra."
         return
@@ -228,7 +246,9 @@ def render_eis_spec(spec: PlotSpec, catalog: CatalogManager, ids: list[str], res
         item["points_df"] = df_pts
         if flags is not None:
             item["flag_mask"] = flags
-        kk_items.append({"label": item["label"], "freq": service.arrays(sid)[0], "res_re": kk.res_re_pct, "res_im": kk.res_im_pct})
+        kk_items.append(
+            {"label": item["label"], "freq": service.arrays(sid)[0], "res_re": kk.res_re_pct, "res_im": kk.res_im_pct}
+        )
     d = {**ps.default_display(spec.kind), **spec.display}
     uirev = f"{','.join(ids)}|{spec.kind}|{spec.spectra}|{kk_opts}"
     first = items[0]
@@ -260,7 +280,9 @@ def render_eis_spec(spec: PlotSpec, catalog: CatalogManager, ids: list[str], res
         if not kk_items:
             result.message = "Lin-KK could not be computed for these spectra."
             return
-        fig = build_kk_figure(items=kk_items, threshold_pct=kk_opts.threshold_pct, show_grid=bool(d["show_grid"]), uirevision=uirev)
+        fig = build_kk_figure(
+            items=kk_items, threshold_pct=kk_opts.threshold_pct, show_grid=bool(d["show_grid"]), uirevision=uirev
+        )
     n_flagged = sum(int(it["flag_mask"].sum()) for it in items if it.get("flag_mask") is not None)
     if n_flagged and spec.kind in ("nyquist", "bode"):
         result.notes.append(f"{n_flagged} point(s) fail the Lin-KK threshold of {kk_opts.threshold_pct:g} % (hollow).")

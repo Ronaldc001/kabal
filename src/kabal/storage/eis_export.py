@@ -43,8 +43,17 @@ from kabal.core.analysis.drt_tracking import (
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import DRTEntry, EISAnalysisService, KKOptions
 
-NOT_FOUND_STATUS = "NOT FOUND - optimum on the grid boundary; boundary value used; peaks unreliable, consider a manual lambda"
-CRITERION_NAMES = {"gcv": "GCV", "gcvtol": f"GCV + {GCV_TOLERANCE * 100:g} % tolerance", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "manual"}
+NOT_FOUND_STATUS = (
+    "NOT FOUND - optimum on the grid boundary; boundary value used; peaks unreliable, consider a manual lambda"
+)
+CRITERION_NAMES = {
+    "gcv": "GCV",
+    "gcvtol": f"GCV + {GCV_TOLERANCE * 100:g} % tolerance",
+    "mgcv": "mGCV",
+    "rgcv": "rGCV",
+    "lcurve": "L-curve",
+    "manual": "manual",
+}
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -130,7 +139,11 @@ def drt_csv(
     f_c = fc_from_tau(r.tau)
     lines.append("tau_s,f_c_Hz,gamma_Ohm,gamma_lambda_div10_Ohm,gamma_lambda_x10_Ohm")
     for t, fc, g, g_lo, g_hi in zip(r.tau, f_c, r.gamma, lo, hi, strict=True):
-        lines.append(",".join([_fmt(t), _fmt(fc), _fmt(g), "" if np.isnan(g_lo) else _fmt(g_lo), "" if np.isnan(g_hi) else _fmt(g_hi)]))
+        lines.append(
+            ",".join(
+                [_fmt(t), _fmt(fc), _fmt(g), "" if np.isnan(g_lo) else _fmt(g_lo), "" if np.isnan(g_hi) else _fmt(g_hi)]
+            )
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -167,9 +180,11 @@ def spectrum_meta(
         f"source_file: {source_filename}",
         f"source_sha256: {source_sha256}",
         f"points: {n_points} of {n_total}; excluded_points: {excluded_count}",
-        "kk_exclusion_threshold_pct: " + (_fmt(kk_threshold_pct) if kk_threshold_pct is not None else "none (no exclusion)"),
+        "kk_exclusion_threshold_pct: "
+        + (_fmt(kk_threshold_pct) if kk_threshold_pct is not None else "none (no exclusion)"),
     ]
     return "\n".join(lines) + "\n"
+
 
 def package(files: dict[str, str], zip_name: str) -> tuple[str, bytes]:
     """One text file -> ``(name, bytes)``; several -> ``(zip_name, zip bytes)``."""
@@ -244,7 +259,12 @@ def build_export(
         src_name, src_hash = source_info(catalog, sel["dataset_id"])
         if kind == "drt":
             files[names[sid]] = drt_csv(
-                entry, label=sel["label"], spectrum_id=sid, source_filename=src_name, source_sha256=src_hash, kk_opts=kk_opts
+                entry,
+                label=sel["label"],
+                spectrum_id=sid,
+                source_filename=src_name,
+                source_sha256=src_hash,
+                kk_opts=kk_opts,
             )
         else:
             di = service.drt_input(sid, kk_opts)
@@ -257,6 +277,7 @@ def build_export(
     if not files:
         raise ValueError("Nothing to export: compute the DRT first.")
     return package(files, export_filename(kind, selection, entries, stem))
+
 
 # ---------------------------------------------------------------------------------------------------- evolution (Phase 9b.2)
 
@@ -301,9 +322,20 @@ def _track_rows(gt: GroupTracks, direction: str, track: Track) -> list[str]:
         rows.append(
             ",".join(
                 [
-                    safe_csv(gt.group.name), direction, str(track.track_id), safe_csv(name), safe_csv(s.label), str(s.cycle),
-                    _fmt(s.time_s), e, _fmt(p.tau_s), _fmt(p.f_c_Hz), _fmt(p.r_peak_Ohm),
-                    "yes" if p.robust else "no", "yes" if p.near_limit else "no", "yes" if bridged else "no",
+                    safe_csv(gt.group.name),
+                    direction,
+                    str(track.track_id),
+                    safe_csv(name),
+                    safe_csv(s.label),
+                    str(s.cycle),
+                    _fmt(s.time_s),
+                    e,
+                    _fmt(p.tau_s),
+                    _fmt(p.f_c_Hz),
+                    _fmt(p.r_peak_Ohm),
+                    "yes" if p.robust else "no",
+                    "yes" if p.near_limit else "no",
+                    "yes" if bridged else "no",
                 ]
             )
         )
@@ -365,7 +397,9 @@ def tracks_files(gts: list[GroupTracks], params: dict[str, Any], per_track: bool
     return files
 
 
-def build_tracks_export(gts: list[GroupTracks], params: dict[str, Any], per_track: bool, stem: str) -> tuple[str, bytes]:
+def build_tracks_export(
+    gts: list[GroupTracks], params: dict[str, Any], per_track: bool, stem: str
+) -> tuple[str, bytes]:
     """Tracks export: the combined csv (one experiment) or a zip (several files)."""
     files = tracks_files(gts, params, per_track, stem)
     if not files:
@@ -384,7 +418,9 @@ def heatmap_files(panels: list[dict[str, Any]], stem: str) -> dict[str, str]:
         g = p["group"]
         base = f"{stem}_{safe_name(g.name or g.experiment_id)}" if many else stem
         meta = [f"experiment: {g.name or g.experiment_id}", *g.meta]
-        files[f"{base}_heatmap_{p['direction']}.csv"] = heatmap_csv(p["direction"], p["spectra"], p["grid"], p["z"], meta)
+        files[f"{base}_heatmap_{p['direction']}.csv"] = heatmap_csv(
+            p["direction"], p["spectra"], p["grid"], p["z"], meta
+        )
     return files
 
 
@@ -410,7 +446,7 @@ def heatmap_csv(direction: str, spectra: list[SeriesSpectrum], grid: np.ndarray,
         "log10_tau,tau_s,f_c_Hz," + ",".join(safe_csv(s.label) for s in spectra),
     ]
     for i, lt in enumerate(grid):
-        tau = 10.0**float(lt)
+        tau = 10.0 ** float(lt)
         cells = ["" if not np.isfinite(v) else _fmt(v) for v in z[i]]
         lines.append(",".join([_fmt(lt), _fmt(tau), _fmt(float(fc_from_tau(tau))), *cells]))
     return "\n".join(lines) + "\n"

@@ -25,6 +25,7 @@ FORCE_OPEN_ENV = "KABAL_TEST_CARDS_OPEN"
 def _force_open() -> bool:
     return os.environ.get(FORCE_OPEN_ENV) == "1"
 
+
 SECTION_TOGGLE_CSS = """
 :host { width: 100% !important; margin: 0 !important; }
 .bk-btn { background: transparent !important; border: none !important; box-shadow: none !important; padding: 4px 0 !important;
@@ -36,7 +37,11 @@ SECTION_TOGGLE_CSS = """
 
 def _describe(w: Any) -> str | None:
     """``label: value`` of a plain input widget (for the one-line summary of a collapsed section), None when it has nothing to say."""
-    if not w.visible or not hasattr(w, "value") or isinstance(w, (pn.widgets.Button, pn.widgets.FileInput, pn.widgets.TextAreaInput)):
+    if (
+        not w.visible
+        or not hasattr(w, "value")
+        or isinstance(w, (pn.widgets.Button, pn.widgets.FileInput, pn.widgets.TextAreaInput))
+    ):
         return None
     label = (getattr(w, "name", "") or "").strip()
     v = w.value
@@ -71,9 +76,19 @@ class SectionCard(pn.Column):
                                          styles={"font-size": "12px", "color": "#64748b", "line-height": "16px"})  # fmt: skip
         kids: list[Any] = []
         if note:
-            kids.append(pn.pane.HTML(f"<div style='font-size:12px; color:#64748b;'>{note}</div>", margin=0, sizing_mode="stretch_width"))
+            kids.append(
+                pn.pane.HTML(
+                    f"<div style='font-size:12px; color:#64748b;'>{note}</div>", margin=0, sizing_mode="stretch_width"
+                )
+            )
         kids.extend(objects)
-        self.body = pn.Column(*kids, margin=0, sizing_mode="stretch_width", styles={"gap": "8px", "min-width": "0"}, css_classes=["kabal-xrd-section-body"])
+        self.body = pn.Column(
+            *kids,
+            margin=0,
+            sizing_mode="stretch_width",
+            styles={"gap": "8px", "min-width": "0"},
+            css_classes=["kabal-xrd-section-body"],
+        )
         super().__init__(self.head, self.summary_pane, self.body, margin=(0, 0, 8, 0), sizing_mode="stretch_width", styles=dict(SECTION_STYLES),
                          css_classes=["kabal-xrd-section", *([css] if css else []), *(classes or [])])  # fmt: skip
         self.head.on_click(lambda _e: self.toggle())
@@ -115,7 +130,11 @@ class SectionCard(pn.Column):
         arrow = "▾" if self._open else "▸"
         self.head.name = f"{arrow}  {self._title}" if self._collapsible else self._title
         self.body.visible = self._open
-        self.styles = {**(self.styles or {}), **SECTION_STYLES, "border-left": f"3px solid {'#1f3a5f' if self._open and self._collapsible else 'transparent'}"}
+        self.styles = {
+            **(self.styles or {}),
+            **SECTION_STYLES,
+            "border-left": f"3px solid {'#1f3a5f' if self._open and self._collapsible else 'transparent'}",
+        }
         self.summary_pane.visible = False
         self.refresh_summary()
 
@@ -130,7 +149,9 @@ def section_card(title: str, *objects: Any, css: str | None = None, note: str | 
                  summary: Callable[[], str] | None = None, classes: list[str] | None = None) -> SectionCard:  # fmt: skip
     """A titled, collapsible group of controls (see :class:`SectionCard`). ``open`` is the default state; ``collapsible=False`` keeps a
     plain titled card (for sections that hold a plot)."""
-    return SectionCard(title, *objects, css=css, note=note, open=open, collapsible=collapsible, summary=summary, classes=classes)
+    return SectionCard(
+        title, *objects, css=css, note=note, open=open, collapsible=collapsible, summary=summary, classes=classes
+    )
 
 
 def set_section_title(card: SectionCard, title: str) -> None:

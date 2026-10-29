@@ -20,7 +20,9 @@ def test_module_pseudo_voigt_equals_the_fixture_and_has_the_stated_area_and_fwhm
     x = np.linspace(20, 40, 40001)
     y = pk.pseudo_voigt(x, 30.0, 0.2, 0.4, 500.0)
     np.testing.assert_allclose(y, fixture_pv(x, 30.0, 0.2, 0.4, 500.0))
-    assert float(np.trapezoid(y, x)) == pytest.approx(500.0, rel=5e-3)  # the Lorentzian tails beyond +-10 deg hold 0.25 %
+    assert float(np.trapezoid(y, x)) == pytest.approx(
+        500.0, rel=5e-3
+    )  # the Lorentzian tails beyond +-10 deg hold 0.25 %
     half = y >= y.max() / 2
     assert float(x[half][-1] - x[half][0]) == pytest.approx(0.2, abs=2e-3)
 

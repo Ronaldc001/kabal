@@ -99,7 +99,9 @@ class DqdvSettings:
         self._project = self._values = values
         self._notify()
 
-    def set(self, delta_v_mV: float | None = None, smoothing_window_mV: float | None = None, savgol_order: int | None = None) -> bool:
+    def set(
+        self, delta_v_mV: float | None = None, smoothing_window_mV: float | None = None, savgol_order: int | None = None
+    ) -> bool:
         """Change some of the values. Valid values are saved to the project (not in an edit session) and shown in every view.
 
         Returns False and reports the problem when a value is out of range; the views then show the unchanged values.
@@ -158,14 +160,18 @@ class DqdvSettings:
 class DqdvFields:
     """The three inputs (ΔV, window, order) of a card; ``on_edit(delta, window, order)`` runs when the user changes one."""
 
-    def __init__(self, on_edit: Callable[[float, float, int], None], *, input_width: int = 96, css: str = "kabal-dqdv-fields") -> None:
+    def __init__(
+        self, on_edit: Callable[[float, float, int], None], *, input_width: int = 96, css: str = "kabal-dqdv-fields"
+    ) -> None:
         self._on_edit = on_edit
         self._suppress = False  # set while the fields show values (their watchers must not report them as edits)
         common = {"margin": 0, "width": input_width}
         self.delta = pn.widgets.FloatInput(
             name="ΔV (mV)", value=DEFAULTS[0], start=DELTA_V_RANGE_MV[0], end=DELTA_V_RANGE_MV[1], step=0.5, css_classes=["kabal-dqdv-delta"], **common
         )  # fmt: skip
-        self.window = pn.widgets.FloatInput(name="Window (mV)", value=DEFAULTS[1], start=1.0, step=1.0, css_classes=["kabal-dqdv-window"], **common)
+        self.window = pn.widgets.FloatInput(
+            name="Window (mV)", value=DEFAULTS[1], start=1.0, step=1.0, css_classes=["kabal-dqdv-window"], **common
+        )
         self.order = pn.widgets.IntInput(
             name="Order", value=DEFAULTS[2], start=SAVGOL_ORDER_RANGE[0], end=SAVGOL_ORDER_RANGE[1], css_classes=["kabal-dqdv-order"], **common
         )  # fmt: skip
@@ -189,7 +195,11 @@ class DqdvFields:
         """Show values in the fields. A plain assignment (the browser must see it too: ``discard_events`` would leave it stale)."""
         self._suppress = True
         try:
-            for widget, value in ((self.delta, delta_v_mV), (self.window, smoothing_window_mV), (self.order, savgol_order)):
+            for widget, value in (
+                (self.delta, delta_v_mV),
+                (self.window, smoothing_window_mV),
+                (self.order, savgol_order),
+            ):
                 if widget.value != value:
                     widget.value = value
         finally:

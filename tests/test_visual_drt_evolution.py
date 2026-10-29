@@ -166,7 +166,9 @@ def _no_overlap_in_side_panel(page: Page) -> None:
 
 
 def _no_page_scroll(page: Page) -> None:
-    sizes = page.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth, document.documentElement.scrollHeight, window.innerHeight]")
+    sizes = page.evaluate(
+        "() => [document.documentElement.scrollWidth, window.innerWidth, document.documentElement.scrollHeight, window.innerHeight]"
+    )
     assert sizes[0] <= sizes[1] + 1 and sizes[2] <= sizes[3] + 1, f"page scrolls: {sizes}"
 
 
@@ -175,7 +177,10 @@ def _plot_inside_wrapper(page: Page) -> None:
     box = _ws_plot(page).bounding_box()
     assert wrap is not None and box is not None
     assert box["x"] >= wrap["x"] - 1.5 and box["y"] >= wrap["y"] - 1.5
-    assert box["x"] + box["width"] <= wrap["x"] + wrap["width"] + 1.5 and box["y"] + box["height"] <= wrap["y"] + wrap["height"] + 1.5
+    assert (
+        box["x"] + box["width"] <= wrap["x"] + wrap["width"] + 1.5
+        and box["y"] + box["height"] <= wrap["y"] + wrap["height"] + 1.5
+    )
     assert box["width"] >= 0.9 * wrap["width"] and box["height"] >= 0.9 * wrap["height"], (box, wrap)
 
 
@@ -189,7 +194,14 @@ def test_visual_cascade_view(page: Page, evo_server: str, size: tuple[int, int])
     _select_view(page, "Cascade")
     anns = _wait_for(
         page,
-        lambda: [a for a in _fig(page, _ANN_JS) if a["text"] and (a["text"].startswith("After") or a["text"].startswith("Before"))] or None,
+        lambda: (
+            [
+                a
+                for a in _fig(page, _ANN_JS)
+                if a["text"] and (a["text"].startswith("After") or a["text"].startswith("Before"))
+            ]
+            or None
+        ),
         "cascade labels",
     )
     assert len(anns) == 7
@@ -197,7 +209,10 @@ def test_visual_cascade_view(page: Page, evo_server: str, size: tuple[int, int])
     assert anns[0]["y"] == 0.0 and [a["y"] for a in anns] == sorted(a["y"] for a in anns)
     n_curves = _fig(page, "gd => gd.data.filter(t => t.mode === 'lines' && t.name).length")
     assert n_curves == 7
-    info = _fig(page, "gd => ({ x2: !!gd._fullLayout.xaxis2, ytick: gd._fullLayout.yaxis.showticklabels, ytitle: gd._fullLayout.yaxis.title.text })")
+    info = _fig(
+        page,
+        "gd => ({ x2: !!gd._fullLayout.xaxis2, ytick: gd._fullLayout.yaxis.showticklabels, ytitle: gd._fullLayout.yaxis.title.text })",
+    )
     assert info["x2"] and info["ytick"] is False and "offset" in info["ytitle"], info
     side = page.locator(SIDE).first
     expect(side.get_by_text("earliest at the bottom").first).to_be_visible()
@@ -205,7 +220,14 @@ def test_visual_cascade_view(page: Page, evo_server: str, size: tuple[int, int])
     off = page.locator(f"{SIDE} .kabal-offset input").first
     off.fill("4")
     off.press("Enter")
-    _wait_for(page, lambda: [a["y"] for a in _fig(page, _ANN_JS) if a["text"] and a["text"].startswith("After discharge 1")] == [4.0] or None, "offset applied")
+    _wait_for(
+        page,
+        lambda: (
+            [a["y"] for a in _fig(page, _ANN_JS) if a["text"] and a["text"].startswith("After discharge 1")] == [4.0]
+            or None
+        ),
+        "offset applied",
+    )
     _controls_inside_side(page, [".kabal-evo-controls select", ".kabal-evo-controls input:visible"])
     _no_overlap_in_side_panel(page)
     _plot_inside_wrapper(page)
@@ -214,7 +236,11 @@ def test_visual_cascade_view(page: Page, evo_server: str, size: tuple[int, int])
     page.screenshot(path=str(ARTIFACTS / f"drt_cascade{_suffix(size)}.png"))
     # back to Overlay: the original plot returns
     _select_view(page, "Overlay")
-    _wait_for(page, lambda: _fig(page, "gd => !!gd._fullLayout.xaxis2 && gd.data.some(t => t.mode === 'lines' && t.name)") or None, "overlay back")
+    _wait_for(
+        page,
+        lambda: _fig(page, "gd => !!gd._fullLayout.xaxis2 && gd.data.some(t => t.mode === 'lines' && t.name)") or None,
+        "overlay back",
+    )
 
 
 # ------------------------------------------------------------------------------------------------------- heatmap
@@ -227,16 +253,31 @@ def test_visual_heatmap_view(page: Page, evo_server: str, size: tuple[int, int])
     _select_view(page, "Heatmap")
     hm = _wait_for(
         page,
-        lambda: _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap').map(t => ({ x: t.x, ny: t.z.length, nx: t.z[0].length, zsmooth: t.zsmooth, xgap: t.xgap }))") or None,
+        lambda: (
+            _fig(
+                page,
+                "gd => gd.data.filter(t => t.type === 'heatmap').map(t => ({ x: t.x, ny: t.z.length, nx: t.z[0].length, zsmooth: t.zsmooth, xgap: t.xgap }))",
+            )
+            or None
+        ),
         "heatmap panels",
     )
-    assert len(hm) == 2 and all(h["nx"] == 4 and h["x"] == [0, 1, 2, 3] for h in hm), hm  # Before + 3 spectra per direction
-    assert all(h["zsmooth"] in (False, None) or h["zsmooth"] == "" for h in hm), "heatmap must not interpolate between columns"
+    assert len(hm) == 2 and all(h["nx"] == 4 and h["x"] == [0, 1, 2, 3] for h in hm), (
+        hm
+    )  # Before + 3 spectra per direction
+    assert all(h["zsmooth"] in (False, None) or h["zsmooth"] == "" for h in hm), (
+        "heatmap must not interpolate between columns"
+    )
     titles = [a["text"] for a in _fig(page, _ANN_JS) if a["text"]]
     assert "discharge" in titles and "charge" in titles
-    info = _fig(page, "gd => ({ y2: Object.keys(gd._fullLayout).filter(k => k.startsWith('yaxis')).length, xt: gd._fullLayout.xaxis.ticktext, ytitles: Object.keys(gd._fullLayout).filter(k => /^yaxis\\d*$/.test(k)).map(k => gd._fullLayout[k].title && gd._fullLayout[k].title.text) })")
+    info = _fig(
+        page,
+        "gd => ({ y2: Object.keys(gd._fullLayout).filter(k => k.startsWith('yaxis')).length, xt: gd._fullLayout.xaxis.ticktext, ytitles: Object.keys(gd._fullLayout).filter(k => /^yaxis\\d*$/.test(k)).map(k => gd._fullLayout[k].title && gd._fullLayout[k].title.text) })",
+    )
     assert info["xt"][0] == "Before" and info["xt"][1:] == ["1", "2", "3"], info
-    assert any(t and "f<sub>c</sub>" in t for t in info["ytitles"]) and any(t and "log<sub>10</sub> τ" in t for t in info["ytitles"]), info
+    assert any(t and "f<sub>c</sub>" in t for t in info["ytitles"]) and any(
+        t and "log<sub>10</sub> τ" in t for t in info["ytitles"]
+    ), info
     side = page.locator(SIDE).first
     expect(side.get_by_text("same λ").first).to_be_visible()  # the explanation
     expect(side.get_by_text("nothing is interpolated", exact=False).first).to_be_visible()
@@ -245,7 +286,9 @@ def test_visual_heatmap_view(page: Page, evo_server: str, size: tuple[int, int])
     assert chk.is_checked() and chk.is_disabled()
     # true x spacing (any number of spectra): columns at their real x; the "by order" note disappears
     page.locator(f"{SIDE} .kabal-true-spacing input[type='checkbox']").first.check()
-    js_x = "gd => gd.data.filter(t => t.type === 'heatmap')[0].x.slice().sort((a,b)=>a-b).map(v => Math.round(v*100)/100)"
+    js_x = (
+        "gd => gd.data.filter(t => t.type === 'heatmap')[0].x.slice().sort((a,b)=>a-b).map(v => Math.round(v*100)/100)"
+    )
     page.locator(f"{SIDE} .kabal-evo-controls select").nth(1).select_option("Time")
     _wait_for(page, lambda: _fig(page, js_x) == [0.01, 0.28, 0.84, 1.39] or None, "columns at their real time (h)")
     # identical E_dc values cannot be spread: the panel falls back to order and says so
@@ -255,7 +298,10 @@ def test_visual_heatmap_view(page: Page, evo_server: str, size: tuple[int, int])
     page.locator(f"{SIDE} .kabal-evo-controls select").nth(1).select_option("Time")
     _wait_for(page, lambda: _fig(page, js_x) == [0.01, 0.28, 0.84, 1.39] or None, "back to real time")
     # the right axis is f_c, reversed with respect to tau (largest tau at the top = smallest f_c)
-    rng = _fig(page, r"gd => { const l = gd._fullLayout; return { tau: l.yaxis.range, fc: Object.keys(l).filter(k => /^yaxis\d+$/.test(k) && l[k].overlaying).map(k => l[k].range) }; }")
+    rng = _fig(
+        page,
+        r"gd => { const l = gd._fullLayout; return { tau: l.yaxis.range, fc: Object.keys(l).filter(k => /^yaxis\d+$/.test(k) && l[k].overlaying).map(k => l[k].range) }; }",
+    )
     assert rng["fc"] and all(r[0] > r[1] for r in rng["fc"]), rng
     expect(side.get_by_text("Column spacing is by order", exact=False)).to_have_count(0)
     _controls_inside_side(page, [".kabal-evo-controls select", ".kabal-true-spacing", ".kabal-same-lambda"])
@@ -286,10 +332,15 @@ def test_visual_tracking_view(page: Page, evo_server: str, size: tuple[int, int]
     _wait_for(page, lambda: inputs.count() or None, "track name inputs")
     n_tracks = inputs.count()
     assert n_tracks >= 4
-    names = _fig(page, "gd => gd.data.filter(t => (t.mode || '').includes('markers')).map(t => ({ n: t.name, o: t.opacity, leg: t.showlegend }))")
+    names = _fig(
+        page,
+        "gd => gd.data.filter(t => (t.mode || '').includes('markers')).map(t => ({ n: t.name, o: t.opacity, leg: t.showlegend }))",
+    )
     assert any(t["leg"] and t["n"] for t in names), "tracks must appear in the legend"
     # the tracks of the slow drifting peak are present in all three spectra of a direction
-    series = _fig(page, "gd => gd.data.filter(t => (t.mode || '').includes('markers') && t.showlegend).map(t => t.x.length)")
+    series = _fig(
+        page, "gd => gd.data.filter(t => (t.mode || '').includes('markers') && t.showlegend).map(t => t.x.length)"
+    )
     assert 3 in series
     side = page.locator(SIDE).first
     expect(side.get_by_text("No physical meaning is attached to a track", exact=False).first).to_be_visible()
@@ -299,7 +350,11 @@ def test_visual_tracking_view(page: Page, evo_server: str, size: tuple[int, int]
     first = inputs.first
     first.fill("SE bulk")
     first.press("Enter")
-    _wait_for(page, lambda: _fig(page, "gd => gd.data.some(t => t.name && t.name.startsWith('SE bulk'))") or None, "name in legend")
+    _wait_for(
+        page,
+        lambda: _fig(page, "gd => gd.data.some(t => t.name && t.name.startsWith('SE bulk'))") or None,
+        "name in legend",
+    )
     # direction-agnostic: the same name is also on a charge track (same legend key, so one entry)
     keys = _fig(page, "gd => gd.data.filter(t => t.showlegend && t.name).map(t => t.name)")
     assert sum(1 for k in keys if k.startswith("SE bulk")) == 1
@@ -330,12 +385,18 @@ def test_visual_tracking_view(page: Page, evo_server: str, size: tuple[int, int]
         _open_ws(page, "drt")
         _compute_drt(page)
         _select_view(page, "Peak tracking")
-        _wait_for(page, lambda: _track_inputs(page).first.input_value() == "SE bulk" or None, "name after a new session")
+        _wait_for(
+            page, lambda: _track_inputs(page).first.input_value() == "SE bulk" or None, "name after a new session"
+        )
         # clearing the name removes it
         ti = _track_inputs(page).first
         ti.fill("")
         ti.press("Enter")
-        _wait_for(page, lambda: _fig(page, "gd => !gd.data.some(t => t.name && t.name.startsWith('SE bulk'))") or None, "name cleared")
+        _wait_for(
+            page,
+            lambda: _fig(page, "gd => !gd.data.some(t => t.name && t.name.startsWith('SE bulk'))") or None,
+            "name cleared",
+        )
 
 
 def test_visual_tracking_before_cycling_as_cycle_zero(page: Page, evo_server: str) -> None:
@@ -343,10 +404,22 @@ def test_visual_tracking_before_cycling_as_cycle_zero(page: Page, evo_server: st
     _go_drt(page, evo_server, (1903, 960))
     _select_view(page, "Peak tracking")
     _wait_for(page, lambda: _track_inputs(page).count() or None, "tracks")
-    xs_before = _fig(page, "gd => Math.min(...gd.data.filter(t => (t.mode || '').includes('markers')).flatMap(t => t.x))")
+    xs_before = _fig(
+        page, "gd => Math.min(...gd.data.filter(t => (t.mode || '').includes('markers')).flatMap(t => t.x))"
+    )
     assert xs_before == 1  # without the toggle the first spectrum is cycle 1
     page.locator(f"{SIDE} .kabal-before-cycle input[type='checkbox']").first.check()
-    _wait_for(page, lambda: _fig(page, "gd => Math.min(...gd.data.filter(t => (t.mode || '').includes('markers')).flatMap(t => t.x)) === 0") or None, "cycle 0 drawn")
+    _wait_for(
+        page,
+        lambda: (
+            _fig(
+                page,
+                "gd => Math.min(...gd.data.filter(t => (t.mode || '').includes('markers')).flatMap(t => t.x)) === 0",
+            )
+            or None
+        ),
+        "cycle 0 drawn",
+    )
 
 
 # ------------------------------------------------------------------------------------------------------- compare
@@ -447,16 +520,33 @@ def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
 
     _cmp_view(page, card, "Cascade")
-    labels = _wait_for(page, lambda: [t for t in plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text)") if t and ("After" in t or "Before" in t)] or None, "compare cascade")
+    labels = _wait_for(
+        page,
+        lambda: (
+            [
+                t
+                for t in plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text)")
+                if t and ("After" in t or "Before" in t)
+            ]
+            or None
+        ),
+        "compare cascade",
+    )
     assert len(labels) == 14
     _cmp_plot_fills_card(page, "cascade")
-    titles = plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t === 'Cell EVO A' || t === 'Cell EVO B')")
+    titles = plot.evaluate(
+        "gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t === 'Cell EVO A' || t === 'Cell EVO B')"
+    )
     assert titles == ["Cell EVO A", "Cell EVO B"]
     page.screenshot(path=str(ARTIFACTS / "drt_compare_cascade.png"))
     marks.mark("Compare: Cascade view + checks + PNG")
 
     _cmp_view(page, card, "Heatmap")
-    n_hm = _wait_for(page, lambda: plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") or None, "compare heatmaps")
+    n_hm = _wait_for(
+        page,
+        lambda: plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") or None,
+        "compare heatmaps",
+    )
     assert n_hm == 4
     _cmp_plot_fills_card(page, "heatmap")
     zmax = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.type === 'heatmap').map(t => t.zmax)))")
@@ -469,11 +559,21 @@ def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None
     _cmp_view(page, card, "Peak tracking")
     series = _wait_for(
         page,
-        lambda: plot.evaluate("gd => gd.data.filter(t => t.showlegend && t.name && t.name.startsWith('Cell')).map(t => t.name)") or None,
+        lambda: (
+            plot.evaluate(
+                "gd => gd.data.filter(t => t.showlegend && t.name && t.name.startsWith('Cell')).map(t => t.name)"
+            )
+            or None
+        ),
         "tracks matched by name",
     )
     _cmp_plot_fills_card(page, "tracking")
-    assert set(series) == {"Cell EVO A · discharge", "Cell EVO A · charge", "Cell EVO B · discharge", "Cell EVO B · charge"}, series
+    assert set(series) == {
+        "Cell EVO A · discharge",
+        "Cell EVO A · charge",
+        "Cell EVO B · discharge",
+        "Cell EVO B · charge",
+    }, series
     panel_titles = plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text)")
     assert "<b>SE bulk</b>" in panel_titles, panel_titles  # case-insensitive, trimmed match of "se bulk "
     expect(card.get_by_text("unnamed tracks are not matched", exact=False).first).to_be_visible()
@@ -481,7 +581,16 @@ def _compare_evolution_steps(page: Page, evo_server: str, marks: _Marks) -> None
     marks.mark("Compare: Peak tracking view + checks + PNG")
     card.locator("select").filter(has_text="Per experiment").first.select_option("Per experiment")
     _wait_idle(page)
-    per = _wait_for(page, lambda: plot.evaluate("gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t && t.includes('Cell EVO'))") or None, "per experiment")
+    per = _wait_for(
+        page,
+        lambda: (
+            plot.evaluate(
+                "gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t && t.includes('Cell EVO'))"
+            )
+            or None
+        ),
+        "per experiment",
+    )
     assert any("Cell EVO A" in t for t in per) and any("Cell EVO B" in t for t in per)
     # another plot type hands the DRT controls back: the DRT card of the One plot is hidden
     visual_wait.compare_plot(page, "Nyquist")

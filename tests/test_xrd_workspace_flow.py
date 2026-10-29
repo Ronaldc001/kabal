@@ -27,9 +27,19 @@ CU = Wavelength.from_radiation("Cu", "file")
 
 
 def _scan(name: str, pos: float, seed: int, background: float = 100.0) -> ParsedScan:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (background, -0.5, 0.0), 20.0, 60.0, 0.02)
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (background, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
-    return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=CU, format="ascii", source_filename=f"{name}.xy", file_hash=f"w{seed}")
+    return ParsedScan(
+        name=name,
+        two_theta=x,
+        intensity=counts,
+        wavelength=CU,
+        format="ascii",
+        source_filename=f"{name}.xy",
+        file_hash=f"w{seed}",
+    )
 
 
 @pytest.fixture()
@@ -42,7 +52,9 @@ def app(tmp_path: Path):
     cat.create_experiment(experiment_id="EXP-0001", name="Cell A", batch="B21", cell_id="ZQ6")
     store = XrdStore(cat)
     store.add_scan(_scan("pristine", 28.45, 2), batch="B21", scan_type="pristine", experiment_id="EXP-0001")
-    store.add_scan(_scan("charged", 28.60, 4), batch="B21", scan_type="ex-situ", experiment_id="EXP-0001", potential_V=2.4)
+    store.add_scan(
+        _scan("charged", 28.60, 4), batch="B21", scan_type="ex-situ", experiment_id="EXP-0001", potential_V=2.4
+    )
     db.close()
     a = KabalApp(initial_db_path=db_path)
     yield a
@@ -74,7 +86,9 @@ def _first_y(fig: Any) -> np.ndarray:
 
 def test_the_scan_selector_is_at_the_top_of_the_workspace_and_all_tabs_follow_it(app: KabalApp) -> None:
     sec, sv = _open(app)
-    assert sec.ws_scan_box.visible and sec.ws_scan_box is sec.layout.objects[1].objects[0]  # first thing of the main area
+    assert (
+        sec.ws_scan_box.visible and sec.ws_scan_box is sec.layout.objects[1].objects[0]
+    )  # first thing of the main area
     assert set(sec.ws_scan.options.values()) == {_sid(app, "pristine"), _sid(app, "charged")}
     for tab in range(4):
         sv.tabs.active = tab
@@ -107,7 +121,9 @@ def test_tabs_and_the_pattern_data_toggle(app: KabalApp) -> None:
     sv.pat_view.value = "both"
     both = sv.pattern_plot.object
     assert len(both.data) == 2 and {t.name for t in both.data} == {"pristine", "raw"}
-    assert raw.max() > processed.max() + 30 and processed.min() < raw.min() - 30  # the baseline (~100 counts) is gone from the processed trace
+    assert (
+        raw.max() > processed.max() + 30 and processed.min() < raw.min() - 30
+    )  # the baseline (~100 counts) is gone from the processed trace
 
 
 def test_the_active_processing_is_always_summarised(app: KabalApp) -> None:
@@ -123,13 +139,21 @@ def test_the_active_processing_is_always_summarised(app: KabalApp) -> None:
 
 def test_active_processing_line_text() -> None:
     assert active_processing_line(ProcessingParams()) == "Active: no baseline · Kα2 off"
-    assert active_processing_line(ProcessingParams(baseline="snip", snip_iterations=60)) == "Active: SNIP 60 it. · Kα2 off"
-    p = ProcessingParams(baseline="poly", poly_order=4, strip_ka2=True, smooth=True, smooth_window=9, smooth_order=2, normalise="max")
-    assert active_processing_line(p) == "Active: polynomial order 4 · Kα2 on · smoothing 9/2 · normalised to the maximum"
-    assert active_processing_line(ProcessingParams(baseline="arpls", arpls_lambda=1e5, background_scan_id="XRD-0001", background_scale=0.8)).startswith(
-        "Active: arPLS λ 100000 · Kα2 off · holder background ×0.8"
+    assert (
+        active_processing_line(ProcessingParams(baseline="snip", snip_iterations=60)) == "Active: SNIP 60 it. · Kα2 off"
     )
-    assert active_processing_line(ProcessingParams(baseline="snip"), "Panel processing").startswith("Panel processing: SNIP")
+    p = ProcessingParams(
+        baseline="poly", poly_order=4, strip_ka2=True, smooth=True, smooth_window=9, smooth_order=2, normalise="max"
+    )
+    assert (
+        active_processing_line(p) == "Active: polynomial order 4 · Kα2 on · smoothing 9/2 · normalised to the maximum"
+    )
+    assert active_processing_line(
+        ProcessingParams(baseline="arpls", arpls_lambda=1e5, background_scan_id="XRD-0001", background_scale=0.8)
+    ).startswith("Active: arPLS λ 100000 · Kα2 off · holder background ×0.8")
+    assert active_processing_line(ProcessingParams(baseline="snip"), "Panel processing").startswith(
+        "Panel processing: SNIP"
+    )
 
 
 def test_the_processing_tab_holds_the_stages_and_the_baseline_comparison(app: KabalApp) -> None:
@@ -137,7 +161,13 @@ def test_the_processing_tab_holds_the_stages_and_the_baseline_comparison(app: Ka
     sv.tabs.active = 1
     # background / Kα2, baseline, smoothing and normalisation are titled sections of the tab, beside the comparison plot
     classes = [c for o in sv.processing_tab.select() for c in (getattr(o, "css_classes", None) or [])]
-    for sec in ("kabal-xrd-sec-instrument", "kabal-xrd-sec-baseline", "kabal-xrd-sec-smooth", "kabal-xrd-sec-norm", "kabal-xrd-sec-comparison"):
+    for sec in (
+        "kabal-xrd-sec-instrument",
+        "kabal-xrd-sec-baseline",
+        "kabal-xrd-sec-smooth",
+        "kabal-xrd-sec-norm",
+        "kabal-xrd-sec-comparison",
+    ):
         assert sec in classes
     assert len(sv.baseline_plot.object.data) == 1  # no baseline chosen: the pattern only
     sv.bl_compare.value = True
@@ -180,7 +210,9 @@ def _render(app: KabalApp, spec: Any) -> RenderResult:
 
 def test_the_star_captures_everything_and_the_panel_looks_the_same(app: KabalApp) -> None:
     _sec, sv = _open(app)
-    prm = ProcessingParams(baseline="snip", snip_iterations=40, strip_ka2=True, smooth=True, smooth_window=7, smooth_order=2)
+    prm = ProcessingParams(
+        baseline="snip", snip_iterations=40, strip_ka2=True, smooth=True, smooth_window=7, smooth_order=2
+    )
     sv.proc.set_params(prm)
     sv._processing_changed(sv.proc.read())
     sv.axis_sel.value = "d"
@@ -192,8 +224,14 @@ def test_the_star_captures_everything_and_the_panel_looks_the_same(app: KabalApp
         spec = sv._star_spec(True)
         captured[label] = spec
         a = spec.analysis
-        assert spec.experiments[0].id == sv.scan_id and a["processing"]["baseline"] == "snip" and a["processing"]["snip_iterations"] == 40
-        assert a["processing"]["strip_ka2"] is True and a["processing"]["smooth"] is True  # the FULL processing travels with the panel
+        assert (
+            spec.experiments[0].id == sv.scan_id
+            and a["processing"]["baseline"] == "snip"
+            and a["processing"]["snip_iterations"] == 40
+        )
+        assert (
+            a["processing"]["strip_ka2"] is True and a["processing"]["smooth"] is True
+        )  # the FULL processing travels with the panel
         assert spec.display["axis"] == "d" and spec.display["window"] == pytest.approx([26.0, 32.0])
         panel_fig, live_fig = _render(app, spec).figure, live_plot.object
         assert panel_fig is not None
@@ -218,7 +256,11 @@ def test_the_star_captures_everything_and_the_panel_looks_the_same(app: KabalApp
     sv.pk_window.value = 0.8
     sv.poisson_k.value = 2.0
     peaks = check("peaks", sv.peaks_plot)
-    assert peaks.display["show_fits"] is True and peaks.display["fit_window"] == pytest.approx(0.8) and peaks.display["peak_poisson_k"] == pytest.approx(2.0)
+    assert (
+        peaks.display["show_fits"] is True
+        and peaks.display["fit_window"] == pytest.approx(0.8)
+        and peaks.display["peak_poisson_k"] == pytest.approx(2.0)
+    )
     assert peaks.display["peak_prominence"] == pytest.approx(0.04)
     sv.pk_data.value = "raw"
     assert check("peaks-raw", sv.peaks_plot).analysis["data"] == "raw"
@@ -245,14 +287,21 @@ def test_the_phases_star_keeps_the_references_and_the_data_choice(app: KabalApp)
 
 def test_controls_are_grouped_in_titled_sections(app: KabalApp) -> None:
     _sec, sv = _open(app)
-    for tab, expected in ((0, "kabal-xrd-sec-pattern"), (1, "kabal-xrd-sec-instrument"), (2, "kabal-xrd-sec-detect"), (3, "kabal-xrd-sec-refs")):
+    for tab, expected in (
+        (0, "kabal-xrd-sec-pattern"),
+        (1, "kabal-xrd-sec-instrument"),
+        (2, "kabal-xrd-sec-detect"),
+        (3, "kabal-xrd-sec-refs"),
+    ):
         sv.tabs.active = tab
         tab_obj = (sv.pattern_tab, sv.processing_tab, sv.peaks_tab, sv.phases_tab)[tab]
         classes = [c for o in tab_obj.select() for c in (getattr(o, "css_classes", None) or [])]
         assert expected in classes and "kabal-xrd-section-title" in classes
 
 
-def test_numeric_inputs_are_debounced_and_show_an_updating_badge(app: KabalApp, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_numeric_inputs_are_debounced_and_show_an_updating_badge(
+    app: KabalApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _sec, sv = _open(app)
     sv.tabs.active = 2
     monkeypatch.setattr(debounce, "DELAY_S", 0.15)
@@ -311,7 +360,9 @@ def test_the_reference_phases_section_has_a_search_a_scrolling_list_and_add_remo
     sv._load_references()
     title = sv.ph_section.head.name
     assert "Reference phases (15)" in title and "kabal-xrd-sec-refs" in sv.ph_section.css_classes
-    assert sv.ph_list.scroll and sv.ph_list.max_height == 290 and len(sv.ph_refs.options) == 15  # ~10 rows visible, the rest scrolls
+    assert (
+        sv.ph_list.scroll and sv.ph_list.max_height == 290 and len(sv.ph_refs.options) == 15
+    )  # ~10 rows visible, the rest scrolls
     sv.ph_search.value_input = "li2"
     assert list(sv.ph_refs.options) == ["Li2S (peak list)"]
     sv.ph_search.value_input = "zzz"
@@ -322,7 +373,9 @@ def test_the_reference_phases_section_has_a_search_a_scrolling_list_and_add_remo
     li2s = next(v for k, v in sv.ph_refs.options.items() if k.startswith("Li2S"))
     sv.ph_refs.value = [li2s]
     sv.ph_search.value_input = "phase 03"
-    assert any(k.startswith("Li2S") for k in sv.ph_refs.options) and any(k.startswith("Phase 03") for k in sv.ph_refs.options)
+    assert any(k.startswith("Li2S") for k in sv.ph_refs.options) and any(
+        k.startswith("Phase 03") for k in sv.ph_refs.options
+    )
     sv.ph_search.value_input = ""
     sv._delete_references()
     assert "Reference phases (14)" in sv.ph_section.head.name and len(store.list_references()) == 14

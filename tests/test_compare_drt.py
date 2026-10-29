@@ -118,7 +118,15 @@ def test_kk_exclusion_option_changes_input(tmp_path: Path) -> None:
 def test_one_plot_offers_nyquist_bode_and_drt_with_the_same_spectrum_rule(tmp_path: Path) -> None:
     db, _, view = _setup(tmp_path)
     try:
-        assert list(view._one_plot_selector.options) == ["Profile", "dQ/dV", "Capacity & CE", "Retention", "Nyquist", "Bode", "DRT"]
+        assert list(view._one_plot_selector.options) == [
+            "Profile",
+            "dQ/dV",
+            "Capacity & CE",
+            "Retention",
+            "Nyquist",
+            "Bode",
+            "DRT",
+        ]
         view._one_plot_selector.value = "Nyquist"
         nyq = view._one_plot_pane.object
         nyq_names = [t.name for t in nyq.data if t.mode == "lines+markers"]

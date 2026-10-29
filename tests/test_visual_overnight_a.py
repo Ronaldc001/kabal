@@ -153,7 +153,12 @@ def test_visual_a1_star_always_opens_the_dialog(page: Page, server_two_boards: s
         page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
         assert "Adding" in _deep_text(page, ".kabal-add-dash-what")
         assert page.locator(".kabal-add-dash-combo input").count() == 1  # ONE combobox
-        assert page.locator(".kabal-add-dash-combo input").first.input_value().split() == ["Board", "2", "(1", "panel)"]  # the last dashboard used, with its panel count
+        assert page.locator(".kabal-add-dash-combo input").first.input_value().split() == [
+            "Board",
+            "2",
+            "(1",
+            "panel)",
+        ]  # the last dashboard used, with its panel count
         assert _panel_counts(tmp_path) == before  # nothing was added by the click alone
         page.screenshot(path=str(ARTIFACTS / "a1_star_dialog.png"))
         page.locator(".kabal-add-dash-cancel button").first.click()
@@ -185,7 +190,9 @@ def test_visual_add_dialog_combobox_click_opens_the_full_list(page: Page, server
     combo.click()
     items.first.wait_for(state="visible", timeout=5000)
     assert _flat(items.all_inner_texts()) == ["Board 1 (1 panel)", "Board 2 (1 panel)", NEW_ENTRY]
-    assert _flat(page.locator(COMBO_ITEMS + ".active").all_inner_texts()) == ["Board 2 (1 panel)"]  # the chosen one is highlighted
+    assert _flat(page.locator(COMBO_ITEMS + ".active").all_inner_texts()) == [
+        "Board 2 (1 panel)"
+    ]  # the chosen one is highlighted
     page.keyboard.press("Escape")
     expect(items.first).to_be_hidden(timeout=3000)
     page.locator(".kabal-add-dash-combo button").first.click()  # the ▾ button opens the same full list
@@ -197,7 +204,9 @@ def test_visual_add_dialog_combobox_click_opens_the_full_list(page: Page, server
     expect(items.first).to_be_hidden(timeout=3000)
 
 
-def test_visual_add_dialog_combobox_typing_filters_and_offers_create(page: Page, server_two_boards: str, tmp_path: Path) -> None:
+def test_visual_add_dialog_combobox_typing_filters_and_offers_create(
+    page: Page, server_two_boards: str, tmp_path: Path
+) -> None:
     """Typing filters the list; a name that matches none turns the last entry into + Create "<text>", chosen without creating yet."""
     _open_add_dialog(page, server_two_boards)
     items = page.locator(COMBO_ITEMS)
@@ -225,7 +234,11 @@ def test_visual_add_dialog_combobox_typing_filters_and_offers_create(page: Page,
     page.locator(".kabal-add-dash-ok button").first.click()
     page.wait_for_selector(".kabal-add-dash-done", state="visible")
     assert _dashboard_names(tmp_path) == ["Board 1", "Board 2", "Cathodes"]  # Add panel created it
-    assert _panel_counts(tmp_path) == [1, 1, 1]  # the panel went to the new dashboard (each seeded board holds one panel)
+    assert _panel_counts(tmp_path) == [
+        1,
+        1,
+        1,
+    ]  # the panel went to the new dashboard (each seeded board holds one panel)
 
 
 def test_visual_add_dialog_combobox_keyboard(page: Page, server_two_boards: str, tmp_path: Path) -> None:
@@ -258,7 +271,9 @@ def test_visual_add_dialog_combobox_keyboard(page: Page, server_two_boards: str,
     assert _panel_counts(tmp_path) == [2, 1]  # the panel went to Board 1
 
 
-def test_visual_add_dialog_cancel_after_choosing_a_new_name_creates_nothing(page: Page, server_two_boards: str, tmp_path: Path) -> None:
+def test_visual_add_dialog_cancel_after_choosing_a_new_name_creates_nothing(
+    page: Page, server_two_boards: str, tmp_path: Path
+) -> None:
     _open_app(page, server_two_boards)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
     visual_wait.idle(page)
@@ -334,12 +349,16 @@ def test_visual_a2_a3_star_in_expanded_view_and_edit_opens_the_expanded_view(pag
     page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-expanded-edit-box", state="visible")
-    assert "Editing panel" in _deep_text(page, ".kabal-expanded-edit-box") and "Expanded profile" in _deep_text(page, ".kabal-expanded-edit-box")
+    assert "Editing panel" in _deep_text(page, ".kabal-expanded-edit-box") and "Expanded profile" in _deep_text(
+        page, ".kabal-expanded-edit-box"
+    )
     assert "Voltage profile" in _deep_text(page, ".kabal-expanded-side-panel")
     assert page.locator(".kabal-expanded-plot-area .js-plotly-plot").count() == 1
     assert _overlay_on_top(page, ".kabal-expanded-edit-update")
     page.screenshot(path=str(ARTIFACTS / "a3_edit_expanded.png"))
-    page.locator(".kabal-expanded-side-panel button:has-text('One')").first.click()  # Cycles: One, in the expanded controls
+    page.locator(
+        ".kabal-expanded-side-panel button:has-text('One')"
+    ).first.click()  # Cycles: One, in the expanded controls
     visual_wait.idle(page)
     page.locator(".kabal-expanded-edit-update button").first.click()
     page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
@@ -419,7 +438,13 @@ def test_visual_a4_panel_expand(page: Page, server_grid: str) -> None:
     assert "dQ/dV" in _deep_text(page, ".kabal-dash-overlay-title")
     box = page.locator(".kabal-dash-overlay-plot").first.bounding_box()
     vp = page.viewport_size
-    assert box and vp and box["width"] > vp["width"] * 0.45 and box["y"] >= 0 and box["y"] + box["height"] <= vp["height"] + 1
+    assert (
+        box
+        and vp
+        and box["width"] > vp["width"] * 0.45
+        and box["y"] >= 0
+        and box["y"] + box["height"] <= vp["height"] + 1
+    )
     page.screenshot(path=str(ARTIFACTS / "a4_expand.png"))
     page.keyboard.press("ArrowRight")
     _wait_counter(page, "3 / 4")
@@ -428,7 +453,6 @@ def test_visual_a4_panel_expand(page: Page, server_grid: str) -> None:
     page.keyboard.press("Escape")
     page.wait_for_selector(".kabal-dash-overlay", state="hidden", timeout=10000)
     assert not _overlay_visible(page)
-
 
 
 def test_visual_a4_present_one_panel_per_screen(page: Page, server_grid: str) -> None:
@@ -492,7 +516,12 @@ def test_visual_a5_a6_compare_is_one_plot_area_with_a_side_panel(page: Page, ser
     plots = [t.strip() for t in page.locator(".kabal-compare-plot-buttons button").all_inner_texts()]
     for expected in ("Profile", "dQ/dV", "Capacity & CE", "Retention"):
         assert expected in plots, (expected, plots)
-    for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
+    for label, name in (
+        ("Profile", "profile"),
+        ("dQ/dV", "dqdv"),
+        ("Capacity & CE", "capacity"),
+        ("Retention", "retention"),
+    ):
         visual_wait.compare_plot(page, label)
         visual_wait.idle(page)
         page.wait_for_timeout(500)
@@ -534,7 +563,14 @@ def real_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None
     service = ImportService(db, CatalogManager(db))
     for name in REAL_FOLDERS:
         files = [f for f in (LOCAL_MPR_DIR / name).rglob("*.*") if f.is_file()]
-        assert len(service.import_files(files, skip_hash_duplicates=True, skip_format_duplicates=True).imported_experiment_ids) == 1
+        assert (
+            len(
+                service.import_files(
+                    files, skip_hash_duplicates=True, skip_format_duplicates=True
+                ).imported_experiment_ids
+            )
+            == 1
+        )
     db.close()
     server, url = _serve(db_file)
     try:
@@ -545,7 +581,9 @@ def real_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None
 
 @pytest.mark.timeout(240)
 @pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
-def test_visual_a7_compare_legend_fits_with_real_experiment_names(page: Page, real_server: str, size: tuple[int, int]) -> None:
+def test_visual_a7_compare_legend_fits_with_real_experiment_names(
+    page: Page, real_server: str, size: tuple[int, int]
+) -> None:
     """Real ZQ6 / T02 names, every plot type, Discharge and Both, two window sizes: the legend is whole and inside the plot."""
     timer = threading.Timer(220.0, lambda: _thread.interrupt_main())
     timer.daemon = True
@@ -559,7 +597,12 @@ def test_visual_a7_compare_legend_fits_with_real_experiment_names(page: Page, re
         for direction in ("Discharge", "Both"):
             page.locator(f".kabal-compare-controls-card button:has-text('{direction}')").first.click()
             visual_wait.idle(page)
-            for label, name in (("Profile", "profile"), ("dQ/dV", "dqdv"), ("Capacity & CE", "capacity"), ("Retention", "retention")):
+            for label, name in (
+                ("Profile", "profile"),
+                ("dQ/dV", "dqdv"),
+                ("Capacity & CE", "capacity"),
+                ("Retention", "retention"),
+            ):
                 visual_wait.compare_plot(page, label)
                 visual_wait.idle(page)
                 page.wait_for_timeout(600)
@@ -570,9 +613,16 @@ def test_visual_a7_compare_legend_fits_with_real_experiment_names(page: Page, re
                     problems.append(f"{tag}: no legend found")
                 for item in info:
                     if item["clippedRight"]:
-                        problems.append(f"{tag}: clipped {item['clippedRight']} plot={item['plot']} legend={item['legend']}")
+                        problems.append(
+                            f"{tag}: clipped {item['clippedRight']} plot={item['plot']} legend={item['legend']}"
+                        )
                     lx = item["legend"]
-                    if lx[0] < item["plot"][0] - 1 or lx[2] > item["plot"][2] + 1 or lx[1] < item["plot"][1] - 1 or lx[3] > item["plot"][3] + 1:
+                    if (
+                        lx[0] < item["plot"][0] - 1
+                        or lx[2] > item["plot"][2] + 1
+                        or lx[1] < item["plot"][1] - 1
+                        or lx[3] > item["plot"][3] + 1
+                    ):
                         problems.append(f"{tag}: legend box {lx} leaves the plot {item['plot']}")
         assert not problems, problems
     finally:
@@ -618,7 +668,9 @@ def test_visual_a6_compare_plot_fits_its_wrapper(page: Page, server_empty: str, 
             if t is not None and t > w[3] + 0.5:
                 problems.append(f"{label}: tick labels reach {t}, wrapper bottom {w[3]}")
             if item["layoutH"] and abs(item["layoutH"] - (g[3] - g[1])) > 3:
-                problems.append(f"{label}: figure height {item['layoutH']} vs plot box {g[3] - g[1]} (wrapper {w}, plot {g}, svg {item['svg']})")
+                problems.append(
+                    f"{label}: figure height {item['layoutH']} vs plot box {g[3] - g[1]} (wrapper {w}, plot {g}, svg {item['svg']})"
+                )
         page.screenshot(path=str(ARTIFACTS / f"a6_fit_{size[0]}_{label.split()[0].replace('/', '')}.png"))
     assert not problems, problems
 
@@ -632,7 +684,9 @@ _HOST_VS_CONTAINER_JS = """(gd) => {
 
 
 @pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
-def test_visual_a6_panel_resize_size_equals_the_plot_container(page: Page, server_empty: str, size: tuple[int, int]) -> None:
+def test_visual_a6_panel_resize_size_equals_the_plot_container(
+    page: Page, server_empty: str, size: tuple[int, int]
+) -> None:
     """Regression of the a6 failure that only showed after other tests (figure ~10 px taller than its box: 749 vs 739.25).
 
     Panel gives the figure an explicit size (its element's client size) every time the layout settles, and the app clears it
@@ -652,7 +706,9 @@ def test_visual_a6_panel_resize_size_equals_the_plot_container(page: Page, serve
         info = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(_HOST_VS_CONTAINER_JS)
         (hw, hh), (cw, ch) = info["host"], info["container"]
         if abs(hw - cw) > 1.5 or abs(hh - ch) > 1.5:
-            problems.append(f"{label}: Panel would size the figure {hw}x{hh} but its container is {cw:.1f}x{ch:.1f} ({info})")
+            problems.append(
+                f"{label}: Panel would size the figure {hw}x{hh} but its container is {cw:.1f}x{ch:.1f} ({info})"
+            )
     assert not problems, problems
 
 
@@ -693,7 +749,11 @@ def test_visual_a6_resizing_the_window_refits_the_compare_plot(page: Page, serve
                 problems.append(f"library toggle: legend text clipped on the right: {legend['clippedRight']}")
         for item in page.locator(".kabal-one-plot .js-plotly-plot").evaluate_all(_FIT_JS):
             w, g = item["wrapper"], item["plot"]
-            if g[2] > w[2] + 1.5 or g[3] > w[3] + 1.5 or (item["layoutW"] and abs(item["layoutW"] - (g[2] - g[0])) > 14):
+            if (
+                g[2] > w[2] + 1.5
+                or g[3] > w[3] + 1.5
+                or (item["layoutW"] and abs(item["layoutW"] - (g[2] - g[0])) > 14)
+            ):
                 problems.append(f"library toggle: plot {g} / figure width {item['layoutW']} vs wrapper {w}")
     assert not problems, problems
 
@@ -704,7 +764,9 @@ def test_visual_a6_resizing_the_window_refits_the_compare_plot(page: Page, serve
 def _dqdv_points(page: Page, scope: str) -> int:
     """Largest number of points of a trace of the dQ/dV plot found under ``scope`` (a selector)."""
     return int(
-        page.locator(f"{scope} .js-plotly-plot").first.evaluate("gd => Math.max(...gd.data.map(t => (t.x ? t.x.length : 0)))")
+        page.locator(f"{scope} .js-plotly-plot").first.evaluate(
+            "gd => Math.max(...gd.data.map(t => (t.x ? t.x.length : 0)))"
+        )
     )
 
 
@@ -780,4 +842,3 @@ def test_visual_b_dqdv_fields_in_experiment_card_expanded_view_and_compare(page:
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
     assert page.locator(f"{side} .kabal-dqdv-delta input").first.input_value() == "1"
-

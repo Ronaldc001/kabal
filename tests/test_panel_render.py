@@ -44,7 +44,12 @@ def _compare_figures(catalog: CatalogManager, **state: Any) -> dict[str, Any]:
         setattr(view, key, value)
     view.set_selected_experiments(list(IDS))
     figures = {}
-    for kind, label in (("profile", "Profile"), ("dqdv", "dQ/dV"), ("capacity_ce", "Capacity & CE"), ("retention", "Retention")):
+    for kind, label in (
+        ("profile", "Profile"),
+        ("dqdv", "dQ/dV"),
+        ("capacity_ce", "Capacity & CE"),
+        ("retention", "Retention"),
+    ):
         view._one_plot_selector.value = label
         view.refresh()
         figures[kind] = view._one_plot_pane.object
@@ -85,7 +90,10 @@ def test_option_fields_reach_the_figures_like_the_compare_controls(project) -> N
     expected = _compare_figures(project, **state)
     dq = _spec("dqdv", analysis={"delta_v_mV": 4.0, "smoothing_window_mV": 20.0, "peak_prominence": 0.1, "max_peaks": 2},
                display={"show_peaks": True, "show_grid": True})  # fmt: skip
-    cap = _spec("capacity_ce", display={"show_ce": False, "ce_autoscale": True, "show_incomplete_cycles": True, "show_grid": True})
+    cap = _spec(
+        "capacity_ce",
+        display={"show_ce": False, "ce_autoscale": True, "show_incomplete_cycles": True, "show_grid": True},
+    )
     ret = _spec("retention", analysis={"reference_cycle": 2, "retention_basis": "charge"},
                 display={"show_incomplete_cycles": True, "show_grid": True})  # fmt: skip
     prof = _spec("profile", display={"show_grid": True})
@@ -99,7 +107,11 @@ def test_option_fields_reach_the_figures_like_the_compare_controls(project) -> N
 
 def test_a_panel_prepares_only_the_part_it_plots(project, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"profile": 0, "dqdv": 0, "summary": 0}
-    for name, attr in (("profile", "prepare_profile_series"), ("dqdv", "prepare_dqdv_series"), ("summary", "compute_cycle_summary_cached")):
+    for name, attr in (
+        ("profile", "prepare_profile_series"),
+        ("dqdv", "prepare_dqdv_series"),
+        ("summary", "compute_cycle_summary_cached"),
+    ):
         orig = getattr(cycling_render, attr)
 
         def spy(*a: Any, _o=orig, _n=name, **k: Any) -> Any:
@@ -129,7 +141,11 @@ def test_missing_experiments_are_skipped_with_a_note(project) -> None:
     res = panel_render.render_spec(_spec("profile", ["EXP-A", "EXP-GONE"]), project)
     assert res.figure is not None and any("EXP-GONE" in n and "no longer exists" in n for n in res.notes)
     none = panel_render.render_spec(_spec("profile", ["EXP-GONE"]), project)
-    assert none.figure is None and "no longer exist" in (none.message or "") and any(i.code == "all_experiments_missing" for i in none.issues)
+    assert (
+        none.figure is None
+        and "no longer exist" in (none.message or "")
+        and any(i.code == "all_experiments_missing" for i in none.issues)
+    )
 
 
 def test_experiment_order_changes_the_figure_like_compare(project) -> None:
@@ -149,17 +165,26 @@ def test_no_data_selection_gives_a_message_not_an_empty_figure(project) -> None:
     res = panel_render.render_spec(_spec("profile", cycles=ps.CycleSelection("one", 99, "")), project)
     assert res.figure is None and res.message == "No data to plot for this selection."
     # the cycle summary does not depend on the cycle selection (as in Compare), so retention still draws
-    assert panel_render.render_spec(_spec("retention", cycles=ps.CycleSelection("one", 99, "")), project).figure is not None
+    assert (
+        panel_render.render_spec(_spec("retention", cycles=ps.CycleSelection("one", 99, "")), project).figure
+        is not None
+    )
 
 
 def test_unreadable_and_unsupported_specs_never_raise(project) -> None:
     bad = panel_render.render_record("{broken", project)
     assert bad.figure is None and "not valid JSON" in (bad.message or "")
-    newer = panel_render.render_record('{"spec_version": 99, "kind": "profile", "experiments": [{"id": "EXP-A"}]}', project)
+    newer = panel_render.render_record(
+        '{"spec_version": 99, "kind": "profile", "experiments": [{"id": "EXP-A"}]}', project
+    )
     assert newer.figure is None and "newer Kabal" in (newer.message or "") and newer.kind == "profile"
-    unknown = panel_render.render_record('{"spec_version": 1, "kind": "polar", "experiments": [{"id": "EXP-A"}]}', project)
+    unknown = panel_render.render_record(
+        '{"spec_version": 1, "kind": "polar", "experiments": [{"id": "EXP-A"}]}', project
+    )
     assert unknown.figure is None and "unsupported plot type" in (unknown.message or "")
-    drt = panel_render.render_spec(ps.default_spec("drt_cascade", ["EXP-A"]), project)  # cascade / heatmap / peak tracking follow
+    drt = panel_render.render_spec(
+        ps.default_spec("drt_cascade", ["EXP-A"]), project
+    )  # cascade / heatmap / peak tracking follow
     assert drt.figure is None and "not available in dashboards yet" in (drt.message or "")
 
 
@@ -185,14 +210,20 @@ def test_no_badge_when_nothing_changed(project) -> None:
 def test_provenance_block_has_versions_and_a_stamp_per_experiment(project) -> None:
     prov = panel_render.current_provenance(project, IDS)
     assert prov["engine"] == "native" and prov["engine_version"] == panel_render.ENGINE_VERSION
-    assert set(prov["experiments"]) == set(IDS) and all(len(v["data_stamp"]) == 24 and len(v["meta_stamp"]) == 24 for v in prov["experiments"].values())
+    assert set(prov["experiments"]) == set(IDS) and all(
+        len(v["data_stamp"]) == 24 and len(v["meta_stamp"]) == 24 for v in prov["experiments"].values()
+    )
 
 
 def test_data_updated_badge_after_a_file_is_replaced(project) -> None:
     spec = _saved(project)
     project.con.execute("UPDATE datasets SET file_hash = 'new-hash' WHERE dataset_id = 'cyc_EXP-A'")
     badges = {b.code: b for b in panel_render.render_spec(spec, project).badges}
-    assert set(badges) == {"data_updated"} and "EXP-A" in badges["data_updated"].detail and "EXP-B" not in badges["data_updated"].detail
+    assert (
+        set(badges) == {"data_updated"}
+        and "EXP-A" in badges["data_updated"].detail
+        and "EXP-B" not in badges["data_updated"].detail
+    )
 
 
 def test_metadata_badge_for_mass_but_not_for_a_name_or_note(project) -> None:
@@ -255,7 +286,9 @@ def _saved_for(catalog: CatalogManager, eid: str) -> ps.PlotSpec:
     return ps.PlotSpec(**{**spec.__dict__, "provenance": panel_render.current_provenance(catalog, [eid])})
 
 
-def test_import_records_the_parser_version_and_a_parser_fix_raises_the_data_updated_badge(imported, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_import_records_the_parser_version_and_a_parser_fix_raises_the_data_updated_badge(
+    imported, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
 
     from kabal.core import parsers
@@ -288,8 +321,12 @@ def test_the_data_stamp_follows_the_version_alone_when_the_numbers_are_unchanged
 
     extra = json.loads(ds["header_extra_json"])
     extra["parser_version"] = "0.9-older"
-    catalog.con.execute("UPDATE datasets SET header_extra_json = ? WHERE dataset_id = ?", [json.dumps(extra), ds_ids[0]])
-    assert panel_render.experiment_stamps(catalog, [eid])[eid][0] != before  # same file, same rows, another parser version
+    catalog.con.execute(
+        "UPDATE datasets SET header_extra_json = ? WHERE dataset_id = ?", [json.dumps(extra), ds_ids[0]]
+    )
+    assert (
+        panel_render.experiment_stamps(catalog, [eid])[eid][0] != before
+    )  # same file, same rows, another parser version
 
 
 def test_a_dataset_imported_before_versions_were_recorded_is_stable_until_reprocessed(imported) -> None:
@@ -322,8 +359,12 @@ def test_color_by_cycle_gives_the_single_experiment_look_with_a_colour_bar(proje
     a = panel_render.render_spec(by_cycle, project).figure
     b = panel_render.render_spec(by_experiment, project).figure
     assert a is not None and b is not None and a.to_json() != b.to_json()
+
     def has_colorbar(fig) -> bool:
-        return any(getattr(getattr(t, "marker", None), "colorbar", None) is not None and t.marker.colorbar.to_plotly_json() for t in fig.data)
+        return any(
+            getattr(getattr(t, "marker", None), "colorbar", None) is not None and t.marker.colorbar.to_plotly_json()
+            for t in fig.data
+        )
 
     assert has_colorbar(a) and not has_colorbar(b)  # one experiment coloured by cycle gets the colour bar
     dq = panel_render.render_spec(_spec("dqdv", ["EXP-A"], display={"color_by": "cycle"}), project).figure

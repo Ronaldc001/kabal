@@ -41,7 +41,9 @@ def test_golden_smoke_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             view._one_plot_selector.value = kind
             out[f"one_{kind}"] = figure_canon(view._one_plot_pane.object)
         view._one_plot_selector.value = "Capacity & CE"
-        out["efficiency_traces"] = [t.name for t in view._one_plot_pane.object.data] if view._one_plot_pane.object else None
+        out["efficiency_traces"] = (
+            [t.name for t in view._one_plot_pane.object.data] if view._one_plot_pane.object else None
+        )
         check("smoke_compare", out)
     finally:
         if app.db:

@@ -247,7 +247,7 @@ def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
             discrepancy_pct = abs(calc_cap_Ah - rect_cap_Ah) / rect_cap_Ah * 100.0
             assert discrepancy_pct < 0.5, (
                 f"Self-consistency check failed for HC {hc}: "
-                f"calc={calc_cap_Ah*1e3:.4f} mAh, rect={rect_cap_Ah*1e3:.4f} mAh, diff={discrepancy_pct:.4f}%"
+                f"calc={calc_cap_Ah * 1e3:.4f} mAh, rect={rect_cap_Ah * 1e3:.4f} mAh, diff={discrepancy_pct:.4f}%"
             )
 
     # 2. Build Markdown Validation Report
@@ -258,10 +258,16 @@ def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
         f"- **Instrument:** {meta.instrument.title()}",
         f"- **Technique:** {meta.technique.upper()}",
         f"- **First Half-Cycle:** {meta.first_half_cycle.title()}",
-        f"- **Active Mass:** {meta.active_mass_g * 1e3:.3f} mg" if meta.active_mass_g else "- **Active Mass:** N/A (none detected in dedicated file fields)",
+        f"- **Active Mass:** {meta.active_mass_g * 1e3:.3f} mg"
+        if meta.active_mass_g
+        else "- **Active Mass:** N/A (none detected in dedicated file fields)",
         f"- **Mass Source:** `{meta.mass_source}`",
-        f"- **Composite Mass:** {meta.composite_mass_g * 1e3:.3f} mg" if meta.composite_mass_g else "- **Composite Mass:** N/A",
-        f"- **Nominal Battery Capacity:** {meta.nominal_capacity_mAh:.3f} mAh" if meta.nominal_capacity_mAh else "- **Nominal Capacity:** N/A",
+        f"- **Composite Mass:** {meta.composite_mass_g * 1e3:.3f} mg"
+        if meta.composite_mass_g
+        else "- **Composite Mass:** N/A",
+        f"- **Nominal Battery Capacity:** {meta.nominal_capacity_mAh:.3f} mAh"
+        if meta.nominal_capacity_mAh
+        else "- **Nominal Capacity:** N/A",
         f"- **C-rate Capacity Basis Used:** {meta.header_extra.get('c_rate_basis_mAh'):.3f} mAh (source: `{meta.header_extra.get('c_rate_basis_source')}`)",
         f"- **Tester:** {meta.header_extra.get('tester', 'N/A')}",
         f"- **Procedure:** {meta.header_extra.get('procedure', 'N/A')}",
@@ -298,12 +304,14 @@ def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
         )
 
     # 3. Cycle Summary Table
-    report_lines.extend([
-        "",
-        "## 3. Cycle Summary Table",
-        "| Cycle | Q_discharge (mAh) | Q_charge (mAh) | Coulombic Eff. (%) | E_discharge (mWh) | E_charge (mWh) | Energy Eff. (%) |",
-        "|---|---|---|---|---|---|---|",
-    ])
+    report_lines.extend(
+        [
+            "",
+            "## 3. Cycle Summary Table",
+            "| Cycle | Q_discharge (mAh) | Q_charge (mAh) | Coulombic Eff. (%) | E_discharge (mWh) | E_charge (mWh) | Energy Eff. (%) |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
 
     for cyc in range(1, df[CYCLE_COL].max() + 1):
         sub_cyc = df[df[CYCLE_COL] == cyc]
@@ -326,32 +334,34 @@ def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
         e_dis_str = f"{e_dis:.4f}" if not np.isnan(e_dis) else "N/A"
         e_ch_str = f"{e_ch:.4f}" if not np.isnan(e_ch) else "N/A"
 
-        report_lines.append(
-            f"| {cyc} | {q_dis_str} | {q_ch_str} | {ce_str} | {e_dis_str} | {e_ch_str} | {ee_str} |"
-        )
+        report_lines.append(f"| {cyc} | {q_dis_str} | {q_ch_str} | {ce_str} | {e_dis_str} | {e_ch_str} | {ee_str} |")
 
     # 4. Optional Instrument Reference (MacTest) Comparison Table
-    report_lines.extend([
-        "",
-        "## 4. Instrument Reference (MacTest) Cross-Check [Optional]",
-        "> *Paste reference values exported from MacTest software below to perform an external capacity cross-check.*",
-        "",
-        "| Cycle | Kabal Q_dis (mAh) | MacTest Q_dis (mAh) | Discrepancy Q_dis (%) | Kabal Q_ch (mAh) | MacTest Q_ch (mAh) | Discrepancy Q_ch (%) |",
-        "|---|---|---|---|---|---|---|",
-        "| 1 | 1.8953 | _[paste here]_ | _[pending]_ | 1.7953 | _[paste here]_ | _[pending]_ |",
-        "| 2 | 1.9618 | _[paste here]_ | _[pending]_ | 1.9128 | _[paste here]_ | _[pending]_ |",
-        "| 3 | 1.9583 | _[paste here]_ | _[pending]_ | 1.9155 | _[paste here]_ | _[pending]_ |",
-        "| 4 | 0.5609 | _[paste here]_ | _[pending]_ | N/A | _[paste here]_ | _[pending]_ |",
-    ])
+    report_lines.extend(
+        [
+            "",
+            "## 4. Instrument Reference (MacTest) Cross-Check [Optional]",
+            "> *Paste reference values exported from MacTest software below to perform an external capacity cross-check.*",
+            "",
+            "| Cycle | Kabal Q_dis (mAh) | MacTest Q_dis (mAh) | Discrepancy Q_dis (%) | Kabal Q_ch (mAh) | MacTest Q_ch (mAh) | Discrepancy Q_ch (%) |",
+            "|---|---|---|---|---|---|---|",
+            "| 1 | 1.8953 | _[paste here]_ | _[pending]_ | 1.7953 | _[paste here]_ | _[pending]_ |",
+            "| 2 | 1.9618 | _[paste here]_ | _[pending]_ | 1.9128 | _[paste here]_ | _[pending]_ |",
+            "| 3 | 1.9583 | _[paste here]_ | _[pending]_ | 1.9155 | _[paste here]_ | _[pending]_ |",
+            "| 4 | 0.5609 | _[paste here]_ | _[pending]_ | N/A | _[paste here]_ | _[pending]_ |",
+        ]
+    )
 
     # 5. Parser Warnings
     warning_lines = [f"- {w}" for w in warnings] if warnings else ["- None"]
-    report_lines.extend([
-        "",
-        "## 5. Parser Warnings",
-        *warning_lines,
-        "",
-    ])
+    report_lines.extend(
+        [
+            "",
+            "## 5. Parser Warnings",
+            *warning_lines,
+            "",
+        ]
+    )
 
     report_file = tmp_path / f"validation_{meta.source_filename.replace('.txt', '')}.md"
     report_file.write_text("\n".join(report_lines), encoding="utf-8")

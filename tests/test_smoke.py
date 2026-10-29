@@ -16,7 +16,6 @@ def test_core_isolation() -> None:
     assert "duckdb" not in sys.modules, "kabal.core imported duckdb!"
 
 
-
 def test_core_isolation_clean_process() -> None:
     """Enforce PRD Section 4.1 in an isolated Python subprocess."""
     code = (

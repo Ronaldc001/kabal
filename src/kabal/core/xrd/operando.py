@@ -101,7 +101,14 @@ def track_reflection(
             ok = False
             fl.append("outside_gate")
         if ok:
-            pos[i], pos_e[i], fw[i], fw_e[i], ar[i], ar_e[i] = fit.position, fit.position_err, fit.fwhm, fit.fwhm_err, fit.area, fit.area_err
+            pos[i], pos_e[i], fw[i], fw_e[i], ar[i], ar_e[i] = (
+                fit.position,
+                fit.position_err,
+                fit.fwhm,
+                fit.fwhm_err,
+                fit.area,
+                fit.area_err,
+            )
             fl.extend(fit.flags)
             last = fit.position
             misses = 0

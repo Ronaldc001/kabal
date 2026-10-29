@@ -94,18 +94,18 @@ def test_build_nyquist_figure():
     z_mod = np.abs(z_complex).astype(np.float32)
     phase = np.degrees(np.arctan2(np.imag(z_complex), np.real(z_complex))).astype(np.float32)
 
-    df_points = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": z_re,
-        "minus_z_im_Ohm": minus_z_im,
-        "z_mod_Ohm": z_mod,
-        "phase_deg": phase,
-    })
+    df_points = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": z_re,
+            "minus_z_im_Ohm": minus_z_im,
+            "z_mod_Ohm": z_mod,
+            "phase_deg": phase,
+        }
+    )
 
-    spectra_data = [
-        {"label": "Cell A - Cycle 1", "points_df": df_points, "color": "#0072B2"}
-    ]
+    spectra_data = [{"label": "Cell A - Cycle 1", "points_df": df_points, "color": "#0072B2"}]
 
     # 1. Default (unnormalized) Nyquist
     fig1 = build_nyquist_figure(
@@ -152,18 +152,18 @@ def test_build_nyquist_figure():
 def test_build_bode_figure():
     """Verify Bode plot: dual subplots sharing log10 frequency x-axis."""
     f_arr = np.logspace(6, -1, 51)
-    df_points = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": np.full(len(f_arr), 50.0, dtype=np.float32),
-        "minus_z_im_Ohm": np.full(len(f_arr), 20.0, dtype=np.float32),
-        "z_mod_Ohm": np.hypot(50.0, 20.0).astype(np.float32),
-        "phase_deg": np.full(len(f_arr), -21.8, dtype=np.float32),
-    })
+    df_points = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": np.full(len(f_arr), 50.0, dtype=np.float32),
+            "minus_z_im_Ohm": np.full(len(f_arr), 20.0, dtype=np.float32),
+            "z_mod_Ohm": np.hypot(50.0, 20.0).astype(np.float32),
+            "phase_deg": np.full(len(f_arr), -21.8, dtype=np.float32),
+        }
+    )
 
-    spectra_data = [
-        {"label": "Spec 1", "points_df": df_points, "color": "#0072B2"}
-    ]
+    spectra_data = [{"label": "Spec 1", "points_df": df_points, "color": "#0072B2"}]
 
     fig = build_bode_figure(spectra_data)
 
@@ -217,16 +217,16 @@ def test_nyquist_layout_range_constrained_1to1_axes_and_no_clipping():
     z_re = np.real(z_complex).astype(np.float32)
     minus_z_im = (-np.imag(z_complex)).astype(np.float32)
 
-    df_points = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": z_re,
-        "minus_z_im_Ohm": minus_z_im,
-    })
+    df_points = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": z_re,
+            "minus_z_im_Ohm": minus_z_im,
+        }
+    )
 
-    spectra_data = [
-        {"label": "Before cycling · 2.15 V", "points_df": df_points, "color": "#0072B2"}
-    ]
+    spectra_data = [{"label": "Before cycling · 2.15 V", "points_df": df_points, "color": "#0072B2"}]
 
     # Default frequency marker mode is None
     fig_def = build_nyquist_figure(spectra_data)
@@ -268,16 +268,16 @@ def test_nyquist_max_z_zoom():
     z_re = np.real(z_complex).astype(np.float32)
     minus_z_im = (-np.imag(z_complex)).astype(np.float32)
 
-    df_points = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": z_re,
-        "minus_z_im_Ohm": minus_z_im,
-    })
+    df_points = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": z_re,
+            "minus_z_im_Ohm": minus_z_im,
+        }
+    )
 
-    spectra_data = [
-        {"label": "01 · #1 · cyc 1", "points_df": df_points, "color": "#E69F00"}
-    ]
+    spectra_data = [{"label": "01 · #1 · cyc 1", "points_df": df_points, "color": "#E69F00"}]
 
     # Zoom at max_z_re = 40.0 Ohm
     fig = build_nyquist_figure(spectra_data, max_z_re=40.0)
@@ -304,12 +304,14 @@ def test_nyquist_ranges_follow_the_measured_plot_area_exactly():
     """With the measured plot-area size both ranges give equal Ohm per pixel, also for a Max Z' zoom (x ends at Max Z')."""
     f_arr = np.logspace(5, -1, 61)
     z = 10.0 + 100.0 / (1.0 + 1j * 2 * math.pi * f_arr * 100.0 * 1e-5)
-    df = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": np.real(z).astype(np.float32),
-        "minus_z_im_Ohm": (-np.imag(z)).astype(np.float32),
-    })
+    df = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": np.real(z).astype(np.float32),
+            "minus_z_im_Ohm": (-np.imag(z)).astype(np.float32),
+        }
+    )
     data = [{"label": "a", "points_df": df, "color": "#E69F00"}]
     for inner in ((410.0, 420.0), (700.0, 650.0), (300.0, 520.0)):
         for max_z in (None, 40.0):
@@ -381,12 +383,14 @@ def test_nominal_vs_measured_labels():
     f_arr = np.logspace(5, -1, 61)
     w_arr = 2 * math.pi * f_arr
     z_complex = 10.0 + 50.0 / (1.0 + 1j * w_arr * 50.0 * 1e-4)  # apex at ~31.8 Hz
-    df_pts = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": np.real(z_complex).astype(np.float32),
-        "minus_z_im_Ohm": (-np.imag(z_complex)).astype(np.float32),
-    })
+    df_pts = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": np.real(z_complex).astype(np.float32),
+            "minus_z_im_Ohm": (-np.imag(z_complex)).astype(np.float32),
+        }
+    )
     spectra = [{"label": "Cell A", "points_df": df_pts, "color": "#009E73"}]
 
     # 1. Default mode is None -> no annotations
@@ -421,18 +425,22 @@ def test_frequency_label_collision_avoidance_and_filtering():
     z1 = 10.0 + 40.0 / (1.0 + 1j * w_arr * 40.0 * 1e-4)
     z2 = 20.0 + 40.0 / (1.0 + 1j * w_arr * 40.0 * 1e-4)
 
-    df1 = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": np.real(z1).astype(np.float32),
-        "minus_z_im_Ohm": (-np.imag(z1)).astype(np.float32),
-    })
-    df2 = pd.DataFrame({
-        "point_index": range(len(f_arr)),
-        "freq_Hz": f_arr.astype(np.float32),
-        "z_re_Ohm": np.real(z2).astype(np.float32),
-        "minus_z_im_Ohm": (-np.imag(z2)).astype(np.float32),
-    })
+    df1 = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": np.real(z1).astype(np.float32),
+            "minus_z_im_Ohm": (-np.imag(z1)).astype(np.float32),
+        }
+    )
+    df2 = pd.DataFrame(
+        {
+            "point_index": range(len(f_arr)),
+            "freq_Hz": f_arr.astype(np.float32),
+            "z_re_Ohm": np.real(z2).astype(np.float32),
+            "minus_z_im_Ohm": (-np.imag(z2)).astype(np.float32),
+        }
+    )
 
     spectra = [
         {"label": "01 · #1 · cyc 1", "points_df": df1, "color": "#0072B2"},
@@ -473,12 +481,14 @@ def test_nyquist_equal_axes_on_and_off_and_no_clipping():
     x_data = np.linspace(10.0, 1150.0, 100)
     y_data = 770.0 * np.sin(np.pi * (x_data - 10.0) / 1140.0)
 
-    df_pts = pd.DataFrame({
-        "point_index": range(len(x_data)),
-        "freq_Hz": np.logspace(6, -1, len(x_data)).astype(np.float32),
-        "z_re_Ohm": x_data.astype(np.float32),
-        "minus_z_im_Ohm": y_data.astype(np.float32),
-    })
+    df_pts = pd.DataFrame(
+        {
+            "point_index": range(len(x_data)),
+            "freq_Hz": np.logspace(6, -1, len(x_data)).astype(np.float32),
+            "z_re_Ohm": x_data.astype(np.float32),
+            "minus_z_im_Ohm": y_data.astype(np.float32),
+        }
+    )
     spectra = [{"label": "T01 Spectrum", "points_df": df_pts}]
 
     # 1. Equal axes = True (Default)
@@ -518,12 +528,14 @@ def test_nyquist_exclude_negative_z_re_toggle():
     x_data = np.array([-1100.0, 20.0, 50.0, 200.0, 600.0])
     y_data = np.array([1020.0, 10.0, 50.0, 150.0, 0.0])
 
-    df_pts = pd.DataFrame({
-        "point_index": range(len(x_data)),
-        "freq_Hz": np.array([4.4e6, 1e5, 1e4, 1e2, 1.0], dtype=np.float32),
-        "z_re_Ohm": x_data.astype(np.float32),
-        "minus_z_im_Ohm": y_data.astype(np.float32),
-    })
+    df_pts = pd.DataFrame(
+        {
+            "point_index": range(len(x_data)),
+            "freq_Hz": np.array([4.4e6, 1e5, 1e4, 1e2, 1.0], dtype=np.float32),
+            "z_re_Ohm": x_data.astype(np.float32),
+            "minus_z_im_Ohm": y_data.astype(np.float32),
+        }
+    )
     spectra = [{"label": "Outlier Spectrum", "points_df": df_pts}]
 
     # When Exclude Z' < 0 is OFF (default): range accommodates negative data
@@ -539,11 +551,61 @@ def test_nyquist_exclude_negative_z_re_toggle():
 def test_eis_spectrum_timeline_labels_gcpl_steps():
     """Verify label derivation with GCPL step ends (discharge and charge) on timeline."""
     specs = [
-        EISSpectrum(spectrum_id="s0", dataset_id="d1", spectrum_index=0, cycle=1, time_s=57602.0, e_dc_V=1.67, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s1", dataset_id="d2", spectrum_index=0, cycle=1, time_s=149822.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s2", dataset_id="d3", spectrum_index=0, cycle=1, time_s=253575.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s3", dataset_id="d2", spectrum_index=1, cycle=2, time_s=357728.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s4", dataset_id="d3", spectrum_index=1, cycle=2, time_s=460611.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(
+            spectrum_id="s0",
+            dataset_id="d1",
+            spectrum_index=0,
+            cycle=1,
+            time_s=57602.0,
+            e_dc_V=1.67,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s1",
+            dataset_id="d2",
+            spectrum_index=0,
+            cycle=1,
+            time_s=149822.0,
+            e_dc_V=-0.54,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s2",
+            dataset_id="d3",
+            spectrum_index=0,
+            cycle=1,
+            time_s=253575.0,
+            e_dc_V=2.18,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s3",
+            dataset_id="d2",
+            spectrum_index=1,
+            cycle=2,
+            time_s=357728.0,
+            e_dc_V=-0.54,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s4",
+            dataset_id="d3",
+            spectrum_index=1,
+            cycle=2,
+            time_s=460611.0,
+            e_dc_V=2.18,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
     ]
 
     # Cycle step ends: first active step of cycle 1 ends at 146219 s, second step of cycle 1 at 249973 s
@@ -564,15 +626,76 @@ def test_eis_spectrum_timeline_labels_gcpl_steps():
     assert labels["s3"] == "After cycle 2 · -0.54 V"
     assert labels["s4"] == "After cycle 2 · 2.18 V"
 
+
 def test_eis_spectrum_labels_after_discharge_and_charge():
     """With half-cycle ends the labels name the last completed half-cycle: After discharge N / After charge N."""
     specs = [
-        EISSpectrum(spectrum_id="s0", dataset_id="d1", spectrum_index=0, cycle=1, time_s=57602.0, e_dc_V=1.67, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s1", dataset_id="d2", spectrum_index=0, cycle=1, time_s=149822.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s2", dataset_id="d3", spectrum_index=0, cycle=1, time_s=253575.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s3", dataset_id="d2", spectrum_index=1, cycle=2, time_s=357728.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s4", dataset_id="d3", spectrum_index=1, cycle=2, time_s=460611.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="s5", dataset_id="d3", spectrum_index=2, cycle=2, time_s=460700.0, e_dc_V=2.18, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(
+            spectrum_id="s0",
+            dataset_id="d1",
+            spectrum_index=0,
+            cycle=1,
+            time_s=57602.0,
+            e_dc_V=1.67,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s1",
+            dataset_id="d2",
+            spectrum_index=0,
+            cycle=1,
+            time_s=149822.0,
+            e_dc_V=-0.54,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s2",
+            dataset_id="d3",
+            spectrum_index=0,
+            cycle=1,
+            time_s=253575.0,
+            e_dc_V=2.18,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s3",
+            dataset_id="d2",
+            spectrum_index=1,
+            cycle=2,
+            time_s=357728.0,
+            e_dc_V=-0.54,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s4",
+            dataset_id="d3",
+            spectrum_index=1,
+            cycle=2,
+            time_s=460611.0,
+            e_dc_V=2.18,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="s5",
+            dataset_id="d3",
+            spectrum_index=2,
+            cycle=2,
+            time_s=460700.0,
+            e_dc_V=2.18,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
     ]
     ends = [(146219.0, "discharge", 1), (249973.0, "charge", 1), (354125.0, "discharge", 2), (457008.0, "charge", 2)]
     labels = derive_eis_spectrum_labels(spectra=specs, half_cycle_ends=ends)
@@ -616,13 +739,58 @@ def test_half_cycle_direction_from_current_sign_discharge_first():
         }
     )
     ends = half_cycle_end_times(ts)
-    assert ends == [(20.0, "discharge", 1), (40.0, "charge", 1), (60.0, "discharge", 2), (80.0, "charge", 2)]  # trailing rest row at t=90 is not part of the end
+    assert ends == [
+        (20.0, "discharge", 1),
+        (40.0, "charge", 1),
+        (60.0, "discharge", 2),
+        (80.0, "charge", 2),
+    ]  # trailing rest row at t=90 is not part of the end
 
     specs = [
-        EISSpectrum(spectrum_id="a", dataset_id="d", spectrum_index=0, cycle=1, time_s=5.0, e_dc_V=1.9, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="b", dataset_id="d", spectrum_index=1, cycle=1, time_s=25.0, e_dc_V=-0.54, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="c", dataset_id="d", spectrum_index=2, cycle=1, time_s=45.0, e_dc_V=2.0, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
-        EISSpectrum(spectrum_id="e", dataset_id="d", spectrum_index=3, cycle=2, time_s=65.0, e_dc_V=-0.55, point_count=10, freq_min_Hz=1, freq_max_Hz=10),
+        EISSpectrum(
+            spectrum_id="a",
+            dataset_id="d",
+            spectrum_index=0,
+            cycle=1,
+            time_s=5.0,
+            e_dc_V=1.9,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="b",
+            dataset_id="d",
+            spectrum_index=1,
+            cycle=1,
+            time_s=25.0,
+            e_dc_V=-0.54,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="c",
+            dataset_id="d",
+            spectrum_index=2,
+            cycle=1,
+            time_s=45.0,
+            e_dc_V=2.0,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
+        EISSpectrum(
+            spectrum_id="e",
+            dataset_id="d",
+            spectrum_index=3,
+            cycle=2,
+            time_s=65.0,
+            e_dc_V=-0.55,
+            point_count=10,
+            freq_min_Hz=1,
+            freq_max_Hz=10,
+        ),
     ]
     labels = derive_eis_spectrum_labels(spectra=specs, half_cycle_ends=ends)
     assert labels["a"] == "Before cycling · 1.90 V"

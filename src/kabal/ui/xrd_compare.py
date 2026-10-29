@@ -49,8 +49,13 @@ CONDITIONAL_TYPES = ("XRD operando",)
 LEGACY_TYPES = ("XRD reflection tracking",)
 #: The compact view selector inside the XRD controls: label -> plot type
 VIEW_LABELS = {
-    "Cascade": "XRD cascade", "Overlay": "XRD overlay", "vs state of charge": "XRD vs state of charge", "Heatmap vs potential": "XRD heatmap vs potential",
-    "Difference": "XRD difference", "Phase evolution": "XRD phase evolution", "Operando": "XRD operando",
+    "Cascade": "XRD cascade",
+    "Overlay": "XRD overlay",
+    "vs state of charge": "XRD vs state of charge",
+    "Heatmap vs potential": "XRD heatmap vs potential",
+    "Difference": "XRD difference",
+    "Phase evolution": "XRD phase evolution",
+    "Operando": "XRD operando",
 }
 EVOL_NORMS = {"Relative to the largest area": "max", "Relative to the first scan": "first", "Integrated area": "none"}
 RAW_CHOICE, ACTIVE_CHOICE = "raw", "active"
@@ -70,7 +75,9 @@ _NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput)
 class XrdCompare:
     """State, widgets and figures of the XRD plot types of one ``CompareView``."""
 
-    def __init__(self, host: Any, on_restriction: Callable[[list[str] | None], None], badge: debounce.UpdatingBadge | None = None) -> None:
+    def __init__(
+        self, host: Any, on_restriction: Callable[[list[str] | None], None], badge: debounce.UpdatingBadge | None = None
+    ) -> None:
         self.host = host
         self._on_restriction = on_restriction
         self._service: XrdService | None = None
@@ -84,66 +91,184 @@ class XrdCompare:
         w = {"margin": 0, "sizing_mode": "stretch_width"}
 
         #: the scans drawn: every scan of the experiments chosen in the Library (+ the ticked sample entries). Not shown: the Library is the picker.
-        self.scans = pn.widgets.MultiChoice(name="Scans", options={}, value=[], css_classes=["kabal-xrd-cmp-scans"], **w)
+        self.scans = pn.widgets.MultiChoice(
+            name="Scans", options={}, value=[], css_classes=["kabal-xrd-cmp-scans"], **w
+        )
         #: scans drawn as measured (the others use their active processing or a saved version): derived from the pattern choice of each row
         self.raw_scans: set[str] = set()
         #: per experiment (or sample entry): which pattern to use: ``active``, ``raw`` or ``v:<name of a saved processed pattern>``
         self.pattern_choice: dict[str, str] = {}
-        self._pattern_rows = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-pattern-rows"], styles=dict(FLEX_COLUMN))
-        self.view = pn.widgets.Select(name="View", options=[k for k in VIEW_LABELS if k != "Operando"], value="Cascade", css_classes=["kabal-xrd-view-select"], **w)
-        self.axis = pn.widgets.Select(name="x axis", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-axis"], **w)
+        self._pattern_rows = pn.Column(
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-pattern-rows"], styles=dict(FLEX_COLUMN)
+        )
+        self.view = pn.widgets.Select(
+            name="View",
+            options=[k for k in VIEW_LABELS if k != "Operando"],
+            value="Cascade",
+            css_classes=["kabal-xrd-view-select"],
+            **w,
+        )
+        self.axis = pn.widgets.Select(
+            name="x axis", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-axis"], **w
+        )
         self.navigator = WindowNavigator(self._changed)
-        self.norm = pn.widgets.Select(name="Normalise patterns to", options=NORMALISE_CHOICES, value="max", css_classes=["kabal-xrd-norm"], **w)
-        self.offset = pn.widgets.FloatInput(name="Spacing between patterns (blank = automatic)", value=None, start=0.0, step=0.1, css_classes=["kabal-xrd-offset"], **w)
+        self.norm = pn.widgets.Select(
+            name="Normalise patterns to", options=NORMALISE_CHOICES, value="max", css_classes=["kabal-xrd-norm"], **w
+        )
+        self.offset = pn.widgets.FloatInput(
+            name="Spacing between patterns (blank = automatic)",
+            value=None,
+            start=0.0,
+            step=0.1,
+            css_classes=["kabal-xrd-offset"],
+            **w,
+        )
         self.log_y = pn.widgets.Checkbox(name="log y", value=False, margin=0, css_classes=["kabal-xrd-logy"])
         self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=0, css_classes=["kabal-xrd-grid"])
         self.ref_picker = RefPicker(title="Reference phases (CIF)")
         self.refs = self.ref_picker.choice  # options / value: the ticked phase ids, in the order they were ticked
         # add a CIF / peak list to the project's library right here (the same library as the Experiment Phases tab)
-        self.ref_file = pn.widgets.FileInput(accept=".cif,.csv,.txt,.dat,.xy", multiple=False, margin=0, css_classes=["kabal-xrd-cmp-ref-file"], sizing_mode="stretch_width")
-        self.ref_name = pn.widgets.TextInput(name="", placeholder="Name of the new reference (optional)", margin=0, css_classes=["kabal-xrd-cmp-ref-name"], sizing_mode="stretch_width")
-        self.ref_add = pn.widgets.Button(name="Add to library", button_type="default", margin=0, css_classes=["kabal-xrd-cmp-ref-add"], sizing_mode="stretch_width")
+        self.ref_file = pn.widgets.FileInput(
+            accept=".cif,.csv,.txt,.dat,.xy",
+            multiple=False,
+            margin=0,
+            css_classes=["kabal-xrd-cmp-ref-file"],
+            sizing_mode="stretch_width",
+        )
+        self.ref_name = pn.widgets.TextInput(
+            name="",
+            placeholder="Name of the new reference (optional)",
+            margin=0,
+            css_classes=["kabal-xrd-cmp-ref-name"],
+            sizing_mode="stretch_width",
+        )
+        self.ref_add = pn.widgets.Button(
+            name="Add to library",
+            button_type="default",
+            margin=0,
+            css_classes=["kabal-xrd-cmp-ref-add"],
+            sizing_mode="stretch_width",
+        )
         self.ref_add.on_click(lambda _e: self._add_reference())
         self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-cmp-ref-msg"], sizing_mode="stretch_width")
         # a measured reference: any scan of the project (a pristine reagent, a precursor, an earlier cycle), drawn like a CIF phase
         self.measured: list[str] = []  # scan ids, in the order they were chosen
         self._meas_labels: dict[str, str] = {}  # label -> scan id (every scan of the project)
-        self.meas_combo = SearchCombo(options=[], placeholder="Search the project's scans…", css_classes=["kabal-xrd-meas-combo"], margin=0, sizing_mode="stretch_width")
+        self.meas_combo = SearchCombo(
+            options=[],
+            placeholder="Search the project's scans…",
+            css_classes=["kabal-xrd-meas-combo"],
+            margin=0,
+            sizing_mode="stretch_width",
+        )
         self.meas_combo.param.watch(self._measured_chosen, "committed")
         self.meas_mode = pn.widgets.RadioButtonGroup(
             name="Draw as", options={"Peaks (sticks)": "sticks", "Pattern (scaled)": "pattern"}, value="sticks", button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-meas-mode"], margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
-        self.meas_list = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-meas-list"], styles=dict(FLEX_COLUMN))
+        self.meas_list = pn.Column(
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-meas-list"], styles=dict(FLEX_COLUMN)
+        )
         # state of charge
-        self.prof_exp = pn.widgets.Select(name="Voltage profile of experiment", options={}, css_classes=["kabal-xrd-prof-exp"], **w)
+        self.prof_exp = pn.widgets.Select(
+            name="Voltage profile of experiment", options={}, css_classes=["kabal-xrd-prof-exp"], **w
+        )
         self.prof_cycle = pn.widgets.IntInput(name="Cycle", value=1, start=1, css_classes=["kabal-xrd-prof-cycle"], **w)
         self.prof_dir = pn.widgets.RadioButtonGroup(
             name="Direction", options={"Charge": "charge", "Discharge": "discharge"}, value="charge", button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-prof-dir"], margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
         # heatmap
-        self.hm_norm = pn.widgets.Select(name="Heatmap normalisation (required)", options=HEATMAP_NORM_CHOICES, value="area", css_classes=["kabal-xrd-hm-norm"], **w)
-        self.hm_peak = pn.widgets.FloatInput(name="Reference reflection (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-hm-peak"], **w)
-        self.hm_scale = pn.widgets.Select(name="Colour scale", options=COLOR_SCALES, value="sqrt", css_classes=["kabal-xrd-hm-scale"], **w)
+        self.hm_norm = pn.widgets.Select(
+            name="Heatmap normalisation (required)",
+            options=HEATMAP_NORM_CHOICES,
+            value="area",
+            css_classes=["kabal-xrd-hm-norm"],
+            **w,
+        )
+        self.hm_peak = pn.widgets.FloatInput(
+            name="Reference reflection (°2θ)",
+            value=None,
+            start=0.0,
+            end=180.0,
+            step=0.1,
+            css_classes=["kabal-xrd-hm-peak"],
+            **w,
+        )
+        self.hm_scale = pn.widgets.Select(
+            name="Colour scale", options=COLOR_SCALES, value="sqrt", css_classes=["kabal-xrd-hm-scale"], **w
+        )
         self.hm_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-hm-note"], sizing_mode="stretch_width")
         # difference
-        self.diff_ref = pn.widgets.Select(name="Reference scan (subtracted from the others)", options={}, css_classes=["kabal-xrd-diff-ref"], **w)
-        self.diff_align = pn.widgets.Checkbox(name="Align each scan in 2θ to the reference first", value=False, margin=0, css_classes=["kabal-xrd-diff-align"])
-        self.diff_smooth = pn.widgets.IntInput(name="Noise filter on the difference (points, 0 = off)", value=0, start=0, end=201, step=2, css_classes=["kabal-xrd-diff-smooth"], **w)
+        self.diff_ref = pn.widgets.Select(
+            name="Reference scan (subtracted from the others)", options={}, css_classes=["kabal-xrd-diff-ref"], **w
+        )
+        self.diff_align = pn.widgets.Checkbox(
+            name="Align each scan in 2θ to the reference first",
+            value=False,
+            margin=0,
+            css_classes=["kabal-xrd-diff-align"],
+        )
+        self.diff_smooth = pn.widgets.IntInput(
+            name="Noise filter on the difference (points, 0 = off)",
+            value=0,
+            start=0,
+            end=201,
+            step=2,
+            css_classes=["kabal-xrd-diff-smooth"],
+            **w,
+        )
         # reflection tracking
-        self.trk_center = pn.widgets.FloatInput(name="Reflection near (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-trk-center"], **w)
-        self.trk_window = pn.widgets.FloatInput(name="Fit window (°)", value=1.0, start=0.05, end=20.0, step=0.1, css_classes=["kabal-xrd-trk-window"], **w)
-        self.trk_gate = pn.widgets.FloatInput(name="Max. shift between scans (°)", value=0.3, start=0.0, end=10.0, step=0.05, css_classes=["kabal-xrd-trk-gate"], **w)
-        self.trk_gap = pn.widgets.IntInput(name="Scans it may be missing", value=2, start=0, end=10, css_classes=["kabal-xrd-trk-gap"], **w)
-        self.trk_x = pn.widgets.Select(name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-trk-x"], **w)
+        self.trk_center = pn.widgets.FloatInput(
+            name="Reflection near (°2θ)",
+            value=None,
+            start=0.0,
+            end=180.0,
+            step=0.1,
+            css_classes=["kabal-xrd-trk-center"],
+            **w,
+        )
+        self.trk_window = pn.widgets.FloatInput(
+            name="Fit window (°)", value=1.0, start=0.05, end=20.0, step=0.1, css_classes=["kabal-xrd-trk-window"], **w
+        )
+        self.trk_gate = pn.widgets.FloatInput(
+            name="Max. shift between scans (°)",
+            value=0.3,
+            start=0.0,
+            end=10.0,
+            step=0.05,
+            css_classes=["kabal-xrd-trk-gate"],
+            **w,
+        )
+        self.trk_gap = pn.widgets.IntInput(
+            name="Scans it may be missing", value=2, start=0, end=10, css_classes=["kabal-xrd-trk-gap"], **w
+        )
+        self.trk_x = pn.widgets.Select(
+            name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-trk-x"], **w
+        )
         # operando
-        self.op_y = pn.widgets.Select(name="Vertical axis", options=OPERANDO_Y, value="time", css_classes=["kabal-xrd-op-y"], **w)
-        self.op_voltage = pn.widgets.Checkbox(name="Show the voltage profile", value=True, margin=0, css_classes=["kabal-xrd-op-voltage"])
+        self.op_y = pn.widgets.Select(
+            name="Vertical axis", options=OPERANDO_Y, value="time", css_classes=["kabal-xrd-op-y"], **w
+        )
+        self.op_voltage = pn.widgets.Checkbox(
+            name="Show the voltage profile", value=True, margin=0, css_classes=["kabal-xrd-op-voltage"]
+        )
         # phase evolution
-        self.evol_window = pn.widgets.FloatInput(name="Integration window (° 2θ)", value=1.0, start=0.1, end=20.0, step=0.1, css_classes=["kabal-xrd-evol-window"], **w)
-        self.evol_norm = pn.widgets.Select(name="Normalise areas", options=EVOL_NORMS, value="max", css_classes=["kabal-xrd-evol-norm"], **w)
-        self.evol_x = pn.widgets.Select(name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-evol-x"], **w)
+        self.evol_window = pn.widgets.FloatInput(
+            name="Integration window (° 2θ)",
+            value=1.0,
+            start=0.1,
+            end=20.0,
+            step=0.1,
+            css_classes=["kabal-xrd-evol-window"],
+            **w,
+        )
+        self.evol_norm = pn.widgets.Select(
+            name="Normalise areas", options=EVOL_NORMS, value="max", css_classes=["kabal-xrd-evol-norm"], **w
+        )
+        self.evol_x = pn.widgets.Select(
+            name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-evol-x"], **w
+        )
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
@@ -170,8 +295,12 @@ class XrdCompare:
             note="Stick lines (or a scaled pattern, for a measured reference) are drawn below the patterns, one colour and label per phase. "
                  "The library is the same as in the Phases tab of the XRD workspace.",
         )  # fmt: skip
-        self._sec_soc = section_card(SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc")
-        self._sec_heatmap = section_card("Heatmap", self.hm_norm, self.hm_peak, self.hm_scale, self.hm_note, css="kabal-xrd-cmp-sec-heatmap")
+        self._sec_soc = section_card(
+            SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc"
+        )
+        self._sec_heatmap = section_card(
+            "Heatmap", self.hm_norm, self.hm_peak, self.hm_scale, self.hm_note, css="kabal-xrd-cmp-sec-heatmap"
+        )
         self._sec_diff = section_card("Difference", self.diff_ref, self.diff_align, self.diff_smooth, css="kabal-xrd-cmp-sec-diff",
                                       note="One pair per scan: the scan and the reference overlaid (same scale), and their difference below with a zero line. "
                                            "Aligning shifts the scan in 2θ by the cross-correlation with the reference (the shift is shown in the label).")  # fmt: skip
@@ -222,7 +351,12 @@ class XrdCompare:
 
     def plot_types(self) -> list[str]:
         """The XRD labels of the Plot dropdown (operando only when it makes sense for the compared experiments)."""
-        return [k for k in XRD_PLOT_TYPES if k not in LEGACY_TYPES and (k not in CONDITIONAL_TYPES or (k == "XRD operando" and self.operando_available()))]
+        return [
+            k
+            for k in XRD_PLOT_TYPES
+            if k not in LEGACY_TYPES
+            and (k not in CONDITIONAL_TYPES or (k == "XRD operando" and self.operando_available()))
+        ]
 
     @property
     def last_type(self) -> str:
@@ -288,7 +422,11 @@ class XrdCompare:
 
     def ensure_synced(self) -> None:
         """Rebuild the scan list when the compared experiments (or the experiments with XRD) changed since the last time."""
-        key = (tuple(self.host.selected_experiment_ids), tuple(self.host.selected_scan_ids), tuple(self.experiments_with_xrd()))
+        key = (
+            tuple(self.host.selected_experiment_ids),
+            tuple(self.host.selected_scan_ids),
+            tuple(self.experiments_with_xrd()),
+        )
         if key != getattr(self, "_key", None):
             self._key = key
             self.sync_scans()
@@ -309,7 +447,11 @@ class XrdCompare:
     def _apply_references(self, ids: list[str]) -> None:
         """Show the references of a spec: the library phases that still exist are ticked, the measured scans listed."""
         self.refs.value = [r for r in ids if r in self.refs.options.values()]
-        self.measured = [r[len(MEASURED_PREFIX):] for r in ids if r.startswith(MEASURED_PREFIX) and r[len(MEASURED_PREFIX):] in self._meas_labels.values()]
+        self.measured = [
+            r[len(MEASURED_PREFIX) :]
+            for r in ids
+            if r.startswith(MEASURED_PREFIX) and r[len(MEASURED_PREFIX) :] in self._meas_labels.values()
+        ]
         self._build_measured_list()
 
     def _add_reference(self) -> None:
@@ -317,16 +459,22 @@ class XrdCompare:
         if svc is None:
             return
         if not self.ref_file.value:
-            self.ref_msg.object = "<span style='color:#9a3412; font-size:12px;'>Choose a CIF or a peak-list file first.</span>"
+            self.ref_msg.object = (
+                "<span style='color:#9a3412; font-size:12px;'>Choose a CIF or a peak-list file first.</span>"
+            )
             return
         try:
-            name = svc.add_reference_file(self.ref_file.filename or "reference", bytes(self.ref_file.value), self.ref_name.value)
+            name = svc.add_reference_file(
+                self.ref_file.filename or "reference", bytes(self.ref_file.value), self.ref_name.value
+            )
         except (PhaseInputError, CifUnavailableError, XrdStoreError) as exc:
             logger.warning("Could not add the reference: %s", exc)
             self.ref_msg.object = f"<span style='color:#b91c1c; font-size:12px;'>{html.escape(str(exc))}</span>"
             return
         self.ref_name.value = ""
-        self.ref_msg.object = f"<span style='color:#15803d; font-size:12px;'>Added '{html.escape(name)}' to the library.</span>"
+        self.ref_msg.object = (
+            f"<span style='color:#15803d; font-size:12px;'>Added '{html.escape(name)}' to the library.</span>"
+        )
         self.reload_references()
         self.host.on_xrd_references_changed()
 
@@ -372,9 +520,20 @@ class XrdCompare:
                 f"border-radius:2px; background:{color};'></span>{html.escape(names.get(sid, sid))}</span>", margin=0, sizing_mode="stretch_width",
                 css_classes=["kabal-xrd-meas-chip-label"],
             )  # fmt: skip
-            rm = pn.widgets.Button(name="✕", button_type="light", width=30, height=26, margin=0, css_classes=["kabal-xrd-meas-chip-remove"])
+            rm = pn.widgets.Button(
+                name="✕", button_type="light", width=30, height=26, margin=0, css_classes=["kabal-xrd-meas-chip-remove"]
+            )
             rm.on_click(lambda _e, s=sid: self._remove_measured(s))
-            rows.append(pn.Row(label, rm, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-meas-chip"], styles={"align-items": "center", "gap": "4px"}))
+            rows.append(
+                pn.Row(
+                    label,
+                    rm,
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    css_classes=["kabal-xrd-meas-chip"],
+                    styles={"align-items": "center", "gap": "4px"},
+                )
+            )
         self.meas_list.objects = rows
 
     def sync_scans(self) -> None:
@@ -388,7 +547,11 @@ class XrdCompare:
 
         def add(label: str, scan: Any) -> None:
             """Option labels are the dict keys: two scans with the same name must not collapse into one (batch, then id, tell them apart)."""
-            for candidate in (label, f"{label} · {scan.batch or 'no batch'}", f"{label} · {scan.batch or 'no batch'} · {scan.scan_id}"):
+            for candidate in (
+                label,
+                f"{label} · {scan.batch or 'no batch'}",
+                f"{label} · {scan.batch or 'no batch'} · {scan.scan_id}",
+            ):
                 if candidate not in opts:
                     opts[candidate] = scan.scan_id
                     return
@@ -410,8 +573,12 @@ class XrdCompare:
         self._ticked_before = ticked
         offered_before = self._offered
         self._offered = set(opts.values())
-        keep = [v for v in self.scans.value if v in opts.values() and v not in unticked]  # unticking in the Library removes the entry
-        fresh = [v for v in default if (v not in offered_before or v in newly_ticked) and v not in keep]  # newly offered / ticked scans join
+        keep = [
+            v for v in self.scans.value if v in opts.values() and v not in unticked
+        ]  # unticking in the Library removes the entry
+        fresh = [
+            v for v in default if (v not in offered_before or v in newly_ticked) and v not in keep
+        ]  # newly offered / ticked scans join
         self._silent = True
         try:
             self.scans.options = opts
@@ -421,7 +588,10 @@ class XrdCompare:
             self._refresh_measured_options(svc.store.list_scans())
             offered = self.plot_types()
             self.view.options = [short for short, full in VIEW_LABELS.items() if full in offered]
-            exp_opts = {self.host._format_experiment_name(self.host.catalog.get_experiment(e), e): e for e in self.host.selected_experiment_ids}
+            exp_opts = {
+                self.host._format_experiment_name(self.host.catalog.get_experiment(e), e): e
+                for e in self.host.selected_experiment_ids
+            }
             self.prof_exp.options = exp_opts
             if self.prof_exp.value not in exp_opts.values():
                 self.prof_exp.value = next(iter(exp_opts.values()), None)
@@ -438,12 +608,17 @@ class XrdCompare:
         ref_opts = {labels[s]: s for s in ids if s in labels}
         self.diff_ref.options = ref_opts
         if self.diff_ref.value not in ref_opts.values():
-            self.diff_ref.value = next(iter(ref_opts.values()), None)  # the first scan (the order of the Library: pristine first)
+            self.diff_ref.value = next(
+                iter(ref_opts.values()), None
+            )  # the first scan (the order of the Library: pristine first)
         svc = self.svc
         if svc is not None and ids:
             scans = [s for s in (svc.store.get_scan(i) for i in ids) if s is not None]
             if scans:
-                self.navigator.set_range(min(float(s.two_theta_min or 0.0) for s in scans), max(float(s.two_theta_max or 180.0) for s in scans))
+                self.navigator.set_range(
+                    min(float(s.two_theta_min or 0.0) for s in scans),
+                    max(float(s.two_theta_max or 180.0) for s in scans),
+                )
             if self.trk_center.value is None:
                 self.trk_center.value = self._strongest_two_theta(ids[0])
 
@@ -485,7 +660,9 @@ class XrdCompare:
         if key.startswith("EXP") or (svc is not None and svc.store.get_scan(key) is None):
             exp = self.host.catalog.get_experiment(key) if self.host.catalog else None
             name = self.host._format_experiment_name(exp, key)
-            return f"{name} · {len(members)} scan{'s' if len(members) != 1 else ''}", ", ".join(self._short_label(m, m) for m in members)
+            return f"{name} · {len(members)} scan{'s' if len(members) != 1 else ''}", ", ".join(
+                self._short_label(m, m) for m in members
+            )
         return self._short_label(key, key), "Sample entry (no experiment)"
 
     def _version_names(self, members: list[str]) -> dict[str, str]:
@@ -503,15 +680,28 @@ class XrdCompare:
         self._row_selects: dict[str, pn.widgets.Select] = {}
         for key, members in self._groups(ids).items():
             names = self._version_names(members)
-            opts = {"Active processing": ACTIVE_CHOICE, "Raw (as measured)": RAW_CHOICE} | {f"{n} (saved)": VERSION_PREFIX + cf for cf, n in names.items()}
+            opts = {"Active processing": ACTIVE_CHOICE, "Raw (as measured)": RAW_CHOICE} | {
+                f"{n} (saved)": VERSION_PREFIX + cf for cf, n in names.items()
+            }
             raws = [m for m in members if m in self.raw_scans]
             if raws and len(raws) < len(members):
                 opts = {"Mixed (as in the panel)": "mixed", **opts}
-            cur = "mixed" if (raws and len(raws) < len(members)) else (RAW_CHOICE if raws else self.pattern_choice.get(key, ACTIVE_CHOICE))
+            cur = (
+                "mixed"
+                if (raws and len(raws) < len(members))
+                else (RAW_CHOICE if raws else self.pattern_choice.get(key, ACTIVE_CHOICE))
+            )
             if cur not in opts.values():
                 cur = ACTIVE_CHOICE
             self.pattern_choice[key] = cur
-            sel = pn.widgets.Select(name="", options=opts, value=cur, sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-cmp-pattern-select"])
+            sel = pn.widgets.Select(
+                name="",
+                options=opts,
+                value=cur,
+                sizing_mode="stretch_width",
+                margin=0,
+                css_classes=["kabal-xrd-cmp-pattern-select"],
+            )
             sel.param.watch(lambda e, k=key, m=tuple(members): self._pattern_changed(k, list(m), e.new), "value")
             self._row_selects[key] = sel
             text, tip = self._group_label(key, members)
@@ -522,7 +712,12 @@ class XrdCompare:
             # the label on its own line (never cut by the dropdown), the dropdown full width under it: every row has the same shape
             rows.append(pn.Column(label, sel, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-pattern-row"],
                                   styles={"gap": "3px", "padding": "4px 0 6px 0", "border-bottom": "1px solid #eef2f6"}))  # fmt: skip
-        self._pattern_rows.objects = rows or [pn.pane.HTML("<div style='font-size:12px; color:#64748b;'>Choose experiments with XRD in the Library.</div>", margin=0)]
+        self._pattern_rows.objects = rows or [
+            pn.pane.HTML(
+                "<div style='font-size:12px; color:#64748b;'>Choose experiments with XRD in the Library.</div>",
+                margin=0,
+            )
+        ]
 
     def _pattern_changed(self, key: str, members: list[str], value: str) -> None:
         if self._silent or getattr(self.host, "_applying_spec", False):
@@ -547,7 +742,7 @@ class XrdCompare:
             choice = self.pattern_choice.get(key, ACTIVE_CHOICE)
             if not choice.startswith(VERSION_PREFIX):
                 continue
-            want = choice[len(VERSION_PREFIX):]
+            want = choice[len(VERSION_PREFIX) :]
             lacking = []
             for sid in members:
                 v = next((v for v in svc.store.list_versions(sid) if v.name.casefold() == want), None)
@@ -582,7 +777,9 @@ class XrdCompare:
         if event.obj is self.view:
             target = VIEW_LABELS.get(self.view.value)
             if target and self.host.active_one_plot_type != target:
-                self.host._one_plot_selector.value = target  # the host re-renders (busy overlay and all) like for any plot type
+                self.host._one_plot_selector.value = (
+                    target  # the host re-renders (busy overlay and all) like for any plot type
+                )
             return
         if event.obj is self.scans:
             self._silent = True
@@ -591,7 +788,9 @@ class XrdCompare:
             finally:
                 self._silent = False
         if event.obj in (self.axis, self.scans):
-            self.navigator.set_axis(self.axis.value, self._first_wavelength())  # the window width is shown in the unit of the x axis
+            self.navigator.set_axis(
+                self.axis.value, self._first_wavelength()
+            )  # the window width is shown in the unit of the x axis
         self._sync_boxes()
         if isinstance(event.obj, _NUMERIC):
             self.updating.show()
@@ -630,7 +829,11 @@ class XrdCompare:
         )  # fmt: skip
 
     def profile(self) -> dict[str, Any]:
-        return {"experiment_id": self.prof_exp.value, "cycle": int(self.prof_cycle.value or 1), "direction": self.prof_dir.value}
+        return {
+            "experiment_id": self.prof_exp.value,
+            "cycle": int(self.prof_cycle.value or 1),
+            "direction": self.prof_dir.value,
+        }
 
     def heatmap_norm(self) -> dict[str, Any]:
         return {"normalise": self.hm_norm.value, "ref_two_theta": self.hm_peak.value, "range": None}
@@ -646,30 +849,64 @@ class XrdCompare:
         svc = self.svc
         ids = list(self.scans.value)
         if svc is None or not ids:
-            msg = "Choose experiments with XRD in the Library, then pick their scans here." if svc is not None else "Open a project first."
+            msg = (
+                "Choose experiments with XRD in the Library, then pick their scans here."
+                if svc is not None
+                else "Open a project first."
+            )
             return xr.FigureOut(xp.message_figure(msg), [msg])
         sel, win, grid, axis = self.selection(), self.navigator.window, bool(self.grid.value), self.axis.value
         k = self.kind
         if k == "xrd_compare":
             out = xr.figure_compare(svc, ids, sel, axis, win, bool(self.log_y.value), grid)
         elif k == "xrd_cascade":
-            out = xr.figure_cascade(svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value)
+            out = xr.figure_cascade(
+                svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value
+            )
         elif k == "xrd_soc":
             out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value)
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid)
         elif k == "xrd_diff":
-            out = xr.figure_diff(svc, ids, sel, self.diff_ref.value, axis, win, None, grid, bool(self.diff_align.value), int(self.diff_smooth.value or 0))
+            out = xr.figure_diff(
+                svc,
+                ids,
+                sel,
+                self.diff_ref.value,
+                axis,
+                win,
+                None,
+                grid,
+                bool(self.diff_align.value),
+                int(self.diff_smooth.value or 0),
+            )
         elif k == "xrd_peak_track":
             t = self.tracking()
-            out = xr.figure_peak_track(svc, ids, sel, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], self.trk_x.value, grid)
+            out = xr.figure_peak_track(
+                svc, ids, sel, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], self.trk_x.value, grid
+            )
         elif k == "xrd_phase_evol":
-            out = xr.figure_phase_evolution(svc, ids, sel, self.all_refs(), float(self.evol_window.value or 1.0), self.evol_norm.value, self.evol_x.value, grid)
+            out = xr.figure_phase_evolution(
+                svc,
+                ids,
+                sel,
+                self.all_refs(),
+                float(self.evol_window.value or 1.0),
+                self.evol_norm.value,
+                self.evol_x.value,
+                grid,
+            )
         else:
-            out = xr.figure_operando(svc, ids, sel, win, self.op_y.value, self.hm_scale.value, bool(self.op_voltage.value), grid)
+            out = xr.figure_operando(
+                svc, ids, sel, win, self.op_y.value, self.hm_scale.value, bool(self.op_voltage.value), grid
+            )
         out.notes.extend(self.version_map()[1])
         have = set(self.experiments_with_xrd())
-        lacking = [self.host._format_experiment_name(self.host.catalog.get_experiment(e), e) for e in self.host.selected_experiment_ids if e not in have]
+        lacking = [
+            self.host._format_experiment_name(self.host.catalog.get_experiment(e), e)
+            for e in self.host.selected_experiment_ids
+            if e not in have
+        ]
         if lacking:
             out.notes.append("No XRD scans for: " + ", ".join(lacking) + " (not drawn).")
         self.notes.object = (
@@ -690,7 +927,12 @@ class XrdCompare:
             raise SpecCaptureError("Choose at least one XRD scan first.")
         k = self.kind
         norm = self.norm.value
-        display: dict[str, Any] = {"axis": self.axis.value, "window": self.navigator.window, "show_grid": bool(self.grid.value), "normalise": norm}
+        display: dict[str, Any] = {
+            "axis": self.axis.value,
+            "window": self.navigator.window,
+            "show_grid": bool(self.grid.value),
+            "normalise": norm,
+        }
         extra: dict[str, Any] = {
             "raw_scans": [i for i in ids if i in self.raw_scans],
             "patterns": self.pattern_labels(),
@@ -704,9 +946,17 @@ class XrdCompare:
             display.update(references=self.all_refs(), measured_mode=self.meas_mode.value)
             extra["profile"] = self.profile()
         elif k == "xrd_diff":
-            extra["diff"] = {"reference_scan_id": self.diff_ref.value, "align": bool(self.diff_align.value), "smooth": int(self.diff_smooth.value or 0)}
+            extra["diff"] = {
+                "reference_scan_id": self.diff_ref.value,
+                "align": bool(self.diff_align.value),
+                "smooth": int(self.diff_smooth.value or 0),
+            }
         elif k == "xrd_heatmap":
-            display = {"window": self.navigator.window, "color_scale": self.hm_scale.value, "show_grid": bool(self.grid.value)}
+            display = {
+                "window": self.navigator.window,
+                "color_scale": self.hm_scale.value,
+                "show_grid": bool(self.grid.value),
+            }
             extra["heatmap"] = self.heatmap_norm()
         elif k == "xrd_peak_track":
             display = {"x_mode": self.trk_x.value, "show_grid": bool(self.grid.value)}
@@ -741,15 +991,23 @@ class XrdCompare:
                 parts = str(entry).split("|", 2)
                 if len(parts) == 3 and parts[0] in self.scans.value:  # a saved processed pattern, chosen by name
                     scan = self.svc.store.get_scan(parts[0]) if self.svc else None
-                    self.pattern_choice[scan.experiment_id if scan is not None and scan.experiment_id else parts[0]] = VERSION_PREFIX + parts[2].casefold()
+                    self.pattern_choice[scan.experiment_id if scan is not None and scan.experiment_id else parts[0]] = (
+                        VERSION_PREFIX + parts[2].casefold()
+                    )
             self._sync_scan_dependent()
-            stored = {i: self.svc.store.require_scan(i).processing for i in self.scans.value if self.svc} if self.svc else {}
+            stored = (
+                {i: self.svc.store.require_scan(i).processing for i in self.scans.value if self.svc} if self.svc else {}
+            )
             changed = [
                 self.svc.store.require_scan(i).name for i, mine in (a.get("scan_processing") or {}).items()
                 if i in stored and xr.processing_from_dict(mine) != stored[i] and self.svc
             ]  # fmt: skip
             if changed:
-                notes.append("This panel was made with other processing for: " + ", ".join(changed) + ". Compare shows each scan's current active processing.")
+                notes.append(
+                    "This panel was made with other processing for: "
+                    + ", ".join(changed)
+                    + ". Compare shows each scan's current active processing."
+                )
             norm = d.get("normalise", "scan")
             self.norm.value = norm if norm in NORMALISE_CHOICES.values() else "max"
             self.axis.value = d.get("axis", "2theta")

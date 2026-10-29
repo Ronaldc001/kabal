@@ -48,7 +48,11 @@ def test_real_track_counts_match_the_design_doc(tmp_path: Path, folder_name: str
         report = []
         for d, (linked, kept, not_faded) in per_dir.items():
             _series, tracks = out[d]
-            got = (len(tracks), sum(1 for t in tracks if t.robust_share >= 0.5), sum(1 for t in tracks if not t.faded()))
+            got = (
+                len(tracks),
+                sum(1 for t in tracks if t.robust_share >= 0.5),
+                sum(1 for t in tracks if not t.faded()),
+            )
             assert got == (linked, kept, not_faded), (folder_name, d, got)
             near = [t for t in tracks if t.near_limit]
             # edge tracks: only the slowest charge track (tau ~ 3 s, within half a decade of the lowest measured
@@ -56,7 +60,9 @@ def test_real_track_counts_match_the_design_doc(tmp_path: Path, folder_name: str
             assert [t.tau_range[0] > 1.0 for t in near] == [True] * len(near), (folder_name, d)
             assert len(near) == (1 if d == "charge" else 0), (folder_name, d, [t.tau_range for t in near])
             for t in tracks:
-                report.append(f"{folder_name} {d} T{t.track_id} n={t.n} tau={t.tau_range[0]:.2e}..{t.tau_range[1]:.2e} near_limit={t.near_limit}")
+                report.append(
+                    f"{folder_name} {d} T{t.track_id} n={t.n} tau={t.tau_range[0]:.2e}..{t.tau_range[1]:.2e} near_limit={t.near_limit}"
+                )
         with capsys.disabled():
             print("\n" + "\n".join(report))
     finally:

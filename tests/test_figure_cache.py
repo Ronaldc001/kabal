@@ -157,7 +157,9 @@ def test_cached_figures_are_copies_so_a_pane_relayout_cannot_change_the_stored_o
     figure_cache.clear()
     built = go.Figure(go.Scatter(x=[0, 1], y=[0, 1]))
     first = figure_cache.cached("copy-test", ("k",), lambda: built)
-    first.update_layout(xaxis_range=[0.2, 0.4], height=999)  # what the pane does when the browser reports a zoom / resize
+    first.update_layout(
+        xaxis_range=[0.2, 0.4], height=999
+    )  # what the pane does when the browser reports a zoom / resize
     second = figure_cache.cached("copy-test", ("k",), lambda: pytest.fail("must be served from the cache"))
     assert second is not first
     assert second.layout.height is None and second.layout.xaxis.range is None

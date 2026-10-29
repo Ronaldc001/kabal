@@ -115,13 +115,13 @@ class XrdService:
     def reference_exists(self, ref_id: str) -> bool:
         """True when ``ref_id`` is a library entry or a scan of the project (measured reference)."""
         if self.is_measured(ref_id):
-            return self.store.get_scan(ref_id[len(MEASURED_PREFIX):]) is not None
+            return self.store.get_scan(ref_id[len(MEASURED_PREFIX) :]) is not None
         return self.store.get_reference(ref_id) is not None
 
     def reference_name(self, ref_id: str) -> str:
         """The name shown for a reference (the library name, or the scan name with ``(measured)``); the id when it no longer exists."""
         if self.is_measured(ref_id):
-            scan = self.store.get_scan(ref_id[len(MEASURED_PREFIX):])
+            scan = self.store.get_scan(ref_id[len(MEASURED_PREFIX) :])
             return f"{scan.name} (measured)" if scan is not None else ref_id
         ref = self.store.get_reference(ref_id)
         return ref.name if ref is not None else ref_id
@@ -134,20 +134,33 @@ class XrdService:
         not stored per scan) and the counting-statistics test."""
         scan = self.store.require_scan(scan_id)
         if not scan.has_wavelength:
-            raise PhaseInputError(f"The X-ray wavelength of '{scan.name}' is not known, so its peaks cannot be used as a reference. Set the radiation in its properties.")
+            raise PhaseInputError(
+                f"The X-ray wavelength of '{scan.name}' is not known, so its peaks cannot be used as a reference. Set the radiation in its properties."
+            )
         res = self.pattern(scan_id, params)
         found = _pk.detect_peaks(res.two_theta, res.final, _pk.DEFAULT_PROMINENCE, _pk.DEFAULT_MIN_DISTANCE)
         kept = _pk.poisson_filter(found, res.corrected, res.raw, _pk.POISSON_K).kept
-        ref = reference_from_peaks(f"{scan.name} (measured)", np.array([p.two_theta for p in kept]), np.array([p.height for p in kept]), float(scan.wavelength.ka1 or 0.0))
+        ref = reference_from_peaks(
+            f"{scan.name} (measured)",
+            np.array([p.two_theta for p in kept]),
+            np.array([p.height for p in kept]),
+            float(scan.wavelength.ka1 or 0.0),
+        )
         return ref
 
-    def measured_curve(self, scan_id: str, params: ProcessingParams | None = None) -> tuple[np.ndarray, np.ndarray, str]:
+    def measured_curve(
+        self, scan_id: str, params: ProcessingParams | None = None
+    ) -> tuple[np.ndarray, np.ndarray, str]:
         """``(2θ, intensity scaled to 0-1, name)`` of a scan's processed pattern, to draw a measured reference as a pattern."""
         scan = self.store.require_scan(scan_id)
         res = self.pattern(scan_id, params)
         y = np.asarray(res.final, dtype=float)
         lo, hi = float(np.nanmin(y)), float(np.nanmax(y))
-        return np.asarray(res.two_theta, dtype=float), (y - lo) / (hi - lo if hi > lo else 1.0), f"{scan.name} (measured)"
+        return (
+            np.asarray(res.two_theta, dtype=float),
+            (y - lo) / (hi - lo if hi > lo else 1.0),
+            f"{scan.name} (measured)",
+        )
 
     def add_reference_file(self, filename: str, data: bytes, name: str | None = None) -> str:
         """Add an uploaded CIF or peak list to the project's library (the one library of the Experiment and Compare views).
@@ -161,7 +174,9 @@ class XrdService:
             reference_from_cif(text, use)
         else:
             parse_peak_list(text, use)
-        self.store.add_reference(use, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest())
+        self.store.add_reference(
+            use, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest()
+        )
         return use
 
     def reference(self, ref_id: str, params: ProcessingParams | None = None) -> ReferencePeaks:
@@ -169,7 +184,7 @@ class XrdService:
 
         ``params`` only matters for a measured scan: the data version its peaks are detected on (default: its active processing)."""
         if self.is_measured(ref_id):
-            scan = self.store.require_scan(ref_id[len(MEASURED_PREFIX):])
+            scan = self.store.require_scan(ref_id[len(MEASURED_PREFIX) :])
             mkey = (ref_id, f"{scan.updated_at}|{(params or scan.processing).digest()}")
             mhit = self._refs.get(mkey)
             if mhit is None:
@@ -182,12 +197,22 @@ class XrdService:
         key = (ref.ref_id, hashlib.sha1(ref.content.encode()).hexdigest())
         hit = self._refs.get(key)
         if hit is None:
-            hit = reference_from_cif(ref.content, ref.name) if ref.source == "cif" else parse_peak_list(ref.content, ref.name)
+            hit = (
+                reference_from_cif(ref.content, ref.name)
+                if ref.source == "cif"
+                else parse_peak_list(ref.content, ref.name)
+            )
             hit.name = ref.name
             self._refs[key] = hit
         return hit
 
-    def stick(self, ref_id: str, wavelength: Wavelength, two_theta_range: tuple[float, float], params: ProcessingParams | None = None) -> StickPattern:
+    def stick(
+        self,
+        ref_id: str,
+        wavelength: Wavelength,
+        two_theta_range: tuple[float, float],
+        params: ProcessingParams | None = None,
+    ) -> StickPattern:
         """The reference on the 2θ axis of ``wavelength`` (needs λ). ``params``: see :meth:`reference`."""
         return stick_pattern(self.reference(ref_id, params), wavelength, two_theta_range)
 
@@ -210,14 +235,20 @@ class XrdService:
     def potential(self, scan: XrdScan) -> PotentialInfo:
         """The stored potential if the user set one, else the cycling voltage at the scan's timestamp (interpolated, flagged)."""
         if scan.potential_V is not None:
-            return PotentialInfo(float(scan.potential_V), "stored", f"set by the user ({scan.reference_electrode or 'reference electrode not stated'})")
+            return PotentialInfo(
+                float(scan.potential_V),
+                "stored",
+                f"set by the user ({scan.reference_electrode or 'reference electrode not stated'})",
+            )
         if not scan.experiment_id:
             return PotentialInfo(None, "none", "no potential and no linked experiment")
         if not scan.acquired_at:
             return PotentialInfo(None, "none", "no potential and the scan has no timestamp")
         start = self.experiment_start(scan.experiment_id)
         if start is None:
-            return PotentialInfo(None, "none", "the experiment has no start time, so the scan time cannot be placed in the cycling")
+            return PotentialInfo(
+                None, "none", "the experiment has no start time, so the scan time cannot be placed in the cycling"
+            )
         when = parse_datetime_flexible(scan.acquired_at)
         assert when is not None
         t = (when - start).total_seconds()
@@ -230,7 +261,9 @@ class XrdService:
         ts, vs = ts[order], vs[order]
         if t < ts[0] or t > ts[-1]:
             return PotentialInfo(
-                None, "none", f"the scan was taken {'before' if t < ts[0] else 'after'} the cycling data (t = {t:.0f} s of {ts[0]:.0f}–{ts[-1]:.0f} s)"
+                None,
+                "none",
+                f"the scan was taken {'before' if t < ts[0] else 'after'} the cycling data (t = {t:.0f} s of {ts[0]:.0f}–{ts[-1]:.0f} s)",
             )
         v = float(np.interp(t, ts, vs))
         j = int(np.searchsorted(ts, t))
@@ -256,7 +289,9 @@ class XrdService:
 
     # ------------------------------------------------------------------------------------------------- series
 
-    def series(self, scan_ids: list[str], params: ProcessingParams | dict[str, ProcessingParams] | None = None) -> list[SeriesPoint]:
+    def series(
+        self, scan_ids: list[str], params: ProcessingParams | dict[str, ProcessingParams] | None = None
+    ) -> list[SeriesPoint]:
         """Scans in the given order with their processed pattern, potential and time since the first timestamp.
 
         ``params`` is one setting for every scan, or ``{scan_id: params}`` (a scan missing from it uses its stored processing)."""
@@ -282,8 +317,13 @@ class XrdService:
         return grid, heatmap_matrix(pats, grid), series
 
     def track(
-        self, scan_ids: list[str], center: float, params: ProcessingParams | dict[str, ProcessingParams] | None = None, window_deg: float = 1.0,
-        gate_deg: float = 0.3, max_gap: int = 2,
+        self,
+        scan_ids: list[str],
+        center: float,
+        params: ProcessingParams | dict[str, ProcessingParams] | None = None,
+        window_deg: float = 1.0,
+        gate_deg: float = 0.3,
+        max_gap: int = 2,
     ) -> tuple[TrackResult, list[SeriesPoint]]:
         """Follow the reflection near ``center`` through the series (fits the processed, un-normalised baseline-corrected pattern)."""
         if isinstance(params, dict):

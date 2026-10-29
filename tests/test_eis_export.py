@@ -60,7 +60,9 @@ def test_buttons_disabled_until_computed_then_enabled_with_names(tmp_path: Path)
         assert not card.exports.drt_btn.disabled and not card.exports.spec_btn.disabled
         assert card.exports.drt_btn.label == "Export DRT CSV"
         assert card.exports.spec_btn.label == "Export spectrum CSV (DRTtools)"
-        assert card.exports.drt_btn.filename.endswith("_drt.csv") and card.exports.spec_btn.filename.endswith("_spectrum.zip")
+        assert card.exports.drt_btn.filename.endswith("_drt.csv") and card.exports.spec_btn.filename.endswith(
+            "_spectrum.zip"
+        )
     finally:
         db.close()
 
@@ -111,11 +113,14 @@ def test_spectrum_csv_is_plain_with_sidecar_meta(tmp_path: Path) -> None:
         im = np.array([float(r[2]) for r in rows])
         assert np.all(im <= 0)  # capacitive spectrum: Z'' = -(-Z'') <= 0
         np.testing.assert_allclose(im, stored["z_im_Ohm"].to_numpy(dtype=np.float64), rtol=1e-9)
-        np.testing.assert_allclose([float(r[1]) for r in rows], stored["z_re_Ohm"].to_numpy(dtype=np.float64), rtol=1e-9)
+        np.testing.assert_allclose(
+            [float(r[1]) for r in rows], stored["z_re_Ohm"].to_numpy(dtype=np.float64), rtol=1e-9
+        )
         assert "negative for capacitive" in meta and f"source_sha256: {SHA}" in meta
         assert "source_file: run_PEIS_C01.mpr" in meta and "excluded_points: 0" in meta
     finally:
         db.close()
+
 
 def test_exported_spectrum_is_the_drt_input_after_kk_exclusion(tmp_path: Path) -> None:
     db, _, view, _ = _setup(tmp_path, outlier=True)

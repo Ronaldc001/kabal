@@ -107,7 +107,9 @@ DASHBOARD_PANELS_DDL = """
     );
 """
 
-DASHBOARD_PANELS_INDEX = "CREATE INDEX IF NOT EXISTS idx_dashboard_panels_dashboard_id ON dashboard_panels(dashboard_id);"
+DASHBOARD_PANELS_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_dashboard_panels_dashboard_id ON dashboard_panels(dashboard_id);"
+)
 
 
 #: XRD (Phase 11, schema v11). A scan belongs to a batch / sample and needs no electrochemistry; the link to an experiment, the
@@ -421,6 +423,7 @@ def register_migration(
     from_version: int,
 ) -> Callable[[Callable[[duckdb.DuckDBPyConnection], None]], Callable[[duckdb.DuckDBPyConnection], None]]:
     """Decorator to register a migration function from a specific schema version."""
+
     def decorator(
         fn: Callable[[duckdb.DuckDBPyConnection], None],
     ) -> Callable[[duckdb.DuckDBPyConnection], None]:
@@ -544,16 +547,32 @@ def migrate_v1_to_v2(con: duckdb.DuckDBPyConnection) -> None:
                 members, conflict_warnings, "composite_mass_g", "mass_confirmed", "mass_source", "Composite mass"
             )
             act_frac, _frac_src, _frac_conf = _resolve_migration_field(
-                members, conflict_warnings, "active_fraction", "mass_confirmed", "mass_source", "Active fraction", default_val=1.0
+                members,
+                conflict_warnings,
+                "active_fraction",
+                "mass_confirmed",
+                "mass_source",
+                "Active fraction",
+                default_val=1.0,
             )
             area, area_src, area_conf = _resolve_migration_field(
                 members, conflict_warnings, "area_cm2", "area_confirmed", "area_source", "Electrode area"
             )
             theo, theo_src, theo_conf = _resolve_migration_field(
-                members, conflict_warnings, "theoretical_capacity_mAh_g", "theoretical_capacity_confirmed", "theoretical_capacity_source", "Theoretical capacity"
+                members,
+                conflict_warnings,
+                "theoretical_capacity_mAh_g",
+                "theoretical_capacity_confirmed",
+                "theoretical_capacity_source",
+                "Theoretical capacity",
             )
             nom, nom_src, nom_conf = _resolve_migration_field(
-                members, conflict_warnings, "nominal_capacity_mAh", "nominal_capacity_confirmed", "nominal_capacity_source", "Nominal capacity"
+                members,
+                conflict_warnings,
+                "nominal_capacity_mAh",
+                "nominal_capacity_confirmed",
+                "nominal_capacity_source",
+                "Nominal capacity",
             )
 
             role_val = "active"
@@ -714,10 +733,14 @@ def migrate_v3_to_v4(con: duckdb.DuckDBPyConnection) -> None:
         exp_id = exp["experiment_id"]
 
         need_active_mass = (exp.get("active_mass_g") is None) and not bool(exp.get("active_mass_confirmed"))
-        need_char_mass = (exp.get("characteristic_mass_g") is None) and not bool(exp.get("characteristic_mass_confirmed"))
+        need_char_mass = (exp.get("characteristic_mass_g") is None) and not bool(
+            exp.get("characteristic_mass_confirmed")
+        )
         need_area = (exp.get("area_cm2") is None) and not bool(exp.get("area_confirmed"))
         need_nom_cap = (exp.get("nominal_capacity_mAh") is None) and not bool(exp.get("nominal_capacity_confirmed"))
-        need_theo_cap = (exp.get("theoretical_capacity_mAh_g") is None) and not bool(exp.get("theoretical_capacity_confirmed"))
+        need_theo_cap = (exp.get("theoretical_capacity_mAh_g") is None) and not bool(
+            exp.get("theoretical_capacity_confirmed")
+        )
 
         if not (need_active_mass or need_char_mass or need_area or need_nom_cap or need_theo_cap):
             continue
@@ -800,12 +823,15 @@ def migrate_v4_to_v5(con: duckdb.DuckDBPyConnection) -> None:
     """).fetchall()
 
     for ds_id, stored_fhc in datasets:
-        rows = con.execute("""
+        rows = con.execute(
+            """
             SELECT row_index, time_s, voltage_V, current_A, step_index
             FROM timeseries
             WHERE dataset_id = ?
             ORDER BY row_index ASC
-        """, [ds_id]).fetchall()
+        """,
+            [ds_id],
+        ).fetchall()
 
         if not rows:
             continue
@@ -820,8 +846,11 @@ def migrate_v4_to_v5(con: duckdb.DuckDBPyConnection) -> None:
             seg_df, _ = segment_timeseries(df, first_half_cycle=first_active_dir)
             seg_df["step_type"] = seg_df["step_type"].astype(str)
             con.execute("UPDATE datasets SET first_half_cycle = ? WHERE dataset_id = ?", [first_active_dir, ds_id])
-            con.register("temp_seg_df", seg_df[["row_index", "half_cycle", "cycle", "capacity_Ah", "energy_Wh", "step_type"]])
-            con.execute("""
+            con.register(
+                "temp_seg_df", seg_df[["row_index", "half_cycle", "cycle", "capacity_Ah", "energy_Wh", "step_type"]]
+            )
+            con.execute(
+                """
                 UPDATE timeseries
                 SET half_cycle = t.half_cycle,
                     cycle = t.cycle,
@@ -830,7 +859,9 @@ def migrate_v4_to_v5(con: duckdb.DuckDBPyConnection) -> None:
                     step_type = t.step_type
                 FROM temp_seg_df t
                 WHERE timeseries.dataset_id = ? AND timeseries.row_index = t.row_index
-            """, [ds_id])
+            """,
+                [ds_id],
+            )
             con.unregister("temp_seg_df")
 
 
@@ -861,13 +892,16 @@ def migrate_v5_to_v6(con: duckdb.DuckDBPyConnection) -> None:
         ds_row = con.execute("SELECT dataset_id FROM datasets WHERE file_hash = ? LIMIT 1", [f_hash]).fetchone()
         if ds_row:
             ds_id = ds_row[0]
-            pts = con.execute("""
+            pts = con.execute(
+                """
                 SELECT time_s, voltage_V, current_A 
                 FROM timeseries 
                 WHERE dataset_id = ? 
                 ORDER BY row_index ASC 
                 LIMIT 100
-            """, [ds_id]).fetchdf()
+            """,
+                [ds_id],
+            ).fetchdf()
             if not pts.empty:
                 fp = compute_timeseries_fingerprint(pts)
                 con.execute("UPDATE raw_files SET first_n_fingerprint = ? WHERE file_hash = ?", [fp, f_hash])
@@ -891,13 +925,16 @@ def migrate_v5_to_v6(con: duckdb.DuckDBPyConnection) -> None:
     for (exp_id,) in exps:
         ds_cols = [r[1] for r in con.execute("PRAGMA table_info('datasets')").fetchall()]
         hdr_col = "header_extra_json" if "header_extra_json" in ds_cols else "header_extra"
-        members = con.execute(f"""
+        members = con.execute(
+            f"""
             SELECT m.dataset_id, m.sequence_order, d.{hdr_col}
             FROM experiment_members m
             JOIN datasets d ON m.dataset_id = d.dataset_id
             WHERE m.experiment_id = ? AND NOT m.is_duplicate AND (d.technique IN ('cycling', 'mb', 'gcpl', 'cyc'))
             ORDER BY m.sequence_order ASC
-        """, [exp_id]).fetchall()
+        """,
+            [exp_id],
+        ).fetchall()
         if len(members) <= 1:
             continue
         exp_start_dt = None
@@ -1036,9 +1073,7 @@ def migrate_database(con: duckdb.DuckDBPyConnection) -> int:
         DatabaseVersionError: If the database schema version is newer than CURRENT_SCHEMA_VERSION.
     """
     # Verify app_meta exists
-    table_check = con.execute(
-        "SELECT count(*) FROM information_schema.tables WHERE table_name = 'app_meta'"
-    ).fetchone()
+    table_check = con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = 'app_meta'").fetchone()
     if not table_check or table_check[0] == 0:
         init_database_schema(con)
         return CURRENT_SCHEMA_VERSION

@@ -17,7 +17,8 @@ XRD_FORMATS = ("stoe_raw", "xrdml", "ascii")
 
 #: Lines that mark a file as electrochemistry, not a diffraction pattern.
 _ECHEM_MARKERS = re.compile(
-    r"EC-Lab|Nb header lines|BIO-LOGIC|Maccor|Ewe/V|time/s|<I>/mA|\bI/mA\b|Voltage|Current|Cycle|\bfreq|Z/Ohm|Rec\t", re.IGNORECASE
+    r"EC-Lab|Nb header lines|BIO-LOGIC|Maccor|Ewe/V|time/s|<I>/mA|\bI/mA\b|Voltage|Current|Cycle|\bfreq|Z/Ohm|Rec\t",
+    re.IGNORECASE,
 )
 _NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 _MIN_ROWS = 20

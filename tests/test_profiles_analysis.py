@@ -62,16 +62,18 @@ def _create_synthetic_cycling_df(
         q_steps = np.linspace(0.0, 0.001, points_per_half)  # 0 to 1 mAh in Ah
 
         for i in range(points_per_half):
-            rows.append({
-                TIME_COL: t_cursor,
-                VOLTAGE_COL: float(v_steps[i]),
-                CURRENT_COL: -0.001,  # -1 mA
-                HALF_CYCLE_COL: hc_id,
-                CYCLE_COL: c,
-                CAPACITY_COL: float(q_steps[i]),
-                STEP_TYPE_COL: "cc_discharge",
-                C_RATE_COL: 0.1,
-            })
+            rows.append(
+                {
+                    TIME_COL: t_cursor,
+                    VOLTAGE_COL: float(v_steps[i]),
+                    CURRENT_COL: -0.001,  # -1 mA
+                    HALF_CYCLE_COL: hc_id,
+                    CYCLE_COL: c,
+                    CAPACITY_COL: float(q_steps[i]),
+                    STEP_TYPE_COL: "cc_discharge",
+                    C_RATE_COL: 0.1,
+                }
+            )
             t_cursor += 36.0
 
         # 2. Charge
@@ -82,16 +84,18 @@ def _create_synthetic_cycling_df(
         q_steps = np.linspace(0.0, 0.00095, points_per_half)  # 0 to 0.95 mAh in Ah
 
         for i in range(points_per_half):
-            rows.append({
-                TIME_COL: t_cursor,
-                VOLTAGE_COL: float(v_steps[i]),
-                CURRENT_COL: 0.001,  # +1 mA
-                HALF_CYCLE_COL: hc_id,
-                CYCLE_COL: c,
-                CAPACITY_COL: float(q_steps[i]),
-                STEP_TYPE_COL: "cc_charge",
-                C_RATE_COL: 0.1,
-            })
+            rows.append(
+                {
+                    TIME_COL: t_cursor,
+                    VOLTAGE_COL: float(v_steps[i]),
+                    CURRENT_COL: 0.001,  # +1 mA
+                    HALF_CYCLE_COL: hc_id,
+                    CYCLE_COL: c,
+                    CAPACITY_COL: float(q_steps[i]),
+                    STEP_TYPE_COL: "cc_charge",
+                    C_RATE_COL: 0.1,
+                }
+            )
             t_cursor += 36.0
 
     return pd.DataFrame(rows)
@@ -259,9 +263,7 @@ def test_validation_reports_capacities(tmp_path: Path):
     assert ses_exp["merged_dataset_id"] is not None
 
     df_ses = catalog.get_timeseries(ses_exp["merged_dataset_id"])
-    ses_traces = prepare_profile_series(
-        df_ses, ses_exp, mode="nominal", cycle_filter=[1], step_types=("discharge",)
-    )
+    ses_traces = prepare_profile_series(df_ses, ses_exp, mode="nominal", cycle_filter=[1], step_types=("discharge",))
     assert len(ses_traces) >= 1
     c1_disch_ses = ses_traces[0]
     assert c1_disch_ses.direction == "discharge"
@@ -278,9 +280,7 @@ def test_validation_reports_capacities(tmp_path: Path):
     ds_jj3_id = members_jj3[0]["dataset_id"]
 
     df_jj3 = catalog.get_timeseries(ds_jj3_id)
-    jj3_traces = prepare_profile_series(
-        df_jj3, jj3_exp, mode="nominal", cycle_filter=[1], step_types=("discharge",)
-    )
+    jj3_traces = prepare_profile_series(df_jj3, jj3_exp, mode="nominal", cycle_filter=[1], step_types=("discharge",))
     assert len(jj3_traces) >= 1
     c1_disch_jj3 = jj3_traces[0]
     assert c1_disch_jj3.direction == "discharge"
@@ -306,32 +306,36 @@ def test_synthetic_half_cycle_followed_by_rest_excludes_relaxation_points():
     t = 0.0
 
     for i in range(50):
-        rows.append({
-            TIME_COL: t,
-            VOLTAGE_COL: float(v_active[i]),
-            CURRENT_COL: -0.001,  # -1 mA
-            HALF_CYCLE_COL: 1,
-            CYCLE_COL: 1,
-            CAPACITY_COL: float(q_active[i]),
-            STEP_TYPE_COL: "cc_discharge",
-            C_RATE_COL: 0.1,
-        })
+        rows.append(
+            {
+                TIME_COL: t,
+                VOLTAGE_COL: float(v_active[i]),
+                CURRENT_COL: -0.001,  # -1 mA
+                HALF_CYCLE_COL: 1,
+                CYCLE_COL: 1,
+                CAPACITY_COL: float(q_active[i]),
+                STEP_TYPE_COL: "cc_discharge",
+                C_RATE_COL: 0.1,
+            }
+        )
         t += 10.0
 
     # 2. Post-cutoff relaxation rest inside the same half-cycle:
     # Current drops to 0, capacity remains 0.001 Ah, voltage relaxes upward from 2.0 V to 2.8 V
     v_rest = np.linspace(2.05, 2.8, 20)
     for i in range(20):
-        rows.append({
-            TIME_COL: t,
-            VOLTAGE_COL: float(v_rest[i]),
-            CURRENT_COL: 0.0,  # 0 A (rest)
-            HALF_CYCLE_COL: 1,
-            CYCLE_COL: 1,
-            CAPACITY_COL: 0.001,  # constant capacity
-            STEP_TYPE_COL: "rest",
-            C_RATE_COL: 0.0,
-        })
+        rows.append(
+            {
+                TIME_COL: t,
+                VOLTAGE_COL: float(v_rest[i]),
+                CURRENT_COL: 0.0,  # 0 A (rest)
+                HALF_CYCLE_COL: 1,
+                CYCLE_COL: 1,
+                CAPACITY_COL: 0.001,  # constant capacity
+                STEP_TYPE_COL: "rest",
+                C_RATE_COL: 0.0,
+            }
+        )
         t += 10.0
 
     df = pd.DataFrame(rows)

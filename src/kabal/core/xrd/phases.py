@@ -65,7 +65,9 @@ class StickPattern:
 # ---------------------------------------------------------------------------------------------------------- peak lists
 
 
-def reference_from_peaks(name: str, two_theta: np.ndarray, intensity: np.ndarray, wavelength_A: float) -> ReferencePeaks:
+def reference_from_peaks(
+    name: str, two_theta: np.ndarray, intensity: np.ndarray, wavelength_A: float
+) -> ReferencePeaks:
     """The detected peaks of a MEASURED scan as a reference (d in Å from the scan's own wavelength, intensity relative to the highest).
 
     Raises :class:`PhaseInputError` when there is no peak, so a scan without reflections cannot silently become an empty reference."""
@@ -142,14 +144,18 @@ def peak_list_to_text(ref: ReferencePeaks) -> str:
 # ---------------------------------------------------------------------------------------------------------------- CIF
 
 
-def reference_from_cif(cif_text: str, name: str | None = None, d_min: float = 0.7, min_rel_intensity: float = 0.05) -> ReferencePeaks:
+def reference_from_cif(
+    cif_text: str, name: str | None = None, d_min: float = 0.7, min_rel_intensity: float = 0.05
+) -> ReferencePeaks:
     """Wavelength-independent reflection list (d, intensity %, hkl) of the first structure in ``cif_text``.
 
     Reflections with the same d (within 1e-6 relative) are merged (they overlap in a powder pattern); intensities below
     ``min_rel_intensity`` % of the strongest are dropped (this also removes systematic absences).
     """
     if not cif_available():
-        raise CifUnavailableError("CIF support needs the optional 'gemmi' package (install Kabal with the 'xrd' extra).")
+        raise CifUnavailableError(
+            "CIF support needs the optional 'gemmi' package (install Kabal with the 'xrd' extra)."
+        )
     import gemmi
 
     try:
@@ -321,8 +327,16 @@ def match_phase(
     else:
         label = f"candidate: {len(matched)} of {n_strong} strong reference peaks matched"
     return MatchResult(
-        stick.name, score, n_strong, len(matched), sorted(matched), sorted(missing),
-        explained / obs.size if obs.size else 0.0, tolerance, tolerance_mode, label,
+        stick.name,
+        score,
+        n_strong,
+        len(matched),
+        sorted(matched),
+        sorted(missing),
+        explained / obs.size if obs.size else 0.0,
+        tolerance,
+        tolerance_mode,
+        label,
     )
 
 

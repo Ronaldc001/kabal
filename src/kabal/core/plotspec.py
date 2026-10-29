@@ -42,7 +42,17 @@ SPEC_VERSION = 1
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
-XRD_KINDS = ("xrd_pattern", "xrd_compare", "xrd_cascade", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_diff", "xrd_phase_evol")
+XRD_KINDS = (
+    "xrd_pattern",
+    "xrd_compare",
+    "xrd_cascade",
+    "xrd_operando",
+    "xrd_peak_track",
+    "xrd_soc",
+    "xrd_heatmap",
+    "xrd_diff",
+    "xrd_phase_evol",
+)
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 
@@ -52,10 +62,26 @@ CAPACITY_MODES = ("nominal", "specific", "areal")
 SPECTRA_BY = ("cycles", "filter")
 SPECTRUM_FILTER_MODES = ("all", "before_cycling", "after_discharge", "after_charge", "potential_window")
 SPECTRUM_SELECT_MODES = ("all", "one", "pick")
-LEGEND_POSITIONS = ("auto", "top-right", "top-left", "bottom-right", "bottom-left", "outside-top", "outside-right", "hidden")
+LEGEND_POSITIONS = (
+    "auto",
+    "top-right",
+    "top-left",
+    "bottom-right",
+    "bottom-left",
+    "outside-top",
+    "outside-right",
+    "hidden",
+)
 KK_C0_MODES = ("auto", "on", "off")
 KK_FIT_TYPES = ("complex", "imag", "real")
-LAMBDA_MODES = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve", "manual")  # same values as storage.eis_analysis.LAMBDA_MODES (tested)
+LAMBDA_MODES = (
+    "gcv",
+    "gcvtol",
+    "mgcv",
+    "rgcv",
+    "lcurve",
+    "manual",
+)  # same values as storage.eis_analysis.LAMBDA_MODES (tested)
 DRT_METHODS = ("tr_rbf",)
 MARKER_MODES = ("none", "every_decade", "semicircle_tops", "custom")
 MARKER_LABEL_ON = ("first_spectrum_only", "all_shown_spectra")
@@ -75,18 +101,29 @@ XRD_PROFILE_DIRECTIONS = ("charge", "discharge")
 XRD_DATA = ("processed", "raw")  # which intensities a panel shows: the processed pattern, or the counts as measured
 #: How the patterns of a comparison are put on one scale: ``scan`` = as each scan's own processing says (the default of old specs)
 XRD_COMPARE_NORMS = ("scan", "max", "area", "none")
-COLOR_BY = ("experiment", "cycle")  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
+COLOR_BY = (
+    "experiment",
+    "cycle",
+)  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
 VIEW_ENUMS: dict[str, dict[str, str]] = {
     "cycle_mode": {"All": "all", "One": "one", "Pick...": "pick", "Pick…": "pick"},
     "direction": {"Both": "both", "Charge": "charge", "Discharge": "discharge"},
     "spectrum_filter": {
-        "All": "all", "Before cycling": "before_cycling", "After discharge": "after_discharge",
-        "After charge": "after_charge", "Potential window": "potential_window",
+        "All": "all",
+        "Before cycling": "before_cycling",
+        "After discharge": "after_discharge",
+        "After charge": "after_charge",
+        "Potential window": "potential_window",
     },
     "spectrum_select": {"All": "all", "One": "one", "Pick...": "pick", "Pick…": "pick"},
-    "marker_mode": {"None": "none", "Every decade": "every_decade", "Semicircle tops": "semicircle_tops", "Custom": "custom"},
+    "marker_mode": {
+        "None": "none",
+        "Every decade": "every_decade",
+        "Semicircle tops": "semicircle_tops",
+        "Custom": "custom",
+    },
     "marker_label_on": {"First spectrum only": "first_spectrum_only", "All shown spectra": "all_shown_spectra"},
     "x_mode": {"Cycle": "cycle", "E_dc": "e_dc", "Time": "time"},
     "y_mode": {"τ": "tau", "f_c": "f_c"},
@@ -211,7 +248,9 @@ _XRD_PROC = {"processing": _f("group", fields=XRD_PROCESSING_FIELDS)}
 #: Phase 11c: a comparison carries each scan's active processing (captured when the panel was made) and the scans shown as measured.
 _XRD_SCANS = {
     "raw_scans": _f("strlist", []),
-    "patterns": _f("strlist", []),  # which pattern each scan was drawn from: "SCAN|raw", "SCAN|active" or "SCAN|V1|name"
+    "patterns": _f(
+        "strlist", []
+    ),  # which pattern each scan was drawn from: "SCAN|raw", "SCAN|active" or "SCAN|V1|name"
     "scan_processing": Field("scanmap", fields=XRD_PROCESSING_FIELDS),
 }
 _XRD_VIEW = {
@@ -247,7 +286,11 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "drt_cascade": {**_KK, **_DRT},
     "drt_heatmap": {**_KK, **_DRT},
     "drt_tracking": {**_KK, **_DRT, "tracking": _f("group", fields=TRACKING_FIELDS)},
-    "xrd_pattern": {**_XRD_PROC, "data": _f("enum", "processed", choices=XRD_DATA), "version": _f("group", fields=XRD_VERSION_FIELDS)},
+    "xrd_pattern": {
+        **_XRD_PROC,
+        "data": _f("enum", "processed", choices=XRD_DATA),
+        "version": _f("group", fields=XRD_VERSION_FIELDS),
+    },
     "xrd_compare": {**_XRD_PROC, **_XRD_SCANS},
     "xrd_cascade": {**_XRD_PROC, **_XRD_SCANS},
     "xrd_operando": {**_XRD_PROC, **_XRD_SCANS},
@@ -259,7 +302,12 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
-    "dqdv": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, "show_peaks": _f("bool", False), **_LEGEND},
+    "dqdv": {
+        "color_by": _f("enum", "experiment", choices=COLOR_BY),
+        **_GRID,
+        "show_peaks": _f("bool", False),
+        **_LEGEND,
+    },
     "capacity_ce": {
         "show_ce": _f("bool", True),
         "ce_autoscale": _f("bool", False),
@@ -321,15 +369,27 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     },
     "xrd_compare": {**_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), **_GRID, **_LEGEND},
     "xrd_cascade": {
-        **_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), "offset": _f("float", None, lo=0.0, nullable=True),
-        "references": _f("strlist", []), "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")), **_GRID,
+        **_XRD_VIEW,
+        "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
+        "offset": _f("float", None, lo=0.0, nullable=True),
+        "references": _f("strlist", []),
+        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        **_GRID,
     },
     "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
     "xrd_soc": {
-        "axis": _f("enum", "2theta", choices=XRD_AXES), "window": _f("pair", None, nullable=True), "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
-        "references": _f("strlist", []), "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")), **_GRID,
+        "axis": _f("enum", "2theta", choices=XRD_AXES),
+        "window": _f("pair", None, nullable=True),
+        "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
+        "references": _f("strlist", []),
+        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        **_GRID,
     },
-    "xrd_heatmap": {"window": _f("pair", None, nullable=True), "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES), **_GRID},
+    "xrd_heatmap": {
+        "window": _f("pair", None, nullable=True),
+        "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES),
+        **_GRID,
+    },
     "xrd_operando": {
         "window": _f("pair", None, nullable=True),
         "y_mode": _f("enum", "time", choices=XRD_OPERANDO_Y),
@@ -338,7 +398,11 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_GRID,
     },
     "xrd_peak_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
-    "xrd_phase_evol": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), "references": _f("strlist", []), **_GRID},
+    "xrd_phase_evol": {
+        "x_mode": _f("enum", "potential", choices=XRD_TRACK_X),
+        "references": _f("strlist", []),
+        **_GRID,
+    },
 }
 
 _ENVELOPE_KEYS = (
@@ -481,7 +545,11 @@ def _check_value(fd: Field, value: Any, path: str, issues: list[Issue]) -> Any:
         if fd.hi is not None and out > fd.hi:
             ok = False
     if not ok:
-        what = f"one of {list(fd.choices)}" if fd.choices else (f"{fd.type} in [{fd.lo}, {fd.hi}]" if fd.type in ("int", "float") else fd.type)
+        what = (
+            f"one of {list(fd.choices)}"
+            if fd.choices
+            else (f"{fd.type} in [{fd.lo}, {fd.hi}]" if fd.type in ("int", "float") else fd.type)
+        )
         issues.append(Issue("error", "invalid_value", path, f"{path} = {value!r} is not valid (expected {what})"))
         return copy.deepcopy(fd.default)
     return out
@@ -509,7 +577,9 @@ def _check_group(
             out[key] = _check_value(fd, raw[key], sub, issues)
     for key in raw:
         if key not in schema:
-            issues.append(Issue("info", "unknown_field", f"{path}.{key}", f"{path}.{key} is not known to this version (kept)"))
+            issues.append(
+                Issue("info", "unknown_field", f"{path}.{key}", f"{path}.{key} is not known to this version (kept)")
+            )
             if keep_unknown:
                 out[key] = copy.deepcopy(raw[key])
     return out
@@ -571,8 +641,16 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         if spec.spectra is None
         else {
             "by": spec.spectra.by,
-            "filter": {"mode": spec.spectra.filter.mode, "target_V": spec.spectra.filter.target_V, "tol_V": spec.spectra.filter.tol_V},
-            "select": {"mode": spec.spectra.select.mode, "one": spec.spectra.select.one, "pick": spec.spectra.select.pick},
+            "filter": {
+                "mode": spec.spectra.filter.mode,
+                "target_V": spec.spectra.filter.target_V,
+                "tol_V": spec.spectra.filter.tol_V,
+            },
+            "select": {
+                "mode": spec.spectra.select.mode,
+                "one": spec.spectra.select.one,
+                "pick": spec.spectra.select.pick,
+            },
         },
         "analysis": copy.deepcopy(spec.analysis),
         "display": copy.deepcopy(spec.display),
@@ -588,7 +666,9 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
 
 def to_json(spec: PlotSpec, *, include_title: bool = False) -> str:
     """Canonical JSON text (sorted keys, compact separators, UTF-8 characters kept): equal specs give equal text."""
-    return json.dumps(to_dict(spec, include_title=include_title), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        to_dict(spec, include_title=include_title), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
 
 
 def recipe_key(spec: PlotSpec) -> str:
@@ -615,16 +695,27 @@ def migrate(raw: dict[str, Any]) -> tuple[dict[str, Any], list[Issue]]:
     issues: list[Issue] = []
     version = raw.get("spec_version")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        issues.append(Issue("error", "bad_version", "spec_version", f"spec_version {version!r} is not a positive integer"))
+        issues.append(
+            Issue("error", "bad_version", "spec_version", f"spec_version {version!r} is not a positive integer")
+        )
         return raw, issues
     if version > SPEC_VERSION:
-        issues.append(Issue("error", "newer_version", "spec_version", f"created by a newer Kabal (spec v{version}, this Kabal reads v{SPEC_VERSION})"))
+        issues.append(
+            Issue(
+                "error",
+                "newer_version",
+                "spec_version",
+                f"created by a newer Kabal (spec v{version}, this Kabal reads v{SPEC_VERSION})",
+            )
+        )
         return raw, issues
     out = copy.deepcopy(raw)
     while version < SPEC_VERSION:
         step = SPEC_MIGRATIONS.get(version)
         if step is None:
-            issues.append(Issue("error", "no_migration", "spec_version", f"no migration registered from spec v{version}"))
+            issues.append(
+                Issue("error", "no_migration", "spec_version", f"no migration registered from spec v{version}")
+            )
             return raw, issues
         out = step(out)
         version += 1
@@ -650,7 +741,17 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         try:
             raw = json.loads(text_or_dict)
         except json.JSONDecodeError as exc:
-            return ParseResult(None, [Issue("error", "invalid_json", "", f"not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})")])
+            return ParseResult(
+                None,
+                [
+                    Issue(
+                        "error",
+                        "invalid_json",
+                        "",
+                        f"not valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})",
+                    )
+                ],
+            )
     if not isinstance(raw, dict):
         return ParseResult(None, [Issue("error", "invalid_type", "", "a plot spec must be a JSON object")])
 
@@ -728,14 +829,23 @@ def bad_paths(result: ParseResult) -> list[str]:
     return [i.path for i in result.issues if i.code == "invalid_value"]
 
 
-def _enum(src: Mapping[str, Any], key: str, choices: tuple[str, ...], default: str, issues: list[Issue], path: str | None = None) -> str:
+def _enum(
+    src: Mapping[str, Any],
+    key: str,
+    choices: tuple[str, ...],
+    default: str,
+    issues: list[Issue],
+    path: str | None = None,
+) -> str:
     path = path or key
     if key not in src:
         return default
     value = src[key]
     if isinstance(value, str) and value in choices:
         return value
-    issues.append(Issue("error", "invalid_value", path, f"{path} = {value!r} is not valid (expected one of {list(choices)})"))
+    issues.append(
+        Issue("error", "invalid_value", path, f"{path} = {value!r} is not valid (expected one of {list(choices)})")
+    )
     return default
 
 
@@ -755,12 +865,21 @@ def _parse_experiments(raw: Any, issues: list[Issue]) -> tuple[ExperimentRef, ..
         if not isinstance(name, str):
             name = ""
         if item["id"] in seen:
-            issues.append(Issue("warning", "duplicate_experiment", f"experiments[{i}]", f"experiment {item['id']} is listed twice (kept once)"))
+            issues.append(
+                Issue(
+                    "warning",
+                    "duplicate_experiment",
+                    f"experiments[{i}]",
+                    f"experiment {item['id']} is listed twice (kept once)",
+                )
+            )
             continue
         seen.add(item["id"])
         refs.append(ExperimentRef(item["id"], name))
     if not refs:
-        issues.append(Issue("error", "no_experiments", "experiments", "a plot spec needs at least one valid experiment"))
+        issues.append(
+            Issue("error", "no_experiments", "experiments", "a plot spec needs at least one valid experiment")
+        )
     return tuple(refs)
 
 
@@ -796,7 +915,11 @@ def _parse_spectra(raw: Any, issues: list[Issue]) -> SpectraSpec:
     target = None
     if flt_raw.get("target_V") is not None:
         target = _check_value(_f("float", None), flt_raw["target_V"], "spectra.filter.target_V", issues)
-    tol = _check_value(_f("float", 0.05, lo=0.0), flt_raw["tol_V"], "spectra.filter.tol_V", issues) if "tol_V" in flt_raw else 0.05
+    tol = (
+        _check_value(_f("float", 0.05, lo=0.0), flt_raw["tol_V"], "spectra.filter.tol_V", issues)
+        if "tol_V" in flt_raw
+        else 0.05
+    )
     smode = _enum(sel_raw, "mode", SPECTRUM_SELECT_MODES, "all", issues, "spectra.select.mode")
     one = _check_value(_f("int", 1, lo=1), sel_raw["one"], "spectra.select.one", issues) if "one" in sel_raw else 1
     pick = sel_raw.get("pick", "")
@@ -806,27 +929,57 @@ def _parse_spectra(raw: Any, issues: list[Issue]) -> SpectraSpec:
     return SpectraSpec(by, SpectrumFilterSpec(mode, target, tol), SpectrumSelect(smode, one, pick))
 
 
-def _cross_check(kind: str, analysis: dict[str, Any], display: dict[str, Any], issues: list[Issue], n_experiments: int = 1) -> None:
+def _cross_check(
+    kind: str, analysis: dict[str, Any], display: dict[str, Any], issues: list[Issue], n_experiments: int = 1
+) -> None:
     """Rules that involve several fields."""
     if display.get("color_by") == "cycle" and n_experiments != 1:
-        issues.append(Issue("error", "invalid_value", "display.color_by", "colouring by cycle needs exactly one experiment"))
+        issues.append(
+            Issue("error", "invalid_value", "display.color_by", "colouring by cycle needs exactly one experiment")
+        )
     drt = analysis.get("drt")
     if drt and drt.get("lambda_mode") == "manual" and not (drt.get("lam") and drt["lam"] > 0):
-        issues.append(Issue("error", "invalid_value", "analysis.drt.lam", "a manual lambda needs a positive analysis.drt.lam"))
+        issues.append(
+            Issue("error", "invalid_value", "analysis.drt.lam", "a manual lambda needs a positive analysis.drt.lam")
+        )
     lo, hi = display.get("tau_min"), display.get("tau_max")
     if lo is not None and hi is not None and lo >= hi:
-        issues.append(Issue("error", "invalid_value", "display.tau_min", "display.tau_min must be smaller than display.tau_max"))
+        issues.append(
+            Issue("error", "invalid_value", "display.tau_min", "display.tau_min must be smaller than display.tau_max")
+        )
     win = display.get("window")
     if win and win[0] >= win[1]:
-        issues.append(Issue("error", "invalid_value", "display.window", "display.window must be [low, high] with low < high"))
+        issues.append(
+            Issue("error", "invalid_value", "display.window", "display.window must be [low, high] with low < high")
+        )
     proc = analysis.get("processing")
     if proc and proc.get("normalise") == "peak" and proc.get("norm_peak_two_theta") is None:
-        issues.append(Issue("error", "invalid_value", "analysis.processing.norm_peak_two_theta", "normalising to a peak needs analysis.processing.norm_peak_two_theta"))
-    if proc and proc.get("smooth") and (proc["smooth_window"] % 2 == 0 or proc["smooth_order"] >= proc["smooth_window"]):
-        issues.append(Issue("error", "invalid_value", "analysis.processing.smooth_window", "smoothing needs an odd window larger than the order"))
+        issues.append(
+            Issue(
+                "error",
+                "invalid_value",
+                "analysis.processing.norm_peak_two_theta",
+                "normalising to a peak needs analysis.processing.norm_peak_two_theta",
+            )
+        )
+    if (
+        proc
+        and proc.get("smooth")
+        and (proc["smooth_window"] % 2 == 0 or proc["smooth_order"] >= proc["smooth_window"])
+    ):
+        issues.append(
+            Issue(
+                "error",
+                "invalid_value",
+                "analysis.processing.smooth_window",
+                "smoothing needs an odd window larger than the order",
+            )
+        )
     rng = display.get("ce_range")
     if rng and rng[0] >= rng[1]:
-        issues.append(Issue("error", "invalid_value", "display.ce_range", "display.ce_range must be [low, high] with low < high"))
+        issues.append(
+            Issue("error", "invalid_value", "display.ce_range", "display.ce_range must be [low, high] with low < high")
+        )
 
 
 # --------------------------------------------------------------------------------------------------------- repair / catalog
@@ -847,7 +1000,13 @@ def reset_fields(result: ParseResult, paths: Iterable[str] | None = None) -> Plo
     ana, dis = copy.deepcopy(spec.analysis), copy.deepcopy(spec.display)
     for path in wanted:
         head, _, rest = path.partition(".")
-        target, schema = (ana, ANALYSIS_FIELDS[spec.kind]) if head == "analysis" else (dis, DISPLAY_FIELDS[spec.kind]) if head == "display" else (None, {})
+        target, schema = (
+            (ana, ANALYSIS_FIELDS[spec.kind])
+            if head == "analysis"
+            else (dis, DISPLAY_FIELDS[spec.kind])
+            if head == "display"
+            else (None, {})
+        )
         if target is None or not rest:
             continue
         _set_default(target, schema, rest.split("."))
@@ -870,9 +1029,18 @@ def validate_against(spec: PlotSpec, experiment_exists: Callable[[str], bool]) -
     missing = [e for e in spec.experiments if not experiment_exists(e.id)]
     for e in missing:
         shown = f"{e.id} ({e.name})" if e.name else e.id
-        issues.append(Issue("warning", "missing_experiment", f"experiments.{e.id}", f"experiment {shown} no longer exists"))
+        issues.append(
+            Issue("warning", "missing_experiment", f"experiments.{e.id}", f"experiment {shown} no longer exists")
+        )
     if missing and len(missing) == len(spec.experiments):
-        issues.append(Issue("error", "all_experiments_missing", "experiments", "none of the experiments of this plot exists any more"))
+        issues.append(
+            Issue(
+                "error",
+                "all_experiments_missing",
+                "experiments",
+                "none of the experiments of this plot exists any more",
+            )
+        )
     return issues
 
 
@@ -917,7 +1085,9 @@ class Badge:
     detail: str
 
 
-def compare_provenance(stored: Mapping[str, Any], current: Mapping[str, Any], spec: PlotSpec | None = None) -> list[Badge]:
+def compare_provenance(
+    stored: Mapping[str, Any], current: Mapping[str, Any], spec: PlotSpec | None = None
+) -> list[Badge]:
     """Badges for what changed between the stamps saved with a spec and the current ones.
 
     An empty ``stored`` (spec saved without provenance) gives no badge. ``app_version`` alone never gives one. Only the
@@ -929,28 +1099,59 @@ def compare_provenance(stored: Mapping[str, Any], current: Mapping[str, Any], sp
         return badges
     s_exps = stored.get("experiments") or {}
     c_exps = current.get("experiments") or {}
-    data_changed = [eid for eid, s in s_exps.items() if eid in c_exps and s.get("data_stamp") != c_exps[eid].get("data_stamp")]
-    meta_changed = [eid for eid, s in s_exps.items() if eid in c_exps and s.get("meta_stamp") != c_exps[eid].get("meta_stamp")]
+    data_changed = [
+        eid for eid, s in s_exps.items() if eid in c_exps and s.get("data_stamp") != c_exps[eid].get("data_stamp")
+    ]
+    meta_changed = [
+        eid for eid, s in s_exps.items() if eid in c_exps and s.get("meta_stamp") != c_exps[eid].get("meta_stamp")
+    ]
     if data_changed:
-        badges.append(Badge("data_updated", "data updated", "data of " + ", ".join(sorted(data_changed)) + " changed since this plot was saved"))
+        badges.append(
+            Badge(
+                "data_updated",
+                "data updated",
+                "data of " + ", ".join(sorted(data_changed)) + " changed since this plot was saved",
+            )
+        )
     if meta_changed:
-        badges.append(Badge("metadata_changed", "metadata changed", "metadata of " + ", ".join(sorted(meta_changed)) + " changed since this plot was saved"))
+        badges.append(
+            Badge(
+                "metadata_changed",
+                "metadata changed",
+                "metadata of " + ", ".join(sorted(meta_changed)) + " changed since this plot was saved",
+            )
+        )
 
     is_eis = spec is None or spec.kind in EIS_KINDS
     shorts: list[str] = []
     details: list[str] = []
-    if is_eis and (stored.get("engine"), stored.get("engine_version")) != (current.get("engine"), current.get("engine_version")):
+    if is_eis and (stored.get("engine"), stored.get("engine_version")) != (
+        current.get("engine"),
+        current.get("engine_version"),
+    ):
         shorts.append(f"recomputed with engine v{current.get('engine_version')}")
         details.append(f"EIS engine v{current.get('engine_version')} (saved with v{stored.get('engine_version')})")
-    if (spec is None or spec.kind == "drt_tracking") and stored.get("tracking_version") != current.get("tracking_version"):
+    if (spec is None or spec.kind == "drt_tracking") and stored.get("tracking_version") != current.get(
+        "tracking_version"
+    ):
         shorts.append(f"recomputed with peak tracking v{current.get('tracking_version')}")
-        details.append(f"peak tracking v{current.get('tracking_version')} (saved with v{stored.get('tracking_version')})")
-    if spec is not None and spec.kind in XRD_KINDS and stored.get("xrd_processing_version") != current.get("xrd_processing_version"):
+        details.append(
+            f"peak tracking v{current.get('tracking_version')} (saved with v{stored.get('tracking_version')})"
+        )
+    if (
+        spec is not None
+        and spec.kind in XRD_KINDS
+        and stored.get("xrd_processing_version") != current.get("xrd_processing_version")
+    ):
         shorts.append(f"recomputed with XRD processing v{current.get('xrd_processing_version')}")
-        details.append(f"XRD processing v{current.get('xrd_processing_version')} (saved with v{stored.get('xrd_processing_version')})")
+        details.append(
+            f"XRD processing v{current.get('xrd_processing_version')} (saved with v{stored.get('xrd_processing_version')})"
+        )
     if stored.get("figure_builder_revision") != current.get("figure_builder_revision"):
         shorts.append("recomputed with a newer figure layout")
-        details.append(f"figure layout revision {current.get('figure_builder_revision')} (saved with {stored.get('figure_builder_revision')})")
+        details.append(
+            f"figure layout revision {current.get('figure_builder_revision')} (saved with {stored.get('figure_builder_revision')})"
+        )
     if shorts:
         badges.append(Badge("engine_changed", shorts[0], "; ".join(details)))
     return badges

@@ -129,7 +129,9 @@ def _round(page: Page, url: str, marks: _Marks, tag: str) -> None:
         while not plot.evaluate(f"gd => !!({js})"):
             page.wait_for_timeout(100)
             waited += 100
-            state = plot.evaluate("gd => ({ n: gd.data.length, types: Array.from(new Set(gd.data.map(t => t.type + ':' + t.mode))), ann: (gd.layout.annotations || []).map(a => a.text).slice(0, 5) })")
+            state = plot.evaluate(
+                "gd => ({ n: gd.data.length, types: Array.from(new Set(gd.data.map(t => t.type + ':' + t.mode))), ann: (gd.layout.annotations || []).map(a => a.text).slice(0, 5) })"
+            )
             assert waited < 120_000, f"{what}: not shown after 120 s; figure now: {state}"
 
     _cmp_view(page, card, "Cascade")
@@ -149,7 +151,9 @@ def _round(page: Page, url: str, marks: _Marks, tag: str) -> None:
     marks.mark(f"{tag}: back to Overlay")
 
 
-def test_compare_one_plot_timing_on_real_jj6_and_r02_cold_and_cached(page: Page, real_server: tuple[str, float]) -> None:
+def test_compare_one_plot_timing_on_real_jj6_and_r02_cold_and_cached(
+    page: Page, real_server: tuple[str, float]
+) -> None:
     url, imported_s = real_server
     page.set_default_timeout(180_000)
     page.set_default_navigation_timeout(180_000)
@@ -159,4 +163,6 @@ def test_compare_one_plot_timing_on_real_jj6_and_r02_cold_and_cached(page: Page,
         _round(page, url, marks, "cold (no DRT results stored)")
         _round(page, url, marks, "cached (results in the project)")
     finally:
-        marks.report(f"Compare One plot on real ZQ6 + T02 (import into the project took {imported_s:.1f} s, not counted)")
+        marks.report(
+            f"Compare One plot on real ZQ6 + T02 (import into the project took {imported_s:.1f} s, not counted)"
+        )

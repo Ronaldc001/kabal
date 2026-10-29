@@ -34,7 +34,6 @@ AXIS_OPTIONS = {"2θ": "2theta", "d (Å)": "d", "Q (Å⁻¹)": "Q"}
 AXIS_UNITS = {"2theta": "°2θ", "d": "Å", "Q": "Å⁻¹"}
 
 
-
 def recipe_html(v: Any) -> str:
     """The recipe of a saved processed pattern (methods, values, date, versions) as a small HTML list (the ⓘ of panels and the saved list)."""
     from kabal.core.xrd.versions import recipe_lines
@@ -63,7 +62,9 @@ def active_processing_line(p: ProcessingParams, prefix: str = "Active") -> str:
     if p.smooth:
         parts.append(f"smoothing {p.smooth_window}/{p.smooth_order}")
     if p.normalise == "peak":
-        parts.append(f"normalised to the peak at {p.norm_peak_two_theta:g}°" if p.norm_peak_two_theta else "normalised to a peak")
+        parts.append(
+            f"normalised to the peak at {p.norm_peak_two_theta:g}°" if p.norm_peak_two_theta else "normalised to a peak"
+        )
     elif p.normalise != "none":
         parts.append(f"normalised to {'the maximum' if p.normalise == 'max' else 'the area'}")
     return f"{prefix}: " + " · ".join(parts)
@@ -88,10 +89,21 @@ class WindowNavigator:
         self.prev_btn = pn.widgets.Button(name="◀", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-prev"])
         self.next_btn = pn.widgets.Button(name="▶", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-next"])
         self.width_input = pn.widgets.FloatInput(
-            name="Window width (°2θ)", value=width, start=0.1, end=180.0, step=1.0, width=130, margin=(0, 6), css_classes=["kabal-xrd-win-width"]
+            name="Window width (°2θ)",
+            value=width,
+            start=0.1,
+            end=180.0,
+            step=1.0,
+            width=130,
+            margin=(0, 6),
+            css_classes=["kabal-xrd-win-width"],
         )
-        self.full_btn = pn.widgets.Button(name="Full range", width=90, margin=(0, 2), css_classes=["kabal-xrd-win-full"])
-        self.label = pn.pane.HTML("", margin=(6, 6), css_classes=["kabal-xrd-win-label"], styles={"font-size": "13px", "color": "#475569"})
+        self.full_btn = pn.widgets.Button(
+            name="Full range", width=90, margin=(0, 2), css_classes=["kabal-xrd-win-full"]
+        )
+        self.label = pn.pane.HTML(
+            "", margin=(6, 6), css_classes=["kabal-xrd-win-label"], styles={"font-size": "13px", "color": "#475569"}
+        )
         self.prev_btn.on_click(lambda _e: self._step(-1))
         self.next_btn.on_click(lambda _e: self._step(+1))
         self.full_btn.on_click(lambda _e: self._set(None, notify=True))
@@ -137,12 +149,20 @@ class WindowNavigator:
 
     def set_axis(self, axis: str, wavelength: Wavelength | float | None) -> None:
         """The x axis changed (or a scan with another wavelength was opened): width and label are shown in its unit."""
-        wl = wavelength.ka1 if isinstance(wavelength, Wavelength) and wavelength.known else (wavelength if isinstance(wavelength, float) else None)
+        wl = (
+            wavelength.ka1
+            if isinstance(wavelength, Wavelength) and wavelength.known
+            else (wavelength if isinstance(wavelength, float) else None)
+        )
         if axis != "2theta" and not wl:
             axis = "2theta"
         self.axis, self.wavelength = axis, wl
         self.width_input.name = f"Window width ({AXIS_UNITS[axis]})"
-        lo, hi = self.window if self.window is not None else (self.data_range[0], min(self.data_range[0] + DEFAULT_WINDOW_WIDTH, self.data_range[1]))
+        lo, hi = (
+            self.window
+            if self.window is not None
+            else (self.data_range[0], min(self.data_range[0] + DEFAULT_WINDOW_WIDTH, self.data_range[1]))
+        )
         shown = abs(self._x(hi) - self._x(lo)) if axis != "2theta" else hi - lo
         self._silent = True
         try:
@@ -168,7 +188,11 @@ class WindowNavigator:
 
     def _axis_width(self) -> float:
         assert self.window is not None
-        return abs(self._x(self.window[1]) - self._x(self.window[0])) if self.axis != "2theta" else self.window[1] - self.window[0]
+        return (
+            abs(self._x(self.window[1]) - self._x(self.window[0]))
+            if self.axis != "2theta"
+            else self.window[1] - self.window[0]
+        )
 
     def _set(self, window: list[float] | None, notify: bool) -> None:
         self.window = window
@@ -238,9 +262,13 @@ class WindowNavigator:
 
     def _update_label(self) -> None:
         lo, hi = self.window if self.window is not None else self.data_range
-        a, b = (self._x(lo), self._x(hi)) if self.axis != "2theta" else (lo, hi)  # left to right on the plot (d reads high to low)
+        a, b = (
+            (self._x(lo), self._x(hi)) if self.axis != "2theta" else (lo, hi)
+        )  # left to right on the plot (d reads high to low)
         what = "" if self.window is not None else "full range "
-        text = f"{what}{a:.2f} – {b:.2f} {AXIS_UNITS[self.axis]}" if self.axis != "2theta" else f"{what}{a:.2f} – {b:.2f}°"
+        text = (
+            f"{what}{a:.2f} – {b:.2f} {AXIS_UNITS[self.axis]}" if self.axis != "2theta" else f"{what}{a:.2f} – {b:.2f}°"
+        )
         self.label.object = f"<span>{html.escape(text)}</span>"
 
 
@@ -248,17 +276,24 @@ class ProcessingControls:
     """Holder background, Kα2 stripping, baseline, smoothing and normalisation as widgets over one :class:`ProcessingParams`."""
 
     def __init__(
-        self, on_change: Callable[[ProcessingParams], None], with_background: bool = True, badge: debounce.UpdatingBadge | None = None,
+        self,
+        on_change: Callable[[ProcessingParams], None],
+        with_background: bool = True,
+        badge: debounce.UpdatingBadge | None = None,
         on_background_file: Callable[[str, bytes], None] | None = None,
     ) -> None:
         self._on_change = on_change
         self._on_background_file = on_background_file
         self._silent = False
-        self._debounce = debounce.Debouncer(self._apply, badge)  # numeric inputs: one recompute ~400 ms after the last change
+        self._debounce = debounce.Debouncer(
+            self._apply, badge
+        )  # numeric inputs: one recompute ~400 ms after the last change
         self._params = ProcessingParams()
         self._with_background = with_background
         w = {"margin": (2, 6), "css_classes": ["kabal-xrd-proc"]}
-        self.background = pn.widgets.Select(name="Holder / capillary background", options={"None": ""}, value="", sizing_mode="stretch_width", **w)
+        self.background = pn.widgets.Select(
+            name="Holder / capillary background", options={"None": ""}, value="", sizing_mode="stretch_width", **w
+        )
         self.bg_scale = pn.widgets.FloatInput(name="Background scale", value=1.0, start=0.0, step=0.05, width=116, **w)
         #: a file dropped here is stored as a scan tagged "Background (holder/capillary)" and chosen as the background
         self.bg_upload = pn.widgets.FileInput(name="", accept=".xy,.dat,.xye,.txt,.csv,.raw,.xrdml", multiple=False, sizing_mode="stretch_width", margin=(2, 6),
@@ -266,18 +301,38 @@ class ProcessingControls:
         self.bg_note = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px"}, css_classes=["kabal-xrd-bg-note"])
         self.bg_upload.param.watch(self._background_uploaded, "value")
         self.strip = pn.widgets.Checkbox(name="Remove Kα2 (Rachinger)", value=False, **w)
-        self.ka2_ratio = pn.widgets.FloatInput(name="Kα2/Kα1 ratio (blank = scan value)", value=None, start=0.0, end=1.0, step=0.05, sizing_mode="stretch_width", **w)
-        self.baseline = pn.widgets.Select(name="Baseline", options=BASELINE_LABELS, value="none", sizing_mode="stretch_width", **w)
+        self.ka2_ratio = pn.widgets.FloatInput(
+            name="Kα2/Kα1 ratio (blank = scan value)",
+            value=None,
+            start=0.0,
+            end=1.0,
+            step=0.05,
+            sizing_mode="stretch_width",
+            **w,
+        )
+        self.baseline = pn.widgets.Select(
+            name="Baseline", options=BASELINE_LABELS, value="none", sizing_mode="stretch_width", **w
+        )
         self.poly_order = pn.widgets.IntInput(name="Polynomial order", value=3, start=0, end=10, width=116, **w)
         self.snip_iter = pn.widgets.IntInput(name="SNIP iterations", value=60, start=1, end=2000, width=116, **w)
         self.arpls_lambda = pn.widgets.FloatInput(name="arPLS λ", value=1e5, start=1e-6, width=116, **w)
-        self.arpls_ratio = pn.widgets.FloatInput(name="arPLS ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=116, **w)
+        self.arpls_ratio = pn.widgets.FloatInput(
+            name="arPLS ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=116, **w
+        )
         self.smooth = pn.widgets.Checkbox(name="Smooth (Savitzky–Golay)", value=False, **w)
-        self.smooth_window = pn.widgets.IntInput(name="Window (points, odd)", value=11, start=3, end=301, step=2, width=116, **w)
+        self.smooth_window = pn.widgets.IntInput(
+            name="Window (points, odd)", value=11, start=3, end=301, step=2, width=116, **w
+        )
         self.smooth_order = pn.widgets.IntInput(name="Order", value=3, start=1, end=9, width=116, **w)
-        self.normalise = pn.widgets.Select(name="Normalise to", options=NORMALISE_LABELS, value="none", sizing_mode="stretch_width", **w)
-        self.norm_peak = pn.widgets.FloatInput(name="Peak position (°2θ)", value=None, start=0.0, end=180.0, step=0.1, sizing_mode="stretch_width", **w)
-        self.message = pn.pane.HTML("", margin=(2, 6), styles={"color": "#b91c1c", "font-size": "12px"}, css_classes=["kabal-xrd-proc-msg"])
+        self.normalise = pn.widgets.Select(
+            name="Normalise to", options=NORMALISE_LABELS, value="none", sizing_mode="stretch_width", **w
+        )
+        self.norm_peak = pn.widgets.FloatInput(
+            name="Peak position (°2θ)", value=None, start=0.0, end=180.0, step=0.1, sizing_mode="stretch_width", **w
+        )
+        self.message = pn.pane.HTML(
+            "", margin=(2, 6), styles={"color": "#b91c1c", "font-size": "12px"}, css_classes=["kabal-xrd-proc-msg"]
+        )
         for wd in (self.background, self.bg_scale, self.strip, self.ka2_ratio, self.baseline, self.poly_order, self.snip_iter,
                    self.arpls_lambda, self.arpls_ratio, self.smooth, self.smooth_window, self.smooth_order, self.normalise, self.norm_peak):  # fmt: skip
             wd.param.watch(self._changed, "value")
@@ -289,9 +344,25 @@ class ProcessingControls:
             "Baseline", self.baseline, pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
             css="kabal-xrd-sec-baseline", open=True,
         )  # fmt: skip
-        self.smooth_hint = pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px", "color": "#9a3412"}, css_classes=["kabal-xrd-smooth-hint"], visible=False)
-        self.sec_smooth = section_card("Smoothing", self.smooth, pn.Row(self.smooth_window, self.smooth_order, margin=0), self.smooth_hint, css="kabal-xrd-sec-smooth",
-                                       summary=lambda: f"Savitzky–Golay, window {self.smooth_window.value}, order {self.smooth_order.value}" if self.smooth.value else "Off")
+        self.smooth_hint = pn.pane.HTML(
+            "",
+            margin=(0, 6),
+            styles={"font-size": "12px", "color": "#9a3412"},
+            css_classes=["kabal-xrd-smooth-hint"],
+            visible=False,
+        )
+        self.sec_smooth = section_card(
+            "Smoothing",
+            self.smooth,
+            pn.Row(self.smooth_window, self.smooth_order, margin=0),
+            self.smooth_hint,
+            css="kabal-xrd-sec-smooth",
+            summary=lambda: (
+                f"Savitzky–Golay, window {self.smooth_window.value}, order {self.smooth_order.value}"
+                if self.smooth.value
+                else "Off"
+            ),
+        )
         self.sec_norm = section_card("Normalisation", self.normalise, self.norm_peak, css="kabal-xrd-sec-norm")
         self.box = pn.Column(
             self.sec_instrument, self.sec_baseline, self.sec_smooth, self.sec_norm, self.message,
@@ -342,7 +413,11 @@ class ProcessingControls:
         self._silent = True
         try:
             if self._with_background:
-                self.background.value = p.background_scan_id or "" if (p.background_scan_id or "") in self.background.options.values() else ""
+                self.background.value = (
+                    p.background_scan_id or ""
+                    if (p.background_scan_id or "") in self.background.options.values()
+                    else ""
+                )
             self.bg_scale.value = p.background_scale
             self.strip.value = p.strip_ka2
             self.ka2_ratio.value = p.ka2_ratio
@@ -435,15 +510,25 @@ class RefPicker:
     phase gets a colour (in the order of the list) and the legend under the list shows it with the phase name.
     """
 
-    def __init__(self, on_change: Callable[[list[str]], None] | None = None, title: str = "Reference phases (CIF)") -> None:
+    def __init__(
+        self, on_change: Callable[[list[str]], None] | None = None, title: str = "Reference phases (CIF)"
+    ) -> None:
         from kabal.ui.xrd_plots import REFERENCE_COLORS
 
         self._on_change = on_change
         self._colors = REFERENCE_COLORS
         self._silent = False
         self._all: dict[str, str] = {}  # label -> id (the whole library)
-        self.search = pn.widgets.TextInput(name=title, placeholder="Search phases…", sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-cmp-ref-search"])
-        self.choice = pn.widgets.CheckBoxGroup(name="", options={}, value=[], margin=(4, 0), css_classes=["kabal-xrd-cmp-ref-checks"])
+        self.search = pn.widgets.TextInput(
+            name=title,
+            placeholder="Search phases…",
+            sizing_mode="stretch_width",
+            margin=0,
+            css_classes=["kabal-xrd-cmp-ref-search"],
+        )
+        self.choice = pn.widgets.CheckBoxGroup(
+            name="", options={}, value=[], margin=(4, 0), css_classes=["kabal-xrd-cmp-ref-checks"]
+        )
         self.legend = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-ref-legend"])
         self.list = pn.Column(
             self.choice, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-ref-list"],
@@ -451,7 +536,14 @@ class RefPicker:
         )  # fmt: skip
         self.search.param.watch(lambda _e: self._filter(), "value_input")
         self.choice.param.watch(self._ticked, "value")
-        self.box = pn.Column(self.search, self.list, self.legend, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-cmp-refs"])
+        self.box = pn.Column(
+            self.search,
+            self.list,
+            self.legend,
+            margin=0,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-xrd-cmp-refs"],
+        )
 
     def set_references(self, refs: list[Any]) -> None:
         """The library (``XrdReference`` rows); the ticked phases that still exist stay ticked."""
@@ -496,8 +588,17 @@ class ScanPicker:
         self._on_change = on_change
         self._silent = False
         self._scans: list[XrdScan] = []
-        self.choice = pn.widgets.MultiChoice(name=title, options={}, value=[], width=300, margin=(2, 6), css_classes=["kabal-xrd-picker"])
-        self.batch = pn.widgets.Select(name="Select all of batch", options=["—"], value="—", width=300, margin=(2, 6), css_classes=["kabal-xrd-batch"])
+        self.choice = pn.widgets.MultiChoice(
+            name=title, options={}, value=[], width=300, margin=(2, 6), css_classes=["kabal-xrd-picker"]
+        )
+        self.batch = pn.widgets.Select(
+            name="Select all of batch",
+            options=["—"],
+            value="—",
+            width=300,
+            margin=(2, 6),
+            css_classes=["kabal-xrd-batch"],
+        )
         self.choice.param.watch(self._changed, "value")
         self.batch.param.watch(self._batch_chosen, "value")
         self.box = pn.Column(self.choice, self.batch, margin=0, width=320)
@@ -535,7 +636,11 @@ class ScanPicker:
         if self._silent or event.new in (None, "—"):
             return
         want = "" if event.new == "(no batch)" else event.new
-        ids = [s.scan_id for s in sorted(self._scans, key=lambda s: (s.acquired_at or "", s.name)) if (s.batch or "") == want]
+        ids = [
+            s.scan_id
+            for s in sorted(self._scans, key=lambda s: (s.acquired_at or "", s.name))
+            if (s.batch or "") == want
+        ]
         self._silent = True
         try:
             self.batch.value = "—"

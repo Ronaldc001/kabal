@@ -71,9 +71,13 @@ def comparison_plan(wavelengths: list[Wavelength | None]) -> tuple[str, list[int
     """
     known = [i for i, w in enumerate(wavelengths) if w is not None and w.known]
     if not known:
-        return "2theta", list(range(len(wavelengths))), [
-            "No scan has a known wavelength: shown against 2θ only. Scans measured with different radiation are not comparable in 2θ."
-        ]
+        return (
+            "2theta",
+            list(range(len(wavelengths))),
+            [
+                "No scan has a known wavelength: shown against 2θ only. Scans measured with different radiation are not comparable in 2θ."
+            ],
+        )
     notes: list[str] = []
     if len(known) < len(wavelengths):
         left = [str(i + 1) for i in range(len(wavelengths)) if i not in known]

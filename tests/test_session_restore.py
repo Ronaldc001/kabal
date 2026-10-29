@@ -72,9 +72,11 @@ def test_session_restore_on_new_session(tmp_path: Path, test_session_file: Path)
     db_path = tmp_path / "restore_test.batdb"
     db = ProjectDatabase.create_new(db_path)
     service = ImportService(db)
-    service.import_files([
-        DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt",
-    ])
+    service.import_files(
+        [
+            DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt",
+        ]
+    )
     catalog = CatalogManager(db)
     exps = catalog.list_experiments()
     assert len(exps) >= 1

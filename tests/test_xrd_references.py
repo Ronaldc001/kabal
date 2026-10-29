@@ -25,9 +25,19 @@ LIST_TEXT = "d,I\n3.1356,100\n1.9201,55\n"
 
 
 def _scan(name: str, pos: float, seed: int, lam: Wavelength = CU) -> ParsedScan:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
-    return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=lam, format="ascii", source_filename=f"{name}.xy", file_hash=f"r{seed}")
+    return ParsedScan(
+        name=name,
+        two_theta=x,
+        intensity=counts,
+        wavelength=lam,
+        format="ascii",
+        source_filename=f"{name}.xy",
+        file_hash=f"r{seed}",
+    )
 
 
 @pytest.fixture()
@@ -40,7 +50,9 @@ def app(tmp_path: Path):
     cat.create_experiment(experiment_id="EXP-0001", name="Cell A", batch="B21", cell_id="ZQ6")
     store = XrdStore(cat)
     for i, pot in enumerate((3.0, 3.5)):
-        store.add_scan(_scan(f"scan{i + 1}", 28.4 + 0.1 * i, i + 1), experiment_id="EXP-0001", potential_V=pot, batch="B21")
+        store.add_scan(
+            _scan(f"scan{i + 1}", 28.4 + 0.1 * i, i + 1), experiment_id="EXP-0001", potential_V=pot, batch="B21"
+        )
     store.add_scan(_scan("pristine reagent", 28.35, 9), scan_type="pristine")  # sample-only
     store.add_scan(_scan("no wavelength", 28.35, 10, Wavelength()), scan_type="pristine", name="no wavelength")
     db.close()
@@ -118,7 +130,11 @@ def test_a_cif_uploaded_in_compare_is_drawn_below_the_patterns(app: KabalApp) ->
 def test_a_measured_scan_is_a_peak_list_with_the_positions_of_its_peaks(app: KabalApp) -> None:
     svc = XrdService(app.catalog)
     ref = svc.reference(MEASURED_PREFIX + _sid(app, "pristine reagent"))
-    assert ref.source == "peaklist" and ref.name == "pristine reagent (measured)" and ref.intensity.max() == pytest.approx(100.0)
+    assert (
+        ref.source == "peaklist"
+        and ref.name == "pristine reagent (measured)"
+        and ref.intensity.max() == pytest.approx(100.0)
+    )
     tt = ph.d_to_two_theta(ref.d, CU.ka1)
     for pos in PEAKS:  # the two reflections of the synthetic pattern are among the detected peaks
         assert np.min(np.abs(tt - pos)) < 0.1, (pos, tt)
@@ -128,7 +144,9 @@ def test_a_measured_scan_is_a_peak_list_with_the_positions_of_its_peaks(app: Kab
     obs = [28.4, 47.3]
     res = ph.match_phase(obs, stick, (20.0, 60.0), 0.1, "2theta", 10.0)
     assert res.score > 0.5
-    assert svc.reference_exists(MEASURED_PREFIX + _sid(app, "scan1")) and not svc.reference_exists(MEASURED_PREFIX + "XRD-9999")
+    assert svc.reference_exists(MEASURED_PREFIX + _sid(app, "scan1")) and not svc.reference_exists(
+        MEASURED_PREFIX + "XRD-9999"
+    )
     assert svc.reference_name(MEASURED_PREFIX + _sid(app, "scan1")) == "scan1 (measured)"
 
 
@@ -141,7 +159,9 @@ def test_a_scan_without_wavelength_cannot_be_a_reference_and_says_why(app: Kabal
 def test_the_measured_picker_lists_every_scan_and_several_references_can_be_active(app: KabalApp) -> None:
     x = _compare(app)._xrd
     labels = list(x.meas_combo.options)
-    assert len(labels) == 4 and any("sample" in lbl for lbl in labels) and any("pristine reagent" in lbl for lbl in labels)
+    assert (
+        len(labels) == 4 and any("sample" in lbl for lbl in labels) and any("pristine reagent" in lbl for lbl in labels)
+    )
     x.ref_file.filename, x.ref_file.value = "Si.csv", LIST_TEXT.encode()
     x.ref_name.value = "Si list"
     x._add_reference()
@@ -151,7 +171,11 @@ def test_the_measured_picker_lists_every_scan_and_several_references_can_be_acti
             x.meas_combo.committed = [1, lbl]  # ... and a measured reference
     assert x.measured == [_sid(app, "pristine reagent")]
     assert x.all_refs() == [*x.refs.value, MEASURED_PREFIX + _sid(app, "pristine reagent")]
-    sticks = [t for t in app.compare_view._one_plot_pane.object.data if t.name.endswith(("(peak list)", "(measured)")) or t.name == "Si list"]
+    sticks = [
+        t
+        for t in app.compare_view._one_plot_pane.object.data
+        if t.name.endswith(("(peak list)", "(measured)")) or t.name == "Si list"
+    ]
     assert {t.name for t in sticks} == {"Si list", "pristine reagent (measured)"}  # both below the patterns, own labels
     assert len(x._pattern_rows.objects) == 1
     x._remove_measured(x.measured[0])
@@ -166,8 +190,12 @@ def test_a_measured_reference_drawn_as_a_scaled_pattern_and_in_the_spec(app: Kab
     x.meas_mode.value = "pattern"
     fig = cv._one_plot_pane.object
     band = fig.data[-1]
-    assert band.name == "pristine reagent (measured)" and band.mode == "lines" and len(band.x) > 100  # a line, not sticks
-    assert np.nanmax(np.asarray(fig.data[0].y, dtype=float)) > np.nanmax(np.asarray(band.y, dtype=float))  # sits below the patterns
+    assert (
+        band.name == "pristine reagent (measured)" and band.mode == "lines" and len(band.x) > 100
+    )  # a line, not sticks
+    assert np.nanmax(np.asarray(fig.data[0].y, dtype=float)) > np.nanmax(
+        np.asarray(band.y, dtype=float)
+    )  # sits below the patterns
     spec = cv.to_plot_spec("xrd_cascade")
     assert MEASURED_PREFIX + pristine in spec.display["references"] and spec.display["measured_mode"] == "pattern"
     x.measured, x.meas_mode.value = [], "sticks"

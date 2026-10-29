@@ -40,10 +40,14 @@ def test_d_width_is_in_angstrom_and_steps_by_that_width() -> None:
     assert nav.width_input.name == "Window width (Å)"
     nav._step(+1)
     a, b = nav.window
-    assert a == pytest.approx(10.0) and float(two_theta_to_d(a, LAM) - two_theta_to_d(b, LAM)) == pytest.approx(1.0, abs=1e-3)
+    assert a == pytest.approx(10.0) and float(two_theta_to_d(a, LAM) - two_theta_to_d(b, LAM)) == pytest.approx(
+        1.0, abs=1e-3
+    )
     nav._step(+1)  # the next window starts where this one ended and is again 1 Å wide
     a2, b2 = nav.window
-    assert a2 == pytest.approx(b, abs=1e-6) and float(two_theta_to_d(a2, LAM) - two_theta_to_d(b2, LAM)) == pytest.approx(1.0, abs=1e-3)
+    assert a2 == pytest.approx(b, abs=1e-6) and float(
+        two_theta_to_d(a2, LAM) - two_theta_to_d(b2, LAM)
+    ) == pytest.approx(1.0, abs=1e-3)
     assert nav.width == pytest.approx(1.0, abs=1e-3) and "Å" in nav.label.object
 
 
@@ -73,4 +77,6 @@ def test_typing_a_width_in_angstrom_resizes_the_window_from_its_left_edge() -> N
     nav._set([20.0, 30.0], notify=False)
     nav.width_input.value = 0.5
     a, b = nav.window
-    assert a == pytest.approx(20.0) and float(two_theta_to_d(a, LAM) - two_theta_to_d(b, LAM)) == pytest.approx(0.5, abs=1e-3)
+    assert a == pytest.approx(20.0) and float(two_theta_to_d(a, LAM) - two_theta_to_d(b, LAM)) == pytest.approx(
+        0.5, abs=1e-3
+    )

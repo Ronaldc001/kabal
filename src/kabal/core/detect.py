@@ -57,9 +57,7 @@ def detect_file_format(file_path: str | Path) -> str:
         return "biologic_loop"
 
     # BioLogic MPT: contains 'EC-Lab ASCII FILE' or 'Nb header lines'
-    if any(
-        "EC-Lab ASCII FILE" in line or "Nb header lines" in line for line in lines[:10]
-    ):
+    if any("EC-Lab ASCII FILE" in line or "Nb header lines" in line for line in lines[:10]):
         return "biologic_mpt"
 
     # Maccor TXT: header keys like Tester Maccor, Procedure, or Maccor column structure
@@ -123,7 +121,11 @@ def detect_technique(
                 pass
 
     # 3. Check filename indicators (e.g. EC-Lab linked technique naming: __01_OCV_, __02_PEIS_, __03_MB_)
-    if re.search(r"__\d+_(peis|geis|eis)[\._]", filename_lower) or "_peis_" in filename_lower or "_eis_" in filename_lower:
+    if (
+        re.search(r"__\d+_(peis|geis|eis)[\._]", filename_lower)
+        or "_peis_" in filename_lower
+        or "_eis_" in filename_lower
+    ):
         return "eis"
     if re.search(r"__\d+_ocv[\._]", filename_lower) or "_ocv_" in filename_lower:
         return "ocv"

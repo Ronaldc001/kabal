@@ -178,11 +178,7 @@ def log_plotly_figure_metrics(fig: Any, figure_name: str = "") -> None:
         else:
             size_bytes = 0
 
-        detail_pts = (
-            pts_per_trace
-            if len(pts_per_trace) <= 12
-            else pts_per_trace[:10] + ["..."]
-        )
+        detail_pts = pts_per_trace if len(pts_per_trace) <= 12 else pts_per_trace[:10] + ["..."]
         fig_logger.debug(
             "Plotly figure [%s]: serialized size %d bytes (%.2f MB), %d traces, total %d points, points/trace: %s",
             figure_name or "unnamed",
@@ -240,9 +236,7 @@ def setup_logging(log_dir: Path | str | None = None) -> Path:
         backupCount=BACKUP_COUNT,
         encoding="utf-8",
     )
-    formatter = logging.Formatter(
-        "%(asctime)s [%(levelname)s] [%(threadName)s] %(name)s: %(message)s"
-    )
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] [%(threadName)s] %(name)s: %(message)s")
     file_handler.setFormatter(formatter)
     file_handler.setLevel(logging.INFO)
     root_logger.addHandler(file_handler)

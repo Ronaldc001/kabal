@@ -72,7 +72,10 @@ def strongest_reflection(stick: StickPattern, two_theta_range: tuple[float, floa
 
 
 def ranked_reflections(
-    stick: StickPattern, two_theta_range: tuple[float, float] | None = None, n: int = N_CANDIDATES, min_rel: float = MIN_CANDIDATE_REL
+    stick: StickPattern,
+    two_theta_range: tuple[float, float] | None = None,
+    n: int = N_CANDIDATES,
+    min_rel: float = MIN_CANDIDATE_REL,
 ) -> list[Reflection]:
     """Up to ``n`` reflections, strongest first, each at least ``min_rel`` of the strongest one inside the range."""
     tt = np.asarray(stick.two_theta, dtype=float)
@@ -89,7 +92,9 @@ def ranked_reflections(
     for i in idx[:n]:
         if top > 0 and inten[i] < min_rel * top:
             break
-        out.append(Reflection(float(tt[i]), float(stick.d[i]), stick.hkl[i] if i < len(stick.hkl) else "", float(inten[i])))
+        out.append(
+            Reflection(float(tt[i]), float(stick.d[i]), stick.hkl[i] if i < len(stick.hkl) else "", float(inten[i]))
+        )
     return out
 
 
@@ -150,7 +155,14 @@ class PhaseSeries:
 
 
 def _good_fit(f: pk.PeakFit) -> bool:
-    return bool(f.converged and np.isfinite(f.position) and np.isfinite(f.area) and f.area > 0 and np.isfinite(f.fwhm) and f.fwhm > 0)
+    return bool(
+        f.converged
+        and np.isfinite(f.position)
+        and np.isfinite(f.area)
+        and f.area > 0
+        and np.isfinite(f.fwhm)
+        and f.fwhm > 0
+    )
 
 
 def track_phases(
@@ -165,7 +177,8 @@ def track_phases(
     grid: list[list[list[tuple[Reflection, PhasePoint]]]] = []
     for sc in scans:
         cands: list[list[Reflection]] = [
-            ranked_reflections(st, (float(sc.two_theta[0]), float(sc.two_theta[-1]))) if st is not None else [] for st in sc.sticks
+            ranked_reflections(st, (float(sc.two_theta[0]), float(sc.two_theta[-1]))) if st is not None else []
+            for st in sc.sticks
         ]
         targets = [r.two_theta for c in cands for r in c]
         fits: list[pk.PeakFit] = []
@@ -175,7 +188,11 @@ def track_phases(
             near = sorted({p.two_theta for p in kept if any(abs(p.two_theta - t) <= tol for t in targets)})
             if near:
                 sigma = np.sqrt(np.maximum(sc.raw, 1.0))
-                fits = [f for f in pk.fit_peaks(sc.two_theta, sc.corrected, near, window_deg, "window", sigma) if _good_fit(f)]
+                fits = [
+                    f
+                    for f in pk.fit_peaks(sc.two_theta, sc.corrected, near, window_deg, "window", sigma)
+                    if _good_fit(f)
+                ]
         # reflections of every phase that could hide behind a fitted peak
         others: list[tuple[int, np.ndarray]] = []
         for p, st in enumerate(sc.sticks):
@@ -190,13 +207,26 @@ def track_phases(
         for p in range(n_ph):
             row: list[tuple[Reflection, PhasePoint]] = []
             for refl in cands[p]:
-                match = min((f for f in fits if abs(f.position - refl.two_theta) <= tol), key=lambda f, r=refl: abs(f.position - r.two_theta), default=None)
+                match = min(
+                    (f for f in fits if abs(f.position - refl.two_theta) <= tol),
+                    key=lambda f, r=refl: abs(f.position - r.two_theta),
+                    default=None,
+                )
                 if match is None:
                     row.append((refl, PhasePoint(NOT_DETECTED, 0.0, 0.0)))
                     continue
-                hit = next((names[q] for q, pos in others if q != p and pos.size and bool(np.any(np.abs(pos - match.position) < match.fwhm))), "")
+                hit = next(
+                    (
+                        names[q]
+                        for q, pos in others
+                        if q != p and pos.size and bool(np.any(np.abs(pos - match.position) < match.fwhm))
+                    ),
+                    "",
+                )
                 if hit:
-                    row.append((refl, PhasePoint(OVERLAPPED, float("nan"), float("nan"), match.position, match.fwhm, hit)))
+                    row.append(
+                        (refl, PhasePoint(OVERLAPPED, float("nan"), float("nan"), match.position, match.fwhm, hit))
+                    )
                 else:
                     row.append((refl, PhasePoint(DETECTED, match.area, match.area_err, match.position, match.fwhm)))
             per_phase.append(row)
@@ -211,7 +241,10 @@ def track_phases(
         def score(k: int, p: int = p) -> tuple[int, int]:
             n_det = sum(1 for g in grid if k < len(g[p]) and g[p][k][1].status == DETECTED)
             n_ovl = sum(1 for g in grid if k < len(g[p]) and g[p][k][1].status == OVERLAPPED)
-            return (n_det, -n_ovl)  # most detections first, then the fewest overlaps; a tie keeps the stronger reflection
+            return (
+                n_det,
+                -n_ovl,
+            )  # most detections first, then the fewest overlaps; a tie keeps the stronger reflection
 
         best = max(range(n_rank), key=lambda k: (score(k), -k))
         first = next(g[p][best][0] for g in grid if best < len(g[p]))

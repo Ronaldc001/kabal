@@ -133,7 +133,6 @@ def test_rule_3_reference_mass_options_only_user_entered(tmp_path: Path):
     # Single source of truth: datasets table does not have active_mass_g
     assert "active_mass_g" not in ds
 
-
     db.close()
 
 
@@ -198,7 +197,9 @@ def test_rule_6_active_row_highlighting_distinct_from_checkbox(tmp_path: Path):
     assert app.sidebar.active_experiment_id == exp1_id
 
     # Find the rows in sidebar
-    rows = [r for r in app.sidebar.tree_container.select() if hasattr(r, "css_classes") and "kabal-exp-row" in r.css_classes]
+    rows = [
+        r for r in app.sidebar.tree_container.select() if hasattr(r, "css_classes") and "kabal-exp-row" in r.css_classes
+    ]
     assert len(rows) >= 2
 
     active_rows = [r for r in rows if "kabal-exp-row-active" in r.css_classes]
@@ -264,12 +265,16 @@ def test_rule_8_transactional_import_and_dedup_messages(tmp_path: Path):
         "INSERT INTO raw_files (file_hash, filename, filesize_bytes, imported_at) VALUES (?, ?, ?, ?)",
         ["orphan_hash_999", "orphan.txt", 10, "2026-01-01T00:00:00Z"],
     )
-    orphan_count = db.connection.execute("SELECT count(*) FROM raw_files WHERE file_hash = 'orphan_hash_999'").fetchone()[0]
+    orphan_count = db.connection.execute(
+        "SELECT count(*) FROM raw_files WHERE file_hash = 'orphan_hash_999'"
+    ).fetchone()[0]
     assert orphan_count == 1
 
     cleaned = service.cleanup_orphan_raw_files()
     assert cleaned >= 1
-    after_orphan_count = db.connection.execute("SELECT count(*) FROM raw_files WHERE file_hash = 'orphan_hash_999'").fetchone()[0]
+    after_orphan_count = db.connection.execute(
+        "SELECT count(*) FROM raw_files WHERE file_hash = 'orphan_hash_999'"
+    ).fetchone()[0]
     assert after_orphan_count == 0
 
     db.close()

@@ -37,7 +37,20 @@ def _reference_mask(seg: pd.DataFrame, relative_threshold: float, floor: float, 
     return active
 
 
-STEPS = ["CC_Charge", "cc_discharge", "Rest", "OCV", "CV_Charge", "constant voltage (CV)", "Relaxation", "Open Circuit Voltage", "", "Discharge 1", "REST period", "cc charge"]
+STEPS = [
+    "CC_Charge",
+    "cc_discharge",
+    "Rest",
+    "OCV",
+    "CV_Charge",
+    "constant voltage (CV)",
+    "Relaxation",
+    "Open Circuit Voltage",
+    "",
+    "Discharge 1",
+    "REST period",
+    "cc charge",
+]
 
 
 def _frame(seed: int, n: int = 600, with_steps: bool = True) -> pd.DataFrame:
@@ -74,7 +87,9 @@ def test_without_step_type_and_with_unusual_dtypes() -> None:
     np.testing.assert_array_equal(_compute_single_segment_mask(df), _reference_mask(df, 0.01, 1e-12, False))
     cat = _frame(6)
     cat[STEP_TYPE_COL] = cat[STEP_TYPE_COL].astype("category")
-    np.testing.assert_array_equal(_compute_single_segment_mask(cat, exclude_cv=True), _reference_mask(cat, 0.01, 1e-12, True))
+    np.testing.assert_array_equal(
+        _compute_single_segment_mask(cat, exclude_cv=True), _reference_mask(cat, 0.01, 1e-12, True)
+    )
     obj = _frame(7)
     obj[STEP_TYPE_COL] = obj[STEP_TYPE_COL].astype(object)
     np.testing.assert_array_equal(_compute_single_segment_mask(obj), _reference_mask(obj, 0.01, 1e-12, False))

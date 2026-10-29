@@ -111,7 +111,13 @@ def test_baselines_recover_peak_areas_within_2_percent(params: pr.ProcessingPara
 def test_baseline_comparison_returns_residuals() -> None:
     x, y, _ = synthetic_pattern(PEAKS, BG)
     cmp = pr.baseline_comparison(
-        x, y, {"poly": pr.ProcessingParams(baseline="poly"), "snip": pr.ProcessingParams(baseline="snip"), "off": pr.ProcessingParams()}
+        x,
+        y,
+        {
+            "poly": pr.ProcessingParams(baseline="poly"),
+            "snip": pr.ProcessingParams(baseline="snip"),
+            "off": pr.ProcessingParams(),
+        },
     )
     assert set(cmp) == {"poly", "snip"}  # "none" has no baseline
     for base, resid in cmp.values():

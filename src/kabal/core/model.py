@@ -82,9 +82,7 @@ class DatasetMetadata:
     instrument: str = "unknown"  # biologic, maccor, generic
     source_filename: str = ""
     file_hash: str = ""  # SHA-256 hex digest
-    import_date: str = field(
-        default_factory=lambda: datetime.now(UTC).isoformat()
-    )
+    import_date: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     cell_role: str = "active"  # "active" (default) or "control"
 
     # Mass & composite properties
@@ -185,9 +183,7 @@ def create_empty_canonical_df() -> pd.DataFrame:
             VOLTAGE_COL: pd.Series(dtype="float64"),
             CURRENT_COL: pd.Series(dtype="float64"),
             STEP_INDEX_COL: pd.Series(dtype="int64"),
-            STEP_TYPE_COL: pd.Series(
-                dtype=pd.CategoricalDtype(categories=sorted(STEP_TYPES))
-            ),
+            STEP_TYPE_COL: pd.Series(dtype=pd.CategoricalDtype(categories=sorted(STEP_TYPES))),
             HALF_CYCLE_COL: pd.Series(dtype="int64"),
             CYCLE_COL: pd.Series(dtype="int64"),
             CAPACITY_COL: pd.Series(dtype="float64"),
@@ -216,9 +212,7 @@ def check_theoretical_capacity_warning(
 
     spec_cap_mAh_g = (max_capacity_Ah * 1000.0) / active_mass_g
     if spec_cap_mAh_g > 1.20 * theoretical_capacity_mAh_g:
-        pct_excess = (
-            (spec_cap_mAh_g - theoretical_capacity_mAh_g) / theoretical_capacity_mAh_g
-        ) * 100.0
+        pct_excess = ((spec_cap_mAh_g - theoretical_capacity_mAh_g) / theoretical_capacity_mAh_g) * 100.0
         return (
             f"Specific capacity exceeds theoretical by {pct_excess:.0f} % — "
             f"check mass, voltage window and reaction mechanism."
@@ -252,4 +246,3 @@ class EISPoint:
     minus_z_im_Ohm: float
     z_we_ce_re: float | None = None
     minus_z_we_ce_im: float | None = None
-

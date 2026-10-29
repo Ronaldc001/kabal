@@ -117,13 +117,23 @@ class EISWorkspace:
     def _build_widgets(self) -> None:
         v = self.view
         # ☆ of the plot of the active tab (the DRT tab has no dashboard recipe yet: the star says so)
-        self.star = StarButton(lambda with_prov: v.to_plot_spec(_KIND_OF_TAB[self.tab], with_prov, source="workspace"), lambda: v.dashboard_hooks)
+        self.star = StarButton(
+            lambda with_prov: v.to_plot_spec(_KIND_OF_TAB[self.tab], with_prov, source="workspace"),
+            lambda: v.dashboard_hooks,
+        )
         v._star_buttons.append(self.star)
         # Close / ☆, Update panel box and title: the chrome shared with every other expanded view (ui/expanded_panel.py)
-        self.chrome = ExpandedChrome(on_close=v.collapse_expanded_plot, star=self.star, get_edit_hooks=lambda: v.edit_hooks, title="EIS workspace")
+        self.chrome = ExpandedChrome(
+            on_close=v.collapse_expanded_plot,
+            star=self.star,
+            get_edit_hooks=lambda: v.edit_hooks,
+            title="EIS workspace",
+        )
         self.close_btn, self.title = self.chrome.close_btn, self.chrome.title_pane
         self.bridge = _make_bridge(v)
-        self.probe = PlotSizeProbe(wrapper_class="kabal-eis-ws-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self.probe = PlotSizeProbe(
+            wrapper_class="kabal-eis-ws-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES
+        )
         self.probe.param.watch(lambda e: v._on_plot_size("ws", e.new), "size")
 
         # tabs
@@ -146,8 +156,12 @@ class EISWorkspace:
             name="Spectra", options=["All", "One", "Pick..."], value=v.eis_spectrum_mode, button_type="default",
             sizing_mode="stretch_width", stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )  # fmt: skip
-        self.prev_btn = pn.widgets.Button(name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
-        self.next_btn = pn.widgets.Button(name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
+        self.prev_btn = pn.widgets.Button(
+            name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
+        )
+        self.next_btn = pn.widgets.Button(
+            name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
+        )
         self.stepper_label = pn.pane.HTML(
             "", margin=0, sizing_mode="stretch_width",
             styles={"min-width": "0", "white-space": "normal", "word-break": "break-word"},
@@ -166,13 +180,26 @@ class EISWorkspace:
         self.pick_input.param.watch(lambda e: v._set_eis_pick(e.new), "value")
 
         # shared: area (the EIS options of ui/expanded_panel.py, the same widgets as the Compare view's), real size
-        self.eis_opts = EisOptions(v, lambda _attr, label: run_busy(lambda: v._render_eis_plot(), label=label), v._on_save_markers)
+        self.eis_opts = EisOptions(
+            v, lambda _attr, label: run_busy(lambda: v._render_eis_plot(), label=label), v._on_save_markers
+        )
         o = self.eis_opts
-        self.area_chk, self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input = o.area_chk, o.equal_axes_chk, o.exclude_neg_chk, o.max_z_input
-        self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn = o.freq_mode_sel, o.custom_freq_input, o.freq_label_on_sel, o.save_markers_btn
-        self.real_size_toggle = pn.widgets.Checkbox(name="Real-size (8.5 cm)", value=False, css_classes=["kabal-real-size-toggle"], margin=0)
+        self.area_chk, self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input = (
+            o.area_chk,
+            o.equal_axes_chk,
+            o.exclude_neg_chk,
+            o.max_z_input,
+        )
+        self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn = (
+            o.freq_mode_sel,
+            o.custom_freq_input,
+            o.freq_label_on_sel,
+            o.save_markers_btn,
+        )
+        self.real_size_toggle = pn.widgets.Checkbox(
+            name="Real-size (8.5 cm)", value=False, css_classes=["kabal-real-size-toggle"], margin=0
+        )
         self.real_size_toggle.param.watch(lambda _e: self._apply_size(), "value")
-
 
         # plot panes: Nyquist / Bode / KK share ``pane``; the DRT tab uses the DRT controller's pane and hint
         self.pane = pn.pane.Plotly(
@@ -190,7 +217,9 @@ class EISWorkspace:
         self.selection_card = section_card(
             "Spectrum selection", self.mode_btn, self.stepper_box, self.pick_input, css="kabal-eis-ws-selection", summary=self._selection_summary,
         )  # fmt: skip
-        self.kk_shared_card = section_card("Lin-KK threshold", v._kk_panel.shared_box, css="kabal-eis-ws-kk-shared", summary=self._kk_threshold_summary)
+        self.kk_shared_card = section_card(
+            "Lin-KK threshold", v._kk_panel.shared_box, css="kabal-eis-ws-kk-shared", summary=self._kk_threshold_summary
+        )
         self.display_card = section_card("Display", self.area_chk, self.real_size_toggle, css="kabal-eis-ws-display")
         self.shared_box = pn.Column(
             self.filter.box, self.selection_card, self.kk_shared_card, self.display_card,
@@ -199,8 +228,15 @@ class EISWorkspace:
         self.section_nyquist = self.eis_opts.nyquist_box
         self.section_bode = self.eis_opts.bode_box
         self.section_kk = section_card("Lin-KK", v._kk_panel.box, v._kk_summary_pane, css="kabal-eis-ws-kk", open=True)
-        self.section_drt = pn.Column(drt.controls, sizing_mode="stretch_width", css_classes=["kabal-eis-ws-drt"], styles=FLEX_COLUMN, margin=0)
-        self.sections = {"Nyquist": self.section_nyquist, "Bode": self.section_bode, "KK": self.section_kk, "DRT": self.section_drt}
+        self.section_drt = pn.Column(
+            drt.controls, sizing_mode="stretch_width", css_classes=["kabal-eis-ws-drt"], styles=FLEX_COLUMN, margin=0
+        )
+        self.sections = {
+            "Nyquist": self.section_nyquist,
+            "Bode": self.section_bode,
+            "KK": self.section_kk,
+            "DRT": self.section_drt,
+        }
 
         side = self.chrome.build(
             self.shared_box, divider(),
@@ -243,8 +279,16 @@ class EISWorkspace:
     def _wrapper_styles(real_size: bool) -> dict[str, str]:
         side = "321px" if real_size else EIS_WS_PLOT_SIDE
         return {
-            "position": "relative", "aspect-ratio": "1 / 1", "width": side, "height": side, "max-width": "100%", "max-height": "100%",
-            "flex": "0 0 auto", "overflow": "hidden", "box-sizing": "border-box", "margin": "0",
+            "position": "relative",
+            "aspect-ratio": "1 / 1",
+            "width": side,
+            "height": side,
+            "max-width": "100%",
+            "max-height": "100%",
+            "flex": "0 0 auto",
+            "overflow": "hidden",
+            "box-sizing": "border-box",
+            "margin": "0",
         }
 
     # ------------------------------------------------------------------ state changes from the widgets

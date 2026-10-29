@@ -16,8 +16,14 @@ DATA_DIR = Path("tests/data")
 OCV_MPR = DATA_DIR / "mpr_settings" / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_01_OCV_C10.mpr"
 PEIS_MPR = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__02_PEIS_C04.mpr"
 PEIS_MPT = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpt"
-PEIS_COMPANION_MPR = DATA_DIR / "local_mpr" / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpr"
-EMPTY_PEIS_MPR = DATA_DIR / "local_mpr" / "1-1M V2S3 Li2S" / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_09_PEIS_C10.mpr"
+PEIS_COMPANION_MPR = (
+    DATA_DIR
+    / "local_mpr"
+    / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__04_PEIS_C04.mpr"
+)
+EMPTY_PEIS_MPR = (
+    DATA_DIR / "local_mpr" / "1-1M V2S3 Li2S" / "2026_9_16_Cyc_b21_1-1M_V2S3-Li2S_0p05C_T01_09_PEIS_C10.mpr"
+)
 
 
 def test_column_map_reconciliation_174_177_vs_step_0():

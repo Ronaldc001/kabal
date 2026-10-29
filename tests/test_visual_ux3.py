@@ -139,7 +139,9 @@ def test_visual_dashboard_info_recipe_popup_of_cycling_eis_and_drt_panels(page: 
         text = str(pane.evaluate(deep))
         assert "Plot" in text and word in text.lower(), (word, text)
         assert "Display settings" in text or "Analysis settings" in text, (word, text)
-        panels.nth(i).screenshot(path=str(ARTIFACTS / f"ux3_recipe_{word}.png"))  # the element: the DRT panel is below the fold
+        panels.nth(i).screenshot(
+            path=str(ARTIFACTS / f"ux3_recipe_{word}.png")
+        )  # the element: the DRT panel is below the fold
         info.click()
         pane.wait_for(state="hidden", timeout=10000)
 
@@ -170,22 +172,32 @@ def _toggle(page: Page, css: str) -> None:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_visual_compare_plot_card_folds_after_a_choice_and_controls_start_near_the_top(page: Page, ux_server: str, size: tuple[int, int]) -> None:
+def test_visual_compare_plot_card_folds_after_a_choice_and_controls_start_near_the_top(
+    page: Page, ux_server: str, size: tuple[int, int]
+) -> None:
     _open_app(page, ux_server, size)
-    assert page.evaluate("[window.innerWidth, window.innerHeight]") == list(size)  # the viewport really has the size asked for
+    assert page.evaluate("[window.innerWidth, window.innerHeight]") == list(
+        size
+    )  # the viewport really has the size asked for
     ARTIFACTS.mkdir(exist_ok=True)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-plot-card", timeout=10000)
     visual_wait.idle(page)
     _tick(page, "AAA1")
-    assert _head(page, "kabal-compare-plot-card").startswith("▾") and _body_visible(page, "kabal-compare-plot-card")  # open on the first visit
+    assert _head(page, "kabal-compare-plot-card").startswith("▾") and _body_visible(
+        page, "kabal-compare-plot-card"
+    )  # open on the first visit
     assert "plot: profile" in _head(page, "kabal-compare-plot-card")
     page.locator(".kabal-compare-plot-buttons button", has_text="dQ/dV").first.click()
     visual_wait.idle(page)
-    assert _head(page, "kabal-compare-plot-card").startswith("▸") and "plot: dq/dv" in _head(page, "kabal-compare-plot-card")
+    assert _head(page, "kabal-compare-plot-card").startswith("▸") and "plot: dq/dv" in _head(
+        page, "kabal-compare-plot-card"
+    )
     assert not _body_visible(page, "kabal-compare-plot-card")
     assert "Shape 4:3" in _summary(page, "kabal-compare-plot-card")
-    assert _head(page, "kabal-compare-experiments-toggle").startswith("▸") and "experiments (1)" in _head(page, "kabal-compare-experiments-toggle")
+    assert _head(page, "kabal-compare-experiments-toggle").startswith("▸") and "experiments (1)" in _head(
+        page, "kabal-compare-experiments-toggle"
+    )
     # the shared controls start near the top: the Cycles card is open and the Experiments + Plot cards above it are folded
     cycles = page.locator(".kabal-compare-controls-card:visible .kabal-sec-cycles:visible").first.bounding_box()
     panel = page.locator(".kabal-compare-controls-card:visible").first.bounding_box()
@@ -206,7 +218,9 @@ def test_visual_compare_plot_card_folds_after_a_choice_and_controls_start_near_t
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_visual_experiment_expand_and_eis_workspace_use_the_same_cards(page: Page, ux_server: str, size: tuple[int, int]) -> None:
+def test_visual_experiment_expand_and_eis_workspace_use_the_same_cards(
+    page: Page, ux_server: str, size: tuple[int, int]
+) -> None:
     _open_app(page, ux_server, size)
     ARTIFACTS.mkdir(exist_ok=True)
     _open_row(page, "AAA1")
@@ -230,7 +244,9 @@ def test_visual_experiment_expand_and_eis_workspace_use_the_same_cards(page: Pag
     visual_wait.idle(page)
     for css in ("kabal-eis-filter-box", "kabal-eis-ws-selection", "kabal-eis-ws-kk-shared", "kabal-eis-ws-display"):
         assert _head(page, css).startswith("▸") and not _body_visible(page, css), css
-    assert "Filter: All" in _summary(page, "kabal-eis-filter-box") and "All spectra" in _summary(page, "kabal-eis-ws-selection")
+    assert "Filter: All" in _summary(page, "kabal-eis-filter-box") and "All spectra" in _summary(
+        page, "kabal-eis-ws-selection"
+    )
     assert _head(page, "kabal-eis-ws-nyquist").startswith("▾")
     page.screenshot(path=str(ARTIFACTS / f"ux3_eis_workspace_cards_{size[0]}.png"))
     page.locator(".kabal-eis-ws-tabs button:has-text('DRT')").first.click()

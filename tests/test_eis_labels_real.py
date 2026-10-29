@@ -25,7 +25,9 @@ def test_label_table_matches_edc(tmp_path: Path, folder_name: str, capsys):
     db = ProjectDatabase.create_new(tmp_path / "labels.batdb")
     catalog = CatalogManager(db)
     service = ImportService(db, catalog)
-    res = service.import_files([f for f in folder.rglob("*.*") if f.is_file()], skip_hash_duplicates=True, skip_format_duplicates=True)
+    res = service.import_files(
+        [f for f in folder.rglob("*.*") if f.is_file()], skip_hash_duplicates=True, skip_format_duplicates=True
+    )
     assert res.imported_experiment_ids
 
     rows: list[str] = []

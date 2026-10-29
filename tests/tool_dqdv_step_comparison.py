@@ -28,7 +28,9 @@ def test_dqdv_1_vs_2_mv(tmp_path: Path) -> None:
     ids = {}
     for name, folder in FOLDERS.items():
         files = [f for f in (LOCAL_MPR_DIR / folder).rglob("*.*") if f.is_file()]
-        ids[name] = service.import_files(files, skip_hash_duplicates=True, skip_format_duplicates=True).imported_experiment_ids[0]
+        ids[name] = service.import_files(
+            files, skip_hash_duplicates=True, skip_format_duplicates=True
+        ).imported_experiment_ids[0]
     lines: list[str] = []
     for name, eid in ids.items():
         exp = catalog.get_experiment(eid)
@@ -36,8 +38,15 @@ def test_dqdv_1_vs_2_mv(tmp_path: Path) -> None:
         by_delta = {}
         for delta_mv in (1.0, 2.0):
             traces = prepare_dqdv_series(
-                df, exp, mode="nominal", delta_V_V=delta_mv * 1e-3, smoothing_window_mV=10.0, savgol_order=3,
-                find_peaks_enabled=True, peak_prominence=0.05, max_peaks_per_trace=3,
+                df,
+                exp,
+                mode="nominal",
+                delta_V_V=delta_mv * 1e-3,
+                smoothing_window_mV=10.0,
+                savgol_order=3,
+                find_peaks_enabled=True,
+                peak_prominence=0.05,
+                max_peaks_per_trace=3,
             )
             by_delta[delta_mv] = {(t.cycle, t.direction): t for t in traces}
         matched, unmatched = [], 0
@@ -45,7 +54,11 @@ def test_dqdv_1_vs_2_mv(tmp_path: Path) -> None:
             p1, p2 = by_delta[1.0][key].peaks, by_delta[2.0][key].peaks
             used = set()
             for a in p1:
-                cands = [(abs(a.voltage_V - b.voltage_V), j) for j, b in enumerate(p2) if j not in used and abs(a.voltage_V - b.voltage_V) <= 0.02]
+                cands = [
+                    (abs(a.voltage_V - b.voltage_V), j)
+                    for j, b in enumerate(p2)
+                    if j not in used and abs(a.voltage_V - b.voltage_V) <= 0.02
+                ]
                 if cands:
                     _, j = min(cands)
                     used.add(j)
@@ -67,7 +80,11 @@ def test_dqdv_1_vs_2_mv(tmp_path: Path) -> None:
             cells = []
             for delta_mv in (1.0, 2.0):
                 t = by_delta[delta_mv].get(key)
-                cells.append("; ".join(f"{p.voltage_V:.4f} V ({p.height:.4g})" for p in t.peaks) if t is not None and t.peaks else ("no peak" if t is not None else "no trace"))
+                cells.append(
+                    "; ".join(f"{p.voltage_V:.4f} V ({p.height:.4g})" for p in t.peaks)
+                    if t is not None and t.peaks
+                    else ("no peak" if t is not None else "no trace")
+                )
             lines.append(f"| {key[0]} | {key[1]} | {cells[0]} | {cells[1]} |")
         lines.append("")
     text = "\n".join(lines)

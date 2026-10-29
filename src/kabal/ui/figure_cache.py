@@ -39,7 +39,9 @@ def _fresh(value: Any) -> Any:
     if isinstance(value, go.Figure):
         clone = go.Figure(value)  # keeps numpy arrays as arrays (deepcopy turns them into dicts: another JSON encoding)
         for key, section in value.layout.to_plotly_json().items():
-            if section == {} and key not in clone.layout.to_plotly_json():  # explicit empty sections (title, legend) are dropped by the copy
+            if (
+                section == {} and key not in clone.layout.to_plotly_json()
+            ):  # explicit empty sections (title, legend) are dropped by the copy
                 clone.update_layout({key: None})
         return clone
     if isinstance(value, tuple):
@@ -68,4 +70,3 @@ def cached(kind: str, key_parts: tuple[Any, ...], build: Callable[[], Any]) -> A
 def clear() -> None:
     """Drop every cached figure (project closed, tests)."""
     FIGURES.clear()
-

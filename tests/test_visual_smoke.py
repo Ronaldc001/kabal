@@ -72,14 +72,11 @@ def enforce_test_timeout() -> Generator[None, None, None]:
 def mock_dialog_layer() -> Generator[None, None, None]:
     """Mock the dialog layer globally in tests so native OS dialogs are NEVER invoked."""
     sample_mpt = (
-        DATA_DIR
-        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
+        DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
     )
 
     def _fail_on_native(*_args: Any, **_kwargs: Any) -> None:
-        raise RuntimeError(
-            "Real native OS dialog called in test! Tests must NEVER open real native dialogs."
-        )
+        raise RuntimeError("Real native OS dialog called in test! Tests must NEVER open real native dialogs.")
 
     patchers = [
         patch("kabal.ui.app.ask_import_files", return_value=[sample_mpt]),
@@ -116,10 +113,7 @@ def app_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None,
     # Pre-populate database with XCL08, ZQ3, and an empty metadata experiment
     db = ProjectDatabase.create_new(db_file)
     service = ImportService(db)
-    f_ses = (
-        DATA_DIR
-        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
-    )
+    f_ses = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
     f_jj3 = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
     files_to_import = [f_ses]
     if f_jj3.exists():
@@ -174,9 +168,7 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
     expect(data_panel).to_be_visible(timeout=10000)
     data_box = data_panel.bounding_box()
     assert data_box is not None
-    assert (
-        data_box["width"] >= 280
-    ), f"Data panel width was {data_box['width']}, expected >= 280px"
+    assert data_box["width"] >= 280, f"Data panel width was {data_box['width']}, expected >= 280px"
 
     # 2. Check Properties panel is hidden, and Compare mode activates cleanly
     prop_panel = page.locator(".kabal-properties-panel").first
@@ -187,9 +179,7 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
     expect(page.locator(".kabal-compare-controls-card").first).to_be_visible(timeout=10000)
 
 
-def test_visual_smoke_no_overlapping_text_in_data_rows(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_no_overlapping_text_in_data_rows(page: Page, app_server: str) -> None:
     """Verify that text and icons in Data panel experiment rows stack cleanly without overlapping."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
@@ -211,14 +201,10 @@ def test_visual_smoke_no_overlapping_text_in_data_rows(
 
         if chk_box and btn_box:
             # Checkbox should be to the left of the button
-            assert (
-                chk_box["x"] < btn_box["x"]
-            ), "Checkbox should be to the left of button"
+            assert chk_box["x"] < btn_box["x"], "Checkbox should be to the left of button"
 
 
-def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(page: Page, app_server: str) -> None:
     """Verify Metadata fields render for an experiment even without metadata."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
@@ -242,24 +228,13 @@ def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(
     page.wait_for_selector("h3:has-text('Edit Experiment Info')", timeout=10000)
 
     # Verify form fields are rendered
-    expect(page.locator("label:has-text('Display Name')").first).to_be_visible(
-        timeout=10000
-    )
-    expect(page.locator("label:has-text('Lab Notebook ID')").first).to_be_visible(
-        timeout=10000
-    )
+    expect(page.locator("label:has-text('Display Name')").first).to_be_visible(timeout=10000)
+    expect(page.locator("label:has-text('Lab Notebook ID')").first).to_be_visible(timeout=10000)
     expect(page.locator("label:has-text('Batch')").first).to_be_visible(timeout=10000)
     expect(page.locator("label:has-text('Cell ID')").first).to_be_visible(timeout=10000)
-    expect(
-        page.locator("label:has-text('Potentiostat Channel')").first
-    ).to_be_visible(timeout=10000)
-    expect(page.locator("label:has-text('Active Mass')").first).to_be_visible(
-        timeout=10000
-    )
-    expect(page.locator("label:has-text('Experiment Notes')").first).to_be_visible(
-        timeout=10000
-    )
-
+    expect(page.locator("label:has-text('Potentiostat Channel')").first).to_be_visible(timeout=10000)
+    expect(page.locator("label:has-text('Active Mass')").first).to_be_visible(timeout=10000)
+    expect(page.locator("label:has-text('Experiment Notes')").first).to_be_visible(timeout=10000)
 
 
 def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> None:
@@ -279,14 +254,10 @@ def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> No
     expect(modal).to_be_visible(timeout=10000)
     modal_box = modal.bounding_box()
     assert modal_box is not None
-    assert (
-        modal_box["height"] >= 500
-    ), f"Modal height was {modal_box['height']}, expected >= 500px"
+    assert modal_box["height"] >= 500, f"Modal height was {modal_box['height']}, expected >= 500px"
 
 
-def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(page: Page, app_server: str) -> None:
     """Verify Profiles tab renders plot and exports 100% vector SVG (<path> and no <image>)."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -318,9 +289,7 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(
     assert "<image" not in svg_content, "Exported SVG must NOT contain raster <image> elements"
 
 
-def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_quick_buttons_fit_and_toggles_styled(page: Page, app_server: str) -> None:
     """Verify shared toggles have distinct active and inactive styles with filled accent and checkmark."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -362,9 +331,7 @@ def test_visual_smoke_quick_buttons_fit_and_toggles_styled(
     assert "✓" not in (inactive_eval["beforeContent"] or "")
 
 
-def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(page: Page, app_server: str) -> None:
     """Verify dQ/dV plot renders in One plot mode and exports 100% vector SVG."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -385,7 +352,9 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     page.wait_for_timeout(1000)
 
     # Verify dQ/dV Plotly graph is rendered on screen with dQ/dV axis
-    expect(page.locator(".kabal-one-plot svg.main-svg text").filter(has_text="dQ/dV").first).to_be_visible(timeout=10000)
+    expect(page.locator(".kabal-one-plot svg.main-svg text").filter(has_text="dQ/dV").first).to_be_visible(
+        timeout=10000
+    )
     page.wait_for_timeout(500)
 
     # Verify Download SVG button is visible in always-visible Export section
@@ -404,9 +373,7 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(
     assert "<image" not in svg_content, "Exported dQ/dV SVG must NOT contain raster <image> elements"
 
 
-def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(page: Page, app_server: str) -> None:
     """Verify Capacity & CE plot renders in One plot mode and provides CSV export."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -434,9 +401,7 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(
     expect(csv_btn).to_be_visible(timeout=10000)
 
 
-def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(page: Page, app_server: str) -> None:
     """Verify toggling an experiment checkbox updates comparison chips without URL navigation."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -465,9 +430,7 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(
     assert page.url == initial_url, "Toggling an experiment must update reactively without navigation"
 
 
-def test_visual_smoke_collapsing_library_increases_plot_width(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_collapsing_library_increases_plot_width(page: Page, app_server: str) -> None:
     """Verify collapsing library keeps plot card height > 350px and canvas width expands."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -525,13 +488,12 @@ def test_visual_smoke_collapsing_library_increases_plot_width(
     assert restored_box["height"] >= 350, f"Restored plot card height {restored_box['height']} < 350 px"
     restored_canvas_box = canvas.bounding_box()
     assert restored_canvas_box is not None
-    assert restored_canvas_box["width"] < new_canvas_box["width"], "Expected canvas container to shrink back after expanding library"
+    assert restored_canvas_box["width"] < new_canvas_box["width"], (
+        "Expected canvas container to shrink back after expanding library"
+    )
 
 
-
-def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(page: Page, app_server: str) -> None:
     """Verify Experiment mode renders summary card, shared controls, and all 3 plots together."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
@@ -557,9 +519,7 @@ def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(
     assert len(plots) >= 3, f"Expected at least 3 plots in 3-plot grid, found {len(plots)}"
 
 
-def test_visual_smoke_experiment_mode_expand_and_restore(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_experiment_mode_expand_and_restore(page: Page, app_server: str) -> None:
     """Verify clicking Expand switches to fullscreen overlay and Close restores normal view."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -589,9 +549,7 @@ def test_visual_smoke_experiment_mode_expand_and_restore(
     expect(page.locator(".kabal-plot-card").first).to_be_visible(timeout=10000)
 
 
-def test_visual_smoke_cycle_table_modal_shows_visible_rows(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_cycle_table_modal_shows_visible_rows(page: Page, app_server: str) -> None:
     """Verify 'View cycle table' button opens modal with visible Tabulator rows."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
@@ -622,9 +580,7 @@ def test_visual_smoke_cycle_table_modal_shows_visible_rows(
     page.wait_for_timeout(300)
 
 
-def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(page: Page, app_server: str) -> None:
     """Verify that clicking 'Edit experiment info' opens a side sheet (~520px wide) with no horizontal overflow."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
@@ -673,9 +629,7 @@ def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(
     page.wait_for_timeout(300)
 
 
-def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_plot_bounding_box_constant_across_regenerations(page: Page, app_server: str) -> None:
     """Verify plot aspect ratio is 4/3 +- 5%, constant across 5 unit toggles, and fully inside card across views."""
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
@@ -704,7 +658,9 @@ def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
     assert initial_card_box is not None, "Card missing bounding box"
 
     exp_ratio = initial_plot_box["width"] / initial_plot_box["height"]
-    print(f"\n[MEASURED RATIO] Experiment plot: {exp_ratio:.4f} (w={initial_plot_box['width']:.1f}, h={initial_plot_box['height']:.1f})")
+    print(
+        f"\n[MEASURED RATIO] Experiment plot: {exp_ratio:.4f} (w={initial_plot_box['width']:.1f}, h={initial_plot_box['height']:.1f})"
+    )
     assert abs(exp_ratio - (4.0 / 3.0)) / (4.0 / 3.0) <= 0.05, (
         f"Experiment plot aspect ratio {exp_ratio:.3f} outside 4/3 ± 5% (w={initial_plot_box['width']}, h={initial_plot_box['height']})"
     )
@@ -746,9 +702,13 @@ def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
 
         # Plot sits fully inside its card
         assert current_plot_box["y"] >= current_card_box["y"] - 2
-        assert current_plot_box["y"] + current_plot_box["height"] <= current_card_box["y"] + current_card_box["height"] + 2
+        assert (
+            current_plot_box["y"] + current_plot_box["height"] <= current_card_box["y"] + current_card_box["height"] + 2
+        )
         assert current_plot_box["x"] >= current_card_box["x"] - 2
-        assert current_plot_box["x"] + current_plot_box["width"] <= current_card_box["x"] + current_card_box["width"] + 2
+        assert (
+            current_plot_box["x"] + current_plot_box["width"] <= current_card_box["x"] + current_card_box["width"] + 2
+        )
 
     # 2. Compare One plot (Compare is one plot area)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
@@ -768,7 +728,9 @@ def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
     assert one_card_box is not None, "One plot card missing bounding box"
 
     one_ratio = one_plot_box["width"] / one_plot_box["height"]
-    print(f"[MEASURED RATIO] One plot: {one_ratio:.4f} (w={one_plot_box['width']:.1f}, h={one_plot_box['height']:.1f})\n")
+    print(
+        f"[MEASURED RATIO] One plot: {one_ratio:.4f} (w={one_plot_box['width']:.1f}, h={one_plot_box['height']:.1f})\n"
+    )
     assert abs(one_ratio - (4.0 / 3.0)) / (4.0 / 3.0) <= 0.05, (
         f"One plot aspect ratio {one_ratio:.3f} outside 4/3 ± 5% (w={one_plot_box['width']}, h={one_plot_box['height']})"
     )
@@ -781,9 +743,7 @@ def test_visual_smoke_plot_bounding_box_constant_across_regenerations(
     page.screenshot(path=str(screenshots_dir / "app_compare_one_plot.png"))
 
 
-def test_visual_smoke_direction_mode_selector_in_experiment_bar(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_direction_mode_selector_in_experiment_bar(page: Page, app_server: str) -> None:
     """Verify Experiment mode control bar contains Charge / Discharge / Both selector and switches modes."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
@@ -818,7 +778,8 @@ def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
     # Collect files to import (prefer local_mpr if present, else mpr_settings)
     if LOCAL_MPR_DIR.exists():
         files = [
-            f for f in LOCAL_MPR_DIR.rglob("*.*")
+            f
+            for f in LOCAL_MPR_DIR.rglob("*.*")
             if f.is_file() and f.suffix.lower() in (".mpr", ".mpt", ".txt", ".csv")
         ]
     else:
@@ -848,7 +809,10 @@ def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
 
     console_errors: list[str] = []
     page_errors: list[str] = []
-    page.on("console", lambda msg: console_errors.append(f"[{msg.type}] {msg.text}") if msg.type in ("error", "warning") else None)
+    page.on(
+        "console",
+        lambda msg: console_errors.append(f"[{msg.type}] {msg.text}") if msg.type in ("error", "warning") else None,
+    )
     page.on("pageerror", lambda err: page_errors.append(str(err)))
 
     try:
@@ -865,8 +829,10 @@ def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
         page.wait_for_selector("button:has-text('Import Files...')", timeout=10000)
         files_btn = page.locator("button:has-text('Import Files...')").first
 
-        with patch("kabal.ui.app.ask_import_files", return_value=exp_files), \
-             patch("kabal.ui.dialogs.ask_import_files", return_value=exp_files):
+        with (
+            patch("kabal.ui.app.ask_import_files", return_value=exp_files),
+            patch("kabal.ui.dialogs.ask_import_files", return_value=exp_files),
+        ):
             files_btn.click()
 
         # Wait for review modal to render
@@ -911,7 +877,12 @@ def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
         assert diag["bodyHeight"] > 200, f"Body collapsed! Computed body height: {diag['bodyHeight']} px"
 
         # 2. Text "Proposed experiment" or experiment label is visible with non-zero bounding box
-        exp_label_loc = page.locator("text=Proposed Experiment").or_(page.locator("text=Proposed experiment")).or_(page.locator(".bk-Card")).first
+        exp_label_loc = (
+            page.locator("text=Proposed Experiment")
+            .or_(page.locator("text=Proposed experiment"))
+            .or_(page.locator(".bk-Card"))
+            .first
+        )
         expect(exp_label_loc).to_be_visible(timeout=5000)
         label_box = exp_label_loc.bounding_box()
         assert label_box is not None and label_box["width"] > 0 and label_box["height"] > 0
@@ -928,7 +899,9 @@ def test_visual_import_dialog_layout(page: Page, tmp_path: Path) -> None:
 
         # 4. Exactly one scroll container in dialog
         # Check that the body is scrollable (overflow-y: auto)
-        body_overflow = page.locator(".kabal-import-dialog-body").first.evaluate("el => window.getComputedStyle(el).overflowY")
+        body_overflow = page.locator(".kabal-import-dialog-body").first.evaluate(
+            "el => window.getComputedStyle(el).overflowY"
+        )
         assert body_overflow in ("auto", "scroll"), f"Body must be scrollable, got {body_overflow}"
 
         # 5. Footer at bottom of modal
@@ -1106,9 +1079,7 @@ def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: st
     assert clickable_ctrl is True, "Control button must be unblocked and clickable after task finishes"
 
 
-def test_visual_smoke_busy_sequence_select_units_compare(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_busy_sequence_select_units_compare(page: Page, app_server: str) -> None:
     """Verify busy overlay lifecycle, non-blocking completion, and plot data updates across:
     sequence: select A -> units mAh/g -> select B -> select A -> add B to Compare -> remove B.
     After EACH step assert:
@@ -1283,9 +1254,7 @@ def test_visual_smoke_busy_sequence_select_units_compare(
     run_and_assert_busy_step(_step6_action, _step6_verify, "6. Remove Exp B (ZQ3) from Compare")
 
 
-def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(page: Page, app_server: str) -> None:
     """Test (d): Expand = full screen: largest 4:3 area fitting viewport, side panel controls, Esc returns."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -1325,7 +1294,9 @@ def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(
     panel_box = side_panel.bounding_box()
     assert close_box is not None and panel_box is not None
     assert close_box["x"] >= panel_box["x"] - 2, "Close button is to the left of panel"
-    assert close_box["x"] + close_box["width"] <= panel_box["x"] + panel_box["width"] + 2, "Close button extends outside side panel"
+    assert close_box["x"] + close_box["width"] <= panel_box["x"] + panel_box["width"] + 2, (
+        "Close button extends outside side panel"
+    )
 
     expect(side_panel.locator("text=Cycles").first).to_be_visible(timeout=5000)
     expect(side_panel.locator("text=Direction").first).to_be_visible(timeout=5000)
@@ -1347,7 +1318,9 @@ def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(
     ratio = box["width"] / box["height"]
     target_ratio = 4.0 / 3.0
     rel_diff = abs(ratio - target_ratio) / target_ratio
-    assert rel_diff <= 0.02, f"Aspect ratio {ratio:.4f} not within ±2% of 4:3 ({target_ratio:.4f}), rel_diff={rel_diff:.4f}"
+    assert rel_diff <= 0.02, (
+        f"Aspect ratio {ratio:.4f} not within ±2% of 4:3 ({target_ratio:.4f}), rel_diff={rel_diff:.4f}"
+    )
 
     # 5. Change cycle with the panel stepper -> plot changes
     side_panel.locator("button:has-text('One')").first.click()
@@ -1383,9 +1356,7 @@ def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(
     assert not page.evaluate("() => document.body.classList.contains('kabal-busy')")
 
 
-def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(page: Page, app_server: str) -> None:
     """Verify card header layout at 1280x800 and 1920x1080:
 
     - No two buttons/toggles overlap (bounding boxes).
@@ -1443,7 +1414,8 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
             page.wait_for_timeout(200)
             btn_handle = expand_btn.element_handle()
             assert btn_handle is not None
-            diag = page.evaluate("""btn => {
+            diag = page.evaluate(
+                """btn => {
                 const rect = btn.getBoundingClientRect();
                 const cx = rect.left + rect.width / 2;
                 const cy = rect.top + rect.height / 2;
@@ -1475,7 +1447,9 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
                     topOuter: topEl ? topEl.outerHTML.slice(0, 200) : null,
                     btnOuter: btn.outerHTML.slice(0, 150)
                 };
-            }""", btn_handle)
+            }""",
+                btn_handle,
+            )
             assert diag["ok"], f"Expand button in card {i} is covered by another element at {width}x{height}: {diag}"
 
         # 4. Assert no two buttons/toggles overlap (bounding boxes)
@@ -1527,9 +1501,7 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(
         assert len(overlaps) == 0, f"Found overlapping buttons/toggles at {width}x{height}: {overlaps}"
 
 
-def test_visual_smoke_compare_layout_and_sizing(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_compare_layout_and_sizing(page: Page, app_server: str) -> None:
     """Verify Compare view sizing and layout at 1920x1080 and 1280x800:
     - The side panel with the controls and the plot area sit side by side.
     - One plot 4:3 ±3 % fits without page scroll.
@@ -1561,7 +1533,9 @@ def test_visual_smoke_compare_layout_and_sizing(
         panel_box = page.locator(".kabal-compare-controls-card").first.bounding_box()
         region_box = page.locator(".kabal-plots-region").first.bounding_box()
         assert panel_box is not None and region_box is not None
-        assert panel_box["x"] + panel_box["width"] <= region_box["x"] + 2, f"Side panel overlaps the plot area at {width}x{height}"
+        assert panel_box["x"] + panel_box["width"] <= region_box["x"] + 2, (
+            f"Side panel overlaps the plot area at {width}x{height}"
+        )
         assert region_box["x"] + region_box["width"] <= width + 2
 
         # 2. One plot: Verify plot uses available space at 4:3 ±2 % without page scroll
@@ -1590,9 +1564,7 @@ def test_visual_smoke_compare_layout_and_sizing(
             assert has_scroll, f"One plot extends beyond viewport but plots region cannot scroll at {width}x{height}"
 
 
-def test_visual_smoke_view_switching_and_plot_resizing(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_view_switching_and_plot_resizing(page: Page, app_server: str) -> None:
     """Verify sequence:
     Experiment -> Compare -> Experiment -> Compare -> dQ/dV -> Profile
     After EACH step:
@@ -1615,8 +1587,6 @@ def test_visual_smoke_view_switching_and_plot_resizing(
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-
-
     def verify_step(expected_mode: str, expected_layout: str = "One plot") -> None:
         page.wait_for_timeout(500)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -1624,12 +1594,18 @@ def test_visual_smoke_view_switching_and_plot_resizing(
         # 1. Exactly one view in DOM and controls strip visible
         if expected_mode == "Experiment":
             assert page.locator(".kabal-exp-main-container").count() == 1, "Expected kabal-exp-main-container in DOM"
-            assert page.locator(".kabal-compare-main-container").count() == 0, "kabal-compare-main-container should not be in DOM"
+            assert page.locator(".kabal-compare-main-container").count() == 0, (
+                "kabal-compare-main-container should not be in DOM"
+            )
             controls = page.locator(".kabal-exp-controls-bar")
             expect(controls).to_be_visible()
         else:
-            assert page.locator(".kabal-compare-main-container").count() == 1, "Expected kabal-compare-main-container in DOM"
-            assert page.locator(".kabal-exp-main-container").count() == 0, "kabal-exp-main-container should not be in DOM"
+            assert page.locator(".kabal-compare-main-container").count() == 1, (
+                "Expected kabal-compare-main-container in DOM"
+            )
+            assert page.locator(".kabal-exp-main-container").count() == 0, (
+                "kabal-exp-main-container should not be in DOM"
+            )
             controls = page.locator(".kabal-compare-controls-card")
             expect(controls).to_be_visible()
 
@@ -1678,7 +1654,9 @@ def test_visual_smoke_view_switching_and_plot_resizing(
         }""")
         assert len(plot_checks) > 0, f"No visible plots found in {expected_mode} ({expected_layout})"
         for chk in plot_checks:
-            assert chk["fillRatio"] >= 0.90, f"Plot fill ratio {chk['fillRatio']:.3f} < 0.90 (svgW={chk['svgW']}, cardBodyW={chk['cardBodyW']}) in {expected_mode} ({expected_layout})"
+            assert chk["fillRatio"] >= 0.90, (
+                f"Plot fill ratio {chk['fillRatio']:.3f} < 0.90 (svgW={chk['svgW']}, cardBodyW={chk['cardBodyW']}) in {expected_mode} ({expected_layout})"
+            )
 
         # 3. Axis titles are fully visible
         title_checks = page.evaluate("""() => {
@@ -1799,14 +1777,16 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
             target_ratio = 4.0 / 3.0
             diff = abs(plot_ratio - target_ratio) / target_ratio
             assert diff <= 0.03, (
-                f"Experiment plot {i} aspect ratio {plot_ratio:.3f} deviates by {diff*100:.1f}% from 4:3 at {width}x{height}"
+                f"Experiment plot {i} aspect ratio {plot_ratio:.3f} deviates by {diff * 100:.1f}% from 4:3 at {width}x{height}"
             )
 
         # Wheel over plot center increases scrollTop and keeps axis ranges
         first_plot = page.locator(".kabal-plot-card .js-plotly-plot").first
         expect(first_plot).to_be_visible()
         first_plot.hover()
-        init_ranges = first_plot.evaluate("gd => ({ x: gd._fullLayout.xaxis.range.slice(), y: gd._fullLayout.yaxis.range.slice() })")
+        init_ranges = first_plot.evaluate(
+            "gd => ({ x: gd._fullLayout.xaxis.range.slice(), y: gd._fullLayout.yaxis.range.slice() })"
+        )
         plots_region = page.locator(".kabal-plots-region").first
         init_scroll = plots_region.evaluate("el => el.scrollTop")
         page.mouse.wheel(0, 300)
@@ -1815,7 +1795,9 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
         assert new_scroll > init_scroll, (
             f"Wheel over plot center did not increase scrollTop: init={init_scroll}, new={new_scroll} at {width}x{height}"
         )
-        new_ranges = first_plot.evaluate("gd => ({ x: gd._fullLayout.xaxis.range.slice(), y: gd._fullLayout.yaxis.range.slice() })")
+        new_ranges = first_plot.evaluate(
+            "gd => ({ x: gd._fullLayout.xaxis.range.slice(), y: gd._fullLayout.yaxis.range.slice() })"
+        )
         assert new_ranges["x"] == init_ranges["x"], "Plot x axis range changed on wheel"
         assert new_ranges["y"] == init_ranges["y"], "Plot y axis range changed on wheel"
 
@@ -1923,7 +1905,8 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
                 continue
             cx = box["x"] + box["width"] / 2
             cy = box["y"] + box["height"] / 2
-            covered_info = page.evaluate("""([cx, cy]) => {
+            covered_info = page.evaluate(
+                """([cx, cy]) => {
                 function deepElementFromPoint(x, y) {
                     let el = document.elementFromPoint(x, y);
                     while (el && el.shadowRoot) {
@@ -1938,11 +1921,15 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
                 const isOverlay = el.closest('.kabal-one-plot-export-bar') !== null || el.closest('.kabal-controls-card') !== null;
                 const isPlotOrTick = el.closest('.js-plotly-plot') !== null || ['text', 'tspan', 'svg', 'g', 'rect'].includes(el.tagName.toLowerCase());
                 return { covered: isOverlay || !isPlotOrTick, tag: el.tagName, cls: el.className };
-            }""", [cx, cy])
+            }""",
+                [cx, cy],
+            )
             if covered_info["covered"]:  # keep what the browser showed: the evidence for a failing check
                 Path("test-artifacts").mkdir(exist_ok=True)
                 page.screenshot(path="test-artifacts/compare_tick_covered_failure.png")
-            assert not covered_info["covered"], f"Tick {i} at ({cx}, {cy}) is covered by {covered_info['tag']}.{covered_info['cls']} at {width}x{height}"
+            assert not covered_info["covered"], (
+                f"Tick {i} at ({cx}, {cy}) is covered by {covered_info['tag']}.{covered_info['cls']} at {width}x{height}"
+            )
 
         # Scroll check if content exceeds viewport
         comp_plots_region = page.locator(".kabal-plots-region").first
@@ -1959,9 +1946,7 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
 
 
 @pytest.mark.visual
-def test_visual_smoke_compare_one_plot_with_one_and_three_experiments(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_compare_one_plot_with_one_and_three_experiments(page: Page, app_server: str) -> None:
     """Verify the Compare plot with 1 and 3 experiments at 1903x960 and 1280x720: the plot is 4:3 ±3 %, the side panel and
     the plot area do not overlap and the page does not scroll sideways."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
@@ -2001,17 +1986,21 @@ def test_visual_smoke_compare_one_plot_with_one_and_three_experiments(
             panel_box = page.locator(".kabal-compare-controls-card").first.bounding_box()
             wrapper_box = page.locator(".kabal-one-plot-wrapper").first.bounding_box()
             assert panel_box is not None and wrapper_box is not None
-            assert panel_box["x"] + panel_box["width"] <= wrapper_box["x"] + 2, f"Side panel overlaps the plot at {width}x{height}, {n_exp} exps"
+            assert panel_box["x"] + panel_box["width"] <= wrapper_box["x"] + 2, (
+                f"Side panel overlaps the plot at {width}x{height}, {n_exp} exps"
+            )
             assert wrapper_box["x"] + wrapper_box["width"] <= width + 2
             ratio = wrapper_box["width"] / wrapper_box["height"]
-            assert abs(ratio - 4.0 / 3.0) / (4.0 / 3.0) <= 0.03, f"One plot ratio {ratio:.3f} at {width}x{height} with {n_exp} exps"
-            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), f"Horizontal page scroll at {width}x{height}"
+            assert abs(ratio - 4.0 / 3.0) / (4.0 / 3.0) <= 0.03, (
+                f"One plot ratio {ratio:.3f} at {width}x{height} with {n_exp} exps"
+            )
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), (
+                f"Horizontal page scroll at {width}x{height}"
+            )
 
 
 @pytest.mark.visual
-def test_visual_smoke_auto_legend_placement(
-    page: Page, app_server: str
-) -> None:
+def test_visual_smoke_auto_legend_placement(page: Page, app_server: str) -> None:
     """Verify that auto legend placement prevents legends from covering curves
     and tick labels in Experiment and Compare One plot."""
     visual_wait.install(page)
@@ -2167,10 +2156,7 @@ def test_visual_smoke_auto_legend_placement(
         assert len(issues_one) == 0, f"Legend overlaps found in Compare One plot ({label}): {issues_one}"
 
 
-
-def test_visual_compare_selection_sync_and_toggle_fit(
-    page: Page, app_server: str
-) -> None:
+def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: str) -> None:
     """Verify selection sync, checkbox visibility only in Compare, clear on leave, and the side panel fit."""
     page.set_viewport_size({"width": 1903, "height": 960})
     page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
@@ -2260,20 +2246,17 @@ def test_visual_compare_selection_sync_and_toggle_fit(
     assert box["x"] >= 0 and box["x"] + box["width"] <= 1903
     visual_wait.open_plot_card(page)  # the plot card starts folded
     bar_box = page.locator(".kabal-compare-controls-card .kabal-compare-plot-buttons").first.bounding_box()
-    assert bar_box is not None and bar_box["x"] + bar_box["width"] <= box["x"] + box["width"] + 1, "Controls overflow the side panel"
+    assert bar_box is not None and bar_box["x"] + bar_box["width"] <= box["x"] + box["width"] + 1, (
+        "Controls overflow the side panel"
+    )
 
 
-def test_visual_compact_then_switch_experiments_no_error_toast(
-    page: Page, tmp_path: Path
-) -> None:
+def test_visual_compact_then_switch_experiments_no_error_toast(page: Page, tmp_path: Path) -> None:
     """Verify that compacting project and switching experiments produces no error toast."""
     db_file = tmp_path / "compact_smoke_test.batdb"
     db = ProjectDatabase.create_new(db_file)
     service = ImportService(db)
-    f_ses = (
-        DATA_DIR
-        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
-    )
+    f_ses = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
     f_jj3 = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
     files_to_import = [f_ses]
     if f_jj3.exists():
@@ -2362,8 +2345,12 @@ def _wait_for_annotations(page: Page, plot: Any, timeout_ms: int = 10000) -> Non
         " title: gd.layout.title ? gd.layout.title.text : null, xr: gd._fullLayout.xaxis.range})"
     )
     selects = page.locator(".kabal-eis-ws-side select").evaluate_all("els => els.map(e => e.value)")
-    card_ann = page.locator(".kabal-eis-card .js-plotly-plot").first.evaluate("gd => ((gd.layout && gd.layout.annotations) || []).length")
-    raise AssertionError(f"no figure annotations after {timeout_ms} ms: {facts}; workspace selects={selects}; card annotations={card_ann}")
+    card_ann = page.locator(".kabal-eis-card .js-plotly-plot").first.evaluate(
+        "gd => ((gd.layout && gd.layout.annotations) || []).length"
+    )
+    raise AssertionError(
+        f"no figure annotations after {timeout_ms} ms: {facts}; workspace selects={selects}; card annotations={card_ann}"
+    )
 
 
 _ZOOM_JS = """gd => { const xa = gd._fullLayout.xaxis, ya = gd._fullLayout.yaxis;
@@ -2452,11 +2439,13 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         w_arr = 2 * math.pi * f_arr
         c_dl = 1e-5
         z_complex = r_ohm + r_ct / (1.0 + 1j * w_arr * r_ct * c_dl)
-        df_pts = pd.DataFrame({
-            "freq_Hz": f_arr,
-            "z_re_Ohm": np.real(z_complex),
-            "minus_z_im_Ohm": -np.imag(z_complex),
-        })
+        df_pts = pd.DataFrame(
+            {
+                "freq_Hz": f_arr,
+                "z_re_Ohm": np.real(z_complex),
+                "minus_z_im_Ohm": -np.imag(z_complex),
+            }
+        )
         spec = EISSpectrum(
             spectrum_id=f"spec_{exp_id}_1",
             dataset_id=ds_id,
@@ -2517,7 +2506,9 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         # Verify square wrapper (1:1 aspect ratio) for Nyquist plot
         wrapper_loc = page.locator(".kabal-eis-card .kabal-eis-wrapper").first
         expect(wrapper_loc).to_be_visible(timeout=5000)
-        wrapper_dims = wrapper_loc.evaluate("el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; }")
+        wrapper_dims = wrapper_loc.evaluate(
+            "el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; }"
+        )
         assert abs(wrapper_dims["w"] - wrapper_dims["h"]) <= 4.0, (
             f"Nyquist wrapper not square: width={wrapper_dims['w']}px, height={wrapper_dims['h']}px"
         )
@@ -2572,15 +2563,21 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         assert aspect_info["scaleanchor"] == "x", f"Expected scaleanchor='x', got {aspect_info['scaleanchor']}"
         assert aspect_info["scaleratio"] == 1, f"Expected scaleratio=1, got {aspect_info['scaleratio']}"
         assert 0.99 <= aspect_info["ratio"] <= 1.01, f"Nyquist pixel ratio not 1:1: {aspect_info['ratio']}"
-        assert aspect_info["outsideCount"] == 0, f"Found trace points outside axis ranges with Equal axes ON: {aspect_info['outsidePoints']}"
+        assert aspect_info["outsideCount"] == 0, (
+            f"Found trace points outside axis ranges with Equal axes ON: {aspect_info['outsidePoints']}"
+        )
 
         # Expectations come from the imported data itself (all spectra of the experiment)
         if data_stats["min_x"] < 0.0:
-            assert aspect_info["xMin"] <= 0.0, f"Expected xMin <= 0 for {tag} with negative Z', got {aspect_info['xMin']}"
+            assert aspect_info["xMin"] <= 0.0, (
+                f"Expected xMin <= 0 for {tag} with negative Z', got {aspect_info['xMin']}"
+            )
         else:
             assert aspect_info["xMin"] >= -1e-4, f"X axis does not start at 0: {aspect_info['xMin']}"
         if data_stats["min_y"] < 0.0:
-            assert aspect_info["yMin"] <= 0.0, f"Expected yMin <= 0 for {tag} with negative -Z'', got {aspect_info['yMin']}"
+            assert aspect_info["yMin"] <= 0.0, (
+                f"Expected yMin <= 0 for {tag} with negative -Z'', got {aspect_info['yMin']}"
+            )
         else:
             assert aspect_info["yMin"] >= -1e-4, f"Y axis does not start at 0: {aspect_info['yMin']}"
         # The whole data range is covered (the -Z'' peak is not clipped)
@@ -2608,7 +2605,9 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
         # one state: the normal card (Nyquist) follows the workspace switch
-        _wait_until(page, lambda: card_plot.evaluate("gd => !gd.layout.yaxis.scaleanchor"), "card Nyquist without 1:1 anchor")
+        _wait_until(
+            page, lambda: card_plot.evaluate("gd => !gd.layout.yaxis.scaleanchor"), "card Nyquist without 1:1 anchor"
+        )
 
         aspect_info_off = plot_loc.evaluate(
             """(gd) => {
@@ -2646,13 +2645,17 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
                 };
             }"""
         )
-        assert aspect_info_off["outsideCount"] == 0, f"Trace points outside axis ranges with Equal axes OFF: {aspect_info_off['outsidePoints']}"
+        assert aspect_info_off["outsideCount"] == 0, (
+            f"Trace points outside axis ranges with Equal axes OFF: {aspect_info_off['outsidePoints']}"
+        )
 
         # Toggle Equal axes back ON
         equal_axes_chk.check()
         page.wait_for_timeout(300)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
-        _wait_until(page, lambda: card_plot.evaluate("gd => gd.layout.yaxis.scaleanchor") == "x", "card Nyquist 1:1 again")
+        _wait_until(
+            page, lambda: card_plot.evaluate("gd => gd.layout.yaxis.scaleanchor") == "x", "card Nyquist 1:1 again"
+        )
 
         # Test Exclude Z' < 0 toggle if the imported data reaches Z' < 0
         if has_negative_z_re:
@@ -2671,7 +2674,9 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         # Default frequency marker mode is None
-        default_ann_count = plot_loc.evaluate("(gd) => (gd.layout && gd.layout.annotations) ? gd.layout.annotations.length : 0")
+        default_ann_count = plot_loc.evaluate(
+            "(gd) => (gd.layout && gd.layout.annotations) ? gd.layout.annotations.length : 0"
+        )
         assert default_ann_count == 0, f"Expected 0 markers by default (None), got {default_ann_count}"
 
         # Switch frequency markers to "Semicircle tops" and label on "All shown spectra"
@@ -2726,7 +2731,9 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
             }"""
         )
         assert marker_info["annCount"] > 0, f"Expected semicircle tops annotations, got {marker_info}"
-        assert marker_info["overlapCount"] == 0, f"Found overlapping label bounding boxes: {marker_info['overlappingPairs']}"
+        assert marker_info["overlapCount"] == 0, (
+            f"Found overlapping label bounding boxes: {marker_info['overlappingPairs']}"
+        )
         assert marker_info["allInside"] is True, f"Frequency markers outside plot bounds: {marker_info}"
 
         # Save screenshot of Nyquist plot (all spectra, semicircle tops) to test-artifacts/eis_<tag>_all.png
@@ -2745,8 +2752,11 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
         # the rendered x range ends at Max Z' with 1:1 pixel aspect (both ranges are computed from the measured plot area)
         _wait_until(
-            page, lambda: _zoom_ok(plot_loc, 600.0), "workspace plot zoomed to Max Z' = 600 at 1:1",
-            timeout_ms=15000, diag=lambda: plot_loc.evaluate(_ZOOM_JS),
+            page,
+            lambda: _zoom_ok(plot_loc, 600.0),
+            "workspace plot zoomed to Max Z' = 600 at 1:1",
+            timeout_ms=15000,
+            diag=lambda: plot_loc.evaluate(_ZOOM_JS),
         )
 
         # Toggle Real-Size Switch in the workspace
@@ -2766,8 +2776,11 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         expect(page.locator(".kabal-fullscreen-overlay")).to_have_count(0)
         # the normal card follows: same zoom, 1:1 for its own plot-area size
         _wait_until(
-            page, lambda: _zoom_ok(card_plot, 600.0), "card plot zoomed to Max Z' = 600 at 1:1",
-            timeout_ms=15000, diag=lambda: card_plot.evaluate(_ZOOM_JS),
+            page,
+            lambda: _zoom_ok(card_plot, 600.0),
+            "card plot zoomed to Max Z' = 600 at 1:1",
+            timeout_ms=15000,
+            diag=lambda: card_plot.evaluate(_ZOOM_JS),
         )
         page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
         page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot", timeout=10000)
@@ -2831,23 +2844,3 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
             server.stop()
             if hasattr(server, "join"):
                 server.join(timeout=3.0)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -90,6 +90,7 @@ def drt_server(tmp_path: Path) -> Generator[str, None, None]:
             if hasattr(server, "join"):
                 server.join(timeout=3.0)
 
+
 def _deep_text(locator: Any) -> str:
     """Visible text of an element including its shadow-DOM descendants."""
     return str(
@@ -167,7 +168,6 @@ _FIG_JS = """(gd) => {
 }"""
 
 
-
 def _see(scope: Any, text: str, exact: bool = False) -> None:
     """The text is rendered AND visible (Playwright pierces shadow DOM and checks visibility)."""
     expect(scope.get_by_text(text, exact=exact).first).to_be_visible()
@@ -240,7 +240,9 @@ def _inside(inner: dict[str, float], outer: dict[str, float], what: str) -> None
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1903, 960)])
-def test_visual_normal_card_shows_only_nyquist_and_status_line(page: Page, drt_server: str, size: tuple[int, int]) -> None:
+def test_visual_normal_card_shows_only_nyquist_and_status_line(
+    page: Page, drt_server: str, size: tuple[int, int]
+) -> None:
     """Normal EIS card: Nyquist only, minimal controls on one row, one status line; no DRT card in the grid."""
     page.set_viewport_size({"width": size[0], "height": size[1]})
     _open_experiment(page, drt_server)
@@ -251,16 +253,24 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(page: Page, drt_s
     # Nyquist only: 1:1 anchored axes and no plot-type buttons / options / DRT controls
     assert card.locator(".js-plotly-plot").first.evaluate("gd => gd.layout.yaxis.scaleanchor") == "x"
     for absent in ("Bode", "Options", "Compute DRT", "Lin-KK options", "Equal axes", "Save defaults"):
-        assert card.locator(f"button:has-text('{absent}')").count() == 0, f"unexpected control {absent!r} in the normal card"
+        assert card.locator(f"button:has-text('{absent}')").count() == 0, (
+            f"unexpected control {absent!r} in the normal card"
+        )
         _not_see(card, absent, exact=False)
 
     # Phase 9b.3: the card has no spectrum selector of its own; the first row is what it shows (it follows Cycles /
     # Direction) on the left and Expand on the right
     for gone in ("All", "One", "Pick..."):
-        assert card.locator(f"button:has-text('{gone}')").count() == 0, f"the card must not have its own {gone!r} selector"
+        assert card.locator(f"button:has-text('{gone}')").count() == 0, (
+            f"the card must not have its own {gone!r} selector"
+        )
     sel_label = card.locator(".kabal-eis-card-selection").first
     expect(sel_label).to_be_visible()
-    sel_text = str(sel_label.evaluate("e => Array.from((e.shadowRoot || e).children).filter(c => !['STYLE', 'LINK'].includes(c.tagName)).map(c => c.textContent || '').join('').trim()"))
+    sel_text = str(
+        sel_label.evaluate(
+            "e => Array.from((e.shadowRoot || e).children).filter(c => !['STYLE', 'LINK'].includes(c.tagName)).map(c => c.textContent || '').join('').trim()"
+        )
+    )
     assert "spectra" in sel_text and "all cycles" in sel_text, sel_text
     wanted = ["Expand"]
     boxes = {text: card.locator(f"button:has-text('{text}')").first.bounding_box() for text in wanted}
@@ -268,7 +278,9 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(page: Page, drt_s
     assert all(b is not None for b in boxes.values()), boxes
     ref = boxes["status"]
     for name, b in boxes.items():
-        assert b["y"] < ref["y"] + ref["height"] and b["y"] + b["height"] > ref["y"], f"{name} is not on the first row at {size}: {boxes}"
+        assert b["y"] < ref["y"] + ref["height"] and b["y"] + b["height"] > ref["y"], (
+            f"{name} is not on the first row at {size}: {boxes}"
+        )
     assert boxes["status"]["x"] < boxes["Expand"]["x"], f"unexpected control order {boxes}"
     cb = card.bounding_box()
     assert cb is not None
@@ -302,7 +314,9 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(page: Page, drt_s
     card.screenshot(path=str(ARTIFACTS / f"eis_card_normal_{size[0]}.png"))
 
 
-def test_visual_status_links_open_the_right_tab_esc_closes_and_last_tab_is_remembered(page: Page, drt_server: str) -> None:
+def test_visual_status_links_open_the_right_tab_esc_closes_and_last_tab_is_remembered(
+    page: Page, drt_server: str
+) -> None:
     """Clicking KK / DRT in the status line opens the workspace on that tab; Esc closes; Expand reopens the last tab."""
     page.set_viewport_size({"width": 1903, "height": 960})
     _open_experiment(page, drt_server)
@@ -335,12 +349,33 @@ def test_visual_status_links_open_the_right_tab_esc_closes_and_last_tab_is_remem
 
 
 #: controls (visible text) that must be present and inside the side panel, per tab; the first group is shared by every tab
-_SHARED_CONTROLS = ["Filter", "One", "Pick...", "Lin-KK threshold", "0.5 %", "1 %", "Custom", "Exclude KK-flagged points", "Area", "Real-size"]
+_SHARED_CONTROLS = [
+    "Filter",
+    "One",
+    "Pick...",
+    "Lin-KK threshold",
+    "0.5 %",
+    "1 %",
+    "Custom",
+    "Exclude KK-flagged points",
+    "Area",
+    "Real-size",
+]
 _TAB_CONTROLS = {
     "Nyquist": ["Nyquist options", "Equal axes", "Exclude Z", "Max Z", "Markers", "Save defaults"],
     "Bode": ["Bode options", "No extra options"],
     "KK": ["Lin-KK options", "Fit type", "Series C0", "Auto", "Series C0 decision", "phase ratio", "points pass"],
-    "DRT": ["Compute DRT", "Method", "λ selection", "Sensitivity", "Peaks", "Lin-KK input", "points used", "view residuals", "DRT details"],
+    "DRT": [
+        "Compute DRT",
+        "Method",
+        "λ selection",
+        "Sensitivity",
+        "Peaks",
+        "Lin-KK input",
+        "points used",
+        "view residuals",
+        "DRT details",
+    ],
 }
 
 
@@ -363,7 +398,12 @@ def test_visual_workspace_tab_controls_inside_panel_plot_sizing_and_png_per_tab(
         # only this tab's section is shown
         for other in TAB_NAMES:
             if other != tab:
-                _not_see(side, f"{other} options" if other in ("Nyquist", "Bode") else {"KK": "Lin-KK options", "DRT": "DRT details"}[other])
+                _not_see(
+                    side,
+                    f"{other} options"
+                    if other in ("Nyquist", "Bode")
+                    else {"KK": "Lin-KK options", "DRT": "DRT details"}[other],
+                )
         for needle in _SHARED_CONTROLS + _TAB_CONTROLS[tab]:
             loc = side.get_by_text(needle, exact=False).first
             expect(loc).to_be_visible()
@@ -372,7 +412,9 @@ def test_visual_workspace_tab_controls_inside_panel_plot_sizing_and_png_per_tab(
             _inside(box, panel, f"{tab}: {needle!r}")
         # plot area: square, min(available width, available height), nothing scrolls
         m = page.evaluate(
-            "() => {" + _DEEP + """
+            "() => {"
+            + _DEEP
+            + """
   const w = deep(document, '.kabal-eis-ws-wrapper')[0]; const r = w.getBoundingClientRect();
   const area = deep(document, '.kabal-eis-ws-area')[0];
   return { vw: window.innerWidth, vh: window.innerHeight, w: r.width, h: r.height, left: r.left, right: r.right, bottom: r.bottom,
@@ -383,11 +425,19 @@ def test_visual_workspace_tab_controls_inside_panel_plot_sizing_and_png_per_tab(
         )
         side_len = min(m["vw"] - 360, m["vh"] - 92)
         assert abs(m["w"] - m["h"]) <= 3, f"{tab}: plot area not square at {size}: {m}"
-        assert m["w"] <= side_len + 2 and m["w"] >= 0.95 * side_len, f"{tab}: plot is not min(width, height)={side_len} at {size}: {m}"
-        assert m["right"] <= m["vw"] + 1 and m["bottom"] <= m["vh"] + 1, f"{tab}: plot outside the viewport at {size}: {m}"
+        assert m["w"] <= side_len + 2 and m["w"] >= 0.95 * side_len, (
+            f"{tab}: plot is not min(width, height)={side_len} at {size}: {m}"
+        )
+        assert m["right"] <= m["vw"] + 1 and m["bottom"] <= m["vh"] + 1, (
+            f"{tab}: plot outside the viewport at {size}: {m}"
+        )
         assert m["docW"] <= m["vw"] + 1 and m["docH"] <= m["vh"] + 1, f"{tab}: page scrolls at {size}: {m}"
-        assert m["areaScrollH"] is None or m["areaScrollH"] <= m["areaClientH"] + 1, f"{tab}: plot area scrolls vertically: {m}"
-        assert m["areaScrollW"] is None or m["areaScrollW"] <= m["areaClientW"] + 1, f"{tab}: plot area scrolls horizontally: {m}"
+        assert m["areaScrollH"] is None or m["areaScrollH"] <= m["areaClientH"] + 1, (
+            f"{tab}: plot area scrolls vertically: {m}"
+        )
+        assert m["areaScrollW"] is None or m["areaScrollW"] <= m["areaClientW"] + 1, (
+            f"{tab}: plot area scrolls horizontally: {m}"
+        )
         page.screenshot(path=str(ARTIFACTS / f"eis_ws_{tab.lower()}{suffix}.png"))
         assert (ARTIFACTS / f"eis_ws_{tab.lower()}{suffix}.png").exists()
     _close_with_escape(page)
@@ -418,7 +468,18 @@ def test_visual_kk_tab_residuals_summary_options_and_exclusion(page: Page, drt_s
     # options: threshold choices, exclusion toggle, fit type, series C0 with the Auto evidence, all inside the panel
     pb = side.bounding_box()
     assert pb is not None
-    for needle in ("0.5 %", "1 %", "2 %", "5 %", "Custom", "Exclude KK-flagged points", "Fit type", "Auto", "Series C0 decision", "phase ratio"):
+    for needle in (
+        "0.5 %",
+        "1 %",
+        "2 %",
+        "5 %",
+        "Custom",
+        "Exclude KK-flagged points",
+        "Fit type",
+        "Auto",
+        "Series C0 decision",
+        "phase ratio",
+    ):
         _see(side, needle)
         bb = side.get_by_text(needle, exact=False).first.bounding_box()
         assert bb is not None
@@ -452,7 +513,10 @@ def test_visual_drt_tab_peaks_top_axis_and_criterion(page: Page, drt_server: str
     _compute_drt(page)
     plot = _ws_plot(page)
     expect(plot).to_be_visible()
-    assert page.locator(".kabal-eis-status-drt button, .kabal-eis-card button:has-text('DRT:')").first.inner_text() == "DRT: computed (cached)"
+    assert (
+        page.locator(".kabal-eis-status-drt button, .kabal-eis-card button:has-text('DRT:')").first.inner_text()
+        == "DRT: computed (cached)"
+    )
 
     info = plot.evaluate(_FIG_JS)
     assert info["ytitle"] == "γ (Ω)" and "τ (s)" in info["xtitle"], info
@@ -506,7 +570,10 @@ def test_visual_drt_tab_peaks_top_axis_and_criterion(page: Page, drt_server: str
     page.screenshot(path=str(ARTIFACTS / "drt_expanded.png"))
     plot.screenshot(path=str(ARTIFACTS / "drt_card.png"))
     _close_with_escape(page)
-    assert page.locator(".kabal-eis-status-drt button, .kabal-eis-card button:has-text('DRT:')").first.inner_text() == "DRT: computed (cached)"
+    assert (
+        page.locator(".kabal-eis-status-drt button, .kabal-eis-card button:has-text('DRT:')").first.inner_text()
+        == "DRT: computed (cached)"
+    )
 
 
 def test_visual_compare_drt_overlay(page: Page, drt_server: str) -> None:
@@ -583,13 +650,17 @@ def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_ser
 
     visual_wait.compare_plot(page, "Nyquist")
     _wait_idle(page)
-    nyq_names = region.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').map(t => t.name)")
+    nyq_names = region.locator(".js-plotly-plot").first.evaluate(
+        "gd => gd.data.filter(t => t.mode === 'lines+markers').map(t => t.name)"
+    )
     visual_wait.compare_plot(page, "Bode")
     _wait_idle(page)
     bode = region.locator(".js-plotly-plot").first
     assert bode.evaluate("gd => !!gd._fullLayout.yaxis2"), "Bode must have |Z| and phase panels"
     bode_names = set(bode.evaluate("gd => gd.data.map(t => t.name).filter(Boolean)"))
-    assert nyq_names and set(nyq_names) <= bode_names, f"Bode does not show the Nyquist spectra: {nyq_names} vs {bode_names}"
+    assert nyq_names and set(nyq_names) <= bode_names, (
+        f"Bode does not show the Nyquist spectra: {nyq_names} vs {bode_names}"
+    )
 
     visual_wait.compare_plot(page, "DRT")
     _wait_idle(page)
@@ -603,7 +674,9 @@ def test_visual_compare_one_plot_offers_nyquist_bode_and_drt(page: Page, drt_ser
     plot = region.locator(".js-plotly-plot").first
     n_curves = plot.evaluate("gd => gd.data.filter(t => t.mode === 'lines').length")
     colors = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.mode === 'lines').map(t => t.line.color)))")
-    assert n_curves == len(nyq_names), f"DRT overlay must use the same spectra as Nyquist: {n_curves} vs {len(nyq_names)}"
+    assert n_curves == len(nyq_names), (
+        f"DRT overlay must use the same spectra as Nyquist: {n_curves} vs {len(nyq_names)}"
+    )
     assert len(colors) == 2, f"expected one colour per experiment, got {colors}"
     _see(card, f"median of {n_curves} optima")  # one lambda for every overlaid spectrum
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -628,7 +701,9 @@ def _wait_zoom(page: Page, plot: Any, max_z: float, what: str) -> dict[str, Any]
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1903, 960)])
-def test_visual_max_z_zoom_with_equal_axes_in_card_and_workspace(page: Page, drt_server: str, size: tuple[int, int]) -> None:
+def test_visual_max_z_zoom_with_equal_axes_in_card_and_workspace(
+    page: Page, drt_server: str, size: tuple[int, int]
+) -> None:
     """Max Z' zooms for real with Equal axes ON: x ends at Max Z' (+-1 %), 1:1 pixel aspect, also after a resize."""
     page.set_viewport_size({"width": size[0], "height": size[1]})
     _open_experiment(page, drt_server)
@@ -668,7 +743,9 @@ def test_visual_max_z_zoom_with_equal_axes_in_card_and_workspace(page: Page, drt
 
 def _card_layout(page: Page) -> dict[str, Any]:
     return page.evaluate(
-        "() => {" + _DEEP + """
+        "() => {"
+        + _DEEP
+        + """
   const region = deep(document, '.kabal-plots-region')[0];
   const card = deep(document, '.kabal-eis-card')[0];
   const wrap = within(card, '.kabal-eis-wrapper')[0]; const gd = within(card, '.js-plotly-plot')[0];
@@ -694,13 +771,19 @@ def _check_card_layout(page: Page, tag: str, size: tuple[int, int]) -> None:
     assert abs(m["w"] - m["h"]) <= 3, f"Nyquist plot not square, {where}"
     assert m["w"] <= inner + 1, f"Nyquist plot wider than its card, {where}"
     assert m["w"] <= max(m["regionClientH"], 280) + 1, f"Nyquist plot taller than the visible region, {where}"
-    assert m["w"] >= 0.7 * min(inner, m["regionClientH"]) or m["w"] >= 279, f"Nyquist plot far smaller than the space, {where}"
+    assert m["w"] >= 0.7 * min(inner, m["regionClientH"]) or m["w"] >= 279, (
+        f"Nyquist plot far smaller than the space, {where}"
+    )
     if m["gdW"] is not None:
-        assert abs(m["gdW"] - m["w"]) <= 3 and abs(m["gdH"] - m["h"]) <= 3, f"Plotly not resized to the wrapper, {where}"
+        assert abs(m["gdW"] - m["w"]) <= 3 and abs(m["gdH"] - m["h"]) <= 3, (
+            f"Plotly not resized to the wrapper, {where}"
+        )
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (1903, 960)])
-def test_visual_layout_no_horizontal_scroll_square_plot_follows_library(page: Page, drt_server: str, size: tuple[int, int]) -> None:
+def test_visual_layout_no_horizontal_scroll_square_plot_follows_library(
+    page: Page, drt_server: str, size: tuple[int, int]
+) -> None:
     """No horizontal scroll with the Library open or closed; the square Nyquist plot follows the available space."""
     page.set_viewport_size({"width": size[0], "height": size[1]})
     _open_experiment(page, drt_server)
@@ -763,7 +846,9 @@ def test_visual_drt_lambda_manual_sensitivity_and_criterion(page: Page, drt_serv
     assert "λ/10 (less smoothing)" in legend_one and "λ×10 (more smoothing)" in legend_one, legend_one
     assert len(legend_one) == 1 + 2, f"legend must list only the shown spectrum (+2 grey entries): {legend_one}"
     expect(sens).to_be_enabled()
-    greys = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.name && t.name.includes('smoothing')).map(t => t.line.color)))")
+    greys = plot.evaluate(
+        "gd => Array.from(new Set(gd.data.filter(t => t.name && t.name.includes('smoothing')).map(t => t.line.color)))"
+    )
     assert greys == ["#6b7280"], greys
     assert plot.evaluate("gd => gd.data.filter(t => t.mode === 'lines' && t.line.color !== '#6b7280').length") == 1
     side.locator("button:has-text('All')").first.click()
@@ -786,7 +871,9 @@ def test_visual_drt_lambda_manual_sensitivity_and_criterion(page: Page, drt_serv
     import math
 
     crit = side.locator(".js-plotly-plot").first
-    data = crit.evaluate("gd => ({ y: gd.data[0].y, x: gd.data[0].x, marker: gd.data.filter(t => t.name === 'λ in use').map(t => [t.x[0], t.y[0]]) })")
+    data = crit.evaluate(
+        "gd => ({ y: gd.data[0].y, x: gd.data[0].x, marker: gd.data.filter(t => t.name === 'λ in use').map(t => [t.x[0], t.y[0]]) })"
+    )
     ys = data["y"]
     assert len(ys) == 49
     steps = [abs(math.log10(ys[i + 1]) - math.log10(ys[i])) for i in range(len(ys) - 1)]
@@ -851,16 +938,23 @@ def test_visual_shared_state_kk_threshold_updates_the_drt_tab(page: Page, drt_se
     _wait_idle(page)
     page.wait_for_timeout(1500)
     _wait_idle(page)
-    n_main = _ws_plot(page).evaluate("gd => gd.data.filter(t => t.mode === 'lines' && t.line.color !== '#6b7280').length")
+    n_main = _ws_plot(page).evaluate(
+        "gd => gd.data.filter(t => t.mode === 'lines' && t.line.color !== '#6b7280').length"
+    )
     assert n_main == 1, "selecting One in the workspace must show one spectrum in the DRT"
     _close_with_escape(page)
     # Phase 9b.3: the workspace selection is the workspace's own; the closed card follows Cycles / Direction (all here)
     card = page.locator(".kabal-eis-card").first
-    assert card.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').length") == 2
+    assert (
+        card.locator(".js-plotly-plot").first.evaluate("gd => gd.data.filter(t => t.mode === 'lines+markers').length")
+        == 2
+    )
     page.screenshot(path=str(ARTIFACTS / "drt_expanded_kk.png"))
 
 
-def test_visual_drt_progress_on_the_overlay_and_cancel_button(page: Page, drt_server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_visual_drt_progress_on_the_overlay_and_cancel_button(
+    page: Page, drt_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Compute DRT with a slowed engine: the busy overlay shows "n of N spectra" and a Cancel button that stops the run."""
     from kabal.storage import eis_analysis
 
@@ -878,15 +972,21 @@ def test_visual_drt_progress_on_the_overlay_and_cancel_button(page: Page, drt_se
     side.locator("button:has-text('Compute DRT')").first.click()
 
     page.wait_for_selector("body.kabal-busy #kabal-busy-cancel", state="visible", timeout=10000)
-    page.wait_for_function("document.getElementById('kabal-busy-label').textContent.includes('1 of 2 spectra')", timeout=10000)
+    page.wait_for_function(
+        "document.getElementById('kabal-busy-label').textContent.includes('1 of 2 spectra')", timeout=10000
+    )
     label = page.evaluate("document.getElementById('kabal-busy-label').textContent")
     assert label.startswith("Computing DRT… "), label
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "drt_progress_cancel.png"))
 
     page.locator("#kabal-busy-cancel").click()
-    page.wait_for_function("document.getElementById('kabal-busy-label').textContent.includes('cancelling')", timeout=5000)
+    page.wait_for_function(
+        "document.getElementById('kabal-busy-label').textContent.includes('cancelling')", timeout=5000
+    )
     page.wait_for_selector("body:not(.kabal-busy)", timeout=20000)
     _see(side, "Cancelled after")
     _see(side, "Finished spectra are kept")
-    assert not page.locator("body.kabal-busy-cancellable").count(), "the Cancel button must be hidden once the task ended"
+    assert not page.locator("body.kabal-busy-cancellable").count(), (
+        "the Cancel button must be hidden once the task ended"
+    )

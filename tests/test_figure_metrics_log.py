@@ -32,7 +32,12 @@ def test_debug_level_logs_size_and_points(caplog: pytest.LogCaptureFixture) -> N
     with caplog.at_level(logging.DEBUG, logger="kabal.figure"):
         log_plotly_figure_metrics(fig, "test")
     msgs = [r.getMessage() for r in caplog.records if r.name == "kabal.figure"]
-    assert _Spy.serialised == 1 and len(msgs) == 1 and "Plotly figure [test]" in msgs[0] and "1 traces, total 3 points" in msgs[0]
+    assert (
+        _Spy.serialised == 1
+        and len(msgs) == 1
+        and "Plotly figure [test]" in msgs[0]
+        and "1 traces, total 3 points" in msgs[0]
+    )
 
 
 def test_none_figure_is_ignored() -> None:

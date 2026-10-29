@@ -129,8 +129,23 @@ def test_open_first_plot_times(page: Page, perf_server: tuple[str, dict[str, str
         m = _measure(page, lambda t=target: t.click())
         blocks.append(f"{name}: " + ", ".join(f"{label} {sec:.2f}s" for label, sec in log.blocks))
         label = f"open {name}" + (" (again)" if name == "ZQ6" and rows and rows[-1][0] != "open ZQ6" else "")
-        rows.append((label, *(f"{m[k]:6.2f}" for k in ("first plot drawn", "overlay gone", "first plot visible", "EIS plot drawn", "idle"))))
+        rows.append(
+            (
+                label,
+                *(
+                    f"{m[k]:6.2f}"
+                    for k in ("first plot drawn", "overlay gone", "first plot visible", "EIS plot drawn", "idle")
+                ),
+            )
+        )
     busy_logger.removeHandler(log)
     with capsys.disabled():
         print("\n".join(f"[perf] server blocks {b}" for b in blocks))
-        print("\n" + fmt_table("experiment open, seconds from the click", rows, ("action", "first plot drawn", "overlay gone", "first plot visible", "EIS plot drawn", "idle")))
+        print(
+            "\n"
+            + fmt_table(
+                "experiment open, seconds from the click",
+                rows,
+                ("action", "first plot drawn", "overlay gone", "first plot visible", "EIS plot drawn", "idle"),
+            )
+        )

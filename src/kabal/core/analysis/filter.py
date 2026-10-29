@@ -35,7 +35,9 @@ def _step_type_matches(step_types: pd.Series, pattern: re.Pattern[str]) -> np.nd
     """
     codes, uniques = pd.factorize(step_types, use_na_sentinel=False)
     table = np.fromiter(
-        (False if pd.isna(u) else pattern.search(str(u).lower()) is not None for u in uniques), dtype=bool, count=len(uniques)
+        (False if pd.isna(u) else pattern.search(str(u).lower()) is not None for u in uniques),
+        dtype=bool,
+        count=len(uniques),
     )
     return table[codes]
 

@@ -70,7 +70,14 @@ class StarButton:
             width=34,
             css_classes=["kabal-star-btn"],
             description="Add to dashboard",
-            styles={"font-size": "16px", "color": "#1f3a5f", "background": "transparent", "border": "none", "cursor": "pointer", "padding": "0 6px"},
+            styles={
+                "font-size": "16px",
+                "color": "#1f3a5f",
+                "background": "transparent",
+                "border": "none",
+                "cursor": "pointer",
+                "padding": "0 6px",
+            },
             align="center",
             margin=0,
         )
@@ -104,7 +111,9 @@ class StarButton:
         self.widget.disabled = False
         names = hooks.names_with(spec)
         self.widget.name = "★" if names else "☆"
-        self.widget.description = ("In dashboard: " + ", ".join(names) + " — click to add it again") if names else "Add to dashboard"
+        self.widget.description = (
+            ("In dashboard: " + ", ".join(names) + " — click to add it again") if names else "Add to dashboard"
+        )
 
 
 class AddToDashboardDialog:
@@ -124,7 +133,9 @@ class AddToDashboardDialog:
         self._factory: SpecFactory | None = None
         self._added_to: str | None = None
         self._selected_id: str | None = None
-        self._pending_name: str | None = None  # a dashboard to create when the panel is added (nothing is created before)
+        self._pending_name: str | None = (
+            None  # a dashboard to create when the panel is added (nothing is created before)
+        )
         self._build()
 
     # ------------------------------------------------------------------------------------------------------------ build
@@ -136,21 +147,56 @@ class AddToDashboardDialog:
         # dashboard; choosing it only picks the name, the dashboard is created when the panel is added (Cancel leaves no trace)
         self.combo = DashboardCombo(width=300, css_classes=["kabal-add-dash-combo"], margin=(0, 0, 4, 0))
         self.combo.param.watch(self._committed, "committed")
-        self.panel_title = pn.widgets.TextInput(name="Panel title (optional)", value="", width=300, css_classes=["kabal-add-dash-title"], margin=(0, 0, 4, 0))
-        self.size = pn.widgets.Select(name="Size", options=size_options(2), value="1×1", width=100, css_classes=["kabal-add-dash-size"], margin=(0, 0, 4, 0))
+        self.panel_title = pn.widgets.TextInput(
+            name="Panel title (optional)",
+            value="",
+            width=300,
+            css_classes=["kabal-add-dash-title"],
+            margin=(0, 0, 4, 0),
+        )
+        self.size = pn.widgets.Select(
+            name="Size",
+            options=size_options(2),
+            value="1×1",
+            width=100,
+            css_classes=["kabal-add-dash-size"],
+            margin=(0, 0, 4, 0),
+        )
         self.note = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-add-dash-note"])
         self.error = pn.pane.HTML("", margin=0, css_classes=["kabal-add-dash-error"])
-        self.add_btn = pn.widgets.Button(name="Add panel", button_type="primary", width=110, css_classes=["kabal-add-dash-ok"])
-        self.cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90, css_classes=["kabal-add-dash-cancel"])
-        self.open_btn = pn.widgets.Button(name="Open dashboard", button_type="primary", width=140, visible=False, css_classes=["kabal-add-dash-open"])
-        self.close_btn = pn.widgets.Button(name="Close", button_type="default", width=90, visible=False, css_classes=["kabal-add-dash-close"])
+        self.add_btn = pn.widgets.Button(
+            name="Add panel", button_type="primary", width=110, css_classes=["kabal-add-dash-ok"]
+        )
+        self.cancel_btn = pn.widgets.Button(
+            name="Cancel", button_type="default", width=90, css_classes=["kabal-add-dash-cancel"]
+        )
+        self.open_btn = pn.widgets.Button(
+            name="Open dashboard", button_type="primary", width=140, visible=False, css_classes=["kabal-add-dash-open"]
+        )
+        self.close_btn = pn.widgets.Button(
+            name="Close", button_type="default", width=90, visible=False, css_classes=["kabal-add-dash-close"]
+        )
         self.add_btn.on_click(lambda _e: self._add())
         self.cancel_btn.on_click(lambda _e: self._on_close())
         self.close_btn.on_click(lambda _e: self._on_close())
         self.open_btn.on_click(lambda _e: self._open())
         self.form = pn.Column(self.what, self.combo, self.note, self.panel_title, self.size, self.error, margin=0)
-        self.buttons = pn.Row(self.cancel_btn, self.add_btn, self.open_btn, self.close_btn, margin=(10, 0, 0, 0), styles={"gap": "8px", "justify-content": "flex-end"})
-        self.content = pn.Column(self.title, self.form, self.buttons, css_classes=["kabal-add-dash-dialog"], styles={"min-width": "360px", "padding": "18px 24px 22px 24px", "gap": "6px"}, margin=0)
+        self.buttons = pn.Row(
+            self.cancel_btn,
+            self.add_btn,
+            self.open_btn,
+            self.close_btn,
+            margin=(10, 0, 0, 0),
+            styles={"gap": "8px", "justify-content": "flex-end"},
+        )
+        self.content = pn.Column(
+            self.title,
+            self.form,
+            self.buttons,
+            css_classes=["kabal-add-dash-dialog"],
+            styles={"min-width": "360px", "padding": "18px 24px 22px 24px", "gap": "6px"},
+            margin=0,
+        )
 
     # ------------------------------------------------------------------------------------------------------------ open
 
@@ -305,4 +351,6 @@ class AddToDashboardDialog:
 
 
 def _error_html(message: str) -> str:
-    return f"<span class='kabal-add-dash-error-text' style='color:#b91c1c; font-size:13px;'>{html.escape(message)}</span>"
+    return (
+        f"<span class='kabal-add-dash-error-text' style='color:#b91c1c; font-size:13px;'>{html.escape(message)}</span>"
+    )

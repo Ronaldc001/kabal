@@ -106,7 +106,9 @@ def benchmark_duckdb_breakdown(iterations: int = 10) -> dict[str, Any]:
         # DERIVE phase: segment_timeseries with vectorized trapezoidal integration
         t0 = time.perf_counter()
         active_mask = concat_df["current_A"].abs() > 1e-9
-        first_dir = "charge" if (active_mask.any() and concat_df.loc[active_mask, "current_A"].iloc[0] > 0) else "discharge"
+        first_dir = (
+            "charge" if (active_mask.any() and concat_df.loc[active_mask, "current_A"].iloc[0] > 0) else "discharge"
+        )
         _segmented_df, _ = segment_timeseries(concat_df, first_half_cycle=first_dir)
         t_derive = (time.perf_counter() - t0) * 1000.0
 
@@ -163,13 +165,22 @@ def benchmark_parquet_breakdown(iterations: int = 10) -> dict[str, Any]:
 
     exp_map = {
         "EXP-0003": [
-            r[0] for r in con.execute("SELECT dataset_id FROM experiment_members WHERE experiment_id = 'EXP-0003'").fetchall()
+            r[0]
+            for r in con.execute(
+                "SELECT dataset_id FROM experiment_members WHERE experiment_id = 'EXP-0003'"
+            ).fetchall()
         ],
         "EXP-0004": [
-            r[0] for r in con.execute("SELECT dataset_id FROM experiment_members WHERE experiment_id = 'EXP-0004'").fetchall()
+            r[0]
+            for r in con.execute(
+                "SELECT dataset_id FROM experiment_members WHERE experiment_id = 'EXP-0004'"
+            ).fetchall()
         ],
         "EXP-0005": [
-            r[0] for r in con.execute("SELECT dataset_id FROM experiment_members WHERE experiment_id = 'EXP-0005'").fetchall()
+            r[0]
+            for r in con.execute(
+                "SELECT dataset_id FROM experiment_members WHERE experiment_id = 'EXP-0005'"
+            ).fetchall()
         ],
     }
 
@@ -228,7 +239,9 @@ def benchmark_parquet_breakdown(iterations: int = 10) -> dict[str, Any]:
             # DERIVE phase
             t0 = time.perf_counter()
             active_mask = concat_df["current_A"].abs() > 1e-9
-            first_dir = "charge" if (active_mask.any() and concat_df.loc[active_mask, "current_A"].iloc[0] > 0) else "discharge"
+            first_dir = (
+                "charge" if (active_mask.any() and concat_df.loc[active_mask, "current_A"].iloc[0] > 0) else "discharge"
+            )
             _segmented_df, _ = segment_timeseries(concat_df, first_half_cycle=first_dir)
             t_derive = (time.perf_counter() - t0) * 1000.0
 
@@ -322,8 +335,8 @@ def main() -> None:
 
     print("=== Step 1: Prepare v6 Migrated and Compacted Database ===")
     old_sz, new_sz = prepare_optimized_v6_db(args.source)
-    print(f"Original size:  {old_sz:,} bytes ({old_sz / (1024*1024):.2f} MB)")
-    print(f"Compacted size: {new_sz:,} bytes ({new_sz / (1024*1024):.2f} MB)")
+    print(f"Original size:  {old_sz:,} bytes ({old_sz / (1024 * 1024):.2f} MB)")
+    print(f"Compacted size: {new_sz:,} bytes ({new_sz / (1024 * 1024):.2f} MB)")
     print(f"Reduction:      {(1.0 - new_sz / old_sz) * 100:.2f}%")
 
     print("\n=== Step 2: Fair DuckDB Load Times Breakdown ===")

@@ -51,11 +51,13 @@ def _create_mock_eis_experiment(
     c_dl = 1e-5
     z_complex = r_ohm + r_ct / (1.0 + 1j * w_arr * r_ct * c_dl)
 
-    df_pts = pd.DataFrame({
-        "freq_Hz": f_arr,
-        "z_re_Ohm": np.real(z_complex),
-        "minus_z_im_Ohm": -np.imag(z_complex),
-    })
+    df_pts = pd.DataFrame(
+        {
+            "freq_Hz": f_arr,
+            "z_re_Ohm": np.real(z_complex),
+            "minus_z_im_Ohm": -np.imag(z_complex),
+        }
+    )
 
     spectra = []
     for s_idx in range(1, n_spectra + 1):
@@ -133,7 +135,9 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
 
     # 3. The compact card has no selection of its own: it follows Cycles / Direction (all 3 spectra here)
     assert not hasattr(exp_view, "_card_eis_mode_btn")
-    card_traces = [t for t in exp_view._eis_pane.object.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
+    card_traces = [
+        t for t in exp_view._eis_pane.object.data if t.name != "Frequency Marker" and t.mode == "lines+markers"
+    ]
     assert len(card_traces) == 3 and exp_view._card_eis_status.object.startswith("3 spectra")
 
     # Spectrum mode One (stepping) is a workspace control
@@ -148,7 +152,9 @@ def test_experiment_view_eis_controls_and_rendering(tmp_path: Path):
     curve_traces = [t for t in fig_one.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
     assert len(curve_traces) == 1
     exp_view.collapse_expanded_plot()
-    card_traces = [t for t in exp_view._eis_pane.object.data if t.name != "Frequency Marker" and t.mode == "lines+markers"]
+    card_traces = [
+        t for t in exp_view._eis_pane.object.data if t.name != "Frequency Marker" and t.mode == "lines+markers"
+    ]
     assert len(card_traces) == 3  # closed workspace: the card follows Cycles / Direction again
 
     # 4. Area normalization
@@ -252,6 +258,7 @@ def test_compare_view_eis_overlay(tmp_path: Path):
     assert len(curve_names) == 2
 
     db.close()
+
 
 def test_spectrum_labels_use_discharge_and_charge_on_real_sample(tmp_path: Path):
     """XCL08 sample (committed): labels are 'Before cycling' / 'After discharge N' / 'After charge N' everywhere."""

@@ -80,7 +80,11 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         raise SpecCaptureError("Open an experiment first.")
     analysis, display = _defaults_for(kind)
     if kind == "dqdv":
-        analysis.update(delta_v_mV=float(view.delta_v_mv), smoothing_window_mV=float(view.smoothing_window_mv), savgol_order=int(view.savgol_order))
+        analysis.update(
+            delta_v_mV=float(view.delta_v_mv),
+            smoothing_window_mV=float(view.smoothing_window_mv),
+            savgol_order=int(view.savgol_order),
+        )
         analysis["peak_prominence"] = float(view.dqdv_peak_prominence)
         analysis["max_peaks"] = int(view.dqdv_max_peaks)
         display["show_peaks"] = bool(view.show_dqdv_peaks)
@@ -98,7 +102,9 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
     spec = PlotSpec(
         kind=kind,
         experiments=(ps.ExperimentRef(eid, format_base_experiment_label(exp, eid)),),
-        cycles=ps.CycleSelection(to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")),
+        cycles=ps.CycleSelection(
+            to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")
+        ),
         direction=to_spec_enum("direction", view.direction_mode),
         capacity_mode=view.capacity_mode,
         analysis=analysis,
@@ -127,8 +133,11 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
     opts = view._kk_panel.opts
     analysis = {
         "kk": {
-            "threshold_pct": float(opts.threshold_pct), "exclude_flagged": bool(opts.exclude_flagged),
-            "c0_mode": str(opts.c0_mode), "c": float(opts.c), "fit_type": str(opts.fit_type),
+            "threshold_pct": float(opts.threshold_pct),
+            "exclude_flagged": bool(opts.exclude_flagged),
+            "c0_mode": str(opts.c0_mode),
+            "c": float(opts.c),
+            "fit_type": str(opts.fit_type),
         }
     }
     display = ps.default_display(kind)
@@ -136,12 +145,19 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
     if kind == "drt_overlay":
         card = view._drt_card
         if not card.evo.is_overlay:
-            raise SpecCaptureError("Only the DRT Overlay can be added to a dashboard yet; Cascade, Heatmap and Peak tracking follow.")
+            raise SpecCaptureError(
+                "Only the DRT Overlay can be added to a dashboard yet; Cascade, Heatmap and Peak tracking follow."
+            )
         try:
             d_opts = card.options()
         except ValueError as exc:
             raise SpecCaptureError(f"The DRT options are not valid: {exc}") from exc
-        analysis["drt"] = {"method": d_opts.method, "lambda_mode": d_opts.lambda_mode, "lam": d_opts.lam, "same_lambda": bool(d_opts.same_lambda)}
+        analysis["drt"] = {
+            "method": d_opts.method,
+            "lambda_mode": d_opts.lambda_mode,
+            "lam": d_opts.lam,
+            "same_lambda": bool(d_opts.same_lambda),
+        }
         display.update(show_sensitivity=bool(card.sens_chk.value), show_peaks=bool(card.peaks_chk.value))
     if kind in ("nyquist", "bode"):
         display["normalize_area"] = bool(view.eis_normalize_area)
@@ -161,10 +177,15 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
             filter=ps.SpectrumFilterSpec(to_spec_enum("spectrum_filter", flt.mode), flt.target_V, float(flt.tol_V)),
             select=ps.SpectrumSelect(to_spec_enum("spectrum_select", view.eis_spectrum_mode), int(view.eis_current_single_idx), str(view.eis_pick_spec or "")),
         )  # fmt: skip
-        cycles, direction = ps.CycleSelection(), "both"  # not used by this selection: keep the recipe independent of the Cycles control
+        cycles, direction = (
+            ps.CycleSelection(),
+            "both",
+        )  # not used by this selection: keep the recipe independent of the Cycles control
     else:
         spectra = ps.SpectraSpec(by="cycles")
-        cycles = ps.CycleSelection(to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or ""))
+        cycles = ps.CycleSelection(
+            to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")
+        )
         direction = to_spec_enum("direction", view.direction_mode)
     spec = PlotSpec(
         kind=kind,
@@ -230,14 +251,21 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
 
     units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
     for name, value in (
-        ("_unit_mode_btn", units), ("_exp_unit_mode_btn", units),
-        ("_direction_mode_btn", view.direction_mode), ("_exp_direction_mode_btn", view.direction_mode),
-        ("_cycle_mode_btn", view.cycle_mode), ("_exp_cycle_mode_btn", view.cycle_mode),
-        ("_pick_input", view.pick_cycle_spec), ("_exp_pick_input", view.pick_cycle_spec),
+        ("_unit_mode_btn", units),
+        ("_exp_unit_mode_btn", units),
+        ("_direction_mode_btn", view.direction_mode),
+        ("_exp_direction_mode_btn", view.direction_mode),
+        ("_cycle_mode_btn", view.cycle_mode),
+        ("_exp_cycle_mode_btn", view.cycle_mode),
+        ("_pick_input", view.pick_cycle_spec),
+        ("_exp_pick_input", view.pick_cycle_spec),
         ("_exp_grid_checkbox", view.show_grid),
-        ("_exp_show_peaks_toggle", view.show_dqdv_peaks), ("_card_dqdv_peaks_toggle", view.show_dqdv_peaks),
-        ("_exp_prom_slider", view.dqdv_peak_prominence), ("_card_dqdv_prom_slider", view.dqdv_peak_prominence),
-        ("_exp_max_peaks_slider", view.dqdv_max_peaks), ("_card_dqdv_max_peaks_slider", view.dqdv_max_peaks),
+        ("_exp_show_peaks_toggle", view.show_dqdv_peaks),
+        ("_card_dqdv_peaks_toggle", view.show_dqdv_peaks),
+        ("_exp_prom_slider", view.dqdv_peak_prominence),
+        ("_card_dqdv_prom_slider", view.dqdv_peak_prominence),
+        ("_exp_max_peaks_slider", view.dqdv_max_peaks),
+        ("_card_dqdv_max_peaks_slider", view.dqdv_max_peaks),
     ):
         _silent(getattr(view, name, None), value)
     view._update_cycle_stepper_visibility()
@@ -245,7 +273,14 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
     if hasattr(view, "_exp_stepper_box"):
         view._exp_stepper_box.visible = view.cycle_mode == "One"
     peaks_on = bool(view.show_dqdv_peaks)
-    for name in ("_exp_prom_slider", "_exp_max_peaks_slider", "_exp_peaks_card", "_card_dqdv_prom_slider", "_card_dqdv_max_peaks_slider", "_card_dqdv_params_row"):
+    for name in (
+        "_exp_prom_slider",
+        "_exp_max_peaks_slider",
+        "_exp_peaks_card",
+        "_card_dqdv_prom_slider",
+        "_card_dqdv_max_peaks_slider",
+        "_card_dqdv_params_row",
+    ):
         w = getattr(view, name, None)
         if w is not None:
             w.visible = peaks_on
@@ -286,7 +321,9 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
     spec = PlotSpec(
         kind=kind,
         experiments=tuple(refs),
-        cycles=ps.CycleSelection(to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")),
+        cycles=ps.CycleSelection(
+            to_spec_enum("cycle_mode", view.cycle_mode), int(view.current_single_cycle), str(view.pick_cycle_spec or "")
+        ),
         direction=to_spec_enum("direction", view.direction_mode),
         capacity_mode=view.capacity_mode,
         analysis=analysis,
@@ -335,16 +372,31 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
 
     units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
     for name, value in (
-        ("_cycle_mode_btn", view.cycle_mode), ("_one_cycle_mode_btn", view.cycle_mode),
-        ("_pick_input", view.pick_cycle_spec), ("_one_pick_input", view.pick_cycle_spec),
-        ("_direction_mode_btn", view.direction_mode), ("_one_direction_mode_btn", view.direction_mode), ("_one_cap_direction_btn", view.direction_mode),
-        ("_unit_mode_btn", units), ("_one_unit_mode_btn", units), ("_one_cap_unit_btn", units),
-        ("_adv_window_input", view.smoothing_window_mv), ("_adv_order_input", view.savgol_order), ("_adv_delta_v_input", view.delta_v_mv),
-        ("_adv_show_peaks_check", view.show_dqdv_peaks), ("_adv_peak_prom_input", view.peak_prominence), ("_adv_max_peaks_input", view.dqdv_max_peaks),
-        ("_adv_show_ce_check", view.show_ce), ("_adv_ce_autoscale_check", view.ce_autoscale),
-        ("_adv_ce_min_input", view.ce_range_min), ("_adv_ce_max_input", view.ce_range_max),
-        ("_adv_show_incomplete_check", view.show_incomplete_cycles), ("_adv_ret_incomplete_check", view.show_incomplete_cycles),
-        ("_adv_ret_ref_input", view.retention_ref_cycle), ("_adv_ret_basis_select", view.retention_basis), ("_adv_show_grid_check", view.show_grid),
+        ("_cycle_mode_btn", view.cycle_mode),
+        ("_one_cycle_mode_btn", view.cycle_mode),
+        ("_pick_input", view.pick_cycle_spec),
+        ("_one_pick_input", view.pick_cycle_spec),
+        ("_direction_mode_btn", view.direction_mode),
+        ("_one_direction_mode_btn", view.direction_mode),
+        ("_one_cap_direction_btn", view.direction_mode),
+        ("_unit_mode_btn", units),
+        ("_one_unit_mode_btn", units),
+        ("_one_cap_unit_btn", units),
+        ("_adv_window_input", view.smoothing_window_mv),
+        ("_adv_order_input", view.savgol_order),
+        ("_adv_delta_v_input", view.delta_v_mv),
+        ("_adv_show_peaks_check", view.show_dqdv_peaks),
+        ("_adv_peak_prom_input", view.peak_prominence),
+        ("_adv_max_peaks_input", view.dqdv_max_peaks),
+        ("_adv_show_ce_check", view.show_ce),
+        ("_adv_ce_autoscale_check", view.ce_autoscale),
+        ("_adv_ce_min_input", view.ce_range_min),
+        ("_adv_ce_max_input", view.ce_range_max),
+        ("_adv_show_incomplete_check", view.show_incomplete_cycles),
+        ("_adv_ret_incomplete_check", view.show_incomplete_cycles),
+        ("_adv_ret_ref_input", view.retention_ref_cycle),
+        ("_adv_ret_basis_select", view.retention_basis),
+        ("_adv_show_grid_check", view.show_grid),
     ):
         _silent(getattr(view, name, None), value)
     view._update_cycle_stepper_visibility()

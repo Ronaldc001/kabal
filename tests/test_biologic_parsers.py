@@ -142,9 +142,7 @@ def test_capacity_cross_check_acceptance():
         pytest.skip("No cycling MPT sample files found")
 
     for fpath in mpt_files:
-        df, _, _ = parse_biologic_mpt(
-            fpath, theoretical_capacity_mAh_g=V2S3_THEORETICAL_CAPACITY_MAH_G
-        )
+        df, _, _ = parse_biologic_mpt(fpath, theoretical_capacity_mAh_g=V2S3_THEORETICAL_CAPACITY_MAH_G)
         assert "instrument_capacity_Ah" in df.columns
 
         # Verify each half-cycle
@@ -155,18 +153,16 @@ def test_capacity_cross_check_acceptance():
 
             if inst_cap_Ah > 1e-8:
                 rel_diff_pct = abs(calc_cap_Ah - inst_cap_Ah) / inst_cap_Ah * 100.0
-                assert (
-                    rel_diff_pct < 0.5
-                ), f"Capacity cross-check failed for {fpath.name} HC {hc}: calc={calc_cap_Ah*1e3:.4f} mAh, inst={inst_cap_Ah*1e3:.4f} mAh, diff={rel_diff_pct:.4f}%"
+                assert rel_diff_pct < 0.5, (
+                    f"Capacity cross-check failed for {fpath.name} HC {hc}: calc={calc_cap_Ah * 1e3:.4f} mAh, inst={inst_cap_Ah * 1e3:.4f} mAh, diff={rel_diff_pct:.4f}%"
+                )
 
 
 def test_generate_validation_reports(tmp_path: Path):
     """Generate Markdown validation reports for BioLogic cycling samples."""
     mpt_files = sorted(DATA_DIR.glob("*_MB_*.mpt"))
     for fpath in mpt_files:
-        df, meta, warnings = parse_biologic_mpt(
-            fpath, theoretical_capacity_mAh_g=V2S3_THEORETICAL_CAPACITY_MAH_G
-        )
+        df, meta, warnings = parse_biologic_mpt(fpath, theoretical_capacity_mAh_g=V2S3_THEORETICAL_CAPACITY_MAH_G)
 
         report_lines = [
             f"# Validation Report: {meta.source_filename}",
@@ -176,9 +172,13 @@ def test_generate_validation_reports(tmp_path: Path):
             f"- **Technique:** {meta.technique.upper()}",
             f"- **First Half-Cycle:** {meta.first_half_cycle.title()}",
             f"- **Active Mass:** {meta.active_mass_g * 1e3:.3f} mg" if meta.active_mass_g else "- **Active Mass:** N/A",
-            f"- **Composite Mass:** {meta.composite_mass_g * 1e3:.3f} mg" if meta.composite_mass_g else "- **Composite Mass:** N/A",
+            f"- **Composite Mass:** {meta.composite_mass_g * 1e3:.3f} mg"
+            if meta.composite_mass_g
+            else "- **Composite Mass:** N/A",
             f"- **Active Fraction:** {meta.active_fraction * 100:.2f} %",
-            f"- **Nominal Battery Capacity (Header):** {meta.nominal_capacity_mAh:.3f} mAh" if meta.nominal_capacity_mAh else "- **Nominal Capacity:** N/A",
+            f"- **Nominal Battery Capacity (Header):** {meta.nominal_capacity_mAh:.3f} mAh"
+            if meta.nominal_capacity_mAh
+            else "- **Nominal Capacity:** N/A",
             f"- **C-rate Capacity Basis Used:** {meta.header_extra.get('c_rate_basis_mAh'):.3f} mAh",
             f"- **Programmed Step Current Mode:** {meta.header_extra.get('steps', {}).get(1, {}).get('current_mode', 'N/A')}",
             f"- **Surface Area:** {meta.area_cm2} cm²" if meta.area_cm2 else "- **Area:** N/A",
@@ -190,14 +190,16 @@ def test_generate_validation_reports(tmp_path: Path):
 
         for hc in range(1, df["half_cycle"].max() + 1):
             sub = df[df["half_cycle"] == hc]
-            step_type = str(sub["step_type"].iloc[len(sub)//2])
+            step_type = str(sub["step_type"].iloc[len(sub) // 2])
             total_dur_h = (sub["time_s"].iloc[-1] - sub["time_s"].iloc[0]) / 3600.0
             dt = np.diff(sub["time_s"].values, prepend=sub["time_s"].values[0])
             active_mask = sub["current_A"].abs() > 1e-9
             active_time_h = dt[active_mask].sum() / 3600.0
             rest_time_h = dt[~active_mask].sum() / 3600.0
             calc_cap_mAh = sub["capacity_Ah"].max() * 1e3
-            inst_cap_mAh = sub["instrument_capacity_Ah"].max() * 1e3 if "instrument_capacity_Ah" in sub.columns else np.nan
+            inst_cap_mAh = (
+                sub["instrument_capacity_Ah"].max() * 1e3 if "instrument_capacity_Ah" in sub.columns else np.nan
+            )
 
             if not np.isnan(inst_cap_mAh) and inst_cap_mAh > 1e-5:
                 diff_pct = abs(calc_cap_mAh - inst_cap_mAh) / inst_cap_mAh * 100.0
@@ -211,12 +213,14 @@ def test_generate_validation_reports(tmp_path: Path):
                 )
 
         warning_lines = [f"- {w}" for w in warnings] if warnings else ["- None"]
-        report_lines.extend([
-            "",
-            "## 3. Parser Warnings",
-            *warning_lines,
-            "",
-        ])
+        report_lines.extend(
+            [
+                "",
+                "## 3. Parser Warnings",
+                *warning_lines,
+                "",
+            ]
+        )
 
         report_file = tmp_path / f"validation_{Path(meta.source_filename).stem}.md"
         report_file.write_text("\n".join(report_lines), encoding="utf-8")
@@ -231,14 +235,8 @@ def test_biologic_mpr_start_date_matches_mpt():
     from kabal.core.linking import group_datasets_into_experiments
     from kabal.core.parsers.biologic_mpr import _robust_parse_biologic_date
 
-    mpr_path = (
-        DATA_DIR
-        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
-    )
-    mpt_path = (
-        DATA_DIR
-        / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
-    )
+    mpr_path = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
+    mpt_path = DATA_DIR / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpt"
 
     if not mpr_path.exists() or not mpt_path.exists():
         pytest.skip("Sample files not found")

@@ -157,7 +157,9 @@ def test_first_screen_cells_constant_and_size_options() -> None:
     assert set(SIZE_LABELS.values()) == {"1×1", "2×1", "2×2", "3×1", "3×2"}
 
 
-def test_changing_a_size_updates_the_store_and_the_layout_without_rerendering(app: KabalApp, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_changing_a_size_updates_the_store_and_the_layout_without_rerendering(
+    app: KabalApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
     view = _go_dashboard(app)
     _fill(view, [(1, 1), (1, 1)])
     view.refresh()
@@ -167,7 +169,11 @@ def test_changing_a_size_updates_the_store_and_the_layout_without_rerendering(ap
     monkeypatch.setattr("kabal.ui.dashboard_view.panel_render.render_record", lambda *a, **k: calls.append(1))
     first.size_sel.value = "2×2"
     rec = view.store.get_panel(first.record.panel_id)
-    assert (rec.w, rec.h) == (2, 2) and first.card.styles["grid-column"] == "span 2" and first.wrapper.styles["aspect-ratio"] == "8 / 6"
+    assert (
+        (rec.w, rec.h) == (2, 2)
+        and first.card.styles["grid-column"] == "span 2"
+        and first.wrapper.styles["aspect-ratio"] == "8 / 6"
+    )
     assert calls == [] and first.plot.object is figure_before  # layout only: the figure is not rebuilt
 
 
@@ -209,7 +215,12 @@ def test_badges_and_notes_show_in_the_footer(app: KabalApp) -> None:
     view.store.add_panel(d.dashboard_id, spec)
     view.refresh()
     footer = next(iter(view.cards.values())).footer.object
-    assert "kabal-dash-badge" in footer and "data updated" in footer and "EXP-GONE" in footer and "no longer exists" in footer
+    assert (
+        "kabal-dash-badge" in footer
+        and "data updated" in footer
+        and "EXP-GONE" in footer
+        and "no longer exists" in footer
+    )
 
 
 def test_panels_beyond_the_first_screen_are_deferred_in_a_live_session(app: KabalApp) -> None:
@@ -269,9 +280,15 @@ def test_new_rename_delete_dialogs_and_errors(app: KabalApp) -> None:
 
     view.store.add_panel(view.active_id, _spec())
     view.delete_btn.clicks += 1
-    assert "Delete" in view.dialog_title.object and "1 panel(s) are removed" in view.dialog_title.object and not view.dialog_input.visible
+    assert (
+        "Delete" in view.dialog_title.object
+        and "1 panel(s) are removed" in view.dialog_title.object
+        and not view.dialog_input.visible
+    )
     view.dialog_ok.clicks += 1
-    assert view.store.list_dashboards() == [] and view.empty_pane.visible and "No dashboards yet" in view.empty_pane.object
+    assert (
+        view.store.list_dashboards() == [] and view.empty_pane.visible and "No dashboards yet" in view.empty_pane.object
+    )
 
 
 def test_duplicate_button_copies_the_dashboard_with_its_panels(app: KabalApp) -> None:

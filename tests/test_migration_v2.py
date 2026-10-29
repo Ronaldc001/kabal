@@ -180,9 +180,7 @@ def test_migration_v1_to_v2_backup_and_conflict_handling(tmp_path: Path):
     assert f"Project migrated to schema v{CURRENT_SCHEMA_VERSION}" in (db.migration_message or "")
 
     # 3. Assert single source of truth: cell metadata columns dropped from datasets
-    cursor = db.connection.execute(
-        "SELECT column_name FROM information_schema.columns WHERE table_name = 'datasets'"
-    )
+    cursor = db.connection.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'datasets'")
     dataset_cols = {row[0] for row in cursor.fetchall()}
     assert "active_mass_g" not in dataset_cols
     assert "composite_mass_g" not in dataset_cols
@@ -274,14 +272,16 @@ def test_c_rate_recomputed_on_experiment_mass_change(tmp_path: Path):
     catalog.link_dataset_to_experiment(exp_id, ds_id)
 
     # 10 mA current, 0.002 kg active mass initially
-    df = pd.DataFrame({
-        TIME_COL: [0.0, 10.0, 20.0],
-        VOLTAGE_COL: [3.5, 3.6, 3.7],
-        CURRENT_COL: [0.010, 0.010, 0.010],  # 10 mA
-        HALF_CYCLE_COL: [0, 0, 0],
-        CYCLE_COL: [0, 0, 0],
-        CAPACITY_COL: [0.0, 0.0001, 0.0002],
-    })
+    df = pd.DataFrame(
+        {
+            TIME_COL: [0.0, 10.0, 20.0],
+            VOLTAGE_COL: [3.5, 3.6, 3.7],
+            CURRENT_COL: [0.010, 0.010, 0.010],  # 10 mA
+            HALF_CYCLE_COL: [0, 0, 0],
+            CYCLE_COL: [0, 0, 0],
+            CAPACITY_COL: [0.0, 0.0001, 0.0002],
+        }
+    )
     catalog.store_timeseries(ds_id, df)
 
     # Set theoretical capacity: 100 mAh/g and mass: 0.001 g (1 mg) -> capacity basis = 0.1 mAh = 0.0001 Ah
@@ -371,4 +371,3 @@ def test_single_source_of_truth_merged_dataset_and_no_cell_meta_on_datasets(tmp_
     assert meta.cell_role == "active"
 
     db.close()
-

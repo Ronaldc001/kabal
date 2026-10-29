@@ -56,7 +56,9 @@ class LRUMemo:
         self.hits = 0
         self.misses = 0
 
-    def get_or_compute(self, key: Hashable, compute: Callable[[], Any], clone: Callable[[Any], Any] = copy.deepcopy) -> Any:
+    def get_or_compute(
+        self, key: Hashable, compute: Callable[[], Any], clone: Callable[[Any], Any] = copy.deepcopy
+    ) -> Any:
         """The cached value for ``key`` (a copy made with ``clone``), computing and storing it on the first request."""
         with self._lock:
             if key in self._data:

@@ -24,7 +24,9 @@ MO = Wavelength.from_radiation("Mo", "file")
 
 
 def _scan(name: str, pos: float, stamp: str | None, seed: int = 0, wl: Wavelength | None = CU) -> ParsedScan:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
     return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=wl if wl is not None else Wavelength(), format="ascii",
                       source_filename=f"{name}.xy", file_hash=f"h{seed}", acquired_at=stamp)  # fmt: skip
@@ -48,7 +50,9 @@ def project(tmp_path: Path):
     ids = []
     for i, pos in enumerate([28.40, 28.50, 28.60, 28.70]):
         stamp = f"2026-09-22T{17 + (40 + i * 20) // 60}:{(40 + i * 20) % 60:02d}:00"
-        s = svc.store.add_scan(_scan(f"s{i}", pos, stamp, seed=i), batch="B21", scan_type="operando", experiment_id="EXP-0001")
+        s = svc.store.add_scan(
+            _scan(f"s{i}", pos, stamp, seed=i), batch="B21", scan_type="operando", experiment_id="EXP-0001"
+        )
         ids.append(s.scan_id)
     yield db, cat, svc, ids
     db.close()
@@ -56,7 +60,9 @@ def project(tmp_path: Path):
 
 def test_pattern_figure_axis_peaks_and_notes(project) -> None:
     _db, _cat, svc, ids = project
-    out = xr.figure_pattern(svc, ids[0], ProcessingParams(), "d", [20.0, 40.0], show_peaks=True, peak_prominence=0.05, peak_min_distance=0.3)
+    out = xr.figure_pattern(
+        svc, ids[0], ProcessingParams(), "d", [20.0, 40.0], show_peaks=True, peak_prominence=0.05, peak_min_distance=0.3
+    )
     assert out.axis == "d" and [round(p.two_theta, 1) for p in out.peaks] == [28.4, 47.3]
     names = [t.name for t in out.figure.data]
     assert names.count("peaks") == 1
@@ -103,13 +109,21 @@ def test_compare_forces_d_for_mixed_wavelengths_and_leaves_out_unknown_ones(proj
     same = xr.figure_compare(svc, ids[:2], ProcessingParams())
     assert same.axis == "2theta" and len(same.figure.data) == 2 and not same.notes
     mixed = xr.figure_compare(svc, [ids[0], mo.scan_id], ProcessingParams())
-    assert mixed.axis == "d" and mixed.figure.layout.xaxis.title.text == "d (Å)" and any("different" in n for n in mixed.notes)
+    assert (
+        mixed.axis == "d"
+        and mixed.figure.layout.xaxis.title.text == "d (Å)"
+        and any("different" in n for n in mixed.notes)
+    )
     partial = xr.figure_compare(svc, [ids[0], nowl.scan_id], ProcessingParams())
     assert len(partial.figure.data) == 1 and any("Left out" in n for n in partial.notes)
     none = xr.figure_cascade(svc, [], ProcessingParams())
     assert none.figure.layout.annotations[0].text == "Choose at least one scan."
     cas = xr.figure_cascade(svc, ids, ProcessingParams(normalise="max"), offset=0.5)
-    assert len(cas.figure.data) == 4 and len(cas.figure.layout.annotations) == 4 and cas.figure.layout.yaxis.title.text.endswith("offset")
+    assert (
+        len(cas.figure.data) == 4
+        and len(cas.figure.layout.annotations) == 4
+        and cas.figure.layout.yaxis.title.text.endswith("offset")
+    )
 
 
 def test_operando_figure_potentials_voltage_profile_and_index_fallback(project) -> None:
@@ -121,7 +135,11 @@ def test_operando_figure_potentials_voltage_profile_and_index_fallback(project) 
     ys = list(out.figure.data[0].y)
     assert ys[0] == 0.0 and ys[-1] == pytest.approx(1.0)  # 20 min steps, 3 intervals
     scan_markers = out.figure.data[2]
-    assert len(scan_markers.x) == 4 and all(isinstance(v, float) for v in scan_markers.x) and any("interpolated" in n for n in out.notes)
+    assert (
+        len(scan_markers.x) == 4
+        and all(isinstance(v, float) for v in scan_markers.x)
+        and any("interpolated" in n for n in out.notes)
+    )
     # first scan at 17:40, experiment started 17:36:55 -> 3 min into the cycling: 2.0 + 185 s / 10800 s
     assert scan_markers.x[0] == pytest.approx(2.0 + 185.0 / 10800.0, abs=2e-3)
     idx = xr.figure_operando(svc, ids, ProcessingParams(), y_mode="index", show_voltage=True)
@@ -151,12 +169,21 @@ def test_specs_round_trip_and_render_like_the_view(project) -> None:
     prm = ProcessingParams(baseline="snip", normalise="max")
     disp = {"axis": "d", "window": [20.0, 40.0], "show_peaks": True, "peak_prominence": 0.05, "show_grid": True}
     spec = xr.make_spec(svc, "xrd_pattern", ids[:1], prm, disp)
-    assert spec.display["axis"] == "d" and spec.analysis["processing"]["baseline"] == "snip" and spec.experiments[0].name == "s0"
+    assert (
+        spec.display["axis"] == "d"
+        and spec.analysis["processing"]["baseline"] == "snip"
+        and spec.experiments[0].name == "s0"
+    )
     assert "XRD-0001" in spec.provenance["experiments"] and spec.provenance["xrd_processing_version"]
     again = ps.parse(ps.to_json(spec)).spec
     assert again is not None and ps.to_dict(again) == ps.to_dict(spec)
     res = panel_render.render_spec(spec, cat)
-    assert res.figure is not None and res.title == "XRD pattern · s0" and "d · window 20–40°" in res.subtitle and not res.badges
+    assert (
+        res.figure is not None
+        and res.title == "XRD pattern · s0"
+        and "d · window 20–40°" in res.subtitle
+        and not res.badges
+    )
     view = xr.figure_pattern(svc, ids[0], prm, "d", [20.0, 40.0], show_peaks=True, peak_prominence=0.05, show_grid=True)
     assert [t.name for t in res.figure.data] == [t.name for t in view.figure.data]
     np.testing.assert_array_equal(res.figure.data[0].y, view.figure.data[0].y)  # the panel draws what the view draws

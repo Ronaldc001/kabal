@@ -22,11 +22,17 @@ def _project(tmp_path: Path, name: str = "p.batdb") -> tuple[ProjectDatabase, Ca
 
 
 def test_one_constant_is_the_default_and_the_range_everywhere() -> None:
-    assert dqdv.DEFAULT_DELTA_V_MV == 1.0 and dqdv.DELTA_V_RANGE_MV == (0.5, 10.0)  # PRD 9.2: default 1 mV, adjustable 0.5-10 mV
+    assert dqdv.DEFAULT_DELTA_V_MV == 1.0 and dqdv.DELTA_V_RANGE_MV == (
+        0.5,
+        10.0,
+    )  # PRD 9.2: default 1 mV, adjustable 0.5-10 mV
     for fn in (dqdv.compute_dqdv_half_cycle, dqdv.prepare_dqdv_series):
         defaults = {n: p.default for n, p in inspect.signature(fn).parameters.items()}
         assert defaults["delta_V_V"] == pytest.approx(dqdv.DEFAULT_DELTA_V_MV * 1e-3)
-        assert defaults["smoothing_window_mV"] == dqdv.DEFAULT_SMOOTHING_WINDOW_MV and defaults["savgol_order"] == dqdv.DEFAULT_SAVGOL_ORDER
+        assert (
+            defaults["smoothing_window_mV"] == dqdv.DEFAULT_SMOOTHING_WINDOW_MV
+            and defaults["savgol_order"] == dqdv.DEFAULT_SAVGOL_ORDER
+        )
     fields = ps.ANALYSIS_FIELDS["dqdv"]
     assert fields["delta_v_mV"].default == dqdv.DEFAULT_DELTA_V_MV
     assert (fields["delta_v_mV"].lo, fields["delta_v_mV"].hi) == dqdv.DELTA_V_RANGE_MV
@@ -90,8 +96,13 @@ def test_the_setting_is_per_project(tmp_path: Path) -> None:
         db2.close()
 
 
-@pytest.mark.parametrize(("delta", "window", "order"), [(0.4, 10.0, 3), (10.1, 10.0, 3), (1.0, 0.0, 3), (1.0, -5.0, 3), (1.0, 10.0, 0), (1.0, 10.0, 10)])
-def test_the_setting_is_validated_and_a_refused_value_changes_nothing(tmp_path: Path, delta: float, window: float, order: int) -> None:
+@pytest.mark.parametrize(
+    ("delta", "window", "order"),
+    [(0.4, 10.0, 3), (10.1, 10.0, 3), (1.0, 0.0, 3), (1.0, -5.0, 3), (1.0, 10.0, 0), (1.0, 10.0, 10)],
+)
+def test_the_setting_is_validated_and_a_refused_value_changes_nothing(
+    tmp_path: Path, delta: float, window: float, order: int
+) -> None:
     db, catalog = _project(tmp_path)
     try:
         catalog.set_dqdv_settings(2.0, 12.0, 2)
@@ -154,7 +165,9 @@ def test_the_experiment_dqdv_figure_and_its_cache_key_follow_step_window_and_ord
         view.savgol_order = 3
         hits = figure_cache.FIGURES.hits
         view.refresh()
-        assert curve() == (n1, y1) and figure_cache.FIGURES.hits > hits  # back to the first values: the first figure, from the cache
+        assert (
+            curve() == (n1, y1) and figure_cache.FIGURES.hits > hits
+        )  # back to the first values: the first figure, from the cache
     finally:
         db.close()
         figure_cache.clear()

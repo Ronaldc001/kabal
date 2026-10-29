@@ -85,7 +85,9 @@ KK = KKOptions(c0_mode="off")
 
 def test_progress_counts_spectra_per_pass(service) -> None:
     seen: list[tuple[int, int, str]] = []
-    out = service.drt(IDS, KK, DRTOptions(lambda_mode="gcvtol", same_lambda=True), progress=lambda d, t, p: seen.append((d, t, p)))
+    out = service.drt(
+        IDS, KK, DRTOptions(lambda_mode="gcvtol", same_lambda=True), progress=lambda d, t, p: seen.append((d, t, p))
+    )
     assert len(out) == N_SPECTRA
     assert seen[:N_SPECTRA] == [(k, N_SPECTRA, "") for k in range(1, N_SPECTRA + 1)]  # lambda search pass
     assert seen[N_SPECTRA:] == [(k, N_SPECTRA, "common λ") for k in range(1, N_SPECTRA + 1)]  # shared-lambda pass
@@ -98,7 +100,9 @@ def test_progress_single_pass_for_manual_lambda_and_cached_spectra_count_too(ser
     assert seen == [(k, N_SPECTRA, "") for k in range(1, N_SPECTRA + 1)]
     n_calls = len(service.engine_calls)
     seen.clear()
-    service.drt(IDS, KK, opts, progress=lambda d, t, p: seen.append((d, t, p)))  # all cached: no engine call, still reported
+    service.drt(
+        IDS, KK, opts, progress=lambda d, t, p: seen.append((d, t, p))
+    )  # all cached: no engine call, still reported
     assert len(service.engine_calls) == n_calls and len(seen) == N_SPECTRA
 
 
@@ -146,7 +150,9 @@ def _run(controller: BusyController, task: Callable[[], Any], done: list[Any], l
     assert not controller.is_busy
 
 
-def test_computation_longer_than_the_watchdog_limit_is_not_aborted_and_shows_progress(service, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_computation_longer_than_the_watchdog_limit_is_not_aborted_and_shows_progress(
+    service, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """12 engine runs of 0.12 s = about 1.4 s against a 0.5 s watchdog limit: survives because each spectrum reports progress."""
     monkeypatch.setattr("kabal.ui.busy.WATCHDOG_S", 0.5)
     controller = BusyController(force_async=True)

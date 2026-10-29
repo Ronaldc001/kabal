@@ -321,7 +321,12 @@ EIS_PLOT_WRAPPER_CSS = """
 
 
 #: Titles of the four cycling cards, by plot key (the expanded view repeats them).
-_CARD_TITLES = {"profiles": "Voltage profile", "dqdv": "dQ/dV", "efficiency": "Capacity & efficiency", "retention": "Retention vs cycle 1"}
+_CARD_TITLES = {
+    "profiles": "Voltage profile",
+    "dqdv": "dQ/dV",
+    "efficiency": "Capacity & efficiency",
+    "retention": "Retention vs cycle 1",
+}
 
 
 class ExpandBridge(pn.reactive.ReactiveHTML):
@@ -381,7 +386,6 @@ class ExpandBridge(pn.reactive.ReactiveHTML):
         self.close_trigger += 1
 
 
-
 class ExperimentView:
     """Experiment mode view component coordinating summary card, shared controls, and 3-plot grid."""
 
@@ -389,7 +393,9 @@ class ExperimentView:
         self,
         catalog: CatalogManager | None = None,
         on_edit_experiment_requested: Callable[[], None] | None = None,
-        on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None] | Callable[[pd.DataFrame, str], None] | None = None,
+        on_view_cycle_table_requested: Callable[[pd.DataFrame, str, str | None], None]
+        | Callable[[pd.DataFrame, str], None]
+        | None = None,
         on_add_to_comparison: Callable[[str], None] | None = None,
         on_create_figure_requested: Callable[[], None] | None = None,
         on_view_settings_changed: Callable[[], None] | None = None,
@@ -417,8 +423,8 @@ class ExperimentView:
         #: A sample-only XRD entry shown instead of an experiment (no electrochemistry): its scan id
         self.active_sample_scan_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
-        self.cycle_mode: str = "All"         # "All", "One", "Pick..."
-        self.direction_mode: str = "Both"    # "Charge", "Discharge", "Both"
+        self.cycle_mode: str = "All"  # "All", "One", "Pick..."
+        self.direction_mode: str = "Both"  # "Charge", "Discharge", "Both"
         self.current_single_cycle: int = 1
         self.pick_cycle_spec: str = ""
         self.max_available_cycle: int = 1
@@ -492,22 +498,26 @@ class ExperimentView:
         # `calc(100% - margin)`; with the default margin a resize Panel ran after the app's refit left the figure 20 x 10 px larger
         # than its container (see the Compare pane)
         self._profiles_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", margin=0,
+            sizing_mode="stretch_both",
+            margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._dqdv_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", margin=0,
+            sizing_mode="stretch_both",
+            margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._efficiency_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", margin=0,
+            sizing_mode="stretch_both",
+            margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._retention_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", margin=0,
+            sizing_mode="stretch_both",
+            margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
@@ -531,7 +541,8 @@ class ExperimentView:
 
         # Expanded view pane and title
         self._expanded_plot_pane = pn.pane.Plotly(
-            sizing_mode="stretch_both", margin=0,
+            sizing_mode="stretch_both",
+            margin=0,
             styles={"width": "100%", "height": "100%"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
@@ -568,7 +579,8 @@ class ExperimentView:
                 "border-radius": "14px",
                 "padding": "10px 18px",
                 "align-items": "center",
-                "flex-wrap": "wrap", "min-width": "0",
+                "flex-wrap": "wrap",
+                "min-width": "0",
                 "row-gap": "8px",
                 "column-gap": "14px",
                 "box-sizing": "border-box",
@@ -622,7 +634,15 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={
+                "flex-direction": "row",
+                "gap": "14px",
+                "width": "100%",
+                "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
+            },
             margin=0,
         )
         self._grid_row_bottom = pn.Row(
@@ -631,7 +651,15 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={
+                "flex-direction": "row",
+                "gap": "14px",
+                "width": "100%",
+                "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
+            },
             margin=0,
         )
         self._grid_row_eis = pn.Row(
@@ -639,7 +667,16 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={
+                "flex-direction": "row",
+                "gap": "14px",
+                "width": "100%",
+                "min-width": "0",
+                "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
+            },
             margin=0,
             visible=False,
         )
@@ -648,16 +685,34 @@ class ExperimentView:
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid-row", "kabal-exp-grid-row-xrd"],
             stylesheets=[EXP_GRID_ROW_CSS],
-            styles={"flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={
+                "flex-direction": "row",
+                "gap": "14px",
+                "width": "100%",
+                "min-width": "0",
+                "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
+            },
             margin=0,
             visible=False,
         )
-        for _toggled in (self._grid_row_top, self._grid_row_bottom, self._grid_row_eis, self._grid_row_xrd, self._eis_card, self._xrd.card):
+        for _toggled in (
+            self._grid_row_top,
+            self._grid_row_bottom,
+            self._grid_row_eis,
+            self._grid_row_xrd,
+            self._eis_card,
+            self._xrd.card,
+        ):
             hide_with_visible(_toggled)
         # a sample-only XRD entry (precursor, pristine, reference): the same card, alone in the Experiment area
         self._no_data_note = pn.pane.HTML(
             "<div style='color:#64748b; font-size:14px; padding:12px 0;'>This experiment has no data to plot yet.</div>",
-            visible=False, margin=0, css_classes=["kabal-no-data-note"],
+            visible=False,
+            margin=0,
+            css_classes=["kabal-no-data-note"],
         )
         self._sample_header = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-sample-header"])
         self._sample_pane = pn.Column(
@@ -672,7 +727,16 @@ class ExperimentView:
             self._no_data_note,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
-            styles={"flex-direction": "column", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box", "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible"},
+            styles={
+                "flex-direction": "column",
+                "gap": "14px",
+                "width": "100%",
+                "min-width": "0",
+                "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
+            },
             visible=False,
             margin=0,
         )
@@ -807,7 +871,9 @@ class ExperimentView:
         if kind in XRD_KINDS:
             return self._xrd.scan_view._star_spec(with_provenance)
         if kind in EIS_KINDS:
-            return spec_capture.experiment_eis_spec(self, kind, source or ("workspace" if self._ws_active() else "card"), with_provenance)
+            return spec_capture.experiment_eis_spec(
+                self, kind, source or ("workspace" if self._ws_active() else "card"), with_provenance
+            )
         return spec_capture.experiment_spec(self, kind, with_provenance)
 
     def apply_plot_spec(self, spec: PlotSpec) -> None:
@@ -824,14 +890,22 @@ class ExperimentView:
 
     def set_dqdv_values(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
         """Show the settings in force: the state and every field that displays them (silently; nothing is rendered)."""
-        self.delta_v_mv, self.smoothing_window_mv, self.savgol_order = float(delta_v_mV), float(smoothing_window_mV), int(savgol_order)
+        self.delta_v_mv, self.smoothing_window_mv, self.savgol_order = (
+            float(delta_v_mV),
+            float(smoothing_window_mV),
+            int(savgol_order),
+        )
         for fields in (getattr(self, "_card_dqdv_fields", None), getattr(self, "_exp_dqdv_fields", None)):
             if fields is not None:
                 fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
 
     def _on_dqdv_fields_edit(self, delta_v_mV: float, smoothing_window_mV: float, savgol_order: int) -> None:
         """The user changed ΔV, the window or the order on the card or in the expanded view: save, share, redraw."""
-        changed = (delta_v_mV, smoothing_window_mV, savgol_order) != (self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
+        changed = (delta_v_mV, smoothing_window_mV, savgol_order) != (
+            self.delta_v_mv,
+            self.smoothing_window_mv,
+            self.savgol_order,
+        )
         if not self.dqdv_settings.set(delta_v_mV, smoothing_window_mV, savgol_order) or not changed:
             return
         if self.on_view_settings_changed:
@@ -930,6 +1004,7 @@ class ExperimentView:
             return
         _safe_execute(lambda: setattr(self._sample_pane, "visible", False))
         if not self.catalog or not self.active_experiment_id:
+
             def _hide_empty() -> None:
                 self._placeholder_pane.visible = True
                 self._summary_card_pane.visible = False
@@ -937,11 +1012,13 @@ class ExperimentView:
                 self._grid_flex.visible = False
                 self._actions_bar_pane.visible = False
                 self._expanded_container.visible = False
+
             _safe_execute(_hide_empty)
             return
 
         exp = self.catalog.get_experiment(self.active_experiment_id)
         if not exp:
+
             def _hide_not_found() -> None:
                 self._placeholder_pane.visible = True
                 self._summary_card_pane.visible = False
@@ -949,6 +1026,7 @@ class ExperimentView:
                 self._grid_flex.visible = False
                 self._actions_bar_pane.visible = False
                 self._expanded_container.visible = False
+
             _safe_execute(_hide_not_found)
             return
 
@@ -956,6 +1034,7 @@ class ExperimentView:
             self._placeholder_pane.visible = False
             self._summary_card_pane.visible = True
             self._control_bar_pane.visible = True
+
         _safe_execute(_show_initial)
 
         # 1. Fetch timeseries data
@@ -963,11 +1042,7 @@ class ExperimentView:
 
         # 2. Extract cycle bounds and EIS spectra
         self._update_cycle_bounds(df)
-        self.eis_spectra = (
-            self.catalog.get_experiment_eis_spectra(self.active_experiment_id)
-            if self.catalog
-            else []
-        )
+        self.eis_spectra = self.catalog.get_experiment_eis_spectra(self.active_experiment_id) if self.catalog else []
         self._eis_follow_key = None
         self._eis_ws_init_key = None
         self._sync_eis_stepper_labels()
@@ -981,7 +1056,14 @@ class ExperimentView:
         # 4. Render Summary Card
         has_cycling_data = df is not None and not df.empty and "voltage_V" in df.columns
         xrd_only = has_xrd and not has_cycling_data and not self.eis_spectra
-        self._render_summary_card(exp, first_q_disp, first_q_unit, computed_c_rate, first_q_nom, xrd_scans=list(self._xrd.scans) if xrd_only else None)
+        self._render_summary_card(
+            exp,
+            first_q_disp,
+            first_q_unit,
+            computed_c_rate,
+            first_q_nom,
+            xrd_scans=list(self._xrd.scans) if xrd_only else None,
+        )
 
         # 5. Render Plots (a card is shown only when there is data for it: no cycling data, no cycling cards)
         self._render_all_plots(df, exp)
@@ -993,6 +1075,7 @@ class ExperimentView:
             self._grid_row_bottom.visible = has_cycling
             self._control_bar_pane.visible = has_cycling or has_eis
             self._no_data_note.visible = not (has_cycling or has_eis or has_xrd)
+
         _safe_execute(_cards_for_data)
 
         # 6. Show either grid or expanded plot
@@ -1005,6 +1088,7 @@ class ExperimentView:
                 self._grid_flex.visible = True
                 self._actions_bar_pane.visible = True
                 self._expanded_container.visible = False
+
         _safe_execute(_toggle_view)
 
     def _get_timeseries(self, exp_id: str) -> pd.DataFrame | None:
@@ -1020,7 +1104,8 @@ class ExperimentView:
             members = self.catalog.get_experiment_members(exp_id)
             # Prioritize canonical cycling members first
             cycling_canonical = [
-                m for m in members
+                m
+                for m in members
                 if not m.get("is_duplicate") and (m.get("technique") or "").lower() in ("cycling", "mb", "gcpl", "cyc")
             ]
             if cycling_canonical:
@@ -1068,7 +1153,9 @@ class ExperimentView:
         self, df: pd.DataFrame | None, exp: dict[str, Any]
     ) -> tuple[float | None, str, str, float | None]:
         """Dynamically compute first discharge capacity and C-rate for the summary card per Rule 14."""
-        unit_str = "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+        unit_str = (
+            "mAh" if self.capacity_mode == "nominal" else ("mAh/g" if self.capacity_mode == "specific" else "mAh/cm²")
+        )
         if df is None or df.empty or "voltage_V" not in df.columns:
             return None, unit_str, "—", None
 
@@ -1088,7 +1175,11 @@ class ExperimentView:
             c_rate = rows[0].c_rate_label if rows and rows[0].c_rate_label else "—"
             for r in rows:
                 if r.cycle == 1 and r.q_discharge_disp is not None and not np.isnan(r.q_discharge_disp):
-                    nom_mAh = float(r.q_discharge_Ah * 1000.0) if r.q_discharge_Ah is not None and not np.isnan(r.q_discharge_Ah) else None
+                    nom_mAh = (
+                        float(r.q_discharge_Ah * 1000.0)
+                        if r.q_discharge_Ah is not None and not np.isnan(r.q_discharge_Ah)
+                        else None
+                    )
                     return float(r.q_discharge_disp), unit_str, c_rate, nom_mAh
             return None, unit_str, c_rate, None
         except (ValueError, KeyError, TypeError, IndexError):
@@ -1103,7 +1194,9 @@ class ExperimentView:
 
         from kabal.core.xrd.model import SCAN_TYPE_LABELS
 
-        types = sorted({SCAN_TYPE_LABELS.get(sc.scan_type, str(sc.scan_type).replace("-", " ").capitalize()) for sc in scans})
+        types = sorted(
+            {SCAN_TYPE_LABELS.get(sc.scan_type, str(sc.scan_type).replace("-", " ").capitalize()) for sc in scans}
+        )
         rads = sorted({str(sc.radiation) for sc in scans if sc.radiation and sc.radiation != "unknown"})
         dates = sorted(str(sc.acquired_at)[:10] for sc in scans if sc.acquired_at)
         if not dates:
@@ -1142,7 +1235,12 @@ class ExperimentView:
         """
         clean_label = format_experiment_row_label(exp)
         start_date = exp.get("start_date") or "—"
-        c_rate = exp.get("nominal_c_rate") or exp.get("c_rate") or (computed_c_rate if computed_c_rate != "—" else None) or "—"
+        c_rate = (
+            exp.get("nominal_c_rate")
+            or exp.get("c_rate")
+            or (computed_c_rate if computed_c_rate != "—" else None)
+            or "—"
+        )
 
         mass_g = exp.get("active_mass_g")
         mass_conf = bool(exp.get("active_mass_confirmed"))
@@ -1152,7 +1250,7 @@ class ExperimentView:
             else:
                 mass_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_g * 1000.0:.3f} mg</span>"
         else:
-            mass_html = "<span style=\"font-size: 14px; font-weight: 600; color: #d9383a; background: #fef2f2; padding: 2px 8px; border-radius: 4px; display: inline-block;\">Missing mass</span>"
+            mass_html = '<span style="font-size: 14px; font-weight: 600; color: #d9383a; background: #fef2f2; padding: 2px 8px; border-radius: 4px; display: inline-block;">Missing mass</span>'
 
         area_cm2 = exp.get("area_cm2")
         area_conf = bool(exp.get("area_confirmed"))
@@ -1202,6 +1300,7 @@ class ExperimentView:
                 },
                 margin=(0, 0, 0, 0),
             )
+
             def _on_add_nb(_e: Any) -> None:
                 if get_busy_controller().is_busy:
                     return
@@ -1246,7 +1345,11 @@ class ExperimentView:
             edit_btn.on_click(lambda _e: not get_busy_controller().is_busy and self.on_edit_experiment_requested())
 
         desc = (exp.get("description") or "").strip("_-")
-        desc_html = f"<div style='font-size: 14px; color: #6b6e74; font-weight: 500;' title='{desc}'>{desc}</div>" if desc else ""
+        desc_html = (
+            f"<div style='font-size: 14px; color: #6b6e74; font-weight: 500;' title='{desc}'>{desc}</div>"
+            if desc
+            else ""
+        )
 
         if eyebrow_pane is not None:
             left_col = pn.Column(
@@ -1286,7 +1389,11 @@ class ExperimentView:
             if mass_g is not None and mass_g > 0:
                 spec_val = first_q_nom_mAh / mass_g
                 badge_class = "kabal-status-badge kabal-badge-amber" if not mass_conf else ""
-                badge_style = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;" if not mass_conf else "color: #1c1d1f;"
+                badge_style = (
+                    "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;"
+                    if not mass_conf
+                    else "color: #1c1d1f;"
+                )
                 derived_parts.append(
                     f"<span>Specific <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{spec_val:.1f} mAh/g</span></span>"
                 )
@@ -1295,7 +1402,11 @@ class ExperimentView:
             if area_cm2 is not None and area_cm2 > 0:
                 areal_val = first_q_nom_mAh / area_cm2
                 badge_class = "kabal-status-badge kabal-badge-amber" if not area_conf else ""
-                badge_style = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;" if not area_conf else "color: #1c1d1f;"
+                badge_style = (
+                    "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;"
+                    if not area_conf
+                    else "color: #1c1d1f;"
+                )
                 derived_parts.append(
                     f"<span>Areal <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{areal_val:.3f} mAh/cm²</span></span>"
                 )
@@ -1306,14 +1417,18 @@ class ExperimentView:
                 util_val = (spec_val / theo_cap) * 100.0
                 unconf = (not mass_conf) or (not theo_conf)
                 badge_class = "kabal-status-badge kabal-badge-amber" if unconf else ""
-                badge_style = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;" if unconf else "color: #1c1d1f;"
+                badge_style = (
+                    "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;"
+                    if unconf
+                    else "color: #1c1d1f;"
+                )
                 derived_parts.append(
                     f"<span>Utilization <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{util_val:.1f}%</span></span>"
                 )
 
         derived_html = (
             f"<div class='kabal-derived-capacities-row' style='display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: #5b5e64; margin-top: 8px;'>"
-            f"{' <span style=\"color:#94a3b8; font-weight:600;\">·</span> '.join(derived_parts)}"
+            f"{' <span style="color:#94a3b8; font-weight:600;">·</span> '.join(derived_parts)}"
             f"</div>"
             if derived_parts
             else ""
@@ -1333,7 +1448,9 @@ class ExperimentView:
         )
 
         if xrd_scans is not None:
-            metrics_col = pn.pane.HTML(self._xrd_summary_html(exp, xrd_scans), margin=0, css_classes=["kabal-xrd-summary"])
+            metrics_col = pn.pane.HTML(
+                self._xrd_summary_html(exp, xrd_scans), margin=0, css_classes=["kabal-xrd-summary"]
+            )
 
         unconfirmed_updates: dict[str, Any] = {}
         if xrd_scans is None and mass_g is not None and mass_g > 0 and not mass_conf:
@@ -1343,7 +1460,12 @@ class ExperimentView:
         if xrd_scans is None and theo_cap is not None and theo_cap > 0 and not theo_conf:
             unconfirmed_updates["theoretical_capacity_confirmed"] = True
         nom_cap = exp.get("nominal_capacity_mAh")
-        if xrd_scans is None and nom_cap is not None and nom_cap > 0 and not bool(exp.get("nominal_capacity_confirmed")):
+        if (
+            xrd_scans is None
+            and nom_cap is not None
+            and nom_cap > 0
+            and not bool(exp.get("nominal_capacity_confirmed"))
+        ):
             unconfirmed_updates["nominal_capacity_confirmed"] = True
 
         actions_list: list[pn.viewable.Viewable] = [edit_btn]
@@ -1382,11 +1504,13 @@ class ExperimentView:
             confirm_btn.on_click(_on_confirm)
             actions_list.append(confirm_btn)
 
-        actions_list.extend([
-            self._create_fig_btn,
-            self._view_table_btn,
-            self._add_comp_btn,
-        ])
+        actions_list.extend(
+            [
+                self._create_fig_btn,
+                self._view_table_btn,
+                self._add_comp_btn,
+            ]
+        )
 
         actions_row = pn.Row(
             *actions_list,
@@ -1396,13 +1520,15 @@ class ExperimentView:
 
         def _apply_summary() -> None:
             self._summary_card_pane.clear()
-            self._summary_card_pane.extend([
-                left_col,
-                pn.Spacer(height=12),
-                metrics_col,
-                pn.Spacer(height=14),
-                actions_row,
-            ])
+            self._summary_card_pane.extend(
+                [
+                    left_col,
+                    pn.Spacer(height=12),
+                    metrics_col,
+                    pn.Spacer(height=14),
+                    actions_row,
+                ]
+            )
 
         _safe_execute(_apply_summary)
 
@@ -1430,8 +1556,8 @@ class ExperimentView:
                 self._updating_view_controls = False
             self._update_cycle_stepper_visibility()
             if hasattr(self, "_exp_stepper_box"):
-                self._exp_stepper_box.visible = (self.cycle_mode == "One")
-                self._exp_pick_input.visible = (self.cycle_mode == "Pick...")
+                self._exp_stepper_box.visible = self.cycle_mode == "One"
+                self._exp_pick_input.visible = self.cycle_mode == "Pick..."
             if self.on_view_settings_changed:
                 self.on_view_settings_changed()
             run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
@@ -1570,7 +1696,10 @@ class ExperimentView:
         self._direction_mode_btn.param.watch(on_direction_change, "value")
 
         cycles_group = pn.Row(
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Cycles</span>", margin=(6, 4, 0, 0)),
+            pn.pane.HTML(
+                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Cycles</span>",
+                margin=(6, 4, 0, 0),
+            ),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
@@ -1578,22 +1707,30 @@ class ExperimentView:
             margin=0,
         )
         direction_group = pn.Row(
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Direction</span>", margin=(6, 4, 0, 0)),
+            pn.pane.HTML(
+                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Direction</span>",
+                margin=(6, 4, 0, 0),
+            ),
             self._direction_mode_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
         units_group = pn.Row(
-            pn.pane.HTML("<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Units</span>", margin=(6, 4, 0, 0)),
+            pn.pane.HTML(
+                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Units</span>",
+                margin=(6, 4, 0, 0),
+            ),
             self._unit_mode_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
-        self._control_bar_pane.extend([
-            cycles_group,
-            direction_group,
-            units_group,
-        ])
+        self._control_bar_pane.extend(
+            [
+                cycles_group,
+                direction_group,
+                units_group,
+            ]
+        )
 
     def restore_view_settings(self, settings: dict[str, Any]) -> None:
         """Restore view settings (cycles, direction, units) from persisted session."""
@@ -1737,19 +1874,47 @@ class ExperimentView:
         """Initialize the full-screen expanded plot view with side controls panel."""
         # ☆ of the expanded plot, and the Update panel / Cancel box while a dashboard panel is edited (the app's banner is
         # hidden behind this full-screen view). The side panel is the one shared with the Compare view (ui/expanded_panel.py).
-        self._expanded_star = StarButton(lambda with_prov: self.to_plot_spec(self._expanded_spec_kind(), with_prov), lambda: self.dashboard_hooks)
+        self._expanded_star = StarButton(
+            lambda with_prov: self.to_plot_spec(self._expanded_spec_kind(), with_prov), lambda: self.dashboard_hooks
+        )
         self._star_buttons.append(self._expanded_star)
-        chrome = ExpandedChrome(on_close=self.collapse_expanded_plot, star=self._expanded_star, get_edit_hooks=lambda: self.edit_hooks)
+        chrome = ExpandedChrome(
+            on_close=self.collapse_expanded_plot, star=self._expanded_star, get_edit_hooks=lambda: self.edit_hooks
+        )
         c = CyclingControls(self, self._on_expanded_change, self._on_dqdv_fields_edit)
         self._expanded_chrome, self._cycling = chrome, c
         # the names the tests, the spec capture and the cards use
-        self._expanded_close_btn, self._expanded_edit_text, self._expanded_edit_box = chrome.close_btn, chrome.edit_text, chrome.edit_box
-        self._expanded_update_btn, self._expanded_cancel_btn, self._expanded_title_pane = chrome.update_btn, chrome.cancel_btn, chrome.title_pane
-        self._exp_cycle_mode_btn, self._exp_prev_cycle_btn, self._exp_next_cycle_btn = c.cycle_mode_btn, c.prev_btn, c.next_btn
+        self._expanded_close_btn, self._expanded_edit_text, self._expanded_edit_box = (
+            chrome.close_btn,
+            chrome.edit_text,
+            chrome.edit_box,
+        )
+        self._expanded_update_btn, self._expanded_cancel_btn, self._expanded_title_pane = (
+            chrome.update_btn,
+            chrome.cancel_btn,
+            chrome.title_pane,
+        )
+        self._exp_cycle_mode_btn, self._exp_prev_cycle_btn, self._exp_next_cycle_btn = (
+            c.cycle_mode_btn,
+            c.prev_btn,
+            c.next_btn,
+        )
         self._exp_cycle_label, self._exp_stepper_box, self._exp_pick_input = c.cycle_label, c.stepper_box, c.pick_input
-        self._exp_direction_mode_btn, self._exp_unit_mode_btn, self._exp_grid_checkbox = c.direction_btn, c.unit_btn, c.grid_chk
-        self._exp_show_peaks_toggle, self._exp_prom_slider, self._exp_max_peaks_slider = c.peaks_toggle, c.prom_slider, c.max_peaks_slider
-        self._exp_peaks_table_pane, self._exp_peaks_card, self._exp_peaks_box = c.peaks_table_pane, c.peaks_card, c.peaks_box
+        self._exp_direction_mode_btn, self._exp_unit_mode_btn, self._exp_grid_checkbox = (
+            c.direction_btn,
+            c.unit_btn,
+            c.grid_chk,
+        )
+        self._exp_show_peaks_toggle, self._exp_prom_slider, self._exp_max_peaks_slider = (
+            c.peaks_toggle,
+            c.prom_slider,
+            c.max_peaks_slider,
+        )
+        self._exp_peaks_table_pane, self._exp_peaks_card, self._exp_peaks_box = (
+            c.peaks_table_pane,
+            c.peaks_card,
+            c.peaks_box,
+        )
         self._exp_dqdv_fields, self._exp_dqdv_box, self._exp_cycling_box = c.dqdv_fields, c.dqdv_box, c.box
 
         side_panel = chrome.build(c.box, self._expand_bridge)
@@ -1849,6 +2014,7 @@ class ExperimentView:
 
     def _open_eis_workspace(self) -> None:
         """Show the EIS workspace in the overlay (called by ``EISWorkspace.open``)."""
+
         def _apply() -> None:
             self.expanded_plot_key = "eis"
             self._show_expanded_container([self._eis_ws.layout])
@@ -1865,7 +2031,9 @@ class ExperimentView:
 
     def _expanded_spec_kind(self) -> str:
         """The PlotSpec kind of the plot shown expanded (raises ``SpecCaptureError`` when it has no dashboard recipe)."""
-        kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(self.expanded_plot_key or "")
+        kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(
+            self.expanded_plot_key or ""
+        )
         if kind is None:
             raise spec_capture.SpecCaptureError("This plot cannot be added to a dashboard yet.")
         return kind
@@ -1873,12 +2041,22 @@ class ExperimentView:
     def show_edit_box(self, text_html: str | None) -> None:
         """The Update panel / Cancel box of the expanded view (``None`` hides it); the app calls it while a panel is edited."""
 
-        _safe_execute(lambda: [chrome.show_edit_box(text_html) for chrome in (self._expanded_chrome, self._eis_ws.chrome, self._xrd.chrome)])
+        _safe_execute(
+            lambda: [
+                chrome.show_edit_box(text_html)
+                for chrome in (self._expanded_chrome, self._eis_ws.chrome, self._xrd.chrome)
+            ]
+        )
 
     # ------------------------------------------------------------------------------ shared side panel (ui/expanded_panel.py)
 
     #: expanded_plot_key -> the plot kind the shared side panel shows the options of
-    _EXPANDED_KIND: ClassVar[dict[str, str]] = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}
+    _EXPANDED_KIND: ClassVar[dict[str, str]] = {
+        "profiles": "profile",
+        "dqdv": "dqdv",
+        "efficiency": "capacity_ce",
+        "retention": "retention",
+    }
 
     @property
     def min_available_cycle(self) -> int:
@@ -1962,12 +2140,18 @@ class ExperimentView:
             def _apply():
                 self._expanded_chrome.set_title(f"{title} (Expanded)")
                 self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
-                self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
-                self._expanded_plot_wrapper.styles.update({
-                    "aspect-ratio": "4 / 3",
-                    "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
-                    "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
-                })
+                self._expanded_plot_area.styles = {
+                    **self._expanded_plot_area.styles,
+                    "flex-direction": "column",
+                    "gap": "0px",
+                }
+                self._expanded_plot_wrapper.styles.update(
+                    {
+                        "aspect-ratio": "4 / 3",
+                        "width": "min(calc(100vw - 360px), calc((100vh - 40px) * 4 / 3))",
+                        "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
+                    }
+                )
                 self._cycling.sync_from_host()
                 self._cycling.set_kind(self._EXPANDED_KIND.get(plot_key, "profile"))
 
@@ -1995,6 +2179,7 @@ class ExperimentView:
 
     def collapse_expanded_plot(self) -> None:
         """Collapse the full screen expanded plot or the EIS workspace back to the grid."""
+
         def _do_collapse() -> None:
             self.expanded_plot_key = None
             self._expand_bridge.active = False
@@ -2004,7 +2189,11 @@ class ExperimentView:
 
             def _apply():
                 self._expanded_plot_wrapper.stylesheets = [EXPANDED_PLOT_WRAPPER_CSS]
-                self._expanded_plot_area.styles = {**self._expanded_plot_area.styles, "flex-direction": "column", "gap": "0px"}
+                self._expanded_plot_area.styles = {
+                    **self._expanded_plot_area.styles,
+                    "flex-direction": "column",
+                    "gap": "0px",
+                }
                 self._hide_expanded_container()
 
             _safe_execute(_apply)
@@ -2088,10 +2277,14 @@ class ExperimentView:
         )
         expand_btn.on_click(lambda _e, k=plot_key, t=title: self._expand_plot(k, t))
 
-        spec_kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(plot_key)
+        spec_kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(
+            plot_key
+        )
         star = None
         if spec_kind is not None:
-            star = StarButton(lambda with_prov, k=spec_kind: self.to_plot_spec(k, with_prov), lambda: self.dashboard_hooks)
+            star = StarButton(
+                lambda with_prov, k=spec_kind: self.to_plot_spec(k, with_prov), lambda: self.dashboard_hooks
+            )
             self._star_buttons.append(star)
 
         if plot_key == "dqdv":
@@ -2236,7 +2429,9 @@ class ExperimentView:
             elements.append(
                 pn.Row(
                     self._card_dqdv_fields.row,
-                    css_classes=["kabal-dqdv-card-settings-row"], margin=(0, 0, 8, 0), styles={"padding": "2px 0 4px 0"},
+                    css_classes=["kabal-dqdv-card-settings-row"],
+                    margin=(0, 0, 8, 0),
+                    styles={"padding": "2px 0 4px 0"},
                 )
             )
             elements.append(self._card_dqdv_params_row)
@@ -2298,7 +2493,11 @@ class ExperimentView:
             name="KK: n/a", button_type="light", css_classes=["kabal-eis-status-kk"], margin=0, styles=link_style
         )
         self._eis_drt_status_btn = pn.widgets.Button(
-            name="DRT: not computed", button_type="light", css_classes=["kabal-eis-status-drt"], margin=0, styles=link_style
+            name="DRT: not computed",
+            button_type="light",
+            css_classes=["kabal-eis-status-drt"],
+            margin=0,
+            styles=link_style,
         )
         self._eis_kk_status_btn.on_click(lambda _e: self._eis_ws.open("KK"))
         self._eis_drt_status_btn.on_click(lambda _e: self._eis_ws.open("DRT"))
@@ -2306,7 +2505,9 @@ class ExperimentView:
         # measured plot-area size (px) of the Nyquist plot in the card ("card") and in the workspace ("ws"):
         # both axis ranges are computed from it, so 1:1 and the Max Z' zoom hold in the browser
         self._inner_px: dict[str, tuple[float, float]] = {}
-        self._probe_card = PlotSizeProbe(wrapper_class="kabal-eis-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self._probe_card = PlotSizeProbe(
+            wrapper_class="kabal-eis-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES
+        )
         self._probe_card.param.watch(lambda e: self._on_plot_size("card", e.new), "size")
 
     # ------------------------------------------------------------------ which spectra are shown (Phase 9b.3)
@@ -2543,7 +2744,9 @@ class ExperimentView:
             margin=0,
         )
         expand_btn.on_click(lambda _e: self._eis_ws.open())
-        self._eis_star = StarButton(lambda with_prov: self.to_plot_spec("nyquist", with_prov, source="card"), lambda: self.dashboard_hooks)
+        self._eis_star = StarButton(
+            lambda with_prov: self.to_plot_spec("nyquist", with_prov, source="card"), lambda: self.dashboard_hooks
+        )
         self._star_buttons.append(self._eis_star)
 
         card_header = pn.Row(
@@ -2561,7 +2764,13 @@ class ExperimentView:
             self._eis_star.widget,
             expand_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "2px 0 6px 0"},
+            styles={
+                "align-items": "center",
+                "gap": "10px",
+                "flex-wrap": "wrap",
+                "min-width": "0",
+                "padding": "2px 0 6px 0",
+            },
             margin=(0, 0, 4, 0),
             css_classes=["kabal-eis-card-params-row"],
         )
@@ -2569,7 +2778,13 @@ class ExperimentView:
             self._eis_kk_status_btn,
             pn.pane.HTML("<span style='color:#5b5e64;'>·</span>", margin=(6, 0, 0, 0)),
             self._eis_drt_status_btn,
-            styles={"align-items": "center", "gap": "4px", "flex-wrap": "nowrap", "min-width": "0", "padding": "0 0 6px 0"},
+            styles={
+                "align-items": "center",
+                "gap": "4px",
+                "flex-wrap": "nowrap",
+                "min-width": "0",
+                "padding": "0 0 6px 0",
+            },
             margin=(0, 0, 4, 0),
             css_classes=["kabal-eis-status-row"],
         )
@@ -2621,12 +2836,14 @@ class ExperimentView:
     def _render_eis_plot(self, exp: dict[str, Any] | None = None) -> None:
         """Render the EIS plots: the Nyquist card, and the workspace tab when the workspace is open."""
         if not self.active_experiment_id or not self.catalog or not self.eis_spectra:
+
             def _hide():
                 self._eis_pane.object = None
                 self._eis_placeholder = False
                 self._eis_loading.visible = False
                 self._eis_card.visible = False
                 self._grid_row_eis.visible = False
+
             _safe_execute(_hide)
             return
 
@@ -2640,7 +2857,9 @@ class ExperimentView:
         self.eis_current_single_idx = max(1, min(self.eis_current_single_idx, max(1, len(self._ws_filtered_specs()))))
         self._eis_follow_key = self._eis_follow_state()
         spectrum_start_times = absolute_spectrum_start_times(
-            self.catalog, exp, self.eis_spectra,
+            self.catalog,
+            exp,
+            self.eis_spectra,
             exp.get("members") or self.catalog.get_experiment_members(self.active_experiment_id),
         )
         self._sync_eis_stepper_labels()
@@ -2648,8 +2867,10 @@ class ExperimentView:
         chosen_specs = self._chosen_eis_specs()
         cycles, direction = self._eis_cycles_and_direction()
         card_count = len(self._card_eis_specs())
-        card_text = card_status_text(card_count, cycles, direction) if card_count else (
-            "No spectra for the selected cycles / direction"
+        card_text = (
+            card_status_text(card_count, cycles, direction)
+            if card_count
+            else ("No spectra for the selected cycles / direction")
         )
 
         spectra_data: list[dict[str, Any]] = []
@@ -2657,7 +2878,9 @@ class ExperimentView:
         eis_svc = self._ensure_eis_service()  # reads each spectrum's points once for the plot and the Lin-KK
         datasets: dict[str, Any] = {}  # the spectra of a dataset share its row: fetched once
         for s in chosen_specs:
-            df_pts = eis_svc.points(s.spectrum_id) if eis_svc is not None else self.catalog.get_eis_points(s.spectrum_id)
+            df_pts = (
+                eis_svc.points(s.spectrum_id) if eis_svc is not None else self.catalog.get_eis_points(s.spectrum_id)
+            )
             if df_pts is None or df_pts.empty:
                 continue
 
@@ -2673,23 +2896,23 @@ class ExperimentView:
             disp_idx = (s.spectrum_index + 1) if has_zero_idx else s.spectrum_index
             label = self._eis_derived_labels.get(s.spectrum_id, f"Spectrum #{disp_idx}")
 
-            spectra_data.append({
-                "points_df": df_pts,
-                "label": label,
-                "step_str": step_str,
-                "spectrum_index": disp_idx,
-                "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
-                "spectrum_id": s.spectrum_id,
-            })
+            spectra_data.append(
+                {
+                    "points_df": df_pts,
+                    "label": label,
+                    "step_str": step_str,
+                    "spectrum_index": disp_idx,
+                    "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
+                    "spectrum_id": s.spectrum_id,
+                }
+            )
 
         # Lin-KK on read: flags (hollow points) or exclusion for Nyquist/Bode, residuals for the KK tab
         kk_opts = self._kk_panel.opts
         kk_items, kk_rows, kk_evidence = self._apply_lin_kk(spectra_data, kk_opts)
         ok_rows = [r for r in kk_rows if not r.get("error")]
         if ok_rows:
-            self._kk_status_text = (
-                f"KK: {sum(r['n_pass'] for r in ok_rows)} of {sum(r['n_total'] for r in ok_rows)} pass ({kk_opts.threshold_pct:g} %)"
-            )
+            self._kk_status_text = f"KK: {sum(r['n_pass'] for r in ok_rows)} of {sum(r['n_total'] for r in ok_rows)} pass ({kk_opts.threshold_pct:g} %)"
         else:
             self._kk_status_text = "KK: unavailable" if kk_rows else "KK: n/a"
 
@@ -2772,6 +2995,7 @@ class ExperimentView:
             self._kk_summary_pane.object = kk_summary_html(kk_rows, kk_opts.threshold_pct, kk_opts.exclude_flagged)
             self._kk_summary_pane.visible = bool(kk_rows)
             self._kk_panel.set_evidence(kk_evidence)
+
         _safe_execute(_apply)
         self._update_eis_status()
         self._drt_card.refresh()
@@ -2791,6 +3015,7 @@ class ExperimentView:
 
     def _on_kk_options_changed(self) -> None:
         """Lin-KK options changed: re-render EIS (and anything derived from the DRT input)."""
+
         def _task() -> None:
             self._render_eis_plot()
             self._drt_card.on_kk_changed()  # the DRT input changed: recompute (cached per input hash)
@@ -2883,6 +3108,7 @@ class ExperimentView:
 
         exp_id = exp.get("experiment_id", "")
         from kabal.core.linking import format_base_experiment_label
+
         dname = format_base_experiment_label(exp, exp_id)
         clean_exp_meta = dict(exp)
         clean_exp_meta["name"] = dname
@@ -2907,11 +3133,10 @@ class ExperimentView:
         )  # fmt: skip
 
         # 1. Profiles plot
-        p_check = self.profiles_banner.update_evaluation(
-            req_mode, dataset_tuples, reference_mass_g=active_ref_mass
-        )
+        p_check = self.profiles_banner.update_evaluation(req_mode, dataset_tuples, reference_mass_g=active_ref_mass)
         fig_p = None
         if not (needs_mass or p_check.status == "BLOCKED" or df is None or df.empty):
+
             def _build_profile() -> Any:
                 traces = prepare_profile_series(
                     df=df,
@@ -2943,12 +3168,11 @@ class ExperimentView:
         elif self.capacity_mode == "areal":
             dq_req_mode = "areal_dqdv"
 
-        dq_check = self.dqdv_banner.update_evaluation(
-            dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
-        )
+        dq_check = self.dqdv_banner.update_evaluation(dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass)
         fig_dq = None
         dq_traces: list[Any] = []
         if not (needs_mass or dq_check.status == "BLOCKED" or df is None or df.empty):
+
             def _build_dqdv() -> Any:
                 series = prepare_dqdv_series(
                     df=df,
@@ -2979,7 +3203,15 @@ class ExperimentView:
             try:
                 fig_dq, dq_traces = figure_cache.cached(
                     "dqdv",
-                    (*base_key, self.show_dqdv_peaks, self.dqdv_peak_prominence, self.dqdv_max_peaks, self.delta_v_mv, self.smoothing_window_mv, self.savgol_order),
+                    (
+                        *base_key,
+                        self.show_dqdv_peaks,
+                        self.dqdv_peak_prominence,
+                        self.dqdv_max_peaks,
+                        self.delta_v_mv,
+                        self.smoothing_window_mv,
+                        self.savgol_order,
+                    ),
                     _build_dqdv,
                 )
             except ValueError:
@@ -3039,7 +3271,18 @@ class ExperimentView:
             try:
                 fig_eff, fig_ret = figure_cache.cached(
                     "efficiency",
-                    (*base_key, first_hc, self.direction_mode, self.show_ce, self.ce_autoscale, self.ce_range_min, self.ce_range_max, self.show_incomplete_cycles, self.retention_ref_cycle, self.retention_basis),
+                    (
+                        *base_key,
+                        first_hc,
+                        self.direction_mode,
+                        self.show_ce,
+                        self.ce_autoscale,
+                        self.ce_range_min,
+                        self.ce_range_max,
+                        self.show_incomplete_cycles,
+                        self.retention_ref_cycle,
+                        self.retention_basis,
+                    ),
                     _build_efficiency,
                 )
             except ValueError:
@@ -3061,13 +3304,13 @@ class ExperimentView:
                 self._expanded_plot_pane.visible = False
             else:
                 self._profiles_missing_mass.visible = False
-                self._profiles_pane.visible = (fig_p is not None)
+                self._profiles_pane.visible = fig_p is not None
                 self._dqdv_missing_mass.visible = False
-                self._dqdv_pane.visible = (fig_dq is not None)
+                self._dqdv_pane.visible = fig_dq is not None
                 self._efficiency_missing_mass.visible = False
-                self._efficiency_pane.visible = (fig_eff is not None)
+                self._efficiency_pane.visible = fig_eff is not None
                 self._retention_missing_mass.visible = False
-                self._retention_pane.visible = (fig_ret is not None)
+                self._retention_pane.visible = fig_ret is not None
                 self._expanded_missing_mass.visible = False
                 self._expanded_plot_pane.visible = True
 
@@ -3113,24 +3356,31 @@ class ExperimentView:
         unique_cycles = {t.cycle for t in traces} if traces else set()
         if len(unique_cycles) != 1:
             self._exp_peaks_table_pane.append(
-                pn.pane.Markdown("*Select one cycle to show peaks.*", styles={"color": "#64748b", "font-size": "0.85rem"})
+                pn.pane.Markdown(
+                    "*Select one cycle to show peaks.*", styles={"color": "#64748b", "font-size": "0.85rem"}
+                )
             )
             return
 
         rows = []
         for t in traces:
             for p in t.peaks:
-                rows.append({
-                    "Cycle": t.cycle,
-                    "Direction": t.direction.capitalize(),
-                    "Voltage (V)": f"{p.voltage_V:.4f}",
-                    f"Height ({t.unit_str})": f"{p.height:.4f}",
-                    "Prominence": f"{p.prominence:.4f}",
-                })
+                rows.append(
+                    {
+                        "Cycle": t.cycle,
+                        "Direction": t.direction.capitalize(),
+                        "Voltage (V)": f"{p.voltage_V:.4f}",
+                        f"Height ({t.unit_str})": f"{p.height:.4f}",
+                        "Prominence": f"{p.prominence:.4f}",
+                    }
+                )
 
         if not rows:
             self._exp_peaks_table_pane.append(
-                pn.pane.Markdown("*No distinct peaks detected above prominence threshold.*", styles={"color": "#64748b", "font-size": "0.85rem"})
+                pn.pane.Markdown(
+                    "*No distinct peaks detected above prominence threshold.*",
+                    styles={"color": "#64748b", "font-size": "0.85rem"},
+                )
             )
             return
 

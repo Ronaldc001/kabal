@@ -29,7 +29,14 @@ from kabal.ui.plot_style import (
 )
 
 _LOG_2PI = math.log10(2.0 * math.pi)
-CRITERION_LABELS = {"gcv": "GCV", "gcvtol": "GCV + tol", "mgcv": "mGCV", "rgcv": "rGCV", "lcurve": "L-curve", "manual": "Manual"}
+CRITERION_LABELS = {
+    "gcv": "GCV",
+    "gcvtol": "GCV + tol",
+    "mgcv": "mGCV",
+    "rgcv": "rGCV",
+    "lcurve": "L-curve",
+    "manual": "Manual",
+}
 
 
 def _axis(show_grid: bool, **extra: Any) -> dict[str, Any]:
@@ -116,7 +123,12 @@ def build_kk_figure(
                     name=it["label"],
                     legendgroup=it["label"],
                     line={"color": color, "width": 1.2},
-                    marker={"size": 5, "color": color, "symbol": [symbols[i] for i in order], "line": {"width": 1.2, "color": color}},
+                    marker={
+                        "size": 5,
+                        "color": color,
+                        "symbol": [symbols[i] for i in order],
+                        "line": {"width": 1.2, "color": color},
+                    },
                     customdata=[(f_txt[i], "yes" if flagged[i] else "no") for i in order],
                     hovertemplate=(
                         f"<b>{it['label']}</b><br>f: %{{customdata[0]}}<br>{name} residual: %{{y:.3f}} %"
@@ -298,7 +310,10 @@ def build_drt_figure(
         x_range=x_range,
         y_range=[0.0, y_top],
         n_entries=n_legend,
-        longest_label_len=max([len(it["label"]) for it in items] + [len(n) for _, n, _ in SENSITIVITY_CURVES if n_legend > len(items)], default=10),
+        longest_label_len=max(
+            [len(it["label"]) for it in items] + [len(n) for _, n, _ in SENSITIVITY_CURVES if n_legend > len(items)],
+            default=10,
+        ),
         font_size_px=SCREEN_LEGEND_FONT_PX,
         plot_width_px=560.0,
         plot_height_px=500.0,
@@ -308,12 +323,25 @@ def build_drt_figure(
     margin_b = 55
     if str(legend_info.get("placement", "")).startswith("outside") and n_legend > 1:
         # The top edge is taken by the f_c axis: put an outside legend under the plot instead.
-        legend = {k: v for k, v in (legend_info.get("legend") or {}).items() if k not in ("x", "y", "xanchor", "yanchor", "orientation")}
-        legend.update({"orientation": "v", "x": 0.0, "xanchor": "left", "y": 0.0, "yanchor": "bottom", "yref": "container"})
+        legend = {
+            k: v
+            for k, v in (legend_info.get("legend") or {}).items()
+            if k not in ("x", "y", "xanchor", "yanchor", "orientation")
+        }
+        legend.update(
+            {"orientation": "v", "x": 0.0, "xanchor": "left", "y": 0.0, "yanchor": "bottom", "yref": "container"}
+        )
         fig.update_layout(legend=legend)
         margin_b = 55 + 20 * n_legend + 12
         legend_info = {**legend_info, "top_margin": None, "right_margin": None}
-    fig.update_layout(margin={"l": 65, "r": max(25, legend_info.get("right_margin") or 0), "t": max(90, legend_info.get("top_margin") or 0), "b": margin_b})
+    fig.update_layout(
+        margin={
+            "l": 65,
+            "r": max(25, legend_info.get("right_margin") or 0),
+            "t": max(90, legend_info.get("top_margin") or 0),
+            "b": margin_b,
+        }
+    )
     fig.update_xaxes(
         **_axis(show_grid, type="log", range=x_range, title=_title("τ (s),  τ = 1/(2π f<sub>c</sub>)"), mirror=False)
     )
@@ -355,7 +383,12 @@ def lambda_in_use_text(result: DRTResult, search: DRTResult | None = None) -> st
     With a common λ (``result`` recomputed as manual at the median of the optima) the spectrum's own
     optimum (``search``) is named too, so the two readings can never disagree.
     """
-    if search is not None and search is not result and result.lambda_criterion == "manual" and search.lambda_criterion != "manual":
+    if (
+        search is not None
+        and search is not result
+        and result.lambda_criterion == "manual"
+        and search.lambda_criterion != "manual"
+    ):
         return f"λ = {result.lam:.2g} (common λ, median of the optima) · own optimum: {lambda_readout(search)}"
     return lambda_readout(result)
 

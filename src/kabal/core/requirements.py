@@ -439,4 +439,3 @@ def get_field_status(
         return "NORMAL", "Acquisition start date"
 
     return "NORMAL", ""
-

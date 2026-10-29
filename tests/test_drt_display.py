@@ -166,7 +166,9 @@ def test_cascade_labels_are_outside_the_plot_area_and_colour_matched() -> None:
     anns = [a for a in fig.layout.annotations if a.text in labels]
     assert len(anns) == len(g.spectra)
     for a in anns:
-        assert a.xref == "x domain" and a.x == 1.0 and a.xanchor == "left" and a.xshift > 0  # right of the axis, outside
+        assert (
+            a.xref == "x domain" and a.x == 1.0 and a.xanchor == "left" and a.xshift > 0
+        )  # right of the axis, outside
         assert a.bgcolor is None  # no white box over curves any more
     colors = {t.name: t.line.color for t in fig.data if t.mode == "lines" and t.name in labels}
     assert all(a.font.color == colors[a.text] for a in anns)
@@ -262,4 +264,7 @@ def test_panel_spacing_follows_the_measured_plot_width() -> None:
     assert gap(wide) < gap(narrow)  # ... which is a smaller share of it
     hm_narrow = build_heatmap_figure(groups, plot_width_px=500.0)
     hm_wide = build_heatmap_figure(groups, plot_width_px=1500.0)
-    assert hm_wide.layout.xaxis2.domain[0] - hm_wide.layout.xaxis.domain[1] < hm_narrow.layout.xaxis2.domain[0] - hm_narrow.layout.xaxis.domain[1]
+    assert (
+        hm_wide.layout.xaxis2.domain[0] - hm_wide.layout.xaxis.domain[1]
+        < hm_narrow.layout.xaxis2.domain[0] - hm_narrow.layout.xaxis.domain[1]
+    )

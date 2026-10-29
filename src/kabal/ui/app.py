@@ -177,7 +177,9 @@ class KabalApp:
         self.compare_view.use_dqdv_settings(self.dqdv_settings)
         self.properties_sidebar.bind_dqdv_settings(self.dqdv_settings)
 
-        self.dashboard_view = DashboardView(catalog=None, on_dashboard_changed=self._on_dashboards_changed, on_edit_panel=self._begin_edit_panel)
+        self.dashboard_view = DashboardView(
+            catalog=None, on_dashboard_changed=self._on_dashboards_changed, on_edit_panel=self._begin_edit_panel
+        )
         self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
@@ -342,8 +344,10 @@ class KabalApp:
                 self._status_timer.cancel()
             except (AttributeError, RuntimeError):
                 pass
+
         def _dismiss() -> None:
             self._status_alert.visible = False
+
         self._status_timer = threading.Timer(4.5, _dismiss)
         self._status_timer.daemon = True
         self._status_timer.start()
@@ -565,6 +569,7 @@ class KabalApp:
 
     def open_import_dialog_for_files(self, files: list[Path]) -> None:
         """Open review dialog for files and ensure UI update runs on the Bokeh event loop."""
+
         def _show() -> None:
             logger.info("Opening review dialog for %d file(s)", len(files))
             self._action_modal.clear()
@@ -666,7 +671,6 @@ class KabalApp:
         """Handle library panel collapse/expand and let resize observer update plots."""
         logger.info("Library panel collapsed: %s", collapsed)
 
-
     def _on_scan_comparison_changed(self, ids: list[str]) -> None:
         """A sample-only XRD entry was ticked / unticked in the Library: Compare follows and the session keeps the ticks."""
         self.compare_view.set_selected_scans(ids)
@@ -757,7 +761,10 @@ class KabalApp:
             return
         parsed = record.load_spec()
         if parsed.spec is None:
-            self.notify_error("This panel cannot be edited: " + (parsed.issues[0].message if parsed.issues else "its recipe is unreadable."))
+            self.notify_error(
+                "This panel cannot be edited: "
+                + (parsed.issues[0].message if parsed.issues else "its recipe is unreadable.")
+            )
             return
         spec = parsed.spec
         if spec.kind in ps.XRD_KINDS:
@@ -774,7 +781,14 @@ class KabalApp:
         problem = spec_capture.experiment_edit_problem(spec)
         target = "Experiment" if problem is None else "Compare"
         dashboard = store.get_dashboard(record.dashboard_id)
-        session = _EditSession(panel_id, record.dashboard_id, dashboard.name if dashboard else "", record.title or panel_render.auto_title(spec, self.catalog), spec.kind, target)
+        session = _EditSession(
+            panel_id,
+            record.dashboard_id,
+            dashboard.name if dashboard else "",
+            record.title or panel_render.auto_title(spec, self.catalog),
+            spec.kind,
+            target,
+        )
 
         def _do_edit() -> None:
             self._edit_session = session
@@ -803,7 +817,9 @@ class KabalApp:
             if self.mode_switch.value == target:
                 self._on_mode_switched(target)
             else:
-                self.mode_switch.value = target  # inside this busy task: the switch runs at once, rendering the loaded state
+                self.mode_switch.value = (
+                    target  # inside this busy task: the switch runs at once, rendering the loaded state
+                )
             if target == "Experiment":
                 # the plot opens in the expanded view of its card (side panel with its own controls), not on the cards page
                 self.experiment_view.expand_plot_for_edit(_CARD_OF_KIND[spec.kind])
@@ -822,7 +838,14 @@ class KabalApp:
         spec = replace(spec, experiments=tuple(present))
         target = "Experiment" if spec.kind == "xrd_pattern" else "Compare"
         dashboard = store.get_dashboard(record.dashboard_id)
-        session = _EditSession(record.panel_id, record.dashboard_id, dashboard.name if dashboard else "", record.title or panel_render.auto_title(spec, self.catalog), spec.kind, target)
+        session = _EditSession(
+            record.panel_id,
+            record.dashboard_id,
+            dashboard.name if dashboard else "",
+            record.title or panel_render.auto_title(spec, self.catalog),
+            spec.kind,
+            target,
+        )
 
         def _do_edit() -> None:
             self._edit_session = session
@@ -842,7 +865,9 @@ class KabalApp:
             else:
                 scans = [xs.require_scan(e.id) for e in present]
                 exps = [s.experiment_id for s in scans if s.experiment_id]
-                self.sidebar.set_scan_comparison([s.scan_id for s in scans if not s.experiment_id])  # sample-only entries of the panel
+                self.sidebar.set_scan_comparison(
+                    [s.scan_id for s in scans if not s.experiment_id]
+                )  # sample-only entries of the panel
                 self.sidebar.set_comparison(list(dict.fromkeys(exps)))
                 notes += self.compare_view.apply_plot_spec(spec)
             self._show_edit_banner(session, None, notes)
@@ -864,7 +889,9 @@ class KabalApp:
         reason = ""
         if problem is not None:
             reason = f"<div class='kabal-edit-note' style='font-size:12px; color:#475569;'>Opened in Compare: {html.escape(problem)}.</div>"
-        notes_html = "".join(f"<div class='kabal-edit-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in notes)
+        notes_html = "".join(
+            f"<div class='kabal-edit-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in notes
+        )
         head = (
             f"<div class='kabal-edit-banner-text' style='font-size:13px; color:#1c1d1f;'>Editing panel <b>“{html.escape(session.title)}”</b> "
             f"of <b>“{html.escape(session.dashboard_name)}”</b>. Change the plot, then press <b>Update panel</b>.</div>"
@@ -921,9 +948,12 @@ class KabalApp:
     # ------------------------------------------------------------------------------------------------ XRD (Phase 11)
 
     def _xrd_notify(self, level: str, message: str) -> None:
-        {"info": self.notify_info, "warning": self.notify_warning, "error": self.notify_error, "success": self.notify_success}.get(
-            level, self.notify_info
-        )(message)
+        {
+            "info": self.notify_info,
+            "warning": self.notify_warning,
+            "error": self.notify_error,
+            "success": self.notify_success,
+        }.get(level, self.notify_info)(message)
 
     def _xrd_references_changed(self, origin: str) -> None:
         """The reference library (CIFs, peak lists) changed in the Experiment XRD tab or in Compare: the other one lists it again."""
@@ -1043,7 +1073,9 @@ class KabalApp:
                     from kabal.storage.xrd import XrdStore
 
                     store = XrdStore(self.catalog)
-                    ticked = [sid for sid in scan_ids if (sc := store.get_scan(sid)) is not None and not sc.experiment_id]
+                    ticked = [
+                        sid for sid in scan_ids if (sc := store.get_scan(sid)) is not None and not sc.experiment_id
+                    ]
                     self.sidebar.set_scan_comparison(ticked)
                 self.sidebar.set_checkboxes_visible(True)
                 self.mode_switch.value = "Compare"
@@ -1073,9 +1105,7 @@ class KabalApp:
         if self.mode_switch.value != "Experiment":
             self.properties_sidebar.panel().visible = True
 
-    def _show_cycle_summary_modal(
-        self, sum_df: pd.DataFrame, exp_name: str, notice: str | None = None
-    ) -> None:
+    def _show_cycle_summary_modal(self, sum_df: pd.DataFrame, exp_name: str, notice: str | None = None) -> None:
         """Show full cycle summary table modal with CSV download."""
         import io
 
@@ -1094,10 +1124,12 @@ class KabalApp:
                 modal_items.append(
                     pn.pane.Alert(notice, alert_type="warning", styles={"margin": "0 0 12px 0", "font-weight": "600"})
                 )
-            modal_items.extend([
-                empty_msg,
-                pn.Row(pn.Spacer(), close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-            ])
+            modal_items.extend(
+                [
+                    empty_msg,
+                    pn.Row(pn.Spacer(), close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+                ]
+            )
             self._action_modal.clear()
             self._action_modal.extend(modal_items)
             self._open_action_modal()
@@ -1125,15 +1157,17 @@ class KabalApp:
         disp_df = sum_df.copy()
         for col in ["coulombic_efficiency_pct", "energy_efficiency_pct", "retention_pct"]:
             if col in disp_df.columns:
-                disp_df[col] = disp_df[col].apply(
-                    lambda x: f"{x:.2f} %" if pd.notnull(x) else "—"
-                )
+                disp_df[col] = disp_df[col].apply(lambda x: f"{x:.2f} %" if pd.notnull(x) else "—")
 
         # 4 significant figures for capacity values in display table
         for col in disp_df.columns:
             if "Q_" in col:
                 disp_df[col] = disp_df[col].apply(
-                    lambda x: format_sig_figs(x, 4) if pd.notnull(x) and not (isinstance(x, str) and x == "NaN") else ("—" if pd.isnull(x) else x)
+                    lambda x: (
+                        format_sig_figs(x, 4)
+                        if pd.notnull(x) and not (isinstance(x, str) and x == "NaN")
+                        else ("—" if pd.isnull(x) else x)
+                    )
                 )
 
         tbl = pn.widgets.Tabulator(
@@ -1155,10 +1189,12 @@ class KabalApp:
             modal_items.append(
                 pn.pane.Alert(notice, alert_type="warning", styles={"margin": "0 0 12px 0", "font-weight": "600"})
             )
-        modal_items.extend([
-            tbl,
-            pn.Row(pn.Spacer(), dl_widget, close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        modal_items.extend(
+            [
+                tbl,
+                pn.Row(pn.Spacer(), dl_widget, close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
 
         self._action_modal.clear()
         self._action_modal.extend(modal_items)
@@ -1166,6 +1202,7 @@ class KabalApp:
 
     def _on_comparison_changed_from_chips(self, new_eids: list[str]) -> None:
         """Handle chip removal or clear in CompareView."""
+
         def _do_update() -> None:
             logger.info("Comparison changed from chips: %s", new_eids)
             self.sidebar.set_comparison(new_eids)
@@ -1180,6 +1217,7 @@ class KabalApp:
 
     def _on_add_experiment_to_comparison(self, exp_id: str) -> None:
         """Add active experiment to comparison set, switch to Compare mode with exactly that experiment checked."""
+
         def _do_add() -> None:
             self.sidebar.set_comparison([exp_id])
             self.sidebar.set_checkboxes_visible(True)
@@ -1222,6 +1260,7 @@ class KabalApp:
             self._close_action_modal()
             if not chosen:
                 return
+
             def _apply() -> None:
                 for eid in chosen:
                     self.sidebar.toggle_comparison(eid, True)
@@ -1230,6 +1269,7 @@ class KabalApp:
                 self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
                 self._update_comparison_bar()
                 self._save_current_session()
+
             run_busy(_apply, label="Adding experiments…")
 
         def on_cancel(_e: Any) -> None:
@@ -1239,12 +1279,14 @@ class KabalApp:
         cancel_btn.on_click(on_cancel)
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown("### Add Experiments to Comparison"),
-            pn.pane.Markdown("Select experiments to compare:"),
-            picker,
-            pn.Row(pn.Spacer(), cancel_btn, add_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown("### Add Experiments to Comparison"),
+                pn.pane.Markdown("Select experiments to compare:"),
+                picker,
+                pn.Row(pn.Spacer(), cancel_btn, add_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _open_create_figure_dialog(self) -> None:
@@ -1271,12 +1313,14 @@ class KabalApp:
         close_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(f"### Download Project: `{self.active_project_path.name}`"),
-            pn.pane.Markdown("Click the button below to download your `.batdb` database file to your computer:"),
-            dl_widget,
-            pn.Row(pn.Spacer(), close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(f"### Download Project: `{self.active_project_path.name}`"),
+                pn.pane.Markdown("Click the button below to download your `.batdb` database file to your computer:"),
+                dl_widget,
+                pn.Row(pn.Spacer(), close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _trigger_unified_import(self) -> None:
@@ -1313,19 +1357,22 @@ class KabalApp:
         cancel_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown("### Import data"),
-            pn.pane.Markdown(
-                "Choose whether to import individual files or an entire folder. Electrochemistry (.mpt, .mpr, .txt, .csv) and XRD patterns "
-                "(.raw, .xy, .dat, .xye, .xrdml) go in together: what a file is is decided by its content."
-            ),
-            pn.Row(files_btn, folder_btn, margin=(10, 0, 10, 0)),
-            pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown("### Import data"),
+                pn.pane.Markdown(
+                    "Choose whether to import individual files or an entire folder. Electrochemistry (.mpt, .mpr, .txt, .csv) and XRD patterns "
+                    "(.raw, .xy, .dat, .xye, .xrdml) go in together: what a file is is decided by its content."
+                ),
+                pn.Row(files_btn, folder_btn, margin=(10, 0, 10, 0)),
+                pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
+            ]
+        )
         self._open_action_modal()
 
     def _update_comparison_bar(self) -> None:
         """Update top comparison bar chips."""
+
         def _apply() -> None:
             self._comparison_bar.clear()
             compared = self.sidebar.compared_experiment_ids
@@ -1346,6 +1393,7 @@ class KabalApp:
             ]
             compared_exps = [self.catalog.get_experiment(eid) for eid in compared if self.catalog.get_experiment(eid)]
             from kabal.core.linking import disambiguate_experiment_labels
+
             label_map = disambiguate_experiment_labels(compared_exps)
 
             for exp_id in compared:
@@ -1356,7 +1404,14 @@ class KabalApp:
                     description=lbl,
                     button_type="default",
                     width=160,
-                    styles={"font-size": "0.8rem", "border-radius": "12px", "border": "1px solid #cbd5e1", "overflow": "hidden", "text-overflow": "ellipsis", "white-space": "nowrap"},
+                    styles={
+                        "font-size": "0.8rem",
+                        "border-radius": "12px",
+                        "border": "1px solid #cbd5e1",
+                        "overflow": "hidden",
+                        "text-overflow": "ellipsis",
+                        "white-space": "nowrap",
+                    },
                 )
 
                 def make_remove_cb(target_eid: str):
@@ -1365,6 +1420,7 @@ class KabalApp:
                             lambda: (self.sidebar.toggle_comparison(target_eid, False), self._update_comparison_bar()),
                             label="Removing from comparison…",
                         )
+
                     return _h
 
                 chip_btn.on_click(make_remove_cb(exp_id))
@@ -1390,6 +1446,7 @@ class KabalApp:
 
     def _on_reprocess_requested(self, exp_id: str) -> None:
         """Reprocess merged cycling dataset for an experiment."""
+
         def _do_reprocess() -> None:
             try:
                 if not self.catalog:
@@ -1495,6 +1552,7 @@ class KabalApp:
 
     def _on_import_finished(self, import_res: Any, summary_msg: str | None = None) -> None:
         """Refresh sidebar tree and notify user with summary toast."""
+
         def _ui_update() -> None:
             try:
                 self.sidebar.rebuild_tree()
@@ -1576,7 +1634,9 @@ class KabalApp:
         dqdv_content = self.dqdv_view.panel()
         efficiency_content = self.efficiency_view.panel()
         self._data_raw_table_pane = pn.Column(
-            pn.pane.Markdown("### Raw Data Table Preview\n*Select a dataset from the catalog sidebar to view raw data and cycle summary.*"),
+            pn.pane.Markdown(
+                "### Raw Data Table Preview\n*Select a dataset from the catalog sidebar to view raw data and cycle summary.*"
+            ),
             sizing_mode="stretch_width",
             margin=(0, 0, 15, 0),
         )
@@ -1669,7 +1729,9 @@ class KabalApp:
             self._data_summary_pane.clear()
             if not dataset_id or not self.catalog:
                 self._data_raw_table_pane.append(
-                    pn.pane.Markdown("### Raw Data Table Preview\n*Select a dataset from the catalog sidebar to view raw data and cycle summary.*")
+                    pn.pane.Markdown(
+                        "### Raw Data Table Preview\n*Select a dataset from the catalog sidebar to view raw data and cycle summary.*"
+                    )
                 )
                 return
 
@@ -1677,7 +1739,9 @@ class KabalApp:
             df = self.catalog.get_timeseries(dataset_id)
             if df.empty:
                 self._data_raw_table_pane.append(
-                    pn.pane.Markdown(f"### Raw Data Table: `{meta.name if meta else dataset_id}`\n*(0 timeseries rows)*")
+                    pn.pane.Markdown(
+                        f"### Raw Data Table: `{meta.name if meta else dataset_id}`\n*(0 timeseries rows)*"
+                    )
                 )
                 return
 
@@ -1776,18 +1840,20 @@ class KabalApp:
         delete_btn.on_click(on_confirm_delete)
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(f"### Confirm Deletion: `{exp_name}`"),
-            pn.pane.Markdown(
-                f"Are you sure you want to delete experiment **{exp_name}** (`{experiment_id}`)?\n\n"
-                f"**This will permanently delete:**\n"
-                f"- Experiment: **{exp_name}** (`{experiment_id}`)\n"
-                f"- {len(members)} member dataset(s):\n{member_list_md}\n"
-                f"- All associated timeseries data and stored raw files.\n\n"
-                f"*Files will be eligible for re-import.*"
-            ),
-            pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(f"### Confirm Deletion: `{exp_name}`"),
+                pn.pane.Markdown(
+                    f"Are you sure you want to delete experiment **{exp_name}** (`{experiment_id}`)?\n\n"
+                    f"**This will permanently delete:**\n"
+                    f"- Experiment: **{exp_name}** (`{experiment_id}`)\n"
+                    f"- {len(members)} member dataset(s):\n{member_list_md}\n"
+                    f"- All associated timeseries data and stored raw files.\n\n"
+                    f"*Files will be eligible for re-import.*"
+                ),
+                pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _confirm_delete_dataset(self, dataset_id: str) -> None:
@@ -1819,18 +1885,20 @@ class KabalApp:
         delete_btn.on_click(on_confirm_delete)
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(f"### Confirm Deletion: `{ds_name}`"),
-            pn.pane.Markdown(
-                f"Are you sure you want to delete dataset **{ds_name}** (`{dataset_id}`)?\n\n"
-                f"**This will permanently delete:**\n"
-                f"- Dataset: **{ds_name}** (`{dataset_id}`)\n"
-                f"- Source file: `{src_file}`\n"
-                f"- All associated timeseries data and stored raw files.\n\n"
-                f"*The file will be eligible for re-import.*"
-            ),
-            pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(f"### Confirm Deletion: `{ds_name}`"),
+                pn.pane.Markdown(
+                    f"Are you sure you want to delete dataset **{ds_name}** (`{dataset_id}`)?\n\n"
+                    f"**This will permanently delete:**\n"
+                    f"- Dataset: **{ds_name}** (`{dataset_id}`)\n"
+                    f"- Source file: `{src_file}`\n"
+                    f"- All associated timeseries data and stored raw files.\n\n"
+                    f"*The file will be eligible for re-import.*"
+                ),
+                pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _confirm_delete_batch(self, batch_name: str) -> None:
@@ -1862,18 +1930,20 @@ class KabalApp:
         delete_btn.on_click(on_confirm_delete)
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(f"### Confirm Deletion: Batch `{batch_name}`"),
-            pn.pane.Markdown(
-                f"Are you sure you want to delete batch **{batch_name}**?\n\n"
-                f"**This will permanently delete:**\n"
-                f"- Batch: **{batch_name}**\n"
-                f"- {len(exps)} experiment(s):\n{exp_list_md}\n"
-                f"- All member datasets, timeseries data, and stored raw files.\n\n"
-                f"*Files will be eligible for re-import.*"
-            ),
-            pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(f"### Confirm Deletion: Batch `{batch_name}`"),
+                pn.pane.Markdown(
+                    f"Are you sure you want to delete batch **{batch_name}**?\n\n"
+                    f"**This will permanently delete:**\n"
+                    f"- Batch: **{batch_name}**\n"
+                    f"- {len(exps)} experiment(s):\n{exp_list_md}\n"
+                    f"- All member datasets, timeseries data, and stored raw files.\n\n"
+                    f"*Files will be eligible for re-import.*"
+                ),
+                pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _show_dataset_action_dialog(self, dataset_id: str) -> None:
@@ -1898,12 +1968,14 @@ class KabalApp:
         cancel_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(f"### Actions: `{ds_name}`"),
-            pn.pane.Markdown("Choose an action to perform on this dataset:"),
-            pn.Row(replace_btn, delete_btn, margin=(10, 0, 10, 0)),
-            pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(f"### Actions: `{ds_name}`"),
+                pn.pane.Markdown("Choose an action to perform on this dataset:"),
+                pn.Row(replace_btn, delete_btn, margin=(10, 0, 10, 0)),
+                pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
+            ]
+        )
         self._open_action_modal()
 
     def _trigger_replace_dataset_file(self, dataset_id: str) -> None:
@@ -1938,6 +2010,7 @@ class KabalApp:
             if not file_input.value:
                 return
             import tempfile
+
             fname = file_input.filename or "replacement_file.txt"
             suffix = Path(fname).suffix
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
@@ -1950,12 +2023,16 @@ class KabalApp:
         cancel_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(f"### Replace File for Dataset: `{ds_name}`"),
-            pn.pane.Markdown("Select a new data file from your computer. User-confirmed metadata (active mass, notes, etc.) will be preserved."),
-            file_input,
-            pn.Row(pn.Spacer(), cancel_btn, replace_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(f"### Replace File for Dataset: `{ds_name}`"),
+                pn.pane.Markdown(
+                    "Select a new data file from your computer. User-confirmed metadata (active mass, notes, etc.) will be preserved."
+                ),
+                file_input,
+                pn.Row(pn.Spacer(), cancel_btn, replace_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _perform_file_replacement(self, dataset_id: str, new_path: Path) -> None:
@@ -2004,10 +2081,12 @@ class KabalApp:
         ok_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown(body),
-            pn.Row(pn.Spacer(), ok_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown(body),
+                pn.Row(pn.Spacer(), ok_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     # =========================================================================
@@ -2048,15 +2127,17 @@ class KabalApp:
         cancel_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown("### Create New Project"),
-            pn.pane.Markdown(
-                "Enter a project name. The database file will be created in the `projects/` folder inside your workspace."
-            ),
-            name_input,
-            error_pane,
-            pn.Row(pn.Spacer(), cancel_btn, create_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown("### Create New Project"),
+                pn.pane.Markdown(
+                    "Enter a project name. The database file will be created in the `projects/` folder inside your workspace."
+                ),
+                name_input,
+                error_pane,
+                pn.Row(pn.Spacer(), cancel_btn, create_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _show_headless_open_project_dialog(self) -> None:
@@ -2090,19 +2171,23 @@ class KabalApp:
                     self.open_project(selected_path)
 
             open_btn.on_click(on_open_selected)
-            modal_items.extend([
-                project_select,
-                pn.Row(open_btn, margin=(5, 0, 15, 0)),
-                pn.layout.Divider(),
-            ])
+            modal_items.extend(
+                [
+                    project_select,
+                    pn.Row(open_btn, margin=(5, 0, 15, 0)),
+                    pn.layout.Divider(),
+                ]
+            )
         else:
-            modal_items.extend([
-                pn.pane.Markdown(
-                    "*No existing projects found in `projects/` folder.*",
-                    styles={"color": "#64748b", "font-style": "italic"},
-                ),
-                pn.layout.Divider(),
-            ])
+            modal_items.extend(
+                [
+                    pn.pane.Markdown(
+                        "*No existing projects found in `projects/` folder.*",
+                        styles={"color": "#64748b", "font-style": "italic"},
+                    ),
+                    pn.layout.Divider(),
+                ]
+            )
 
         file_input = pn.widgets.FileInput(accept=".batdb", sizing_mode="stretch_width")
         upload_btn = pn.widgets.Button(name="Upload & Open", button_type="primary", disabled=True, width=140)
@@ -2128,13 +2213,15 @@ class KabalApp:
 
         upload_btn.on_click(on_upload_open)
 
-        modal_items.extend([
-            pn.pane.Markdown("#### Or Upload a Project from your PC"),
-            pn.pane.Markdown("Select a `.batdb` file from your computer to upload to `projects/` and open."),
-            file_input,
-            pn.Row(upload_btn, margin=(5, 0, 10, 0)),
-            pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        modal_items.extend(
+            [
+                pn.pane.Markdown("#### Or Upload a Project from your PC"),
+                pn.pane.Markdown("Select a `.batdb` file from your computer to upload to `projects/` and open."),
+                file_input,
+                pn.Row(upload_btn, margin=(5, 0, 10, 0)),
+                pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
 
         cancel_btn.on_click(lambda _e: self._close_action_modal())
 
@@ -2186,15 +2273,17 @@ class KabalApp:
                 done_btn.on_click(lambda _ev: self._close_action_modal())
 
                 self._action_modal.clear()
-                self._action_modal.extend([
-                    pn.pane.Markdown("### Project Copy Saved ✓"),
-                    pn.pane.Markdown(
-                        f"Saved copy to `{target.name}` in workspace `projects/` folder.\n\n"
-                        "Click below to download it to your computer:"
-                    ),
-                    copy_download,
-                    pn.Row(pn.Spacer(), done_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-                ])
+                self._action_modal.extend(
+                    [
+                        pn.pane.Markdown("### Project Copy Saved ✓"),
+                        pn.pane.Markdown(
+                            f"Saved copy to `{target.name}` in workspace `projects/` folder.\n\n"
+                            "Click below to download it to your computer:"
+                        ),
+                        copy_download,
+                        pn.Row(pn.Spacer(), done_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+                    ]
+                )
             except Exception as exc:
                 logger.exception("Failed saving copy in headless dialog")
                 error_pane.object = f"⚠️ Failed to save copy: {exc}"
@@ -2204,16 +2293,18 @@ class KabalApp:
         cancel_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown("### Save Project Copy"),
-            pn.pane.Markdown(
-                "Save a copy of the current project to the `projects/` folder in your workspace. "
-                "You can also download it to your PC using the **Download .batdb** button."
-            ),
-            name_input,
-            error_pane,
-            pn.Row(pn.Spacer(), cancel_btn, save_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown("### Save Project Copy"),
+                pn.pane.Markdown(
+                    "Save a copy of the current project to the `projects/` folder in your workspace. "
+                    "You can also download it to your PC using the **Download .batdb** button."
+                ),
+                name_input,
+                error_pane,
+                pn.Row(pn.Spacer(), cancel_btn, save_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def compact_project(self) -> None:
@@ -2276,12 +2367,16 @@ class KabalApp:
         close_btn.on_click(lambda _e: self._close_action_modal())
 
         self._action_modal.clear()
-        self._action_modal.extend([
-            pn.pane.Markdown("### Application Log (Last 500 lines)"),
-            pn.pane.Markdown(f"`{log_file}`", styles={"color": "#64748b", "font-size": "12px", "margin-top": "-8px"}),
-            log_pane,
-            pn.Row(pn.Spacer(), download_btn, close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-        ])
+        self._action_modal.extend(
+            [
+                pn.pane.Markdown("### Application Log (Last 500 lines)"),
+                pn.pane.Markdown(
+                    f"`{log_file}`", styles={"color": "#64748b", "font-size": "12px", "margin-top": "-8px"}
+                ),
+                log_pane,
+                pn.Row(pn.Spacer(), download_btn, close_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
+            ]
+        )
         self._open_action_modal()
 
     def _build_template(self) -> None:
@@ -2354,8 +2449,12 @@ class KabalApp:
 
         # Edit banner (Phase 10): shown above the Experiment / Compare view while a dashboard panel is being edited
         self._edit_banner_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
-        self._edit_update_btn = pn.widgets.Button(name="☆ Update panel", button_type="primary", width=140, css_classes=["kabal-edit-update"])
-        self._edit_cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90, css_classes=["kabal-edit-cancel"])
+        self._edit_update_btn = pn.widgets.Button(
+            name="☆ Update panel", button_type="primary", width=140, css_classes=["kabal-edit-update"]
+        )
+        self._edit_cancel_btn = pn.widgets.Button(
+            name="Cancel", button_type="default", width=90, css_classes=["kabal-edit-cancel"]
+        )
         self._edit_update_btn.on_click(lambda _e: self._update_edited_panel())
         self._edit_cancel_btn.on_click(lambda _e: self._cancel_edit_panel())
         self._edit_banner = pn.Row(
@@ -2384,7 +2483,9 @@ class KabalApp:
         close_side_sheet_btn.on_click(lambda _e: self._close_edit_side_sheet())
 
         side_sheet_header = pn.Row(
-            pn.pane.HTML("<h3 style='margin:0; color:#1f3a5f; font-size:1.1rem; font-weight:700;'>Edit Experiment Info</h3>"),
+            pn.pane.HTML(
+                "<h3 style='margin:0; color:#1f3a5f; font-size:1.1rem; font-weight:700;'>Edit Experiment Info</h3>"
+            ),
             pn.Spacer(),
             close_side_sheet_btn,
             sizing_mode="stretch_width",
@@ -2817,6 +2918,7 @@ def serve_app(
     if show and not is_codespaces():
         url = f"http://localhost:{port}"
         import threading
+
         timer = threading.Timer(0.8, open_browser_window, args=(url, use_app_window))
         timer.daemon = True
         timer.start()

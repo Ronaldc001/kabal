@@ -30,7 +30,9 @@ def _cycle_end_times(ts_df: Any) -> dict[int, float]:
     return out
 
 
-def absolute_spectrum_start_times(catalog: Any, exp_meta: dict[str, Any], specs: list[Any], members: list[dict[str, Any]]) -> dict[str, float]:
+def absolute_spectrum_start_times(
+    catalog: Any, exp_meta: dict[str, Any], specs: list[Any], members: list[dict[str, Any]]
+) -> dict[str, float]:
     """Absolute start time (s) of each spectrum: member time offset + spectrum time within its dataset."""
     time_offsets = {m["dataset_id"]: float(m.get("time_offset_s") or 0.0) for m in members}
     out: dict[str, float] = {}
@@ -56,7 +58,9 @@ def absolute_spectrum_start_times(catalog: Any, exp_meta: dict[str, Any], specs:
     return out
 
 
-def experiment_eis_labels(catalog: Any, exp_meta: dict[str, Any], specs: list[Any], ts_df: Any = None) -> dict[str, str]:
+def experiment_eis_labels(
+    catalog: Any, exp_meta: dict[str, Any], specs: list[Any], ts_df: Any = None
+) -> dict[str, str]:
     """Derived label of every spectrum of one experiment (``spectrum_id`` -> label)."""
     eid = exp_meta.get("experiment_id") or exp_meta.get("id")
     members = exp_meta.get("members") or (catalog.get_experiment_members(eid) if catalog is not None else [])

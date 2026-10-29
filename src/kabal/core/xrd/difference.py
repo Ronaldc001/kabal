@@ -12,7 +12,9 @@ from scipy.signal import savgol_filter
 MAX_SHIFT_DEG = 1.0
 
 
-def estimate_shift(ref_tt: np.ndarray, ref_y: np.ndarray, tt: np.ndarray, y: np.ndarray, max_shift_deg: float = MAX_SHIFT_DEG) -> float:
+def estimate_shift(
+    ref_tt: np.ndarray, ref_y: np.ndarray, tt: np.ndarray, y: np.ndarray, max_shift_deg: float = MAX_SHIFT_DEG
+) -> float:
     """The 2θ shift (degrees) of a scan relative to a reference: the scan's features sit at (reference position + shift).
 
     Both patterns are put on one uniform grid and their cross-correlation is searched within ``±max_shift_deg`` (peak refined by a
@@ -31,7 +33,9 @@ def estimate_shift(ref_tt: np.ndarray, ref_y: np.ndarray, tt: np.ndarray, y: np.
     a = (a - a.mean()) / (a.std() or 1.0)
     b = (b - b.mean()) / (b.std() or 1.0)
     k = max(1, round(max_shift_deg / step))
-    corr = np.correlate(b, a, mode="full")  # corr[mid + n] = sum b[i + n] a[i]: the peak lag n is the scan's shift in samples
+    corr = np.correlate(
+        b, a, mode="full"
+    )  # corr[mid + n] = sum b[i + n] a[i]: the peak lag n is the scan's shift in samples
     mid = a.size - 1
     window = corr[mid - k : mid + k + 1]
     j = int(np.argmax(window))

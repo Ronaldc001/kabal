@@ -182,7 +182,10 @@ def test_visual_mode_switch_empty_state_and_creating_a_dashboard(page: Page, emp
     assert "Add panels with ☆ in Experiment or Compare" in _deep_text(page, ".kabal-dash-empty")
     expect(page.locator(".kabal-dash-empty-new button").first).to_be_visible()
     assert page.locator(".kabal-dash-panel").count() == 0
-    assert page.locator(".kabal-library-collapse-btn").count() == 0 and page.locator(".kabal-library-expand-btn").count() == 1  # collapsed
+    assert (
+        page.locator(".kabal-library-collapse-btn").count() == 0
+        and page.locator(".kabal-library-expand-btn").count() == 1
+    )  # collapsed
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "dashboard_empty.png"))
 
@@ -203,11 +206,16 @@ def test_visual_mode_switch_empty_state_and_creating_a_dashboard(page: Page, emp
     page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()
     visual_wait.idle(page)
     assert page.locator(".kabal-library-collapse-btn").count() == collapse_before  # the library is back
-    assert page.locator(".kabal-dashboard-view").count() == 0 or not page.locator(".kabal-dashboard-view").first.is_visible()
+    assert (
+        page.locator(".kabal-dashboard-view").count() == 0
+        or not page.locator(".kabal-dashboard-view").first.is_visible()
+    )
 
 
 @pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
-def test_visual_grid_places_panels_by_size_and_draws_every_plot(page: Page, grid_server: str, size: tuple[int, int]) -> None:
+def test_visual_grid_places_panels_by_size_and_draws_every_plot(
+    page: Page, grid_server: str, size: tuple[int, int]
+) -> None:
     _open_app(page, grid_server, size)
     _to_dashboard(page)
     _drawn(page, 4)
@@ -219,7 +227,9 @@ def test_visual_grid_places_panels_by_size_and_draws_every_plot(page: Page, grid
     assert abs(b[0]["y"] - b[1]["y"]) < 2 and gap >= 0
     full = b[2]["w"]
     assert abs(full - (b[0]["w"] + b[1]["w"] + gap)) < 3  # 2x1 = both cells + the gap
-    assert b[2]["y"] >= b[0]["y"] + b[0]["h"] - 1 and b[3]["y"] >= b[2]["y"] + b[2]["h"] - 1 and abs(b[3]["w"] - full) < 3
+    assert (
+        b[2]["y"] >= b[0]["y"] + b[0]["h"] - 1 and b[3]["y"] >= b[2]["y"] + b[2]["h"] - 1 and abs(b[3]["w"] - full) < 3
+    )
     # the plot aspect follows the size: (4w):(3h)
     for i, (w, h) in enumerate(((1, 1), (1, 1), (2, 1), (2, 2))):
         p = page.locator(".kabal-dash-panel").nth(i).locator(".js-plotly-plot").first.bounding_box()
@@ -228,7 +238,9 @@ def test_visual_grid_places_panels_by_size_and_draws_every_plot(page: Page, grid
     assert "Voltage profile · Cell A, Cell B" in first and "all cycles · discharge · mAh" in first
     assert "dQ/dV" in _deep_text(page, ".kabal-dash-panel >> nth=1")
     ARTIFACTS.mkdir(exist_ok=True)
-    page.screenshot(path=str(ARTIFACTS / ("dashboard_grid.png" if size[0] > 1500 else "dashboard_grid_1280.png")), full_page=True)
+    page.screenshot(
+        path=str(ARTIFACTS / ("dashboard_grid.png" if size[0] > 1500 else "dashboard_grid_1280.png")), full_page=True
+    )
 
 
 def test_visual_size_menu_picker_and_columns(page: Page, grid_server: str) -> None:
@@ -287,7 +299,14 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
     star = _star(page, "Voltage profile")
     expect(star).to_be_visible()
     sb, eb, cb = star.bounding_box(), card.locator(".kabal-expand-btn").first.bounding_box(), card.bounding_box()
-    assert sb and eb and cb and sb["x"] >= cb["x"] and sb["x"] + sb["width"] <= eb["x"] + 1 and sb["x"] + sb["width"] <= cb["x"] + cb["width"]
+    assert (
+        sb
+        and eb
+        and cb
+        and sb["x"] >= cb["x"]
+        and sb["x"] + sb["width"] <= eb["x"] + 1
+        and sb["x"] + sb["width"] <= cb["x"] + cb["width"]
+    )
     assert star.inner_text().strip() == "☆"
 
     star.click()
@@ -299,7 +318,9 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
     page.locator(".kabal-add-dash-title input").first.fill("Cell A profile")
     page.locator(".kabal-add-dash-ok button").first.click()
     page.wait_for_selector(".kabal-add-dash-done", state="visible")
-    assert "Added to" in _deep_text(page, ".kabal-add-dash-done") and "V2S3 cathodes" in _deep_text(page, ".kabal-add-dash-done")
+    assert "Added to" in _deep_text(page, ".kabal-add-dash-done") and "V2S3 cathodes" in _deep_text(
+        page, ".kabal-add-dash-done"
+    )
     page.locator(".kabal-add-dash-open button").first.click()
     page.wait_for_selector(".kabal-dashboard-view", timeout=10000)
     visual_wait.idle(page)
@@ -312,7 +333,9 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
     page.locator(".kabal-dash-edit button").first.click()
     page.wait_for_selector(".kabal-expanded-edit-box", state="visible", timeout=15000)
     visual_wait.idle(page)
-    assert "Editing panel" in _deep_text(page, ".kabal-expanded-edit-box") and "Cell A profile" in _deep_text(page, ".kabal-expanded-edit-box")
+    assert "Editing panel" in _deep_text(page, ".kabal-expanded-edit-box") and "Cell A profile" in _deep_text(
+        page, ".kabal-expanded-edit-box"
+    )
     page.wait_for_selector(".kabal-expanded-plot-area .js-plotly-plot", timeout=15000)
     page.screenshot(path=str(ARTIFACTS / "dashboard_edit_banner.png"))
     page.locator(".kabal-expanded-side-panel button:has-text('One')").first.click()  # Cycles: One
@@ -345,7 +368,9 @@ def test_visual_compare_cards_and_one_plot_have_a_star(page: Page, empty_server:
     expect(one_star).to_be_visible()
     panel = page.locator(".kabal-compare-controls-card").first.bounding_box()
     sb = one_star.bounding_box()
-    assert sb and panel and sb["x"] >= panel["x"] and sb["x"] + sb["width"] <= panel["x"] + panel["width"]  # inside the side panel
+    assert (
+        sb and panel and sb["x"] >= panel["x"] and sb["x"] + sb["width"] <= panel["x"] + panel["width"]
+    )  # inside the side panel
     visual_wait.compare_plot(page, "Retention")
     visual_wait.idle(page)
     expect(one_star).to_be_visible()

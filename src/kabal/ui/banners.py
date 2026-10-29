@@ -103,7 +103,9 @@ class RequirementsBanner(param.Parameterized):
                 row = pn.Row(warn_alert, action_btn, sizing_mode="stretch_width", margin=(0, 0, 8, 0))
                 self._panel.append(row)
             else:
-                warn_alert = pn.pane.Alert(alert_text, alert_type="warning", sizing_mode="stretch_width", margin=(0, 0, 8, 0))
+                warn_alert = pn.pane.Alert(
+                    alert_text, alert_type="warning", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
+                )
                 self._panel.append(warn_alert)
             return
 
@@ -126,7 +128,9 @@ class RequirementsBanner(param.Parameterized):
                 row = pn.Row(block_alert, action_btn, sizing_mode="stretch_width", margin=(0, 0, 8, 0))
                 self._panel.append(row)
             else:
-                block_alert = pn.pane.Alert(alert_text, alert_type="danger", sizing_mode="stretch_width", margin=(0, 0, 8, 0))
+                block_alert = pn.pane.Alert(
+                    alert_text, alert_type="danger", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
+                )
                 self._panel.append(block_alert)
 
     def panel(self) -> pn.Column:

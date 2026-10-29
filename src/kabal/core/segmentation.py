@@ -87,7 +87,12 @@ def compute_half_cycles(
         else:
             # Same direction as previous active segment.
             # Check primary signal: step_index (Ns) change
-            if step_indices is not None and i > 0 and step_indices[i] != step_indices[i - 1] or dt[i] > time_gap_threshold:
+            if (
+                step_indices is not None
+                and i > 0
+                and step_indices[i] != step_indices[i - 1]
+                or dt[i] > time_gap_threshold
+            ):
                 is_new_hc = True
 
         if is_new_hc:
@@ -323,7 +328,9 @@ def segment_timeseries(
     df[CYCLE_COL] = cycles
     df[CAPACITY_COL] = capacity_Ah
     df[ENERGY_COL] = energy_Wh
-    df[STEP_TYPE_COL] = pd.Categorical(step_types, categories=["cc_charge", "cc_discharge", "cv_charge", "cv_discharge", "rest", "other"])
+    df[STEP_TYPE_COL] = pd.Categorical(
+        step_types, categories=["cc_charge", "cc_discharge", "cv_charge", "cv_discharge", "rest", "other"]
+    )
     df[C_RATE_COL] = c_rates
 
     return df, first_dir

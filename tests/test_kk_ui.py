@@ -39,7 +39,14 @@ def test_c0_evidence_text_auto_and_forced() -> None:
     off = c0_evidence_text({"mode": "auto", "resolved": False, "phase_ratio": 0.12, "tail_rising": True})
     assert off.startswith("Off") and "0.12" in off and "shape gates failed" in off
     on = c0_evidence_text(
-        {"mode": "auto", "resolved": True, "phase_ratio": 2.56, "tail_rising": True, "fit_gain": 0.9, "cap_term_rel": 0.8}
+        {
+            "mode": "auto",
+            "resolved": True,
+            "phase_ratio": 2.56,
+            "tail_rising": True,
+            "fit_gain": 0.9,
+            "cap_term_rel": 0.8,
+        }
     )
     assert on.startswith("On") and "fit gain = 0.90" in on and f"{lin_kk.CAP_MIN_GAIN:g}" in on
     assert c0_evidence_text({"mode": "on", "resolved": True}) == "On (set by user)"
@@ -150,17 +157,36 @@ def test_workspace_sections_hold_the_controls(tmp_path: Path) -> None:
     try:
         ws = view._eis_ws
         shared = list(ws.shared_box.select())
-        for widget in (ws.mode_btn, ws.pick_input, ws.area_chk, view._kk_panel.threshold_btn, view._kk_panel.exclude_chk):
+        for widget in (
+            ws.mode_btn,
+            ws.pick_input,
+            ws.area_chk,
+            view._kk_panel.threshold_btn,
+            view._kk_panel.exclude_chk,
+        ):
             assert widget in shared
         nyq = list(ws.section_nyquist.select())
-        for widget in (ws.equal_axes_chk, ws.exclude_neg_chk, ws.max_z_input, ws.freq_mode_sel, ws.freq_label_on_sel, ws.save_markers_btn):
+        for widget in (
+            ws.equal_axes_chk,
+            ws.exclude_neg_chk,
+            ws.max_z_input,
+            ws.freq_mode_sel,
+            ws.freq_label_on_sel,
+            ws.save_markers_btn,
+        ):
             assert widget in nyq
         kk = list(ws.section_kk.select())
         for widget in (view._kk_panel.fit_sel, view._kk_panel.c_input, view._kk_panel.c0_btn, view._kk_summary_pane):
             assert widget in kk
         drt = list(ws.section_drt.select())
-        for widget in (view._drt_card.compute_btn, view._drt_card.lambda_sel, view._drt_card.same_lambda_chk,
-                       view._drt_card.sens_chk, view._drt_card.peaks_chk, view._drt_card.exp_spectrum_sel):
+        for widget in (
+            view._drt_card.compute_btn,
+            view._drt_card.lambda_sel,
+            view._drt_card.same_lambda_chk,
+            view._drt_card.sens_chk,
+            view._drt_card.peaks_chk,
+            view._drt_card.exp_spectrum_sel,
+        ):
             assert widget in drt
         # only the section of the active tab is visible
         for tab in ("Nyquist", "Bode", "KK", "DRT"):

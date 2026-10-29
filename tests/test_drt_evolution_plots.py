@@ -39,7 +39,9 @@ def _curve(centres: list[tuple[float, float]], tau: np.ndarray = TAU) -> np.ndar
     return g
 
 
-def _spec(sid: str, label: str, t: float, e: float | None, peaks_def: list[tuple[float, float, bool]], tau: np.ndarray = TAU) -> SeriesSpectrum:
+def _spec(
+    sid: str, label: str, t: float, e: float | None, peaks_def: list[tuple[float, float, bool]], tau: np.ndarray = TAU
+) -> SeriesSpectrum:
     kind, cyc = classify_label(label)
     peaks = [DRTPeak(f"P{i}", c, 1 / (2 * np.pi * c), h, False, ok) for i, (c, h, ok) in enumerate(peaks_def, 1)]
     return SeriesSpectrum(sid, label, kind, cyc, t, e, peaks, tau, _curve([(c, h) for c, h, _ in peaks_def], tau))
@@ -59,7 +61,11 @@ def _group(name: str = "Exp", eid: str = "EXP-1", shift: float = 1.0, color: str
 def test_cascade_orders_earliest_at_the_bottom_and_labels_curves():
     g = _group()
     fig = build_cascade_figure([g], offset=None, show_peaks=True)
-    texts = [a.text for a in fig.layout.annotations if a.text and "After" in a.text or (a.text and a.text.startswith("Before"))]
+    texts = [
+        a.text
+        for a in fig.layout.annotations
+        if a.text and "After" in a.text or (a.text and a.text.startswith("Before"))
+    ]
     assert len(texts) == len(g.spectra)
     ys = {a.text: a.y for a in fig.layout.annotations if a.text in {s.label for s in g.spectra}}
     ordered = sorted(g.spectra, key=lambda s: s.time_s)

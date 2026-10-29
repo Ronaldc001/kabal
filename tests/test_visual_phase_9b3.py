@@ -49,7 +49,11 @@ _CARD_TRACES_JS = "gd => gd.data.filter(t => t.mode === 'lines+markers').map(t =
 
 def _text(loc: Any) -> str:
     """Text of a Panel HTML pane (its content lives in the shadow root of the host element)."""
-    return str(loc.evaluate("e => Array.from((e.shadowRoot || e).children).filter(c => !['STYLE', 'LINK'].includes(c.tagName)).map(c => c.textContent || '').join('').trim()"))
+    return str(
+        loc.evaluate(
+            "e => Array.from((e.shadowRoot || e).children).filter(c => !['STYLE', 'LINK'].includes(c.tagName)).map(c => c.textContent || '').join('').trim()"
+        )
+    )
 
 
 def _card_status(page: Page) -> str:
@@ -78,7 +82,9 @@ def test_visual_card_follows_cycles_and_direction_and_workspace_opens_from_it(pa
         assert card.locator(f"button:has-text('{gone}')").count() == 0
 
     _click_bar(page, "Discharge")
-    _wait_for(page, lambda: _card_status(page) == "3 spectra · after discharge · all cycles" or None, "card follows Direction")
+    _wait_for(
+        page, lambda: _card_status(page) == "3 spectra · after discharge · all cycles" or None, "card follows Direction"
+    )
     names = _card_traces(page)
     assert len(names) == 3 and all(n.startswith("After discharge") for n in names), names
 
@@ -86,19 +92,27 @@ def test_visual_card_follows_cycles_and_direction_and_workspace_opens_from_it(pa
     pick = page.locator(".kabal-exp-controls-bar input[placeholder='e.g. 1, 2, 5 or 1-5']").first
     pick.fill("1-2")
     pick.press("Enter")
-    _wait_for(page, lambda: _card_status(page) == "2 spectra · after discharge · cycles 1–2" or None, "card follows Cycles")
+    _wait_for(
+        page, lambda: _card_status(page) == "2 spectra · after discharge · cycles 1–2" or None, "card follows Cycles"
+    )
     names = _card_traces(page)
     assert [n.split(" · ")[0] for n in names] == ["After discharge 1", "After discharge 2"], names
 
     _click_bar(page, "Charge")
-    _wait_for(page, lambda: _card_status(page) == "2 spectra · after charge · cycles 1–2" or None, "card follows Direction again")
+    _wait_for(
+        page,
+        lambda: _card_status(page) == "2 spectra · after charge · cycles 1–2" or None,
+        "card follows Direction again",
+    )
     assert all(n.startswith("After charge") for n in _card_traces(page))
     _click_bar(page, "Both")
     _wait_for(page, lambda: _card_status(page) == "4 spectra · after discharge and charge · cycles 1–2" or None, "Both")
 
     # one cycle: the stepper of the Experiment view drives the card too
     _click_bar(page, "One")
-    _wait_for(page, lambda: _card_status(page) == "2 spectra · after discharge and charge · cycle 1" or None, "One cycle")
+    _wait_for(
+        page, lambda: _card_status(page) == "2 spectra · after discharge and charge · cycle 1" or None, "One cycle"
+    )
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     card.screenshot(path=str(ARTIFACTS / "eis_card_follows_cycles.png"))
 
@@ -144,7 +158,9 @@ def test_visual_workspace_filter_on_every_tab_potential_window_and_persistence(p
 
     _filter(page, "After charge")
     _wait_for(page, lambda: _ws_plot(page).evaluate(n_lines) == 3 or None, "Nyquist filtered")
-    _wait_for(page, lambda: _text(side.locator(".kabal-eis-filter-match").first) == "3 spectra match" or None, "match text")
+    _wait_for(
+        page, lambda: _text(side.locator(".kabal-eis-filter-match").first) == "3 spectra match" or None, "match text"
+    )
     _tab(page, "Bode")
     names = _ws_plot(page).evaluate("gd => Array.from(new Set(gd.data.map(t => t.name).filter(n => n)))")
     assert names and all(n.startswith("After charge") for n in names), names
@@ -154,28 +170,57 @@ def test_visual_workspace_filter_on_every_tab_potential_window_and_persistence(p
     page.locator(f"{SIDE} button:has-text('Compute DRT')").first.click()
     page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot:visible", timeout=20000)
     _wait_idle(page)
-    drt_names = _ws_plot(page).evaluate("gd => gd.data.filter(t => t.mode === 'lines' && t.name && t.showlegend !== false).map(t => t.name)")
-    assert len([n for n in drt_names if n.startswith("After charge")]) == 3 and not any(n.startswith("After discharge") for n in drt_names), drt_names
+    drt_names = _ws_plot(page).evaluate(
+        "gd => gd.data.filter(t => t.mode === 'lines' && t.name && t.showlegend !== false).map(t => t.name)"
+    )
+    assert len([n for n in drt_names if n.startswith("After charge")]) == 3 and not any(
+        n.startswith("After discharge") for n in drt_names
+    ), drt_names
     _select_view(page, "Cascade")
     labels = _wait_for(
         page,
-        lambda: [a for a in _fig(page, "gd => (gd.layout.annotations || []).map(a => a.text)") if a and a.startswith(("After", "Before"))] or None,
+        lambda: (
+            [
+                a
+                for a in _fig(page, "gd => (gd.layout.annotations || []).map(a => a.text)")
+                if a and a.startswith(("After", "Before"))
+            ]
+            or None
+        ),
         "cascade labels",
     )
-    assert len(labels) == 3 and all(t.startswith("After charge") for t in labels), labels  # the filter reaches Cascade ...
+    assert len(labels) == 3 and all(t.startswith("After charge") for t in labels), (
+        labels
+    )  # the filter reaches Cascade ...
     _select_view(page, "Heatmap")
-    hm = _wait_for(page, lambda: _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap').map(t => t.z[0].length)") or None, "heatmap")
+    hm = _wait_for(
+        page,
+        lambda: _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap').map(t => t.z[0].length)") or None,
+        "heatmap",
+    )
     assert hm == [0 + 3] or sorted(hm) == [3], hm  # ... Heatmap (one direction: a single panel with 3 columns)
     _select_view(page, "Peak tracking")
-    _wait_for(page, lambda: _fig(page, "gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t)") is not None or None, "tracking")  # ... and tracking
+    _wait_for(
+        page,
+        lambda: _fig(page, "gd => (gd.layout.annotations || []).map(a => a.text).filter(t => t)") is not None or None,
+        "tracking",
+    )  # ... and tracking
     _select_view(page, "Overlay")
 
     _tab(page, "Nyquist")
     _filter(page, "Potential window")
-    _wait_for(page, lambda: _text(side.locator(".kabal-eis-filter-match").first) == "Enter the target E_dc (V)" or None, "target hint")
+    _wait_for(
+        page,
+        lambda: _text(side.locator(".kabal-eis-filter-match").first) == "Enter the target E_dc (V)" or None,
+        "target hint",
+    )
     _fill(page, ".kabal-eis-window-target", "1.0")
     _fill(page, ".kabal-eis-window-tol", "0.15")  # discharge spectra are at 0.90 V
-    _wait_for(page, lambda: _text(side.locator(".kabal-eis-filter-match").first) == "3 spectra match" or None, "window match text")
+    _wait_for(
+        page,
+        lambda: _text(side.locator(".kabal-eis-filter-match").first) == "3 spectra match" or None,
+        "window match text",
+    )
     _wait_for(page, lambda: _ws_plot(page).evaluate(n_lines) == 3 or None, "potential window applied")
     names = _ws_plot(page).evaluate(_CARD_TRACES_JS)
     assert all(n.startswith("After discharge") for n in names), names
@@ -195,7 +240,11 @@ def test_visual_workspace_filter_on_every_tab_potential_window_and_persistence(p
     assert side.locator(".kabal-eis-filter select").first.input_value() == "Potential window"
     assert side.locator(".kabal-eis-window-target input").first.input_value() == "1"
     assert side.locator(".kabal-eis-window-tol input").first.input_value() == "0.15"
-    _wait_for(page, lambda: _text(side.locator(".kabal-eis-filter-match").first) == "3 spectra match" or None, "match text after reload")
+    _wait_for(
+        page,
+        lambda: _text(side.locator(".kabal-eis-filter-match").first) == "3 spectra match" or None,
+        "match text after reload",
+    )
 
 
 # ------------------------------------------------------------------------------------ cascade labels outside the plot area
@@ -228,19 +277,28 @@ def _assert_labels_outside(facts: dict[str, Any], n_labels: int) -> None:
             overlap_x = min(lab["right"], area["right"]) - max(lab["left"], area["left"])
             overlap_y = min(lab["bottom"], area["bottom"]) - max(lab["top"], area["top"])
             assert not (overlap_x > 1 and overlap_y > 1), f"label {lab['text']!r} overlaps a plot area: {lab} vs {area}"
-        assert lab["right"] <= facts["svg"]["right"] + 1, f"label {lab['text']!r} is cut off at the right edge: {lab} vs {facts['svg']}"
-        assert any(lab["left"] >= a["right"] - 1 for a in facts["areas"]), f"label {lab['text']!r} is not right of a plot area"
+        assert lab["right"] <= facts["svg"]["right"] + 1, (
+            f"label {lab['text']!r} is cut off at the right edge: {lab} vs {facts['svg']}"
+        )
+        assert any(lab["left"] >= a["right"] - 1 for a in facts["areas"]), (
+            f"label {lab['text']!r} is not right of a plot area"
+        )
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_visual_cascade_labels_outside_plot_area_normalize_and_tau_crop(page: Page, evo_server: str, size: tuple[int, int]) -> None:
+def test_visual_cascade_labels_outside_plot_area_normalize_and_tau_crop(
+    page: Page, evo_server: str, size: tuple[int, int]
+) -> None:
     _go_drt(page, evo_server, size)
     _select_view(page, "Cascade")
     _wait_for(page, lambda: _fig(page, "gd => gd.layout.annotations.length") or None, "cascade")
     facts = _wait_for(page, lambda: _fig(page, _LABELS_JS) or None, "label geometry")
     _assert_labels_outside(facts, 7)
     # colour matched: each label has the colour of its curve
-    pairs = _fig(page, "gd => gd.layout.annotations.filter(a => a.text && /^(After|Before)/.test(a.text)).map(a => [a.text, a.font.color, (gd.data.find(t => t.name === a.text) || {line: {}}).line.color])")
+    pairs = _fig(
+        page,
+        "gd => gd.layout.annotations.filter(a => a.text && /^(After|Before)/.test(a.text)).map(a => [a.text, a.font.color, (gd.data.find(t => t.name === a.text) || {line: {}}).line.color])",
+    )
     assert len(pairs) == 7 and all(c1 == c2 for _t, c1, c2 in pairs), pairs
     side = page.locator(SIDE).first
     expect(side.locator(".kabal-tau-min")).to_be_visible()
@@ -255,7 +313,17 @@ def test_visual_cascade_labels_outside_plot_area_normalize_and_tau_crop(page: Pa
         box.fill(text)
         box.press("Enter")
         _wait_idle(page)
-    rng = _wait_for(page, lambda: _fig(page, "gd => (gd.layout.meta.tau_window[0] === 1e-5 && gd.layout.meta.tau_window[1] === 1) ? gd._fullLayout.xaxis.range : null") or None, "tau crop")
+    rng = _wait_for(
+        page,
+        lambda: (
+            _fig(
+                page,
+                "gd => (gd.layout.meta.tau_window[0] === 1e-5 && gd.layout.meta.tau_window[1] === 1) ? gd._fullLayout.xaxis.range : null",
+            )
+            or None
+        ),
+        "tau crop",
+    )
     assert -5.3 < rng[0] < -5.0 and 0.0 < rng[1] < 0.3, rng
     _assert_labels_outside(_fig(page, _LABELS_JS), 7)
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -281,7 +349,9 @@ def test_visual_compare_cascade_labels_outside_plot_areas(page: Page, evo_server
         "figure redrawn with the width measured on this very figure",
     )
     assert sp["meta"]["measured_width"], sp
-    assert abs(sp["gap"] * sp["w"] - (sp["meta"]["label_px"] + 14)) <= 0.03 * sp["w"] or abs(sp["gap"] - 0.34) < 1e-6, sp
+    assert abs(sp["gap"] * sp["w"] - (sp["meta"]["label_px"] + 14)) <= 0.03 * sp["w"] or abs(sp["gap"] - 0.34) < 1e-6, (
+        sp
+    )
     _assert_labels_outside(plot.evaluate(_LABELS_JS), 14)  # and the labels still clear the plot areas after that redraw
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "drt_compare_cascade_labels.png"))
@@ -307,14 +377,22 @@ def _assert_clip_note(facts: dict[str, Any], limit: float) -> None:
     note = facts["note"]
     assert note is not None, "no clipped-above note in the figure"
     assert note["text"] == f"▲ clipped above {limit:.3g} Ω", note["text"]
-    assert note["right"] <= note["svgRight"] + 1 and note["left"] >= note["svgLeft"] - 1 and note["top"] >= note["svgTop"] - 1, note
+    assert (
+        note["right"] <= note["svgRight"] + 1
+        and note["left"] >= note["svgLeft"] - 1
+        and note["top"] >= note["svgTop"] - 1
+    ), note
 
 
 @pytest.mark.parametrize("size", SIZES)
 def test_visual_heatmap_colour_scale_options_and_clip_note(page: Page, evo_server: str, size: tuple[int, int]) -> None:
     _go_drt(page, evo_server, size)
     _select_view(page, "Heatmap")
-    meta = _wait_for(page, lambda: _fig(page, _META_JS) if _fig(page, "gd => gd.data.some(t => t.type === 'heatmap')") else None, "heatmap")
+    meta = _wait_for(
+        page,
+        lambda: _fig(page, _META_JS) if _fig(page, "gd => gd.data.some(t => t.type === 'heatmap')") else None,
+        "heatmap",
+    )
     assert meta["color_scale"] == "sqrt" and meta["clipped_cells"] > 0 and meta["color_limit"] > 0, meta
     facts = _fig(page, _CLIP_JS)
     assert facts["bars"] == 1
@@ -323,13 +401,17 @@ def test_visual_heatmap_colour_scale_options_and_clip_note(page: Page, evo_serve
     assert side.locator(".kabal-evo-controls select").nth(2).input_value() == "sqrt"
     expect(side.locator(".kabal-colour-scale-note").first).to_contain_text("One colour scale for both panels")
     expect(side.get_by_text("clipped above", exact=False).first).to_be_visible()  # also in the note under the controls
-    options = side.locator(".kabal-evo-controls select").nth(2).evaluate("el => Array.from(el.options).map(o => o.value)")
+    options = (
+        side.locator(".kabal-evo-controls select").nth(2).evaluate("el => Array.from(el.options).map(o => o.value)")
+    )
     assert options == ["linear", "sqrt", "log"], options
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / f"drt_heatmap_scale{_suffix(size)}.png"))
 
     side.locator(".kabal-evo-controls select").nth(2).select_option("log")
-    meta = _wait_for(page, lambda: _fig(page, _META_JS) if _fig(page, _META_JS)["color_scale"] == "log" else None, "log scale")
+    meta = _wait_for(
+        page, lambda: _fig(page, _META_JS) if _fig(page, _META_JS)["color_scale"] == "log" else None, "log scale"
+    )
     zr = _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap').map(t => [t.zmin, t.zmax])")
     assert all(abs((z[1] - z[0]) - 3.0) < 1e-6 for z in zr), zr  # three decades below the limit
     _assert_clip_note(_fig(page, _CLIP_JS), meta["color_limit"])
@@ -338,7 +420,9 @@ def test_visual_heatmap_colour_scale_options_and_clip_note(page: Page, evo_serve
     assert _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap').map(t => t.zmin)") == [0, 0]
 
     side.locator(".kabal-normalize-spectrum input[type='checkbox']").first.check()
-    meta = _wait_for(page, lambda: _fig(page, _META_JS) if _fig(page, _META_JS)["normalized"] else None, "normalised heatmap")
+    meta = _wait_for(
+        page, lambda: _fig(page, _META_JS) if _fig(page, _META_JS)["normalized"] else None, "normalised heatmap"
+    )
     assert 0.0 < meta["color_limit"] <= 1.0 + 1e-9
     assert _fig(page, "gd => gd.data.filter(t => t.type === 'heatmap')[0].colorbar.title.text").startswith("γ / γ")
     # tau crop sets the y axes
@@ -347,7 +431,11 @@ def test_visual_heatmap_colour_scale_options_and_clip_note(page: Page, evo_serve
         box.fill(text)
         box.press("Enter")
         _wait_idle(page)
-    rng = _wait_for(page, lambda: _fig(page, "gd => gd.layout.meta.tau_window[1] === 1 ? gd._fullLayout.yaxis.range : null") or None, "heatmap tau crop")
+    rng = _wait_for(
+        page,
+        lambda: _fig(page, "gd => gd.layout.meta.tau_window[1] === 1 ? gd._fullLayout.yaxis.range : null") or None,
+        "heatmap tau crop",
+    )
     assert abs(rng[0] + 5.0) < 1e-6 and abs(rng[1]) < 1e-6, rng
 
 
@@ -355,16 +443,24 @@ def test_visual_compare_heatmap_has_one_colour_scale_and_says_so(page: Page, evo
     card = _compare_drt(page, evo_server)
     _cmp_view(page, card, "Heatmap")
     plot = _cmp_plot(page)
-    _wait_for(page, lambda: plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") or None, "compare heatmaps")
+    _wait_for(
+        page,
+        lambda: plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") or None,
+        "compare heatmaps",
+    )
     _cmp_plot_fills_card(page, "heatmap")
     assert plot.evaluate("gd => gd.data.filter(t => t.type === 'heatmap').length") == 4
-    scale = plot.evaluate("gd => Array.from(new Set(gd.data.filter(t => t.type === 'heatmap').map(t => t.zmin + ':' + t.zmax)))")
+    scale = plot.evaluate(
+        "gd => Array.from(new Set(gd.data.filter(t => t.type === 'heatmap').map(t => t.zmin + ':' + t.zmax)))"
+    )
     assert len(scale) == 1, scale
     facts = plot.evaluate(_CLIP_JS)
     assert facts["bars"] == 1, "one colour bar for all four panels"
     meta = plot.evaluate(_META_JS)
     _assert_clip_note(facts, meta["color_limit"])
-    expect(card.locator(".kabal-colour-scale-note").first).to_contain_text("One colour scale for all panels of all experiments")
+    expect(card.locator(".kabal-colour-scale-note").first).to_contain_text(
+        "One colour scale for all panels of all experiments"
+    )
     assert card.locator(".kabal-shared-scale").count() == 0, "no per-panel scale option any more"
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "drt_compare_heatmap_scale.png"))

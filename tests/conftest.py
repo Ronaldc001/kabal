@@ -65,7 +65,9 @@ def fresh_section_cards(request: pytest.FixtureRequest, monkeypatch: pytest.Monk
     from kabal.ui import section_card
 
     section_card._SECTION_OPEN.clear()
-    if getattr(request.module, "CARDS_OPEN", False):  # a test module of another feature opts in (test-only environment variable)
+    if getattr(
+        request.module, "CARDS_OPEN", False
+    ):  # a test module of another feature opts in (test-only environment variable)
         monkeypatch.setenv(section_card.FORCE_OPEN_ENV, "1")
     else:
         monkeypatch.delenv(section_card.FORCE_OPEN_ENV, raising=False)

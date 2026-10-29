@@ -27,7 +27,14 @@ def test_new_database_has_track_names_with_primary_key(tmp_path: Path) -> None:
     db = ProjectDatabase.create_new(tmp_path / "new.batdb")
     try:
         cols = {r[0]: r[1] for r in db.connection.execute("DESCRIBE drt_track_names").fetchall()}
-        assert set(cols) == {"experiment_id", "direction", "log10_tau_center", "half_width_decade", "name", "updated_at"}
+        assert set(cols) == {
+            "experiment_id",
+            "direction",
+            "log10_tau_center",
+            "half_width_decade",
+            "name",
+            "updated_at",
+        }
         assert sorted(_pks(db.connection)["drt_track_names"]) == ["direction", "experiment_id", "log10_tau_center"]
     finally:
         db.close()
@@ -48,7 +55,10 @@ def test_migration_v8_to_v9_backs_up_and_adds_table(tmp_path: Path) -> None:
         backups = list(tmp_path.glob("old.v8_*.bak.batdb"))
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         assert "drt_track_names" in _pks(db.connection)
-        assert int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0]) == CURRENT_SCHEMA_VERSION
+        assert (
+            int(db.connection.execute("SELECT value FROM app_meta WHERE key='schema_version'").fetchone()[0])
+            == CURRENT_SCHEMA_VERSION
+        )
     finally:
         db.close()
     # the backup is the untouched v8 file (no names table, version 8)
@@ -102,9 +112,7 @@ def test_compact_keeps_names_and_constraint(project) -> None:
     assert [n.name for n in catalog.get_drt_track_names("EXP-0001")] == ["SE bulk"]
     # the primary key still rejects a duplicate band
     with pytest.raises(duckdb.ConstraintException):
-        db.connection.execute(
-            "INSERT INTO drt_track_names VALUES ('EXP-0001', 'both', -1.0, 0.25, 'dup', 'now')"
-        )
+        db.connection.execute("INSERT INTO drt_track_names VALUES ('EXP-0001', 'both', -1.0, 0.25, 'dup', 'now')")
 
 
 def test_deleting_experiment_removes_its_names(project) -> None:

@@ -39,7 +39,7 @@ def file_sha256(path: str | Path) -> str:
 
 
 def sniff_xrd_format(path: str | Path) -> str | None:
-    """"stoe_raw" | "xrdml" | "ascii" for a file whose CONTENT is an XRD pattern, otherwise ``None`` (never decided by the extension)."""
+    """ "stoe_raw" | "xrdml" | "ascii" for a file whose CONTENT is an XRD pattern, otherwise ``None`` (never decided by the extension)."""
     from kabal.core.xrd.detect import detect_xrd_format
 
     return detect_xrd_format(path)
@@ -100,7 +100,11 @@ def _stoe_time(b: bytes, offset: int) -> str | None:
         return None
     try:
         return datetime(  # noqa: DTZ001 - instrument local time, no zone is recorded
-            2000 + int(m.group(3)), _MONTHS[m.group(2).capitalize()], int(m.group(1)), int(m.group(4)), int(m.group(5)),
+            2000 + int(m.group(3)),
+            _MONTHS[m.group(2).capitalize()],
+            int(m.group(1)),
+            int(m.group(4)),
+            int(m.group(5)),
             tzinfo=None,
         ).isoformat()
     except ValueError:
@@ -114,10 +118,14 @@ def parse_stoe_raw(path: str | Path) -> ParsedScan:
     if not b.startswith(STOE_MAGIC):
         raise XrdParseError(f"'{p.name}' is not a STOE RAW_1.06 file; export it as ASCII (.xy) from WinXPOW.")
     if len(b) < _STOE_DATA_OFFSET + 8:
-        raise XrdParseError(f"'{p.name}' is too short for the STOE RAW_1.06 layout; export it as ASCII (.xy) from WinXPOW.")
+        raise XrdParseError(
+            f"'{p.name}' is too short for the STOE RAW_1.06 layout; export it as ASCII (.xy) from WinXPOW."
+        )
     start, end, step = (struct.unpack_from("<f", b, o)[0] for o in _STOE_RANGE_OFFSETS)
     if not (step > 0 and end > start):
-        raise XrdParseError(f"'{p.name}': 2θ range/step ({start}, {end}, {step}) is not valid; export it as ASCII (.xy).")
+        raise XrdParseError(
+            f"'{p.name}': 2θ range/step ({start}, {end}, {step}) is not valid; export it as ASCII (.xy)."
+        )
     n_float = (end - start) / step + 1
     n = round(n_float)
     if abs(n_float - n) > 0.01 or n < 3:
@@ -128,7 +136,9 @@ def parse_stoe_raw(path: str | Path) -> ParsedScan:
         raise XrdParseError(f"'{p.name}' has {len(b)} bytes, fewer than the {n} points need; export it as ASCII (.xy).")
     counts = np.frombuffer(b, dtype="<i4", count=n, offset=_STOE_DATA_OFFSET).astype(float)
     if counts.min() < 0:
-        raise XrdParseError(f"'{p.name}': negative counts were read at the expected position; export it as ASCII (.xy).")
+        raise XrdParseError(
+            f"'{p.name}': negative counts were read at the expected position; export it as ASCII (.xy)."
+        )
     # the file stores start/end/step as float32: build the grid from the rounded values (0.001 deg resolution) so it equals the ASCII export
     step_r = round(float(step), 6)
     start_r = round(float(start), 6)
@@ -233,7 +243,11 @@ def parse_ascii(path: str | Path) -> ParsedScan:
         if a:
             rad = RADIATIONS[a.group(1).capitalize()]
             wl = Wavelength(rad.ka1, rad.ka2, None, "file")
-    warnings = [] if wl.known else ["The file has no wavelength: set the radiation (Cu, Mo, …) before using d, Q or phase matching."]
+    warnings = (
+        []
+        if wl.known
+        else ["The file has no wavelength: set the radiation (Cu, Mo, …) before using d, Q or phase matching."]
+    )
     return ParsedScan(
         name=p.stem,
         two_theta=arr[:, 0],
@@ -331,7 +345,9 @@ def parse_xrdml(path: str | Path) -> ParsedScan:
             acquired = (stamp.replace(tzinfo=None) if stamp.tzinfo else stamp).isoformat()
         except ValueError:
             acquired = None
-    warnings = [] if wl.known else ["The file has no wavelength: set the radiation before using d, Q or phase matching."]
+    warnings = (
+        [] if wl.known else ["The file has no wavelength: set the radiation before using d, Q or phase matching."]
+    )
     return ParsedScan(
         name=name,
         two_theta=x,

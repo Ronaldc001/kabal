@@ -124,7 +124,13 @@ def format_experiment_row_label(
     return format_base_experiment_label(exp)
 
 
-_TAG_COLORS = {"GCPL": ("#1e3a8a", "#dbeafe"), "EIS": ("#065f46", "#d1fae5"), "CV": ("#92400e", "#fef3c7"), "OCV": ("#475569", "#e2e8f0"), "XRD": ("#5b21b6", "#ede9fe")}
+_TAG_COLORS = {
+    "GCPL": ("#1e3a8a", "#dbeafe"),
+    "EIS": ("#065f46", "#d1fae5"),
+    "CV": ("#92400e", "#fef3c7"),
+    "OCV": ("#475569", "#e2e8f0"),
+    "XRD": ("#5b21b6", "#ede9fe"),
+}
 
 
 def _tags_html(tags: list[str]) -> str:
@@ -293,7 +299,9 @@ class CatalogSidebar(param.Parameterized):
         collapse_btn.on_click(lambda _e: self.toggle_collapsed())
 
         header_row = pn.Row(
-            pn.pane.HTML("<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74;'>Library</div>"),
+            pn.pane.HTML(
+                "<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74;'>Library</div>"
+            ),
             pn.Spacer(),
             collapse_btn,
             sizing_mode="stretch_width",
@@ -349,7 +357,9 @@ class CatalogSidebar(param.Parameterized):
         def on_technique_change(event: Any) -> None:
             if get_busy_controller().is_busy or self._updating_technique_options:
                 return
-            self.technique_filter = [self._technique_options[label] for label in event.new if label in self._technique_options]
+            self.technique_filter = [
+                self._technique_options[label] for label in event.new if label in self._technique_options
+            ]
             self.rebuild_tree()
 
         self.technique_select.param.watch(on_technique_change, "value")
@@ -394,7 +404,10 @@ class CatalogSidebar(param.Parameterized):
         filters_card = pn.Card(
             self.role_filter_select,
             pn.Row(
-                pn.pane.HTML("<small style='color: #64748b; font-size: 0.8rem;'>Include duplicate files</small>", margin=(4, 5, 0, 0)),
+                pn.pane.HTML(
+                    "<small style='color: #64748b; font-size: 0.8rem;'>Include duplicate files</small>",
+                    margin=(4, 5, 0, 0),
+                ),
                 self.dup_switch,
                 margin=(5, 0, 0, 0),
             ),
@@ -408,13 +421,15 @@ class CatalogSidebar(param.Parameterized):
             styles={"margin-top": "16px", "margin-bottom": "24px"},
         )
 
-        self._panel.extend([
-            header_row,
-            self.search_input,
-            pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
-            self.tree_container,
-            filters_card,
-        ])
+        self._panel.extend(
+            [
+                header_row,
+                self.search_input,
+                pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
+                self.tree_container,
+                filters_card,
+            ]
+        )
         self.rebuild_tree()
 
     def refresh_technique_options(self) -> None:
@@ -430,7 +445,9 @@ class CatalogSidebar(param.Parameterized):
             return
         self._technique_options = opts
         keep = [label for label in self.technique_select.value if label in opts]
-        self._updating_technique_options = True  # the tree is being rebuilt by the caller: no nested rebuild from the dropdown
+        self._updating_technique_options = (
+            True  # the tree is being rebuilt by the caller: no nested rebuild from the dropdown
+        )
         try:
             self.technique_select.options = list(opts)
             self.technique_select.value = keep
@@ -460,7 +477,11 @@ class CatalogSidebar(param.Parameterized):
         q = (self.search_query or "").casefold()
         if not q:
             return scans
-        return [s for s in scans if q in " ".join(filter(None, [s.name, s.batch, s.sample_name, s.scan_type, s.scan_id])).casefold()]
+        return [
+            s
+            for s in scans
+            if q in " ".join(filter(None, [s.name, s.batch, s.sample_name, s.scan_type, s.scan_id])).casefold()
+        ]
 
     def set_active_experiment(self, exp_id: str | None) -> None:
         """Mark an experiment as actively inspected and highlight its row."""
@@ -537,7 +558,7 @@ class CatalogSidebar(param.Parameterized):
         """Set comparison set directly to a specific list of experiment IDs."""
         self.compared_experiment_ids = list(exp_ids)
         for eid, chk in self._checkbox_map.items():
-            chk.value = (eid in self.compared_experiment_ids)
+            chk.value = eid in self.compared_experiment_ids
         self._update_selected_dataset_ids()
 
     def clear_comparison(self) -> None:
@@ -674,7 +695,9 @@ class CatalogSidebar(param.Parameterized):
             flat_rows += [self._render_scan_row(scan) for scan in scans]
             self.tree_container.extend(flat_rows)
 
-    def _render_group_section(self, label: str, exps: list[dict[str, Any]], scans: list[Any] | None = None) -> pn.Column:
+    def _render_group_section(
+        self, label: str, exps: list[dict[str, Any]], scans: list[Any] | None = None
+    ) -> pn.Column:
         """Render a collapsible group section with highlighted header (#e8edf3) and divided experiment rows (then XRD scan rows)."""
         rows = [self._render_experiment_row(exp) for exp in exps]
         rows += [self._render_scan_row(scan) for scan in scans or []]
@@ -713,7 +736,7 @@ class CatalogSidebar(param.Parameterized):
         header_btn.on_click(toggle_group)
 
         if label.startswith("Batch: "):
-            batch_name = label[len("Batch: "):].strip()
+            batch_name = label[len("Batch: ") :].strip()
             if batch_name != "No batch" and self.on_delete_batch_requested:
                 del_btn = pn.widgets.Button(
                     name="🗑",
@@ -728,6 +751,7 @@ class CatalogSidebar(param.Parameterized):
                     },
                     margin=(0, 4, 0, 0),
                 )
+
                 def _on_del_batch(_e: Any, b=batch_name) -> None:
                     if get_busy_controller().is_busy:
                         return
@@ -773,8 +797,8 @@ class CatalogSidebar(param.Parameterized):
         - Whole row clickable = inspect in Metadata (kabal-exp-row-active highlight)
         """
         exp_id = exp["experiment_id"]
-        is_active = (exp_id == self.active_experiment_id)
-        is_compared = (exp_id in self.compared_experiment_ids)
+        is_active = exp_id == self.active_experiment_id
+        is_compared = exp_id in self.compared_experiment_ids
 
         clean_label = format_experiment_row_label(exp)
         desc = (exp.get("description") or "").strip("_-")
@@ -803,6 +827,7 @@ class CatalogSidebar(param.Parameterized):
                 self.set_active_experiment(eid)
                 if self.on_inspector_changed:
                     self.on_inspector_changed(eid, "experiment")
+
             run_busy(_open, label="Opening experiment…")
 
         # Line 1: bold label (14 px, 600, #1c1d1f)
@@ -882,7 +907,6 @@ class CatalogSidebar(param.Parameterized):
         )
         return row
 
-
     def _render_scan_row(self, scan: Any) -> pn.Row:
         """One XRD scan: an "XRD" tag, the name and a muted line (type, date, radiation). A click opens it in the XRD view."""
         is_active = scan.scan_id == self.active_xrd_scan_id
@@ -915,7 +939,9 @@ class CatalogSidebar(param.Parameterized):
             "border-radius:4px; padding:2px 5px;'>XRD</span>",
             margin=(0, 8, 0, 0), width=40, css_classes=["kabal-xrd-tag"],
         )  # fmt: skip
-        content = pn.Column(label_btn, sub_btn, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"})
+        content = pn.Column(
+            label_btn, sub_btn, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"}
+        )
         chk = pn.widgets.Checkbox(
             value=scan.scan_id in self.compared_scan_ids, width=20, margin=(0, 8, 0, 0), visible=self.checkboxes_visible,
             css_classes=["kabal-exp-checkbox", "kabal-xrd-checkbox"],

@@ -24,156 +24,384 @@ def _refs(*ids: str) -> list[ExperimentRef]:
 # ------------------------------------------------------------------------------------------------------ examples per kind
 
 XRD_PROC = {
-    "background_scan_id": None, "background_scale": 1.0, "strip_ka2": False, "ka2_ratio": None, "baseline": "none",
-    "poly_order": 3, "poly_iterations": 30, "snip_iterations": 60, "arpls_lambda": 100000.0, "arpls_ratio": 0.001,
-    "smooth": False, "smooth_window": 11, "smooth_order": 3, "normalise": "none", "norm_peak_two_theta": None,
+    "background_scan_id": None,
+    "background_scale": 1.0,
+    "strip_ka2": False,
+    "ka2_ratio": None,
+    "baseline": "none",
+    "poly_order": 3,
+    "poly_iterations": 30,
+    "snip_iterations": 60,
+    "arpls_lambda": 100000.0,
+    "arpls_ratio": 0.001,
+    "smooth": False,
+    "smooth_window": 11,
+    "smooth_order": 3,
+    "normalise": "none",
+    "norm_peak_two_theta": None,
 }
 
 EXAMPLES: dict[str, dict[str, Any]] = {
     "profile": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"}, "direction": "both", "units": {"capacity_mode": "specific"},
-        "analysis": {}, "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
+        "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"},
+        "direction": "both",
+        "units": {"capacity_mode": "specific"},
+        "analysis": {},
+        "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "dqdv": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "one", "one": 2, "pick": ""}, "direction": "discharge", "units": {"capacity_mode": "specific"},
-        "analysis": {"delta_v_mV": 2.0, "smoothing_window_mV": 10.0, "savgol_order": 3, "peak_prominence": 0.05, "max_peaks": 3},
+        "cycles": {"mode": "one", "one": 2, "pick": ""},
+        "direction": "discharge",
+        "units": {"capacity_mode": "specific"},
+        "analysis": {
+            "delta_v_mV": 2.0,
+            "smoothing_window_mV": 10.0,
+            "savgol_order": 3,
+            "peak_prominence": 0.05,
+            "max_peaks": 3,
+        },
         "display": {"color_by": "experiment", "show_grid": False, "show_peaks": True, "legend_position": "auto"},
     },
     "capacity_ce": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
         "analysis": {},
-        "display": {"show_ce": True, "ce_autoscale": False, "ce_range": [80.0, 102.0], "show_incomplete_cycles": False,
-                    "show_rate_bands": True, "show_grid": False, "legend_position": "auto"},
+        "display": {
+            "show_ce": True,
+            "ce_autoscale": False,
+            "ce_range": [80.0, 102.0],
+            "show_incomplete_cycles": False,
+            "show_rate_bands": True,
+            "show_grid": False,
+            "legend_position": "auto",
+        },
     },
     "retention": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "discharge", "units": {"capacity_mode": "nominal"},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "discharge",
+        "units": {"capacity_mode": "nominal"},
         "analysis": {"reference_cycle": 1, "retention_basis": "discharge"},
         "display": {"show_incomplete_cycles": False, "show_grid": False, "legend_position": "auto"},
     },
     "nyquist": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "filter", "filter": {"mode": "potential_window", "target_V": 2.1, "tol_V": 0.05},
-                    "select": {"mode": "all", "one": 1, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}},
-        "display": {"normalize_area": False, "equal_axes": True, "exclude_negative_z_re": False, "max_z_re": None,
-                    "frequency_markers": {"mode": "none", "custom": "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz", "label_on": "first_spectrum_only"},
-                    "show_grid": False, "legend_position": "auto"},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "filter",
+            "filter": {"mode": "potential_window", "target_V": 2.1, "tol_V": 0.05},
+            "select": {"mode": "all", "one": 1, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}
+        },
+        "display": {
+            "normalize_area": False,
+            "equal_axes": True,
+            "exclude_negative_z_re": False,
+            "max_z_re": None,
+            "frequency_markers": {
+                "mode": "none",
+                "custom": "1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz",
+                "label_on": "first_spectrum_only",
+            },
+            "show_grid": False,
+            "legend_position": "auto",
+        },
     },
     "bode": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "pick", "one": 1, "pick": "1, 10"}, "direction": "discharge", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "cycles", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": True, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}},
+        "cycles": {"mode": "pick", "one": 1, "pick": "1, 10"},
+        "direction": "discharge",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "cycles",
+            "filter": {"mode": "all", "target_V": None, "tol_V": 0.05},
+            "select": {"mode": "all", "one": 1, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": True, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}
+        },
         "display": {"normalize_area": True, "show_grid": False},
     },
     "kk": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "filter", "filter": {"mode": "after_discharge", "target_V": None, "tol_V": 0.05},
-                    "select": {"mode": "one", "one": 2, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 2.0, "exclude_flagged": False, "c0_mode": "on", "c": 0.85, "fit_type": "complex"}},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "filter",
+            "filter": {"mode": "after_discharge", "target_V": None, "tol_V": 0.05},
+            "select": {"mode": "one", "one": 2, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 2.0, "exclude_flagged": False, "c0_mode": "on", "c": 0.85, "fit_type": "complex"}
+        },
         "display": {"show_grid": False, "legend_position": "auto"},
     },
     "drt_overlay": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "filter", "filter": {"mode": "after_discharge", "target_V": None, "tol_V": 0.05},
-                    "select": {"mode": "all", "one": 1, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
-                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True}},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "filter",
+            "filter": {"mode": "after_discharge", "target_V": None, "tol_V": 0.05},
+            "select": {"mode": "all", "one": 1, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
+        },
         "display": {"show_sensitivity": False, "show_peaks": True, "show_grid": False, "legend_position": "auto"},
     },
     "drt_cascade": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "filter", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
-                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True}},
-        "display": {"offset": None, "normalize": False, "tau_min": None, "tau_max": None, "show_peaks": True, "show_grid": False},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "filter",
+            "filter": {"mode": "all", "target_V": None, "tol_V": 0.05},
+            "select": {"mode": "all", "one": 1, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
+        },
+        "display": {
+            "offset": None,
+            "normalize": False,
+            "tau_min": None,
+            "tau_max": None,
+            "show_peaks": True,
+            "show_grid": False,
+        },
     },
     "drt_heatmap": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "filter", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
-                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True}},
-        "display": {"x_mode": "cycle", "true_spacing": False, "color_scale": "sqrt", "normalize_per_spectrum": False,
-                    "tau_min": None, "tau_max": None, "include_before": True, "show_peaks": False, "show_grid": False},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "filter",
+            "filter": {"mode": "all", "target_V": None, "tol_V": 0.05},
+            "select": {"mode": "all", "one": 1, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
+        },
+        "display": {
+            "x_mode": "cycle",
+            "true_spacing": False,
+            "color_scale": "sqrt",
+            "normalize_per_spectrum": False,
+            "tau_min": None,
+            "tau_max": None,
+            "include_before": True,
+            "show_peaks": False,
+            "show_grid": False,
+        },
     },
     "drt_tracking": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}, {"id": "EXP-0005", "name": "B22 · ZQ6"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "spectra": {"by": "cycles", "filter": {"mode": "all", "target_V": None, "tol_V": 0.05}, "select": {"mode": "all", "one": 1, "pick": ""}},
-        "analysis": {"kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
-                     "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
-                     "tracking": {"gate_decades": 0.25, "max_gap": 1, "fade_share": 0.5, "include_before": False}},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "spectra": {
+            "by": "cycles",
+            "filter": {"mode": "all", "target_V": None, "tol_V": 0.05},
+            "select": {"mode": "all", "one": 1, "pick": ""},
+        },
+        "analysis": {
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
+            "tracking": {"gate_decades": 0.25, "max_gap": 1, "fade_share": 0.5, "include_before": False},
+        },
         "display": {"y_mode": "tau", "x_mode": "cycle", "track_match": "by_name", "show_grid": False},
     },
     "xrd_pattern": {
         "experiments": [{"id": "XRD-0001", "name": "PSD7010 pristine"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC), "data": "raw", "version": {"id": "V1", "name": "SNIP 60", "created_at": "2026-10-27T10:00:00"}},
-        "display": {"axis": "d", "window": [20.0, 30.0], "log_y": False, "show_peaks": True, "peak_prominence": 0.01,
-                    "peak_min_distance": 0.2, "peak_poisson_k": 3.0, "show_fits": True, "fit_window": 0.8, "fit_mode": "peak",
-                    "references": ["REF-ab12cd34"], "show_raw": False, "show_grid": False, "legend_position": "auto"},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC),
+            "data": "raw",
+            "version": {"id": "V1", "name": "SNIP 60", "created_at": "2026-10-27T10:00:00"},
+        },
+        "display": {
+            "axis": "d",
+            "window": [20.0, 30.0],
+            "log_y": False,
+            "show_peaks": True,
+            "peak_prominence": 0.01,
+            "peak_min_distance": 0.2,
+            "peak_poisson_k": 3.0,
+            "show_fits": True,
+            "fit_window": 0.8,
+            "fit_mode": "peak",
+            "references": ["REF-ab12cd34"],
+            "show_raw": False,
+            "show_grid": False,
+            "legend_position": "auto",
+        },
     },
     "xrd_compare": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, normalise="max"), "raw_scans": ["XRD-0002"], "patterns": [],
-                     "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip"), "XRD-0002": dict(XRD_PROC)}},
-        "display": {"axis": "2theta", "window": None, "log_y": True, "normalise": "max", "show_grid": False, "legend_position": "auto"},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, normalise="max"),
+            "raw_scans": ["XRD-0002"],
+            "patterns": [],
+            "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip"), "XRD-0002": dict(XRD_PROC)},
+        },
+        "display": {
+            "axis": "2theta",
+            "window": None,
+            "log_y": True,
+            "normalise": "max",
+            "show_grid": False,
+            "legend_position": "auto",
+        },
     },
     "xrd_cascade": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": [], "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip")}},
-        "display": {"axis": "Q", "window": None, "log_y": False, "normalise": "scan", "offset": 0.5, "references": ["REF-ab12cd34", "scan:XRD-0002"], "measured_mode": "pattern", "show_grid": False},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, baseline="snip"),
+            "raw_scans": [],
+            "patterns": [],
+            "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip")},
+        },
+        "display": {
+            "axis": "Q",
+            "window": None,
+            "log_y": False,
+            "normalise": "scan",
+            "offset": 0.5,
+            "references": ["REF-ab12cd34", "scan:XRD-0002"],
+            "measured_mode": "pattern",
+            "show_grid": False,
+        },
     },
     "xrd_diff": {
         "experiments": [{"id": "XRD-0001", "name": "pristine"}, {"id": "XRD-0002", "name": "charged"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": [], "scan_processing": {},
-                     "diff": {"reference_scan_id": "XRD-0001", "align": False, "smooth": 0}},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, baseline="snip"),
+            "raw_scans": [],
+            "patterns": [],
+            "scan_processing": {},
+            "diff": {"reference_scan_id": "XRD-0001", "align": False, "smooth": 0},
+        },
         "display": {"axis": "2theta", "window": [20.0, 40.0], "log_y": False, "normalise": "max", "show_grid": False},
     },
     "xrd_soc": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, normalise="max"), "raw_scans": [], "patterns": [], "scan_processing": {},
-                     "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"}},
-        "display": {"axis": "2theta", "window": [15.0, 35.0], "normalise": "max", "references": ["REF-ab12cd34"], "measured_mode": "sticks", "show_grid": False},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, normalise="max"),
+            "raw_scans": [],
+            "patterns": [],
+            "scan_processing": {},
+            "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"},
+        },
+        "display": {
+            "axis": "2theta",
+            "window": [15.0, 35.0],
+            "normalise": "max",
+            "references": ["REF-ab12cd34"],
+            "measured_mode": "sticks",
+            "show_grid": False,
+        },
     },
     "xrd_heatmap": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC), "raw_scans": [], "patterns": [], "scan_processing": {},
-                     "heatmap": {"normalise": "peak", "ref_two_theta": 28.4, "range": None}},
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC),
+            "raw_scans": [],
+            "patterns": [],
+            "scan_processing": {},
+            "heatmap": {"normalise": "peak", "ref_two_theta": 28.4, "range": None},
+        },
         "display": {"window": None, "color_scale": "sqrt", "show_grid": False},
     },
     "xrd_operando": {
-        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}, {"id": "XRD-0003", "name": "c"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, baseline="arpls"), "raw_scans": [], "patterns": [], "scan_processing": {}},
-        "display": {"window": [15.0, 35.0], "y_mode": "time", "color_scale": "sqrt", "show_voltage": True, "show_grid": False},
+        "experiments": [
+            {"id": "XRD-0001", "name": "a"},
+            {"id": "XRD-0002", "name": "b"},
+            {"id": "XRD-0003", "name": "c"},
+        ],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, baseline="arpls"),
+            "raw_scans": [],
+            "patterns": [],
+            "scan_processing": {},
+        },
+        "display": {
+            "window": [15.0, 35.0],
+            "y_mode": "time",
+            "color_scale": "sqrt",
+            "show_voltage": True,
+            "show_grid": False,
+        },
     },
     "xrd_peak_track": {
-        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}, {"id": "XRD-0003", "name": "c"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, baseline="poly"), "raw_scans": [], "patterns": [], "scan_processing": {},
-                     "tracking": {"center": 28.4, "window_deg": 1.0, "gate_deg": 0.3, "max_gap": 2}},
+        "experiments": [
+            {"id": "XRD-0001", "name": "a"},
+            {"id": "XRD-0002", "name": "b"},
+            {"id": "XRD-0003", "name": "c"},
+        ],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, baseline="poly"),
+            "raw_scans": [],
+            "patterns": [],
+            "scan_processing": {},
+            "tracking": {"center": 28.4, "window_deg": 1.0, "gate_deg": 0.3, "max_gap": 2},
+        },
         "display": {"x_mode": "potential", "show_grid": False},
     },
     "xrd_phase_evol": {
-        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}, {"id": "XRD-0003", "name": "c"}],
-        "cycles": {"mode": "all", "one": 1, "pick": ""}, "direction": "both", "units": {"capacity_mode": "nominal"},
-        "analysis": {"processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": ["XRD-0001|V1|SNIP 60"], "scan_processing": {},
-                     "evolution": {"window_deg": 0.8, "normalise": "first"}},
+        "experiments": [
+            {"id": "XRD-0001", "name": "a"},
+            {"id": "XRD-0002", "name": "b"},
+            {"id": "XRD-0003", "name": "c"},
+        ],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, baseline="snip"),
+            "raw_scans": [],
+            "patterns": ["XRD-0001|V1|SNIP 60"],
+            "scan_processing": {},
+            "evolution": {"window_deg": 0.8, "normalise": "first"},
+        },
         "display": {"x_mode": "potential", "references": ["REF-ab12cd34"], "show_grid": False},
     },
 }
@@ -292,7 +520,12 @@ def test_invalid_values_are_errors_reset_to_defaults_and_listed() -> None:
     raw["direction"] = "sideways"
     r = ps.parse(raw)
     assert not r.ok and r.spec is not None
-    assert set(ps.bad_paths(r)) == {"analysis.savgol_order", "analysis.delta_v_mV", "display.legend_position", "direction"}
+    assert set(ps.bad_paths(r)) == {
+        "analysis.savgol_order",
+        "analysis.delta_v_mV",
+        "display.legend_position",
+        "direction",
+    }
     assert r.spec.analysis["savgol_order"] == 3 and r.spec.analysis["delta_v_mV"] == 1.0
     assert r.spec.display["legend_position"] == "auto" and r.spec.direction == "both"
     fixed = ps.reset_fields(r)
@@ -337,7 +570,13 @@ def test_cross_field_rules() -> None:
 
 def test_experiments_are_required_validated_and_deduplicated() -> None:
     assert ps.parse({"spec_version": 1, "kind": "profile"}).issues[-1].code == "no_experiments"
-    r = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A", "name": "x"}, {"id": "A"}, "B", {"name": "no id"}]})
+    r = ps.parse(
+        {
+            "spec_version": 1,
+            "kind": "profile",
+            "experiments": [{"id": "A", "name": "x"}, {"id": "A"}, "B", {"name": "no id"}],
+        }
+    )
     assert [e.id for e in r.spec.experiments] == ["A", "B"]  # type: ignore[union-attr]
     codes = [i.code for i in r.issues]
     assert "duplicate_experiment" in codes and "invalid_value" in codes
@@ -360,7 +599,10 @@ def test_cycles_rules() -> None:
     raw = _full("profile")
     raw["cycles"] = {"mode": "some", "one": -3, "pick": 5}
     assert set(ps.bad_paths(ps.parse(raw))) == {"cycles.mode", "cycles.one", "cycles.pick"}
-    raw["cycles"] = {"mode": "pick", "pick": "1, every 5, last"}  # the expression syntax is the cycle parser's job, not the spec's
+    raw["cycles"] = {
+        "mode": "pick",
+        "pick": "1, every 5, last",
+    }  # the expression syntax is the cycle parser's job, not the spec's
     assert ps.parse(raw).ok
 
 
@@ -407,7 +649,9 @@ def test_validate_against_the_project() -> None:
     assert [(i.level, i.code) for i in some] == [("warning", "missing_experiment")]
     assert "EXP-2 (name of EXP-2)" in some[0].message
     none = ps.validate_against(spec, lambda eid: False)
-    assert [i.code for i in none] == ["missing_experiment", "missing_experiment", "all_experiments_missing"] and none[-1].level == "error"
+    assert [i.code for i in none] == ["missing_experiment", "missing_experiment", "all_experiments_missing"] and none[
+        -1
+    ].level == "error"
 
 
 def _prov(**over: Any) -> dict[str, Any]:
@@ -430,7 +674,12 @@ def test_provenance_badges() -> None:
     assert ps.compare_provenance({}, _prov(engine_version="9")) == []  # saved without provenance
     assert ps.compare_provenance(stored, _prov(app_version="0.2.0")) == []  # informational only
 
-    cur = _prov(experiments={"EXP-1": {"data_stamp": "NEW", "meta_stamp": "m1"}, "EXP-2": {"data_stamp": "d2", "meta_stamp": "NEW"}})
+    cur = _prov(
+        experiments={
+            "EXP-1": {"data_stamp": "NEW", "meta_stamp": "m1"},
+            "EXP-2": {"data_stamp": "d2", "meta_stamp": "NEW"},
+        }
+    )
     badges = {b.code: b for b in ps.compare_provenance(stored, cur)}
     assert set(badges) == {"data_updated", "metadata_changed"}
     assert "EXP-1" in badges["data_updated"].detail and "EXP-2" in badges["metadata_changed"].detail
@@ -440,12 +689,18 @@ def test_provenance_badges() -> None:
     assert [b.code for b in engine] == ["engine_changed"] and engine[0].text == "recomputed with engine v1.4"
     cycling = ps.default_spec("profile", ["EXP-1"])
     assert ps.compare_provenance(stored, cur, cycling) == []  # the EIS engine does not matter for a cycling plot
-    assert [b.code for b in ps.compare_provenance(stored, cur, ps.default_spec("drt_overlay", ["EXP-1"]))] == ["engine_changed"]
+    assert [b.code for b in ps.compare_provenance(stored, cur, ps.default_spec("drt_overlay", ["EXP-1"]))] == [
+        "engine_changed"
+    ]
 
     tracking = _prov(tracking_version="2")
-    assert [b.code for b in ps.compare_provenance(stored, tracking, ps.default_spec("drt_tracking", ["EXP-1"]))] == ["engine_changed"]
+    assert [b.code for b in ps.compare_provenance(stored, tracking, ps.default_spec("drt_tracking", ["EXP-1"]))] == [
+        "engine_changed"
+    ]
     assert ps.compare_provenance(stored, tracking, ps.default_spec("drt_cascade", ["EXP-1"])) == []
-    assert [b.code for b in ps.compare_provenance(stored, _prov(figure_builder_revision="2"), cycling)] == ["engine_changed"]
+    assert [b.code for b in ps.compare_provenance(stored, _prov(figure_builder_revision="2"), cycling)] == [
+        "engine_changed"
+    ]
 
 
 # ------------------------------------------------------------------------------------- consistency with the rest of the app
@@ -477,7 +732,11 @@ def test_defaults_are_the_constants_of_the_analysis_modules() -> None:
     from kabal.storage.eis_analysis import DRTOptions, KKOptions
 
     drt = ps.default_analysis("drt_overlay")["drt"]
-    assert (drt["method"], drt["lambda_mode"], drt["same_lambda"]) == (DRTOptions().method, DRTOptions().lambda_mode, DRTOptions().same_lambda)
+    assert (drt["method"], drt["lambda_mode"], drt["same_lambda"]) == (
+        DRTOptions().method,
+        DRTOptions().lambda_mode,
+        DRTOptions().same_lambda,
+    )
     k = KKOptions()
     assert (kk["fit_type"], kk["c0_mode"], kk["exclude_flagged"]) == (k.fit_type, k.c0_mode, k.exclude_flagged)
 

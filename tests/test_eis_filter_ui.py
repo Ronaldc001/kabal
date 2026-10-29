@@ -35,7 +35,11 @@ def test_card_has_no_selector_and_follows_cycles_and_direction(tmp_path: Path) -
         assert len(_card_labels(view)) == 7
         assert view._card_eis_status.object == "7 spectra · incl. Before cycling · all cycles"
         view._direction_mode_btn.value = "Discharge"
-        assert [s.spectrum_id for s in view._card_eis_specs()] == [specs[1].spectrum_id, specs[3].spectrum_id, specs[5].spectrum_id]
+        assert [s.spectrum_id for s in view._card_eis_specs()] == [
+            specs[1].spectrum_id,
+            specs[3].spectrum_id,
+            specs[5].spectrum_id,
+        ]
         assert view._card_eis_status.object == "3 spectra · after discharge · all cycles"
         view._cycle_mode_btn.value = "Pick..."
         view._pick_input.value = "1-2"
@@ -49,7 +53,9 @@ def test_card_has_no_selector_and_follows_cycles_and_direction(tmp_path: Path) -
         view.current_single_cycle = 3
         view._rerender_active_plots()
         labels = _card_labels(view)
-        assert sorted(labels) == sorted(f"{k} 3 · {v}" for k, v in (("After discharge", "0.90 V"), ("After charge", "2.00 V")))
+        assert sorted(labels) == sorted(
+            f"{k} 3 · {v}" for k, v in (("After discharge", "0.90 V"), ("After charge", "2.00 V"))
+        )
         assert view._card_eis_status.object == "2 spectra · after discharge and charge · cycle 3"
     finally:
         db.close()
@@ -64,7 +70,9 @@ def test_workspace_opens_initialised_from_the_card(tmp_path: Path) -> None:
         view._pick_input.value = "2-3"
         card_ids = [s.spectrum_id for s in view._card_eis_specs()]
         ws.open("Nyquist")
-        assert ws.filter_sel.value == "After discharge" and ws.mode_btn.value == "Pick..." and ws.pick_input.value == "2-3"
+        assert (
+            ws.filter_sel.value == "After discharge" and ws.mode_btn.value == "Pick..." and ws.pick_input.value == "2-3"
+        )
         assert _ids(view) == card_ids == [specs[3].spectrum_id, specs[5].spectrum_id]
         # the workspace keeps its own finer controls: One / Pick inside the filter
         ws.mode_btn.value = "All"
@@ -141,9 +149,16 @@ def test_potential_window_and_combination_with_selection_and_persistence(tmp_pat
         ws.window_target.value = "1.25"
         # saved per project
         assert catalog.get_meta("eis_filter_mode") == "Potential window"
-        assert float(catalog.get_meta("eis_filter_target_V")) == 1.25 and float(catalog.get_meta("eis_filter_tol_V")) == 0.4
+        assert (
+            float(catalog.get_meta("eis_filter_target_V")) == 1.25
+            and float(catalog.get_meta("eis_filter_tol_V")) == 0.4
+        )
         view2 = ExperimentView(catalog=catalog)
-        assert view2.eis_filter.mode == "Potential window" and view2.eis_filter.target_V == 1.25 and view2.eis_filter.tol_V == 0.4
+        assert (
+            view2.eis_filter.mode == "Potential window"
+            and view2.eis_filter.target_V == 1.25
+            and view2.eis_filter.tol_V == 0.4
+        )
     finally:
         db.close()
 
@@ -158,7 +173,11 @@ def test_filter_is_loaded_when_the_project_is_attached_later(tmp_path: Path) -> 
         late = ExperimentView(catalog=None)
         assert late.eis_filter.mode == "All"
         late.set_catalog(catalog)
-        assert (late.eis_filter.mode, late.eis_filter.target_V, late.eis_filter.tol_V) == ("Potential window", 1.25, 0.4)
+        assert (late.eis_filter.mode, late.eis_filter.target_V, late.eis_filter.tol_V) == (
+            "Potential window",
+            1.25,
+            0.4,
+        )
         late.set_catalog(None)
         assert late.eis_filter.mode == "All"
     finally:
@@ -178,8 +197,12 @@ def test_marker_preferences_are_loaded_when_the_project_is_attached_later(tmp_pa
         late = ExperimentView(catalog=None)
         assert late.eis_freq_marker_mode == "None" and late.eis_freq_label_on == "First spectrum only"
         late.set_catalog(catalog)
-        assert (late.eis_freq_marker_mode, late.eis_freq_custom_list, late.eis_freq_label_on, late.eis_freq_markers) == (
-            "Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
+        assert (
+            late.eis_freq_marker_mode,
+            late.eis_freq_custom_list,
+            late.eis_freq_label_on,
+            late.eis_freq_markers,
+        ) == ("Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
         ws = late._eis_ws  # the workspace widgets show the loaded state
         assert ws.freq_mode_sel.value == "Custom" and ws.custom_freq_input.value == "10 kHz, 100 Hz"
         assert ws.freq_label_on_sel.value == "All shown spectra" and ws.custom_freq_input.visible
@@ -190,9 +213,16 @@ def test_marker_preferences_are_loaded_when_the_project_is_attached_later(tmp_pa
         assert cmp_view.eis_freq_marker_mode == "None"
         cmp_view.catalog = catalog
         cmp_view.load_eis_preferences()
-        assert (cmp_view.eis_freq_marker_mode, cmp_view.eis_freq_custom_list, cmp_view.eis_freq_label_on, cmp_view.eis_freq_markers) == (
-            "Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
-        assert (cmp_view._eis_opts.freq_mode_sel.value, cmp_view._eis_opts.custom_freq_input.value) == ("Custom", "10 kHz, 100 Hz")  # the shared marker widgets
+        assert (
+            cmp_view.eis_freq_marker_mode,
+            cmp_view.eis_freq_custom_list,
+            cmp_view.eis_freq_label_on,
+            cmp_view.eis_freq_markers,
+        ) == ("Custom", "10 kHz, 100 Hz", "All shown spectra", "1 kHz, 1 Hz")
+        assert (cmp_view._eis_opts.freq_mode_sel.value, cmp_view._eis_opts.custom_freq_input.value) == (
+            "Custom",
+            "10 kHz, 100 Hz",
+        )  # the shared marker widgets
     finally:
         db.close()
 
@@ -223,7 +253,10 @@ def test_compare_spectra_filter_applies_to_every_compared_experiment(tmp_path: P
         view._spectra_filter.filter_sel.value = "Before cycling"
         assert len(curves()) == 2 and view._spectra_filter.match_label.object == "2 spectra match"
         view._spectra_filter.filter_sel.value = "Potential window"
-        assert view._spectra_filter.window_target.visible and view._spectra_filter.match_label.object == "Enter the target E_dc (V)"
+        assert (
+            view._spectra_filter.window_target.visible
+            and view._spectra_filter.match_label.object == "Enter the target E_dc (V)"
+        )
         view._spectra_filter.filter_sel.value = "All"
         assert len(curves()) == 14 and not view._spectra_filter.match_label.visible
         view._one_plot_selector.value = "Profile"

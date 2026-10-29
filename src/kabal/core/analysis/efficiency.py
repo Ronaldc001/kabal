@@ -416,18 +416,20 @@ def compute_cycle_summary(
         elif r.status == "empty":
             status_label = "No active current"
 
-        table_records.append({
-            "Cycle": r.cycle,
-            "C-rate": r.c_rate_label,
-            f"Q_charge ({unit_label_q})": q_ch_val,
-            f"Q_discharge ({unit_label_q})": q_dis_val,
-            f"E_charge ({unit_label_e})": e_ch_val,
-            f"E_discharge ({unit_label_e})": e_dis_val,
-            "CE (%)": ce_str,
-            "EE (%)": ee_str,
-            "Retention (%)": ret_str,
-            "Status": status_label,
-        })
+        table_records.append(
+            {
+                "Cycle": r.cycle,
+                "C-rate": r.c_rate_label,
+                f"Q_charge ({unit_label_q})": q_ch_val,
+                f"Q_discharge ({unit_label_q})": q_dis_val,
+                f"E_charge ({unit_label_e})": e_ch_val,
+                f"E_discharge ({unit_label_e})": e_dis_val,
+                "CE (%)": ce_str,
+                "EE (%)": ee_str,
+                "Retention (%)": ret_str,
+                "Status": status_label,
+            }
+        )
 
     summary_df = pd.DataFrame(table_records)
     return summary_df, rows

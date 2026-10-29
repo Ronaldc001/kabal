@@ -58,7 +58,10 @@ SIDE_PANEL_STYLES = {
     "flex-direction": "column", "border-right": "1px solid #e3e1dc", "padding-right": "16px", "box-sizing": "border-box",
     "overflow-y": "auto", "overflow-x": "hidden", "gap": "12px",
 }  # fmt: skip
-FLEX_COLUMN = {"gap": "10px", "min-width": "0"}  # a Panel Column is already a flex column; an inline display would defeat ``visible``
+FLEX_COLUMN = {
+    "gap": "10px",
+    "min-width": "0",
+}  # a Panel Column is already a flex column; an inline display would defeat ``visible``
 _HEAD = "font-size:13px; font-weight:600; color:#1c1d1f; margin-bottom:4px;"
 
 
@@ -68,7 +71,9 @@ def heading(text: str) -> pn.pane.HTML:
 
 
 def divider() -> pn.pane.HTML:
-    return pn.pane.HTML("<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width")
+    return pn.pane.HTML(
+        "<hr style='border:none; border-top:1px solid #e3e1dc; margin:6px 0;'>", margin=0, sizing_mode="stretch_width"
+    )
 
 
 def title_html(text: str) -> str:
@@ -108,9 +113,21 @@ class ExpandedChrome:
             self.close_btn, star.widget, sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px"},
             css_classes=["kabal-expanded-actions"],
         )  # fmt: skip
-        self.edit_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-text"])
-        self.update_btn = pn.widgets.Button(name="Update panel", button_type="primary", sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-update"])
-        self.cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-cancel"])
+        self.edit_text = pn.pane.HTML(
+            "", margin=0, sizing_mode="stretch_width", css_classes=["kabal-expanded-edit-text"]
+        )
+        self.update_btn = pn.widgets.Button(
+            name="Update panel",
+            button_type="primary",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-expanded-edit-update"],
+        )
+        self.cancel_btn = pn.widgets.Button(
+            name="Cancel",
+            button_type="default",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-expanded-edit-cancel"],
+        )
         self.update_btn.on_click(lambda _e: self._call_hook(get_edit_hooks(), "update"))
         self.cancel_btn.on_click(lambda _e: self._call_hook(get_edit_hooks(), "cancel"))
         self.edit_box = pn.Column(
@@ -135,7 +152,13 @@ class ExpandedChrome:
         self.edit_text.object = text_html or ""
         self.edit_box.visible = text_html is not None
 
-    def build(self, *sections: Any, compare_section: Any | None = None, extra_css: list[str] | None = None, stylesheets: list[str] | None = None) -> pn.Column:
+    def build(
+        self,
+        *sections: Any,
+        compare_section: Any | None = None,
+        extra_css: list[str] | None = None,
+        stylesheets: list[str] | None = None,
+    ) -> pn.Column:
         """The side panel: chrome, the Compare-only section (if any) and the shared sections, in this order."""
         top: list[Any] = [self.action_row, self.edit_box, self.title_pane, divider()]
         if compare_section is not None:
@@ -193,7 +216,9 @@ def units_of(capacity_mode: str) -> str:
 class CyclingControls:
     """Cycles, Direction, Units and the per-plot option boxes. ``box`` is the section to put in the side panel."""
 
-    def __init__(self, host: CyclingHost, on_change: Callable[[str], None], on_dqdv_edit: Callable[[float, float, int], None]) -> None:
+    def __init__(
+        self, host: CyclingHost, on_change: Callable[[str], None], on_dqdv_edit: Callable[[float, float, int], None]
+    ) -> None:
         self.host = host
         self._on_change = on_change
         self._syncing = False
@@ -204,8 +229,12 @@ class CyclingControls:
             name="Cycles", options=CYCLE_MODES, value=host.cycle_mode, button_type="default", sizing_mode="stretch_width",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )  # fmt: skip
-        self.prev_btn = pn.widgets.Button(name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
-        self.next_btn = pn.widgets.Button(name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"])
+        self.prev_btn = pn.widgets.Button(
+            name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
+        )
+        self.next_btn = pn.widgets.Button(
+            name="›", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
+        )
         self.cycle_label = pn.pane.HTML("", margin=(6, 0, 0, 0))
         self.stepper_box = pn.Row(
             self.prev_btn, self.cycle_label, self.next_btn, visible=(host.cycle_mode == "One"), sizing_mode="stretch_width",
@@ -231,7 +260,14 @@ class CyclingControls:
         self.dqdv_fields.set_values(host.delta_v_mv, host.smoothing_window_mv, host.savgol_order)
         self.dqdv_box = section_card("dQ/dV settings", self.dqdv_fields.row, css="kabal-dqdv-expanded-settings")
         self.dqdv_box.visible = False
-        self.peaks_toggle = pn.widgets.Switch(name="Peaks", value=host.show_dqdv_peaks, width=40, align="center", margin=0, css_classes=["kabal-peaks-switch"])
+        self.peaks_toggle = pn.widgets.Switch(
+            name="Peaks",
+            value=host.show_dqdv_peaks,
+            width=40,
+            align="center",
+            margin=0,
+            css_classes=["kabal-peaks-switch"],
+        )
         peaks_label = pn.pane.HTML(
             "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
             align="center", margin=0,
@@ -261,21 +297,37 @@ class CyclingControls:
         # Capacity & CE
         self.show_ce_chk = pn.widgets.Checkbox(name="Show CE (◆)", value=host.show_ce, margin=0)
         self.ce_autoscale_chk = pn.widgets.Checkbox(name="Autoscale CE", value=host.ce_autoscale, margin=0)
-        self.ce_min_input = pn.widgets.FloatInput(name="CE min (%)", value=host.ce_range_min, step=5.0, sizing_mode="stretch_width", margin=0)
-        self.ce_max_input = pn.widgets.FloatInput(name="CE max (%)", value=host.ce_range_max, step=5.0, sizing_mode="stretch_width", margin=0)
-        self.incomplete_chk = pn.widgets.Checkbox(name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0)
+        self.ce_min_input = pn.widgets.FloatInput(
+            name="CE min (%)", value=host.ce_range_min, step=5.0, sizing_mode="stretch_width", margin=0
+        )
+        self.ce_max_input = pn.widgets.FloatInput(
+            name="CE max (%)", value=host.ce_range_max, step=5.0, sizing_mode="stretch_width", margin=0
+        )
+        self.incomplete_chk = pn.widgets.Checkbox(
+            name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0
+        )
         self.ce_box = section_card(
             "Capacity & CE", self.show_ce_chk, self.ce_autoscale_chk, self.ce_min_input, self.ce_max_input, self.incomplete_chk, css="kabal-ce-options",
         )  # fmt: skip
         self.ce_box.visible = False
 
         # Retention
-        self.ret_ref_input = pn.widgets.IntInput(name="Reference cycle", value=host.retention_ref_cycle, start=1, sizing_mode="stretch_width", margin=0)
+        self.ret_ref_input = pn.widgets.IntInput(
+            name="Reference cycle", value=host.retention_ref_cycle, start=1, sizing_mode="stretch_width", margin=0
+        )
         self.ret_basis_select = pn.widgets.Select(
             name="Retention basis", options=["discharge", "charge"], value=host.retention_basis, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
-        self.ret_incomplete_chk = pn.widgets.Checkbox(name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0)
-        self.ret_box = section_card("Retention", self.ret_ref_input, self.ret_basis_select, self.ret_incomplete_chk, css="kabal-retention-options")
+        self.ret_incomplete_chk = pn.widgets.Checkbox(
+            name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0
+        )
+        self.ret_box = section_card(
+            "Retention",
+            self.ret_ref_input,
+            self.ret_basis_select,
+            self.ret_incomplete_chk,
+            css="kabal-retention-options",
+        )
         self.ret_box.visible = False
 
         # section boxes, in order
@@ -285,7 +337,12 @@ class CyclingControls:
         )  # fmt: skip
         self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
         self.units_section = section_card("Units", self.unit_btn, css="kabal-sec-units")
-        self.options_section = section_card("Plot Options", self.grid_chk, css="kabal-sec-options", summary=lambda: "Grid on" if self.grid_chk.value else "Grid off")
+        self.options_section = section_card(
+            "Plot Options",
+            self.grid_chk,
+            css="kabal-sec-options",
+            summary=lambda: "Grid on" if self.grid_chk.value else "Grid off",
+        )
         self.box = pn.Column(
             self.cycles_section, self.direction_section, self.units_section, self.options_section,
             self.dqdv_box, self.peaks_box, self.ce_box, self.ret_box,
@@ -427,12 +484,22 @@ class CyclingControls:
         self._syncing = True
         try:
             for widget, value in (
-                (self.cycle_mode_btn, h.cycle_mode), (self.pick_input, h.pick_cycle_spec), (self.direction_btn, h.direction_mode),
-                (self.unit_btn, units_of(h.capacity_mode)), (self.grid_chk, h.show_grid), (self.peaks_toggle, h.show_dqdv_peaks),
-                (self.prom_slider, h.dqdv_peak_prominence), (self.max_peaks_slider, h.dqdv_max_peaks), (self.show_ce_chk, h.show_ce),
-                (self.ce_autoscale_chk, h.ce_autoscale), (self.ce_min_input, h.ce_range_min), (self.ce_max_input, h.ce_range_max),
-                (self.incomplete_chk, h.show_incomplete_cycles), (self.ret_incomplete_chk, h.show_incomplete_cycles),
-                (self.ret_ref_input, h.retention_ref_cycle), (self.ret_basis_select, h.retention_basis),
+                (self.cycle_mode_btn, h.cycle_mode),
+                (self.pick_input, h.pick_cycle_spec),
+                (self.direction_btn, h.direction_mode),
+                (self.unit_btn, units_of(h.capacity_mode)),
+                (self.grid_chk, h.show_grid),
+                (self.peaks_toggle, h.show_dqdv_peaks),
+                (self.prom_slider, h.dqdv_peak_prominence),
+                (self.max_peaks_slider, h.dqdv_max_peaks),
+                (self.show_ce_chk, h.show_ce),
+                (self.ce_autoscale_chk, h.ce_autoscale),
+                (self.ce_min_input, h.ce_range_min),
+                (self.ce_max_input, h.ce_range_max),
+                (self.incomplete_chk, h.show_incomplete_cycles),
+                (self.ret_incomplete_chk, h.show_incomplete_cycles),
+                (self.ret_ref_input, h.retention_ref_cycle),
+                (self.ret_basis_select, h.retention_basis),
             ):
                 if widget.value != value:
                     widget.value = value
@@ -494,14 +561,22 @@ class EisHost(Protocol):
 class EisOptions:
     """Area, Nyquist options (equal axes, Z′ filter, max Z′, frequency markers) and the Bode note."""
 
-    def __init__(self, host: EisHost, on_change: Callable[[str, str], None], on_save_markers: Callable[[Any], None], open_options: bool = True) -> None:
+    def __init__(
+        self,
+        host: EisHost,
+        on_change: Callable[[str, str], None],
+        on_save_markers: Callable[[Any], None],
+        open_options: bool = True,
+    ) -> None:
         """``on_change(attr, label)``: the attribute was set on the host; ``label`` names the work for the busy overlay."""
         self.host = host
         self._on_change = on_change
         self._syncing = False
         v = host
         self.area_chk = pn.widgets.Checkbox(name="Area (Ω·cm²)", value=v.eis_normalize_area, margin=0)
-        self.equal_axes_chk = pn.widgets.Checkbox(name="Equal axes (1:1)", value=v.eis_equal_axes, margin=0, css_classes=["kabal-eis-equal-axes-chk"])
+        self.equal_axes_chk = pn.widgets.Checkbox(
+            name="Equal axes (1:1)", value=v.eis_equal_axes, margin=0, css_classes=["kabal-eis-equal-axes-chk"]
+        )
         self.exclude_neg_chk = pn.widgets.Checkbox(
             name="Exclude Z′ < 0 points", value=v.eis_exclude_negative_z_re, margin=0, css_classes=["kabal-eis-exclude-neg-chk"]
         )  # fmt: skip
@@ -520,16 +595,34 @@ class EisOptions:
         self.freq_label_on_sel = pn.widgets.Select(
             name="Label on", options=["First spectrum only", "All shown spectra"], value=v.eis_freq_label_on, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
-        self.save_markers_btn = pn.widgets.Button(name="Save defaults", button_type="default", sizing_mode="stretch_width", css_classes=["kabal-btn-secondary"], margin=0)
+        self.save_markers_btn = pn.widgets.Button(
+            name="Save defaults",
+            button_type="default",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-btn-secondary"],
+            margin=0,
+        )
         self.save_markers_btn.on_click(on_save_markers)
 
-        self.area_chk.param.watch(lambda e: self._set("eis_normalize_area", bool(e.new), "Updating area normalization…"), "value")
-        self.equal_axes_chk.param.watch(lambda e: self._set("eis_equal_axes", bool(e.new), "Updating axis scaling…"), "value")
-        self.exclude_neg_chk.param.watch(lambda e: self._set("eis_exclude_negative_z_re", bool(e.new), "Updating range filtering…"), "value")
+        self.area_chk.param.watch(
+            lambda e: self._set("eis_normalize_area", bool(e.new), "Updating area normalization…"), "value"
+        )
+        self.equal_axes_chk.param.watch(
+            lambda e: self._set("eis_equal_axes", bool(e.new), "Updating axis scaling…"), "value"
+        )
+        self.exclude_neg_chk.param.watch(
+            lambda e: self._set("eis_exclude_negative_z_re", bool(e.new), "Updating range filtering…"), "value"
+        )
         self.max_z_input.param.watch(self._on_max_z, "value")
-        self.freq_mode_sel.param.watch(lambda e: self._set("eis_freq_marker_mode", e.new, "Updating frequency markers…"), "value")
-        self.custom_freq_input.param.watch(lambda e: self._set("eis_freq_custom_list", e.new.strip(), "Updating frequency markers…"), "value")
-        self.freq_label_on_sel.param.watch(lambda e: self._set("eis_freq_label_on", e.new, "Updating frequency markers…"), "value")
+        self.freq_mode_sel.param.watch(
+            lambda e: self._set("eis_freq_marker_mode", e.new, "Updating frequency markers…"), "value"
+        )
+        self.custom_freq_input.param.watch(
+            lambda e: self._set("eis_freq_custom_list", e.new.strip(), "Updating frequency markers…"), "value"
+        )
+        self.freq_label_on_sel.param.watch(
+            lambda e: self._set("eis_freq_label_on", e.new, "Updating frequency markers…"), "value"
+        )
 
         self.nyquist_box = section_card(
             "Nyquist options", self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input,
@@ -570,9 +663,13 @@ class EisOptions:
         self._syncing = True
         try:
             for widget, value in (
-                (self.area_chk, v.eis_normalize_area), (self.equal_axes_chk, v.eis_equal_axes), (self.exclude_neg_chk, v.eis_exclude_negative_z_re),
-                (self.max_z_input, "" if v.eis_max_z_re is None else f"{v.eis_max_z_re:.3g}"), (self.freq_mode_sel, v.eis_freq_marker_mode),
-                (self.custom_freq_input, v.eis_freq_custom_list), (self.freq_label_on_sel, v.eis_freq_label_on),
+                (self.area_chk, v.eis_normalize_area),
+                (self.equal_axes_chk, v.eis_equal_axes),
+                (self.exclude_neg_chk, v.eis_exclude_negative_z_re),
+                (self.max_z_input, "" if v.eis_max_z_re is None else f"{v.eis_max_z_re:.3g}"),
+                (self.freq_mode_sel, v.eis_freq_marker_mode),
+                (self.custom_freq_input, v.eis_freq_custom_list),
+                (self.freq_label_on_sel, v.eis_freq_label_on),
             ):
                 if widget.value != value:
                     widget.value = value
@@ -610,10 +707,19 @@ class SpectraFilterControls:
         self.window_tol = pn.widgets.TextInput(
             name="Tolerance (± V)", value=f"{flt.tol_V:g}", sizing_mode="stretch_width", margin=0, css_classes=["kabal-eis-window-tol"],
         )  # fmt: skip
-        self.match_label = pn.pane.HTML("", margin=0, css_classes=["kabal-eis-filter-match"], styles={"font-size": "12px", "color": "#5b5e64"})
+        self.match_label = pn.pane.HTML(
+            "", margin=0, css_classes=["kabal-eis-filter-match"], styles={"font-size": "12px", "color": "#5b5e64"}
+        )
         for w in (self.filter_sel, self.window_target, self.window_tol):
             w.param.watch(lambda _e: self._changed(), "value")
-        self.box = section_card("Spectra", self.filter_sel, self.window_target, self.window_tol, self.match_label, css="kabal-eis-filter-box")
+        self.box = section_card(
+            "Spectra",
+            self.filter_sel,
+            self.window_target,
+            self.window_tol,
+            self.match_label,
+            css="kabal-eis-filter-box",
+        )
         self.sync_from_host()
 
     def read(self) -> Any:
@@ -632,7 +738,9 @@ class SpectraFilterControls:
                 return fallback
 
         tol = _num(self.window_tol.value, old.tol_V)
-        return SpectrumFilter(self.filter_sel.value, _num(self.window_target.value, old.target_V), abs(tol) if tol else old.tol_V)
+        return SpectrumFilter(
+            self.filter_sel.value, _num(self.window_target.value, old.target_V), abs(tol) if tol else old.tol_V
+        )
 
     def _changed(self) -> None:
         if self._locked() or self._syncing:
@@ -651,7 +759,7 @@ class SpectraFilterControls:
             self.window_tol.value = f"{f.tol_V:g}"
         finally:
             self._syncing = False
-        window =f.mode == "Potential window"
+        window = f.mode == "Potential window"
         self.window_target.visible = self.window_tol.visible = window
         n = None if f.mode == "All" else self._count(f)
         if n is None:

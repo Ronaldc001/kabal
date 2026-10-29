@@ -42,18 +42,32 @@ class CompareDRTCard:
         self._computing = False
         self._service: EISAnalysisService | None = None
         self._service_catalog: Any = None
-        self.fig: Any = None  # the last DRT overlay figure (None when not computed): the Dashboard card and Overlay view
+        self.fig: Any = (
+            None  # the last DRT overlay figure (None when not computed): the Dashboard card and Overlay view
+        )
         self.evo_fig: Any = None  # the last Cascade / Heatmap / Peak tracking figure (One plot only)
         self._notify = True
         self.where = "dash"
 
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=(0, 0, 0, 0))
-        self.method_sel = pn.widgets.Select(name="Method", options=["TR-RBF"], value="TR-RBF", disabled=True, sizing_mode="stretch_width", margin=0)
+        self.method_sel = pn.widgets.Select(
+            name="Method", options=["TR-RBF"], value="TR-RBF", disabled=True, sizing_mode="stretch_width", margin=0
+        )
         self.status = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#5b5e64"})
-        self.lambda_sel = pn.widgets.Select(name="λ selection", options=list(LAMBDA_MODE_LABELS), value="GCV + tol", sizing_mode="stretch_width", margin=0)
-        self.lambda_input = pn.widgets.TextInput(name="λ (e.g. 3e-5)", placeholder="3e-5", sizing_mode="stretch_width", visible=False, margin=0)
+        self.lambda_sel = pn.widgets.Select(
+            name="λ selection",
+            options=list(LAMBDA_MODE_LABELS),
+            value="GCV + tol",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self.lambda_input = pn.widgets.TextInput(
+            name="λ (e.g. 3e-5)", placeholder="3e-5", sizing_mode="stretch_width", visible=False, margin=0
+        )
         self.criterion_tip = pn.widgets.TooltipIcon(value=CRITERION_TOOLTIP, visible=False, margin=(18, 0, 0, 0))
-        self.same_lambda_chk = pn.widgets.Checkbox(name="Same λ for all spectra", value=True, margin=(4, 0, 0, 0), css_classes=["kabal-same-lambda"])
+        self.same_lambda_chk = pn.widgets.Checkbox(
+            name="Same λ for all spectra", value=True, margin=(4, 0, 0, 0), css_classes=["kabal-same-lambda"]
+        )
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, margin=(4, 0, 0, 0))
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
         self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=False, margin=(4, 0, 0, 0))
@@ -64,7 +78,9 @@ class CompareDRTCard:
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip
-        self.hint = pn.pane.HTML(EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to overlay the selected spectra."))
+        self.hint = pn.pane.HTML(
+            EMPTY_HINT.format(msg="Click <b>&nbsp;Compute DRT&nbsp;</b> to overlay the selected spectra.")
+        )
         self.exports = ExportButtons(self._export_context)
         self.evo = EvolutionControls(self._on_evo_change, compare=True)
         self.evo.controls.visible = False  # the evolution views live in the One-plot card only
@@ -194,13 +210,26 @@ class CompareDRTCard:
         kk = self.kk_options()
         for eid, sels in by_exp.items():
             sels = [s for s in sels if s["spectrum_id"] in self.entries]
-            specs = [SimpleNamespace(spectrum_id=s["spectrum_id"], time_s=s["time_s"], e_dc_V=s["e_dc_V"], spectrum_index=s["spectrum_index"]) for s in sels]
+            specs = [
+                SimpleNamespace(
+                    spectrum_id=s["spectrum_id"],
+                    time_s=s["time_s"],
+                    e_dc_V=s["e_dc_V"],
+                    spectrum_index=s["spectrum_index"],
+                )
+                for s in sels
+            ]
             entries = {s["spectrum_id"]: self.entries[s["spectrum_id"]] for s in sels}
             labels = {s["spectrum_id"]: s["spec_desc"] for s in sels}
             shown = labels  # the panel / track title names the experiment: labels stay short
             groups.append(
-                EvoGroup(eid, sels[0]["experiment_name"] if sels else eid, build_series(specs, labels, entries, shown),
-                         sels[0]["color"] if sels else None, group_meta(entries, kk))
+                EvoGroup(
+                    eid,
+                    sels[0]["experiment_name"] if sels else eid,
+                    build_series(specs, labels, entries, shown),
+                    sels[0]["color"] if sels else None,
+                    group_meta(entries, kk),
+                )
             )
         return groups
 
@@ -386,7 +415,11 @@ class CompareDRTCard:
         )
         first = next(iter(self.entries.values())).result
         n = len(items)
-        if n > 1 and all(e.result.lambda_criterion == "manual" for e in self.entries.values()) and self.lambda_sel.value != "Manual":
+        if (
+            n > 1
+            and all(e.result.lambda_criterion == "manual" for e in self.entries.values())
+            and self.lambda_sel.value != "Manual"
+        ):
             text = f"λ = {first.lam:.2g} (median of {n} optima, {self.lambda_sel.value})"
         else:
             text = lambda_readout(first)

@@ -38,9 +38,18 @@ needs_gemmi = pytest.mark.skipif(not ph.cif_available(), reason="optional gemmi 
 def test_silicon_stick_pattern_positions_extinctions_and_rough_intensities() -> None:
     ref = ph.reference_from_cif(SI_CIF, "Si")
     st = ph.stick_pattern(ref, CU, (5.0, 90.0))
-    strong = {tuple(int(v) for v in h.split()): (tt, i) for h, tt, i in zip(st.hkl, st.two_theta, st.intensity, strict=True)}
+    strong = {
+        tuple(int(v) for v in h.split()): (tt, i) for h, tt, i in zip(st.hkl, st.two_theta, st.intensity, strict=True)
+    }
     # positions from d = a / sqrt(h2+k2+l2) and Bragg's law with Cu Ka1 (independent of the structure factor code)
-    for hkl, want in {(1, 1, 1): 28.44, (2, 2, 0): 47.30, (3, 1, 1): 56.12, (4, 0, 0): 69.13, (3, 3, 1): 76.38, (4, 2, 2): 88.03}.items():
+    for hkl, want in {
+        (1, 1, 1): 28.44,
+        (2, 2, 0): 47.30,
+        (3, 1, 1): 56.12,
+        (4, 0, 0): 69.13,
+        (3, 3, 1): 76.38,
+        (4, 2, 2): 88.03,
+    }.items():
         got = min((v for k, v in strong.items() if sorted(map(abs, k)) == sorted(hkl)), key=lambda v: abs(v[0] - want))
         assert got[0] == pytest.approx(want, abs=0.01), hkl
     # symmetry: 200 and 222 are systematically absent in the diamond structure, 111 is the strongest line
@@ -96,7 +105,12 @@ def test_matching_score_on_synthetic_data_and_candidate_wording() -> None:
     d_a = [3.1356, 1.9201, 1.6375, 1.3577]  # phase A: four strong lines
     stick_a = _stick(d_a, [100, 55, 30, 6])
     tt_a = [float(x) for x in stick_a.two_theta]
-    observed = [tt_a[0] + 0.02, tt_a[1] - 0.03, tt_a[2] + 0.05, 40.0]  # three of A (shifted a little) + an unrelated line
+    observed = [
+        tt_a[0] + 0.02,
+        tt_a[1] - 0.03,
+        tt_a[2] + 0.05,
+        40.0,
+    ]  # three of A (shifted a little) + an unrelated line
     m = ph.match_phase(observed, stick_a, (10.0, 70.0), tolerance=0.1)
     # 1.3577 A is at 69.1 deg (in range) but weak (6 %) -> not "strong"
     assert (m.n_strong, m.n_matched) == (3, 3) and m.score == pytest.approx(1.0)

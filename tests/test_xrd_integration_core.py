@@ -58,7 +58,11 @@ def test_xrdml_by_xml_root(tmp_path: Path) -> None:
 
 def test_electrochemistry_files_are_never_claimed(tmp_path: Path) -> None:
     mpt = tmp_path / "x.mpt"
-    mpt.write_text("EC-Lab ASCII FILE\nNb header lines : 3\n" + "\n".join(f"{i * 0.5:.2f}\t{3.0 + i * 0.001:.4f}" for i in range(60)), encoding="utf-8")
+    mpt.write_text(
+        "EC-Lab ASCII FILE\nNb header lines : 3\n"
+        + "\n".join(f"{i * 0.5:.2f}\t{3.0 + i * 0.001:.4f}" for i in range(60)),
+        encoding="utf-8",
+    )
     assert detect_xrd_format(mpt) is None
     # a headerless two-column time / voltage table sampled every second is not a diffraction pattern (step > 1 deg)
     ts = tmp_path / "ts.txt"
@@ -76,7 +80,13 @@ def test_electrochemistry_files_are_never_claimed(tmp_path: Path) -> None:
 
 def test_irregular_or_decreasing_two_theta_is_not_a_pattern(tmp_path: Path) -> None:
     f = tmp_path / "irregular.txt"
-    f.write_text("\n".join(f"{v:.3f} {10 + i}" for i, v in enumerate(np.cumsum(np.r_[10, np.random.default_rng(1).uniform(0.001, 0.5, 60)]))), encoding="utf-8")
+    f.write_text(
+        "\n".join(
+            f"{v:.3f} {10 + i}"
+            for i, v in enumerate(np.cumsum(np.r_[10, np.random.default_rng(1).uniform(0.001, 0.5, 60)]))
+        ),
+        encoding="utf-8",
+    )
     assert detect_xrd_format(f) is None
     g = tmp_path / "down.txt"
     g.write_text("\n".join(f"{70 - i * 0.015:.3f} {10 + i}" for i in range(60)), encoding="utf-8")
@@ -88,7 +98,14 @@ def test_irregular_or_decreasing_two_theta_is_not_a_pattern(tmp_path: Path) -> N
 
 @pytest.mark.parametrize(
     ("text", "volts"),
-    [("2p4V", 2.4), ("LI-3p05V", 3.05), ("B22_ZQ6_4p0V_first", 4.0), ("sample_3V.xy", 3.0), ("x_0p5V", 0.5), ("a_2.4V", 2.4)],
+    [
+        ("2p4V", 2.4),
+        ("LI-3p05V", 3.05),
+        ("B22_ZQ6_4p0V_first", 4.0),
+        ("sample_3V.xy", 3.0),
+        ("x_0p5V", 0.5),
+        ("a_2.4V", 2.4),
+    ],
 )
 def test_potential_uses_the_p_decimal_convention(text: str, volts: float) -> None:
     got = parse_potential_token(text)
@@ -112,7 +129,9 @@ def test_signed_potentials_keep_their_sign(text: str, volts: float, token: str) 
     assert parse_xrd_filename(text + ".raw").potential_V == pytest.approx(volts)
 
 
-@pytest.mark.parametrize("text", ["Item0p1V", "V2S3_pristine", "PSD7004_LPSCL_RC", "1M_electrolyte", "2p4Volt", "B22_V3"])
+@pytest.mark.parametrize(
+    "text", ["Item0p1V", "V2S3_pristine", "PSD7004_LPSCL_RC", "1M_electrolyte", "2p4Volt", "B22_V3"]
+)
 def test_no_potential_where_there_is_none(text: str) -> None:
     assert parse_potential_token(text) is None
 
@@ -124,7 +143,9 @@ def test_filename_tokens() -> None:
     assert (t2.batch, t2.cell_id, t2.date) == ("B22", "ZQ6", "2026-10-06")
     assert t2.potential_V == pytest.approx(3.05) and t2.potential_token == "3p05V"
     t3 = parse_xrd_filename("b22_ses08_2p4V.dat")
-    assert t3.batch == "B22" and t3.potential_V == pytest.approx(2.4) and t3.cell_id is None  # lower-case cell tokens are not read
+    assert (
+        t3.batch == "B22" and t3.potential_V == pytest.approx(2.4) and t3.cell_id is None
+    )  # lower-case cell tokens are not read
     t4 = parse_xrd_filename("20261006_B24_XCL08_2p4V.xy")
     assert (t4.batch, t4.cell_id, t4.date) == ("B24", "XCL08", "2026-10-06")
 
@@ -168,5 +189,13 @@ def test_technique_filter_options_come_from_the_techniques_present() -> None:
     assert filter_options({}) == {}
     assert filter_options({"cycling": {"cycling"}, "xrd": {"xrd"}}) == {"GCPL/MB": "cycling", "XRD": "xrd"}
     inv = {"xrd": {"xrd"}, "ocv": {"ocv"}, "eis": {"peis"}, "cycling": {"cycling", "mb"}, "cv": {"cv"}}
-    assert list(filter_options(inv).items()) == [("GCPL/MB", "cycling"), ("PEIS", "eis"), ("CV", "cv"), ("OCV", "ocv"), ("XRD", "xrd")]
-    assert filter_options({"eis": {"geis"}}) == {"GEIS": "eis"} and filter_options({"eis": {"peis", "geis"}}) == {"EIS": "eis"}
+    assert list(filter_options(inv).items()) == [
+        ("GCPL/MB", "cycling"),
+        ("PEIS", "eis"),
+        ("CV", "cv"),
+        ("OCV", "ocv"),
+        ("XRD", "xrd"),
+    ]
+    assert filter_options({"eis": {"geis"}}) == {"GEIS": "eis"} and filter_options({"eis": {"peis", "geis"}}) == {
+        "EIS": "eis"
+    }

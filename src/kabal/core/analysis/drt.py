@@ -83,6 +83,7 @@ MGCV_PHI = 2.0
 #: [ASSUMPTION] weight of robust GCV (Lukas 2006 suggests values around 0.3).
 RGCV_RHO = 0.3
 
+
 def criterion_constants_note(criterion: str) -> str | None:
     """Text naming the tuning constant of mGCV / rGCV and that it is an assumed default (else None)."""
     if criterion == "mgcv":
@@ -122,6 +123,7 @@ def fc_from_tau(tau: np.ndarray | float) -> np.ndarray:
 
 def _trapezoid(y: np.ndarray, x: np.ndarray, axis: int = -1) -> np.ndarray:
     return np.trapezoid(y, x, axis=axis) if hasattr(np, "trapezoid") else np.trapz(y, x, axis=axis)
+
 
 def _quad_axis(epsilon: float) -> tuple[np.ndarray, np.ndarray]:
     """Integration abscissae and Gaussian weights for |x| <= 8/eps (weight < 1e-27 outside)."""

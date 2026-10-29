@@ -31,9 +31,19 @@ POTS = [3.0, 3.5, 4.0]
 
 
 def _scan(name: str, pos: float, seed: int) -> ParsedScan:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
-    return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=CU, format="ascii", source_filename=f"{name}.xy", file_hash=f"h{seed}")
+    return ParsedScan(
+        name=name,
+        two_theta=x,
+        intensity=counts,
+        wavelength=CU,
+        format="ascii",
+        source_filename=f"{name}.xy",
+        file_hash=f"h{seed}",
+    )
 
 
 def _cycling(cat: CatalogManager, exp_id: str, ds: str) -> None:
@@ -94,7 +104,14 @@ def test_xrd_types_are_in_the_plot_dropdown_only_when_the_project_has_xrd(app: K
     opts = list(cv._one_plot_selector.options)
     assert opts[:4] == ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
     # operando is not offered: the scans have no timestamp inside the cycling
-    assert opts[-6:] == ["XRD cascade", "XRD overlay", "XRD vs state of charge", "XRD heatmap vs potential", "XRD difference", "XRD phase evolution"]
+    assert opts[-6:] == [
+        "XRD cascade",
+        "XRD overlay",
+        "XRD vs state of charge",
+        "XRD heatmap vs potential",
+        "XRD difference",
+        "XRD phase evolution",
+    ]
     # a project without XRD does not offer them
     for s in XrdStore(app.catalog).list_scans():
         XrdStore(app.catalog).delete_scan(s.scan_id)
@@ -105,9 +122,13 @@ def test_xrd_types_are_in_the_plot_dropdown_only_when_the_project_has_xrd(app: K
 def test_xrd_operando_is_offered_only_when_the_scans_were_taken_during_the_cycling(app: KabalApp) -> None:
     cv = _to_compare(app, ["EXP-0001"])
     assert "XRD operando" not in cv._one_plot_selector.options
-    app.catalog.con.execute("UPDATE datasets SET header_extra_json = ? WHERE dataset_id = 'D1'", ['{"started": "2026-01-01T10:00:00"}'])
+    app.catalog.con.execute(
+        "UPDATE datasets SET header_extra_json = ? WHERE dataset_id = 'D1'", ['{"started": "2026-01-01T10:00:00"}']
+    )
     store = XrdStore(app.catalog)
-    store.update_scan(_sid(app, "scan1"), acquired_at="2026-01-01T12:30:00")  # 2.5 h after the start: the cycling lasts 2 h
+    store.update_scan(
+        _sid(app, "scan1"), acquired_at="2026-01-01T12:30:00"
+    )  # 2.5 h after the start: the cycling lasts 2 h
     cv.refresh()
     assert "XRD operando" not in cv._one_plot_selector.options  # outside the cycling time range
     store.update_scan(_sid(app, "scan2"), acquired_at="2026-01-01T10:30:00")
@@ -136,7 +157,12 @@ def test_choosing_an_xrd_type_restricts_the_picker_and_shows_the_xrd_controls(ap
     assert cv._xrd.norm.value == "max" and cv._xrd.navigator.width == 10.0
     assert len(cv._one_plot_pane.object.data) == 3 and "No XRD scans for" in cv._xrd.notes.object
     cv._one_plot_selector.value = "Profile"
-    assert sb.picker_restriction is None and sb._checkbox_map["EXP-0002"].visible and cv._cycling.box.visible and not cv._xrd.box.visible
+    assert (
+        sb.picker_restriction is None
+        and sb._checkbox_map["EXP-0002"].visible
+        and cv._cycling.box.visible
+        and not cv._xrd.box.visible
+    )
     cv._one_plot_selector.value = "XRD overlay"
     app.mode_switch.value = "Experiment"
     assert sb.picker_restriction is None  # the restriction only lives in Compare
@@ -151,10 +177,18 @@ def test_compare_has_no_baseline_tools_and_each_scan_uses_its_active_processing(
         assert not hasattr(x, gone)
     names = " ".join(str(getattr(o, "name", "")) for o in x.box.select())
     assert "aseline" not in names and "Smooth" not in names and "Kα2" not in names and "Savitzky" not in names
-    rows = x._pattern_rows.objects  # B3: one tidy row per selected experiment: its label and a dropdown of the patterns to use
-    assert len(rows) == 1 and list(rows[0].objects[1].options.values()) == ["active", "raw"] and rows[0].objects[1].value == "active"
+    rows = (
+        x._pattern_rows.objects
+    )  # B3: one tidy row per selected experiment: its label and a dropdown of the patterns to use
+    assert (
+        len(rows) == 1
+        and list(rows[0].objects[1].options.values()) == ["active", "raw"]
+        and rows[0].objects[1].value == "active"
+    )
     assert "EXP-0001" in rows[0].objects[0].object or "scans" in rows[0].objects[0].object
-    assert not any(isinstance(o, pn.widgets.MultiChoice) and o.name == "Scans" for o in x.box.select())  # the separate Scans picker is gone
+    assert not any(
+        isinstance(o, pn.widgets.MultiChoice) and o.name == "Scans" for o in x.box.select()
+    )  # the separate Scans picker is gone
     # scan1 gets a baseline in its own (stored) processing: Compare draws it processed ...
     store = XrdStore(app.catalog)
     id1 = _sid(app, "scan1")
@@ -236,7 +270,9 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     fig = cv._one_plot_pane.object
     lines = [t for t in fig.data if t.name and t.name.startswith("Si list")]
     assert len(lines) == 1 and fig.layout.xaxis.title.text == "Potential (V)"
-    assert sorted(lines[0].x) == pytest.approx(POTS)  # drawn in the order of measurement (acquisition time), whatever the potentials do
+    assert sorted(lines[0].x) == pytest.approx(
+        POTS
+    )  # drawn in the order of measurement (acquisition time), whatever the potentials do
     assert "one line per phase" not in x.notes.object and "order of measurement" in x.notes.object
 
 
@@ -256,8 +292,14 @@ def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> Non
         spec = cv.to_plot_spec(kind)
         assert spec.kind == kind and len(spec.experiments) == 3
         # the processing each scan has NOW travels with the panel
-        assert spec.analysis["scan_processing"][_sid(app, "scan1")]["baseline"] == "snip" and spec.analysis["scan_processing"][_sid(app, "scan1")]["snip_iterations"] == 45
-        assert spec.analysis["scan_processing"][_sid(app, "scan2")]["baseline"] == "none" and spec.analysis["raw_scans"] == []
+        assert (
+            spec.analysis["scan_processing"][_sid(app, "scan1")]["baseline"] == "snip"
+            and spec.analysis["scan_processing"][_sid(app, "scan1")]["snip_iterations"] == 45
+        )
+        assert (
+            spec.analysis["scan_processing"][_sid(app, "scan2")]["baseline"] == "none"
+            and spec.analysis["raw_scans"] == []
+        )
     assert spec.analysis["evolution"] == {"window_deg": 1.0, "normalise": "max"}
     cv._one_plot_selector.value = "XRD heatmap vs potential"
     assert cv.to_plot_spec("xrd_heatmap").analysis["heatmap"]["normalise"] == "area"
@@ -265,7 +307,11 @@ def test_the_star_captures_each_xrd_type_with_its_settings(app: KabalApp) -> Non
     assert cv.to_plot_spec("xrd_diff").analysis["diff"]["reference_scan_id"] == _sid(app, "scan1")
     cv._one_plot_selector.value = "XRD vs state of charge"
     x.prof_cycle.value = 1
-    assert cv.to_plot_spec("xrd_soc").analysis["profile"] == {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}
+    assert cv.to_plot_spec("xrd_soc").analysis["profile"] == {
+        "experiment_id": "EXP-0001",
+        "cycle": 1,
+        "direction": "charge",
+    }
     x._pattern_rows.objects[0].objects[1].value = "raw"
     spec = cv.to_plot_spec("xrd_soc")
     assert sorted(spec.analysis["raw_scans"]) == sorted(x.scans.value) and spec.analysis["scan_processing"] == {}
@@ -282,7 +328,14 @@ def test_a_dashboard_panel_looks_like_the_compare_plot(app: KabalApp) -> None:
     store.set_processing(_sid(app, "scan1"), ProcessingParams(baseline="snip"))
     cv._one_plot_selector.value = "XRD cascade"
     x._pattern_rows.objects[0].objects[1].value = "raw"
-    labels = ("XRD cascade", "XRD overlay", "XRD vs state of charge", "XRD difference", "XRD heatmap vs potential", "XRD phase evolution")
+    labels = (
+        "XRD cascade",
+        "XRD overlay",
+        "XRD vs state of charge",
+        "XRD difference",
+        "XRD heatmap vs potential",
+        "XRD phase evolution",
+    )
     for label in labels:
         cv._one_plot_selector.value = label
         spec = cv.to_plot_spec(XRD_PLOT_TYPES[label])
@@ -294,7 +347,10 @@ def test_a_dashboard_panel_looks_like_the_compare_plot(app: KabalApp) -> None:
             for attr in ("x", "y", "z"):
                 a, b = getattr(tp, attr, None), getattr(tl, attr, None)
                 if a is not None and b is not None:
-                    assert np.allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), equal_nan=True), (label, attr)
+                    assert np.allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), equal_nan=True), (
+                        label,
+                        attr,
+                    )
     # processing changed in the scan after the panel was made: the panel does not move
     cv._one_plot_selector.value = "XRD cascade"
     snapshot = cv.to_plot_spec("xrd_cascade")
@@ -304,10 +360,14 @@ def test_a_dashboard_panel_looks_like_the_compare_plot(app: KabalApp) -> None:
     x.svc.clear_cache()
     after = RenderResult(kind="xrd_cascade")
     xr.render_xrd_spec(snapshot, app.catalog, after)
-    assert np.allclose(np.asarray(before.figure.data[0].y, dtype=float), np.asarray(after.figure.data[0].y, dtype=float))
+    assert np.allclose(
+        np.asarray(before.figure.data[0].y, dtype=float), np.asarray(after.figure.data[0].y, dtype=float)
+    )
 
 
-def test_numbers_typed_in_compare_are_debounced_and_show_the_badge_near_the_plot(app: KabalApp, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_numbers_typed_in_compare_are_debounced_and_show_the_badge_near_the_plot(
+    app: KabalApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time
 
     from kabal.ui import debounce
@@ -329,19 +389,34 @@ def test_numbers_typed_in_compare_are_debounced_and_show_the_badge_near_the_plot
     assert len(calls) == 2
 
 
-def _dashboard_with(app: KabalApp, kind: str, extra: dict[str, Any] | None = None, display: dict[str, Any] | None = None) -> tuple[str, str]:
+def _dashboard_with(
+    app: KabalApp, kind: str, extra: dict[str, Any] | None = None, display: dict[str, Any] | None = None
+) -> tuple[str, str]:
     svc = XrdService(app.catalog)
     ids = [s.scan_id for s in svc.store.list_scans(experiment_id="EXP-0001")]
     store = DashboardStore(app.catalog)
     d = store.create_dashboard("XRD board")
-    disp = {"normalise": "max", **(display or {})} if kind in ("xrd_soc", "xrd_cascade", "xrd_compare", "xrd_diff") else (display or {})
-    spec = xr.make_spec(svc, kind, ids if kind != "xrd_pattern" else ids[:1], ProcessingParams(baseline="snip", normalise="max"), disp, extra)
+    disp = (
+        {"normalise": "max", **(display or {})}
+        if kind in ("xrd_soc", "xrd_cascade", "xrd_compare", "xrd_diff")
+        else (display or {})
+    )
+    spec = xr.make_spec(
+        svc,
+        kind,
+        ids if kind != "xrd_pattern" else ids[:1],
+        ProcessingParams(baseline="snip", normalise="max"),
+        disp,
+        extra,
+    )
     panel = store.add_panel(d.dashboard_id, spec, w=2, h=1)
     return d.dashboard_id, getattr(panel, "panel_id", None) or store.list_panels(d.dashboard_id)[0].panel_id
 
 
 def test_editing_a_series_panel_opens_compare_and_update_writes_it_back(app: KabalApp) -> None:
-    _dash, pid = _dashboard_with(app, "xrd_soc", {"profile": {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}})
+    _dash, pid = _dashboard_with(
+        app, "xrd_soc", {"profile": {"experiment_id": "EXP-0001", "cycle": 1, "direction": "charge"}}
+    )
     app._begin_edit_panel(pid)
     assert app.mode_switch.value == "Compare" and app._edit_session is not None
     cv = app.compare_view
@@ -352,15 +427,27 @@ def test_editing_a_series_panel_opens_compare_and_update_writes_it_back(app: Kab
     app._update_edited_panel()
     assert app.mode_switch.value == "Dashboard"
     spec = DashboardStore(app.catalog).get_panel(pid).load_spec().spec
-    assert spec.kind == "xrd_soc" and spec.display["normalise"] == "area" and spec.analysis["profile"]["experiment_id"] == "EXP-0001"
-    assert set(spec.analysis["scan_processing"]) == {s.scan_id for s in XrdStore(app.catalog).list_scans(experiment_id="EXP-0001")}
+    assert (
+        spec.kind == "xrd_soc"
+        and spec.display["normalise"] == "area"
+        and spec.analysis["profile"]["experiment_id"] == "EXP-0001"
+    )
+    assert set(spec.analysis["scan_processing"]) == {
+        s.scan_id for s in XrdStore(app.catalog).list_scans(experiment_id="EXP-0001")
+    }
 
 
 def test_editing_a_heatmap_panel_restores_its_normalisation(app: KabalApp) -> None:
-    _dash, pid = _dashboard_with(app, "xrd_heatmap", {"heatmap": {"normalise": "peak", "ref_two_theta": 47.3, "range": None}})
+    _dash, pid = _dashboard_with(
+        app, "xrd_heatmap", {"heatmap": {"normalise": "peak", "ref_two_theta": 47.3, "range": None}}
+    )
     app._begin_edit_panel(pid)
     x = app.compare_view._xrd
-    assert app.compare_view.active_one_plot_type == "XRD heatmap vs potential" and x.hm_norm.value == "peak" and x.hm_peak.value == 47.3
+    assert (
+        app.compare_view.active_one_plot_type == "XRD heatmap vs potential"
+        and x.hm_norm.value == "peak"
+        and x.hm_peak.value == 47.3
+    )
     app._cancel_edit_panel()
     assert app.mode_switch.value == "Dashboard"
 
@@ -376,14 +463,18 @@ def test_editing_a_pattern_panel_opens_the_workspace_and_the_processing_stays_in
     sv = ev._xrd.scan_view
     assert sv.scan_id == scan_id and sv.axis == "d" and sv.navigator.window == [25.0, 35.0] and sv.show_peaks.value
     assert sv.processing.baseline == "snip" and sv.processing.normalise == "max"  # the panel's processing
-    assert sv.options_card.visible and sv.default_note.visible and sv.set_default_btn.visible and not sv.persist_processing
+    assert (
+        sv.options_card.visible and sv.default_note.visible and sv.set_default_btn.visible and not sv.persist_processing
+    )
     assert ev._xrd.chrome.edit_box.visible
     sv.proc.smooth.value = True  # a change made while editing the panel
     assert svc.store.require_scan(scan_id).processing == stored_before  # ... does not touch the scan
     app._update_edited_panel()
     spec = DashboardStore(app.catalog).get_panel(pid).load_spec().spec
     assert spec.analysis["processing"]["smooth"] is True and spec.display["axis"] == "d"
-    assert svc.store.require_scan(scan_id).processing == stored_before and sv.persist_processing  # the scan is still untouched
+    assert (
+        svc.store.require_scan(scan_id).processing == stored_before and sv.persist_processing
+    )  # the scan is still untouched
     # "Set as scan default" is the explicit way to store it
     app._begin_edit_panel(pid)
     sv.set_default_btn.clicks += 1
@@ -412,12 +503,23 @@ def test_editing_a_series_panel_with_a_sample_only_scan_ticks_it_in_the_library(
     sample = _sid(app, "pristine")
     store = DashboardStore(app.catalog)
     d = store.create_dashboard("Mixed")
-    spec = xr.make_spec(svc, "xrd_cascade", [sample, *ids], ProcessingParams(), {"normalise": "max"}, {"raw_scans": [], "scan_processing": {}})
+    spec = xr.make_spec(
+        svc,
+        "xrd_cascade",
+        [sample, *ids],
+        ProcessingParams(),
+        {"normalise": "max"},
+        {"raw_scans": [], "scan_processing": {}},
+    )
     store.add_panel(d.dashboard_id, spec, w=2, h=1)
     pid = store.list_panels(d.dashboard_id)[0].panel_id
     app._begin_edit_panel(pid)
     cv = app.compare_view
-    assert app.mode_switch.value == "Compare" and cv.selected_scan_ids == [sample] and app.sidebar.compared_scan_ids == [sample]
+    assert (
+        app.mode_switch.value == "Compare"
+        and cv.selected_scan_ids == [sample]
+        and app.sidebar.compared_scan_ids == [sample]
+    )
     assert sample in cv._xrd.scans.value and len(cv._xrd.scans.value) == 4
     app._cancel_edit_panel()
 
@@ -427,7 +529,10 @@ def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: Kabal
     ids = [s.scan_id for s in svc.store.list_scans(experiment_id="EXP-0001")]
     store = DashboardStore(app.catalog)
     d = store.create_dashboard("More")
-    base = {"raw_scans": [ids[2]], "scan_processing": {ids[0]: xr.processing_to_dict(ProcessingParams(baseline="snip"))}}
+    base = {
+        "raw_scans": [ids[2]],
+        "scan_processing": {ids[0]: xr.processing_to_dict(ProcessingParams(baseline="snip"))},
+    }
     specs = {
         "xrd_diff": xr.make_spec(svc, "xrd_diff", ids, ProcessingParams(), {"normalise": "max"}, {**base, "diff": {"reference_scan_id": ids[1]}}),
         "xrd_peak_track": xr.make_spec(svc, "xrd_peak_track", ids, ProcessingParams(), {"x_mode": "potential"}, {**base, "tracking": {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}}),
@@ -437,12 +542,21 @@ def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: Kabal
     panels = {store.get_panel(p.panel_id).load_spec().spec.kind: p.panel_id for p in store.list_panels(d.dashboard_id)}
     app._begin_edit_panel(panels["xrd_diff"])
     x = app.compare_view._xrd
-    assert app.compare_view.active_one_plot_type == "XRD difference" and x.diff_ref.value == ids[1] and x.raw_scans == {ids[2]}
+    assert (
+        app.compare_view.active_one_plot_type == "XRD difference"
+        and x.diff_ref.value == ids[1]
+        and x.raw_scans == {ids[2]}
+    )
     app._update_edited_panel()
     got = store.get_panel(panels["xrd_diff"]).load_spec().spec
     assert got.analysis["diff"]["reference_scan_id"] == ids[1] and got.analysis["raw_scans"] == [ids[2]]
     app._begin_edit_panel(panels["xrd_peak_track"])
-    assert app.compare_view.active_one_plot_type == "XRD reflection tracking" and x.trk_center.value == 28.55 and x.trk_window.value == 1.2 and x.trk_gap.value == 1
+    assert (
+        app.compare_view.active_one_plot_type == "XRD reflection tracking"
+        and x.trk_center.value == 28.55
+        and x.trk_window.value == 1.2
+        and x.trk_gap.value == 1
+    )
     app._update_edited_panel()
     got = store.get_panel(panels["xrd_peak_track"]).load_spec().spec
     assert got.analysis["tracking"] == {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}

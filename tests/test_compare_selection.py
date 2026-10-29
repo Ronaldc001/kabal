@@ -40,14 +40,16 @@ def _create_sample_df() -> pd.DataFrame:
     for c in range(1, 3):
         for step in range(5):
             t += 10.0
-            rows.append({
-                TIME_COL: t,
-                VOLTAGE_COL: 3.5 - 0.1 * step,
-                CURRENT_COL: -0.001,
-                CAPACITY_COL: 0.001 * (step / 5.0),
-                CYCLE_COL: c,
-                HALF_CYCLE_COL: (c - 1) * 2 + 1,
-            })
+            rows.append(
+                {
+                    TIME_COL: t,
+                    VOLTAGE_COL: 3.5 - 0.1 * step,
+                    CURRENT_COL: -0.001,
+                    CAPACITY_COL: 0.001 * (step / 5.0),
+                    CYCLE_COL: c,
+                    HALF_CYCLE_COL: (c - 1) * 2 + 1,
+                }
+            )
     return pd.DataFrame(rows)
 
 

@@ -147,7 +147,9 @@ def common_reference_electrode(catalog: CatalogManager | None, experiment_ids: l
     return next(iter(refs)) if len(refs) == 1 else ""
 
 
-def compare_uirevision(experiment_ids: list[str], cycle_mode_view: str, one: int, pick: str, direction_view: str, capacity_mode: str) -> tuple[str, str | None]:
+def compare_uirevision(
+    experiment_ids: list[str], cycle_mode_view: str, one: int, pick: str, direction_view: str, capacity_mode: str
+) -> tuple[str, str | None]:
     """(uirevision, cycle label) exactly as the Compare view builds them (view display strings for the modes)."""
     exp_key = ",".join(sorted(experiment_ids))
     cycle_key = f"{cycle_mode_view}:{one}:{pick}"
@@ -230,7 +232,9 @@ def prepare_cycling_data(
             inputs.reference_cycle, inputs.retention_basis, first_dir, inputs.parts,
         )  # fmt: skip
 
-        def _build_bundle(df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir) -> dict[str, Any]:
+        def _build_bundle(
+            df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir
+        ) -> dict[str, Any]:
             p_traces: list[ProfileTraceData] = []
             dq_traces: list[DQDVTraceData] = []
             try:
@@ -297,11 +301,13 @@ def prepare_cycling_data(
             out.cycle_summaries.append((exp_name, sum_df.copy()))
         out.bundle_keys.append(bundle_key)
 
-        out.comparison_info.append({
-            "experiment_id": exp_id,
-            "display_name": exp_name,
-            "has_traces": bool(p_traces or dq_traces),
-        })
+        out.comparison_info.append(
+            {
+                "experiment_id": exp_id,
+                "display_name": exp_name,
+                "has_traces": bool(p_traces or dq_traces),
+            }
+        )
     return out
 
 

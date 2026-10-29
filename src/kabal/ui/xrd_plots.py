@@ -43,7 +43,9 @@ class Trace:
 def message_figure(text: str) -> go.Figure:
     """An empty figure carrying one centred sentence (used instead of raising inside a view)."""
     fig = go.Figure()
-    fig.add_annotation(text=text, xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"size": 14, "color": "#475569"})
+    fig.add_annotation(
+        text=text, xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"size": 14, "color": "#475569"}
+    )
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
     fig.update_layout(plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", margin={"l": 20, "r": 20, "t": 20, "b": 20})
@@ -54,7 +56,9 @@ def _x(tt: np.ndarray, axis: str, wl: Wavelength | None) -> np.ndarray:
     return axis_values(tt, axis, wl)
 
 
-def axis_range(window: tuple[float, float] | list[float] | None, axis: str, wl: Wavelength | None) -> list[float] | None:
+def axis_range(
+    window: tuple[float, float] | list[float] | None, axis: str, wl: Wavelength | None
+) -> list[float] | None:
     """The x range (in ``axis`` units, in plotting order) of a 2θ window; ``None`` for the full range.
 
     For d the range runs from the larger to the smaller d, so the pattern keeps the 2θ order (low angle on the left).
@@ -88,7 +92,9 @@ def _legend(fig: go.Figure, position: str, n_traces: int) -> None:
         fig.update_layout(margin={"t": 70})
 
 
-def _visible_slice(tt: np.ndarray, y: np.ndarray, window: list[float] | tuple[float, float] | None) -> tuple[np.ndarray, np.ndarray]:
+def _visible_slice(
+    tt: np.ndarray, y: np.ndarray, window: list[float] | tuple[float, float] | None
+) -> tuple[np.ndarray, np.ndarray]:
     """The points inside the window plus one window width on each side (so a ◀ ▶ step or a small pan still has data)."""
     if window is None:
         return tt, y
@@ -140,7 +146,9 @@ def build_pattern_figure(
     """
     wl0 = wavelength if wavelength is not None else (traces[0].wavelength if traces else None)
     rows = 2 if sticks else 1
-    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.84, 0.16] if sticks else [1.0])
+    fig = make_subplots(
+        rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.84, 0.16] if sticks else [1.0]
+    )
     y_all: list[np.ndarray] = []
     rng = axis_range(window, axis, wl0)
     for i, tr in enumerate(traces):
@@ -178,7 +186,11 @@ def build_pattern_figure(
             continue
         lo, hi = f.window
         xs = np.linspace(lo, hi, 400)
-        ys = pseudo_voigt(xs, f.position, f.fwhm, f.eta, f.area) + f.background[0] + f.background[1] * (xs - 0.5 * (lo + hi))
+        ys = (
+            pseudo_voigt(xs, f.position, f.fwhm, f.eta, f.area)
+            + f.background[0]
+            + f.background[1] * (xs - 0.5 * (lo + hi))
+        )
         fig.add_trace(
             go.Scatter(x=_x(xs, axis, wl0), y=ys, mode="lines", name="fit", showlegend=False, line={"color": "#dc2626", "width": 1.3, "dash": "dash"},
                        hoverinfo="skip"),
@@ -236,7 +248,9 @@ def build_baseline_figure(
     tt, yy = _visible_slice(two_theta, y, window)
     x = _x(tt, axis, wavelength)
     xd, yd = decimate(x, yy, max_points)
-    fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name="pattern", line={"color": "#111827", "width": 1.3}), row=1, col=1)
+    fig.add_trace(
+        go.Scatter(x=xd, y=yd, mode="lines", name="pattern", line={"color": "#111827", "width": 1.3}), row=1, col=1
+    )
     top: list[np.ndarray] = [yy[window_mask(tt, window)] if window is not None else yy]
     bottom: list[np.ndarray] = []
     for i, (label, (base, resid)) in enumerate(baselines.items()):
@@ -245,8 +259,16 @@ def build_baseline_figure(
         _, r = _visible_slice(two_theta, resid, window)
         bd = decimate(x, b, max_points)
         rd = decimate(x, r, max_points)
-        fig.add_trace(go.Scatter(x=bd[0], y=bd[1], mode="lines", name=label, line={"color": color, "width": 1.8}), row=1, col=1)
-        fig.add_trace(go.Scatter(x=rd[0], y=rd[1], mode="lines", name=label, showlegend=False, line={"color": color, "width": 1.1}), row=2, col=1)
+        fig.add_trace(
+            go.Scatter(x=bd[0], y=bd[1], mode="lines", name=label, line={"color": color, "width": 1.8}), row=1, col=1
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=rd[0], y=rd[1], mode="lines", name=label, showlegend=False, line={"color": color, "width": 1.1}
+            ),
+            row=2,
+            col=1,
+        )
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
         top.append(b[vis])
         bottom.append(r[vis])
@@ -280,7 +302,11 @@ def auto_offset(traces: list[Trace], window: tuple[float, float] | list[float] |
     """Default cascade spacing: 0.6 x the median visible height (99.5th percentile - minimum) of the traces."""
     heights = []
     for tr in traces:
-        m = window_mask(np.asarray(tr.two_theta), window) if window is not None else np.ones(np.asarray(tr.two_theta).shape, dtype=bool)
+        m = (
+            window_mask(np.asarray(tr.two_theta), window)
+            if window is not None
+            else np.ones(np.asarray(tr.two_theta).shape, dtype=bool)
+        )
         v = np.asarray(tr.y)[m]
         if v.size:
             heights.append(float(np.percentile(v, 99.5) - v.min()))
@@ -364,7 +390,9 @@ def build_cascade_figure(
         fig.update_xaxes(range=rng)
     elif axis == "d":
         fig.update_xaxes(autorange="reversed")
-    fig.update_layout(uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 190, "t": 30, "b": 55})
+    fig.update_layout(
+        uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 190, "t": 30, "b": 55}
+    )
     return fig
 
 
@@ -384,8 +412,13 @@ class DiffPanel:
 
 
 def build_difference_figure(
-    panels: list[DiffPanel], ref_name: str, axis: str = "2theta", window: tuple[float, float] | list[float] | None = None,
-    show_grid: bool = False, y_title: str = "Intensity", max_points: int = DEFAULT_MAX_POINTS,
+    panels: list[DiffPanel],
+    ref_name: str,
+    axis: str = "2theta",
+    window: tuple[float, float] | list[float] | None = None,
+    show_grid: bool = False,
+    y_title: str = "Intensity",
+    max_points: int = DEFAULT_MAX_POINTS,
 ) -> go.Figure:
     """Per scan a stacked pair: the scan and the reference overlaid on top, their difference below with a zero line.
 
@@ -393,7 +426,13 @@ def build_difference_figure(
     the horizontal axis is shared. Labels (with the 2θ shift when the scan was aligned) sit outside the plot area on the right."""
     n = len(panels)
     rows = 2 * n
-    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=min(0.03, 0.5 / max(rows, 2)), row_heights=[0.62, 0.38] * n)
+    fig = make_subplots(
+        rows=rows,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=min(0.03, 0.5 / max(rows, 2)),
+        row_heights=[0.62, 0.38] * n,
+    )
     wl0 = panels[0].wavelength if panels else None
     rng = axis_range(window, axis, wl0)
     top_vals: list[np.ndarray] = []
@@ -450,7 +489,14 @@ def _stick_x(st: StickPattern, axis: str) -> np.ndarray:
 
 
 def _add_stick_band(
-    fig: go.Figure, st: StickPattern, color: str, axis: str, base: float, height: float, window: Any, col: int | None = None,
+    fig: go.Figure,
+    st: StickPattern,
+    color: str,
+    axis: str,
+    base: float,
+    height: float,
+    window: Any,
+    col: int | None = None,
 ) -> None:
     """Vertical lines of a reference phase from ``base`` up to ``base + height * I / I_max``."""
     xs_ref = _stick_x(st, axis)
@@ -555,7 +601,9 @@ def build_peak_track_figure(
         if title.startswith("d ") and not has_wavelength:
             continue
         good = np.flatnonzero(np.isfinite(vals) & np.isfinite(xs))
-        good = good[np.argsort(xs[good], kind="stable")]  # joined in the order of the horizontal axis (potential), not of the scans
+        good = good[
+            np.argsort(xs[good], kind="stable")
+        ]  # joined in the order of the horizontal axis (potential), not of the scans
         fig.add_trace(
             go.Scatter(
                 x=xs[good], y=vals[good], mode="lines+markers", name=title, showlegend=False, line={"color": get_dataset_color(0), "width": 1.4},
@@ -595,7 +643,12 @@ _LEG_SYMBOL = {"charge": "triangle-up", "discharge": "triangle-down", "": "circl
 
 
 def build_phase_evolution_figure(
-    x_values: list[float], x_title: str, lines: list[PhaseLine], y_title: str, show_grid: bool = False, legs: list[str] | None = None,
+    x_values: list[float],
+    x_title: str,
+    lines: list[PhaseLine],
+    y_title: str,
+    show_grid: bool = False,
+    legs: list[str] | None = None,
 ) -> go.Figure:
     """Amount of each phase (fitted area of its reflection) per scan, one line per phase, points joined in the ORDER OF MEASUREMENT (the
     order of ``x_values``; they are not sorted by x).
@@ -638,12 +691,31 @@ def build_phase_evolution_figure(
                     hovertemplate="%{x:.4g} · %{text}<extra></extra>",
                 )
             )  # fmt: skip
-    for text, sym in (("charge", "triangle-up"), ("discharge", "triangle-down"), ("not detected (hollow, at 0)", "circle-open"), ("overlapped (no area)", "x")):
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=text, marker={"size": 9, "color": "#64748b", "symbol": sym}, hoverinfo="skip"))
+    for text, sym in (
+        ("charge", "triangle-up"),
+        ("discharge", "triangle-down"),
+        ("not detected (hollow, at 0)", "circle-open"),
+        ("overlapped (no area)", "x"),
+    ):
+        fig.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                name=text,
+                marker={"size": 9, "color": "#64748b", "symbol": sym},
+                hoverinfo="skip",
+            )
+        )
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=x_title)
     fig.update_yaxes(title_text=y_title, rangemode="tozero")
-    fig.update_layout(uirevision=f"{UIREVISION}-evol", showlegend=True, legend={"orientation": "h", "y": -0.25, "x": 0.0}, margin={"l": 80, "r": 30, "t": 30, "b": 130})
+    fig.update_layout(
+        uirevision=f"{UIREVISION}-evol",
+        showlegend=True,
+        legend={"orientation": "h", "y": -0.25, "x": 0.0},
+        margin={"l": 80, "r": 30, "t": 30, "b": 130},
+    )
     return fig
 
 
@@ -712,7 +784,11 @@ def build_soc_figure(
     pots = [e for _tr, e in ordered]
     has_profile = profile is not None
     fig = make_subplots(
-        rows=1, cols=2 if has_profile else 1, shared_yaxes=True, column_widths=[0.3, 0.7] if has_profile else [1.0], horizontal_spacing=0.025
+        rows=1,
+        cols=2 if has_profile else 1,
+        shared_yaxes=True,
+        column_widths=[0.3, 0.7] if has_profile else [1.0],
+        horizontal_spacing=0.025,
     )
     pcol = 2 if has_profile else 1
     v_lo = min(pots + ([float(np.min(profile.voltage))] if profile is not None else [])) if pots else 0.0
@@ -789,11 +865,15 @@ def build_soc_figure(
         fig.update_xaxes(range=rng, col=pcol)
     elif axis == "d":
         fig.update_xaxes(autorange="reversed", col=pcol)
-    fig.update_layout(uirevision=f"{UIREVISION}-soc-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 200, "t": 30, "b": 55})
+    fig.update_layout(
+        uirevision=f"{UIREVISION}-soc-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 200, "t": 30, "b": 55}
+    )
     return fig
 
 
-def data_y_range(values: list[float] | np.ndarray, pad_fraction: float = 0.06, min_pad: float = 0.05) -> list[float] | None:
+def data_y_range(
+    values: list[float] | np.ndarray, pad_fraction: float = 0.06, min_pad: float = 0.05
+) -> list[float] | None:
     """The y range that follows the DATA: min..max of ``values`` plus a small pad (never the cycling window of the experiment)."""
     v = np.asarray(values, dtype=float)
     v = v[np.isfinite(v)]
@@ -825,8 +905,17 @@ def build_potential_heatmap_figure(
     m = window_mask(grid, window) if window is not None else np.ones(grid.shape, dtype=bool)
     fig = go.Figure(
         go.Heatmap(
-            x=grid[m], y=pots, z=z[:, m], colorscale="Viridis", zsmooth=False,
-            colorbar={"title": {"text": ztitle.replace("intensity", "relative intensity"), "side": "right"}, "len": 0.9, "x": 1.02, "thickness": 12},
+            x=grid[m],
+            y=pots,
+            z=z[:, m],
+            colorscale="Viridis",
+            zsmooth=False,
+            colorbar={
+                "title": {"text": ztitle.replace("intensity", "relative intensity"), "side": "right"},
+                "len": 0.9,
+                "x": 1.02,
+                "thickness": 12,
+            },
             hovertemplate="2θ %{x:.3f}<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
         )
     )
@@ -838,6 +927,15 @@ def build_potential_heatmap_figure(
     fig.update_xaxes(title_text=AXIS_LABELS["2theta"])
     fig.update_yaxes(title_text="Potential (V)", range=data_y_range(pots))
     if note:
-        fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.07, text=note, showarrow=False, xanchor="left", font={"size": 11, "color": "#9a3412"})
+        fig.add_annotation(
+            xref="paper",
+            yref="paper",
+            x=0.0,
+            y=1.07,
+            text=note,
+            showarrow=False,
+            xanchor="left",
+            font={"size": 11, "color": "#9a3412"},
+        )
     fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": 70, "r": 110, "t": 50, "b": 55})
     return fig

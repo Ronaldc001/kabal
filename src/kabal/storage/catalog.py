@@ -88,7 +88,6 @@ def _safe_json_loads(val: Any, default: Any) -> Any:
 
 
 class CatalogManager:
-
     """Provides high-level CRUD, search, and reprocessing operations over a Kabal database."""
 
     def __init__(self, db: ProjectDatabase | duckdb.DuckDBPyConnection) -> None:
@@ -175,9 +174,7 @@ class CatalogManager:
     def get_next_experiment_id(self) -> str:
         """Assign sequential, project-unique ID (EXP-0001, EXP-0002, ...) at storage time."""
         with self.lock:
-            row = self.con.execute(
-                "SELECT value FROM app_meta WHERE key = 'next_experiment_seq'"
-            ).fetchone()
+            row = self.con.execute("SELECT value FROM app_meta WHERE key = 'next_experiment_seq'").fetchone()
             seq = 1
             if row and row[0]:
                 try:
@@ -223,9 +220,7 @@ class CatalogManager:
         rows = self.con.execute(query, params).fetchall()
         if rows:
             other_ids = [r[0] for r in rows]
-            warning = (
-                f"Notebook ID '{clean_id}' is already used by experiment(s): {', '.join(other_ids)}."
-            )
+            warning = f"Notebook ID '{clean_id}' is already used by experiment(s): {', '.join(other_ids)}."
             logger.warning(warning)
             return warning
         return None
@@ -274,9 +269,7 @@ class CatalogManager:
 
     def get_sample(self, sample_id: str) -> dict[str, Any] | None:
         """Fetch sample by sample_id."""
-        cursor = self.con.execute(
-            "SELECT * FROM samples WHERE sample_id = ?", [sample_id]
-        )
+        cursor = self.con.execute("SELECT * FROM samples WHERE sample_id = ?", [sample_id])
         cols = [c[0] for c in cursor.description]
         row = cursor.fetchone()
         if not row:
@@ -423,9 +416,7 @@ class CatalogManager:
                 self.con.execute("DELETE FROM experiments WHERE experiment_id = ?", [exp_id])
 
             # 2. Delete any remaining datasets assigned to this batch_id
-            ds_rows = self.con.execute(
-                "SELECT dataset_id FROM datasets WHERE batch_id = ?", [batch_id]
-            ).fetchall()
+            ds_rows = self.con.execute("SELECT dataset_id FROM datasets WHERE batch_id = ?", [batch_id]).fetchall()
             for (ds_id,) in ds_rows:
                 self.con.execute("DELETE FROM experiment_members WHERE dataset_id = ?", [ds_id])
                 self._delete_dataset_records(ds_id)
@@ -599,9 +590,7 @@ class CatalogManager:
 
     def get_experiment(self, experiment_id: str) -> dict[str, Any] | None:
         """Fetch experiment by experiment_id, including its members."""
-        cursor = self.con.execute(
-            "SELECT * FROM experiments WHERE experiment_id = ?", [experiment_id]
-        )
+        cursor = self.con.execute("SELECT * FROM experiments WHERE experiment_id = ?", [experiment_id])
         cols = [c[0] for c in cursor.description]
         row = cursor.fetchone()
         if not row:
@@ -744,12 +733,8 @@ class CatalogManager:
             self.clear_timeseries_cache(f"exp_{experiment_id}")
 
             # 4. Delete membership links and experiment row
-            self.con.execute(
-                "DELETE FROM experiment_members WHERE experiment_id = ?", [experiment_id]
-            )
-            self.con.execute(
-                "DELETE FROM experiments WHERE experiment_id = ?", [experiment_id]
-            )
+            self.con.execute("DELETE FROM experiment_members WHERE experiment_id = ?", [experiment_id])
+            self.con.execute("DELETE FROM experiments WHERE experiment_id = ?", [experiment_id])
             self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [experiment_id])
             # XRD scans linked to the experiment stay (they belong to the batch / sample); only the link goes
             self.con.execute("UPDATE xrd_scans SET experiment_id = NULL WHERE experiment_id = ?", [experiment_id])
@@ -890,7 +875,9 @@ class CatalogManager:
                 JOIN datasets d ON d.dataset_id = e.merged_dataset_id
                 """
             ).fetchall()
-            xrd_rows = self.con.execute("SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL").fetchall()
+            xrd_rows = self.con.execute(
+                "SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL"
+            ).fetchall()
         techniques: dict[str, list[str | None]] = {}
         for exp_id, tech in rows:
             techniques.setdefault(exp_id, []).append(tech)
@@ -917,9 +904,10 @@ class CatalogManager:
     def experiments_with_xrd(self) -> list[str]:
         """Ids of the experiments that have at least one XRD scan linked."""
         with self.lock:
-            rows = self.con.execute("SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL").fetchall()
+            rows = self.con.execute(
+                "SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL"
+            ).fetchall()
         return sorted(r[0] for r in rows)
-
 
     # =========================================================================
     # Datasets CRUD & Metadata
@@ -1014,9 +1002,7 @@ class CatalogManager:
 
     def get_dataset(self, dataset_id: str) -> dict[str, Any] | None:
         """Fetch raw dataset row by dataset_id as dictionary (or virtual merged dataset)."""
-        cursor = self.con.execute(
-            "SELECT * FROM datasets WHERE dataset_id = ?", [dataset_id]
-        )
+        cursor = self.con.execute("SELECT * FROM datasets WHERE dataset_id = ?", [dataset_id])
         cols = [c[0] for c in cursor.description]
         row = cursor.fetchone()
         if not row:
@@ -1040,7 +1026,11 @@ class CatalogManager:
                     """,
                     [exp_dict.get("experiment_id")],
                 ).fetchone()
-                first_hc = first_hc_row[0] if first_hc_row and first_hc_row[0] else (exp_dict.get("first_half_cycle") or "charge")
+                first_hc = (
+                    first_hc_row[0]
+                    if first_hc_row and first_hc_row[0]
+                    else (exp_dict.get("first_half_cycle") or "charge")
+                )
                 return {
                     "dataset_id": dataset_id,
                     "name": f"{exp_dict.get('name', dataset_id)} (Merged Cycling)",
@@ -1054,7 +1044,9 @@ class CatalogManager:
                     "voltage_dtype": "float32",
                     "current_dtype": "float32",
                     "header_extra": {"is_merged": True, "experiment_id": exp_dict.get("experiment_id")},
-                    "header_extra_json": json.dumps({"is_merged": True, "experiment_id": exp_dict.get("experiment_id")}),
+                    "header_extra_json": json.dumps(
+                        {"is_merged": True, "experiment_id": exp_dict.get("experiment_id")}
+                    ),
                     "parser_warnings": [],
                     "tags": ["merged"],
                     "notes": "",
@@ -1171,29 +1163,30 @@ class CatalogManager:
                     continue
                 if batch_id and b_id != batch_id:
                     continue
-                results.append({
-                    "dataset_id": m_id,
-                    "name": f"{e_name} (Merged Cycling)",
-                    "technique": "cycling",
-                    "instrument": "biologic",
-                    "source_filename": "",
-                    "file_hash": "",
-                    "sample_id": s_id,
-                    "batch_id": b_id,
-                    "first_half_cycle": "charge",
-                    "voltage_dtype": "float32",
-                    "current_dtype": "float32",
-                    "header_extra": {"is_merged": True, "experiment_id": e_id},
-                    "header_extra_json": json.dumps({"is_merged": True, "experiment_id": e_id}),
-                    "parser_warnings": [],
-                    "tags": ["merged"],
-                    "notes": "",
-                    "is_merged": True,
-                    "created_at": c_at,
-                    "updated_at": u_at,
-                })
+                results.append(
+                    {
+                        "dataset_id": m_id,
+                        "name": f"{e_name} (Merged Cycling)",
+                        "technique": "cycling",
+                        "instrument": "biologic",
+                        "source_filename": "",
+                        "file_hash": "",
+                        "sample_id": s_id,
+                        "batch_id": b_id,
+                        "first_half_cycle": "charge",
+                        "voltage_dtype": "float32",
+                        "current_dtype": "float32",
+                        "header_extra": {"is_merged": True, "experiment_id": e_id},
+                        "header_extra_json": json.dumps({"is_merged": True, "experiment_id": e_id}),
+                        "parser_warnings": [],
+                        "tags": ["merged"],
+                        "notes": "",
+                        "is_merged": True,
+                        "created_at": c_at,
+                        "updated_at": u_at,
+                    }
+                )
         return results
-
 
     def update_dataset_metadata(self, dataset_id: str, **kwargs: Any) -> dict[str, Any]:
         """Update dataset metadata fields."""
@@ -1534,7 +1527,9 @@ class CatalogManager:
             if exp:
                 m_id = exp.get("merged_dataset_id")
                 if m_id and m_id != f"{experiment_id}_merged":
-                    has_rows = self.con.execute("SELECT 1 FROM timeseries WHERE dataset_id = ? LIMIT 1", [m_id]).fetchone()
+                    has_rows = self.con.execute(
+                        "SELECT 1 FROM timeseries WHERE dataset_id = ? LIMIT 1", [m_id]
+                    ).fetchone()
                     if has_rows:
                         return self.get_timeseries(m_id)
             return pd.DataFrame()
@@ -1617,8 +1612,7 @@ class CatalogManager:
 
         # Fetch canonical members
         members_info = [
-            m for m in self.get_experiment_members(experiment_id)
-            if m.get("is_canonical") and not m.get("is_duplicate")
+            m for m in self.get_experiment_members(experiment_id) if m.get("is_canonical") and not m.get("is_duplicate")
         ]
 
         # Filter for cycling / mod-bat members
@@ -1741,9 +1735,7 @@ class CatalogManager:
         assert updated_ds is not None
         return updated_ds, warnings
 
-    def reprocess_experiment(
-        self, experiment_id: str, preserve_user_edits: bool = True
-    ) -> list[str]:
+    def reprocess_experiment(self, experiment_id: str, preserve_user_edits: bool = True) -> list[str]:
         """Reprocess all member datasets of an experiment, preserving experiment user edits."""
         exp = self.get_experiment(experiment_id)
         if not exp:
@@ -1752,9 +1744,7 @@ class CatalogManager:
         members = self.get_experiment_members(experiment_id)
         all_warnings: list[str] = []
         for m in members:
-            _, warns = self.reprocess_dataset(
-                m["dataset_id"], preserve_user_edits=preserve_user_edits
-            )
+            _, warns = self.reprocess_dataset(m["dataset_id"], preserve_user_edits=preserve_user_edits)
             all_warnings.extend(warns)
 
         # Rebuild merged cycling dataset
@@ -2025,7 +2015,6 @@ class CatalogManager:
         df["phase_deg"] = np.degrees(np.arctan2(z_im, z_re))
         return df
 
-
     # =========================================================================
     # DRT cache and EIS preferences (Phase 9b.1)
     # =========================================================================
@@ -2211,7 +2200,14 @@ class CatalogManager:
                     (experiment_id, direction, log10_tau_center, half_width_decade, name, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                [experiment_id, direction, float(log10_tau_center), float(half_width), name, datetime.now(UTC).isoformat()],
+                [
+                    experiment_id,
+                    direction,
+                    float(log10_tau_center),
+                    float(half_width),
+                    name,
+                    datetime.now(UTC).isoformat(),
+                ],
             )
 
     def clear_drt_track_names(self, experiment_id: str) -> None:
@@ -2292,7 +2288,9 @@ class CatalogManager:
         if not smoothing_window_mV > 0:
             raise ValueError("The smoothing window must be positive.")
         if not SAVGOL_ORDER_RANGE[0] <= savgol_order <= SAVGOL_ORDER_RANGE[1]:
-            raise ValueError(f"The polynomial order must be between {SAVGOL_ORDER_RANGE[0]} and {SAVGOL_ORDER_RANGE[1]}.")
+            raise ValueError(
+                f"The polynomial order must be between {SAVGOL_ORDER_RANGE[0]} and {SAVGOL_ORDER_RANGE[1]}."
+            )
         self.set_meta("dqdv_delta_v_mV", repr(float(delta_v_mV)))
         self.set_meta("dqdv_smoothing_window_mV", repr(float(smoothing_window_mV)))
         self.set_meta("dqdv_savgol_order", repr(int(savgol_order)))

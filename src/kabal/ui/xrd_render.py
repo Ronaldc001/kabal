@@ -57,7 +57,9 @@ class FigureOut:
     peak_counts: tuple[int, int] | None = None
 
 
-def detect_scan_peaks(res: Any, prominence: float, min_distance: float, poisson_k: float | None = pk.POISSON_K) -> pk.PoissonResult:
+def detect_scan_peaks(
+    res: Any, prominence: float, min_distance: float, poisson_k: float | None = pk.POISSON_K
+) -> pk.PoissonResult:
     """Peaks of a processed pattern: prominence / noise floor first, then the counting-statistics test (height above the baseline
     greater than k x sqrt(raw counts))."""
     found = pk.detect_peaks(res.two_theta, res.final, prominence, min_distance)
@@ -106,8 +108,14 @@ def without_normalisation(sel: ProcSel) -> ProcSel:
 
 
 def scan_selection(
-    svc: XrdService, scan_ids: list[str], per_scan: dict[str, Any] | None, fallback: ProcessingParams, raw: list[str] | None = None,
-    normalise: str = "scan", from_stored: bool = False, versions: dict[str, str] | None = None,
+    svc: XrdService,
+    scan_ids: list[str],
+    per_scan: dict[str, Any] | None,
+    fallback: ProcessingParams,
+    raw: list[str] | None = None,
+    normalise: str = "scan",
+    from_stored: bool = False,
+    versions: dict[str, str] | None = None,
 ) -> dict[str, ProcessingParams]:
     """``{scan_id: ProcessingParams}`` of a comparison.
 
@@ -141,9 +149,13 @@ def _need_wavelength(axis: str, scans: list[XrdScan]) -> str | None:
     return None
 
 
-def _trace(svc: XrdService, scan: XrdScan, prm: ProcSel, color: str | None = None, label: str | None = None) -> xp.Trace:
+def _trace(
+    svc: XrdService, scan: XrdScan, prm: ProcSel, color: str | None = None, label: str | None = None
+) -> xp.Trace:
     res = svc.pattern(scan.scan_id, pick(prm, scan.scan_id))
-    return xp.Trace(label or scan.name, res.two_theta, res.final, scan.wavelength if scan.has_wavelength else None, color)
+    return xp.Trace(
+        label or scan.name, res.two_theta, res.final, scan.wavelength if scan.has_wavelength else None, color
+    )
 
 
 def _guard(fn: Any, *args: Any, **kwargs: Any) -> FigureOut:
@@ -207,7 +219,12 @@ def _figure_pattern(
         else:
             for i, rid in enumerate(references):
                 try:
-                    sticks.append((svc.stick(rid, scan.wavelength, (float(res.two_theta[0]), float(res.two_theta[-1]))), xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
+                    sticks.append(
+                        (
+                            svc.stick(rid, scan.wavelength, (float(res.two_theta[0]), float(res.two_theta[-1]))),
+                            xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)],
+                        )
+                    )
                 except Exception as exc:  # noqa: BLE001 - a broken library entry must not hide the pattern
                     notes.append(f"Reference {rid} could not be drawn: {exc}")
     fig = xp.build_pattern_figure(
@@ -245,11 +262,21 @@ def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams
     stage = replace(processing, baseline="none", smooth=False, normalise="none")
     res = svc.pattern(scan_id, stage)
     comp = baseline_comparison(res.two_theta, res.after_ka2, candidates)
-    fig = xp.build_baseline_figure(res.two_theta, res.after_ka2, comp, axis, window, scan.wavelength if scan.has_wavelength else None, show_grid,
-                                   clip_to_baselines=not full_height)
+    fig = xp.build_baseline_figure(
+        res.two_theta,
+        res.after_ka2,
+        comp,
+        axis,
+        window,
+        scan.wavelength if scan.has_wavelength else None,
+        show_grid,
+        clip_to_baselines=not full_height,
+    )
     notes = list(res.notes)
     if not full_height:
-        notes.append("The top panel is cut off just above the baselines so that they can be compared; tick “Show full peak height” to see the peaks.")
+        notes.append(
+            "The top panel is cut off just above the baselines so that they can be compared; tick “Show full peak height” to see the peaks."
+        )
     return FigureOut(fig, notes, axis)
 
 
@@ -282,12 +309,21 @@ def figure_peaks(
         res = svc.pattern(scan_id, processing)
         detected = detect_scan_peaks(res, prominence, min_distance, poisson_k)
         found = detected.kept
-        _f, fits = fit_scan_peaks(svc, scan_id, processing, prominence, min_distance, fit_window, mode, poisson_k=poisson_k)
+        _f, fits = fit_scan_peaks(
+            svc, scan_id, processing, prominence, min_distance, fit_window, mode, poisson_k=poisson_k
+        )
         # fits are in counts of the corrected pattern: draw them over the corrected (not normalised) curve
         trace = xp.Trace(scan.name, res.two_theta, res.corrected, scan.wavelength if scan.has_wavelength else None)
         fig = xp.build_pattern_figure([trace], axis, window, False, show_grid, [(f.two_theta, float(res.corrected[f.index])) for f in found] or None,
                                       fits, None, "auto", False)  # fmt: skip
-        return FigureOut(fig, [*res.notes, peak_count_note(detected, poisson_k)], axis, found, fits, (detected.n_before, detected.n_after))
+        return FigureOut(
+            fig,
+            [*res.notes, peak_count_note(detected, poisson_k)],
+            axis,
+            found,
+            fits,
+            (detected.n_before, detected.n_after),
+        )
 
     return _guard(_do)
 
@@ -295,7 +331,9 @@ def figure_peaks(
 # ------------------------------------------------------------------------------------------------------------ compare
 
 
-def _compare_traces(svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str) -> tuple[list[xp.Trace], str, list[str], list[XrdScan]]:
+def _compare_traces(
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str
+) -> tuple[list[xp.Trace], str, list[str], list[XrdScan]]:
     scans = [svc.store.require_scan(s) for s in scan_ids]
     plan_axis, included, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
     use_axis = axis
@@ -318,7 +356,9 @@ def figure_compare(
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if use_axis != axis:
             notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
-        fig = xp.build_pattern_figure(traces, use_axis, window, log_y, show_grid, None, None, None, legend_position, _is_normalised(processing))
+        fig = xp.build_pattern_figure(
+            traces, use_axis, window, log_y, show_grid, None, None, None, legend_position, _is_normalised(processing)
+        )
         return FigureOut(fig, notes, use_axis)
 
     return _guard(_do)
@@ -348,12 +388,21 @@ def reference_sticks(
         return out
     for i, rid in enumerate(refs):
         if not svc.reference_exists(rid):
-            notes.append(f"measured reference {rid} no longer exists" if svc.is_measured(rid) else f"reference phase {rid} is no longer in the library")
+            notes.append(
+                f"measured reference {rid} no longer exists"
+                if svc.is_measured(rid)
+                else f"reference phase {rid} is no longer in the library"
+            )
             continue
         if svc.is_measured(rid) and measured_mode == "pattern":
             continue
         try:
-            out.append((svc.stick(rid, scan.wavelength, tt_range, ref_params(svc, rid, processing)), xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
+            out.append(
+                (
+                    svc.stick(rid, scan.wavelength, tt_range, ref_params(svc, rid, processing)),
+                    xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)],
+                )
+            )
         except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the patterns
             notes.append(f"Reference {rid} could not be drawn: {exc}")
     return out
@@ -375,7 +424,9 @@ def reference_bands(
         except Exception as exc:  # noqa: BLE001 - one broken scan must not hide the patterns
             notes.append(f"Measured reference {rid} could not be drawn: {exc}")
             continue
-        out.append((name, tt, y, svc.store.require_scan(sid).wavelength, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)]))
+        out.append(
+            (name, tt, y, svc.store.require_scan(sid).wavelength, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)])
+        )
     return out
 
 
@@ -393,9 +444,20 @@ def figure_cascade(
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if use_axis != axis:
             notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
-        sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
+        sticks = reference_sticks(
+            svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing
+        )
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
-        fig = xp.build_cascade_figure(traces, use_axis, window, offset, show_grid, _is_normalised(processing), sticks=sticks or None, bands=bands or None)
+        fig = xp.build_cascade_figure(
+            traces,
+            use_axis,
+            window,
+            offset,
+            show_grid,
+            _is_normalised(processing),
+            sticks=sticks or None,
+            bands=bands or None,
+        )
         return FigureOut(fig, notes, use_axis)
 
     return _guard(_do)
@@ -404,7 +466,9 @@ def figure_cascade(
 # ------------------------------------------------------------------------------- ex-situ XRD at states of charge
 
 
-def profile_curve(svc: XrdService, experiment_id: str, cycle: int, direction: str) -> tuple[xp.ProfileCurve | None, list[str]]:
+def profile_curve(
+    svc: XrdService, experiment_id: str, cycle: int, direction: str
+) -> tuple[xp.ProfileCurve | None, list[str]]:
     """The voltage profile (capacity in mAh) of one half-cycle of an experiment, or ``None`` and a note saying why not."""
     from kabal.core.analysis.profiles import prepare_profile_series
 
@@ -418,7 +482,12 @@ def profile_curve(svc: XrdService, experiment_id: str, cycle: int, direction: st
     if not traces:
         return None, [f"cycle {cycle} of {exp.get('name') or experiment_id} has no {direction} data"]
     t = traces[0]
-    return xp.ProfileCurve(np.asarray(t.capacity_display), np.asarray(t.voltage_V), "Capacity (mAh)", f"{t.display_name} · cycle {cycle} {direction}"), []
+    return xp.ProfileCurve(
+        np.asarray(t.capacity_display),
+        np.asarray(t.voltage_V),
+        "Capacity (mAh)",
+        f"{t.display_name} · cycle {cycle} {direction}",
+    ), []
 
 
 def figure_soc(
@@ -446,24 +515,37 @@ def figure_soc(
             msg = "None of the chosen scans has a potential. Set it in the scan's properties, or link the scan to an experiment with cycling data."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
         if flagged:
-            notes.append(f"{flagged} potential(s) are interpolated from the cycling data at the scan time (assumes the instrument clocks agree).")
+            notes.append(
+                f"{flagged} potential(s) are interpolated from the cycling data at the scan time (assumes the instrument clocks agree)."
+            )
         if use_axis != axis:
             notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
         curve = None
         if profile and profile.get("experiment_id"):
-            curve, pnotes = profile_curve(svc, str(profile["experiment_id"]), int(profile.get("cycle") or 1), str(profile.get("direction") or "charge"))
+            curve, pnotes = profile_curve(
+                svc,
+                str(profile["experiment_id"]),
+                int(profile.get("cycle") or 1),
+                str(profile.get("direction") or "charge"),
+            )
             notes += pnotes
             if curve is not None:
                 outside = [tr.label for tr, e in items if not (curve.voltage.min() <= e <= curve.voltage.max())]
                 if outside:
                     notes.append("Outside the voltage range of this half-cycle (marked x): " + ", ".join(outside))
         else:
-            notes.append("No voltage profile chosen: pick the experiment, cycle and direction to show it beside the patterns.")
+            notes.append(
+                "No voltage profile chosen: pick the experiment, cycle and direction to show it beside the patterns."
+            )
         pots = sorted(e for _t, e in items)
         span = (max(pots) - min(pots)) or 1.0
         if any(b - a < 0.02 * span for a, b in pairwise(pots)):
-            notes.append("Some scans have almost the same potential: their patterns overlap on the shared voltage axis (use the cascade instead).")
-        sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
+            notes.append(
+                "Some scans have almost the same potential: their patterns overlap on the shared voltage axis (use the cascade instead)."
+            )
+        sticks = reference_sticks(
+            svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing
+        )
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
         fig = xp.build_soc_figure(items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None)
         return FigureOut(fig, notes, use_axis)
@@ -525,19 +607,43 @@ def figure_diff(
             if not np.isfinite(diff).all():
                 notes.append(f"{s.name}: outside the range of the reference scan, not compared there")
             if align and abs(shift) >= 0.95 * MAX_SHIFT_DEG:
-                notes.append(f"{s.name}: the 2θ shift found ({shift:+.2f}°) is at the search limit; check the alignment.")
+                notes.append(
+                    f"{s.name}: the 2θ shift found ({shift:+.2f}°) is at the search limit; check the alignment."
+                )
             if not _same_sample(s, ref):
                 notes.append(f"{s.name} and the reference “{ref.name}” are different samples (experiment {s.experiment_id or 'none'} vs {ref.experiment_id or 'none'}): "
                              "the difference contains the difference between the samples, not only the change of one.")  # fmt: skip
-            panels.append(xp.DiffPanel(s.name, x, sy, ref_i, diff, s.wavelength if s.has_wavelength else None, xp.get_dataset_color(i), shift if align else None))
+            panels.append(
+                xp.DiffPanel(
+                    s.name,
+                    x,
+                    sy,
+                    ref_i,
+                    diff,
+                    s.wavelength if s.has_wavelength else None,
+                    xp.get_dataset_color(i),
+                    shift if align else None,
+                )
+            )
         if not same_norm:
-            notes.append("The patterns were not normalised the same way: each was divided by its maximum so that they share a scale (choose a normalisation to control this).")
+            notes.append(
+                "The patterns were not normalised the same way: each was divided by its maximum so that they share a scale (choose a normalisation to control this)."
+            )
         use_axis = axis if all(s.has_wavelength for s in [ref, *scans]) else "2theta"
         if use_axis != axis:
             notes.append("Drawn against 2θ because a scan has no wavelength.")
         if smooth >= 5:
-            notes.append(f"The difference is smoothed (Savitzky–Golay, {int(smooth) | 1} points); the overlaid patterns are not.")
-        fig = xp.build_difference_figure(panels, ref.name, use_axis, window, show_grid, "Relative intensity" if _is_normalised(processing) or not same_norm else "Intensity")
+            notes.append(
+                f"The difference is smoothed (Savitzky–Golay, {int(smooth) | 1} points); the overlaid patterns are not."
+            )
+        fig = xp.build_difference_figure(
+            panels,
+            ref.name,
+            use_axis,
+            window,
+            show_grid,
+            "Relative intensity" if _is_normalised(processing) or not same_norm else "Intensity",
+        )
         return FigureOut(fig, notes, use_axis)
 
     return _guard(_do)
@@ -554,22 +660,38 @@ def figure_heatmap(
     def _do() -> FigureOut:
         scans = [svc.store.require_scan(s) for s in scan_ids]
         if len(scans) < 2:
-            return FigureOut(xp.message_figure("Choose at least two scans for the heatmap."), ["Choose at least two scans."])
+            return FigureOut(
+                xp.message_figure("Choose at least two scans for the heatmap."), ["Choose at least two scans."]
+            )
         plan_axis, _inc, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
         if plan_axis == "d":
             msg = "The heatmap needs scans with the same wavelength."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
         n = norm or {}
-        grid, mat, series = svc.operando_grid(scan_ids, without_normalisation(processing))  # the heatmap does its own normalisation
-        rows = [(i, p.potential.value_V, p.potential.flagged) for i, p in enumerate(series) if p.potential.value_V is not None]
+        grid, mat, series = svc.operando_grid(
+            scan_ids, without_normalisation(processing)
+        )  # the heatmap does its own normalisation
+        rows = [
+            (i, p.potential.value_V, p.potential.flagged)
+            for i, p in enumerate(series)
+            if p.potential.value_V is not None
+        ]
         for p in series:
             if p.potential.value_V is None:
                 notes.append(f"{p.scan.name}: no potential ({p.potential.note}), left out")
         if len(rows) < 2:
             msg = "At least two of the scans need a potential (set it in the scan's properties or link the scan to an experiment)."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
-        rows.sort(key=lambda r: r[1])  # ordered by potential (the vertical axis), whatever the order the scans were chosen in
-        res = normalise_rows(grid, mat[[r[0] for r in rows]], n.get("normalise") or DEFAULT_NORMALISATION, n.get("range"), n.get("ref_two_theta"))
+        rows.sort(
+            key=lambda r: r[1]
+        )  # ordered by potential (the vertical axis), whatever the order the scans were chosen in
+        res = normalise_rows(
+            grid,
+            mat[[r[0] for r in rows]],
+            n.get("normalise") or DEFAULT_NORMALISATION,
+            n.get("range"),
+            n.get("ref_two_theta"),
+        )
         good = [k for k in range(len(rows)) if k not in res.skipped]
         if len(good) < 2:
             msg = "Fewer than two patterns could be normalised: " + res.note
@@ -601,7 +723,9 @@ def figure_operando(
     def _do() -> FigureOut:
         scans = [svc.store.require_scan(s) for s in scan_ids]
         if len(scans) < 2:
-            return FigureOut(xp.message_figure("Choose at least two scans for the operando map."), ["Choose at least two scans."])
+            return FigureOut(
+                xp.message_figure("Choose at least two scans for the operando map."), ["Choose at least two scans."]
+            )
         plan_axis, _inc, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
         if plan_axis == "d":
             msg = "The operando map needs scans with the same wavelength."
@@ -611,10 +735,16 @@ def figure_operando(
         notes = list(notes)
         if y_mode == "time" and y_title.startswith("Scan"):
             notes.append("The scans have no timestamps: the vertical axis is the scan index.")
-        pots = [(p.potential.value_V, y, p.potential.flagged) for p, y in zip(series, y_values, strict=True) if p.potential.value_V is not None]
+        pots = [
+            (p.potential.value_V, y, p.potential.flagged)
+            for p, y in zip(series, y_values, strict=True)
+            if p.potential.value_V is not None
+        ]
         flagged = sum(1 for p in series if p.potential.flagged)
         if flagged:
-            notes.append(f"{flagged} potential(s) are interpolated from the cycling data at the scan time (open markers).")
+            notes.append(
+                f"{flagged} potential(s) are interpolated from the cycling data at the scan time (open markers)."
+            )
         voltage = None
         if show_voltage and y_title.startswith("Time"):
             voltage = _voltage_profile(svc, series)
@@ -663,7 +793,9 @@ def _x_axis(scans: list[XrdScan], series: list[Any], x_mode: str, notes: list[st
         xs = [p.potential.value_V if p.potential.value_V is not None else np.nan for p in series]
         miss = sum(1 for v in xs if not np.isfinite(v))
         if miss == len(xs):
-            return "None of the scans has a potential (set it in the scan's properties or link the scan to an experiment)."
+            return (
+                "None of the scans has a potential (set it in the scan's properties or link the scan to an experiment)."
+            )
         if miss:
             notes.append(f"{miss} scan(s) have no potential and are not drawn.")
         if any(p.potential.flagged for p in series):
@@ -737,21 +869,32 @@ def figure_phase_evolution(
                     sticks.append(None)
                     continue
                 try:
-                    sticks.append(svc.stick(rid, scan.wavelength, (float(tt[0]), float(tt[-1])), ref_params(svc, rid, processing)))
+                    sticks.append(
+                        svc.stick(rid, scan.wavelength, (float(tt[0]), float(tt[-1])), ref_params(svc, rid, processing))
+                    )
                 except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the others
                     note = f"{svc.reference_name(rid)}: {exc}"
                     if note not in notes:
                         notes.append(note)
                     sticks.append(None)
             inputs.append(ScanInput(tt, pat.final, pat.corrected, pat.raw, sticks))
-        tracked = track_phases(inputs, names, window_deg, DEFAULT_PEAK_PROMINENCE, DEFAULT_PEAK_MIN_DISTANCE, pk.POISSON_K) if names else []
-        legs = legs_from_potentials([p.potential.value_V if p.potential.value_V is not None else float("nan") for p in series])
+        tracked = (
+            track_phases(inputs, names, window_deg, DEFAULT_PEAK_PROMINENCE, DEFAULT_PEAK_MIN_DISTANCE, pk.POISSON_K)
+            if names
+            else []
+        )
+        legs = legs_from_potentials(
+            [p.potential.value_V if p.potential.value_V is not None else float("nan") for p in series]
+        )
         lines: list[xp.PhaseLine] = []
         for (i, _rid), ps_ in zip(live, tracked, strict=True):
             if not ps_.reflection:
                 notes.append(f"{ps_.name}: no reflection inside the scanned range.")
                 continue
-            areas = [pt.area if pt.status == DETECTED else (0.0 if pt.status == "not_detected" else float("nan")) for pt in ps_.points]
+            areas = [
+                pt.area if pt.status == DETECTED else (0.0 if pt.status == "not_detected" else float("nan"))
+                for pt in ps_.points
+            ]
             errs = [pt.area_err if pt.status == DETECTED else 0.0 for pt in ps_.points]
             ref_val = normalise_reference(areas, normalise)
             if ref_val is not None:
@@ -787,7 +930,9 @@ def figure_peak_track(
     def _do() -> FigureOut:
         scans = [svc.store.require_scan(s) for s in scan_ids]
         if len(scans) < 2:
-            return FigureOut(xp.message_figure("Choose at least two scans to track a reflection."), ["Choose at least two scans."])
+            return FigureOut(
+                xp.message_figure("Choose at least two scans to track a reflection."), ["Choose at least two scans."]
+            )
         track, series = svc.track(scan_ids, center, processing, window_deg, gate_deg, max_gap)
         notes: list[str] = []
         if x_mode == "potential":
@@ -923,20 +1068,37 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
         if a.get("data") == "raw":
             out.append(sect("Pattern", [f"{name_of(sid)} ({sid}): raw counts, no processing"]))
         else:
-            what = f"saved processed pattern “{ver['name']}” ({ver.get('id')}, saved {str(ver.get('created_at') or '')[:19].replace('T', ' ')})" if ver.get("name") else "active processing at the time of the ☆"
-            out.append(sect("Pattern", [f"{name_of(sid)} ({sid}): {what}", *recipe_lines(processing_from_dict(a.get("processing")))]))
+            what = (
+                f"saved processed pattern “{ver['name']}” ({ver.get('id')}, saved {str(ver.get('created_at') or '')[:19].replace('T', ' ')})"
+                if ver.get("name")
+                else "active processing at the time of the ☆"
+            )
+            out.append(
+                sect(
+                    "Pattern",
+                    [f"{name_of(sid)} ({sid}): {what}", *recipe_lines(processing_from_dict(a.get("processing")))],
+                )
+            )
     else:
         labels = {p.split("|")[0]: p for p in a.get("patterns") or []}
         per = a.get("scan_processing") or {}
         raw = set(a.get("raw_scans") or [])
-        groups: dict[tuple[str, tuple[str, ...]], list[str]] = {}  # scans with the same pattern and recipe are listed once
+        groups: dict[
+            tuple[str, tuple[str, ...]], list[str]
+        ] = {}  # scans with the same pattern and recipe are listed once
         for sid in refs:
             parts = labels.get(sid, "").split("|")
             if sid in raw:
                 groups.setdefault(("raw counts", ()), []).append(name_of(sid))
                 continue
-            kind = f"saved pattern “{parts[2]}” ({parts[1]})" if len(parts) == 3 and parts[1] != "raw" else "active processing"
-            groups.setdefault((kind, tuple(recipe_lines(processing_from_dict(per.get(sid) or a.get("processing"))))), []).append(name_of(sid))
+            kind = (
+                f"saved pattern “{parts[2]}” ({parts[1]})"
+                if len(parts) == 3 and parts[1] != "raw"
+                else "active processing"
+            )
+            groups.setdefault(
+                (kind, tuple(recipe_lines(processing_from_dict(per.get(sid) or a.get("processing"))))), []
+            ).append(name_of(sid))
         lines: list[str] = []
         for (kind, recipe), names in groups.items():
             lines.append(f"{', '.join(names)}: {kind}")
@@ -948,7 +1110,19 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
     if "axis" in d:
         shown.append(f"x axis: {d['axis']}")
     shown.append(f"window: {d['window'][0]:g}–{d['window'][1]:g}° 2θ" if d.get("window") else "window: full range")
-    for k in ("offset", "color_scale", "x_mode", "y_mode", "log_y", "show_peaks", "peak_prominence", "peak_min_distance", "peak_poisson_k", "fit_window", "fit_mode"):
+    for k in (
+        "offset",
+        "color_scale",
+        "x_mode",
+        "y_mode",
+        "log_y",
+        "show_peaks",
+        "peak_prominence",
+        "peak_min_distance",
+        "peak_poisson_k",
+        "fit_window",
+        "fit_mode",
+    ):
         if k in d and d[k] not in (None, False):
             shown.append(f"{k}: {d[k]}")
     refnames = [svc.reference_name(r) for r in d.get("references") or []]
@@ -963,7 +1137,11 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
         f"Kabal {prov.get('app_version', '?')}", f"XRD processing engine {prov.get('xrd_processing_version', prov.get('engine_version', '?'))}",
         "file parser " + ", ".join(parsers), f"figure builder {prov.get('figure_builder_revision', '?')}",
     ]))  # fmt: skip
-    return "<div class='kabal-dash-recipe' style='font-size:12px; color:#334155; background:#f8fafc; border:1px solid #e8edf3; border-radius:6px; padding:6px 10px;'>" + "".join(out) + "</div>"
+    return (
+        "<div class='kabal-dash-recipe' style='font-size:12px; color:#334155; background:#f8fafc; border:1px solid #e8edf3; border-radius:6px; padding:6px 10px;'>"
+        + "".join(out)
+        + "</div>"
+    )
 
 
 def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResult) -> None:
@@ -988,8 +1166,17 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     d = spec.display
     win = d.get("window")
     out: FigureOut
-    if spec.kind != "xrd_pattern":  # a comparison: each scan has the processing captured with the panel (older panels: the one shared setting)
-        prm = scan_selection(svc, present, spec.analysis.get("scan_processing"), prm, spec.analysis.get("raw_scans"), d.get("normalise", "scan"))
+    if (
+        spec.kind != "xrd_pattern"
+    ):  # a comparison: each scan has the processing captured with the panel (older panels: the one shared setting)
+        prm = scan_selection(
+            svc,
+            present,
+            spec.analysis.get("scan_processing"),
+            prm,
+            spec.analysis.get("raw_scans"),
+            d.get("normalise", "scan"),
+        )
     if spec.kind == "xrd_pattern":
         if spec.analysis.get("data") == "raw":
             prm = ProcessingParams()  # the Raw choice of the panel: the counts as measured
@@ -1010,22 +1197,57 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     elif spec.kind == "xrd_compare":
         out = figure_compare(svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"])
     elif spec.kind == "xrd_cascade":
-        out = figure_cascade(svc, present, prm, d["axis"], win, d["offset"], d["show_grid"], d.get("references") or [], d.get("measured_mode", "sticks"))
+        out = figure_cascade(
+            svc,
+            present,
+            prm,
+            d["axis"],
+            win,
+            d["offset"],
+            d["show_grid"],
+            d.get("references") or [],
+            d.get("measured_mode", "sticks"),
+        )
     elif spec.kind == "xrd_soc":
-        out = figure_soc(svc, present, prm, d["axis"], win, spec.analysis.get("profile"), d.get("references") or [], d["show_grid"], d.get("measured_mode", "sticks"))
+        out = figure_soc(
+            svc,
+            present,
+            prm,
+            d["axis"],
+            win,
+            spec.analysis.get("profile"),
+            d.get("references") or [],
+            d["show_grid"],
+            d.get("measured_mode", "sticks"),
+        )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"])
     elif spec.kind == "xrd_diff":
         df_ = spec.analysis.get("diff") or {}
-        out = figure_diff(svc, present, prm, df_.get("reference_scan_id"), d["axis"], win, None, d["show_grid"], bool(df_.get("align")), int(df_.get("smooth") or 0))
+        out = figure_diff(
+            svc,
+            present,
+            prm,
+            df_.get("reference_scan_id"),
+            d["axis"],
+            win,
+            None,
+            d["show_grid"],
+            bool(df_.get("align")),
+            int(df_.get("smooth") or 0),
+        )
     elif spec.kind == "xrd_phase_evol":
         e = spec.analysis.get("evolution") or {}
         refs = [r for r in d.get("references") or [] if svc.reference_exists(r)]
-        out = figure_phase_evolution(svc, present, prm, refs, e.get("window_deg", 1.0), e.get("normalise", "max"), d["x_mode"], d["show_grid"])
+        out = figure_phase_evolution(
+            svc, present, prm, refs, e.get("window_deg", 1.0), e.get("normalise", "max"), d["x_mode"], d["show_grid"]
+        )
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])
     else:
         t = spec.analysis["tracking"]
-        out = figure_peak_track(svc, present, prm, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], d["x_mode"], d["show_grid"])
+        out = figure_peak_track(
+            svc, present, prm, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], d["x_mode"], d["show_grid"]
+        )
     result.figure = out.figure
     result.notes += out.notes

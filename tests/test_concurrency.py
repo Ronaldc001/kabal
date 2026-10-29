@@ -67,6 +67,7 @@ def test_concurrent_raw_connection_catalog_manager(tmp_path: Path) -> None:
     db_path = tmp_path / "test_raw_con.duckdb"
     con = duckdb.connect(str(db_path))
     from kabal.storage.schema import init_database_schema
+
     init_database_schema(con)
     catalog = CatalogManager(con)
 

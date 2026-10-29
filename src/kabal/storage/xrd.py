@@ -52,7 +52,9 @@ class FilenameChange:
         def show(v: Any) -> str:
             return "(none)" if v is None else (f"{v:+.3f} V" if self.field == "potential" else str(v))
 
-        return f"{self.scan_name}: {self.field} {show(self.current)} → {show(self.proposed)}" + (" · confirmed value" if self.locked else "")
+        return f"{self.scan_name}: {self.field} {show(self.current)} → {show(self.proposed)}" + (
+            " · confirmed value" if self.locked else ""
+        )
 
 
 class XrdStoreError(ValueError):
@@ -102,7 +104,11 @@ class XrdScan:
     @property
     def wavelength(self) -> Wavelength:
         return Wavelength(
-            self.wavelength_ka1_A, self.wavelength_ka2_A, self.ka2_ka1_ratio, self.wavelength_source, self.ratio_source or "none"
+            self.wavelength_ka1_A,
+            self.wavelength_ka2_A,
+            self.ka2_ka1_ratio,
+            self.wavelength_source,
+            self.ratio_source or "none",
         )
 
     @property
@@ -307,7 +313,9 @@ class XrdStore:
             params.append(experiment_id)
         sql = f"SELECT {_SELECT} FROM xrd_scans" + (" WHERE " + " AND ".join(where) if where else "")
         with self.catalog.lock:
-            rows = self._con.execute(sql + " ORDER BY coalesce(batch, ''), coalesce(acquired_at, ''), name, scan_id", params).fetchall()
+            rows = self._con.execute(
+                sql + " ORDER BY coalesce(batch, ''), coalesce(acquired_at, ''), name, scan_id", params
+            ).fetchall()
         return [_row_to_scan(r) for r in rows]
 
     def find_by_hash(self, file_hash: str) -> list[XrdScan]:
@@ -366,7 +374,9 @@ class XrdStore:
             return self.require_scan(scan_id)
         sets = ", ".join(f"{k} = ?" for k in vals)
         self._tx(
-            lambda: self._con.execute(f"UPDATE xrd_scans SET {sets}, updated_at = ? WHERE scan_id = ?", [*vals.values(), _now(), scan_id])
+            lambda: self._con.execute(
+                f"UPDATE xrd_scans SET {sets}, updated_at = ? WHERE scan_id = ?", [*vals.values(), _now(), scan_id]
+            )
         )
         return self.require_scan(scan_id)
 
@@ -374,9 +384,17 @@ class XrdStore:
         """The user confirms the values read from the file name: they stop being amber (a filename potential becomes the user's)."""
         scan = self.require_scan(scan_id)
         meta = dict(scan.meta)
-        tokens = {k: ({**v, "confirmed": True} if isinstance(v, dict) else v) for k, v in (meta.get("filename_tokens") or {}).items()}
+        tokens = {
+            k: ({**v, "confirmed": True} if isinstance(v, dict) else v)
+            for k, v in (meta.get("filename_tokens") or {}).items()
+        }
         meta["filename_tokens"] = tokens
-        self._tx(lambda: self._con.execute("UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?", [json.dumps(meta, default=str), _now(), scan_id]))
+        self._tx(
+            lambda: self._con.execute(
+                "UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?",
+                [json.dumps(meta, default=str), _now(), scan_id],
+            )
+        )
         if scan.potential_source == "filename":
             return self.update_scan(scan_id, potential_source="user")
         return self.require_scan(scan_id)
@@ -399,13 +417,29 @@ class XrdStore:
                 f = _flags.get(key)
                 return isinstance(f, dict) and not f.get("confirmed", True)
 
-            for field, key, cur, new in (("batch", "batch", scan.batch, tok.batch), ("cell", "cell", scan.sample_name, tok.cell_id)):
+            for field, key, cur, new in (
+                ("batch", "batch", scan.batch, tok.batch),
+                ("cell", "cell", scan.sample_name, tok.cell_id),
+            ):
                 if new is not None and (cur or "").casefold() != new.casefold():
-                    out.append(FilenameChange(scan.scan_id, scan.name, field, cur, new, locked=bool(cur) and not pending(key)))
+                    out.append(
+                        FilenameChange(scan.scan_id, scan.name, field, cur, new, locked=bool(cur) and not pending(key))
+                    )
             cur_e, new_e = scan.potential_V, tok.potential_V
-            differs = (new_e is not None and (cur_e is None or abs(cur_e - new_e) > 1e-9)) or (new_e is None and scan.potential_source == "filename")
+            differs = (new_e is not None and (cur_e is None or abs(cur_e - new_e) > 1e-9)) or (
+                new_e is None and scan.potential_source == "filename"
+            )
             if differs:
-                out.append(FilenameChange(scan.scan_id, scan.name, "potential", cur_e, new_e, locked=cur_e is not None and scan.potential_source in ("user", "cycling")))
+                out.append(
+                    FilenameChange(
+                        scan.scan_id,
+                        scan.name,
+                        "potential",
+                        cur_e,
+                        new_e,
+                        locked=cur_e is not None and scan.potential_source in ("user", "cycling"),
+                    )
+                )
         return out
 
     def apply_filename_changes(self, changes: list[FilenameChange]) -> int:
@@ -418,7 +452,11 @@ class XrdStore:
             elif ch.field == "cell":
                 self.update_scan(ch.scan_id, sample_name=ch.proposed)
             elif ch.field == "potential":
-                self.update_scan(ch.scan_id, potential_V=ch.proposed, potential_source="filename" if ch.proposed is not None else None)
+                self.update_scan(
+                    ch.scan_id,
+                    potential_V=ch.proposed,
+                    potential_source="filename" if ch.proposed is not None else None,
+                )
             else:
                 raise XrdStoreError(f"Unknown file-name field {ch.field!r}.")
             if ch.proposed is not None:
@@ -426,7 +464,12 @@ class XrdStore:
                 tokens = dict(meta.get("filename_tokens") or {})
                 tokens[ch.field] = {"value": ch.proposed, "confirmed": False}
                 meta["filename_tokens"] = tokens
-                self._tx(lambda m=meta, sid=ch.scan_id: self._con.execute("UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?", [json.dumps(m, default=str), _now(), sid]))
+                self._tx(
+                    lambda m=meta, sid=ch.scan_id: self._con.execute(
+                        "UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?",
+                        [json.dumps(m, default=str), _now(), sid],
+                    )
+                )
             applied += 1
         return applied
 
@@ -446,7 +489,15 @@ class XrdStore:
                 self._con.execute(
                     "UPDATE xrd_scans SET radiation = ?, wavelength_ka1_A = ?, wavelength_ka2_A = ?, ka2_ka1_ratio = ?, "
                     "wavelength_source = 'user', ratio_source = ?, updated_at = ? WHERE scan_id = ?",
-                    [wavelength.radiation, wavelength.ka1, wavelength.ka2, ratio, "user" if ratio is not None else "none", now, sid],
+                    [
+                        wavelength.radiation,
+                        wavelength.ka1,
+                        wavelength.ka2,
+                        ratio,
+                        "user" if ratio is not None else "none",
+                        now,
+                        sid,
+                    ],
                 )
 
         self._tx(_do)
@@ -473,18 +524,28 @@ class XrdStore:
         params.validate()
         self._tx(
             lambda: self._con.execute(
-                "UPDATE xrd_scans SET processing_json = ?, updated_at = ? WHERE scan_id = ?", [params.to_json(), _now(), scan_id]
+                "UPDATE xrd_scans SET processing_json = ?, updated_at = ? WHERE scan_id = ?",
+                [params.to_json(), _now(), scan_id],
             )
         )
 
     # ------------------------------------------------------------------------------------------------ pattern versions
 
     def _write_meta(self, scan_id: str, meta: dict[str, Any]) -> None:
-        self._tx(lambda: self._con.execute("UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?", [json.dumps(meta, default=str), _now(), scan_id]))
+        self._tx(
+            lambda: self._con.execute(
+                "UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?",
+                [json.dumps(meta, default=str), _now(), scan_id],
+            )
+        )
 
     def list_versions(self, scan_id: str) -> list[PatternVersion]:
         """The saved processed patterns of a scan (recipe + metadata; the arrays are derived from the raw points on read)."""
-        return [PatternVersion.from_dict(d) for d in (self.require_scan(scan_id).meta.get("pattern_versions") or []) if isinstance(d, dict) and "version_id" in d]
+        return [
+            PatternVersion.from_dict(d)
+            for d in (self.require_scan(scan_id).meta.get("pattern_versions") or [])
+            if isinstance(d, dict) and "version_id" in d
+        ]
 
     def get_version(self, scan_id: str, version_id: str) -> PatternVersion | None:
         return next((v for v in self.list_versions(scan_id) if v.version_id == version_id), None)
@@ -524,7 +585,9 @@ class XrdStore:
         if any(v.name.casefold() == name.casefold() and v.version_id != version_id for v in versions):
             raise XrdStoreError(f"This scan already has a processed pattern called '{name}'.")
         meta = dict(scan.meta)
-        meta["pattern_versions"] = [{**v.to_dict(), "name": name} if v.version_id == version_id else v.to_dict() for v in versions]
+        meta["pattern_versions"] = [
+            {**v.to_dict(), "name": name} if v.version_id == version_id else v.to_dict() for v in versions
+        ]
         self._write_meta(scan_id, meta)
 
     def delete_version(self, scan_id: str, version_id: str) -> bool:
@@ -556,7 +619,11 @@ class XrdStore:
                         [replace(prm, background_scan_id=None).to_json(), _now(), other.scan_id],
                     )
                 vers = other.meta.get("pattern_versions") or []
-                if any(isinstance(v, dict) and ProcessingParams.from_json(v.get("processing")).background_scan_id == scan_id for v in vers):
+                if any(
+                    isinstance(v, dict)
+                    and ProcessingParams.from_json(v.get("processing")).background_scan_id == scan_id
+                    for v in vers
+                ):
                     from dataclasses import replace as _replace
 
                     fixed = [
@@ -577,7 +644,8 @@ class XrdStore:
         scan = self.require_scan(scan_id)
         with self.catalog.lock:
             n, s_tt, s_i, max_i = self._con.execute(
-                "SELECT count(*), sum(two_theta_deg), sum(intensity), max(intensity) FROM xrd_points WHERE scan_id = ?", [scan_id]
+                "SELECT count(*), sum(two_theta_deg), sum(intensity), max(intensity) FROM xrd_points WHERE scan_id = ?",
+                [scan_id],
             ).fetchone()
         raw = f"{scan.file_hash}|{scan.parser_version}|{n}|{s_tt:.9g}|{s_i:.9g}|{max_i:.9g}"
         return hashlib.sha1(raw.encode()).hexdigest()[:16]

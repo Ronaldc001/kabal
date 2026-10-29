@@ -63,7 +63,10 @@ def tot(p: Profiled, pattern: str) -> tuple[float, int]:
 #: stage -> (kind, regex): ``cum`` = cumulative time of the matching function, ``tot`` = summed own time
 STAGES: dict[str, tuple[str, str]] = {
     "catalog.get_timeseries (total)": ("cum", r"storage/catalog\.py:\d+\(get_timeseries\)"),
-    "catalog.get_experiment_timeseries (merge on read, total)": ("cum", r"storage/catalog\.py:\d+\(get_experiment_timeseries\)"),
+    "catalog.get_experiment_timeseries (merge on read, total)": (
+        "cum",
+        r"storage/catalog\.py:\d+\(get_experiment_timeseries\)",
+    ),
     "  segment_timeseries (re-segmentation on merge)": ("cum", r"\(segment_timeseries\)"),
     "  integrate_half_cycle_quantities (derived Q, E)": ("cum", r"\(integrate_half_cycle_quantities\)"),
     "  compute_c_rates (derived C-rate)": ("cum", r"\(compute_c_rates\)"),
@@ -75,7 +78,10 @@ STAGES: dict[str, tuple[str, str]] = {
     "build_efficiency_figure": ("cum", r"\(build_efficiency_figure\)"),
     "build_nyquist_figure": ("cum", r"\(build_nyquist_figure\)"),
     "build_bode_figure": ("cum", r"\(build_bode_figure\)"),
-    "build_drt / evolution figures": ("cum", r"\((build_drt_figure|build_cascade_figure|build_heatmap_figure|build_tracking_figure)\)"),
+    "build_drt / evolution figures": (
+        "cum",
+        r"\((build_drt_figure|build_cascade_figure|build_heatmap_figure|build_tracking_figure)\)",
+    ),
     "Lin-KK on read (points_for_plot)": ("cum", r"\(points_for_plot\)"),
     "experiment_eis_labels": ("cum", r"\(experiment_eis_labels\)"),
     "plotly property validation (go.Figure/Scatter __init__/_validate)": ("tot", r"plotly/(basedatatypes|validators)"),

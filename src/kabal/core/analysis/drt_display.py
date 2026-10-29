@@ -68,8 +68,12 @@ def parse_tau_range(lo_text: str, hi_text: str) -> tuple[float | None, float | N
 
 
 def robust_peak_gamma(
-    tau: np.ndarray, gamma: np.ndarray, f_min_hz: float | None, f_max_hz: float | None,
-    tau_min: float | None = None, tau_max: float | None = None,
+    tau: np.ndarray,
+    gamma: np.ndarray,
+    f_min_hz: float | None,
+    f_max_hz: float | None,
+    tau_min: float | None = None,
+    tau_max: float | None = None,
 ) -> float:
     """Largest gamma of a curve inside the valid band and the τ window (the whole curve when that is empty)."""
     tau = np.asarray(tau, dtype=float)
@@ -90,8 +94,10 @@ class CurveLimits:
 
 
 def cascade_offset(
-    curves: Sequence[tuple[np.ndarray, np.ndarray, CurveLimits]], normalize: bool,
-    tau_min: float | None = None, tau_max: float | None = None,
+    curves: Sequence[tuple[np.ndarray, np.ndarray, CurveLimits]],
+    normalize: bool,
+    tau_min: float | None = None,
+    tau_max: float | None = None,
 ) -> float:
     """Automatic cascade offset: 0.6 x the largest curve maximum, near-limit regions left out.
 
@@ -106,8 +112,11 @@ def cascade_offset(
 
 
 def heatmap_color_limit(
-    curves: Sequence[tuple[np.ndarray, np.ndarray, CurveLimits]], normalize: bool = False,
-    tau_min: float | None = None, tau_max: float | None = None, percentile: float = ROBUST_PERCENTILE,
+    curves: Sequence[tuple[np.ndarray, np.ndarray, CurveLimits]],
+    normalize: bool = False,
+    tau_min: float | None = None,
+    tau_max: float | None = None,
+    percentile: float = ROBUST_PERCENTILE,
 ) -> float:
     """Colour limit (upper end of the scale): the 99th percentile of gamma over all curves, near-limit bands left out.
 
@@ -162,7 +171,9 @@ def scale_z(z: np.ndarray, limit: float, scale: str) -> ScaledZ:
         return ScaledZ(c, 0.0, limit, [f * limit for f in fractions], [_fmt(f * limit) for f in fractions], clipped)
     if scale == "sqrt":
         vals = [f * limit for f in fractions]
-        return ScaledZ(np.sqrt(c), 0.0, math.sqrt(limit), [math.sqrt(v) for v in vals], [_fmt(v) for v in vals], clipped)
+        return ScaledZ(
+            np.sqrt(c), 0.0, math.sqrt(limit), [math.sqrt(v) for v in vals], [_fmt(v) for v in vals], clipped
+        )
     floor = limit * LOG_FLOOR_RATIO
     zl = np.log10(np.maximum(c, floor))
     lo, hi = math.log10(floor), math.log10(limit)

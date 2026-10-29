@@ -49,7 +49,9 @@ def normalise_rows(
     Raises ``ValueError`` for an unknown method (there is no "none") or for ``peak`` without a position.
     """
     if method not in NORMALISATIONS:
-        raise ValueError(f"Choose how to normalise the heatmap: {', '.join(NORMALISATIONS)} (intensities are only comparable once normalised).")
+        raise ValueError(
+            f"Choose how to normalise the heatmap: {', '.join(NORMALISATIONS)} (intensities are only comparable once normalised)."
+        )
     g = np.asarray(grid, dtype=float)
     m = np.asarray(matrix, dtype=float)
     if m.ndim != 2 or m.shape[1] != g.size:

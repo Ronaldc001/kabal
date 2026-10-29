@@ -31,9 +31,7 @@ def test_synthetic_constant_current_integration():
     current_A = np.full_like(time_s, 1.0)
     half_cycles = np.ones(len(time_s), dtype=int)
 
-    cap_Ah, energy_Wh = integrate_half_cycle_quantities(
-        time_s, voltage_V, current_A, half_cycles
-    )
+    cap_Ah, energy_Wh = integrate_half_cycle_quantities(time_s, voltage_V, current_A, half_cycles)
 
     assert pytest.approx(1.0, rel=1e-5) == cap_Ah[-1]
     assert pytest.approx(3.5, rel=1e-5) == energy_Wh[-1]
@@ -46,10 +44,10 @@ def test_synthetic_charge_first_cycling():
     # Pattern: Charge (1h) -> Discharge (1h) -> Charge (1h) -> Discharge (1h)
     time_s = np.arange(0, 400, 10, dtype=float)  # 40 points
     current_A = np.zeros_like(time_s)
-    current_A[0:10] = 0.5     # HC 1: Charge
-    current_A[10:20] = -0.5   # HC 2: Discharge
-    current_A[20:30] = 0.5    # HC 3: Charge
-    current_A[30:40] = -0.5   # HC 4: Discharge
+    current_A[0:10] = 0.5  # HC 1: Charge
+    current_A[10:20] = -0.5  # HC 2: Discharge
+    current_A[20:30] = 0.5  # HC 3: Charge
+    current_A[30:40] = -0.5  # HC 4: Discharge
 
     hcs, dirs, first_dir = compute_half_cycles(time_s, current_A)
     assert first_dir == "charge"
@@ -69,10 +67,10 @@ def test_synthetic_discharge_first_cycling():
     # Pattern: Discharge -> Charge -> Discharge -> Charge
     time_s = np.arange(0, 400, 10, dtype=float)
     current_A = np.zeros_like(time_s)
-    current_A[0:10] = -0.5    # HC 1: Discharge
-    current_A[10:20] = 0.5    # HC 2: Charge
-    current_A[20:30] = -0.5   # HC 3: Discharge
-    current_A[30:40] = 0.5    # HC 4: Charge
+    current_A[0:10] = -0.5  # HC 1: Discharge
+    current_A[10:20] = 0.5  # HC 2: Charge
+    current_A[20:30] = -0.5  # HC 3: Discharge
+    current_A[30:40] = 0.5  # HC 4: Charge
 
     hcs, dirs, first_dir = compute_half_cycles(time_s, current_A)
     assert first_dir == "discharge"
@@ -105,11 +103,13 @@ def test_synthetic_discharge_only_separated_by_time_gap():
     current_A = np.concatenate([i1, i2, i3])
     voltage_V = np.full_like(time_s, 2.0)
 
-    df = pd.DataFrame({
-        TIME_COL: time_s,
-        VOLTAGE_COL: voltage_V,
-        CURRENT_COL: current_A,
-    })
+    df = pd.DataFrame(
+        {
+            TIME_COL: time_s,
+            VOLTAGE_COL: voltage_V,
+            CURRENT_COL: current_A,
+        }
+    )
 
     df_seg, first_dir = segment_timeseries(df)
 
@@ -138,12 +138,14 @@ def test_synthetic_discharge_only_separated_by_step_index():
     step_indices[100:200] = 2
     step_indices[200:300] = 3
 
-    df = pd.DataFrame({
-        TIME_COL: time_s,
-        VOLTAGE_COL: voltage_V,
-        CURRENT_COL: current_A,
-        STEP_INDEX_COL: step_indices,
-    })
+    df = pd.DataFrame(
+        {
+            TIME_COL: time_s,
+            VOLTAGE_COL: voltage_V,
+            CURRENT_COL: current_A,
+            STEP_INDEX_COL: step_indices,
+        }
+    )
 
     df_seg, first_dir = segment_timeseries(df, step_indices=step_indices)
 

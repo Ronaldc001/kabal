@@ -72,14 +72,30 @@ class XrdImportSection:
         self._catalog_getter = catalog_getter
         self.items: list[XrdCandidate] = []
         self._experiments: list[dict[str, Any]] = []
-        self.type_all = pn.widgets.Select(name="Scan type for all XRD files", options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES}, value="ex-situ", width=210, margin=(2, 6), css_classes=["kabal-xrd-import-type"])
+        self.type_all = pn.widgets.Select(
+            name="Scan type for all XRD files",
+            options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES},
+            value="ex-situ",
+            width=210,
+            margin=(2, 6),
+            css_classes=["kabal-xrd-import-type"],
+        )
         self.type_all.param.watch(self._type_for_all, "value")
         self.radiation = pn.widgets.Select(
             name="Radiation for files without a wavelength", options=RADIATION_CHOICES, value=UNKNOWN_RADIATION, width=300, margin=(2, 6),
             css_classes=["kabal-xrd-import-radiation"],
         )  # fmt: skip
-        self.override = pn.widgets.Checkbox(name="Use this radiation for every XRD file (replace the wavelength found in the file)", value=False, margin=(2, 6))
-        self.dupes = pn.widgets.Checkbox(name="Import XRD files that are already in the project", value=False, margin=(2, 6), css_classes=["kabal-xrd-import-dupes"])
+        self.override = pn.widgets.Checkbox(
+            name="Use this radiation for every XRD file (replace the wavelength found in the file)",
+            value=False,
+            margin=(2, 6),
+        )
+        self.dupes = pn.widgets.Checkbox(
+            name="Import XRD files that are already in the project",
+            value=False,
+            margin=(2, 6),
+            css_classes=["kabal-xrd-import-dupes"],
+        )
 
     # ------------------------------------------------------------------------------------------------------ classifying
 
@@ -121,7 +137,10 @@ class XrdImportSection:
     # ---------------------------------------------------------------------------------------------------------- review
 
     def _target_options(self) -> dict[str, str]:
-        opts = {"Auto: the experiment with the same batch and cell": TARGET_AUTO, "Sample-only entry (no electrochemistry)": TARGET_SAMPLE}
+        opts = {
+            "Auto: the experiment with the same batch and cell": TARGET_AUTO,
+            "Sample-only entry (no electrochemistry)": TARGET_SAMPLE,
+        }
         for e in self._experiments:
             opts[f"{format_base_experiment_label(e)} ({e['experiment_id']})"] = str(e["experiment_id"])
         return opts
@@ -148,23 +167,57 @@ class XrdImportSection:
             f"{wl.radiation} Kα1 {wl.ka1:.4f} Å (from file)" if wl.known and wl.ka1 is not None
             else "<span class='kabal-xrd-nowl-flag' style='color:#b91c1c;'>no wavelength in the file: choose the radiation below</span>"
         )  # fmt: skip
-        info = f"{p.n_points} points · 2θ {p.two_theta[0]:.2f}–{p.two_theta[-1]:.2f}° · {p.format} · {rad}" + (f" · {html.escape(p.acquired_at.replace('T', ' '))}" if p.acquired_at else "")
+        info = f"{p.n_points} points · 2θ {p.two_theta[0]:.2f}–{p.two_theta[-1]:.2f}° · {p.format} · {rad}" + (
+            f" · {html.escape(p.acquired_at.replace('T', ' '))}" if p.acquired_at else ""
+        )
         if it.duplicate_of:
             info += f"<br><span style='color:#9a3412;'>Already in the project as {', '.join(it.duplicate_of)} (skipped unless you tick the box below).</span>"
         w = {"margin": (0, 6)}
-        it.name_input = pn.widgets.TextInput(name="Name", value=p.name or it.path.stem, width=260, css_classes=["kabal-xrd-import-name"], **w)
-        it.type_select = pn.widgets.Select(name="Type", options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES}, value=self.type_all.value, width=200, **w)
-        it.target_select = pn.widgets.Select(name="Attach to", options=self._target_options(), value=TARGET_AUTO, width=330, css_classes=["kabal-xrd-import-target"], **w)
-        it.batch_input = pn.widgets.TextInput(name="Batch", value=t.batch or "", width=90, css_classes=["kabal-xrd-import-batch"], **w)
-        it.cell_input = pn.widgets.TextInput(name="Cell", value=t.cell_id or "", width=90, css_classes=["kabal-xrd-import-cell"], **w)
-        it.pot_input = pn.widgets.FloatInput(name="Potential E (V)", value=t.potential_V, step=0.01, width=120, css_classes=["kabal-xrd-import-pot"], **w)
-        it.confirm_chk = pn.widgets.Checkbox(name="Confirm values", value=not it.has_tokens, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-import-confirm"])
-        hint = pn.pane.HTML(self._auto_hint(t.batch or "", t.cell_id or ""), margin=(0, 6), css_classes=["kabal-xrd-import-hint"])
+        it.name_input = pn.widgets.TextInput(
+            name="Name", value=p.name or it.path.stem, width=260, css_classes=["kabal-xrd-import-name"], **w
+        )
+        it.type_select = pn.widgets.Select(
+            name="Type",
+            options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES},
+            value=self.type_all.value,
+            width=200,
+            **w,
+        )
+        it.target_select = pn.widgets.Select(
+            name="Attach to",
+            options=self._target_options(),
+            value=TARGET_AUTO,
+            width=330,
+            css_classes=["kabal-xrd-import-target"],
+            **w,
+        )
+        it.batch_input = pn.widgets.TextInput(
+            name="Batch", value=t.batch or "", width=90, css_classes=["kabal-xrd-import-batch"], **w
+        )
+        it.cell_input = pn.widgets.TextInput(
+            name="Cell", value=t.cell_id or "", width=90, css_classes=["kabal-xrd-import-cell"], **w
+        )
+        it.pot_input = pn.widgets.FloatInput(
+            name="Potential E (V)", value=t.potential_V, step=0.01, width=120, css_classes=["kabal-xrd-import-pot"], **w
+        )
+        it.confirm_chk = pn.widgets.Checkbox(
+            name="Confirm values",
+            value=not it.has_tokens,
+            margin=(22, 6, 0, 6),
+            css_classes=["kabal-xrd-import-confirm"],
+        )
+        hint = pn.pane.HTML(
+            self._auto_hint(t.batch or "", t.cell_id or ""), margin=(0, 6), css_classes=["kabal-xrd-import-hint"]
+        )
         note = pn.pane.HTML(
             "<span class='kabal-status-badge kabal-badge-amber' title='Read from the file name (unconfirmed)'>from filename, unconfirmed</span>" if it.has_tokens else "",
             margin=(22, 6, 0, 6), css_classes=["kabal-xrd-import-amber-note"],
         )  # fmt: skip
-        amber_inputs = [wd for wd, tok in ((it.batch_input, t.batch), (it.cell_input, t.cell_id), (it.pot_input, t.potential_V)) if tok is not None]
+        amber_inputs = [
+            wd
+            for wd, tok in ((it.batch_input, t.batch), (it.cell_input, t.cell_id), (it.pot_input, t.potential_V))
+            if tok is not None
+        ]
 
         def _paint(confirmed: bool) -> None:
             for wd in amber_inputs:
@@ -197,7 +250,11 @@ class XrdImportSection:
         for it in self.items:
             it.row = self._row(it)
         bad = [it for it in self.items if it.parsed is None]
-        msg = f"<span style='color:#9a3412;'>{len(bad)} XRD file(s) cannot be read and will be skipped.</span>" if bad else ""
+        msg = (
+            f"<span style='color:#9a3412;'>{len(bad)} XRD file(s) cannot be read and will be skipped.</span>"
+            if bad
+            else ""
+        )
         n = self.n_ok
         return pn.Card(
             pn.Column(
@@ -224,11 +281,17 @@ class XrdImportSection:
             return None, None
         if choice != TARGET_AUTO:
             return choice, None
-        ids = match_experiments(XrdFilenameTokens(batch=it.batch_input.value.strip() or None, cell_id=it.cell_input.value.strip() or None), experiments)
+        ids = match_experiments(
+            XrdFilenameTokens(batch=it.batch_input.value.strip() or None, cell_id=it.cell_input.value.strip() or None),
+            experiments,
+        )
         if len(ids) == 1:
             return ids[0], None
         if len(ids) > 1:
-            return None, f"{it.path.name}: several experiments share this batch and cell, stored as a sample-only entry (attach it in the scan's properties)."
+            return (
+                None,
+                f"{it.path.name}: several experiments share this batch and cell, stored as a sample-only entry (attach it in the scan's properties).",
+            )
         return None, None
 
     def ingest(self) -> tuple[list[str], list[str], list[str]]:
@@ -237,7 +300,9 @@ class XrdImportSection:
         cat = self._catalog_getter()
         if store is None or cat is None:
             return [], ["Open or create a project first."], []
-        experiments = cat.search_experiments()  # after the electrochemistry import: its new experiments can be matched too
+        experiments = (
+            cat.search_experiments()
+        )  # after the electrochemistry import: its new experiments can be matched too
         fallback = self._fallback_wavelength()
         imported: list[str] = []
         errors: list[str] = []
@@ -260,7 +325,12 @@ class XrdImportSection:
             pot = it.pot_input.value
             t = it.tokens
             flags = {}
-            for key, parsed_value, now in (("batch", t.batch, batch), ("cell", t.cell_id, cell), ("potential", t.potential_V, pot), ("date", t.date, t.date)):
+            for key, parsed_value, now in (
+                ("batch", t.batch, batch),
+                ("cell", t.cell_id, cell),
+                ("potential", t.potential_V, pot),
+                ("date", t.date, t.date),
+            ):
                 if parsed_value is not None and parsed_value == now:
                     flags[key] = {"value": parsed_value, "confirmed": confirmed}
             if flags:
@@ -283,7 +353,9 @@ class XrdImportSection:
             notes.append(f"{skipped} XRD file(s) already in the project (skipped).")
         no_wl = [i for i in imported if not store.require_scan(i).has_wavelength]
         if no_wl:
-            notes.append(f"{len(no_wl)} XRD scan(s) without a wavelength (2θ only): set the radiation in the scan's properties.")
+            notes.append(
+                f"{len(no_wl)} XRD scan(s) without a wavelength (2θ only): set the radiation in the scan's properties."
+            )
         return imported, errors, notes
 
 

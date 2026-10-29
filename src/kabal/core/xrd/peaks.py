@@ -197,8 +197,24 @@ def fit_peaks(
         if n_pts <= n_par:
             for p in group:
                 out.append(
-                    PeakFit(p, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, (lo, hi), n_pts, np.nan, False,
-                            "too few points in the window", g, flags=["too_few_points"])
+                    PeakFit(
+                        p,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        (lo, hi),
+                        n_pts,
+                        np.nan,
+                        False,
+                        "too few points in the window",
+                        g,
+                        flags=["too_few_points"],
+                    )
                 )
             continue
         x, v = tt[sel], yy[sel]
@@ -230,8 +246,26 @@ def fit_peaks(
             res = least_squares(resid, p0, bounds=(lb, ub), x_scale="jac", max_nfev=2000)
         except (ValueError, FloatingPointError) as e:  # pragma: no cover - defensive
             for p in group:
-                out.append(PeakFit(p, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, (lo, hi), n_pts, np.nan,
-                                   False, str(e), g, flags=["fit_failed"]))
+                out.append(
+                    PeakFit(
+                        p,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        np.nan,
+                        (lo, hi),
+                        n_pts,
+                        np.nan,
+                        False,
+                        str(e),
+                        g,
+                        flags=["fit_failed"],
+                    )
+                )
             continue
         dof = n_pts - n_par
         rss = float(np.sum(res.fun**2))
@@ -253,10 +287,23 @@ def fit_peaks(
                 flags.append("low_significance")
             out.append(
                 PeakFit(
-                    float(pos), float(fwhm), float(eta), float(area),
+                    float(pos),
+                    float(fwhm),
+                    float(eta),
+                    float(area),
                     float(pseudo_voigt(np.array([pos]), pos, fwhm, eta, area)[0]),
-                    float(e[0]), float(e[1]), float(e[2]), float(e[3]), (float(lo), float(hi)), n_pts, float(chi2),
-                    bool(res.success), res.message, g, (float(res.x[0]), float(res.x[1])), flags,
+                    float(e[0]),
+                    float(e[1]),
+                    float(e[2]),
+                    float(e[3]),
+                    (float(lo), float(hi)),
+                    n_pts,
+                    float(chi2),
+                    bool(res.success),
+                    res.message,
+                    g,
+                    (float(res.x[0]), float(res.x[1])),
+                    flags,
                 )
             )
     return sorted(out, key=lambda f: f.position)
@@ -289,13 +336,20 @@ def scherrer(
     if k is None or k <= 0:
         raise ValueError("The Scherrer size needs the shape factor K (for example 0.9) chosen by you.")
     if instrumental_fwhm_deg is None or instrumental_fwhm_deg < 0:
-        raise ValueError("The Scherrer size needs the instrumental FWHM (a number, or fit an instrument-standard scan).")
+        raise ValueError(
+            "The Scherrer size needs the instrumental FWHM (a number, or fit an instrument-standard scan)."
+        )
     if not fwhm_deg > 0:
         raise ValueError("The peak FWHM must be positive.")
     diff = fwhm_deg**2 - instrumental_fwhm_deg**2
     if diff <= 0:
-        return ScherrerResult(None, None, k, instrumental_fwhm_deg,
-                              "The peak is not broader than the instrument: no size can be estimated.")
+        return ScherrerResult(
+            None,
+            None,
+            k,
+            instrumental_fwhm_deg,
+            "The peak is not broader than the instrument: no size can be estimated.",
+        )
     beta = float(np.sqrt(diff))
     theta = np.radians(two_theta_deg) / 2.0
     size = k * lam / (np.radians(beta) * np.cos(theta))
@@ -308,7 +362,9 @@ def instrument_fwhm_from_standard(two_theta: np.ndarray, y: np.ndarray, near: fl
     if not cand:
         raise ValueError("No reflection was found in the standard scan.")
     start = min(cand, key=lambda c: abs(c.two_theta - near))
-    fit = fit_peaks(two_theta, y, [start.two_theta], window_deg=window_deg, fwhm_guess=max(start.fwhm_estimate, 0.02))[0]
+    fit = fit_peaks(two_theta, y, [start.two_theta], window_deg=window_deg, fwhm_guess=max(start.fwhm_estimate, 0.02))[
+        0
+    ]
     if not fit.converged or not np.isfinite(fit.fwhm):
         raise ValueError("The reflection of the standard scan could not be fitted.")
     return fit.fwhm

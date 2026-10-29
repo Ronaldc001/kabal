@@ -481,6 +481,7 @@ def identify_and_flag_duplicates(members: list[ExperimentMember]) -> list[Experi
                     queue.append(neighbor)
 
         if len(cluster) > 1:
+
             def sort_key(idx: int) -> tuple[int, int]:
                 m = members[idx]
                 fmt = m.metadata.header_extra.get("format", m.metadata.instrument)
@@ -512,12 +513,12 @@ def parse_datetime_flexible(val: Any) -> datetime | None:
     if not cleaned:
         return None
     patterns = [
-        "%m/%d/%Y %I:%M:%S %p",       # 9/23/2026 5:24:08 PM
-        "%m/%d/%Y %H:%M:%S",          # 09/22/2026 17:36:55
-        "%m/%d/%Y %H:%M:%S.%f",       # 09/22/2026 17:36:55.466
-        "%d/%m/%Y %I:%M:%S %p",       # 24/09/2026 10:15:32 AM
-        "%d/%m/%Y %H:%M:%S",          # 24/09/2026 10:15:32
-        "%d/%m/%Y %H:%M:%S.%f",       # 24/09/2026 10:15:32.123
+        "%m/%d/%Y %I:%M:%S %p",  # 9/23/2026 5:24:08 PM
+        "%m/%d/%Y %H:%M:%S",  # 09/22/2026 17:36:55
+        "%m/%d/%Y %H:%M:%S.%f",  # 09/22/2026 17:36:55.466
+        "%d/%m/%Y %I:%M:%S %p",  # 24/09/2026 10:15:32 AM
+        "%d/%m/%Y %H:%M:%S",  # 24/09/2026 10:15:32
+        "%d/%m/%Y %H:%M:%S.%f",  # 24/09/2026 10:15:32.123
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%d",
@@ -696,6 +697,7 @@ def _aggregate_member_field(
         if is_close:
             return non_null_entries[0][1], "file", False
         else:
+
             def _fmt_unit(v_num: float) -> str:
                 lbl_lower = label.lower()
                 if "mass" in lbl_lower:
@@ -822,23 +824,39 @@ def group_datasets_into_experiments(
         first_fn_meta = extract_filename_metadata(members[0].metadata.source_filename)
         base = first_fn_meta["base_name"]
         batch = next(
-            (extract_filename_metadata(m.metadata.source_filename).get("batch")
-             for m in members if extract_filename_metadata(m.metadata.source_filename).get("batch")),
+            (
+                extract_filename_metadata(m.metadata.source_filename).get("batch")
+                for m in members
+                if extract_filename_metadata(m.metadata.source_filename).get("batch")
+            ),
             None,
         )
         cell = next(
-            (extract_filename_metadata(m.metadata.source_filename).get("cell_id")
-             for m in members if extract_filename_metadata(m.metadata.source_filename).get("cell_id")),
+            (
+                extract_filename_metadata(m.metadata.source_filename).get("cell_id")
+                for m in members
+                if extract_filename_metadata(m.metadata.source_filename).get("cell_id")
+            ),
             None,
         )
         description = next(
-            (extract_filename_metadata(m.metadata.source_filename).get("description")
-             for m in members if extract_filename_metadata(m.metadata.source_filename).get("description")),
+            (
+                extract_filename_metadata(m.metadata.source_filename).get("description")
+                for m in members
+                if extract_filename_metadata(m.metadata.source_filename).get("description")
+            ),
             "",
         )
         channel = next(
-            (m.metadata.header_extra.get("channel") or extract_filename_metadata(m.metadata.source_filename).get("channel")
-             for m in members if (m.metadata.header_extra.get("channel") or extract_filename_metadata(m.metadata.source_filename).get("channel"))),
+            (
+                m.metadata.header_extra.get("channel")
+                or extract_filename_metadata(m.metadata.source_filename).get("channel")
+                for m in members
+                if (
+                    m.metadata.header_extra.get("channel")
+                    or extract_filename_metadata(m.metadata.source_filename).get("channel")
+                )
+            ),
             None,
         )
 
@@ -849,18 +867,12 @@ def group_datasets_into_experiments(
         canonical_members = [m for m in members if not m.is_duplicate]
 
         # Check metadata discrepancies across canonical members
-        masses = [
-            m.metadata.active_mass_g
-            for m in canonical_members
-            if m.metadata.active_mass_g is not None
-        ]
+        masses = [m.metadata.active_mass_g for m in canonical_members if m.metadata.active_mass_g is not None]
         if masses:
             min_m, max_m = min(masses), max(masses)
             if max_m > 0 and ((max_m - min_m) / max_m > 0.001):
                 formatted_masses = ", ".join(f"{m * 1000.0:.3f} mg" for m in set(masses))
-                exp_warnings.append(
-                    f"Members disagree on active mass: {formatted_masses}. Check source files."
-                )
+                exp_warnings.append(f"Members disagree on active mass: {formatted_masses}. Check source files.")
 
         # Check gap threshold across member start datetimes
         member_dts: list[datetime] = []
@@ -906,12 +918,10 @@ def group_datasets_into_experiments(
 
         # Check complementary partners
         has_discharge = any(
-            m.metadata.first_half_cycle == "discharge" and m.technique == "cycling"
-            for m in canonical_members
+            m.metadata.first_half_cycle == "discharge" and m.technique == "cycling" for m in canonical_members
         )
         has_charge = any(
-            m.metadata.first_half_cycle == "charge" and m.technique == "cycling"
-            for m in canonical_members
+            m.metadata.first_half_cycle == "charge" and m.technique == "cycling" for m in canonical_members
         )
         has_comp = bool(has_discharge and has_charge)
 
@@ -957,7 +967,7 @@ def group_datasets_into_experiments(
         if act_mass is not None and char_mass is not None:
             rel_diff = abs(act_mass - char_mass) / max(act_mass, char_mass)
             if rel_diff > 0.001:
-                warn_msg = f"File masses differ: active {act_mass*1000.0:.4g} mg vs characteristic {char_mass*1000.0:.4g} mg"
+                warn_msg = f"File masses differ: active {act_mass * 1000.0:.4g} mg vs characteristic {char_mass * 1000.0:.4g} mg"
                 if warn_msg not in conflict_warnings:
                     conflict_warnings.append(warn_msg)
 
@@ -965,13 +975,20 @@ def group_datasets_into_experiments(
             members, conflict_warnings, lambda md: getattr(md, "composite_mass_g", None), "Composite mass"
         )
         act_frac, _frac_src, _frac_conf = _aggregate_member_field(
-            members, conflict_warnings, lambda md: getattr(md, "active_fraction", None), "Active fraction", default_val=1.0
+            members,
+            conflict_warnings,
+            lambda md: getattr(md, "active_fraction", None),
+            "Active fraction",
+            default_val=1.0,
         )
         area, area_src, area_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "area_cm2", None), "Electrode area"
         )
         theo, theo_src, theo_conf = _aggregate_member_field(
-            members, conflict_warnings, lambda md: getattr(md, "theoretical_capacity_mAh_g", None), "Theoretical capacity"
+            members,
+            conflict_warnings,
+            lambda md: getattr(md, "theoretical_capacity_mAh_g", None),
+            "Theoretical capacity",
         )
         nom, nom_src, nom_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "nominal_capacity_mAh", None), "Nominal capacity"
@@ -1045,8 +1062,7 @@ def merge_experiment_cycling(
     """
     raw_list = experiment if isinstance(experiment, list) else experiment.members
     cycling_members = [
-        m for m in raw_list
-        if not m.is_duplicate and m.technique == "cycling" and m.df is not None and len(m.df) > 0
+        m for m in raw_list if not m.is_duplicate and m.technique == "cycling" and m.df is not None and len(m.df) > 0
     ]
 
     if not cycling_members:
@@ -1190,12 +1206,14 @@ def generate_linking_report(experiment: ExperimentGroup, output_path: str | Path
                 f"**{sb.total_score:.3f}** | {sb.notes or 'OK'} |"
             )
 
-    lines.extend([
-        "",
-        "## 3. Duplicate Representation Resolution",
-        "| Canonical File | Duplicate File | Shared Time Window | Action |",
-        "|---|---|---|---|",
-    ])
+    lines.extend(
+        [
+            "",
+            "## 3. Duplicate Representation Resolution",
+            "| Canonical File | Duplicate File | Shared Time Window | Action |",
+            "|---|---|---|---|",
+        ]
+    )
 
     dups = [m for m in experiment.members if m.is_duplicate]
     if dups:
@@ -1203,7 +1221,7 @@ def generate_linking_report(experiment: ExperimentGroup, output_path: str | Path
             canon = next((m for m in experiment.members if m.dataset_id == d.duplicate_of_id), None)
             canon_name = canon.metadata.source_filename if canon else "Unknown"
             lines.append(
-                f"| `{canon_name}` | `{d.metadata.source_filename}` | {d.t_start_s/3600:.2f}h – {d.t_end_s/3600:.2f}h | Tagged duplicate; excluded from merge |"
+                f"| `{canon_name}` | `{d.metadata.source_filename}` | {d.t_start_s / 3600:.2f}h – {d.t_end_s / 3600:.2f}h | Tagged duplicate; excluded from merge |"
             )
     else:
         lines.append("| None | None | N/A | No duplicate representations detected |")
@@ -1211,17 +1229,19 @@ def generate_linking_report(experiment: ExperimentGroup, output_path: str | Path
     # 4. Merged dataset half-cycles
     if experiment.merged_dataset is not None:
         merged_df, merged_meta = experiment.merged_dataset
-        lines.extend([
-            "",
-            "## 4. Merged Cycling Dataset Half-Cycle Summary",
-            f"- **Merged Dataset ID:** `{merged_meta.dataset_id}`",
-            f"- **First Half-Cycle:** {merged_meta.first_half_cycle.title()}",
-            f"- **Total Rows:** {len(merged_df)}",
-            f"- **Total Cycles:** {int(merged_df[CYCLE_COL].max())}",
-            "",
-            "| Half-Cycle | Direction / Step Type | Cycle | Start Time (h) | End Time (h) | Duration (h) | Capacity (mAh) | C-rate |",
-            "|---|---|---|---|---|---|---|---|",
-        ])
+        lines.extend(
+            [
+                "",
+                "## 4. Merged Cycling Dataset Half-Cycle Summary",
+                f"- **Merged Dataset ID:** `{merged_meta.dataset_id}`",
+                f"- **First Half-Cycle:** {merged_meta.first_half_cycle.title()}",
+                f"- **Total Rows:** {len(merged_df)}",
+                f"- **Total Cycles:** {int(merged_df[CYCLE_COL].max())}",
+                "",
+                "| Half-Cycle | Direction / Step Type | Cycle | Start Time (h) | End Time (h) | Duration (h) | Capacity (mAh) | C-rate |",
+                "|---|---|---|---|---|---|---|---|",
+            ]
+        )
 
         for hc in range(1, int(merged_df[HALF_CYCLE_COL].max()) + 1):
             sub = merged_df[merged_df[HALF_CYCLE_COL] == hc]
@@ -1229,18 +1249,18 @@ def generate_linking_report(experiment: ExperimentGroup, output_path: str | Path
             cyc = int(sub[CYCLE_COL].iloc[0])
             t0 = float(sub[TIME_COL].iloc[0]) / 3600.0
             t1 = float(sub[TIME_COL].iloc[-1]) / 3600.0
-            dur = (t1 - t0)
+            dur = t1 - t0
             cap = float(sub[CAPACITY_COL].max()) * 1e3
             crate = float(sub["c_rate"].iloc[0])
-            lines.append(
-                f"| {hc} | `{st}` | {cyc} | {t0:.2f} | {t1:.2f} | {dur:.2f} | {cap:.5f} | {crate:.4f} |"
-            )
+            lines.append(f"| {hc} | `{st}` | {cyc} | {t0:.2f} | {t1:.2f} | {dur:.2f} | {cap:.5f} | {crate:.4f} |")
 
     # 5. Warnings
-    lines.extend([
-        "",
-        "## 5. Experiment Warnings",
-    ])
+    lines.extend(
+        [
+            "",
+            "## 5. Experiment Warnings",
+        ]
+    )
     if experiment.warnings:
         for w in experiment.warnings:
             lines.append(f"- ⚠️ {w}")

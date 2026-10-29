@@ -173,7 +173,7 @@ def _extract_vmp_settings_from_stream(
         msg = "Structural alignment failed: invalid comments length prefix at offset 7"
         logger.warning(msg)
         return None, [msg]
-    comm_str = raw[8:8 + comm_len].decode("latin-1", errors="replace").strip()
+    comm_str = raw[8 : 8 + comm_len].decode("latin-1", errors="replace").strip()
 
     # 2. Electrode material length prefix at offset 286
     mat_len = raw[286]
@@ -181,7 +181,7 @@ def _extract_vmp_settings_from_stream(
         msg = "Structural alignment failed: invalid material length prefix at offset 286"
         logger.warning(msg)
         return None, [msg]
-    mat_str = raw[287:287 + mat_len].decode("latin-1", errors="replace").strip()
+    mat_str = raw[287 : 287 + mat_len].decode("latin-1", errors="replace").strip()
     if not all(c.isprintable() or c in "\r\n\t " for c in mat_str):
         msg = "Structural alignment failed: non-printable material string at offset 287"
         logger.warning(msg)
@@ -193,7 +193,7 @@ def _extract_vmp_settings_from_stream(
         msg = "Structural alignment failed: invalid reference electrode length prefix at offset 533"
         logger.warning(msg)
         return None, [msg]
-    ref_str = raw[534:534 + ref_len].decode("latin-1", errors="replace").strip()
+    ref_str = raw[534 : 534 + ref_len].decode("latin-1", errors="replace").strip()
     if not all(c.isprintable() or c in "\r\n\t " for c in ref_str):
         msg = "Structural alignment failed: non-printable reference electrode string at offset 534"
         logger.warning(msg)
@@ -542,4 +542,3 @@ def parse_biologic_mpr(
         metadata.eis_spectra = extract_biologic_eis_spectra(rec_data, dataset_id="")
 
     return canonical_df, metadata, warnings
-

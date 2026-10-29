@@ -60,7 +60,9 @@ def test_headless_new_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, c
     app.db.close()
 
 
-def test_headless_open_project_existing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+def test_headless_open_project_existing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
     """Verify Open Project in headless mode displays existing .batdb files in projects/ and opens selection."""
     projects_dir = tmp_path / "workspace_projects"
     projects_dir.mkdir(parents=True, exist_ok=True)
@@ -94,7 +96,9 @@ def test_headless_open_project_existing(tmp_path: Path, monkeypatch: pytest.Monk
     app.db.close()
 
 
-def test_headless_open_project_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+def test_headless_open_project_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
     """Verify Open Project in headless mode allows uploading a .batdb file from user PC."""
     projects_dir = tmp_path / "workspace_projects"
     monkeypatch.setenv("KABAL_PROJECTS_DIR", str(projects_dir))

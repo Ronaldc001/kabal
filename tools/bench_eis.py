@@ -263,14 +263,14 @@ def tau_from_freq(freq: np.ndarray) -> np.ndarray:
 
 def g_i_gaussian(freq_n: float, tau_m: float, epsilon: float) -> float:
     alpha = 2.0 * math.pi * freq_n * tau_m
-    integrand = lambda x: (1.0 / (1.0 + (alpha**2) * math.exp(2.0 * x))) * math.exp(-(epsilon * x) ** 2)
+    integrand = lambda x: (1.0 / (1.0 + (alpha**2) * math.exp(2.0 * x))) * math.exp(-((epsilon * x) ** 2))
     val, _ = integrate.quad(integrand, -20, 20, epsabs=1e-8, epsrel=1e-8)
     return val
 
 
 def g_ii_gaussian(freq_n: float, tau_m: float, epsilon: float) -> float:
     alpha = 2.0 * math.pi * freq_n * tau_m
-    integrand = lambda x: (alpha / (math.exp(-x) + (alpha**2) * math.exp(x))) * math.exp(-(epsilon * x) ** 2)
+    integrand = lambda x: (alpha / (math.exp(-x) + (alpha**2) * math.exp(x))) * math.exp(-((epsilon * x) ** 2))
     val, _ = integrate.quad(integrand, -20, 20, epsabs=1e-8, epsrel=1e-8)
     return val
 

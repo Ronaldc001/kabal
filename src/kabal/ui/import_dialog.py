@@ -162,6 +162,7 @@ class ImportDialog(param.Parameterized):
                 return
 
             import tempfile
+
             temp_dir = Path(tempfile.mkdtemp(prefix="kabal_upload_"))
             saved_paths: list[Path] = []
 
@@ -378,7 +379,8 @@ class ImportDialog(param.Parameterized):
 
             # Mass status (AMBER if unconfirmed)
             canonical_masses = [
-                m.metadata.active_mass_g for m in grp.members
+                m.metadata.active_mass_g
+                for m in grp.members
                 if not m.is_duplicate and m.metadata.active_mass_g is not None and m.metadata.active_mass_g > 0
             ]
             if canonical_masses:
@@ -392,7 +394,11 @@ class ImportDialog(param.Parameterized):
                 mass_badge_html = "<span class='kabal-status-badge kabal-badge-red' title='Missing active mass'>Missing (Required)</span>"
 
             # Description below label
-            desc_html = f"<div style='font-size: 0.85rem; color: #64748b; margin-top: 2px;'>{html.escape(grp.description)}</div>" if grp.description else ""
+            desc_html = (
+                f"<div style='font-size: 0.85rem; color: #64748b; margin-top: 2px;'>{html.escape(grp.description)}</div>"
+                if grp.description
+                else ""
+            )
 
             # Card Header row: title/description on left, mass badge and confidence on right
             card_title_pane = pn.pane.HTML(
@@ -448,10 +454,16 @@ class ImportDialog(param.Parameterized):
                     "background: #e2e8f0; color: #1e293b; padding: 2px 8px; border-radius: 4px; "
                     "font-size: 0.8rem; font-weight: 600; display: inline-block; font-family: monospace;"
                 )
-                step_chips.append(f"<span style='{chip_style}' title='{html.escape(fname)}'>{html.escape(chip_text)}</span>")
+                step_chips.append(
+                    f"<span style='{chip_style}' title='{html.escape(fname)}'>{html.escape(chip_text)}</span>"
+                )
 
             chips_html = " ".join(step_chips)
-            merged_note = "<div style='font-size: 0.8rem; color: #64748b; margin-top: 4px;'>*(Merged cycling dataset will be automatically generated)*</div>" if grp.merged_dataset else ""
+            merged_note = (
+                "<div style='font-size: 0.8rem; color: #64748b; margin-top: 4px;'>*(Merged cycling dataset will be automatically generated)*</div>"
+                if grp.merged_dataset
+                else ""
+            )
             members_summary = pn.pane.HTML(
                 f"<div style='margin-top: 8px;'>"
                 f"<div style='font-size: 0.85rem; font-weight: 600; color: #334155; margin-bottom: 4px;'>Members ({len(grp.members)}):</div>"
@@ -483,34 +495,33 @@ class ImportDialog(param.Parameterized):
 
         # Region 2 Body Content 2: Files (N) collapsed by default with truthful breakdown:
         # "N will import · M raw only (PEIS not yet supported) · K skipped (duplicate / no data) · L loop helpers"
-        batch_dup_ds_ids = {
-            m.dataset_id
-            for g in self._groups
-            for m in g.members
-            if m.is_duplicate
-        }
+        batch_dup_ds_ids = {m.dataset_id for g in self._groups for m in g.members if m.is_duplicate}
         batch_dup_filenames = {
-            p.name for _df, meta, _warns, p in self._parsed_items
-            if meta.dataset_id in batch_dup_ds_ids
+            p.name for _df, meta, _warns, p in self._parsed_items if meta.dataset_id in batch_dup_ds_ids
         }
         failed_filenames = {p.name for p, _ in self._failed_items}
         loop_filenames = {lp.name for lp, _ in self._loop_items}
         undecoded_filenames = {
-            p.name for _df, meta, _warns, p in self._parsed_items
+            p.name
+            for _df, meta, _warns, p in self._parsed_items
             if meta.header_extra and meta.header_extra.get("status") == "undecoded"
         }
         empty_skipped_filenames = {
-            p.name for df, meta, _warns, p in self._parsed_items
+            p.name
+            for df, meta, _warns, p in self._parsed_items
             if len(df) == 0
             and not (meta.header_extra and meta.header_extra.get("status") == "undecoded")
             and self._empty_file_actions.get(p.name, "Skip") == "Skip"
         }
         existing_dup_skipped = {
-            p.name for p in self.candidate_paths
-            if p.name in self._existing_duplicates and self._duplicate_actions.get(p.name, "Skip") != "Use this file as source"
+            p.name
+            for p in self.candidate_paths
+            if p.name in self._existing_duplicates
+            and self._duplicate_actions.get(p.name, "Skip") != "Use this file as source"
         }
         existing_ext_skipped = {
-            p.name for p in self.candidate_paths
+            p.name
+            for p in self.candidate_paths
             if p.name in self._existing_extensions and self._extension_actions.get(p.name, "Update existing") == "Skip"
         }
 
@@ -530,10 +541,12 @@ class ImportDialog(param.Parameterized):
             summary_parts.append(f"{n_xrd} XRD")
         if n_raw_only > 0:
             summary_parts.append(f"{n_raw_only} raw only (undecoded)")
-        summary_parts.extend([
-            f"{n_skipped} skipped (duplicate / no data)",
-            f"{n_loop} loop helpers",
-        ])
+        summary_parts.extend(
+            [
+                f"{n_skipped} skipped (duplicate / no data)",
+                f"{n_loop} loop helpers",
+            ]
+        )
         if n_failed > 0:
             summary_parts.append(f"{n_failed} failed")
         summary_line = " · ".join(summary_parts)
@@ -556,7 +569,7 @@ class ImportDialog(param.Parameterized):
             display_tech = fn_tech.upper() if fn_tech else meta.technique.upper()
             tech_inst = f"{meta.instrument.capitalize()} · {display_tech}"
             is_undecoded = meta.header_extra and meta.header_extra.get("status") == "undecoded"
-            is_empty = (len(df) == 0 and not is_undecoded)
+            is_empty = len(df) == 0 and not is_undecoded
 
             if p.name in self._existing_extensions:
                 ext = self._existing_extensions[p.name]
@@ -581,6 +594,7 @@ class ImportDialog(param.Parameterized):
                 def _make_ext_action_cb(fname=p.name):
                     def _cb(ev: Any) -> None:
                         self._extension_actions[fname] = ev.new
+
                     return _cb
 
                 action_sel.param.watch(_make_ext_action_cb(), "value")
@@ -614,6 +628,7 @@ class ImportDialog(param.Parameterized):
                     def _make_action_cb(fname=p.name):
                         def _cb(ev: Any) -> None:
                             self._duplicate_actions[fname] = ev.new
+
                         return _cb
 
                     action_sel.param.watch(_make_action_cb(), "value")
@@ -656,6 +671,7 @@ class ImportDialog(param.Parameterized):
                     def _cb(ev: Any) -> None:
                         self._empty_file_actions[fname] = ev.new
                         self._render_dialog_contents()
+
                     return _cb
 
                 action_sel.param.watch(_make_empty_cb(), "value")
@@ -722,12 +738,19 @@ class ImportDialog(param.Parameterized):
 
             row = pn.Row(
                 file_col,
-                pn.pane.HTML(f"<span style='font-size: 0.85rem;'>{tech_inst}</span>", styles={"flex": "1.3", "min-width": "0"}),
+                pn.pane.HTML(
+                    f"<span style='font-size: 0.85rem;'>{tech_inst}</span>", styles={"flex": "1.3", "min-width": "0"}
+                ),
                 pn.pane.HTML(tokens_html, styles={"flex": "1.1", "min-width": "0"}),
                 pn.pane.HTML(mass_label, styles={"flex": "1.2", "min-width": "0"}),
                 pn.Column(status_content, styles={"flex": "2.0", "min-width": "0"}),
                 sizing_mode="stretch_width",
-                styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+                styles={
+                    "border-bottom": "1px solid #f1f5f9",
+                    "padding": "6px 0",
+                    "gap": "10px",
+                    "align-items": "center",
+                },
             )
             file_rows.append(row)
 
@@ -752,12 +775,20 @@ class ImportDialog(param.Parameterized):
             )
             row = pn.Row(
                 file_col,
-                pn.pane.HTML("<span style='font-size: 0.85rem;'>BioLogic · LOOP INDEX</span>", styles={"flex": "1.3", "min-width": "0"}),
+                pn.pane.HTML(
+                    "<span style='font-size: 0.85rem;'>BioLogic · LOOP INDEX</span>",
+                    styles={"flex": "1.3", "min-width": "0"},
+                ),
                 pn.pane.HTML(tokens_html, styles={"flex": "1.1", "min-width": "0"}),
                 pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", styles={"flex": "1.2", "min-width": "0"}),
                 pn.Column(pn.pane.HTML(status_html), styles={"flex": "2.0", "min-width": "0"}),
                 sizing_mode="stretch_width",
-                styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+                styles={
+                    "border-bottom": "1px solid #f1f5f9",
+                    "padding": "6px 0",
+                    "gap": "10px",
+                    "align-items": "center",
+                },
             )
             file_rows.append(row)
 
@@ -780,12 +811,20 @@ class ImportDialog(param.Parameterized):
             )
             row = pn.Row(
                 file_col,
-                pn.pane.HTML("<span style='font-size: 0.85rem; color: #ef4444;'>Parse Error</span>", styles={"flex": "1.3", "min-width": "0"}),
+                pn.pane.HTML(
+                    "<span style='font-size: 0.85rem; color: #ef4444;'>Parse Error</span>",
+                    styles={"flex": "1.3", "min-width": "0"},
+                ),
                 pn.pane.HTML(tokens_html, styles={"flex": "1.1", "min-width": "0"}),
                 pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", styles={"flex": "1.2", "min-width": "0"}),
                 pn.Column(pn.pane.HTML(status_html), styles={"flex": "2.0", "min-width": "0"}),
                 sizing_mode="stretch_width",
-                styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+                styles={
+                    "border-bottom": "1px solid #f1f5f9",
+                    "padding": "6px 0",
+                    "gap": "10px",
+                    "align-items": "center",
+                },
             )
             file_rows.append(row)
 
@@ -904,20 +943,15 @@ class ImportDialog(param.Parameterized):
             paths_to_import: list[Path] = []
             upgraded_count = 0
             empty_skipped_filenames = {
-                p.name for df, meta, warns, p in self._parsed_items
+                p.name
+                for df, meta, warns, p in self._parsed_items
                 if len(df) == 0
                 and not (meta.header_extra and meta.header_extra.get("status") == "undecoded")
                 and self._empty_file_actions.get(p.name, "Skip") == "Skip"
             }
-            batch_dup_ds_ids = {
-                m.dataset_id
-                for g in self._groups
-                for m in g.members
-                if m.is_duplicate
-            }
+            batch_dup_ds_ids = {m.dataset_id for g in self._groups for m in g.members if m.is_duplicate}
             batch_dup_filenames = {
-                p.name for df, meta, warns, p in self._parsed_items
-                if meta.dataset_id in batch_dup_ds_ids
+                p.name for df, meta, warns, p in self._parsed_items if meta.dataset_id in batch_dup_ds_ids
             }
             xrd_paths = {it.path for it in self.xrd.items}
             for p in self.candidate_paths:
@@ -952,6 +986,7 @@ class ImportDialog(param.Parameterized):
                 )
             else:
                 from kabal.storage.service import ImportResult
+
                 res = ImportResult()
 
             self.last_xrd_scan_ids = []
@@ -971,15 +1006,25 @@ class ImportDialog(param.Parameterized):
             n_imported = len(res.imported_files)
             n_xrd_imported = len(self.last_xrd_scan_ids)
             n_updated = len(res.updated_files) + upgraded_count
-            n_skipped = len([
-                p for p in self.candidate_paths
-                if p.name in self._existing_duplicates
-                and self._duplicate_actions.get(p.name, "Skip") != "Use this file as source"
-            ]) + len([
-                p for p in self.candidate_paths
-                if p.name in self._existing_extensions
-                and self._extension_actions.get(p.name, "Update existing") == "Skip"
-            ]) + len(res.skipped_files)
+            n_skipped = (
+                len(
+                    [
+                        p
+                        for p in self.candidate_paths
+                        if p.name in self._existing_duplicates
+                        and self._duplicate_actions.get(p.name, "Skip") != "Use this file as source"
+                    ]
+                )
+                + len(
+                    [
+                        p
+                        for p in self.candidate_paths
+                        if p.name in self._existing_extensions
+                        and self._extension_actions.get(p.name, "Update existing") == "Skip"
+                    ]
+                )
+                + len(res.skipped_files)
+            )
 
             if n_updated > 0:
                 summary_toast = f"{n_imported} imported, {n_updated} updated, {n_skipped} skipped as duplicates"
@@ -1024,9 +1069,11 @@ class ImportDialog(param.Parameterized):
 
     def _update_progress(self, val: int, text: str) -> None:
         """Safely schedule UI progress updates on Panel main thread."""
+
         def cb() -> None:
             self._progress_bar.value = val
             self._status_text.object = f"*{text}*"
+
         pn.state.execute(cb)
 
     def _finish_modal(self) -> None:

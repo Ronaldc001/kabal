@@ -38,7 +38,9 @@ def _parsed(filename: str, seed: int) -> ParsedScan:
 
 
 def test_reread_proposes_the_corrected_potential_and_applies_it_as_unconfirmed(store: XrdStore) -> None:
-    scan = store.add_scan(_parsed("2026_10_13_RC-B21_Dischargeat_-0p13V.xy", 1), potential_V=0.13)  # stored with the old (wrong) sign
+    scan = store.add_scan(
+        _parsed("2026_10_13_RC-B21_Dischargeat_-0p13V.xy", 1), potential_V=0.13
+    )  # stored with the old (wrong) sign
     store.update_scan(scan.scan_id, potential_source="filename")
     changes = store.filename_changes([scan.scan_id])
     by_field = {c.field: c for c in changes}
@@ -52,7 +54,9 @@ def test_reread_proposes_the_corrected_potential_and_applies_it_as_unconfirmed(s
 
 
 def test_reread_never_treats_a_user_confirmed_value_as_free_to_overwrite(store: XrdStore) -> None:
-    scan = store.add_scan(_parsed("2026_10_13_RC-B21_at_-0p13V.xy", 2), potential_V=0.5, batch="B24")  # typed by the user
+    scan = store.add_scan(
+        _parsed("2026_10_13_RC-B21_at_-0p13V.xy", 2), potential_V=0.5, batch="B24"
+    )  # typed by the user
     changes = {c.field: c for c in store.filename_changes()}
     assert changes["potential"].locked and changes["batch"].locked
     # nothing is written by listing the changes
@@ -68,7 +72,9 @@ def test_heatmap_and_operando_y_range_follow_the_scans_not_the_cycling_window() 
     fig = xp.build_potential_heatmap_figure(grid, matrix, pots)
     lo, hi = fig.layout.yaxis.range
     assert -0.6 < lo <= -0.4 and 1.6 <= hi < 1.8, (lo, hi)  # data min / max plus a small pad
-    op = xp.build_operando_figure(grid, matrix, [1.0, 2.0, 5.0], "Time (h)", voltage=(np.array([2.0, 3.0]), np.array([0.0, 9.0])))
+    op = xp.build_operando_figure(
+        grid, matrix, [1.0, 2.0, 5.0], "Time (h)", voltage=(np.array([2.0, 3.0]), np.array([0.0, 9.0]))
+    )
     lo, hi = op.layout.yaxis.range
     assert 0.5 < lo <= 1.0 and 5.0 <= hi < 5.5, (lo, hi)
     assert xp.data_y_range([]) is None and xp.data_y_range([2.0]) == [1.95, 2.05]
@@ -92,5 +98,7 @@ def test_pattern_versions_are_saved_renamed_deleted_and_keep_their_recipe(store:
     assert [v.name for v in store.list_versions(scan.scan_id)] == ["SNIP 40, smoothed", "Plain"]
     assert store.delete_version(scan.scan_id, "V1") and not store.delete_version(scan.scan_id, "V1")
     assert store.save_version(scan.scan_id, "New", prm).version_id == "V1"  # the freed id is reused
-    assert any("SNIP, 40 iterations" in ln for ln in recipe_lines(prm)) and any("Savitzky" in ln for ln in recipe_lines(prm))
+    assert any("SNIP, 40 iterations" in ln for ln in recipe_lines(prm)) and any(
+        "Savitzky" in ln for ln in recipe_lines(prm)
+    )
     assert store.require_scan(scan.scan_id).processing == ProcessingParams()  # the active processing is untouched

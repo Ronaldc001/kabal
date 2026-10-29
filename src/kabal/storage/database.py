@@ -172,7 +172,10 @@ class ProjectDatabase:
             con = duckdb.connect(str(path))
         except Exception as e:
             msg = str(e).lower()
-            if any(k in msg for k in ["lock", "conflict", "used by another process", "already open", "cannot access the file"]):
+            if any(
+                k in msg
+                for k in ["lock", "conflict", "used by another process", "already open", "cannot access the file"]
+            ):
                 raise ProjectLockedError(
                     "This project is already open in another window or is locked by another program (e.g. sync)."
                 ) from e
@@ -212,7 +215,10 @@ class ProjectDatabase:
             con = duckdb.connect(str(path), read_only=read_only)
         except Exception as e:
             msg = str(e).lower()
-            if any(k in msg for k in ["lock", "conflict", "used by another process", "already open", "cannot access the file"]):
+            if any(
+                k in msg
+                for k in ["lock", "conflict", "used by another process", "already open", "cannot access the file"]
+            ):
                 raise ProjectLockedError(
                     "This project is already open in another window or is locked by another program (e.g. sync)."
                 ) from e
@@ -265,9 +271,7 @@ class ProjectDatabase:
             new_ver = migrate_database(con)
             if current_db_ver < new_ver:
                 bak_name = backup_file.name if backup_file else f"{path.stem}.v{current_db_ver}.bak.batdb"
-                migration_msg = (
-                    f"Project migrated to schema v{new_ver}. Backup saved as '{bak_name}'."
-                )
+                migration_msg = f"Project migrated to schema v{new_ver}. Backup saved as '{bak_name}'."
                 logger.info(migration_msg)
         except Exception as e:
             con.close()
@@ -431,7 +435,7 @@ class ProjectDatabase:
 
             # 4. Restore sequence tracking: update next_experiment_seq in app_meta to max(EXP-####) + 1
             max_row = con.execute(
-                f'SELECT experiment_id FROM "{orig_db}".experiments WHERE experiment_id LIKE \'EXP-%\' ORDER BY experiment_id DESC LIMIT 1'
+                f"SELECT experiment_id FROM \"{orig_db}\".experiments WHERE experiment_id LIKE 'EXP-%' ORDER BY experiment_id DESC LIMIT 1"
             ).fetchone()
             max_seq = 1
             if max_row and max_row[0]:
@@ -495,9 +499,7 @@ class ProjectDatabase:
         if not missing_pk_tables:
             return con, None, None
 
-        logger.warning(
-            "Database %s has missing constraints on tables: %s", path.name, ", ".join(missing_pk_tables)
-        )
+        logger.warning("Database %s has missing constraints on tables: %s", path.name, ", ".join(missing_pk_tables))
 
         # Check PK duplicates
         has_duplicates = False
@@ -626,21 +628,15 @@ class ProjectDatabase:
 
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         """Retrieve a string metadata value from app_meta."""
-        row = self.connection.execute(
-            "SELECT value FROM app_meta WHERE key = ?", [key]
-        ).fetchone()
+        row = self.connection.execute("SELECT value FROM app_meta WHERE key = ?", [key]).fetchone()
         return row[0] if row else default
 
     def set_meta(self, key: str, value: str) -> None:
         """Set a metadata key-value pair in app_meta and bump updated_at."""
         now_iso = datetime.now(UTC).isoformat()
         with self._lock:
-            self.connection.execute(
-                "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value]
-            )
-            self.connection.execute(
-                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('updated_at', ?)", [now_iso]
-            )
+            self.connection.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value])
+            self.connection.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('updated_at', ?)", [now_iso])
 
     def __enter__(self) -> Self:
         return self
@@ -652,4 +648,3 @@ class ProjectDatabase:
         exc_tb: TracebackType | None,
     ) -> None:
         self.close()
-

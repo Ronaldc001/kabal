@@ -88,7 +88,9 @@ def _parse_programmed_steps(header_lines: list[str]) -> dict[int, dict[str, Any]
             ctrl_type = table.get("ctrl_type", [""] * num_cols)[c] if c < len(table.get("ctrl_type", [])) else ""
             apply_val = apply_vals[c] if c < len(apply_vals) else ""
             ctrl_val_str = table.get("ctrl1_val", [""] * num_cols)[c] if c < len(table.get("ctrl1_val", [])) else ""
-            ctrl_val_unit = table.get("ctrl1_val_unit", [""] * num_cols)[c] if c < len(table.get("ctrl1_val_unit", [])) else ""
+            ctrl_val_unit = (
+                table.get("ctrl1_val_unit", [""] * num_cols)[c] if c < len(table.get("ctrl1_val_unit", [])) else ""
+            )
 
             is_c_rate = "C" in apply_val
             current_mode = "c_rate" if is_c_rate else "manual"
@@ -320,6 +322,7 @@ def parse_biologic_mpt(
     if instrument_capacity_Ah is not None:
         if used_cumulative_cap:
             from kabal.core.model import HALF_CYCLE_COL
+
             for hc in range(1, canonical_df[HALF_CYCLE_COL].max() + 1):
                 idx = canonical_df[canonical_df[HALF_CYCLE_COL] == hc].index
                 if len(idx) > 0:

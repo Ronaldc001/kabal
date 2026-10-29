@@ -50,4 +50,3 @@ __all__ = [
     "run_kk",
     "trim_initial_ir_jump",
 ]
-

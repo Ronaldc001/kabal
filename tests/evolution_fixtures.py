@@ -26,7 +26,9 @@ def _z(r0: float, r1: float, tau1: float, r2: float, tau2: float) -> np.ndarray:
     return r0 + r1 / (1 + 1j * w * tau1) + r2 / (1 + 1j * w * tau2)
 
 
-def create_evolution_experiment(catalog: CatalogManager, exp_id: str, name: str, drift: float = 0.08, r_scale: float = 1.0) -> list[EISSpectrum]:
+def create_evolution_experiment(
+    catalog: CatalogManager, exp_id: str, name: str, drift: float = 0.08, r_scale: float = 1.0
+) -> list[EISSpectrum]:
     """Register the experiment (cycling dataset with timeseries + PEIS dataset with 7 spectra)."""
     cyc_id, eis_id = f"cyc_{exp_id}", f"eis_{exp_id}"
     for ds_id, tech in ((cyc_id, "cycling"), (eis_id, "peis")):
@@ -38,7 +40,12 @@ def create_evolution_experiment(catalog: CatalogManager, exp_id: str, name: str,
             [ds_id, name, f"{name}_{tech}.mpr", tech],
         )
     catalog.create_experiment(
-        experiment_id=exp_id, name=name, area_cm2=1.5, area_confirmed=True, active_mass_g=0.005, active_mass_confirmed=True
+        experiment_id=exp_id,
+        name=name,
+        area_cm2=1.5,
+        area_confirmed=True,
+        active_mass_g=0.005,
+        active_mass_confirmed=True,
     )
     catalog.link_dataset_to_experiment(exp_id, cyc_id, sequence_order=1)
     catalog.link_dataset_to_experiment(exp_id, eis_id, sequence_order=2)

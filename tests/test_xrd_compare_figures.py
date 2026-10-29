@@ -24,9 +24,19 @@ POTENTIALS = [3.0, 3.5, 4.0]
 
 
 def _scan(name: str, pos: float, seed: int) -> ParsedScan:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
-    return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=CU, format="ascii", source_filename=f"{name}.xy", file_hash=f"h{seed}")
+    return ParsedScan(
+        name=name,
+        two_theta=x,
+        intensity=counts,
+        wavelength=CU,
+        format="ascii",
+        source_filename=f"{name}.xy",
+        file_hash=f"h{seed}",
+    )
 
 
 @pytest.fixture
@@ -43,8 +53,17 @@ def project(tmp_path: Path):
     cat.store_timeseries(
         "cyc1",
         pd.DataFrame(
-            {"time_s": t, "voltage_V": 3.0 + t / 7200.0, "current_A": 1e-3, "capacity_Ah": 1e-3 * t / 3600.0, "step_index": 1,
-             "step_type": "cc_charge", "half_cycle": 1, "cycle": 1, "temperature_C": 25.0}
+            {
+                "time_s": t,
+                "voltage_V": 3.0 + t / 7200.0,
+                "current_A": 1e-3,
+                "capacity_Ah": 1e-3 * t / 3600.0,
+                "step_index": 1,
+                "step_type": "cc_charge",
+                "half_cycle": 1,
+                "cycle": 1,
+                "temperature_C": 25.0,
+            }
         ),
     )
     svc = XrdService(cat)
@@ -53,7 +72,9 @@ def project(tmp_path: Path):
         s = svc.store.add_scan(_scan(f"scan{i + 1}", pos, i + 1), experiment_id="EXP-0001", potential_V=e)
         ids.append(s.scan_id)
     text = "d,I\n3.1356,100\n1.9201,55\n"
-    ref = svc.store.add_reference("Si list", "peaklist", text, "si.csv", hashlib.sha256(text.encode()).hexdigest()).ref_id
+    ref = svc.store.add_reference(
+        "Si list", "peaklist", text, "si.csv", hashlib.sha256(text.encode()).hexdigest()
+    ).ref_id
     yield db, cat, svc, ids, ref
     db.close()
 
@@ -71,7 +92,9 @@ def test_cascade_draws_reference_sticks_below_the_patterns_in_the_phase_colour(p
     ys = [v for v in stick.y if v is not None]
     pattern_floor = min(float(np.min(tr.y)) for tr in out.figure.data[:3])
     assert max(ys) < pattern_floor  # the whole band is under the lowest pattern
-    assert any(a.text == "Si list" and a.xref == "paper" and a.x > 1.0 for a in out.figure.layout.annotations)  # the label is outside the plot
+    assert any(
+        a.text == "Si list" and a.xref == "paper" and a.x > 1.0 for a in out.figure.layout.annotations
+    )  # the label is outside the plot
     # a missing library entry is a note, not an error
     gone = xr.figure_cascade(svc, ids, ProcessingParams(), "2theta", references=["REF-gone"])
     assert any("no longer in the library" in n for n in gone.notes) and len(gone.figure.data) == 3
@@ -100,14 +123,18 @@ def test_state_of_charge_markers_sit_at_the_potential_of_each_scan_aligned_with_
 def test_state_of_charge_without_a_profile_and_with_missing_potentials(project) -> None:
     _db, _cat, svc, ids, _ref = project
     no_profile = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, None)
-    assert any("No voltage profile chosen" in n for n in no_profile.notes) and not any(t.name == "scan potentials" for t in no_profile.figure.data)
+    assert any("No voltage profile chosen" in n for n in no_profile.notes) and not any(
+        t.name == "scan potentials" for t in no_profile.figure.data
+    )
     svc.store.update_scan(ids[1], potential_V=None)
     out = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, PROFILE)
     assert any("scan2: no potential" in n for n in out.notes)
     assert len(next(t for t in out.figure.data if t.name == "scan potentials").y) == 2
     wrong_cycle = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, {**PROFILE, "cycle": 9})
     assert any("cycle 9" in n for n in wrong_cycle.notes)
-    outside = xr.figure_soc(svc, ids, ProcessingParams(normalise="max"), "2theta", None, {**PROFILE, "direction": "discharge"})
+    outside = xr.figure_soc(
+        svc, ids, ProcessingParams(normalise="max"), "2theta", None, {**PROFILE, "direction": "discharge"}
+    )
     assert any("no discharge data" in n for n in outside.notes)
 
 
@@ -124,7 +151,9 @@ def test_heatmap_requires_a_normalisation_and_says_intensities_are_relative(proj
     hm = out.figure.data[0]
     assert type(hm).__name__ == "Heatmap" and list(hm.y) == pytest.approx(POTENTIALS) and np.asarray(hm.z).shape[0] == 3
     assert any("Intensities are relative" in n for n in out.notes)
-    assert any("Intensities are relative" in a.text for a in out.figure.layout.annotations)  # visible in the figure itself
+    assert any(
+        "Intensities are relative" in a.text for a in out.figure.layout.annotations
+    )  # visible in the figure itself
     assert "relative intensity" in hm.colorbar.title.text
     # rows are normalised to equal area (to within the sqrt colour transform): compare the linear one
     lin = xr.figure_heatmap(svc, ids, ProcessingParams(), None, {"normalise": "area"}, color_scale="linear")
@@ -142,15 +171,26 @@ def test_heatmap_leaves_out_scans_without_potential(project) -> None:
     _db, _cat, svc, ids, _ref = project
     svc.store.update_scan(ids[0], potential_V=None)
     out = xr.figure_heatmap(svc, ids, ProcessingParams(), None, {"normalise": "max"})
-    assert list(out.figure.data[0].y) == pytest.approx(POTENTIALS[1:]) and any("scan1: no potential" in n for n in out.notes)
+    assert list(out.figure.data[0].y) == pytest.approx(POTENTIALS[1:]) and any(
+        "scan1: no potential" in n for n in out.notes
+    )
 
 
 def test_dashboard_round_trip_of_the_new_kinds(project) -> None:
     _db, cat, svc, ids, ref = project
     store = DashboardStore(cat)
     d = store.create_dashboard("XRD vs SOC")
-    soc = xr.make_spec(svc, "xrd_soc", ids, ProcessingParams(normalise="max"), {"references": [ref]}, {"profile": PROFILE})
-    heat = xr.make_spec(svc, "xrd_heatmap", ids, ProcessingParams(), {"color_scale": "linear"}, {"heatmap": {"normalise": "peak", "ref_two_theta": 47.3, "range": None}})
+    soc = xr.make_spec(
+        svc, "xrd_soc", ids, ProcessingParams(normalise="max"), {"references": [ref]}, {"profile": PROFILE}
+    )
+    heat = xr.make_spec(
+        svc,
+        "xrd_heatmap",
+        ids,
+        ProcessingParams(),
+        {"color_scale": "linear"},
+        {"heatmap": {"normalise": "peak", "ref_two_theta": 47.3, "range": None}},
+    )
     casc = xr.make_spec(svc, "xrd_cascade", ids, ProcessingParams(normalise="max"), {"references": [ref]})
     for spec in (soc, heat, casc):
         store.add_panel(d.dashboard_id, spec, w=2, h=1)
@@ -182,8 +222,12 @@ def test_scan_selection_uses_the_panel_then_the_stored_then_the_fallback_process
     fallback = ProcessingParams(baseline="poly")
     panel = {ids[1]: xr.processing_to_dict(ProcessingParams(baseline="arpls"))}
     live = xr.scan_selection(svc, ids, None, fallback, [ids[2]], "scan", from_stored=True)
-    assert live[ids[0]] == stored and live[ids[1]] == ProcessingParams() and live[ids[2]] == ProcessingParams()  # raw: as measured
-    old = xr.scan_selection(svc, ids, None, fallback, None, "scan")  # a spec made before Phase 11c: one setting for every scan
+    assert (
+        live[ids[0]] == stored and live[ids[1]] == ProcessingParams() and live[ids[2]] == ProcessingParams()
+    )  # raw: as measured
+    old = xr.scan_selection(
+        svc, ids, None, fallback, None, "scan"
+    )  # a spec made before Phase 11c: one setting for every scan
     assert all(v == fallback for v in old.values())
     cap = xr.scan_selection(svc, ids, panel, fallback, None, "scan")
     assert cap[ids[1]].baseline == "arpls" and cap[ids[0]] == fallback
@@ -193,18 +237,31 @@ def test_scan_selection_uses_the_panel_then_the_stored_then_the_fallback_process
 
 def test_difference_of_a_scan_with_itself_is_zero_and_of_a_shifted_one_is_the_shift(project) -> None:
     _db, _cat, svc, ids, _ref = project
-    out = xr.figure_diff(svc, [ids[0], ids[1]], {ids[0]: ProcessingParams(), ids[1]: ProcessingParams()}, ids[0], "2theta", None, None, False)
+    out = xr.figure_diff(
+        svc,
+        [ids[0], ids[1]],
+        {ids[0]: ProcessingParams(), ids[1]: ProcessingParams()},
+        ids[0],
+        "2theta",
+        None,
+        None,
+        False,
+    )
     # one stacked pair per scan: the reference and the scan overlaid on top, their difference below
     assert [t.name for t in out.figure.data] == ["scan1", "scan2", "scan2 − scan1"]
     y = np.asarray(out.figure.data[2].y, dtype=float)
-    assert np.isfinite(y).all() and np.abs(y).max() > 0.01  # two different patterns do differ (put on one scale: relative units)
+    assert (
+        np.isfinite(y).all() and np.abs(y).max() > 0.01
+    )  # two different patterns do differ (put on one scale: relative units)
     # the reference itself is never drawn; a scan against itself (listed twice) leaves nothing to draw
     only = xr.figure_diff(svc, [ids[0]], ProcessingParams(), ids[0])
     assert "at least one scan besides" in only.notes[0]
     none = xr.figure_diff(svc, [ids[0], ids[1]], ProcessingParams(), None)
     assert "Choose the reference scan" in none.notes[0]
     # same data on both sides: exactly zero
-    svc.store.add_scan(_scan("scan1b", 28.40, 1), experiment_id="EXP-0001", potential_V=3.1)  # same seed and position as scan1
+    svc.store.add_scan(
+        _scan("scan1b", 28.40, 1), experiment_id="EXP-0001", potential_V=3.1
+    )  # same seed and position as scan1
     twin = next(s.scan_id for s in svc.store.list_scans() if s.name == "scan1b")
     z = xr.figure_diff(svc, [ids[0], twin], ProcessingParams(), ids[0])
     assert np.allclose(np.asarray(z.figure.data[2].y, dtype=float), 0.0)
@@ -213,8 +270,12 @@ def test_difference_of_a_scan_with_itself_is_zero_and_of_a_shifted_one_is_the_sh
 def test_difference_aligns_a_shifted_scan_warns_about_a_different_sample_and_smooths(project) -> None:
     _db, _cat, svc, ids, _ref = project
     # scan1 (28.40) and scan3 (28.70) differ by a peak shift: aligned, the main peak no longer leaves a derivative-shaped residual
-    plain = xr.figure_diff(svc, [ids[0], ids[2]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False)
-    aligned = xr.figure_diff(svc, [ids[0], ids[2]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False, True, 0)
+    plain = xr.figure_diff(
+        svc, [ids[0], ids[2]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False
+    )
+    aligned = xr.figure_diff(
+        svc, [ids[0], ids[2]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False, True, 0
+    )
     d_plain, d_aligned = (np.nanmax(np.abs(np.asarray(o.figure.data[2].y, dtype=float))) for o in (plain, aligned))
     assert d_aligned < 0.6 * d_plain
     assert any("Δ2θ = " in (a.text or "") for a in aligned.figure.layout.annotations)  # the shift is part of the label
@@ -226,9 +287,13 @@ def test_difference_aligns_a_shifted_scan_warns_about_a_different_sample_and_smo
     warn = xr.figure_diff(svc, [ids[0], other], ProcessingParams(normalise="max"), ids[0])
     assert any("different samples" in n for n in warn.notes)
     # smoothing touches the difference only
-    smooth = xr.figure_diff(svc, [ids[0], ids[1]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False, False, 21)
+    smooth = xr.figure_diff(
+        svc, [ids[0], ids[1]], ProcessingParams(normalise="max"), ids[0], "2theta", None, None, False, False, 21
+    )
     raw = xr.figure_diff(svc, [ids[0], ids[1]], ProcessingParams(normalise="max"), ids[0])
-    assert np.nanstd(np.diff(np.asarray(smooth.figure.data[2].y, dtype=float))) < np.nanstd(np.diff(np.asarray(raw.figure.data[2].y, dtype=float)))
+    assert np.nanstd(np.diff(np.asarray(smooth.figure.data[2].y, dtype=float))) < np.nanstd(
+        np.diff(np.asarray(raw.figure.data[2].y, dtype=float))
+    )
     assert list(smooth.figure.data[1].y) == list(raw.figure.data[1].y)
     # layout: per scan an overlay row and a difference row with the zero line, the difference rows share one symmetric scale
     assert len(raw.figure.layout.shapes) >= 1 and any(s.y0 == 0 and s.y1 == 0 for s in raw.figure.layout.shapes)
@@ -244,9 +309,13 @@ def test_the_heatmap_rows_follow_the_potential_not_the_order_of_the_scans(projec
 
 def test_reflection_tracking_is_joined_in_the_order_of_the_potential(project) -> None:
     _db, _cat, svc, ids, _ref = project
-    out = xr.figure_peak_track(svc, list(reversed(ids)), ProcessingParams(baseline="snip"), 28.55, 1.0, 0.3, 2, "potential")
+    out = xr.figure_peak_track(
+        svc, list(reversed(ids)), ProcessingParams(baseline="snip"), 28.55, 1.0, 0.3, 2, "potential"
+    )
     assert list(out.figure.data[0].x) == pytest.approx(sorted(POTENTIALS))
-    assert [t.name for t in out.figure.data][:2] == ["Position 2θ (°)", "d (Å)"] and len(out.figure.data) == 4  # position, d, FWHM, area
+    assert [t.name for t in out.figure.data][:2] == ["Position 2θ (°)", "d (Å)"] and len(
+        out.figure.data
+    ) == 4  # position, d, FWHM, area
 
 
 def test_a_comparison_spec_keeps_the_processing_of_each_scan_and_validates_the_map(project) -> None:

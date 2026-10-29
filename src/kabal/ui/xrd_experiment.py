@@ -67,7 +67,9 @@ class XrdSection:
             "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>X-ray diffraction (XRD)</h2>",
             align="center", margin=0, css_classes=["kabal-plot-card-title", "kabal-xrd-card-title"],
         )  # fmt: skip
-        self.scan_select = pn.widgets.Select(name="", options={}, width=250, margin=(0, 6, 0, 0), css_classes=["kabal-xrd-card-scan"], visible=False)
+        self.scan_select = pn.widgets.Select(
+            name="", options={}, width=250, margin=(0, 6, 0, 0), css_classes=["kabal-xrd-card-scan"], visible=False
+        )
         self.scan_select.param.watch(self._card_scan_changed, "value")
         self.card_star = StarButton(self._card_spec, ctx.get_hooks)
         self.expand_btn = pn.widgets.Button(
@@ -76,7 +78,9 @@ class XrdSection:
             align="center", margin=0,
         )  # fmt: skip
         self.expand_btn.on_click(lambda _e: self.open_workspace())
-        self.info = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-xrd-card-info"], sizing_mode="stretch_width")
+        self.info = pn.pane.HTML(
+            "", margin=(0, 0, 4, 0), css_classes=["kabal-xrd-card-info"], sizing_mode="stretch_width"
+        )
         self.card_plot = pn.pane.Plotly(
             None, sizing_mode="stretch_width", height=CARD_HEIGHT, margin=0, css_classes=["kabal-xrd-card-plot"],
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
@@ -94,11 +98,15 @@ class XrdSection:
 
         # ---- workspace
         self.scan_view = XrdScanView(ctx, star_in_toolbar=False)
-        self.chrome = ExpandedChrome(on_close=on_close, star=self.scan_view.star, get_edit_hooks=get_edit_hooks, title="XRD workspace")
+        self.chrome = ExpandedChrome(
+            on_close=on_close, star=self.scan_view.star, get_edit_hooks=get_edit_hooks, title="XRD workspace"
+        )
         self.bridge = _bridge()
         self.bridge.param.watch(lambda _e: self._on_close(), "close_trigger")
         # B1: the scan selector sits at the top of the workspace (when the experiment has several scans); every tab works on that scan
-        self.ws_scan = pn.widgets.Select(name="Scan", options={}, sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-ws-scan"])
+        self.ws_scan = pn.widgets.Select(
+            name="Scan", options={}, sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-ws-scan"]
+        )
         self.ws_scan.param.watch(self._ws_scan_changed, "value")
         self.ws_scan_box = pn.Column(
             self.ws_scan, sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-xrd-ws-scan-box"],
@@ -122,7 +130,12 @@ class XrdSection:
         if mode == "full":
             self.card.styles = {**CARD_STYLES, "flex": "1 1 auto", "width": "100%", "max-width": "1000px"}
         else:
-            self.card.styles = {**CARD_STYLES, "flex": "0 0 calc(50% - 7px)", "width": "calc(50% - 7px)", "max-width": "calc(50% - 7px)"}
+            self.card.styles = {
+                **CARD_STYLES,
+                "flex": "0 0 calc(50% - 7px)",
+                "width": "calc(50% - 7px)",
+                "max-width": "calc(50% - 7px)",
+            }
 
     @property
     def svc(self) -> Any:
@@ -149,7 +162,15 @@ class XrdSection:
             opts = {f"{s.name} · {s.scan_id}": s.scan_id for s in scans}
             self.scan_select.options = ({"All scans (cascade)": ALL_SCANS} if len(scans) > 1 else {}) | opts
             ids = [s.scan_id for s in scans]
-            self.current = keep_current if keep_current in ids else (self.current if self.current in ids else (ALL_SCANS if len(scans) > 1 else (ids[0] if ids else ALL_SCANS)))
+            self.current = (
+                keep_current
+                if keep_current in ids
+                else (
+                    self.current
+                    if self.current in ids
+                    else (ALL_SCANS if len(scans) > 1 else (ids[0] if ids else ALL_SCANS))
+                )
+            )
             if len(scans) <= 1 and ids:
                 self.current = ids[0]
             self.scan_select.value = self.current
@@ -187,7 +208,20 @@ class XrdSection:
         try:
             if len(ids) == 1:
                 scan = svc.store.require_scan(ids[0])
-                out = xr.figure_pattern(svc, ids[0], scan.processing, "2theta", None, False, False, xr.DEFAULT_PEAK_PROMINENCE, xr.DEFAULT_PEAK_MIN_DISTANCE, [], False, False)
+                out = xr.figure_pattern(
+                    svc,
+                    ids[0],
+                    scan.processing,
+                    "2theta",
+                    None,
+                    False,
+                    False,
+                    xr.DEFAULT_PEAK_PROMINENCE,
+                    xr.DEFAULT_PEAK_MIN_DISTANCE,
+                    [],
+                    False,
+                    False,
+                )
             else:
                 out = xr.figure_cascade(svc, ids, ProcessingParams(normalise="max"), "2theta", None, None, False)
             out.figure.update_layout(height=CARD_HEIGHT, autosize=True)
@@ -204,9 +238,16 @@ class XrdSection:
             s = svc.store.require_scan(ids[0])
             wl = s.wavelength
             bits.append(s.scan_type)
-            bits.append(f"{wl.radiation} Kα1 {wl.ka1:.4f} Å" if wl.known and wl.ka1 is not None else "<span style='color:#b91c1c;'>no wavelength (2θ only)</span>")
+            bits.append(
+                f"{wl.radiation} Kα1 {wl.ka1:.4f} Å"
+                if wl.known and wl.ka1 is not None
+                else "<span style='color:#b91c1c;'>no wavelength (2θ only)</span>"
+            )
             if s.potential_V is not None:
-                bits.append(f"E = {s.potential_V:.3f} V" + (" (filename, unconfirmed)" if s.potential_source == "filename" else ""))
+                bits.append(
+                    f"E = {s.potential_V:.3f} V"
+                    + (" (filename, unconfirmed)" if s.potential_source == "filename" else "")
+                )
         else:
             bits.append(f"{len(ids)} scans, normalised to the maximum")
         extra = "".join(f"<div style='color:#9a3412;'>{html.escape(n)}</div>" for n in notes[:2])
@@ -224,7 +265,9 @@ class XrdSection:
             if len(ids) == 1:
                 scan = svc.store.require_scan(ids[0])
                 return xr.make_spec(svc, "xrd_pattern", ids, scan.processing, {}, with_provenance=with_provenance)
-            return xr.make_spec(svc, "xrd_cascade", ids, ProcessingParams(normalise="max"), {}, with_provenance=with_provenance)
+            return xr.make_spec(
+                svc, "xrd_cascade", ids, ProcessingParams(normalise="max"), {}, with_provenance=with_provenance
+            )
         except ValueError as exc:
             raise SpecCaptureError(str(exc)) from exc
 

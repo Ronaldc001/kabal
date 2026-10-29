@@ -72,18 +72,90 @@ def test_ce_discharge_first():
     # Cycle 2: Dis: 0.044 Ah, Ch: 0.0418 Ah -> CE = 95.0%
     rows_data = []
     # Cycle 1 Dis
-    rows_data.append({TIME_COL: 0.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 3600.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"})
+    rows_data.append(
+        {
+            TIME_COL: 0.0,
+            VOLTAGE_COL: 3.5,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 3600.0,
+            VOLTAGE_COL: 2.0,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
     # Cycle 1 Ch
-    rows_data.append({TIME_COL: 3601.0, VOLTAGE_COL: 2.5, CURRENT_COL: 0.045, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "charge"})
-    rows_data.append({TIME_COL: 7201.0, VOLTAGE_COL: 4.2, CURRENT_COL: 0.045, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "charge"})
+    rows_data.append(
+        {
+            TIME_COL: 3601.0,
+            VOLTAGE_COL: 2.5,
+            CURRENT_COL: 0.045,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "charge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 7201.0,
+            VOLTAGE_COL: 4.2,
+            CURRENT_COL: 0.045,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "charge",
+        }
+    )
 
     # Cycle 2 Dis
-    rows_data.append({TIME_COL: 7202.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.044, CYCLE_COL: 2, HALF_CYCLE_COL: 3, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 10802.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.044, CYCLE_COL: 2, HALF_CYCLE_COL: 3, STEP_TYPE_COL: "discharge"})
+    rows_data.append(
+        {
+            TIME_COL: 7202.0,
+            VOLTAGE_COL: 3.5,
+            CURRENT_COL: -0.044,
+            CYCLE_COL: 2,
+            HALF_CYCLE_COL: 3,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 10802.0,
+            VOLTAGE_COL: 2.0,
+            CURRENT_COL: -0.044,
+            CYCLE_COL: 2,
+            HALF_CYCLE_COL: 3,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
     # Cycle 2 Ch
-    rows_data.append({TIME_COL: 10803.0, VOLTAGE_COL: 2.5, CURRENT_COL: 0.0418, CYCLE_COL: 2, HALF_CYCLE_COL: 4, STEP_TYPE_COL: "charge"})
-    rows_data.append({TIME_COL: 14403.0, VOLTAGE_COL: 4.2, CURRENT_COL: 0.0418, CYCLE_COL: 2, HALF_CYCLE_COL: 4, STEP_TYPE_COL: "charge"})
+    rows_data.append(
+        {
+            TIME_COL: 10803.0,
+            VOLTAGE_COL: 2.5,
+            CURRENT_COL: 0.0418,
+            CYCLE_COL: 2,
+            HALF_CYCLE_COL: 4,
+            STEP_TYPE_COL: "charge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 14403.0,
+            VOLTAGE_COL: 4.2,
+            CURRENT_COL: 0.0418,
+            CYCLE_COL: 2,
+            HALF_CYCLE_COL: 4,
+            STEP_TYPE_COL: "charge",
+        }
+    )
 
     df = pd.DataFrame(rows_data)
     sum_df, rows = compute_cycle_summary(df, first_half_cycle="discharge")
@@ -103,11 +175,40 @@ def test_ce_charge_first():
     # Cycle 1: Ch: 0.050 Ah, Dis: 0.045 Ah -> CE = 90.0%
     rows_data = []
     # Cycle 1 Ch
-    rows_data.append({TIME_COL: 0.0, VOLTAGE_COL: 2.5, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "charge"})
-    rows_data.append({TIME_COL: 3600.0, VOLTAGE_COL: 4.2, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "charge"})
+    rows_data.append(
+        {TIME_COL: 0.0, VOLTAGE_COL: 2.5, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "charge"}
+    )
+    rows_data.append(
+        {
+            TIME_COL: 3600.0,
+            VOLTAGE_COL: 4.2,
+            CURRENT_COL: 0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "charge",
+        }
+    )
     # Cycle 1 Dis
-    rows_data.append({TIME_COL: 3601.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.045, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 7201.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.045, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "discharge"})
+    rows_data.append(
+        {
+            TIME_COL: 3601.0,
+            VOLTAGE_COL: 3.5,
+            CURRENT_COL: -0.045,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 7201.0,
+            VOLTAGE_COL: 2.0,
+            CURRENT_COL: -0.045,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
 
     df = pd.DataFrame(rows_data)
     sum_df, rows = compute_cycle_summary(df, first_half_cycle="charge")
@@ -121,14 +222,68 @@ def test_incomplete_cycle_handling():
     """Verify that incomplete cycles yield CE = NaN, EE = NaN, and status = incomplete."""
     rows_data = []
     # Cycle 1 complete (dis then ch)
-    rows_data.append({TIME_COL: 0.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 3600.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 3601.0, VOLTAGE_COL: 2.5, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "charge"})
-    rows_data.append({TIME_COL: 7201.0, VOLTAGE_COL: 4.2, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "charge"})
+    rows_data.append(
+        {
+            TIME_COL: 0.0,
+            VOLTAGE_COL: 3.5,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 3600.0,
+            VOLTAGE_COL: 2.0,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 3601.0,
+            VOLTAGE_COL: 2.5,
+            CURRENT_COL: 0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "charge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 7201.0,
+            VOLTAGE_COL: 4.2,
+            CURRENT_COL: 0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "charge",
+        }
+    )
 
     # Cycle 2 incomplete (only discharge half-cycle)
-    rows_data.append({TIME_COL: 7202.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.05, CYCLE_COL: 2, HALF_CYCLE_COL: 3, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 10802.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.05, CYCLE_COL: 2, HALF_CYCLE_COL: 3, STEP_TYPE_COL: "discharge"})
+    rows_data.append(
+        {
+            TIME_COL: 7202.0,
+            VOLTAGE_COL: 3.5,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 2,
+            HALF_CYCLE_COL: 3,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 10802.0,
+            VOLTAGE_COL: 2.0,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 2,
+            HALF_CYCLE_COL: 3,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
 
     df = pd.DataFrame(rows_data)
     sum_df, rows = compute_cycle_summary(df, first_half_cycle="discharge")
@@ -148,14 +303,54 @@ def test_points_under_current_only():
     """Verify that rest periods (|I| < rest_threshold or step_type == 'rest') are excluded."""
     rows_data = []
     # Active discharge
-    rows_data.append({TIME_COL: 0.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"})
-    rows_data.append({TIME_COL: 3600.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"})
+    rows_data.append(
+        {
+            TIME_COL: 0.0,
+            VOLTAGE_COL: 3.5,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 3600.0,
+            VOLTAGE_COL: 2.0,
+            CURRENT_COL: -0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 1,
+            STEP_TYPE_COL: "discharge",
+        }
+    )
     # Rest after discharge (zero current)
-    rows_data.append({TIME_COL: 3601.0, VOLTAGE_COL: 2.2, CURRENT_COL: 0.0, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "rest"})
-    rows_data.append({TIME_COL: 5000.0, VOLTAGE_COL: 2.25, CURRENT_COL: 0.0, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "rest"})
+    rows_data.append(
+        {TIME_COL: 3601.0, VOLTAGE_COL: 2.2, CURRENT_COL: 0.0, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "rest"}
+    )
+    rows_data.append(
+        {TIME_COL: 5000.0, VOLTAGE_COL: 2.25, CURRENT_COL: 0.0, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "rest"}
+    )
     # Active charge
-    rows_data.append({TIME_COL: 5001.0, VOLTAGE_COL: 2.5, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "charge"})
-    rows_data.append({TIME_COL: 8601.0, VOLTAGE_COL: 4.2, CURRENT_COL: 0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 2, STEP_TYPE_COL: "charge"})
+    rows_data.append(
+        {
+            TIME_COL: 5001.0,
+            VOLTAGE_COL: 2.5,
+            CURRENT_COL: 0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "charge",
+        }
+    )
+    rows_data.append(
+        {
+            TIME_COL: 8601.0,
+            VOLTAGE_COL: 4.2,
+            CURRENT_COL: 0.05,
+            CYCLE_COL: 1,
+            HALF_CYCLE_COL: 2,
+            STEP_TYPE_COL: "charge",
+        }
+    )
 
     df = pd.DataFrame(rows_data)
     sum_df, rows = compute_cycle_summary(df, first_half_cycle="discharge")
@@ -185,42 +380,50 @@ def test_detect_c_rate_blocks():
     # Cycles 1-5 at C/20 (0.05), Cycles 6-10 at C/10 (0.1), Cycles 11-15 at C/5 (0.2)
     for c in range(1, 16):
         cr = 0.05 if c <= 5 else (0.1 if c <= 10 else 0.2)
-        rows_data.append({
-            TIME_COL: 0.0,
-            VOLTAGE_COL: 3.5,
-            CURRENT_COL: -0.01,
-            CYCLE_COL: c,
-            HALF_CYCLE_COL: c * 2 - 1,
-            STEP_TYPE_COL: "discharge",
-            C_RATE_COL: cr,
-        })
-        rows_data.append({
-            TIME_COL: 3600.0,
-            VOLTAGE_COL: 2.0,
-            CURRENT_COL: -0.01,
-            CYCLE_COL: c,
-            HALF_CYCLE_COL: c * 2 - 1,
-            STEP_TYPE_COL: "discharge",
-            C_RATE_COL: cr,
-        })
-        rows_data.append({
-            TIME_COL: 3601.0,
-            VOLTAGE_COL: 2.5,
-            CURRENT_COL: 0.01,
-            CYCLE_COL: c,
-            HALF_CYCLE_COL: c * 2,
-            STEP_TYPE_COL: "charge",
-            C_RATE_COL: cr,
-        })
-        rows_data.append({
-            TIME_COL: 7201.0,
-            VOLTAGE_COL: 4.0,
-            CURRENT_COL: 0.01,
-            CYCLE_COL: c,
-            HALF_CYCLE_COL: c * 2,
-            STEP_TYPE_COL: "charge",
-            C_RATE_COL: cr,
-        })
+        rows_data.append(
+            {
+                TIME_COL: 0.0,
+                VOLTAGE_COL: 3.5,
+                CURRENT_COL: -0.01,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2 - 1,
+                STEP_TYPE_COL: "discharge",
+                C_RATE_COL: cr,
+            }
+        )
+        rows_data.append(
+            {
+                TIME_COL: 3600.0,
+                VOLTAGE_COL: 2.0,
+                CURRENT_COL: -0.01,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2 - 1,
+                STEP_TYPE_COL: "discharge",
+                C_RATE_COL: cr,
+            }
+        )
+        rows_data.append(
+            {
+                TIME_COL: 3601.0,
+                VOLTAGE_COL: 2.5,
+                CURRENT_COL: 0.01,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2,
+                STEP_TYPE_COL: "charge",
+                C_RATE_COL: cr,
+            }
+        )
+        rows_data.append(
+            {
+                TIME_COL: 7201.0,
+                VOLTAGE_COL: 4.0,
+                CURRENT_COL: 0.01,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2,
+                STEP_TYPE_COL: "charge",
+                C_RATE_COL: cr,
+            }
+        )
     df = pd.DataFrame(rows_data)
     _sum_df, rows = compute_cycle_summary(df)
     blocks = detect_c_rate_blocks(rows)
@@ -245,10 +448,46 @@ def test_retention_basis_and_reference_cycle():
     caps_ch = [0.18, 0.17, 0.15]
     for idx, (cd, cc) in enumerate(zip(caps_dis, caps_ch, strict=False)):
         c = idx + 1
-        rows_data.append({TIME_COL: 0.0, VOLTAGE_COL: 3.5, CURRENT_COL: -cd, CYCLE_COL: c, HALF_CYCLE_COL: c * 2 - 1, STEP_TYPE_COL: "discharge"})
-        rows_data.append({TIME_COL: 3600.0, VOLTAGE_COL: 2.0, CURRENT_COL: -cd, CYCLE_COL: c, HALF_CYCLE_COL: c * 2 - 1, STEP_TYPE_COL: "discharge"})
-        rows_data.append({TIME_COL: 3601.0, VOLTAGE_COL: 2.5, CURRENT_COL: cc, CYCLE_COL: c, HALF_CYCLE_COL: c * 2, STEP_TYPE_COL: "charge"})
-        rows_data.append({TIME_COL: 7201.0, VOLTAGE_COL: 4.2, CURRENT_COL: cc, CYCLE_COL: c, HALF_CYCLE_COL: c * 2, STEP_TYPE_COL: "charge"})
+        rows_data.append(
+            {
+                TIME_COL: 0.0,
+                VOLTAGE_COL: 3.5,
+                CURRENT_COL: -cd,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2 - 1,
+                STEP_TYPE_COL: "discharge",
+            }
+        )
+        rows_data.append(
+            {
+                TIME_COL: 3600.0,
+                VOLTAGE_COL: 2.0,
+                CURRENT_COL: -cd,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2 - 1,
+                STEP_TYPE_COL: "discharge",
+            }
+        )
+        rows_data.append(
+            {
+                TIME_COL: 3601.0,
+                VOLTAGE_COL: 2.5,
+                CURRENT_COL: cc,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2,
+                STEP_TYPE_COL: "charge",
+            }
+        )
+        rows_data.append(
+            {
+                TIME_COL: 7201.0,
+                VOLTAGE_COL: 4.2,
+                CURRENT_COL: cc,
+                CYCLE_COL: c,
+                HALF_CYCLE_COL: c * 2,
+                STEP_TYPE_COL: "charge",
+            }
+        )
     df = pd.DataFrame(rows_data)
 
     # 1. Basis: discharge, ref: cycle 1
@@ -417,10 +656,26 @@ def test_data_tab_matches_cycle_summary(tmp_path: Path):
 
 def test_compute_cycle_summary_missing_normalization_raises():
     """Verify compute_cycle_summary strictly raises ValueError when required divisor is missing."""
-    df = pd.DataFrame([
-        {TIME_COL: 0.0, VOLTAGE_COL: 3.5, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"},
-        {TIME_COL: 3600.0, VOLTAGE_COL: 2.0, CURRENT_COL: -0.05, CYCLE_COL: 1, HALF_CYCLE_COL: 1, STEP_TYPE_COL: "discharge"},
-    ])
+    df = pd.DataFrame(
+        [
+            {
+                TIME_COL: 0.0,
+                VOLTAGE_COL: 3.5,
+                CURRENT_COL: -0.05,
+                CYCLE_COL: 1,
+                HALF_CYCLE_COL: 1,
+                STEP_TYPE_COL: "discharge",
+            },
+            {
+                TIME_COL: 3600.0,
+                VOLTAGE_COL: 2.0,
+                CURRENT_COL: -0.05,
+                CYCLE_COL: 1,
+                HALF_CYCLE_COL: 1,
+                STEP_TYPE_COL: "discharge",
+            },
+        ]
+    )
 
     # 1. Specific mode without active mass
     with pytest.raises(ValueError, match="(?i)active mass"):
@@ -516,10 +771,12 @@ def test_current_filter_excludes_majority_rest_points_without_step_type():
     rest_current = np.random.default_rng(42).uniform(-1e-10, 1e-10, n_rest)
 
     all_current = np.concatenate([active_current, rest_current])
-    df_half_cycle = pd.DataFrame({
-        "current_A": all_current,
-        "voltage_V": np.linspace(3.0, 4.2, len(all_current)),
-    })
+    df_half_cycle = pd.DataFrame(
+        {
+            "current_A": all_current,
+            "voltage_V": np.linspace(3.0, 4.2, len(all_current)),
+        }
+    )
 
     # No step_type column present
     assert "step_type" not in df_half_cycle.columns
@@ -531,6 +788,3 @@ def test_current_filter_excludes_majority_rest_points_without_step_type():
     # All 70% rest points must be excluded
     assert not mask[n_active:].any()
     assert mask.sum() == n_active
-
-
-

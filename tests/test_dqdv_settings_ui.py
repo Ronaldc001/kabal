@@ -44,8 +44,16 @@ def _values(app: KabalApp) -> dict[str, tuple[float, float, int]]:
     return {
         "settings": app.dqdv_settings.values,
         "experiment": (exp.delta_v_mv, exp.smoothing_window_mv, exp.savgol_order),
-        "experiment card": (exp._card_dqdv_fields.delta.value, exp._card_dqdv_fields.window.value, exp._card_dqdv_fields.order.value),
-        "experiment expanded": (exp._exp_dqdv_fields.delta.value, exp._exp_dqdv_fields.window.value, exp._exp_dqdv_fields.order.value),
+        "experiment card": (
+            exp._card_dqdv_fields.delta.value,
+            exp._card_dqdv_fields.window.value,
+            exp._card_dqdv_fields.order.value,
+        ),
+        "experiment expanded": (
+            exp._exp_dqdv_fields.delta.value,
+            exp._exp_dqdv_fields.window.value,
+            exp._exp_dqdv_fields.order.value,
+        ),
         "compare": (cmp_.delta_v_mv, cmp_.smoothing_window_mv, cmp_.savgol_order),
         "compare inputs": (cmp_._adv_delta_v_input.value, cmp_._adv_window_input.value, cmp_._adv_order_input.value),
         "properties": (side._dqdv_delta_v_input.value, side._dqdv_window_input.value, side._dqdv_order_input.value),
@@ -101,7 +109,9 @@ def test_a_refused_value_is_reported_and_the_fields_go_back(app: KabalApp) -> No
     for where, values in _values(app).items():
         assert values == (1.0, 10.0, 3), where
     assert app.catalog.get_dqdv_settings() == (1.0, 10.0, 3)
-    assert cmp_._adv_delta_v_input.end == 10.0 and cmp_._adv_delta_v_input.start == 0.5  # the inputs enforce the same range
+    assert (
+        cmp_._adv_delta_v_input.end == 10.0 and cmp_._adv_delta_v_input.start == 0.5
+    )  # the inputs enforce the same range
     side = app.properties_sidebar
     assert (side._dqdv_delta_v_input.start, side._dqdv_delta_v_input.end) == (0.5, 10.0)
 
@@ -110,12 +120,21 @@ def test_the_capture_writes_the_views_values_and_apply_is_its_inverse(app: Kabal
     exp, cmp_ = app.experiment_view, app.compare_view
     app.dqdv_settings.set(2.0, 20.0, 2)
     spec = exp.to_plot_spec("dqdv")
-    assert (spec.analysis["delta_v_mV"], spec.analysis["smoothing_window_mV"], spec.analysis["savgol_order"]) == (2.0, 20.0, 2)
+    assert (spec.analysis["delta_v_mV"], spec.analysis["smoothing_window_mV"], spec.analysis["savgol_order"]) == (
+        2.0,
+        20.0,
+        2,
+    )
     app.sidebar.set_comparison(["EXP-A", "EXP-B"])
     cmp_.set_selected_experiments(["EXP-A", "EXP-B"])
     assert cmp_.to_plot_spec("dqdv").analysis["delta_v_mV"] == 2.0
     # loading another panel's values: shown everywhere, capture -> apply -> capture is the identity, the project keeps its own
-    other = ps.PlotSpec(**{**spec.__dict__, "analysis": {**spec.analysis, "delta_v_mV": 5.0, "smoothing_window_mV": 30.0, "savgol_order": 4}})
+    other = ps.PlotSpec(
+        **{
+            **spec.__dict__,
+            "analysis": {**spec.analysis, "delta_v_mV": 5.0, "smoothing_window_mV": 30.0, "savgol_order": 4},
+        }
+    )
     app.dqdv_settings.begin_session()
     spec_capture.apply_experiment(exp, other)
     assert exp.to_plot_spec("dqdv").analysis == other.analysis
@@ -136,7 +155,9 @@ def _dqdv_panel(app: KabalApp, **analysis: float) -> str:
     store = DashboardStore(app.catalog)
     d = store.create_dashboard("Board")
     spec = ps.default_spec("dqdv", [ps.ExperimentRef("EXP-A", "Cell A")])
-    spec = ps.PlotSpec(**{**spec.__dict__, "analysis": {**spec.analysis, **analysis}, "display": {**spec.display, "color_by": "cycle"}})
+    spec = ps.PlotSpec(
+        **{**spec.__dict__, "analysis": {**spec.analysis, **analysis}, "display": {**spec.display, "color_by": "cycle"}}
+    )
     return store.add_panel(d.dashboard_id, spec).panel_id
 
 
@@ -167,7 +188,9 @@ def test_cancelling_an_edit_restores_the_project_values(app: KabalApp) -> None:
     assert not app.dqdv_settings.in_session
     for where, values in _values(app).items():
         assert values == (1.0, 10.0, 3), where
-    assert DashboardStore(app.catalog).get_panel(panel_id).load_spec().spec.analysis["delta_v_mV"] == 6.0  # the panel itself is unchanged
+    assert (
+        DashboardStore(app.catalog).get_panel(panel_id).load_spec().spec.analysis["delta_v_mV"] == 6.0
+    )  # the panel itself is unchanged
 
 
 def test_a_panel_with_the_project_values_gets_no_note(app: KabalApp) -> None:

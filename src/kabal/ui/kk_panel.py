@@ -64,7 +64,9 @@ def kk_summary_html(rows: list[dict[str, Any]], threshold_pct: float, excluded: 
     head = ""
     if len(rows) > 1 and tot_all:
         head = f"<div style='font-weight:600;'>{tot_pass} of {tot_all} points pass in total</div>"
-    tail = "<div style='color:#64748b;'>Flagged points are excluded from the plots and the DRT.</div>" if excluded else ""
+    tail = (
+        "<div style='color:#64748b;'>Flagged points are excluded from the plots and the DRT.</div>" if excluded else ""
+    )
     return head + "".join(lines[:12]) + (f"<div>… {len(lines) - 12} more</div>" if len(lines) > 12 else "") + tail
 
 
@@ -83,13 +85,23 @@ class KKOptionsPanel:
         )  # fmt: skip
         self.custom_input = pn.widgets.TextInput(placeholder="e.g. 3", width=70, visible=False, margin=0)
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
-        self.fit_sel = pn.widgets.Select(name="Fit type", options=list(FIT_TYPE_LABELS), value="complex (default)", sizing_mode="stretch_width", margin=0)
-        self.c_input = pn.widgets.TextInput(name="c (μ threshold)", value=f"{lin_kk.DEFAULT_C:g}", sizing_mode="stretch_width", margin=0)
+        self.fit_sel = pn.widgets.Select(
+            name="Fit type",
+            options=list(FIT_TYPE_LABELS),
+            value="complex (default)",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self.c_input = pn.widgets.TextInput(
+            name="c (μ threshold)", value=f"{lin_kk.DEFAULT_C:g}", sizing_mode="stretch_width", margin=0
+        )
         self.c0_btn = pn.widgets.RadioButtonGroup(
             name="Series C0", options=list(C0_LABELS), value="Auto", button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS], sizing_mode="stretch_width",
         )  # fmt: skip
-        self.evidence = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", styles={"font-size": "12px", "color": "#374151"})
+        self.evidence = pn.pane.HTML(
+            "", margin=(2, 0, 0, 0), sizing_mode="stretch_width", styles={"font-size": "12px", "color": "#374151"}
+        )
         self.error = pn.pane.HTML("", margin=0, visible=False, styles={"color": "#b91c1c", "font-size": "12px"})
 
         for w in (self.threshold_btn, self.custom_input, self.exclude_chk, self.fit_sel, self.c_input, self.c0_btn):

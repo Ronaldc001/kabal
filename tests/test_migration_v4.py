@@ -244,6 +244,7 @@ def test_migration_v4_to_v5_first_half_cycle(tmp_path: Path):
     db_file = tmp_path / "project_v4.batdb"
     con = duckdb.connect(str(db_file))
     from kabal.storage.schema import SCHEMA_TABLE_STATEMENTS
+
     for stmt in SCHEMA_TABLE_STATEMENTS:
         if "timeseries" in stmt:
             con.execute("""
@@ -277,17 +278,20 @@ def test_migration_v4_to_v5_first_half_cycle(tmp_path: Path):
     """)
     # 3 points discharge, then 3 points charge
     timeseries_data = [
-        ('test_ds_1', 0, 0.0, 3.8, -0.05, 1, 1, 0.0, 0.0, 1, 'cc_discharge'),
-        ('test_ds_1', 1, 10.0, 3.5, -0.05, 1, 1, 0.0001, 0.0003, 1, 'cc_discharge'),
-        ('test_ds_1', 2, 20.0, 3.0, -0.05, 1, 1, 0.0002, 0.0006, 1, 'cc_discharge'),
-        ('test_ds_1', 3, 30.0, 3.2, 0.05, 2, 1, 0.0, 0.0, 2, 'cc_charge'),
-        ('test_ds_1', 4, 40.0, 3.8, 0.05, 2, 1, 0.0001, 0.0003, 2, 'cc_charge'),
-        ('test_ds_1', 5, 50.0, 4.2, 0.05, 2, 1, 0.0002, 0.0008, 2, 'cc_charge'),
+        ("test_ds_1", 0, 0.0, 3.8, -0.05, 1, 1, 0.0, 0.0, 1, "cc_discharge"),
+        ("test_ds_1", 1, 10.0, 3.5, -0.05, 1, 1, 0.0001, 0.0003, 1, "cc_discharge"),
+        ("test_ds_1", 2, 20.0, 3.0, -0.05, 1, 1, 0.0002, 0.0006, 1, "cc_discharge"),
+        ("test_ds_1", 3, 30.0, 3.2, 0.05, 2, 1, 0.0, 0.0, 2, "cc_charge"),
+        ("test_ds_1", 4, 40.0, 3.8, 0.05, 2, 1, 0.0001, 0.0003, 2, "cc_charge"),
+        ("test_ds_1", 5, 50.0, 4.2, 0.05, 2, 1, 0.0002, 0.0008, 2, "cc_charge"),
     ]
-    con.executemany("""
+    con.executemany(
+        """
         INSERT INTO timeseries (dataset_id, row_index, time_s, voltage_V, current_A, half_cycle, cycle, capacity_Ah, energy_Wh, step_index, step_type)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, timeseries_data)
+    """,
+        timeseries_data,
+    )
     con.checkpoint()
     con.close()
 
@@ -300,7 +304,9 @@ def test_migration_v4_to_v5_first_half_cycle(tmp_path: Path):
     assert row[0] == "discharge"
 
     # Verify cycle column in timeseries
-    cyc_rows = db.connection.execute("SELECT row_index, half_cycle, cycle, step_type FROM timeseries WHERE dataset_id = 'test_ds_1' ORDER BY row_index").fetchall()
+    cyc_rows = db.connection.execute(
+        "SELECT row_index, half_cycle, cycle, step_type FROM timeseries WHERE dataset_id = 'test_ds_1' ORDER BY row_index"
+    ).fetchall()
     assert len(cyc_rows) == 6
     # Discharge points (first 3) should be half_cycle 1, cycle 1
     for r in cyc_rows[:3]:

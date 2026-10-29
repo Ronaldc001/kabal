@@ -45,39 +45,45 @@ def _make_autorange_synthetic_df() -> pd.DataFrame:
     # Cycle 0: starting at 1.60 V (max voltage 1.60 V)
     for step in range(10):
         t += 1.0
-        rows.append({
-            TIME_COL: t,
-            VOLTAGE_COL: 1.60 - 0.01 * step,
-            CURRENT_COL: -0.001,
-            CAPACITY_COL: 0.0001 * step,
-            CYCLE_COL: 0,
-            HALF_CYCLE_COL: 1,
-        })
+        rows.append(
+            {
+                TIME_COL: t,
+                VOLTAGE_COL: 1.60 - 0.01 * step,
+                CURRENT_COL: -0.001,
+                CAPACITY_COL: 0.0001 * step,
+                CYCLE_COL: 0,
+                HALF_CYCLE_COL: 1,
+            }
+        )
 
     # Cycles 1 to 6
     for c in range(1, 7):
         for step in range(5):
             t += 1.0
-            rows.append({
-                TIME_COL: t,
-                VOLTAGE_COL: 1.8 + 0.05 * step,
-                CURRENT_COL: -0.001,
-                CAPACITY_COL: 0.0001 * step,
-                CYCLE_COL: c,
-                HALF_CYCLE_COL: c + 1,
-            })
+            rows.append(
+                {
+                    TIME_COL: t,
+                    VOLTAGE_COL: 1.8 + 0.05 * step,
+                    CURRENT_COL: -0.001,
+                    CAPACITY_COL: 0.0001 * step,
+                    CYCLE_COL: c,
+                    HALF_CYCLE_COL: c + 1,
+                }
+            )
 
     # Cycle 7: starts at 2.36 V (max voltage 2.36 V)
     for step in range(10):
         t += 1.0
-        rows.append({
-            TIME_COL: t,
-            VOLTAGE_COL: 2.36 - 0.02 * step,
-            CURRENT_COL: -0.001,
-            CAPACITY_COL: 0.0002 * step,
-            CYCLE_COL: 7,
-            HALF_CYCLE_COL: 8,
-        })
+        rows.append(
+            {
+                TIME_COL: t,
+                VOLTAGE_COL: 2.36 - 0.02 * step,
+                CURRENT_COL: -0.001,
+                CAPACITY_COL: 0.0002 * step,
+                CYCLE_COL: 7,
+                HALF_CYCLE_COL: 8,
+            }
+        )
 
     return pd.DataFrame(rows)
 
@@ -223,7 +229,9 @@ def test_warnings_out_of_plot_cards_and_missing_mass_placeholder(tmp_path: Path)
     assert "Needs active mass" in ph_text
     assert "Specific capacity (mAh/g) requires active mass" in ph_text
 
-    add_mass_btn = next((child for child in ph if "kabal-add-mass-btn" in (getattr(child, "css_classes", []) or [])), None)
+    add_mass_btn = next(
+        (child for child in ph if "kabal-add-mass-btn" in (getattr(child, "css_classes", []) or [])), None
+    )
     assert add_mass_btn is not None
     assert add_mass_btn.name == "Add mass"
 
@@ -300,7 +308,8 @@ def test_unconfirmed_values_in_header_and_single_click_confirm(tmp_path: Path):
 
     has_confirm = any(
         "kabal-confirm-btn" in (getattr(child, "css_classes", []) or [])
-        for p in view._summary_card_pane if hasattr(p, "__iter__")
+        for p in view._summary_card_pane
+        if hasattr(p, "__iter__")
         for child in p
     )
     assert has_confirm is False
@@ -407,7 +416,8 @@ def test_dqdv_peaks_off_by_default():
     ]
     fig = build_dqdv_figure(dummy_traces, is_single_exp=True)
     peak_markers = [
-        t for t in fig.data
+        t
+        for t in fig.data
         if getattr(t, "mode", None) == "markers" and getattr(t, "marker", None) and t.marker.symbol == "diamond"
     ]
     assert len(peak_markers) == 0, "Peak markers must be OFF by default on dQ/dV plot"
@@ -499,9 +509,9 @@ def test_dqdv_single_cycle_vs_multi_cycle_hint_and_markers():
     # 1. Single cycle, peaks enabled -> markers present, NO hint
     fig_single = build_dqdv_figure([trace_c1], is_single_exp=True, show_peaks=True)
     peak_marker_traces = [
-        t for t in fig_single.data
-        if getattr(t, "mode", None) == "markers"
-        and getattr(t.marker, "symbol", None) == "diamond"
+        t
+        for t in fig_single.data
+        if getattr(t, "mode", None) == "markers" and getattr(t.marker, "symbol", None) == "diamond"
     ]
     assert len(peak_marker_traces) == 1, "Peak markers trace should exist for single cycle"
     assert list(peak_marker_traces[0].x) == [3.5]
@@ -511,9 +521,9 @@ def test_dqdv_single_cycle_vs_multi_cycle_hint_and_markers():
     # 2. Multi cycle, peaks enabled -> NO peak markers, hint present
     fig_multi = build_dqdv_figure([trace_c1, trace_c2], is_single_exp=True, show_peaks=True)
     peak_marker_traces_multi = [
-        t for t in fig_multi.data
-        if getattr(t, "mode", None) == "markers"
-        and getattr(t.marker, "symbol", None) == "diamond"
+        t
+        for t in fig_multi.data
+        if getattr(t, "mode", None) == "markers" and getattr(t.marker, "symbol", None) == "diamond"
     ]
     assert len(peak_marker_traces_multi) == 0, "No peak markers trace when multiple cycles are displayed"
     hints_multi = [a for a in fig_multi.layout.annotations if "Select one cycle" in getattr(a, "text", "")]
@@ -523,9 +533,9 @@ def test_dqdv_single_cycle_vs_multi_cycle_hint_and_markers():
     # 3. Single cycle, peaks disabled -> NO markers, NO hint
     fig_off = build_dqdv_figure([trace_c1], is_single_exp=True, show_peaks=False)
     peak_marker_traces_off = [
-        t for t in fig_off.data
-        if getattr(t, "mode", None) == "markers"
-        and getattr(t.marker, "symbol", None) == "diamond"
+        t
+        for t in fig_off.data
+        if getattr(t, "mode", None) == "markers" and getattr(t.marker, "symbol", None) == "diamond"
     ]
     assert len(peak_marker_traces_off) == 0
     hints_off = [a for a in fig_off.layout.annotations if "Select one cycle" in getattr(a, "text", "")]
@@ -593,4 +603,3 @@ def test_experiment_view_peak_controls_and_table_and_expand_bridge(tmp_path: Pat
     assert view._grid_flex.visible is True
 
     db.close()
-

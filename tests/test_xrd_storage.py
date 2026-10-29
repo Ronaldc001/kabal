@@ -23,12 +23,16 @@ CU = Wavelength.from_radiation("Cu", "file")
 def _pks(con) -> dict[str, list[str]]:
     return {
         r[0]: list(r[2])
-        for r in con.execute("SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints()").fetchall()
+        for r in con.execute(
+            "SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints()"
+        ).fetchall()
         if r[1] == "PRIMARY KEY"
     }
 
 
-def _parsed(name: str = "scan", seed: int = 0, wl: Wavelength | None = None, esd: bool = False, file_hash: str = "h") -> ParsedScan:
+def _parsed(
+    name: str = "scan", seed: int = 0, wl: Wavelength | None = None, esd: bool = False, file_hash: str = "h"
+) -> ParsedScan:
     x, y, _ = synthetic_pattern()
     rng = np.random.default_rng(seed)
     counts = rng.poisson(y).astype(float)
@@ -52,7 +56,11 @@ def test_new_database_has_the_xrd_tables_and_primary_keys(project) -> None:
     db, _cat, _store = project
     assert CURRENT_SCHEMA_VERSION >= 11
     pks = _pks(db.connection)
-    assert pks["xrd_scans"] == ["scan_id"] and pks["xrd_points"] == ["scan_id", "point_index"] and pks["xrd_references"] == ["ref_id"]
+    assert (
+        pks["xrd_scans"] == ["scan_id"]
+        and pks["xrd_points"] == ["scan_id", "point_index"]
+        and pks["xrd_references"] == ["ref_id"]
+    )
     cols = {r[0] for r in db.connection.execute("DESCRIBE xrd_scans").fetchall()}
     assert {"batch", "scan_type", "experiment_id", "potential_V", "acquired_at", "wavelength_ka1_A", "wavelength_source",
             "ka2_ka1_ratio", "processing_json", "file_hash", "parser_version"} <= cols  # fmt: skip
@@ -143,7 +151,12 @@ def test_update_link_potential_and_filters(project) -> None:
     b = store.add_scan(_parsed("b", 2), batch="B21", scan_type="operando")
     c = store.add_scan(_parsed("c", 3), scan_type="reference")
     u = store.update_scan(b.scan_id, experiment_id="EXP-0001", potential_V=2.1, reference_electrode="Li/Li+")
-    assert u.experiment_id == "EXP-0001" and u.potential_V == 2.1 and u.potential_source == "user" and u.reference_electrode == "Li/Li+"
+    assert (
+        u.experiment_id == "EXP-0001"
+        and u.potential_V == 2.1
+        and u.potential_source == "user"
+        and u.reference_electrode == "Li/Li+"
+    )
     assert [s.scan_id for s in store.list_scans(batch="B21")] == [a.scan_id, b.scan_id]
     assert [s.scan_id for s in store.list_scans(batch="")] == [c.scan_id]
     assert [s.scan_id for s in store.list_scans(scan_type="operando")] == [b.scan_id]
@@ -182,7 +195,9 @@ def test_delete_scan_removes_points_and_clears_holder_references(project) -> Non
     s = store.add_scan(_parsed("sample", 2))
     store.set_processing(s.scan_id, ProcessingParams(background_scan_id=holder.scan_id, background_scale=0.9))
     assert store.delete_scan(holder.scan_id) and not store.delete_scan(holder.scan_id)
-    assert db.connection.execute("SELECT count(*) FROM xrd_points WHERE scan_id = ?", [holder.scan_id]).fetchone()[0] == 0
+    assert (
+        db.connection.execute("SELECT count(*) FROM xrd_points WHERE scan_id = ?", [holder.scan_id]).fetchone()[0] == 0
+    )
     assert store.require_scan(s.scan_id).processing.background_scan_id is None
 
 

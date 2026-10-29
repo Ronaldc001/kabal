@@ -25,8 +25,12 @@ from tests.xrd_fixtures import build_stoe_raw, synthetic_pattern
 CU = Wavelength.from_radiation("Cu", "file")
 
 
-def _scan(name: str, pos: float, stamp: str | None = None, seed: int = 0, wl: Wavelength | None = CU, hash_: str | None = None) -> ParsedScan:
-    x, y, _ = synthetic_pattern([(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
+def _scan(
+    name: str, pos: float, stamp: str | None = None, seed: int = 0, wl: Wavelength | None = CU, hash_: str | None = None
+) -> ParsedScan:
+    x, y, _ = synthetic_pattern(
+        [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 20.0, 60.0, 0.02
+    )
     counts = np.random.default_rng(seed).poisson(y).astype(float)
     return ParsedScan(name=name, two_theta=x, intensity=counts, wavelength=wl if wl is not None else Wavelength(), format="ascii",
                       source_filename=f"{name}.xy", file_hash=hash_ or f"h{seed}", acquired_at=stamp)  # fmt: skip
@@ -37,7 +41,10 @@ def _add_cycling_member(cat: CatalogManager, exp_id: str, dataset_id: str, techn
         "INSERT INTO datasets (dataset_id, name, technique, created_at, updated_at) VALUES (?, ?, ?, current_timestamp, current_timestamp)",
         [dataset_id, dataset_id, technique],
     )
-    cat.con.execute("INSERT INTO experiment_members (experiment_id, dataset_id, is_duplicate) VALUES (?, ?, FALSE)", [exp_id, dataset_id])
+    cat.con.execute(
+        "INSERT INTO experiment_members (experiment_id, dataset_id, is_duplicate) VALUES (?, ?, FALSE)",
+        [exp_id, dataset_id],
+    )
 
 
 @pytest.fixture()
@@ -54,8 +61,21 @@ def app(tmp_path: Path):
     _add_cycling_member(cat, "EXP-0002", "D3", "cycling")
     store = XrdStore(cat)
     store.add_scan(_scan("precursor", 28.40, seed=1), batch="B21", scan_type="reference")  # sample-only
-    store.add_scan(_scan("pristine", 28.45, "2026-10-13T14:58:00", seed=2), batch="B21", sample_name="ZQ6", scan_type="pristine", experiment_id="EXP-0001")
-    store.add_scan(_scan("charged", 28.60, "2026-10-14T10:00:00", seed=4), batch="B21", sample_name="ZQ6", scan_type="ex-situ", experiment_id="EXP-0001", potential_V=2.4)
+    store.add_scan(
+        _scan("pristine", 28.45, "2026-10-13T14:58:00", seed=2),
+        batch="B21",
+        sample_name="ZQ6",
+        scan_type="pristine",
+        experiment_id="EXP-0001",
+    )
+    store.add_scan(
+        _scan("charged", 28.60, "2026-10-14T10:00:00", seed=4),
+        batch="B21",
+        sample_name="ZQ6",
+        scan_type="ex-situ",
+        experiment_id="EXP-0001",
+        potential_V=2.4,
+    )
     store.add_scan(_scan("nowl", 28.50, seed=3, wl=Wavelength()), scan_type="ex-situ")  # sample-only, no wavelength
     db.close()
     a = KabalApp(initial_db_path=db_path)
@@ -88,15 +108,23 @@ def test_there_is_no_xrd_mode_and_the_library_shows_technique_tags(app: KabalApp
     assert not hasattr(app, "xrd_workspace")
     keys = app.catalog.experiment_technique_keys()
     assert keys["EXP-0001"] == ["cycling", "eis", "xrd"] and keys["EXP-0002"] == ["cycling"]
-    tags = [o.object for o in app.sidebar.tree_container.select() if "kabal-technique-tags" in (getattr(o, "css_classes", None) or [])]
+    tags = [
+        o.object
+        for o in app.sidebar.tree_container.select()
+        if "kabal-technique-tags" in (getattr(o, "css_classes", None) or [])
+    ]
     assert len(tags) == 2
     joined = " ".join(tags)
     assert "GCPL" in joined and "EIS" in joined and "XRD" in joined
     tree = _texts(app.sidebar.tree_container)
     assert "Batch: B21" in tree
     # only the sample-only scans are rows of their own; the two scans linked to EXP-0001 live on its card
-    rows = [o for o in app.sidebar.tree_container.select() if "kabal-xrd-row" in (getattr(o, "css_classes", None) or [])]
-    assert len(rows) == 2 and "precursor" in tree and "nowl" in tree and "pristine" not in tree and "charged" not in tree
+    rows = [
+        o for o in app.sidebar.tree_container.select() if "kabal-xrd-row" in (getattr(o, "css_classes", None) or [])
+    ]
+    assert (
+        len(rows) == 2 and "precursor" in tree and "nowl" in tree and "pristine" not in tree and "charged" not in tree
+    )
 
 
 def test_technique_dropdown_is_a_multi_select_next_to_group_by(app: KabalApp) -> None:
@@ -106,7 +134,11 @@ def test_technique_dropdown_is_a_multi_select_next_to_group_by(app: KabalApp) ->
 
     def rows() -> tuple[int, int]:
         tr = sb.tree_container
-        exp = [o for o in tr.select() if "kabal-exp-row" in (getattr(o, "css_classes", None) or []) and "kabal-xrd-row" not in o.css_classes]
+        exp = [
+            o
+            for o in tr.select()
+            if "kabal-exp-row" in (getattr(o, "css_classes", None) or []) and "kabal-xrd-row" not in o.css_classes
+        ]
         scans = [o for o in tr.select() if "kabal-xrd-row" in (getattr(o, "css_classes", None) or [])]
         return len(exp), len(scans)
 
@@ -138,7 +170,11 @@ def test_technique_dropdown_is_a_multi_select_next_to_group_by(app: KabalApp) ->
     app.catalog.con.execute("DELETE FROM experiment_members WHERE dataset_id IN ('D4', 'D5')")
     app.catalog.con.execute("DELETE FROM datasets WHERE dataset_id IN ('D4', 'D5')")
     sb.rebuild_tree()
-    assert list(sb.technique_select.options) == ["GCPL/MB", "PEIS", "XRD"] and sb.technique_select.value == [] and sb.technique_filter == []
+    assert (
+        list(sb.technique_select.options) == ["GCPL/MB", "PEIS", "XRD"]
+        and sb.technique_select.value == []
+        and sb.technique_filter == []
+    )
     assert rows() == (2, 2)
 
 
@@ -152,9 +188,14 @@ def test_the_xrd_card_appears_only_for_experiments_with_xrd(app: KabalApp) -> No
     ev.set_active_experiment("EXP-0001")
     assert ev._xrd.card.visible and ev._grid_row_xrd.visible
     card = ev._xrd
-    assert [s.name for s in card.scans] == ["charged", "pristine"] or {s.name for s in card.scans} == {"pristine", "charged"}
+    assert [s.name for s in card.scans] == ["charged", "pristine"] or {s.name for s in card.scans} == {
+        "pristine",
+        "charged",
+    }
     assert next(iter(card.scan_select.options)) == "All scans (cascade)" and card.scan_select.visible
-    assert len(card.card_plot.object.data) == 2 and len(card.card_plot.object.layout.annotations) == 2  # the cascade of both scans
+    assert (
+        len(card.card_plot.object.data) == 2 and len(card.card_plot.object.layout.annotations) == 2
+    )  # the cascade of both scans
     card.scan_select.value = _by_name(app, "pristine")
     assert len(card.card_plot.object.data) == 1 and "Cu Kα1" in card.info.object
     spec = card._card_spec(True)
@@ -172,10 +213,16 @@ def test_expand_opens_the_workspace_with_the_four_tabs(app: KabalApp) -> None:
     assert ev.expanded_plot_key == "xrd" and ev._expanded_container.visible and not ev._grid_flex.visible
     sv = sec.scan_view
     assert sv.scan_id == _by_name(app, "pristine") and list(sv.TABS) == ["Pattern", "Processing", "Peaks", "Phases"]
-    assert [t for t in sv.tabs._names] == ["Pattern", "Processing", "Peaks", "Phases"] if hasattr(sv.tabs, "_names") else True
+    assert (
+        [t for t in sv.tabs._names] == ["Pattern", "Processing", "Peaks", "Phases"]
+        if hasattr(sv.tabs, "_names")
+        else True
+    )
     assert sv.navigator.width == 10.0 and sv.navigator.window is None
     assert set(sv.axis_sel.options.values()) == {"2theta", "d", "Q"}
-    assert sec.chrome.close_btn in sec.chrome.action_row.objects and sec.chrome.star is sv.star  # the shared expanded-panel chrome
+    assert (
+        sec.chrome.close_btn in sec.chrome.action_row.objects and sec.chrome.star is sv.star
+    )  # the shared expanded-panel chrome
     fig = sv.pattern_plot.object
     assert fig is not None and fig.layout.xaxis.title.text == "2θ (°)"
     sv.axis_sel.value = "d"
@@ -216,10 +263,16 @@ def test_the_scan_workspace_tabs_peaks_table_scherrer_references_and_phases(app:
     sv = sec.scan_view
     svc = sv.svc
     sv.tabs.active = 1
-    assert len(sv.baseline_plot.object.data) == 1  # no baseline chosen yet: the pattern only (Compare methods overlays the others)
+    assert (
+        len(sv.baseline_plot.object.data) == 1
+    )  # no baseline chosen yet: the pattern only (Compare methods overlays the others)
     assert sv.use_suggested.visible and "No baseline" in sv.baseline_hint.object  # suggested, never applied by itself
     sv._use_baseline(sv._candidates()["SNIP"])
-    assert svc.store.require_scan(sid).processing.baseline == "snip" and sv.proc.baseline.value == "snip" and not sv.use_suggested.visible
+    assert (
+        svc.store.require_scan(sid).processing.baseline == "snip"
+        and sv.proc.baseline.value == "snip"
+        and not sv.use_suggested.visible
+    )
     sv.tabs.active = 2
     sv.pk_prom.value = 5.0
     html = sv.peaks_table.object
@@ -241,7 +294,11 @@ def test_the_scan_workspace_tabs_peaks_table_scherrer_references_and_phases(app:
     assert "Si list" in [t.name for t in sv.phases_plot.object.data]
     assert "kabal-xrd-candidate-table" in sv.ph_table.object and "candidate" in sv.ph_table.object
     spec = sv._star_spec(True)
-    assert spec.kind == "xrd_pattern" and spec.display["references"] == [refs[0].ref_id] and spec.display["show_peaks"] is True
+    assert (
+        spec.kind == "xrd_pattern"
+        and spec.display["references"] == [refs[0].ref_id]
+        and spec.display["show_peaks"] is True
+    )
     assert spec.display["peak_poisson_k"] == pytest.approx(0.9 if False else 3.0)
     sv._delete_references()
     assert svc.store.list_references() == []
@@ -299,7 +356,13 @@ def test_properties_are_saved_the_library_follows_and_a_scan_can_be_attached(app
     sv.p_rad.value = "Mo"
     sv._save_properties()
     got = store.require_scan(sid)
-    assert (got.name, got.batch, got.scan_type, got.experiment_id, got.potential_V) == ("V2S3 precursor", "B24", "post-mortem", "EXP-0002", 1.85)
+    assert (got.name, got.batch, got.scan_type, got.experiment_id, got.potential_V) == (
+        "V2S3 precursor",
+        "B24",
+        "post-mortem",
+        "EXP-0002",
+        1.85,
+    )
     assert got.wavelength.radiation == "Mo" and got.wavelength.source == "user"
     assert "V2S3 precursor" in _texts(app.sidebar.tree_container) or True
     assert "E = 1.850 V" in sv.header.object
@@ -345,7 +408,12 @@ def test_a_sample_only_entry_opens_its_card_in_the_experiment_area(app: KabalApp
     app._open_xrd_scan(sid)
     ev = app.experiment_view
     assert app.mode_switch.value == "Experiment" and ev.active_sample_scan_id == sid and ev.active_experiment_id is None
-    assert ev._sample_pane.visible and not ev._grid_flex.visible and not ev._summary_card_pane.visible and not ev._control_bar_pane.visible
+    assert (
+        ev._sample_pane.visible
+        and not ev._grid_flex.visible
+        and not ev._summary_card_pane.visible
+        and not ev._control_bar_pane.visible
+    )
     assert ev._xrd.card in ev._sample_pane.objects and ev._xrd.card.visible
     assert "Sample-only entry" in ev._sample_header.object and "precursor" in ev._sample_header.object
     assert len(ev._xrd.card_plot.object.data) == 1
@@ -356,10 +424,17 @@ def test_a_sample_only_entry_opens_its_card_in_the_experiment_area(app: KabalApp
     # choosing an experiment leaves the sample view and puts the card back in the grid
     app.sidebar.set_active_experiment("EXP-0001")
     ev.set_active_experiment("EXP-0001")
-    assert ev.active_sample_scan_id is None and not ev._sample_pane.visible and ev._xrd.card in ev._grid_row_xrd.objects and ev._grid_flex.visible
+    assert (
+        ev.active_sample_scan_id is None
+        and not ev._sample_pane.visible
+        and ev._xrd.card in ev._grid_row_xrd.objects
+        and ev._grid_flex.visible
+    )
 
 
-def test_the_session_restores_a_sample_entry_and_an_old_xrd_mode_opens_experiment(app: KabalApp, tmp_path: Path) -> None:
+def test_the_session_restores_a_sample_entry_and_an_old_xrd_mode_opens_experiment(
+    app: KabalApp, tmp_path: Path
+) -> None:
     from kabal.storage.session import load_session_state, save_session_state
 
     sid = _by_name(app, "precursor")
@@ -401,11 +476,15 @@ def _write_patterns(tmp_path: Path) -> dict[str, Path]:
     return paths
 
 
-def test_the_import_dialog_recognises_xrd_by_content_and_shows_filename_values_amber(app: KabalApp, tmp_path: Path) -> None:
+def test_the_import_dialog_recognises_xrd_by_content_and_shows_filename_values_amber(
+    app: KabalApp, tmp_path: Path
+) -> None:
     paths = _write_patterns(tmp_path)
     dlg = _dialog(app)
     dlg.open_for_files([paths["stoe"], paths["ascii"], paths["ascii_raw"]])
-    assert [it.path.name for it in dlg.xrd.items] == [p.name for p in (paths["stoe"], paths["ascii"], paths["ascii_raw"])]
+    assert [it.path.name for it in dlg.xrd.items] == [
+        p.name for p in (paths["stoe"], paths["ascii"], paths["ascii_raw"])
+    ]
     assert dlg._parsed_items == [] and dlg._failed_items == []  # none went to the electrochemistry parsers
     a, b, c = dlg.xrd.items
     assert a.parsed.format == "stoe_raw" and b.parsed.format == "ascii" and c.parsed.format == "ascii"
@@ -433,10 +512,23 @@ def test_import_attaches_by_batch_and_cell_or_creates_a_sample_only_entry(app: K
     assert not errors and len(ids) == 2 and len(XrdStore(app.catalog).list_scans()) == n0 + 2
     store = XrdStore(app.catalog)
     a, b = store.require_scan(ids[0]), store.require_scan(ids[1])
-    assert a.experiment_id == "EXP-0002" and (a.batch, a.sample_name, a.potential_V) == ("B22", "XCL08", 2.4)  # matched B22 + XCL08
-    assert a.potential_source == "filename" and a.unconfirmed_tokens == {"batch": "B22", "cell": "XCL08", "potential": 2.4, "date": "2026-10-20"}
+    assert a.experiment_id == "EXP-0002" and (a.batch, a.sample_name, a.potential_V) == (
+        "B22",
+        "XCL08",
+        2.4,
+    )  # matched B22 + XCL08
+    assert a.potential_source == "filename" and a.unconfirmed_tokens == {
+        "batch": "B22",
+        "cell": "XCL08",
+        "potential": 2.4,
+        "date": "2026-10-20",
+    }
     assert (a.wavelength.radiation, a.wavelength.source) == ("Cu", "file")
-    assert b.experiment_id is None and b.scan_type == "pristine" and (b.wavelength.radiation, b.wavelength.source) == ("Mo", "user")
+    assert (
+        b.experiment_id is None
+        and b.scan_type == "pristine"
+        and (b.wavelength.radiation, b.wavelength.source) == ("Mo", "user")
+    )
     # the card of EXP-0002 now exists and says the potential is from the filename
     ev = app.experiment_view
     ev.set_active_experiment("EXP-0002")
@@ -461,7 +553,13 @@ def test_a_confirmed_import_and_the_explicit_choices_are_respected(app: KabalApp
     assert it.confirm_chk.value
     ids, errors, _ = dlg.xrd.ingest()
     s = XrdStore(app.catalog).require_scan(ids[0])
-    assert not errors and s.experiment_id is None and s.potential_V == 3.1 and s.potential_source == "user" and s.unconfirmed_tokens == {}
+    assert (
+        not errors
+        and s.experiment_id is None
+        and s.potential_V == 3.1
+        and s.potential_source == "user"
+        and s.unconfirmed_tokens == {}
+    )
     # same file again: skipped as a duplicate unless asked
     dlg.open_for_files([paths["stoe"]])
     ids2, _e, notes = dlg.xrd.ingest()
@@ -508,7 +606,9 @@ def test_xrd_panels_render_in_the_dashboard(app: KabalApp) -> None:
     store = DashboardStore(app.catalog)
     d = store.create_dashboard("XRD board")
     store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_compare", ids, xr.ProcessingParams(), {}), w=2, h=1)
-    store.add_panel(d.dashboard_id, xr.make_spec(svc, "xrd_pattern", ids[:1], xr.ProcessingParams(), {"axis": "d"}), w=1, h=1)
+    store.add_panel(
+        d.dashboard_id, xr.make_spec(svc, "xrd_pattern", ids[:1], xr.ProcessingParams(), {"axis": "d"}), w=1, h=1
+    )
     app.mode_switch.value = "Dashboard"
     view = app.dashboard_view
     view.refresh()
@@ -548,7 +648,9 @@ def test_scans_are_listed_under_the_batch_of_their_file_name_not_under_no_batch(
     groups = {getattr(o, "title", ""): o for o in app.sidebar.tree_container.objects}
     b21 = next(t for t in groups if t.startswith("Batch: B21"))
     assert "DischargeB04" in _texts(groups[b21]) and b21.endswith("(3)")  # EXP-0001 + precursor + this scan
-    assert [t for t in groups if t.startswith("Batch: No batch")] == ["Batch: No batch (1)"]  # only the scan without any batch token
+    assert [t for t in groups if t.startswith("Batch: No batch")] == [
+        "Batch: No batch (1)"
+    ]  # only the scan without any batch token
     assert sid in app.sidebar._scan_checkbox_map
     # case-insensitive: a lower-case batch token joins the existing group
     p2 = _scan("lower", 28.5, seed=10)
@@ -578,14 +680,20 @@ def test_sample_only_entries_have_a_checkbox_and_reach_compare(app: KabalApp) ->
 def test_a_card_is_shown_only_when_there_is_data_for_it(app: KabalApp) -> None:
     """A6: an experiment with XRD only has no Profile / dQ/dV / efficiency / retention cards."""
     app.catalog.create_experiment(experiment_id="EXP-0003", name="Cell C", batch="B23", cell_id="XX1")
-    XrdStore(app.catalog).add_scan(_scan("only", 28.4, seed=11), batch="B23", scan_type="ex-situ", experiment_id="EXP-0003")
+    XrdStore(app.catalog).add_scan(
+        _scan("only", 28.4, seed=11), batch="B23", scan_type="ex-situ", experiment_id="EXP-0003"
+    )
     ev = app.experiment_view
-    ev.set_active_experiment("EXP-0001")  # the fixture's cycling dataset has no points: no cycling cards, but its XRD card
+    ev.set_active_experiment(
+        "EXP-0001"
+    )  # the fixture's cycling dataset has no points: no cycling cards, but its XRD card
     assert not ev._grid_row_top.visible and ev._grid_row_xrd.visible and not ev._no_data_note.visible
     import pandas as pd
 
     real = ev._get_timeseries
-    ev._get_timeseries = lambda eid: pd.DataFrame({"voltage_V": [3.0, 3.1], "current_A": [0.001, 0.001], "time_s": [0.0, 1.0], "cycle": [1, 1]})
+    ev._get_timeseries = lambda eid: pd.DataFrame(
+        {"voltage_V": [3.0, 3.1], "current_A": [0.001, 0.001], "time_s": [0.0, 1.0], "cycle": [1, 1]}
+    )
     try:
         ev.refresh()
         assert ev._grid_row_top.visible and ev._grid_row_bottom.visible
@@ -609,7 +717,9 @@ def test_a_sample_only_entry_shows_no_cycling_cards(app: KabalApp) -> None:
 def test_compare_plots_what_has_data_and_lists_the_experiments_without(app: KabalApp) -> None:
     """A6 (Compare): an experiment without cycling data is not plotted and is named in a note."""
     app.catalog.create_experiment(experiment_id="EXP-0003", name="Cell C", batch="B23", cell_id="XX1")
-    XrdStore(app.catalog).add_scan(_scan("only", 28.4, seed=11), batch="B23", scan_type="ex-situ", experiment_id="EXP-0003")
+    XrdStore(app.catalog).add_scan(
+        _scan("only", 28.4, seed=11), batch="B23", scan_type="ex-situ", experiment_id="EXP-0003"
+    )
     app.mode_switch.value = "Compare"
     cv = app.compare_view
     cv.set_selected_experiments(["EXP-0002", "EXP-0003"])

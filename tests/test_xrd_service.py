@@ -20,7 +20,9 @@ from tests.xrd_fixtures import synthetic_pattern
 CU = Wavelength.from_radiation("Cu", "file")
 
 
-def _scan(name: str, pos: float, stamp: str | None, seed: int = 0, peak: bool = True, wl: Wavelength | None = CU) -> ParsedScan:
+def _scan(
+    name: str, pos: float, stamp: str | None, seed: int = 0, peak: bool = True, wl: Wavelength | None = CU
+) -> ParsedScan:
     peaks = [(pos, 0.12, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)] if peak else [(47.3, 0.15, 0.5, 250.0)]
     x, y, _ = synthetic_pattern(peaks, (100.0, -0.5, 0.0), 20.0, 60.0, 0.02)
     counts = np.random.default_rng(seed).poisson(y).astype(float)
@@ -45,8 +47,16 @@ def project(tmp_path: Path):
     cat.store_timeseries(
         "cyc1",
         pd.DataFrame(
-            {"time_s": t, "voltage_V": 3.0 + t / 7200.0, "current_A": 1e-3, "step_index": 1, "step_type": "cc_charge",
-             "half_cycle": 1, "cycle": 1, "temperature_C": 25.0}
+            {
+                "time_s": t,
+                "voltage_V": 3.0 + t / 7200.0,
+                "current_A": 1e-3,
+                "step_index": 1,
+                "step_type": "cc_charge",
+                "half_cycle": 1,
+                "cycle": 1,
+                "temperature_C": 25.0,
+            }
         ),
     )
     yield db, cat, XrdService(cat)
@@ -134,13 +144,19 @@ def test_tracking_reports_a_missing_reflection_and_respects_the_gate(project) ->
 
 def test_pattern_export_header_has_everything_and_data_round_trips(project) -> None:
     _db, _cat, svc = project
-    s = svc.store.add_scan(_scan("exp", 28.4, "2026-09-22T17:40:00"), batch="B21", sample_name="V2S3", experiment_id="EXP-0001")
+    s = svc.store.add_scan(
+        _scan("exp", 28.4, "2026-09-22T17:40:00"), batch="B21", sample_name="V2S3", experiment_id="EXP-0001"
+    )
     prm = ProcessingParams(baseline="poly", poly_order=2, smooth=True, smooth_window=9, normalise="max")
     svc.store.set_processing(s.scan_id, prm)
     text = svc.export_pattern_csv(s.scan_id)
     joined = "\n".join(ln for ln in text.splitlines() if ln.startswith("# "))
     assert s.file_hash in joined and "wavelength_Ka1_A: 1.540598" in joined and "wavelength_source: file" in joined
-    assert "baseline: polynomial order 2" in joined and "Savitzky-Golay window 9" in joined and "normalisation: max" in joined
+    assert (
+        "baseline: polynomial order 2" in joined
+        and "Savitzky-Golay window 9" in joined
+        and "normalisation: max" in joined
+    )
     assert "scan_id: XRD-0001" in joined and "batch: B21" in joined and "parser version" in joined
     assert prm.to_json() in joined
     df = pd.read_csv(io.StringIO(text), comment="#")
@@ -175,9 +191,19 @@ def test_large_patterns_are_decimated_for_display_but_calculations_and_exports_u
     from kabal.ui import xrd_render as xr
 
     _db, _cat, svc = project
-    x, y, _ = synthetic_pattern([(28.4, 0.1, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 10.0, 90.0, 0.0016)  # 50 001 points
+    x, y, _ = synthetic_pattern(
+        [(28.4, 0.1, 0.5, 400.0), (47.3, 0.15, 0.5, 250.0)], (100.0, -0.5, 0.0), 10.0, 90.0, 0.0016
+    )  # 50 001 points
     counts = np.random.default_rng(5).poisson(y).astype(float)
-    big = ParsedScan(name="big", two_theta=x, intensity=counts, wavelength=CU, format="ascii", source_filename="big.xy", file_hash="hbig")
+    big = ParsedScan(
+        name="big",
+        two_theta=x,
+        intensity=counts,
+        wavelength=CU,
+        format="ascii",
+        source_filename="big.xy",
+        file_hash="hbig",
+    )
     s = svc.store.add_scan(big)
     assert s.n_points == x.size > 40000
     out = xr.figure_pattern(svc, s.scan_id, ProcessingParams(), show_peaks=True, peak_prominence=0.05)

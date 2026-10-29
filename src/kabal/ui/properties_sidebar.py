@@ -163,10 +163,18 @@ class PropertiesSidebar(param.Parameterized):
         )
 
         # Responsive 2x2 grid for quick buttons (Rule 1)
-        b_all = pn.widgets.Button(name="All", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"})
-        b_def = pn.widgets.Button(name="Default", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"})
-        b_5th = pn.widgets.Button(name="Every 5th", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"})
-        b_last = pn.widgets.Button(name="1st & Last", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"})
+        b_all = pn.widgets.Button(
+            name="All", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"}
+        )
+        b_def = pn.widgets.Button(
+            name="Default", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"}
+        )
+        b_5th = pn.widgets.Button(
+            name="Every 5th", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"}
+        )
+        b_last = pn.widgets.Button(
+            name="1st & Last", sizing_mode="stretch_width", button_type="default", styles={"font-size": "0.75rem"}
+        )
 
         b_all.on_click(lambda _e: setattr(self._cycle_input, "value", "all"))
         b_def.on_click(lambda _e: setattr(self._cycle_input, "value", "default"))
@@ -462,7 +470,11 @@ class PropertiesSidebar(param.Parameterized):
         """Show the settings in force in the three inputs (silently) and refresh their hints."""
         self._applying_dqdv = True
         try:
-            for widget, value in ((self._dqdv_delta_v_input, delta_v_mV), (self._dqdv_window_input, smoothing_window_mV), (self._dqdv_order_input, savgol_order)):
+            for widget, value in (
+                (self._dqdv_delta_v_input, delta_v_mV),
+                (self._dqdv_window_input, smoothing_window_mV),
+                (self._dqdv_order_input, savgol_order),
+            ):
                 if widget.value != value:
                     widget.value = value
         finally:
@@ -603,6 +615,7 @@ if (plotEl && window.Plotly) {
 
     def _setup_profile_control_watchers(self) -> None:
         """Watch widget changes and synchronize with active view."""
+
         def sync_active_view(_event: Any = None) -> None:
             if self.active_tab == "Profiles":
                 self._sync_to_profiles_view()
@@ -636,7 +649,9 @@ if (plotEl && window.Plotly) {
             elif mode == "Single":
                 self._single_cycle_container.visible = True
                 self._custom_cycle_container.visible = False
-                self._single_cycle_slider.name = f"Cycle {self._single_cycle_slider.value} of {self._single_cycle_slider.end}"
+                self._single_cycle_slider.name = (
+                    f"Cycle {self._single_cycle_slider.value} of {self._single_cycle_slider.end}"
+                )
             elif mode == "Custom":
                 self._single_cycle_container.visible = False
                 self._custom_cycle_container.visible = True
@@ -675,10 +690,16 @@ if (plotEl && window.Plotly) {
         def on_dqdv_change(_event: Any = None) -> None:
             if self._applying_dqdv:
                 return
-            if self._dqdv_settings is not None and _event is not None and _event.obj in (self._dqdv_delta_v_input, self._dqdv_window_input, self._dqdv_order_input):
+            if (
+                self._dqdv_settings is not None
+                and _event is not None
+                and _event.obj in (self._dqdv_delta_v_input, self._dqdv_window_input, self._dqdv_order_input)
+            ):
                 # the three numbers are the project's: saved and shown in every view; a refused value comes back through bind_dqdv_settings
                 self._dqdv_settings.set(
-                    float(self._dqdv_delta_v_input.value or 1.0), float(self._dqdv_window_input.value or 10.0), int(self._dqdv_order_input.value or 3)
+                    float(self._dqdv_delta_v_input.value or 1.0),
+                    float(self._dqdv_window_input.value or 10.0),
+                    int(self._dqdv_order_input.value or 3),
                 )
             self._update_dqdv_effective_window_display()
             self._refresh_resolution_hint_display()
@@ -697,6 +718,7 @@ if (plotEl && window.Plotly) {
 
     def _setup_efficiency_control_watchers(self) -> None:
         """Watch efficiency widget changes and synchronize with EfficiencyView."""
+
         def on_view_type_change(event: Any) -> None:
             is_retention = event.new == "Retention"
             self._eff_direction_label.visible = not is_retention
@@ -798,7 +820,9 @@ if (plotEl && window.Plotly) {
         self._ref_mass_select.visible = bool(is_control and mode_val == "specific" and self._ref_mass_select.options)
 
         # Segments
-        segs = [s.lower() for s in self._segments_check.value] if self._segments_check.value else ["charge", "discharge"]
+        segs = (
+            [s.lower() for s in self._segments_check.value] if self._segments_check.value else ["charge", "discharge"]
+        )
 
         # Dimensions
         if self._export_preset.value == "2 columns (17.8 cm)":
@@ -864,7 +888,9 @@ if (plotEl && window.Plotly) {
             is_control = bool(exp and exp.get("cell_role") == "control")
         self._ref_mass_select.visible = bool(is_control and mode_val == "specific" and self._ref_mass_select.options)
 
-        segs = [s.lower() for s in self._segments_check.value] if self._segments_check.value else ["charge", "discharge"]
+        segs = (
+            [s.lower() for s in self._segments_check.value] if self._segments_check.value else ["charge", "discharge"]
+        )
 
         if self._export_preset.value == "2 columns (17.8 cm)":
             w_cm = 17.8

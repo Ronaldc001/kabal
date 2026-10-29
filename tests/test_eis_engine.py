@@ -23,13 +23,7 @@ def synthetic(circuit: str, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if circuit == "2-RC":
         z = 10.0 + 1j * w * 1e-6 + 50.0 / (1 + 1j * w * 0.01) + 100.0 / (1 + 1j * w * 1e-4)
     elif circuit == "3-RC":
-        z = (
-            5.0
-            + 1j * w * 2e-7
-            + 20.0 / (1 + 1j * w * 0.1)
-            + 50.0 / (1 + 1j * w * 0.005)
-            + 80.0 / (1 + 1j * w * 2e-4)
-        )
+        z = 5.0 + 1j * w * 2e-7 + 20.0 / (1 + 1j * w * 0.1) + 50.0 / (1 + 1j * w * 0.005) + 80.0 / (1 + 1j * w * 2e-4)
     elif circuit == "capacitive_tail":
         z = 10.0 + 1j * w * 1e-7 + 50.0 / (1 + 1j * w * 0.01) + 1.0 / (1j * w * 1e-3)
     elif circuit == "RC_plus_L":
@@ -82,8 +76,7 @@ def test_m_selection_scans_whole_range_independently(circuit: str) -> None:
         z_re, z_im = synthetic(circuit, F)
     order = np.argsort(f)
     scan = {
-        m: lin_kk._fit_model(f[order], z_re[order], z_im[order], m, False, True, "complex")[2]
-        for m in range(5, 41)
+        m: lin_kk._fit_model(f[order], z_re[order], z_im[order], m, False, True, "complex")[2] for m in range(5, 41)
     }
     expected = max((m for m, mu in scan.items() if mu >= 0.85), default=5)
     assert engine.run_kk(f, z_re, z_im, c0_mode="off").m == expected
@@ -335,6 +328,7 @@ def test_default_lambda_grid_and_smooth_gcv_curve() -> None:
     steps = np.abs(np.diff(np.log10(sel.values)))
     assert steps.max() < 0.5, f"GCV zig-zags: largest step {steps.max():.2f} decades"
     assert sel.lam == pytest.approx(float(sel.grid[int(np.argmin(sel.values))]))
+
 
 def _gauss(tau: np.ndarray, centre: float, height: float, width: float = 0.15) -> np.ndarray:
     return height * np.exp(-((np.log10(tau / centre)) ** 2) / (2 * width**2))

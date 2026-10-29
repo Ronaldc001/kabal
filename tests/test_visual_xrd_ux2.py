@@ -40,7 +40,10 @@ def test_visual_compare_plot_buttons_are_one_column_without_overlap(page: Page, 
     ys = [b["y"] for b in boxes if b]
     assert ys == sorted(ys) and all(b2["y"] >= b1["y"] + b1["height"] - 1 for b1, b2 in pairwise(boxes) if b1 and b2)
     shape = page.locator(".kabal-compare-plot-card .kabal-panel-heading", has_text="Shape").first.bounding_box()
-    assert shape is not None and shape["y"] >= ys[-1] + boxes[-1]["height"] - 1, (shape, boxes[-1])  # the "Shape" label is below the last button
+    assert shape is not None and shape["y"] >= ys[-1] + boxes[-1]["height"] - 1, (
+        shape,
+        boxes[-1],
+    )  # the "Shape" label is below the last button
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_compare_buttons.png"), full_page=True)
 
 
@@ -56,7 +59,10 @@ def test_visual_xrd_only_summary_card_shows_sample_info(page: Page, ux_server: s
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_summary_xrd_only.png"), full_page=True)
     _open_row(page, "AAA1")
     visual_wait.idle(page)
-    assert page.locator(".kabal-xrd-summary-grid").count() == 0 or not page.locator(".kabal-xrd-summary-grid").first.is_visible()
+    assert (
+        page.locator(".kabal-xrd-summary-grid").count() == 0
+        or not page.locator(".kabal-xrd-summary-grid").first.is_visible()
+    )
 
 
 def _head_text(page: Page, css: str) -> str:
@@ -79,7 +85,9 @@ def _open_workspace(page: Page) -> None:
 
 
 @pytest.mark.parametrize("size", [(1903, 960), (1280, 720)])
-def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page: Page, ux_server: str, size: tuple[int, int]) -> None:
+def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(
+    page: Page, ux_server: str, size: tuple[int, int]
+) -> None:
     _open_app(page, ux_server, size)  # sets the viewport and asserts it (it used to be reset to 1903 x 960 here)
     ARTIFACTS.mkdir(exist_ok=True)
     _open_workspace(page)
@@ -100,7 +108,11 @@ def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page
     page.locator(".kabal-xrd-sec-smooth input[type=checkbox]").first.check()
     visual_wait.idle(page, start_timeout_ms=500)
     # row alignment: the two number inputs (window, order) have their tops within 2 px, labels above the inputs
-    inputs = [b.bounding_box() for b in page.locator(".kabal-xrd-sec-smooth input[type=number], .kabal-xrd-sec-smooth input[type=text]").all() if b.is_visible()]
+    inputs = [
+        b.bounding_box()
+        for b in page.locator(".kabal-xrd-sec-smooth input[type=number], .kabal-xrd-sec-smooth input[type=text]").all()
+        if b.is_visible()
+    ]
     assert len(inputs) >= 2
     tops = [i["y"] for i in inputs if i]
     assert max(tops) - min(tops) <= 2, tops
@@ -114,7 +126,9 @@ def test_visual_collapsible_cards_summary_default_open_alignment_and_memory(page
     visual_wait.open_section(page, "kabal-xrd-sec-norm")
     tabs.get_by_text("Peaks", exact=True).first.click()
     visual_wait.idle(page, start_timeout_ms=500)
-    assert _head_text(page, "kabal-xrd-sec-detect").startswith("▾") and _head_text(page, "kabal-xrd-sec-fit").startswith("▸")
+    assert _head_text(page, "kabal-xrd-sec-detect").startswith("▾") and _head_text(
+        page, "kabal-xrd-sec-fit"
+    ).startswith("▸")
     page.screenshot(path=str(ARTIFACTS / f"xrd_ux2_cards_peaks_{size[0]}.png"), full_page=True)
     tabs.get_by_text("Processing", exact=True).first.click()
     visual_wait.idle(page, start_timeout_ms=500)

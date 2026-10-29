@@ -51,7 +51,9 @@ def test_cascade_view(evo) -> None:
     _db, _cat, _view, card, _t = evo
     card.evo.view_sel.value = "Cascade"
     fig: go.Figure = card.pane.object
-    labels = [a.text for a in fig.layout.annotations if a.text and (a.text.startswith("After") or a.text.startswith("Before"))]
+    labels = [
+        a.text for a in fig.layout.annotations if a.text and (a.text.startswith("After") or a.text.startswith("Before"))
+    ]
     assert len(labels) == 7
     ys = [a.y for a in fig.layout.annotations if a.text in labels]
     assert ys == sorted(ys) and ys[0] == 0.0  # earliest (Before cycling) at the bottom
@@ -74,7 +76,10 @@ def test_heatmap_view_forces_same_lambda_and_draws_discrete_columns(evo) -> None
     hms = [t for t in fig.data if isinstance(t, go.Heatmap)]
     assert len(hms) == 2
     assert list(hms[0].x) == [0.0, 1.0, 2.0, 3.0] and list(hms[1].x) == [0.0, 1.0, 2.0, 3.0]  # Before + 3 per direction
-    assert "nothing is interpolated between spectra" in card.evo.note.object.lower() or "Nothing is interpolated" in card.evo.note.object
+    assert (
+        "nothing is interpolated between spectra" in card.evo.note.object.lower()
+        or "Nothing is interpolated" in card.evo.note.object
+    )
     assert "by order, not by value" in card.evo.note.object
     card.evo.true_spacing_chk.value = True
     assert "by order" not in card.evo.note.object
@@ -176,7 +181,11 @@ def test_cascade_controls_normalize_and_tau_crop(evo) -> None:
     auto = card.pane.object.layout.meta["offset"]
     ev.normalize_chk.value = True
     fig = card.pane.object
-    assert fig.layout.meta["normalized"] and fig.layout.meta["offset"] == 0.6 and "divided by its own maximum" in ev.note.object
+    assert (
+        fig.layout.meta["normalized"]
+        and fig.layout.meta["offset"] == 0.6
+        and "divided by its own maximum" in ev.note.object
+    )
     ev.normalize_chk.value = False
     ev.tau_min_input.value = "1e-5"
     ev.tau_max_input.value = "1"
@@ -226,7 +235,9 @@ def test_heatmap_csv_export_button(evo) -> None:
         assert [n.rsplit("_heatmap_", 1)[1] for n in names] == ["charge.csv", "discharge.csv"]
         text = zf.read(next(n for n in names if n.endswith("discharge.csv"))).decode()
     header = next(ln for ln in text.splitlines() if ln.startswith("log10_tau")).split(",")
-    assert header[:3] == ["log10_tau", "tau_s", "f_c_Hz"] and len(header) == 3 + 4  # Before cycling + 3 discharge spectra
+    assert (
+        header[:3] == ["log10_tau", "tau_s", "f_c_Hz"] and len(header) == 3 + 4
+    )  # Before cycling + 3 discharge spectra
     assert "# experiment: EXP-E" in text and any(ln.startswith("# lambda_used") for ln in text.splitlines())
     # the export is the data (gamma in Ohm), not the display scaling: normalising the view does not change it
     raw_before = text

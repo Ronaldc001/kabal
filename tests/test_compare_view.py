@@ -65,28 +65,32 @@ def _create_sample_cycling_df(n_cycles: int = 5) -> pd.DataFrame:
             t += 10.0
             v = 3.5 - 0.04 * step
             q = 0.001 * (step / 25.0)  # 0.001 Ah = 1.0 mAh
-            rows.append({
-                TIME_COL: t,
-                VOLTAGE_COL: v,
-                CURRENT_COL: -0.0005,
-                CAPACITY_COL: q,
-                CYCLE_COL: c,
-                HALF_CYCLE_COL: hc,
-            })
+            rows.append(
+                {
+                    TIME_COL: t,
+                    VOLTAGE_COL: v,
+                    CURRENT_COL: -0.0005,
+                    CAPACITY_COL: q,
+                    CYCLE_COL: c,
+                    HALF_CYCLE_COL: hc,
+                }
+            )
         hc += 1
         # Charge
         for step in range(25):
             t += 10.0
             v = 2.5 + 0.04 * step
             q = 0.001 * (step / 25.0)
-            rows.append({
-                TIME_COL: t,
-                VOLTAGE_COL: v,
-                CURRENT_COL: 0.0005,
-                CAPACITY_COL: q,
-                CYCLE_COL: c,
-                HALF_CYCLE_COL: hc,
-            })
+            rows.append(
+                {
+                    TIME_COL: t,
+                    VOLTAGE_COL: v,
+                    CURRENT_COL: 0.0005,
+                    CAPACITY_COL: q,
+                    CYCLE_COL: c,
+                    HALF_CYCLE_COL: hc,
+                }
+            )
         hc += 1
 
     return pd.DataFrame(rows)

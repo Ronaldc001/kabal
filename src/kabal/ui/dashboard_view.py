@@ -95,7 +95,9 @@ _PLOT_WRAPPER_CSS = """
 :host .js-plotly-plot, :host .plot-container { width: 100% !important; height: 100% !important; overflow: visible !important; }
 """
 
-_BADGE_STYLE = "display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:10px; margin-right:6px;"
+_BADGE_STYLE = (
+    "display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:10px; margin-right:6px;"
+)
 
 
 def _badge_html(badges: list[ps.Badge]) -> str:
@@ -127,7 +129,9 @@ class PanelCard:
         self.compute_request: panel_render.ComputeRequest | None = None
         self._suspend = False
 
-        self.title_pane = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-panel-title"])
+        self.title_pane = pn.pane.HTML(
+            "", margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-panel-title"]
+        )
         self.size_sel = pn.widgets.Select(
             name="", options=size_options(columns), value=SIZE_LABELS.get((record.w, record.h), "1×1"),
             width=72, margin=0, css_classes=["kabal-dash-size"],
@@ -139,7 +143,9 @@ class PanelCard:
             disabled=record.kind not in ps.CYCLING_KINDS,
         )  # fmt: skip
         if self.edit_btn.disabled:
-            self.edit_btn.description = "Editing is available for the cycling plots; the other kinds follow in a later step"
+            self.edit_btn.description = (
+                "Editing is available for the cycling plots; the other kinds follow in a later step"
+            )
         self.edit_btn.on_click(lambda _e: self._on_edit(self.record.panel_id) if self._on_edit else None)
         self.expand_btn = pn.widgets.Button(
             name="⤢ Expand", button_type="default", width=88, margin=0, css_classes=["kabal-dash-expand"],
@@ -151,14 +157,18 @@ class PanelCard:
             name="ⓘ", button_type="default", width=40, margin=0, visible=False, css_classes=["kabal-dash-info"],
             description="Show how this plot was computed (recipe)",
         )  # fmt: skip
-        self.recipe_pane = pn.pane.HTML("", visible=False, margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-recipe-pane"])
+        self.recipe_pane = pn.pane.HTML(
+            "", visible=False, margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-recipe-pane"]
+        )
         self.info_btn.on_click(lambda _e: setattr(self.recipe_pane, "visible", not self.recipe_pane.visible))
         header = pn.Row(
             self.title_pane, self.info_btn, self.expand_btn, self.edit_btn, self.size_sel,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel-header"], margin=0,
             styles={"align-items": "center", "gap": "8px", "min-height": "32px"},
         )  # fmt: skip
-        self.subtitle_pane = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-subtitle"])
+        self.subtitle_pane = pn.pane.HTML(
+            "", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-subtitle"]
+        )
         self.skeleton = create_plot_skeleton("Rendering…")
         self.skeleton.visible = True
         self.plot = pn.pane.Plotly(
@@ -166,7 +176,9 @@ class PanelCard:
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip
-        self.message = pn.pane.HTML("", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-message"])
+        self.message = pn.pane.HTML(
+            "", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-message"]
+        )
         self.wrapper = pn.Column(
             self.skeleton, self.plot, self.message,
             sizing_mode="stretch_width", css_classes=["kabal-dash-plot-wrapper"], stylesheets=[_PLOT_WRAPPER_CSS],
@@ -178,7 +190,9 @@ class PanelCard:
             description="Compute the DRT of the spectra of this panel (results are cached; Cancel keeps what was finished)",
         )  # fmt: skip
         self.compute_btn.on_click(lambda _e: self._on_compute(self.record.panel_id) if self._on_compute else None)
-        self.footer = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-footer"])
+        self.footer = pn.pane.HTML(
+            "", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-footer"]
+        )
         self.card = pn.Column(
             header, self.subtitle_pane, self.recipe_pane, self.wrapper, self.compute_btn, self.footer,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel", "kabal-plot-card", f"kabal-dash-kind-{record.kind}"],
@@ -215,7 +229,11 @@ class PanelCard:
     # content ----------------------------------------------------------------------------------------------------------
 
     def set_title(self, title: str, kind_label: str = "") -> None:
-        kind = f"<span style='color:#6b6e74; font-weight:500; font-size:12px; margin-left:8px;'>{html.escape(kind_label)}</span>" if kind_label else ""
+        kind = (
+            f"<span style='color:#6b6e74; font-weight:500; font-size:12px; margin-left:8px;'>{html.escape(kind_label)}</span>"
+            if kind_label
+            else ""
+        )
         self.title_pane.object = (
             f"<h3 style='margin:0; font-size:14px; font-weight:600; color:#1c1d1f; line-height:30px; overflow:hidden; "
             f"text-overflow:ellipsis; white-space:nowrap;' title='{html.escape(title, quote=True)}'>{html.escape(title)}{kind}</h3>"
@@ -228,7 +246,9 @@ class PanelCard:
         """Display a render result: the figure, or a message card; badges and notes in the footer."""
         self.set_title(self.record.title or result.title or panel_render.KIND_LABELS.get(result.kind, result.kind))
         self.subtitle_pane.object = (
-            f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(result.subtitle)}</div>" if result.subtitle else ""
+            f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(result.subtitle)}</div>"
+            if result.subtitle
+            else ""
         )
         if result.figure is not None:
             self.plot.object = result.figure
@@ -245,7 +265,10 @@ class PanelCard:
         self.info_btn.visible = bool(result.recipe)
         if not result.recipe:
             self.recipe_pane.visible = False
-        notes = "".join(f"<div class='kabal-dash-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
+        notes = "".join(
+            f"<div class='kabal-dash-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>"
+            for n in result.notes
+        )
         self.footer.object = _badge_html(result.badges) + notes
         self.compute_request = result.compute
         self.compute_btn.visible = result.compute is not None
@@ -254,7 +277,9 @@ class PanelCard:
 
     def show_note(self, text: str, color: str = "#92400e") -> None:
         """A line in the footer (what a cancelled or failed computation left)."""
-        self.footer.object = f"<div class='kabal-dash-note' style='font-size:12px; color:{color};'>{html.escape(text)}</div>"
+        self.footer.object = (
+            f"<div class='kabal-dash-note' style='font-size:12px; color:{color};'>{html.escape(text)}</div>"
+        )
 
 
 class DashboardView:
@@ -318,17 +343,25 @@ class DashboardView:
             sizing_mode="stretch_width", css_classes=["kabal-dash-toolbar"],
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"}, margin=0,
         )  # fmt: skip
-        self.summary = pn.pane.HTML("", margin=(2, 0, 6, 0), css_classes=["kabal-dash-summary"], sizing_mode="stretch_width")
+        self.summary = pn.pane.HTML(
+            "", margin=(2, 0, 6, 0), css_classes=["kabal-dash-summary"], sizing_mode="stretch_width"
+        )
 
         # inline dialog (create / rename / delete)
         self.dialog_title = pn.pane.HTML("", margin=0)
-        self.dialog_input = pn.widgets.TextInput(name="Name", value="", width=280, margin=(4, 0), css_classes=["kabal-dash-name"])
+        self.dialog_input = pn.widgets.TextInput(
+            name="Name", value="", width=280, margin=(4, 0), css_classes=["kabal-dash-name"]
+        )
         self.dialog_columns = pn.widgets.RadioButtonGroup(
             name="Columns", options=[str(c) for c in COLUMN_CHOICES], value="2", button_type="default", margin=(4, 0),
         )  # fmt: skip
         self.dialog_error = pn.pane.HTML("", margin=0, css_classes=["kabal-dash-dialog-error"])
-        self.dialog_ok = pn.widgets.Button(name="OK", button_type="primary", width=90, css_classes=["kabal-dash-dialog-ok"])
-        self.dialog_cancel = pn.widgets.Button(name="Cancel", button_type="default", width=90, css_classes=["kabal-dash-dialog-cancel"])
+        self.dialog_ok = pn.widgets.Button(
+            name="OK", button_type="primary", width=90, css_classes=["kabal-dash-dialog-ok"]
+        )
+        self.dialog_cancel = pn.widgets.Button(
+            name="Cancel", button_type="default", width=90, css_classes=["kabal-dash-dialog-cancel"]
+        )
         self.dialog_ok.on_click(lambda _e: self._dialog_confirm())
         self.dialog_cancel.on_click(lambda _e: self._close_dialog())
         self.dialog = pn.Column(
@@ -339,11 +372,25 @@ class DashboardView:
             margin=(0, 0, 8, 0),
         )  # fmt: skip
 
-        self.empty_pane = pn.pane.HTML("", visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-empty"])
-        self.empty_new_btn = pn.widgets.Button(name="+ New dashboard", button_type="primary", width=160, visible=False, align="center", css_classes=["kabal-dash-empty-new"])
+        self.empty_pane = pn.pane.HTML(
+            "", visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-dash-empty"]
+        )
+        self.empty_new_btn = pn.widgets.Button(
+            name="+ New dashboard",
+            button_type="primary",
+            width=160,
+            visible=False,
+            align="center",
+            css_classes=["kabal-dash-empty-new"],
+        )
         self.empty_new_btn.on_click(lambda _e: self._open_dialog("new"))
 
-        self.grid = pn.FlexBox(sizing_mode="stretch_width", css_classes=["kabal-dash-grid"], stylesheets=[_grid_css(2)], styles={"width": "100%"})
+        self.grid = pn.FlexBox(
+            sizing_mode="stretch_width",
+            css_classes=["kabal-dash-grid"],
+            stylesheets=[_grid_css(2)],
+            styles={"width": "100%"},
+        )
         self._root = pn.Column(
             self.toolbar, self.summary, self.dialog, self.empty_pane, self.empty_new_btn, self.grid, self.overlay.layout,
             sizing_mode="stretch_both", css_classes=["kabal-dashboard-view"],
@@ -387,7 +434,14 @@ class DashboardView:
         self.cards = {}
         self._hide_overlay()
         cards = [
-            PanelCard(p, active.columns if active else 2, self._resize_panel, self.on_edit_panel, self._expand_panel, self._compute_panel)
+            PanelCard(
+                p,
+                active.columns if active else 2,
+                self._resize_panel,
+                self.on_edit_panel,
+                self._expand_panel,
+                self._compute_panel,
+            )
             for p in panels
         ]
         self.cards = {c.record.panel_id: c for c in cards}
@@ -401,7 +455,14 @@ class DashboardView:
                 self.columns_btn.value = str(active.columns) if active else "2"
             finally:
                 self._suspend = False
-            for w in (self.picker, self.rename_btn, self.duplicate_btn, self.delete_btn, self.columns_btn, self.refresh_btn):
+            for w in (
+                self.picker,
+                self.rename_btn,
+                self.duplicate_btn,
+                self.delete_btn,
+                self.columns_btn,
+                self.refresh_btn,
+            ):
                 w.disabled = active is None
             self.bridge.disabled = not cards
             self.grid.stylesheets = [_grid_css(active.columns if active else 2)]
@@ -411,12 +472,14 @@ class DashboardView:
             if not dashboards:
                 self._set_empty(
                     "No dashboards yet",
-                    "Add panels with ☆ in Experiment or Compare, or create an empty dashboard first.", show_new=True,
+                    "Add panels with ☆ in Experiment or Compare, or create an empty dashboard first.",
+                    show_new=True,
                 )
             elif not cards:
                 self._set_empty(
                     f"“{html.escape(active.name)}” is empty" if active else "",
-                    "Add panels with ☆ in Experiment or Compare.", show_new=False,
+                    "Add panels with ☆ in Experiment or Compare.",
+                    show_new=False,
                 )
             else:
                 self.empty_pane.visible = False
@@ -537,7 +600,11 @@ class DashboardView:
             footer = _badge_html(result.badges) + notes
             if result.compute is not None:
                 footer += "<div style='font-size:12px; color:#475569;'>Not computed yet: close this view and press Compute on the panel.</div>"
-            _safe_execute(lambda: self.overlay.show(title, result.subtitle, result.figure, result.message, position, total, footer))
+            _safe_execute(
+                lambda: self.overlay.show(
+                    title, result.subtitle, result.figure, result.message, position, total, footer
+                )
+            )
 
         run_busy(_render, label="Opening the panel…")
 
@@ -578,10 +645,13 @@ class DashboardView:
             return
         warn = (
             f" <span class='kabal-dash-warning' style='color:#9a3412;'>· more than {SOFT_PANEL_LIMIT} panels: rendering gets slower</span>"
-            if n_panels > SOFT_PANEL_LIMIT else ""
+            if n_panels > SOFT_PANEL_LIMIT
+            else ""
         )
         plural = "panel" if n_panels == 1 else "panels"
-        self.summary.object = f"<span style='color:#5b5e64; font-size:13px;'>{n_panels} {plural} · {active.columns} columns</span>{warn}"
+        self.summary.object = (
+            f"<span style='color:#5b5e64; font-size:13px;'>{n_panels} {plural} · {active.columns} columns</span>{warn}"
+        )
 
     def _set_empty(self, title: str, text: str, *, show_new: bool) -> None:
         self.empty_pane.object = (
@@ -598,14 +668,24 @@ class DashboardView:
             self.grid.visible = False
             self.summary.object = ""
             self.picker.options = {}
-            for w in (self.picker, self.rename_btn, self.duplicate_btn, self.delete_btn, self.columns_btn, self.refresh_btn, self.new_btn):
+            for w in (
+                self.picker,
+                self.rename_btn,
+                self.duplicate_btn,
+                self.delete_btn,
+                self.columns_btn,
+                self.refresh_btn,
+                self.new_btn,
+            ):
                 w.disabled = True
             self._set_empty("No project open", "Open or create a project to use dashboards.", show_new=False)
 
         _safe_execute(_ui)
 
     def _set_error(self, message: str) -> None:
-        _safe_execute(lambda: setattr(self.summary, "object", f"<span style='color:#b91c1c;'>{html.escape(message)}</span>"))
+        _safe_execute(
+            lambda: setattr(self.summary, "object", f"<span style='color:#b91c1c;'>{html.escape(message)}</span>")
+        )
 
     # ------------------------------------------------------------------------------------------------------------ actions
 

@@ -51,16 +51,8 @@ def test_constraints_after_compact_equal_fresh_v6_project(tmp_path: Path):
     db_compact.close()
 
     # Compare constraints table-by-table for all canonical tables
-    fresh_pks = {
-        (r[0], r[1], tuple(sorted(r[2])))
-        for r in fresh_constraints
-        if r[1] == "PRIMARY KEY"
-    }
-    compact_pks = {
-        (r[0], r[1], tuple(sorted(r[2])))
-        for r in compact_constraints
-        if r[1] == "PRIMARY KEY"
-    }
+    fresh_pks = {(r[0], r[1], tuple(sorted(r[2]))) for r in fresh_constraints if r[1] == "PRIMARY KEY"}
+    compact_pks = {(r[0], r[1], tuple(sorted(r[2]))) for r in compact_constraints if r[1] == "PRIMARY KEY"}
 
     assert compact_pks == fresh_pks, f"Primary key mismatch:\nCompact: {compact_pks}\nFresh: {fresh_pks}"
 
@@ -163,11 +155,7 @@ def test_repair_old_compacted_fixture_and_duplicates_handling(tmp_path: Path):
     c_restored = db.connection.execute(
         "SELECT table_name, constraint_type, constraint_column_names FROM duckdb_constraints()"
     ).fetchall()
-    restored_pks = {
-        (r[0], r[1], tuple(sorted(r[2])))
-        for r in c_restored
-        if r[1] == "PRIMARY KEY"
-    }
+    restored_pks = {(r[0], r[1], tuple(sorted(r[2]))) for r in c_restored if r[1] == "PRIMARY KEY"}
     for tbl, expected_cols in CANONICAL_PRIMARY_KEYS.items():
         assert (tbl, "PRIMARY KEY", tuple(sorted(expected_cols))) in restored_pks
     db.close()
@@ -211,21 +199,19 @@ def test_forced_failure_leaves_no_partial_data(tmp_path: Path):
     assert len(res1.failed_files) == 0
 
     # 2. Import of XCL08 fails deliberately during store_timeseries
-    with patch.object(catalog, "store_timeseries", side_effect=RuntimeError("Simulated disk full during timeseries write")):
+    with patch.object(
+        catalog, "store_timeseries", side_effect=RuntimeError("Simulated disk full during timeseries write")
+    ):
         res2 = service.import_files([XCL08_MB_MPR])
         assert len(res2.failed_files) == 1
         assert res2.failed_files[0][0] == XCL08_MB_MPR.name
         assert "Simulated disk full" in res2.failed_files[0][1]
 
     # Verify NO partial data exists for XCL08 in DuckDB
-    ds_rows = db.connection.execute(
-        "SELECT COUNT(*) FROM datasets WHERE source_filename LIKE '%XCL08%'"
-    ).fetchone()[0]
+    ds_rows = db.connection.execute("SELECT COUNT(*) FROM datasets WHERE source_filename LIKE '%XCL08%'").fetchone()[0]
     assert ds_rows == 0, "Partial dataset row remained after rollback!"
 
-    rf_rows = db.connection.execute(
-        "SELECT COUNT(*) FROM raw_files WHERE filename LIKE '%XCL08%'"
-    ).fetchone()[0]
+    rf_rows = db.connection.execute("SELECT COUNT(*) FROM raw_files WHERE filename LIKE '%XCL08%'").fetchone()[0]
     assert rf_rows == 0, "Partial raw_files row remained after rollback!"
 
     # 3. Re-importing XCL08 without error now succeeds cleanly
@@ -241,9 +227,13 @@ def test_batch_import_concurrent_workers_zero_failures(tmp_path: Path):
     target_files: list[Path] = []
     supported_exts = {".mpr", ".mpt", ".txt", ".csv"}
     if MPR_SETTINGS_DIR.exists():
-        target_files.extend([f for f in MPR_SETTINGS_DIR.rglob("*.*") if f.is_file() and f.suffix.lower() in supported_exts])
+        target_files.extend(
+            [f for f in MPR_SETTINGS_DIR.rglob("*.*") if f.is_file() and f.suffix.lower() in supported_exts]
+        )
     if LOCAL_MPR_DIR.exists():
-        target_files.extend([f for f in LOCAL_MPR_DIR.rglob("*.*") if f.is_file() and f.suffix.lower() in supported_exts])
+        target_files.extend(
+            [f for f in LOCAL_MPR_DIR.rglob("*.*") if f.is_file() and f.suffix.lower() in supported_exts]
+        )
 
     assert target_files, "No files found to test batch concurrent import!"
 
@@ -264,7 +254,9 @@ def test_batch_import_concurrent_workers_zero_failures(tmp_path: Path):
 
         # Verify zero failures across all workers
         all_failed = [fail for r in results for fail in r.failed_files]
-        assert len(all_failed) == 0, f"Iteration {iteration}: {len(all_failed)} file(s) failed during concurrent import: {all_failed}"
+        assert len(all_failed) == 0, (
+            f"Iteration {iteration}: {len(all_failed)} file(s) failed during concurrent import: {all_failed}"
+        )
 
         # Verify DB is readable and functional
         exps = db.connection.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]

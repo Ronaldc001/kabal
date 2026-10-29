@@ -67,7 +67,9 @@ def test_a_card_remembers_its_state_and_the_summary_follows_the_values() -> None
     assert "All cycles" in c.cycles_section.summary_pane.object
     c.cycle_mode_btn.value = "One"
     assert "Cycle 1 of 5" in c.cycles_section.summary_pane.object
-    again = CyclingControls(_Host(), lambda _k: None, lambda *_a: None)  # another panel of the same session: same remembered state
+    again = CyclingControls(
+        _Host(), lambda _k: None, lambda *_a: None
+    )  # another panel of the same session: same remembered state
     assert not again.cycles_section.is_open
 
 
