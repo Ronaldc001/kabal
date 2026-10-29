@@ -413,6 +413,12 @@ def init_database_schema(con: duckdb.DuckDBPyConnection) -> None:
             con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {dflt}")
         except duckdb.Error:
             pass
+    # The reference electrode every experiment of a batch inherits unless it states its own (the batches table only holds the
+    # batches that were given a default; a batch is otherwise just the text on its experiments and scans)
+    try:
+        con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS reference_electrode VARCHAR DEFAULT ''")
+    except duckdb.Error:
+        pass
 
 
 # Registry of schema migrations: maps starting version (e.g., 1) to migration callable

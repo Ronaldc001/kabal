@@ -53,6 +53,7 @@ class PotentialInfo:
     source: str  # "stored" | "cycling" | "none"
     note: str = ""
     flagged: bool = False  # True for an interpolated value (or one taken across a wide gap)
+    reference: str = ""  # the reference electrode the value is against ("" when none is stated)
 
 
 @dataclass
@@ -235,10 +236,12 @@ class XrdService:
     def potential(self, scan: XrdScan) -> PotentialInfo:
         """The stored potential if the user set one, else the cycling voltage at the scan's timestamp (interpolated, flagged)."""
         if scan.potential_V is not None:
+            ref = self.scan_reference(scan)
             return PotentialInfo(
                 float(scan.potential_V),
                 "stored",
-                f"set by the user ({scan.reference_electrode or 'reference electrode not stated'})",
+                f"set by the user ({ref or 'reference electrode not stated'})",
+                reference=ref,
             )
         if not scan.experiment_id:
             return PotentialInfo(None, "none", "no potential and no linked experiment")
@@ -271,7 +274,16 @@ class XrdService:
         note = f"interpolated from the cycling data at {scan.acquired_at} (t = {t / 3600:.2f} h after the experiment started; assumes the instrument clocks agree)"
         if gap > WIDE_GAP_S:
             note += f"; the nearest cycling samples are {gap:.0f} s apart"
-        return PotentialInfo(v, "cycling", note, True)
+        return PotentialInfo(v, "cycling", note, True, self.scan_reference(scan))
+
+    def scan_reference(self, scan: XrdScan) -> str:
+        """The reference electrode a scan's potential is against: its own field, else its experiment's (or that experiment's batch default),
+        else the default of the scan's own batch; '' when none is stated."""
+        own = (scan.reference_electrode or "").strip()
+        if own:
+            return own
+        inherited, _src = self.catalog.effective_reference_electrode(scan.experiment_id)
+        return inherited or self.catalog.batch_reference_electrode(scan.batch)
 
     def time_in_cycling(self, scan: XrdScan) -> bool:
         """The scan has a timestamp that lies inside the cycling data of its experiment (so it was measured during the cycling)."""

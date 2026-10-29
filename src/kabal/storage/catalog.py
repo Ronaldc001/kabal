@@ -377,6 +377,33 @@ class CatalogManager:
             raise ValueError(f"Batch not found after update: {batch_id}")
         return b
 
+    def batch_reference_electrode(self, batch: str | None) -> str:
+        """The reference electrode set as the default of a batch ('' when none)."""
+        if not batch:
+            return ""
+        row = self.con.execute("SELECT reference_electrode FROM batches WHERE batch_id = ?", [batch]).fetchone()
+        return str(row[0] or "").strip() if row else ""
+
+    def set_batch_reference_electrode(self, batch: str, reference_electrode: str) -> None:
+        """Make ``reference_electrode`` the default of every experiment of ``batch`` that does not state its own."""
+        value = (reference_electrode or "").strip()
+        if self.get_batch(batch) is None:
+            self.create_batch(batch, batch_id=batch)
+        self.update_batch(batch, reference_electrode=value)
+
+    def effective_reference_electrode(self, experiment_id: str | None) -> tuple[str, str]:
+        """``(reference electrode, where it comes from)`` of an experiment: its own field, else its batch's default.
+
+        The source is ``experiment``, ``batch`` or ``none`` (then the reference is '')."""
+        exp = self.get_experiment(experiment_id) if experiment_id else None
+        if not exp:
+            return "", "none"
+        own = str(exp.get("reference_electrode") or "").strip()
+        if own:
+            return own, "experiment"
+        inherited = self.batch_reference_electrode(exp.get("batch"))
+        return (inherited, "batch") if inherited else ("", "none")
+
     def delete_batch(self, batch_id: str, confirm: bool = False) -> bool:
         """Permanently delete batch, all its experiments, member datasets, timeseries, and raw files. Requires confirm=True."""
         if not confirm:
