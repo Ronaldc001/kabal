@@ -33,7 +33,7 @@ ALL_SCANS = "__all__"
 CARD_HEIGHT = 330
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
-    "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "visible", "height": "auto", "min-width": "0",
+    "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "visible", "height": "auto", "min-width": "0", "flex-shrink": "0",
 }  # fmt: skip
 
 
@@ -90,15 +90,17 @@ class XrdSection:
         #: one row per scan: name, potential and the segmented control of its electrochemical state (▲ ▼ ■ ?)
         self.scan_list = pn.Column(
             sizing_mode="stretch_width", margin=(4, 0, 0, 0), css_classes=["kabal-xrd-scan-list"],
-            styles={"max-height": "190px", "overflow-y": "auto", "gap": "2px"},
+            styles={"gap": "2px"},
         )  # fmt: skip
+        #: the plot and the scan list in one box with an explicit height (the card does not count stacked children by itself)
+        self.plot_box = pn.Column(self.card_plot, self.scan_list, sizing_mode="stretch_width", margin=0, height=CARD_HEIGHT)
         controls = pn.Row(
             self.scan_select, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.card_star.widget, self.expand_btn,
             sizing_mode="stretch_width", styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "2px 0 6px 0"},
             margin=(0, 0, 4, 0),
         )  # fmt: skip
         self.card = pn.Column(
-            pn.Row(self.title, margin=(0, 0, 4, 0), styles={"align-items": "center", "min-height": "36px"}), controls, self.info, self.card_plot, self.scan_list,
+            pn.Row(self.title, margin=(0, 0, 4, 0), styles={"align-items": "center", "min-height": "36px"}), controls, self.info, self.plot_box,
             sizing_mode="stretch_width", css_classes=["kabal-xrd-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -204,15 +206,18 @@ class XrdSection:
         for s in self.scans:
             e = f"E = {s.potential_V:.3f} V" if s.potential_V is not None else "E = —"
             label = pn.pane.HTML(
-                f"<div style='font-size:12.5px; line-height:30px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
+                f"<div style='font-size:12.5px; line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
                 f"title='{html.escape(s.name, quote=True)}'>{html.escape(s.name)} · {e}</div>",
-                sizing_mode="stretch_width", margin=(0, 6, 0, 0), min_width=90,
+                sizing_mode="stretch_width", margin=(0, 0, 0, 0), min_width=90,
             )  # fmt: skip
             seg = state_segmented(state_of(s.meta), lambda st, sid=s.scan_id: self._state_picked(sid, st), css="kabal-xrd-card-state")
-            seg.sizing_mode, seg.width, seg.margin = None, 330, 0
-            rows.append(pn.Row(label, seg, sizing_mode="stretch_width", margin=0, styles={"align-items": "center"}))
+            seg.margin = (0, 0, 4, 0)  # the name sits on its own line above the control, which takes the card's width
+            rows.append(pn.Column(label, seg, sizing_mode="stretch_width", margin=0))
         self.scan_list.objects = rows
         self.scan_list.visible = bool(rows)
+        self.scan_list.height = 62 * len(rows) + 4  # name line + control + gaps of each row
+        self.plot_box.height = CARD_HEIGHT + (self.scan_list.height if rows else 0)
+        self.card.min_height = 150 + self.plot_box.height  # title, selector and info lines above the box + the card padding
 
     def _state_picked(self, scan_id: str, state: str) -> None:
         svc = self.svc

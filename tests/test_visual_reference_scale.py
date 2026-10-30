@@ -1,4 +1,4 @@
-"""Potential scale in the running app: the header toggle (vs reference / vs Li+/Li), the axis title naming the scale, and the scan state section.
+"""Potential scale in the running app: the Project menu default, the per-plot chip (vs reference / vs Li+/Li), the axis title naming the scale.
 
 The batch of the XRD-only experiment gets the Li-In reference (default of the batch, inherited by its experiment and scans). Claims come
 from the Plotly figure in the DOM; the screenshot goes to ``test-artifacts/reference_scale_li.png``."""

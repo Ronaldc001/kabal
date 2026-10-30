@@ -223,3 +223,15 @@ def test_visual_experiment_scan_list_has_the_state_control_next_to_each_potentia
     pressed = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").first.locator("button.bk-active, button[aria-pressed=true]")
     assert pressed.count() == 1 and "Discharged" in pressed.first.inner_text()  # stored: survives leaving the experiment
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_scan_state_list.png"), full_page=True)
+
+
+def test_visual_scan_list_stays_inside_the_xrd_card(page: Page, ux_server: str) -> None:
+    _open_app(page, ux_server, (1280, 720))
+    _open_row(page, "BBB1")
+    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    card = page.locator(".kabal-xrd-card").first.bounding_box()
+    last = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").last.bounding_box()
+    assert card and last
+    assert last["y"] + last["height"] <= card["y"] + card["height"] + 1, (card, last)
