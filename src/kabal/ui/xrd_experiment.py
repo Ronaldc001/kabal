@@ -266,6 +266,13 @@ class XrdSection:
             else:
                 out = xr.figure_cascade(svc, ids, ProcessingParams(normalise="max"), "2theta", None, None, False)
             out.figure.update_layout(height=CARD_HEIGHT, autosize=True)
+            if len(ids) > 1:
+                # the cascade keeps 190 px at the right for its trace labels; in the card they sit inside the plot at the right edge
+                # (shortened, the full name is in the hover) so the pattern uses the card's width
+                out.figure.update_layout(margin={"r": 20})
+                for a in out.figure.layout.annotations:
+                    if a.xref == "paper" and a.x is not None and a.x > 1:
+                        a.update(x=0.995, xanchor="right", yanchor="bottom", text=a.text if len(a.text) <= 14 else a.text[:13] + "…")
             self.card_plot.object = out.figure
             self.info.object = self._info_html(ids, out.notes)
         except Exception as exc:

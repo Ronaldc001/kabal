@@ -269,3 +269,16 @@ def test_visual_highlighted_plot_button_matches_the_active_plot_when_the_options
     visual_wait.compare_plot(page, "Profile")  # choosing another plot moves the highlight with it
     visual_wait.idle(page)
     assert _pressed_plot_buttons(page) == ["Profile"], _pressed_plot_buttons(page)
+
+
+def test_visual_experiment_cascade_uses_the_card_width(page: Page, ux_server: str) -> None:
+    _open_app(page, ux_server, (1280, 720))
+    ARTIFACTS.mkdir(exist_ok=True)
+    _open_row(page, "BBB1")
+    page.wait_for_selector(".kabal-xrd-card .js-plotly-plot", timeout=10000)
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    info = page.locator(".kabal-xrd-card .js-plotly-plot").first.evaluate(
+        "g => ({w: g.offsetWidth, plot: g._fullLayout._size.w, r: g._fullLayout.margin.r, l: g._fullLayout.margin.l})"
+    )
+    assert info["plot"] / info["w"] >= 0.75, info  # the axes take at least 3/4 of the card width (it was 36 %)
