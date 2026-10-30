@@ -702,13 +702,9 @@ class CompareView:
         self._one_plot_probe.param.watch(lambda e: self._on_one_plot_size(e.new), "size")
 
         # Build subcomponents
-        #: Set by the app: the experiments the picker may offer while an XRD plot type is shown (``None`` = all)
-        self.on_xrd_restriction: Callable[[list[str] | None], None] | None = None
         #: Set by the app: a CIF / peak list was added here (the Experiment XRD tab lists the library again)
         self.on_xrd_references_changed: Callable[[], None] = lambda: None
-        self._xrd = XrdCompare(
-            self, lambda ids: self.on_xrd_restriction(ids) if self.on_xrd_restriction else None, self._updating
-        )
+        self._xrd = XrdCompare(self, self._updating)
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)
         self._init_one_plot_view()

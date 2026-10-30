@@ -434,9 +434,10 @@ def test_visual_compare_cascade_sticks_state_of_charge_and_heatmap(page: Page, s
     page.wait_for_selector(".kabal-xrd-compare-controls", timeout=10000)
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     visual_wait.idle(page)
-    # the picker offers only the experiment with XRD: the other check box is gone
+    # the picker is never restricted: every experiment keeps its check box
+    rows = page.locator(".kabal-exp-row:not(.kabal-xrd-row)").count()
     visible_checks = page.locator(".kabal-exp-row:not(.kabal-xrd-row) .kabal-exp-checkbox input:visible").count()
-    assert visible_checks == 1, visible_checks
+    assert rows >= 2 and visible_checks == rows, (visible_checks, rows)
     info = _plot_info(page, ".kabal-compare-main-container")
     assert "scan potentials" in info["names"]
     ys = page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate(

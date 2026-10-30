@@ -142,13 +142,24 @@ def test_xrd_operando_is_offered_only_when_the_scans_were_taken_during_the_cycli
     assert "XRD operando" not in cv._one_plot_selector.options and cv.active_one_plot_type == "XRD cascade"
 
 
-def test_choosing_an_xrd_type_restricts_the_picker_and_shows_the_xrd_controls(app: KabalApp) -> None:
+def test_any_experiment_can_be_checked_while_an_xrd_plot_is_shown(app: KabalApp) -> None:
+    """Regression: with an XRD plot active the Library used to hide the check boxes of experiments without XRD, so cycling / EIS
+    experiments could not be added to a Compare selection. Every technique can be checked, in any mix."""
+    cv = _to_compare(app, ["EXP-0001"])
+    sb = app.sidebar
+    cv._one_plot_selector.value = "XRD cascade"
+    assert cv._xrd.is_active()
+    assert sb._checkbox_map["EXP-0001"].visible and sb._checkbox_map["EXP-0002"].visible  # EXP-0002 has no XRD
+    sb._checkbox_map["EXP-0002"].value = True  # the user ticks the cycling-only experiment
+    assert sb.selected_comparison_experiment_ids == ["EXP-0001", "EXP-0002"]
+
+
+def test_choosing_an_xrd_type_shows_the_xrd_controls_and_keeps_the_whole_picker(app: KabalApp) -> None:
     cv = _to_compare(app, ["EXP-0001", "EXP-0002"])
     sb = app.sidebar
-    assert sb.picker_restriction is None and cv._cycling.box.visible and not cv._xrd.box.visible
+    assert cv._cycling.box.visible and not cv._xrd.box.visible
     cv._one_plot_selector.value = "XRD cascade"
-    assert sb.picker_restriction == ["EXP-0001"]  # only experiments with XRD are offered
-    assert sb._checkbox_map["EXP-0001"].visible and not sb._checkbox_map["EXP-0002"].visible
+    assert sb._checkbox_map["EXP-0001"].visible and sb._checkbox_map["EXP-0002"].visible
     assert cv._xrd.box.visible and not cv._cycling.box.visible
     assert cv._xrd.offset.visible and not cv._xrd.log_y.visible
     labels = list(cv._xrd.scans.options)
@@ -158,14 +169,11 @@ def test_choosing_an_xrd_type_restricts_the_picker_and_shows_the_xrd_controls(ap
     assert len(cv._one_plot_pane.object.data) == 3 and "No XRD scans for" in cv._xrd.notes.object
     cv._one_plot_selector.value = "Profile"
     assert (
-        sb.picker_restriction is None
+        sb._checkbox_map["EXP-0001"].visible
         and sb._checkbox_map["EXP-0002"].visible
         and cv._cycling.box.visible
         and not cv._xrd.box.visible
     )
-    cv._one_plot_selector.value = "XRD overlay"
-    app.mode_switch.value = "Experiment"
-    assert sb.picker_restriction is None  # the restriction only lives in Compare
 
 
 def test_compare_has_no_baseline_tools_and_each_scan_uses_its_active_processing(app: KabalApp) -> None:

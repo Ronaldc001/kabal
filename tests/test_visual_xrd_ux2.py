@@ -141,3 +141,23 @@ def _fresh_section_state() -> None:
     from kabal.ui import xrd_widgets
 
     xrd_widgets._SECTION_OPEN.clear()
+
+
+def test_visual_compare_mixed_cycling_and_xrd_selection_is_checkable_in_any_order(page: Page, ux_server: str) -> None:
+    """Regression: once an XRD plot was shown, the Library hid the check boxes of experiments without XRD."""
+    _open_app(page, ux_server)
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
+    visual_wait.idle(page)
+    _tick(page, "BBB1")  # XRD only: Compare switches to the XRD plot
+    _tick(page, "AAA1")  # GCPL + EIS, ticked while the XRD plot is shown
+    _tick(page, "CCC1")  # GCPL only
+    rows = page.locator(".kabal-exp-row:not(.kabal-xrd-row)")
+    for name in ("AAA1", "BBB1", "CCC1"):
+        box = rows.filter(has_text=name).first.locator(".kabal-exp-checkbox input").first
+        assert box.is_visible() and box.is_checked(), name
+    visual_wait.open_plot_card(page)
+    labels = [b.inner_text().strip() for b in page.locator(".kabal-compare-plot-buttons button").all()]
+    assert "XRD" in labels and "Profile" in labels and "Nyquist" in labels, labels
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux2_mixed_selection.png"), full_page=True)

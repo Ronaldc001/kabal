@@ -1,8 +1,8 @@
 """XRD plot types of the Compare view (Phase 11b / 11c).
 
 XRD is one more technique, so these types live in Compare's Plot dropdown beside Profile, dQ/dV, EIS...: they appear when the project has
-XRD scans. Choosing one makes the experiment picker offer only experiments with XRD (``on_restriction``) and replaces the side panel's
-cycling controls with this section.
+XRD scans. Choosing one replaces the side panel's cycling controls with this section. The experiment picker is not restricted: any technique
+can be checked, in any mix (experiments without XRD are named in a note under the plot).
 
 **No processing tools here.** Each scan is drawn with its own *active processing* (set in the Experiment workspace's Processing tab);
 the only per-scan choice is **Raw / Processed**. What Compare does decide is how the patterns are put on one scale (Normalise to) and the
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import html
 import logging
-from collections.abc import Callable
 from typing import Any
 
 import panel as pn
@@ -76,11 +75,8 @@ _NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput)
 class XrdCompare:
     """State, widgets and figures of the XRD plot types of one ``CompareView``."""
 
-    def __init__(
-        self, host: Any, on_restriction: Callable[[list[str] | None], None], badge: debounce.UpdatingBadge | None = None
-    ) -> None:
+    def __init__(self, host: Any, badge: debounce.UpdatingBadge | None = None) -> None:
         self.host = host
-        self._on_restriction = on_restriction
         self._service: XrdService | None = None
         self._silent = False
         self._offered: set[str] = set()
@@ -391,10 +387,9 @@ class XrdCompare:
     # ------------------------------------------------------------------------------------------------------------ sync
 
     def on_type_changed(self) -> None:
-        """The plot type changed: restrict the experiment picker, show the matching controls and rebuild the scan list."""
+        """The plot type changed: show the matching controls and rebuild the scan list. The picker is never restricted."""
         if self.is_active():
             self.plot_type = self.host.active_one_plot_type
-        self._on_restriction(self.experiments_with_xrd() if self.is_active() else None)
         self._sync_boxes()
         if self.is_active():
             self.sync_scans()

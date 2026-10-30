@@ -188,7 +188,6 @@ class KabalApp:
         self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
         self.compare_view.edit_hooks = self.experiment_view.edit_hooks
         # XRD is one more technique of an experiment / sample (Phase 11b): the Experiment view hosts its card and workspace
-        self.compare_view.on_xrd_restriction = lambda ids: self.sidebar.set_picker_restriction(ids)
         self.experiment_view.xrd_notify = self._xrd_notify
         self.experiment_view.xrd_library_changed = self._xrd_library_changed
         self.experiment_view.xrd_references_changed = lambda: self._xrd_references_changed("experiment")
@@ -682,9 +681,7 @@ class KabalApp:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
         self._leave_dashboard_mode(new_mode)
-        if new_mode != "Compare":
-            self.sidebar.set_picker_restriction(None)  # the XRD restriction of Compare's picker only lives in Compare
-        elif self.compare_view._xrd.is_active():
+        if new_mode == "Compare" and self.compare_view._xrd.is_active():
             self.compare_view._xrd.on_type_changed()
         if new_mode == "Experiment":
             self.sidebar.set_checkboxes_visible(False)
