@@ -107,7 +107,7 @@ class LibraryActionBar:
         )  # fmt: skip
 
         self.batch_input = pn.widgets.AutocompleteInput(
-            name="Batch", options=[], restrict=False, case_sensitive=False, min_characters=0,
+            options=[], restrict=False, case_sensitive=False, min_characters=0,
             placeholder="Type or pick a batch (empty clears)", sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
         self._batch_editor = self._editor("Assign batch", self.batch_input, "batch")
