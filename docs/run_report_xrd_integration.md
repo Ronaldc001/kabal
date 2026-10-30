@@ -8,7 +8,7 @@ Numbers below come from test runs; visual statements cite a saved image in `test
 | # | Item | Status | Notes |
 |---|---|---|---|
 | 0 | Phase 11b design section | done | `docs/phase_11_xrd_design.md` |
-| 1 | No XRD mode | done | Mode switch = Experiment / Compare / Dashboard; menu entry and old import button removed; sessions saved with mode `xrd` open Experiment. **Schema stays v11** (no change needed), so Phase 8d keeps v12. Existing scans open unchanged (migration test). |
+| 1 | No XRD mode | done | Mode switch = Experiment / Compare / Dashboard; menu entry and old import button removed; sessions saved with mode `xrd` open Experiment. **Schema stays v11** (no change needed), so Phase 8d was to keep v12 (now v13). Existing scans open unchanged (migration test). |
 | 2 | Unified import | done | XRD recognised by content (STOE magic, xrdml root, numeric 2/3-column pattern), not by extension; filename tokens (batch, cell, date, potential with the "p" decimal: `2p4V` = 2.4 V, `LI-3p05V` = 3.05 V) amber until confirmed; wavelength asked in the same dialog; attach by batch + cell (also to experiments created in the same import) or sample-only entry. |
 | 3 | Library tags + Technique filter | done | Tags GCPL / EIS / CV / OCV / XRD on every entry; multi-select "Technique" dropdown beside Group by (Cycling / EIS / CV / XRD, nothing selected = All, OR semantics). |
 | 4 | Experiment XRD card + workspace | done | Card only when the experiment has XRD; Expand opens a workspace built from `ExpandedChrome` with Pattern / Baseline / Peaks / Phases, 10° window navigator, 2θ / d / Q. Sample-only entries show the same card alone. |

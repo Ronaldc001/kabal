@@ -40,7 +40,7 @@ Table in the design doc, 11d.5. Most visible: saved patterns have no table (reci
 
 ## 4. Open questions / not done
 
-* Saved processed patterns are recipes; the "cached result" is the in-memory LRU, not stored in the project. If you want the arrays stored (survives a restart without recomputing) it needs a table, i.e. a schema bump (v12; Phase 8d would move to v13).
+* Saved processed patterns are recipes; the "cached result" is the in-memory LRU, not stored in the project. If you want the arrays stored (survives a restart without recomputing) it needs a table, i.e. a schema bump (Phase 8d is v13 now).
 * Phase evolution is only as good as the CIF intensities (verified against Si only) and assumes the same strongest reflection is visible in every scan; overlapping reflections are not deconvolved.
 * ⓘ exists for XRD panels only; cycling, EIS and DRT panels have no recipe button.
 * The Processing tab's baseline preview has no ☆ (no dashboard kind for it).

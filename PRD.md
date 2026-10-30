@@ -370,6 +370,7 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - `eis_spectra`, `eis_points`, `drt_results`, `drt_track_names`: EIS spectra and points (Phase 9a), the DRT cache (`drt_results`, schema v8, Phase 9b.1) and the user's DRT track names per experiment (`drt_track_names`, schema v9, Phase 9b.2).
 - `dashboards`, `dashboard_panels`: dashboards and the PlotSpec of every panel (Phase 10, schema v10).
 - `xrd_scans`, `xrd_points`, `xrd_references`: XRD scans (batch / sample, type, optional experiment link, potential, timestamp, radiation and its source, stored processing parameters), their points (2θ, intensity, optional esd) and the project's phase library (CIF text or peak list) (Phase 11, schema v11; see `docs/phase_11_xrd_design.md`).
+- `batches.reference_electrode` (the default reference electrode of a batch) and `reference_offsets` (offsets in V vs Li+/Li of user-defined references) (schema v12; the upgrade from v11 is a real migration with the automatic backup).
 - `mapping_profiles`: reserved for the deferred generic importer (`profile_id`, `name`, `format_json`, `created_at`).
 
 ### 8.3 Catalog operations

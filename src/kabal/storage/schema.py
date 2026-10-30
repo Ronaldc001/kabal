@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 11
+CURRENT_SCHEMA_VERSION = 12
 
 
 class DatabaseVersionError(Exception):
@@ -175,6 +175,14 @@ XRD_REFERENCES_DDL = """
     );
 """
 
+#: Offsets (V vs Li+/Li) of the reference electrodes the user defined with "Other…"; the known ones live in ``core/reference_electrode.py``.
+REFERENCE_OFFSETS_DDL = """
+    CREATE TABLE IF NOT EXISTS reference_offsets (
+        name VARCHAR PRIMARY KEY,
+        offset_V DOUBLE NOT NULL
+    );
+"""
+
 SCHEMA_TABLE_STATEMENTS = [
     # 1. Application metadata (key-value store)
     """
@@ -201,7 +209,8 @@ SCHEMA_TABLE_STATEMENTS = [
         name VARCHAR NOT NULL,
         description VARCHAR,
         created_at VARCHAR NOT NULL,
-        updated_at VARCHAR NOT NULL
+        updated_at VARCHAR NOT NULL,
+        reference_electrode VARCHAR DEFAULT ''
     );
     """,
     # 4. Samples
@@ -375,6 +384,8 @@ SCHEMA_TABLE_STATEMENTS = [
     XRD_SCANS_DDL,
     XRD_POINTS_DDL,
     XRD_REFERENCES_DDL,
+    # 16. Offsets of user-defined reference electrodes
+    REFERENCE_OFFSETS_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -413,12 +424,6 @@ def init_database_schema(con: duckdb.DuckDBPyConnection) -> None:
             con.execute(f"ALTER TABLE experiments ADD COLUMN IF NOT EXISTS {col} {col_type} DEFAULT {dflt}")
         except duckdb.Error:
             pass
-    # The reference electrode every experiment of a batch inherits unless it states its own (the batches table only holds the
-    # batches that were given a default; a batch is otherwise just the text on its experiments and scans)
-    try:
-        con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS reference_electrode VARCHAR DEFAULT ''")
-    except duckdb.Error:
-        pass
 
 
 # Registry of schema migrations: maps starting version (e.g., 1) to migration callable
@@ -1066,6 +1071,14 @@ def migrate_v10_to_v11(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(XRD_SCANS_DDL)
     con.execute(XRD_POINTS_DDL)
     con.execute(XRD_REFERENCES_DDL)
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=11)
+def migrate_v11_to_v12(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v11 to v12: the batch default reference electrode column and the user-defined reference offsets."""
+    con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS reference_electrode VARCHAR DEFAULT ''")
+    con.execute(REFERENCE_OFFSETS_DDL)
     con.execute("CHECKPOINT;")
 
 

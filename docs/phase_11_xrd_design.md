@@ -80,7 +80,7 @@ Rachinger; **user adjustable**). `wavelength_source` ∈ `file | user | none`.
 controls and says why. Scans with different λ in one comparison force the d or Q axis (11.7); a scan without λ cannot be on
 such an axis (it is listed with a note and left out).
 
-## 5. Storage — schema v11 (8d moves to v12)
+## 5. Storage — schema v11 (8d moves to v13: v12 is the reference-electrode migration)
 
 Canonical DDL in `storage/schema.py` (`XRD_SCANS_DDL`, `XRD_POINTS_DDL`, `XRD_REFERENCES_DDL`), migration `v10 → v11`, added to
 `SCHEMA_TABLE_STATEMENTS` (so Compact copies them) and `CANONICAL_PRIMARY_KEYS`; the automatic backup before migrating already
@@ -220,7 +220,7 @@ Each one is adjustable in the UI (or in the scan's properties) unless stated.
 Written at the start of the second unattended run (2026-10-27). It **replaces** the "fourth top-level mode" of sections 9 / 13 above:
 XRD is **one more technique of an experiment / sample**, living in Experiment, Compare and Dashboard exactly like cycling and EIS.
 All core / storage code of Phase 11 stays; the schema stays at **v11** (no change was needed: a sample-only entry is a scan with no
-`experiment_id`, a filename-derived potential is `potential_source = 'filename'`), so Phase 8d keeps **v12**.
+`experiment_id`, a filename-derived potential is `potential_source = 'filename'`), so Phase 8d was to keep v12 (now v13, see 11e.5).
 
 ## 11b.1 Decisions
 
@@ -397,7 +397,7 @@ scan and derived on read, every default is conservative and user-adjustable.
 # Phase 11d — XRD UX round (from screenshots of Phase 11c)
 
 Written during the unattended run of 2026-10-27. Statements about code were read in this session; screenshots are cited by saved path
-(`test-artifacts/`, git-ignored). Schema stays at **v11** (nothing new is stored in a table: see C2), so Phase 8d keeps v12.
+(`test-artifacts/`, git-ignored). Schema stays at **v11** (nothing new is stored in a table: see C2), so Phase 8d was to keep v12 (now v13, see 11e.5).
 
 ## 11d.1 Bugs
 
