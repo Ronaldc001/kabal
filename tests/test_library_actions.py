@@ -85,7 +85,7 @@ def test_apply_from_the_bar_regroups_and_reports(project) -> None:
     sb.on_library_edited = messages.append
     sb.toggle_scan_comparison(free1, True)
     bar = sb.action_bar
-    bar.btn_batch.clicks += 1
+    bar.menu.clicked = "Assign batch…"  # the Actions ▾ menu item
     assert bar._batch_editor.visible and not bar._ref_editor.visible
     bar.batch_input.value = "B24"
     bar._apply("batch")

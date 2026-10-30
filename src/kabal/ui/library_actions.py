@@ -22,6 +22,15 @@ logger = logging.getLogger(__name__)
 STATE_ICONS = {"charged": "▲", "discharged": "▼", "pristine": "■", "unknown": "?"}
 STATE_BUTTONS = {f"{STATE_ICONS[s]} {STATE_LABELS[s]}": s for s in STATES}
 
+#: the Actions ▾ menu: item -> editor key
+MENU_KEYS = {
+    "Assign batch…": "batch",
+    "Set reference electrode…": "reference",
+    "Set state…": "state",
+    "Confirm suggested batches": "confirm",
+}
+MENU_CSS = ".bk-btn { font-size: 12px !important; padding: 2px 8px !important; line-height: 1.5 !important; }"
+
 BAR_CSS = """
 :host { width: 100%; }
 .bk-btn { font-size: 12px !important; padding: 2px 8px !important; line-height: 1.5 !important; }
@@ -85,14 +94,16 @@ class LibraryActionBar:
         self._on_applied = on_applied
         self._open: str | None = None
 
-        self.count = pn.pane.HTML("", margin=(4, 8, 0, 0), css_classes=["kabal-lib-actionbar-count"])
-        self.btn_batch = self._button("Assign batch…", "batch")
-        self.btn_ref = self._button("Set reference electrode…", "reference")
-        self.btn_state = self._button("Set state…", "state")
-        self.btn_confirm = self._button("Confirm suggested batches", "confirm")
+        self.count = pn.pane.HTML("", margin=(0, 8, 0, 0), align="center", css_classes=["kabal-lib-actionbar-count"])
+        #: one compact row: how many are checked and a single Actions ▾ menu (the editors open under it only while one is in use)
+        self.menu = pn.widgets.MenuButton(
+            name="Actions ▾", items=list(MENU_KEYS), button_type="default", width=120, height=28, margin=0, align="center",
+            css_classes=["kabal-lib-actions-menu"], stylesheets=[MENU_CSS],
+        )  # fmt: skip
+        self.menu.param.watch(lambda e: self._toggle(MENU_KEYS.get(str(e.new))), "clicked")
         self._bar = pn.Row(
-            self.count, self.btn_batch, self.btn_ref, self.btn_state, self.btn_confirm,
-            sizing_mode="stretch_width", margin=0, styles={"flex-wrap": "wrap", "align-items": "center", "gap": "4px"},
+            self.count, pn.Spacer(sizing_mode="stretch_width"), self.menu,
+            sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px", "flex-wrap": "nowrap"},
         )  # fmt: skip
 
         self.batch_input = pn.widgets.AutocompleteInput(
@@ -118,15 +129,10 @@ class LibraryActionBar:
             self._bar, *self._editors.values(),
             sizing_mode="stretch_width", visible=False, margin=(0, 0, 8, 0), stylesheets=[BAR_CSS],
             css_classes=["kabal-lib-actionbar"],
-            styles={"background": "#f8fafc", "border": "1px solid #e3e1dc", "border-radius": "6px", "padding": "6px 8px"},
+            styles={"background": "#f8fafc", "border": "1px solid #e3e1dc", "border-radius": "6px", "padding": "4px 8px"},
         )  # fmt: skip
 
     # ------------------------------------------------------------------------------------------------------ layout
-
-    def _button(self, label: str, key: str) -> pn.widgets.Button:
-        btn = pn.widgets.Button(name=label, button_type="default", margin=0, css_classes=[f"kabal-lib-action-{key}"])
-        btn.on_click(lambda _e, k=key: self._toggle(k))
-        return btn
 
     def _editor(self, title: str, body: object, key: str) -> pn.Column:
         apply_btn = pn.widgets.Button(

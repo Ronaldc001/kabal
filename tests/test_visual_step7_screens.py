@@ -16,6 +16,7 @@ from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-expo
 )
 from tests.test_visual_xrd_consolidation import _open_xrd_compare
 from tests.test_visual_xrd_ux import _open_row, _tick
+from tests.test_visual_xrd_ux2 import open_action
 
 pytestmark = [pytest.mark.visual]
 
@@ -44,8 +45,7 @@ def test_visual_step7_screens(page: Page, li_in_server: str) -> None:  # noqa: F
     visual_wait.idle(page)
     _tick(page, "AAA1")
     _tick(page, "BBB1")
-    bar = page.locator(".kabal-lib-actionbar").first
-    bar.locator(".kabal-lib-action-reference button").first.click()
+    open_action(page, "Set reference electrode…")
     visual_wait.idle(page, start_timeout_ms=300)
     page.screenshot(path=str(ARTIFACTS / "step7_library_bar.png"))
 
