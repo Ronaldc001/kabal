@@ -154,18 +154,18 @@ def _tags_html(tags: list[str]) -> str:
     return f"<div style='margin-top:2px;'>{chips}</div>"
 
 
-def scan_batch(scan: Any) -> str:
-    """The batch an XRD scan is listed under: the stored batch, else the one read from its file name (shown amber in the scan view)."""
-    from kabal.core.xrd.filename import parse_xrd_filename
+def scan_batch_state(scan: Any, existing: Any = ()) -> tuple[str, str]:
+    """``(batch, state)`` an XRD scan is listed under: its stored batch (``manual`` once typed, assigned or confirmed), else what its file
+    name gives (``filename`` = a B<number> token, ``suggested`` = the material text; both amber until confirmed)."""
+    from kabal.core.xrd.filename import batch_state
 
-    stored = (scan.batch or "").strip()
-    if stored:
-        return stored
-    tokens = getattr(scan, "meta", {}).get("filename_tokens") or {}
-    pending = tokens.get("batch")
-    if isinstance(pending, dict) and str(pending.get("value") or "").strip():
-        return str(pending["value"]).strip()
-    return parse_xrd_filename(scan.source_filename).batch or "" if scan.source_filename else ""
+    token = (getattr(scan, "meta", {}) or {}).get("filename_tokens", {}).get("batch")
+    return batch_state(scan.batch, token, scan.source_filename, existing)
+
+
+def scan_batch(scan: Any, existing: Any = ()) -> str:
+    """The batch an XRD scan is listed under (see :func:`scan_batch_state`)."""
+    return scan_batch_state(scan, existing)[0]
 
 
 class CatalogSidebar(param.Parameterized):
@@ -220,6 +220,7 @@ class CatalogSidebar(param.Parameterized):
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
+        self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | suggested | none (amber marker of a scan row)
         self._updating_technique_options = False
         self.build_ui()
 
@@ -648,6 +649,8 @@ class CatalogSidebar(param.Parameterized):
                 filtered_experiments.append(exp)
 
         scans = self._visible_xrd_scans()
+        batch_names = self.catalog.batch_names() if (self.catalog and scans) else []
+        self._batch_states = {s.scan_id: scan_batch_state(s, batch_names)[1] for s in scans}  # amber marker of the rows
 
         if not filtered_experiments and not scans:
             self.tree_container.append(
@@ -673,7 +676,7 @@ class CatalogSidebar(param.Parameterized):
             scans_by_batch: dict[str, list[Any]] = {}
             by_fold = {name.casefold(): name for name in groups}
             for scan in scans:
-                b = scan_batch(scan) or "No batch"
+                b = scan_batch(scan, batch_names) or "No batch"
                 b = by_fold.setdefault(b.casefold(), b)  # "b21" joins the group "B21"
                 scans_by_batch.setdefault(b, []).append(scan)
                 groups.setdefault(b, [])
@@ -958,8 +961,20 @@ class CatalogSidebar(param.Parameterized):
             "border-radius:4px; padding:2px 5px;'>XRD</span>",
             margin=(0, 8, 0, 0), width=40, css_classes=["kabal-xrd-tag"],
         )  # fmt: skip
+        state = self._batch_states.get(scan.scan_id, "manual")
+        amber = []
+        if state in ("suggested", "filename"):
+            why = "suggested from the material name" if state == "suggested" else "read from the file name"
+            amber = [
+                pn.pane.HTML(
+                    f"<span title='Batch {why}: confirm it in the scan view or with Confirm suggested batches' style='font-size:10.5px; "
+                    "color:#92400e; background:#fef3c7; border-radius:4px; padding:1px 5px;'>"
+                    f"batch {'suggested' if state == 'suggested' else 'from name'}</span>",
+                    margin=0, css_classes=["kabal-xrd-batch-amber"],
+                )
+            ]
         content = pn.Column(
-            label_btn, sub_btn, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"}
+            label_btn, sub_btn, *amber, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"}
         )
         chk = pn.widgets.Checkbox(
             value=scan.scan_id in self.compared_scan_ids, width=20, margin=(0, 8, 0, 0), visible=self.checkboxes_visible,

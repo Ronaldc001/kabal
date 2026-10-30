@@ -12,14 +12,14 @@ from __future__ import annotations
 import html
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import panel as pn
 
 from kabal.core.linking import format_base_experiment_label
-from kabal.core.xrd.filename import XrdFilenameTokens, match_experiments, parse_xrd_filename
+from kabal.core.xrd.filename import XrdFilenameTokens, match_experiments, parse_xrd_filename, suggest_batch
 from kabal.core.xrd.formats import parse_xrd_file
 from kabal.core.xrd.model import (
     RADIATIONS,
@@ -49,6 +49,8 @@ class XrdCandidate:
     parsed: ParsedScan | None = None
     error: str | None = None
     tokens: XrdFilenameTokens = field(default_factory=XrdFilenameTokens)
+    #: where the batch in ``tokens`` comes from: a B<number> token (``filename``) or the material text after the date (``suggested``)
+    batch_kind: str = "filename"
     duplicate_of: list[str] = field(default_factory=list)
     name_input: Any = None
     type_select: Any = None
@@ -103,6 +105,7 @@ class XrdImportSection:
         self.items = []
         cat = self._catalog_getter()
         self._experiments = cat.search_experiments() if cat is not None else []
+        self._batch_names = cat.batch_names() if cat is not None else []
 
     def add(self, path: Path) -> XrdCandidate:
         """Read ``path`` (already recognised as XRD by content) into a candidate; a read error is kept on the candidate."""
@@ -110,6 +113,10 @@ class XrdImportSection:
         try:
             item.parsed = parse_xrd_file(path)
             item.tokens = parse_xrd_filename(item.path.name)
+            if item.tokens.batch is None:  # no B<number> token: suggest the material text after the date (an existing spelling of it if any)
+                suggestion = suggest_batch(item.path.name, getattr(self, "_batch_names", []))
+                if suggestion:
+                    item.tokens, item.batch_kind = replace(item.tokens, batch=suggestion), "suggested"
             store = self._store()
             if store is not None:
                 item.duplicate_of = [s.scan_id for s in store.find_by_hash(item.parsed.file_hash)]
@@ -260,7 +267,11 @@ class XrdImportSection:
             pn.Column(
                 pn.pane.HTML(
                     "<div style='font-size:12px; color:#475569;'>Values read from the file name are <span style='background:#fef3c7; padding:0 4px;'>amber</span> "
-                    "until you confirm them (tick <b>Confirm values</b> or edit them). The potential uses the “p” decimal: 2p4V = 2.4 V.</div>", margin=(0, 0, 6, 0)),
+                    "until you confirm them (tick <b>Confirm values</b> or edit them). The potential uses the “p” decimal: 2p4V = 2.4 V.<br>"
+                    "<b>Batch</b>, in this order: (1) one you type or assign always wins and is never overwritten; (2) a <b>B&lt;number&gt;</b> token in the file name "
+                    "(<code>B21</code>) is the batch; (3) otherwise the <b>material text after the date</b> is suggested "
+                    "(<code>2026_10_05_V2S3-Li2S_1-1M_MIX_RC</code> → <code>V2S3-Li2S_1-1M</code>, up to the operator initials / sample state such as RC, MIX, pristine). "
+                    "Upper / lower case and “-” / “_” do not matter when matching, so a suggestion reuses the existing batch it equals instead of creating a duplicate.</div>", margin=(0, 0, 6, 0)),
                 pn.FlexBox(self.type_all, self.radiation, margin=0, align_items="flex-end"), self.override, self.dupes,
                 pn.pane.HTML(msg, margin=0), *[it.row for it in self.items], margin=0, sizing_mode="stretch_width",
             ),
@@ -333,6 +344,8 @@ class XrdImportSection:
             ):
                 if parsed_value is not None and parsed_value == now:
                     flags[key] = {"value": parsed_value, "confirmed": confirmed}
+                    if key == "batch":
+                        flags[key]["kind"] = it.batch_kind
             if flags:
                 p.meta["filename_tokens"] = flags
             wl = fallback if fallback is not None and (self.override.value or not p.wavelength.known) else None

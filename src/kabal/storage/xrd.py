@@ -46,14 +46,18 @@ class FilenameChange:
     current: str | float | None
     proposed: str | float | None
     locked: bool
+    #: where a batch comes from: ``filename`` (a B<number> token) or ``suggested`` (the material text after the date)
+    kind: str = "filename"
 
     @property
     def label(self) -> str:
         def show(v: Any) -> str:
             return "(none)" if v is None else (f"{v:+.3f} V" if self.field == "potential" else str(v))
 
-        return f"{self.scan_name}: {self.field} {show(self.current)} → {show(self.proposed)}" + (
-            " · confirmed value" if self.locked else ""
+        return (
+            f"{self.scan_name}: {self.field} {show(self.current)} → {show(self.proposed)}"
+            + (" (suggested from the material name)" if self.kind == "suggested" else "")
+            + (" · confirmed value" if self.locked else "")
         )
 
 
@@ -378,7 +382,15 @@ class XrdStore:
                 f"UPDATE xrd_scans SET {sets}, updated_at = ? WHERE scan_id = ?", [*vals.values(), _now(), scan_id]
             )
         )
-        return self.require_scan(scan_id)
+        scan = self.require_scan(scan_id)
+        token = (scan.meta.get("filename_tokens") or {}).get("batch")
+        if vals.get("batch") and isinstance(token, dict) and not token.get("confirmed", True):
+            # a batch typed or assigned by the user (the metadata field, Assign batch…) is manual from now on: "Re-read" never overwrites it
+            meta = dict(scan.meta)
+            meta["filename_tokens"] = {**meta["filename_tokens"], "batch": {**token, "value": vals["batch"], "confirmed": True}}
+            self._write_meta(scan_id, meta)
+            scan = self.require_scan(scan_id)
+        return scan
 
     def confirm_filename_tokens(self, scan_id: str) -> XrdScan:
         """The user confirms the values read from the file name: they stop being amber (a filename potential becomes the user's)."""
@@ -399,14 +411,42 @@ class XrdStore:
             return self.update_scan(scan_id, potential_source="user")
         return self.require_scan(scan_id)
 
+    def pending_batch(self, scan: XrdScan, existing: list[str] | None = None) -> tuple[str, str]:
+        """``(batch, state)`` of a scan: ``manual`` (typed, assigned or confirmed), ``filename`` / ``suggested`` (unconfirmed, amber) or ``none``."""
+        from kabal.core.xrd.filename import batch_state
+
+        token = (scan.meta.get("filename_tokens") or {}).get("batch")
+        return batch_state(scan.batch, token, scan.source_filename, existing if existing is not None else self.catalog.batch_names())
+
+    def confirm_batches(self, scan_ids: list[str]) -> int:
+        """Confirm the batch of the scans that only have an amber one (read from the file name or suggested): it becomes the user's, so
+        "Re-read filename metadata" never overwrites it. Scans with a manual batch or none to confirm are left alone. Returns how many."""
+        existing = self.catalog.batch_names()
+        n = 0
+        for sid in scan_ids:
+            scan = self.require_scan(sid)
+            batch, state = self.pending_batch(scan, existing)
+            if state not in ("filename", "suggested"):
+                continue
+            if not scan.batch:
+                scan = self.update_scan(sid, batch=batch)
+            meta = dict(scan.meta)
+            tokens = dict(meta.get("filename_tokens") or {})
+            tokens["batch"] = {"value": batch, "confirmed": True, "kind": state}
+            meta["filename_tokens"] = tokens
+            self._write_meta(sid, meta)
+            n += 1
+        return n
+
     def filename_changes(self, scan_ids: list[str] | None = None) -> list[FilenameChange]:
         """Re-read the source file name of the scans (all when ``scan_ids`` is None) with the current parser and list what would change.
 
         Nothing is written. A change is ``locked`` when the stored value was typed or confirmed by the user.
         """
-        from kabal.core.xrd.filename import parse_xrd_filename
+        from kabal.core.xrd.filename import parse_xrd_filename, suggest_batch
 
         out: list[FilenameChange] = []
+        existing = self.catalog.batch_names()
         for scan in (self.require_scan(i) for i in scan_ids) if scan_ids is not None else self.list_scans():
             if not scan.source_filename:
                 continue
@@ -417,14 +457,20 @@ class XrdStore:
                 f = _flags.get(key)
                 return isinstance(f, dict) and not f.get("confirmed", True)
 
-            for field, key, cur, new in (
-                ("batch", "batch", scan.batch, tok.batch),
-                ("cell", "cell", scan.sample_name, tok.cell_id),
-            ):
-                if new is not None and (cur or "").casefold() != new.casefold():
-                    out.append(
-                        FilenameChange(scan.scan_id, scan.name, field, cur, new, locked=bool(cur) and not pending(key))
+            # batch, by priority: a batch the user typed, assigned or confirmed is never touched; then a B<number> token; then the
+            # material text after the date (a suggestion that reuses an existing spelling of the same batch)
+            if not (scan.batch and not pending("batch")):
+                new_batch = tok.batch or suggest_batch(scan.source_filename, existing)
+                if new_batch is not None and (scan.batch or "").casefold() != new_batch.casefold():
+                    kind = "filename" if tok.batch else "suggested"
+                    out.append(FilenameChange(scan.scan_id, scan.name, "batch", scan.batch, new_batch, False, kind))
+            if tok.cell_id is not None and (scan.sample_name or "").casefold() != tok.cell_id.casefold():
+                out.append(
+                    FilenameChange(
+                        scan.scan_id, scan.name, "cell", scan.sample_name, tok.cell_id,
+                        locked=bool(scan.sample_name) and not pending("cell"),
                     )
+                )  # fmt: skip
             cur_e, new_e = scan.potential_V, tok.potential_V
             differs = (new_e is not None and (cur_e is None or abs(cur_e - new_e) > 1e-9)) or (
                 new_e is None and scan.potential_source == "filename"
@@ -463,6 +509,8 @@ class XrdStore:
                 meta = dict(scan.meta)
                 tokens = dict(meta.get("filename_tokens") or {})
                 tokens[ch.field] = {"value": ch.proposed, "confirmed": False}
+                if ch.field == "batch":
+                    tokens[ch.field]["kind"] = ch.kind
                 meta["filename_tokens"] = tokens
                 self._tx(
                     lambda m=meta, sid=ch.scan_id: self._con.execute(

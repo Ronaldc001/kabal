@@ -728,3 +728,23 @@ def test_compare_plots_what_has_data_and_lists_the_experiments_without(app: Kaba
     assert "XX1" in cv._exclusion_banner.object
     cv.set_selected_experiments(["EXP-0002"])
     assert not cv._without_data()
+
+
+def test_import_suggests_the_batch_from_the_material_text_amber_and_stores_it_unconfirmed(
+    app: KabalApp, tmp_path: Path
+) -> None:
+    x, y, _ = synthetic_pattern()
+    p = tmp_path / "2026_10_05_V2S3-Li2S_1-1M_MIX_RC.xy"  # no B<number> token
+    p.write_text("".join(f"{a:.3f} {b:.0f}\n" for a, b in zip(x[::10], y[::10], strict=True)), encoding="ascii")
+    dlg = _dialog(app)
+    dlg.open_for_files([p])
+    it = dlg.xrd.items[0]
+    assert it.batch_input.value == "V2S3-Li2S_1-1M" and it.batch_kind == "suggested"
+    assert it.batch_input.stylesheets and "#fef3c7" in it.batch_input.stylesheets[0]  # amber until confirmed
+    assert "B&lt;number&gt;" in _texts(dlg.xrd.card()) or "B<number>" in _texts(dlg.xrd.card())  # the convention is in the help text
+    dlg.xrd.radiation.value = "Cu Kα"
+    ids, errors, _notes = dlg.xrd.ingest()
+    assert not errors and len(ids) == 1
+    scan = XrdStore(app.catalog).require_scan(ids[0])
+    assert scan.batch == "V2S3-Li2S_1-1M" and scan.unconfirmed_tokens["batch"] == "V2S3-Li2S_1-1M"
+    assert scan.meta["filename_tokens"]["batch"]["kind"] == "suggested"

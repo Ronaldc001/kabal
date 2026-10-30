@@ -89,8 +89,9 @@ class LibraryActionBar:
         self.btn_batch = self._button("Assign batch…", "batch")
         self.btn_ref = self._button("Set reference electrode…", "reference")
         self.btn_state = self._button("Set state…", "state")
+        self.btn_confirm = self._button("Confirm suggested batches", "confirm")
         self._bar = pn.Row(
-            self.count, self.btn_batch, self.btn_ref, self.btn_state,
+            self.count, self.btn_batch, self.btn_ref, self.btn_state, self.btn_confirm,
             sizing_mode="stretch_width", margin=0, styles={"flex-wrap": "wrap", "align-items": "center", "gap": "4px"},
         )  # fmt: skip
 
@@ -142,6 +143,9 @@ class LibraryActionBar:
         )  # fmt: skip
 
     def _toggle(self, key: str | None) -> None:
+        if key == "confirm":  # no editor: confirming needs no input
+            self._apply("confirm")
+            return
         self._open = None if key == self._open else key
         if self._open == "batch":
             cat = self._get_catalog()
@@ -186,8 +190,17 @@ class LibraryActionBar:
                 return
             n = apply_reference(cat, exp_ids, scan_ids, self.ref_picker.value)
             msg = f"Reference electrode set on {n} item{'s' if n != 1 else ''}"
+        elif key == "confirm":
+            n = apply_confirm_batches(cat, exp_ids, scan_ids)
+            msg = f"{n} suggested batch{'es' if n != 1 else ''} confirmed" if n else "No suggested batch to confirm in the selection"
         else:
             n = apply_state(cat, exp_ids, scan_ids, STATE_BUTTONS[self.state_group.value])
             msg = f"State changed on {n} scan{'s' if n != 1 else ''}"
         self._toggle(None)
         self._on_applied(msg)
+
+
+def apply_confirm_batches(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str]) -> int:
+    """Confirm the amber batches (suggested from the material name, or read from a B<number> token) of the checked scans and of the
+    scans of the checked experiments: they become the user's. Returns how many were confirmed."""
+    return XrdStore(catalog).confirm_batches(scans_for_state(catalog, exp_ids, scan_ids))

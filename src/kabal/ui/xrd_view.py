@@ -751,13 +751,21 @@ class XrdScanView:
         self.p_reread_list.visible = self.p_reread_apply.visible = False
         self.p_reread_info.object = ""
         self.p_confirm.visible = False
-        unconfirmed = scan.unconfirmed_tokens
+        unconfirmed = dict(scan.unconfirmed_tokens)
+        batch, batch_state = svc.store.pending_batch(scan)
+        if batch_state in ("filename", "suggested"):
+            unconfirmed["batch"] = batch  # a scan with no stored batch shows the one its name gives
+        self.p_batch.placeholder = batch if batch_state in ("filename", "suggested") and not scan.batch else ""
         self.p_tokens.visible = self.p_tokens_btn.visible = bool(unconfirmed)
         if unconfirmed:
             shown = ", ".join(f"{k} {v:g} V" if k == "potential" else f"{k} {v}" for k, v in unconfirmed.items())
+            how = (
+                " The batch is suggested from the material part of the name: Confirm it, or type the right one in the Batch field and Save."
+                if batch_state == "suggested" else ""
+            )  # fmt: skip
             self.p_tokens.object = (
                 f"<div class='kabal-status-badge kabal-badge-amber' style='background:#fef3c7; padding:4px 8px; border-radius:6px; font-size:12px;'>"
-                f"From the file name, unconfirmed: {html.escape(shown)}</div>"
+                f"From the file name, unconfirmed: {html.escape(shown)}.{html.escape(how)}</div>"
             )  # fmt: skip
         self._baseline_hint(scan)
         self.version_id = ACTIVE
@@ -891,6 +899,7 @@ class XrdScanView:
     def _confirm_tokens(self) -> None:
         if self.scan_id is None or self.svc is None:
             return
+        self.svc.store.confirm_batches([self.scan_id])  # a batch only the name gives is stored, as the user's
         self.svc.store.confirm_filename_tokens(self.scan_id)
         self.ctx.library_changed()
         self.refresh()

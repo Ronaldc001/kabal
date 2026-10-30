@@ -536,3 +536,14 @@ Current behaviour; supersedes the integration method of B5 and the single-axis D
 Mo `.raw` files, STOE header fields, the 0.3062 float, real operando series and CIF intensities beyond Si; the phase evolution has only been run on synthetic scans and
 the ex-situ fixtures of the test project, not on the V2S3 / Li2S series that exposed the problems above.
 | ⓘ | only on XRD panels (the ones computed from a recipe stored in the spec) | — |
+
+## 11f Batch of an XRD scan (three sources, one priority)
+
+1. **Manual** — typed in the metadata field, assigned with Library ▸ Assign batch…, or confirmed — always wins; "Re-read filename metadata" never proposes a change to it.
+2. **A `B<number>` token** in the file name (`B21`) is the batch; amber until confirmed.
+3. **Otherwise a suggestion** from the *material text after the date* (`core/xrd/filename.py: material_part`): `2026_10_05_V2S3-Li2S_1-1M_MIX_RC` → `V2S3-Li2S_1-1M`. The text runs up to the
+   first non-material word (`NON_MATERIAL_TOKENS`: the operator's initials RC, MIX, pristine, charged, discharged, reactivo), a batch / cell token or a potential. No date: no suggestion.
+   Matching ignores case, `-`, `_` and spaces (`batch_key`): `V2S3LI2S-1-1M`, `V2S3-LI2S_1-1M` and `V2S3-Li2S_1-1M` are one batch, and a suggestion reuses the existing spelling instead of
+   creating a duplicate (`match_batch`). `2026_10_27_LPSCL_3-4mSc…` is a different batch from `…_LPSCL_RC`.
+   The suggestion is amber (`filename_tokens.batch.kind = "suggested"`) in the import dialog, the Library row and the scan's properties until it is confirmed (scan view Confirm, or the Library action
+   bar's **Confirm suggested batches**); editing it makes it manual. The import dialog's help text documents both conventions.

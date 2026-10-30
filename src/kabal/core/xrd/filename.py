@@ -14,13 +14,14 @@ Only these tokens are read; the rest of the name (concentration, composition, st
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 _POTENTIAL = re.compile(r"(?P<sign>[-+]|m)?(?P<whole>\d+)(?:[p.](?P<frac>\d+))?V(?![A-Za-z0-9])")
-_DATE = re.compile(r"(?<!\d)(20\d{2})[_-]?(\d{2})[_-]?(\d{2})(?!\d)")
+_DATE = re.compile(r"(?<!\d)(20\d{2})[_-]?(\d{1,2})[_-]?(\d{1,2})(?!\d)")
 _BATCH = re.compile(r"^[Bb]\d+$")
 _CELL = re.compile(r"^[A-Z]{1,4}\d+$")
 
@@ -80,6 +81,86 @@ def parse_xrd_filename(filename: str) -> XrdFilenameTokens:
     return XrdFilenameTokens(batch, cell, when, pot[0] if pot else None, pot[1] if pot else None)
 
 
+#: Words of a file name that are not part of the material (the operator's initials, the sample state): the material text of a name ends
+#: before the first of them. A short, documented list; extend it here, never parse the rest of the name (GEMINI rule 18).
+NON_MATERIAL_TOKENS = frozenset({"RC", "MIX", "PRISTINE", "CHARGED", "DISCHARGED", "REACTIVO"})
+_SEPARATORS = re.compile(r"[-_\s]+")
+
+
+def material_part(filename: str) -> str | None:
+    """The material text after the date of a file name, as written: ``2026_10_05_V2S3-Li2S_1-1M_MIX_RC`` -> ``V2S3-Li2S_1-1M``.
+
+    It runs from the first token after the date to the token before the first non-material word (``NON_MATERIAL_TOKENS``), a batch
+    token (``B21``), a cell token (``ZQ6``) or a potential (``2p4V``). ``None`` when the name has no date or nothing is left.
+    This is only a *suggestion* for the batch (shown amber until the user confirms it); the text is never split into fields."""
+    stem = Path(filename).stem
+    m = _DATE.search(stem)
+    if not m:
+        return None
+    rest = stem[m.end() :].lstrip("-_ ")
+    end = len(rest)
+    for tok in re.finditer(r"[^-_\s]+", rest):
+        text = tok.group()
+        if (
+            text.upper() in NON_MATERIAL_TOKENS
+            or _BATCH.match(text)
+            or _CELL.match(text)
+            or parse_potential_token(text) is not None
+        ):
+            end = tok.start()
+            break
+    material = rest[:end].rstrip("-_ ")
+    return material or None
+
+
+def batch_key(name: str | None) -> str:
+    """The key two spellings of one batch share: case-insensitive, ``-`` / ``_`` / spaces ignored.
+
+    ``V2S3LI2S-1-1M``, ``V2S3-LI2S_1-1M`` and ``V2S3-Li2S_1-1M`` all give ``v2s3li2s11m``."""
+    return _SEPARATORS.sub("", (name or "").casefold())
+
+
+def match_batch(name: str, existing: Iterable[str]) -> str | None:
+    """The existing batch that is the same as ``name`` after normalisation (the first in the given order), else ``None``."""
+    key = batch_key(name)
+    if not key:
+        return None
+    return next((b for b in existing if batch_key(b) == key), None)
+
+
+def suggest_batch(filename: str, existing: Iterable[str] = ()) -> str | None:
+    """A batch to suggest for a file that names none (no ``B<number>`` token): an existing batch that matches the material text of
+    the name, else the text itself. Never creates a second spelling of an existing batch."""
+    if parse_xrd_filename(filename).batch:
+        return None  # the B<number> convention wins
+    material = material_part(filename)
+    if material is None:
+        return None
+    return match_batch(material, existing) or material
+
+
+def batch_state(
+    stored: str | None, token: dict[str, Any] | None, filename: str | None, existing: Iterable[str] = ()
+) -> tuple[str, str]:
+    """``(batch, state)`` shown for a scan. ``stored`` is its batch, ``token`` the ``filename_tokens["batch"]`` record (``value`` /
+    ``confirmed`` / ``kind``), ``filename`` its source file name.
+
+    ``manual`` = typed, assigned or confirmed by the user (always wins); ``filename`` = read from a B<number> token, ``suggested`` = from
+    the material text after the date (both amber until confirmed); ``none``. A scan without a stored batch shows what its name gives."""
+    batch = (stored or "").strip()
+    if batch:
+        if isinstance(token, dict) and not token.get("confirmed", True):
+            return batch, str(token.get("kind") or "filename")
+        return batch, "manual"
+    if not filename:
+        return "", "none"
+    tok = parse_xrd_filename(filename)
+    if tok.batch:
+        return tok.batch, "filename"
+    suggestion = suggest_batch(filename, existing)
+    return (suggestion, "suggested") if suggestion else ("", "none")
+
+
 def match_experiments(tokens: XrdFilenameTokens, experiments: list[dict[str, Any]]) -> list[str]:
     """Ids of the experiments whose batch AND cell equal the tokens (case-insensitive). Both tokens are needed: a batch alone does not
     identify an experiment. One id = a proposal, several = ambiguous (the user chooses), none = no proposal."""
@@ -94,4 +175,15 @@ def match_experiments(tokens: XrdFilenameTokens, experiments: list[dict[str, Any
     return out
 
 
-__all__ = ["XrdFilenameTokens", "match_experiments", "parse_potential_token", "parse_xrd_filename"]
+__all__ = [
+    "NON_MATERIAL_TOKENS",
+    "XrdFilenameTokens",
+    "batch_key",
+    "batch_state",
+    "match_batch",
+    "match_experiments",
+    "material_part",
+    "parse_potential_token",
+    "parse_xrd_filename",
+    "suggest_batch",
+]
