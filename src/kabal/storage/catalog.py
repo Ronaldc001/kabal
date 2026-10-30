@@ -391,6 +391,31 @@ class CatalogManager:
             self.create_batch(batch, batch_id=batch)
         self.update_batch(batch, reference_electrode=value)
 
+    def reference_offsets(self) -> dict[str, float]:
+        """The offsets (V vs Li+/Li) of the user-defined reference electrodes of this project."""
+        rows = self.con.execute("SELECT name, offset_V FROM reference_offsets ORDER BY name").fetchall()
+        return {str(n): float(v) for n, v in rows}
+
+    def set_reference_offset(self, name: str, offset_V: float) -> None:
+        """Define (or change) the offset of a reference electrode that Kabal does not know; the plots use it at once."""
+        from kabal.core import reference_electrode as rel
+
+        ref = (name or "").strip()
+        if not ref:
+            raise ValueError("A reference electrode needs a name.")
+        if ref in rel.KNOWN_OFFSETS_V:
+            raise ValueError(f"'{ref}' is a known reference (its offset is fixed).")
+        self.con.execute(
+            "INSERT OR REPLACE INTO reference_offsets (name, offset_V) VALUES (?, ?)", [ref, float(offset_V)]
+        )
+        self.load_reference_offsets()
+
+    def load_reference_offsets(self) -> None:
+        """Give the user-defined offsets of this project to ``core.reference_electrode``."""
+        from kabal.core import reference_electrode as rel
+
+        rel.set_custom_offsets(self.reference_offsets())
+
     def effective_reference_electrode(self, experiment_id: str | None) -> tuple[str, str]:
         """``(reference electrode, where it comes from)`` of an experiment: its own field, else its batch's default.
 

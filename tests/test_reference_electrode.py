@@ -120,11 +120,3 @@ def test_the_metadata_editor_shows_the_inherited_reference_and_can_set_it_for_th
     db.close()
 
 
-def test_a_project_made_before_the_batch_default_still_opens_and_can_get_one(tmp_path) -> None:
-    db, cat = _catalog(tmp_path)
-    cat.create_experiment(experiment_id="EXP-0001", name="a", batch="V2S3")
-    cat.con.execute("ALTER TABLE batches DROP COLUMN reference_electrode")  # the table of an older project
-    assert cat.get_experiment("EXP-0001")["effective_reference_electrode"] == ""  # reading does not fail
-    cat.set_batch_reference_electrode("V2S3", "Li-In")  # the column is added when the first default is set
-    assert cat.effective_reference_electrode("EXP-0001") == ("Li-In", "batch")
-    db.close()

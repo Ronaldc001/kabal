@@ -45,8 +45,11 @@ def test_v11_project_migrates_backs_up_and_keeps_its_batches(tmp_path: Path) -> 
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         cat = CatalogManager(db)
         assert cat.get_batch("B21") is not None and cat.batch_reference_electrode("B21") == ""
+        cat.create_experiment(experiment_id="EXP-0001", name="a", batch="B21")
+        assert cat.get_experiment("EXP-0001")["effective_reference_electrode"] == ""  # reading works on the migrated project
         cat.set_batch_reference_electrode("B21", "Li-In")  # no column is added on first use any more: it exists
         assert cat.batch_reference_electrode("B21") == "Li-In"
+        assert cat.effective_reference_electrode("EXP-0001") == ("Li-In", "batch")
         assert db.connection.execute("SELECT count(*) FROM reference_offsets").fetchone()[0] == 0
     finally:
         db.close()

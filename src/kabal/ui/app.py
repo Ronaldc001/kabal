@@ -204,6 +204,7 @@ class KabalApp:
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
         self.sidebar.on_scan_comparison_changed = self._on_scan_comparison_changed
+        self.sidebar.on_library_edited = self._on_library_edited
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
@@ -501,6 +502,7 @@ class KabalApp:
         """Initialize state after opening/creating a project database."""
         self.active_project_path = Path(path).resolve()
         self.catalog = CatalogManager(self.db)
+        self.catalog.load_reference_offsets()
         self.import_service = ImportService(self.db, self.catalog)
         self.dqdv_settings.attach(self.catalog)
 
@@ -1538,6 +1540,17 @@ class KabalApp:
         except Exception as e:
             logger.exception("Error inspecting item %s", item_id)
             self.notify_error(f"Inspection error: {e}")
+
+    def _on_library_edited(self, message: str) -> None:
+        """The Library action bar changed batch / reference electrode / state of the checked items: refresh what shows them."""
+        try:
+            self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
+            self.experiment_view.refresh()
+            self.compare_view.refresh()
+            self.notify_success(message)
+        except Exception:
+            logger.exception("Error refreshing the views after a Library edit")
+            self.notify_error("The change was saved, but the views could not be refreshed. See the log.")
 
     def _on_metadata_edited(self) -> None:
         """Handle updates from the Metadata Editor."""

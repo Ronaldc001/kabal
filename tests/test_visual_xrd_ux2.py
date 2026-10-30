@@ -161,3 +161,38 @@ def test_visual_compare_mixed_cycling_and_xrd_selection_is_checkable_in_any_orde
     labels = [b.inner_text().strip() for b in page.locator(".kabal-compare-plot-buttons button").all()]
     assert "XRD" in labels and "Profile" in labels and "Nyquist" in labels, labels
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_mixed_selection.png"), full_page=True)
+
+
+def test_visual_library_action_bar_appears_with_checked_items_and_opens_its_editors(page: Page, ux_server: str) -> None:
+    _open_app(page, ux_server, (1280, 720))
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
+    visual_wait.idle(page)
+    bar = page.locator(".kabal-lib-actionbar")
+    assert bar.count() == 0 or not bar.first.is_visible()  # nothing checked: no bar
+    _tick(page, "AAA1")
+    _tick(page, "BBB1")
+    bar = page.locator(".kabal-lib-actionbar").first
+    bar.wait_for(state="visible", timeout=5000)
+    assert "2 selected" in _deep_text(page, ".kabal-lib-actionbar-count")
+    labels = [b.inner_text().strip() for b in bar.locator("button").all()]
+    assert labels[:3] == ["Assign batch…", "Set reference electrode…", "Set state…"], labels
+    box = bar.bounding_box()
+    lib = page.locator(".kabal-data-panel").first.bounding_box()
+    assert box and lib and box["x"] >= lib["x"] and box["x"] + box["width"] <= lib["x"] + lib["width"] + 1, (box, lib)
+    bar.locator(".kabal-lib-action-state button").first.click()
+    visual_wait.idle(page, start_timeout_ms=300)
+    states = [b.inner_text().strip() for b in bar.locator(".kabal-lib-state-group button").all()]
+    assert states == ["▲ Charged", "▼ Discharged", "■ Pristine", "? Unknown"], states
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux2_library_action_bar_state.png"), full_page=True)
+    bar.locator(".kabal-lib-action-reference button").first.click()
+    visual_wait.idle(page, start_timeout_ms=300)
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux2_library_action_bar_reference.png"), full_page=True)
+    _untick_all = page.locator(".kabal-exp-row:not(.kabal-xrd-row) .kabal-exp-checkbox input")
+    for cb in _untick_all.all():
+        if cb.is_checked():
+            cb.uncheck()
+            visual_wait.idle(page)
+    page.wait_for_timeout(300)
+    assert not page.locator(".kabal-lib-actionbar").first.is_visible()

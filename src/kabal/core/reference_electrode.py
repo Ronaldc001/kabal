@@ -35,6 +35,25 @@ _ALIASES = {
 }
 
 
+#: Offsets of the references the user defined with "Other…" (loaded from the project; the process holds one project at a time).
+_CUSTOM_OFFSETS_V: dict[str, float] = {}
+
+
+def set_custom_offsets(offsets: dict[str, float]) -> None:
+    """Replace the user-defined offsets (``name -> volts vs Li+/Li``); a name that Kabal knows keeps its known offset."""
+    _CUSTOM_OFFSETS_V.clear()
+    _CUSTOM_OFFSETS_V.update({str(k).strip(): float(v) for k, v in offsets.items() if str(k).strip()})
+
+
+def choice_label(name: str) -> str:
+    """The dropdown text of a reference: ``"Li-In (+0.62 V vs Li+/Li)"``; the bare name when its offset is not known."""
+    off = offset_vs_li(name)
+    ref = canonical(name)
+    if off is None or ref == LI_SCALE:
+        return ref
+    return f"{ref} ({off:+.2f} V vs {LI_SCALE})"
+
+
 def canonical(name: str | None) -> str:
     """The name Kabal knows a reference by (``"Li–In"`` -> ``"Li-In"``), else the text as given (stripped). Empty for ``None`` / blank."""
     text = (name or "").strip()
@@ -46,7 +65,10 @@ def canonical(name: str | None) -> str:
 
 def offset_vs_li(name: str | None) -> float | None:
     """Volts to add to a potential measured against ``name`` to express it against Li+/Li; ``None`` when the reference is unknown."""
-    return KNOWN_OFFSETS_V.get(canonical(name))
+    ref = canonical(name)
+    if ref in KNOWN_OFFSETS_V:
+        return KNOWN_OFFSETS_V[ref]
+    return _CUSTOM_OFFSETS_V.get(ref)
 
 
 def to_li(value_V: float, name: str | None) -> float | None:

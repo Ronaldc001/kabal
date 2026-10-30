@@ -1,0 +1,200 @@
+"""Library multi-select action bar: with one or more items checked, assign a batch, a reference electrode or a scan state to all of them.
+
+The bar sits above the Library list and is hidden while nothing is checked. Each action opens a small editor panel under the bar (an
+autocomplete for the batch, the reference dropdown, a segmented control for the state) and applies it to every checked experiment and
+sample-only XRD entry. The state applies to XRD scans only: the checked scans plus the scans linked to the checked experiments.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+
+import panel as pn
+
+from kabal.core.xrd.evolution import STATE_LABELS, STATES
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.xrd import XrdStore
+from kabal.ui.reference_picker import ReferencePicker
+
+logger = logging.getLogger(__name__)
+
+STATE_ICONS = {"charged": "▲", "discharged": "▼", "pristine": "■", "unknown": "?"}
+STATE_BUTTONS = {f"{STATE_ICONS[s]} {STATE_LABELS[s]}": s for s in STATES}
+
+BAR_CSS = """
+:host { width: 100%; }
+.bk-btn { font-size: 12px !important; padding: 2px 8px !important; line-height: 1.5 !important; }
+"""
+
+
+def apply_batch(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], batch: str) -> int:
+    """Put every checked experiment and sample-only scan in ``batch`` (blank clears it). Returns how many items changed."""
+    value = (batch or "").strip()
+    store = XrdStore(catalog)
+    for eid in exp_ids:
+        catalog.update_experiment(
+            eid, batch=value or None, batch_confirmed=bool(value), batch_source="user" if value else "none"
+        )
+    for sid in scan_ids:
+        store.update_scan(sid, batch=value)
+    return len(exp_ids) + len(scan_ids)
+
+
+def apply_reference(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], reference: str) -> int:
+    """Set the reference electrode of every checked experiment and scan (blank: state none, so they inherit the batch default)."""
+    value = (reference or "").strip()
+    store = XrdStore(catalog)
+    for eid in exp_ids:
+        catalog.update_experiment(
+            eid,
+            reference_electrode=value,
+            reference_electrode_confirmed=bool(value),
+            reference_electrode_source="user" if value else "none",
+        )
+    for sid in scan_ids:
+        store.update_scan(sid, reference_electrode=value)
+    return len(exp_ids) + len(scan_ids)
+
+
+def scans_for_state(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str]) -> list[str]:
+    """The XRD scans a state applies to: the checked sample-only scans plus every scan of the checked experiments."""
+    store = XrdStore(catalog)
+    out = list(scan_ids)
+    for eid in exp_ids:
+        out += [s.scan_id for s in store.list_scans(experiment_id=eid) if s.scan_id not in out]
+    return out
+
+
+def apply_state(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], state: str) -> int:
+    """Set the electrochemical state of the scans of the selection; returns how many scans changed."""
+    return XrdStore(catalog).set_scan_state(scans_for_state(catalog, exp_ids, scan_ids), state)
+
+
+class LibraryActionBar:
+    """The compact bar and its editor. ``selection()`` returns ``(experiment ids, sample-only scan ids)`` currently checked."""
+
+    def __init__(
+        self,
+        get_catalog: Callable[[], CatalogManager | None],
+        selection: Callable[[], tuple[list[str], list[str]]],
+        on_applied: Callable[[str], None],
+    ) -> None:
+        self._get_catalog = get_catalog
+        self._selection = selection
+        self._on_applied = on_applied
+        self._open: str | None = None
+
+        self.count = pn.pane.HTML("", margin=(4, 8, 0, 0), css_classes=["kabal-lib-actionbar-count"])
+        self.btn_batch = self._button("Assign batch…", "batch")
+        self.btn_ref = self._button("Set reference electrode…", "reference")
+        self.btn_state = self._button("Set state…", "state")
+        self._bar = pn.Row(
+            self.count, self.btn_batch, self.btn_ref, self.btn_state,
+            sizing_mode="stretch_width", margin=0, styles={"flex-wrap": "wrap", "align-items": "center", "gap": "4px"},
+        )  # fmt: skip
+
+        self.batch_input = pn.widgets.AutocompleteInput(
+            name="Batch", options=[], restrict=False, case_sensitive=False, min_characters=0,
+            placeholder="Type or pick a batch (empty clears)", sizing_mode="stretch_width", margin=0,
+        )  # fmt: skip
+        self._batch_editor = self._editor("Assign batch", self.batch_input, "batch")
+
+        self.ref_picker = ReferencePicker(self._get_catalog(), none_label="Clear (inherit from batch)")
+        self._ref_editor = self._editor("Reference electrode", self.ref_picker.panel, "reference")
+
+        self.state_group = pn.widgets.RadioButtonGroup(
+            options=list(STATE_BUTTONS), value=list(STATE_BUTTONS)[-1], button_type="default", button_style="outline",
+            sizing_mode="stretch_width", margin=0, css_classes=["kabal-lib-state-group"],
+        )  # fmt: skip
+        self.state_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
+        self._state_editor = self._editor("Scan state", pn.Column(self.state_group, self.state_note, margin=0), "state")
+
+        self._editors = {"batch": self._batch_editor, "reference": self._ref_editor, "state": self._state_editor}
+        for ed in self._editors.values():
+            ed.visible = False
+        self.panel = pn.Column(
+            self._bar, *self._editors.values(),
+            sizing_mode="stretch_width", visible=False, margin=(0, 0, 8, 0), stylesheets=[BAR_CSS],
+            css_classes=["kabal-lib-actionbar"],
+            styles={"background": "#f8fafc", "border": "1px solid #e3e1dc", "border-radius": "6px", "padding": "6px 8px"},
+        )  # fmt: skip
+
+    # ------------------------------------------------------------------------------------------------------ layout
+
+    def _button(self, label: str, key: str) -> pn.widgets.Button:
+        btn = pn.widgets.Button(name=label, button_type="default", margin=0, css_classes=[f"kabal-lib-action-{key}"])
+        btn.on_click(lambda _e, k=key: self._toggle(k))
+        return btn
+
+    def _editor(self, title: str, body: object, key: str) -> pn.Column:
+        apply_btn = pn.widgets.Button(
+            name="Apply", button_type="primary", width=70, margin=(6, 4, 0, 0), css_classes=[f"kabal-lib-apply-{key}"]
+        )
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=70, margin=(6, 0, 0, 0))
+        apply_btn.on_click(lambda _e, k=key: self._apply(k))
+        cancel_btn.on_click(lambda _e: self._toggle(None))
+        return pn.Column(
+            pn.pane.HTML(f"<div style='font-size:12px;font-weight:600;color:#475569;'>{title}</div>", margin=(6, 0, 2, 0)),
+            body, pn.Row(apply_btn, cancel_btn, margin=0),
+            sizing_mode="stretch_width", margin=0, css_classes=[f"kabal-lib-editor-{key}"],
+            styles={"border-top": "1px solid #e3e1dc", "margin-top": "6px"},
+        )  # fmt: skip
+
+    def _toggle(self, key: str | None) -> None:
+        self._open = None if key == self._open else key
+        if self._open == "batch":
+            cat = self._get_catalog()
+            names = sorted({str(b["batch_id"]) for b in cat.list_batches()} | self._batches_in_use(cat)) if cat else []
+            self.batch_input.options = names
+            self.batch_input.value = ""
+        elif self._open == "reference":
+            self.ref_picker.catalog = self._get_catalog()
+            self.ref_picker.reload()
+            self.ref_picker.set("")
+        elif self._open == "state":
+            exp_ids, scan_ids = self._selection()
+            cat = self._get_catalog()
+            n = len(scans_for_state(cat, exp_ids, scan_ids)) if cat else 0
+            self.state_note.object = (
+                f"<div style='font-size:12px;color:#64748b;'>Applies to {n} XRD scan{'s' if n != 1 else ''} of the selection.</div>"
+            )
+        for k, ed in self._editors.items():
+            ed.visible = k == self._open
+
+    @staticmethod
+    def _batches_in_use(cat: CatalogManager) -> set[str]:
+        out = {str(e.get("batch") or "").strip() for e in cat.list_experiments()}
+        out |= {(s.batch or "").strip() for s in XrdStore(cat).list_scans()}
+        return {b for b in out if b}
+
+    def refresh(self) -> None:
+        """Show the bar while something is checked (and keep the count current); hide it and its editor otherwise."""
+        exp_ids, scan_ids = self._selection()
+        n = len(exp_ids) + len(scan_ids)
+        self.panel.visible = n > 0
+        self.count.object = f"<span style='font-size:12px;font-weight:600;color:#334155;'>{n} selected</span>"
+        if n == 0 and self._open:
+            self._toggle(None)
+
+    # -------------------------------------------------------------------------------------------------------- apply
+
+    def _apply(self, key: str) -> None:
+        cat = self._get_catalog()
+        exp_ids, scan_ids = self._selection()
+        if cat is None or not (exp_ids or scan_ids):
+            return
+        if key == "batch":
+            n = apply_batch(cat, exp_ids, scan_ids, self.batch_input.value or "")
+            msg = f"Batch set on {n} item{'s' if n != 1 else ''}"
+        elif key == "reference":
+            if self.ref_picker.incomplete:
+                self.ref_picker.other_name.placeholder = "Name it and press Use first"
+                return
+            n = apply_reference(cat, exp_ids, scan_ids, self.ref_picker.value)
+            msg = f"Reference electrode set on {n} item{'s' if n != 1 else ''}"
+        else:
+            n = apply_state(cat, exp_ids, scan_ids, STATE_BUTTONS[self.state_group.value])
+            msg = f"State changed on {n} scan{'s' if n != 1 else ''}"
+        self._toggle(None)
+        self._on_applied(msg)

@@ -27,6 +27,7 @@ from kabal.core.techniques import filter_options, passes_filter, tag_labels
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
+from kabal.ui.library_actions import LibraryActionBar
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +198,8 @@ class CatalogSidebar(param.Parameterized):
     #: Sample-only XRD entries ticked for Compare (experiments with XRD are compared through their experiment)
     compared_scan_ids = param.List(default=[])
     on_scan_comparison_changed = param.Parameter(default=None)
+    #: Called with a message after the action bar changed items (batch, reference electrode, state): the app refreshes the views
+    on_library_edited = param.Parameter(default=None)
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
@@ -426,16 +429,34 @@ class CatalogSidebar(param.Parameterized):
             styles={"margin-top": "16px", "margin-bottom": "24px"},
         )
 
+        self.action_bar = LibraryActionBar(
+            lambda: self.catalog,
+            lambda: (list(self.compared_experiment_ids), list(self.compared_scan_ids)),
+            self._library_edited,
+        )
         self._panel.extend(
             [
                 header_row,
                 self.search_input,
                 pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
+                self.action_bar.panel,
                 self.tree_container,
                 filters_card,
             ]
         )
+        self.action_bar.refresh()
         self.rebuild_tree()
+
+    def _library_edited(self, message: str) -> None:
+        """The action bar changed some items: regroup the list and let the app refresh the views."""
+        self.rebuild_tree()
+        if self.on_library_edited:
+            self.on_library_edited(message)
+
+    def _refresh_action_bar(self) -> None:
+        bar = getattr(self, "action_bar", None)
+        if bar is not None:
+            bar.refresh()
 
     def refresh_technique_options(self) -> None:
         """The Technique dropdown offers the techniques the project has (GCPL/MB, PEIS, CV, OCV, XRD ...), not a fixed list. A selected
@@ -507,6 +528,7 @@ class CatalogSidebar(param.Parameterized):
         if chk is not None and chk.value != is_compared:
             chk.value = is_compared
         self._update_selected_dataset_ids()
+        self._refresh_action_bar()
 
     @property
     def selected_comparison_experiment_ids(self) -> list[str]:
@@ -539,6 +561,7 @@ class CatalogSidebar(param.Parameterized):
         chk = self._scan_checkbox_map.get(scan_id)
         if chk is not None and chk.value != is_compared:
             chk.value = is_compared
+        self._refresh_action_bar()
         if self.on_scan_comparison_changed:
             self.on_scan_comparison_changed(list(curr))
 
@@ -547,6 +570,7 @@ class CatalogSidebar(param.Parameterized):
         self.compared_scan_ids = list(scan_ids)
         for sid, chk in self._scan_checkbox_map.items():
             chk.value = sid in self.compared_scan_ids
+        self._refresh_action_bar()
 
     def set_comparison(self, exp_ids: list[str]) -> None:
         """Set comparison set directly to a specific list of experiment IDs."""
@@ -554,6 +578,7 @@ class CatalogSidebar(param.Parameterized):
         for eid, chk in self._checkbox_map.items():
             chk.value = eid in self.compared_experiment_ids
         self._update_selected_dataset_ids()
+        self._refresh_action_bar()
 
     def clear_comparison(self) -> None:
         """Clear all experiments (and sample-only XRD entries) from comparison."""
@@ -564,6 +589,7 @@ class CatalogSidebar(param.Parameterized):
         for chk in self._scan_checkbox_map.values():
             chk.value = False
         self._update_selected_dataset_ids()
+        self._refresh_action_bar()
 
     def _update_selected_dataset_ids(self) -> None:
         """Derive selected_dataset_ids from compared_experiment_ids and notify listeners."""
