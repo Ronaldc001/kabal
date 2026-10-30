@@ -145,8 +145,7 @@ class LibraryActionBar:
         self._open = None if key == self._open else key
         if self._open == "batch":
             cat = self._get_catalog()
-            names = sorted({str(b["batch_id"]) for b in cat.list_batches()} | self._batches_in_use(cat)) if cat else []
-            self.batch_input.options = names
+            self.batch_input.options = cat.batch_names() if cat else []
             self.batch_input.value = ""
         elif self._open == "reference":
             self.ref_picker.catalog = self._get_catalog()
@@ -161,12 +160,6 @@ class LibraryActionBar:
             )
         for k, ed in self._editors.items():
             ed.visible = k == self._open
-
-    @staticmethod
-    def _batches_in_use(cat: CatalogManager) -> set[str]:
-        out = {str(e.get("batch") or "").strip() for e in cat.list_experiments()}
-        out |= {(s.batch or "").strip() for s in XrdStore(cat).list_scans()}
-        return {b for b in out if b}
 
     def refresh(self) -> None:
         """Show the bar while something is checked (and keep the count current); hide it and its editor otherwise."""

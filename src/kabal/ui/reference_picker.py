@@ -32,7 +32,7 @@ class ReferencePicker:
     ) -> None:
         self.catalog = catalog
         self._none_label = none_label
-        self._on_change = on_change
+        self.on_change = on_change
         self._silent = False
         self.select = pn.widgets.Select(name=name, sizing_mode="stretch_width", css_classes=[css])
         self.other_name = pn.widgets.TextInput(placeholder="Name, e.g. Ag/AgCl", sizing_mode="stretch_width", margin=(0, 4, 0, 0))
@@ -99,8 +99,8 @@ class ReferencePicker:
     # -------------------------------------------------------------------------------------------------------- events
 
     def _emit(self, ref: str) -> None:
-        if self._on_change is not None:
-            self._on_change(ref)
+        if self.on_change is not None:
+            self.on_change(ref)
 
     def _on_select(self, event: object) -> None:
         if self._silent:

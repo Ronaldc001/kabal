@@ -391,6 +391,13 @@ class CatalogManager:
             self.create_batch(batch, batch_id=batch)
         self.update_batch(batch, reference_electrode=value)
 
+    def batch_names(self) -> list[str]:
+        """Every batch name in use: batch records, experiments and XRD scans (for the batch autocomplete)."""
+        rows = self.con.execute(
+            "SELECT batch_id FROM batches UNION SELECT batch FROM experiments UNION SELECT batch FROM xrd_scans"
+        ).fetchall()
+        return sorted({str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()}, key=str.casefold)
+
     def reference_offsets(self) -> dict[str, float]:
         """The offsets (V vs Li+/Li) of the user-defined reference electrodes of this project."""
         rows = self.con.execute("SELECT name, offset_V FROM reference_offsets ORDER BY name").fetchall()

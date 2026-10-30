@@ -104,10 +104,14 @@ def test_the_metadata_editor_shows_the_inherited_reference_and_can_set_it_for_th
 
     ref_input = widgets("kabal-ref-electrode-input")[0]
     batch_btn = widgets("kabal-ref-electrode-batch")[0]
-    assert ref_input.value == "" and batch_btn.visible and "V2S3" in batch_btn.name
-    ref_input.value = "Li-In"  # the experiment's own value
+    assert ref_input.value == "__none__" and list(ref_input.options)[:1] == ["Not stated"]  # a dropdown, nothing stated yet
+    assert batch_btn.visible and "V2S3" in batch_btn.name
+    assert "Li-In (+0.62 V vs Li+/Li)" in ref_input.options and "Li+/Li" in ref_input.options and "Other…" in ref_input.options
+    assert "Not stated" in widgets("kabal-ref-electrode-hint")[0].object
+    ref_input.value = "Li-In"  # the experiment's own value (an override)
     assert cat.get_experiment("EXP-0001")["reference_electrode"] == "Li-In"
-    assert "+0.62 V vs Li+/Li" in widgets("kabal-ref-electrode-hint")[0].object
+    hint = widgets("kabal-ref-electrode-hint")[0].object
+    assert "Override" in hint and "+0.62 V vs Li+/Li" in hint
     batch_btn.clicks += 1  # make it the default of the batch
     assert cat.batch_reference_electrode("V2S3") == "Li-In"
     other = cat.get_experiment("EXP-0002")
@@ -115,8 +119,37 @@ def test_the_metadata_editor_shows_the_inherited_reference_and_can_set_it_for_th
     assert other["reference_electrode_inherited"] is True
     editor.set_selection("EXP-0002", "experiment")
     ref_input = widgets("kabal-ref-electrode-input")[0]
-    assert ref_input.value == "" and "Li-In" in ref_input.placeholder  # inherited, shown as the placeholder
-    assert "inherited from batch" in widgets("kabal-ref-electrode-hint")[0].object
+    assert ref_input.value == "__none__" and "Inherit from batch (Li-In" in list(ref_input.options)[0]  # inherited
+    assert "Inherited" in widgets("kabal-ref-electrode-hint")[0].object and "V2S3" in widgets("kabal-ref-electrode-hint")[0].object
     db.close()
 
 
+
+
+def test_the_metadata_editor_other_reference_stores_its_offset_and_the_batch_field_suggests_batches(tmp_path) -> None:
+    import panel as pn
+
+    from kabal.ui.metadata_editor import MetadataEditor
+
+    db, cat = _catalog(tmp_path)
+    editor = MetadataEditor(catalog=cat)
+    cat.create_experiment(experiment_id="EXP-0001", name="a", batch="V2S3")
+    cat.create_experiment(experiment_id="EXP-0002", name="b", batch="B21")
+    editor.set_selection("EXP-0001", "experiment")
+    box = editor._panel.select(pn.widgets.AutocompleteInput)
+    batch = next(w for w in box if "kabal-batch-input" in w.css_classes)
+    assert set(batch.options) == {"V2S3", "B21"}  # every batch in the project is suggested
+    from kabal.ui.reference_picker import ReferencePicker
+
+    picker = next(w for w in editor._panel.select(pn.widgets.Select) if "kabal-ref-electrode-input" in w.css_classes)
+    picker.value = "__other__"  # "Other…" opens the name + offset row; nothing is stored yet
+    row = next(r for r in editor._panel.select(pn.Row) if "kabal-ref-electrode-input-other" in (r.css_classes or []))
+    assert row.visible and cat.get_experiment("EXP-0001")["reference_electrode"] in ("", None)
+    name_w, offset_w, use_btn = row[0], row[1], row[2]
+    name_w.value, offset_w.value = "Zn", -0.76
+    use_btn.clicks += 1
+    assert cat.get_experiment("EXP-0001")["reference_electrode"] == "Zn"
+    assert cat.reference_offsets() == {"Zn": -0.76}
+    assert ReferencePicker(cat).select.options.get("Zn (-0.76 V vs Li+/Li)") == "Zn"  # offered from now on
+    re_.set_custom_offsets({})  # the registry is process-wide
+    db.close()

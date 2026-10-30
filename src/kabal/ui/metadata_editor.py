@@ -30,6 +30,7 @@ import param
 from kabal.core import reference_electrode as rel
 from kabal.core.requirements import get_field_status
 from kabal.storage.catalog import CatalogManager
+from kabal.ui.reference_picker import ReferencePicker
 
 logger = logging.getLogger(__name__)
 
@@ -658,11 +659,16 @@ class MetadataEditor(param.Parameterized):
         batch_confirmed = bool(exp.get("batch_confirmed"))
         batch_status, batch_desc = get_field_status("batch", exp)
 
-        batch_input = pn.widgets.TextInput(
+        batch_input = pn.widgets.AutocompleteInput(
             name="Batch",
             value=batch_val,
-            placeholder="e.g. B24",
+            options=self.catalog.batch_names(),
+            restrict=False,
+            case_sensitive=False,
+            min_characters=0,
+            placeholder="e.g. B24 (type or pick an existing batch)",
             sizing_mode="stretch_width",
+            css_classes=["kabal-batch-input"],
         )
         batch_confirm_btn = pn.widgets.Button(
             name="✓ Confirm",
@@ -889,26 +895,27 @@ class MetadataEditor(param.Parameterized):
         )
 
         # 1.6 Reference Electrode
-        ref_val = exp.get("reference_electrode") or ""
+        ref_val = rel.canonical(exp.get("reference_electrode") or "")
         batch_name = str(exp.get("batch") or "").strip()
         batch_default = self.catalog.batch_reference_electrode(batch_name)
-        ref_input = pn.widgets.TextInput(
+        ref_picker = ReferencePicker(
+            self.catalog,
+            none_label=(
+                f"Inherit from batch ({rel.choice_label(batch_default)})" if batch_default else "Not stated"
+            ),
+            css="kabal-ref-electrode-input",
             name="Reference Electrode",
-            value=ref_val,
-            placeholder=(f"{batch_default} (from the batch)" if batch_default else "e.g. Li-In, Li+/Li (optional)"),
-            sizing_mode="stretch_width",
-            css_classes=["kabal-ref-electrode-input"],
         )
+        ref_picker.set(ref_val)
 
         def _ref_hint(own: str, inherited: str) -> str:
-            shown = own or inherited
-            if not shown:
-                return "Optional reference electrode the potentials are against (e.g. Li-In)."
-            off = rel.offset_vs_li(shown)
-            where = "" if own else f" (inherited from batch “{html.escape(batch_name)}”)"
-            if off is None:
-                return f"{html.escape(shown)}{where}: its offset to Li+/Li is not known, so “vs Li+/Li” leaves its potentials as they are."
-            return f"{html.escape(rel.canonical(shown))}{where}: {off:+.2f} V vs Li+/Li."
+            """One line: either the experiment overrides the reference, or it inherits the batch's, or none is stated."""
+            if own:
+                note = "" if rel.offset_vs_li(own) is not None else " · offset unknown: “vs Li+/Li” leaves its potentials as they are"
+                return f"<b>Override:</b> {html.escape(rel.choice_label(own))}{note}"
+            if inherited:
+                return f"<b>Inherited</b> from batch “{html.escape(batch_name)}”: {html.escape(rel.choice_label(inherited))}"
+            return "<b>Not stated:</b> potentials stay on their own scale."
 
         ref_subtext = pn.pane.HTML(
             f"<div class='kabal-field-subtext'>{_ref_hint(ref_val, batch_default)}</div>",
@@ -922,8 +929,7 @@ class MetadataEditor(param.Parameterized):
             css_classes=["kabal-ref-electrode-batch"],
         )
 
-        def on_ref_change(event: Any) -> None:
-            new_val = event.new.strip() if event.new else ""
+        def on_ref_change(new_val: str) -> None:
             self.catalog.update_experiment(
                 exp_id,
                 reference_electrode=new_val,
@@ -936,12 +942,14 @@ class MetadataEditor(param.Parameterized):
                 self.on_change_callback()
 
         def on_ref_batch(_event: Any) -> None:
-            value = (ref_input.value or "").strip()
+            if ref_picker.incomplete:
+                return
+            value = ref_picker.value
             self.catalog.set_batch_reference_electrode(batch_name, value)
             nonlocal batch_default
             batch_default = value
             ref_subtext.object = (
-                f"<div class='kabal-field-subtext'>{_ref_hint(value, value)} Every experiment of batch “{html.escape(batch_name)}” "
+                f"<div class='kabal-field-subtext'>{_ref_hint(value, value)}. Every experiment of batch “{html.escape(batch_name)}” "
                 "that does not state its own now uses it.</div>"
                 if value
                 else "<div class='kabal-field-subtext'>The batch default was cleared.</div>"
@@ -950,10 +958,10 @@ class MetadataEditor(param.Parameterized):
             if self.on_change_callback:
                 self.on_change_callback()
 
-        ref_input.param.watch(on_ref_change, "value")
+        ref_picker.on_change = on_ref_change
         ref_batch_btn.on_click(on_ref_batch)
         ref_container = pn.Column(
-            ref_input,
+            ref_picker.panel,
             ref_subtext,
             ref_batch_btn,
             css_classes=["kabal-field-container", "kabal-field-normal"],
