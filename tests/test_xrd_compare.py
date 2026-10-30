@@ -611,3 +611,33 @@ def test_scan_state_is_set_in_the_experiment_view_and_the_phase_evolution_in_com
     assert sv.p_state.value == "discharged"
     sv.p_state.value = "unknown"
     assert store.require_scan(ids[0]).meta.get("state") is None
+
+
+def _highlight_matches_the_plot(cv: Any) -> None:
+    from kabal.ui.compare_view import XRD_BUTTON
+    from kabal.ui.xrd_compare import XRD_PLOT_TYPES
+
+    shown = XRD_BUTTON if cv.active_one_plot_type in XRD_PLOT_TYPES else cv.active_one_plot_type
+    assert cv._plot_buttons.value == shown, (cv._plot_buttons.value, cv.active_one_plot_type, list(cv._plot_buttons.options))
+
+
+def test_the_highlighted_plot_button_always_matches_the_active_plot(app: KabalApp) -> None:
+    """Regression: with an XRD plot active, adding a cycling-only experiment left Profile highlighted on an XRD cascade."""
+    cv = _to_compare(app, ["EXP-0001"])
+    cv._one_plot_selector.value = "XRD cascade"
+    _highlight_matches_the_plot(cv)
+    for exps in (["EXP-0001", "EXP-0002"], ["EXP-0002", "EXP-0001"], ["EXP-0001"]):  # add / reorder / remove the cycling-only one
+        app.sidebar.set_comparison(exps)
+        cv.set_selected_experiments(exps)
+        cv.refresh()
+        assert cv.active_one_plot_type == "XRD cascade"
+        _highlight_matches_the_plot(cv)
+    cv._one_plot_selector.value = "Capacity & CE"
+    _highlight_matches_the_plot(cv)
+    cv._one_plot_selector.value = "XRD overlay"  # another XRD view: the one XRD button stays highlighted
+    _highlight_matches_the_plot(cv)
+    app.sidebar.set_comparison(["EXP-0002"])  # no XRD in the selection: the plot falls back to a cycling one, highlighted
+    cv.set_selected_experiments(["EXP-0002"])
+    cv.refresh()
+    assert cv.active_one_plot_type not in XRD_PLOT_TYPES
+    _highlight_matches_the_plot(cv)

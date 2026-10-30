@@ -1436,6 +1436,9 @@ class CompareView:
         self._buttons_syncing = True
         try:
             if list(self._plot_buttons.options) != opts:
+                # the browser highlights by the position of the value: with the same value at a new position (the XRD button was the
+                # only one, then cycling buttons were added in front of it) nothing would be resent and the first button stayed lit
+                self._plot_buttons.value = None
                 self._plot_buttons.options = opts or list(CYCLING_ONE_PLOT_TYPES)
             if active in opts:
                 self._plot_buttons.value = active

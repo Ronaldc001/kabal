@@ -235,3 +235,30 @@ def test_visual_scan_list_stays_inside_the_xrd_card(page: Page, ux_server: str) 
     last = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").last.bounding_box()
     assert card and last
     assert last["y"] + last["height"] <= card["y"] + card["height"] + 1, (card, last)
+
+
+def _pressed_plot_buttons(page: Page) -> list[str]:
+    visual_wait.open_plot_card(page)
+    return [
+        b.inner_text().replace("✓", "").strip()
+        for b in page.locator(".kabal-compare-plot-buttons button").all()
+        if "bk-active" in (b.get_attribute("class") or "") or b.get_attribute("aria-pressed") == "true"
+    ]
+
+
+def test_visual_highlighted_plot_button_matches_the_active_plot_when_the_options_grow(page: Page, ux_server: str) -> None:
+    """Regression: BBB1 (XRD only) first gives the one XRD button; adding cycling experiments then added the other buttons in front of it and
+    the browser kept highlighting the first one (Profile) while the plot was an XRD cascade."""
+    _open_app(page, ux_server, (1280, 720))
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
+    visual_wait.idle(page)
+    _tick(page, "BBB1")
+    assert _pressed_plot_buttons(page) == ["XRD"]
+    _tick(page, "AAA1")
+    assert _pressed_plot_buttons(page) == ["XRD"], _pressed_plot_buttons(page)
+    _tick(page, "CCC1")
+    assert _pressed_plot_buttons(page) == ["XRD"], _pressed_plot_buttons(page)
+    visual_wait.compare_plot(page, "Profile")  # choosing another plot moves the highlight with it
+    visual_wait.idle(page)
+    assert _pressed_plot_buttons(page) == ["Profile"], _pressed_plot_buttons(page)
