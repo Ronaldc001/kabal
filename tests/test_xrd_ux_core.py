@@ -58,7 +58,8 @@ def test_reread_never_treats_a_user_confirmed_value_as_free_to_overwrite(store: 
         _parsed("2026_10_13_RC-B21_at_-0p13V.xy", 2), potential_V=0.5, batch="B24"
     )  # typed by the user
     changes = {c.field: c for c in store.filename_changes()}
-    assert changes["potential"].locked and changes["batch"].locked
+    assert changes["potential"].locked
+    assert "batch" not in changes  # a typed batch is manual: Re-read never even proposes a change to it
     # nothing is written by listing the changes
     assert store.require_scan(scan.scan_id).potential_V == 0.5 and store.require_scan(scan.scan_id).batch == "B24"
 
