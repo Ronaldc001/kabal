@@ -518,7 +518,7 @@ Current behaviour; supersedes the integration method of B5 and the single-axis D
   it — cycling voltage profile and dQ/dV (when the compared experiments share one reference), and in XRD the phase-evolution and peak-track x axis, the heatmap, the
   state-of-charge figure (scans and profile) and the operando voltage. The axis title always names the scale ("Potential (V vs Li-In)", "Voltage (V vs Li+/Li)");
   potentials against different references show "mixed references" and a note. Dashboard panels follow the current setting (the recipe does not store it).
-* **Scan state.** Compare, Phase evolution, section "Scan state (ex-situ)": choose scans, set *charged / discharged / pristine / unknown* (stored in each scan's
+* **Scan state.** Set in the Experiment view (not in Compare): a one-click segmented control ▲ Charged | ▼ Discharged | ■ Pristine | ? Unknown per scan, in the XRD card's scan list (name · E, control) and in the scan properties under the potential; the Library action bar sets it for many scans at once. Stored in each scan's
   `meta["state"]`, `XrdStore.set_scan_state`). Charged ▲ and discharged ▼ join lines along their branch; pristine ■ and unknown ● are markers only. The older `leg` key still counts.
 
 ## 11e.4 Still unverified

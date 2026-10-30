@@ -22,7 +22,6 @@ from typing import Any
 import panel as pn
 
 from kabal.core.plotspec import PlotSpec
-from kabal.core.xrd.evolution import STATE_LABELS, STATES, state_of
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
 from kabal.core.xrd.phases import CifUnavailableError, PhaseInputError
 from kabal.core.xrd.processing import ProcessingParams
@@ -266,19 +265,6 @@ class XrdCompare:
         self.evol_x = pn.widgets.Select(
             name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-evol-x"], **w
         )
-        # electrochemical state of ex-situ scans (what phase evolution draws as ▲ / ▼ / ■ and joins into lines)
-        self.state_pick = pn.widgets.MultiChoice(
-            name="Scans to set", options={}, value=[], css_classes=["kabal-xrd-state-scans"], **w
-        )
-        self.state_value = pn.widgets.Select(
-            name="State", options={STATE_LABELS[k]: k for k in STATES}, value="charged", css_classes=["kabal-xrd-state-value"], **w
-        )  # fmt: skip
-        self.state_apply = pn.widgets.Button(
-            name="Set the state of the selected scans", button_type="default", margin=0,
-            css_classes=["kabal-xrd-state-apply"], sizing_mode="stretch_width",
-        )  # fmt: skip
-        self.state_apply.on_click(lambda _e: self._apply_state())
-        self.state_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-state-msg"], sizing_mode="stretch_width")
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
@@ -318,14 +304,10 @@ class XrdCompare:
                                        css="kabal-xrd-cmp-sec-track", note="Position (and d), FWHM and area of one reflection against the potential.")  # fmt: skip
         self._sec_operando = section_card("Operando", self.op_y, self.op_voltage, css="kabal-xrd-cmp-sec-operando")
         self._sec_evol = section_card("Phase evolution", self.evol_window, self.evol_norm, self.evol_x, css="kabal-xrd-cmp-sec-evol",
-                                      note="Area of each chosen phase's strongest reflection (window around its calculated position) against the potential, one line per phase.")  # fmt: skip
-        self._sec_state = section_card("Scan state (ex-situ)", self.state_pick, self.state_value, self.state_apply, self.state_msg,
-                                       css="kabal-xrd-cmp-sec-state",
-                                       note="Say where each ex-situ sample was taken from: charged ▲, discharged ▼, pristine ■ (a start point: marker only) or "
-                                            "unknown ●. The phase evolution joins scans with a line only along one charge or discharge branch.")  # fmt: skip
+                                      note="Area of each chosen phase's strongest reflection (window around its calculated position) against the potential, one line per phase. Each scan's state (▲ charged, ▼ discharged, ■ pristine, ? unknown) is set in the Experiment view.")  # fmt: skip
         self.box = pn.Column(
             heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_refs, self._sec_soc, self._sec_heatmap, self._sec_diff,
-            self._sec_track, self._sec_evol, self._sec_state, self._sec_operando, self.notes,
+            self._sec_track, self._sec_evol, self._sec_operando, self.notes,
             sizing_mode="stretch_width", margin=0, visible=False, styles=dict(FLEX_COLUMN), css_classes=["kabal-xrd-compare-controls"],
         )  # fmt: skip
         self._sync_boxes()
@@ -404,7 +386,6 @@ class XrdCompare:
         self.axis.visible = patterns
         self.navigator.row.visible = not series_only
         self._sec_evol.visible = k == "xrd_phase_evol"
-        self._sec_state.visible = k == "xrd_phase_evol"
         self._sec_refs.visible = k in ("xrd_cascade", "xrd_soc", "xrd_phase_evol")
         label = LABEL_OF_KIND.get(k, "")
         short = next((s for s, full in VIEW_LABELS.items() if full == label), None)
@@ -597,7 +578,6 @@ class XrdCompare:
         try:
             self.scans.options = opts
             self.scans.value = keep + fresh
-            self._refresh_state_options()
             # references and the profile experiment
             self.ref_picker.set_references(svc.store.list_references())
             self._refresh_measured_options(svc.store.list_scans())
@@ -821,37 +801,6 @@ class XrdCompare:
             if scan is not None and scan.has_wavelength:
                 return scan.wavelength
         return None
-
-    def _refresh_state_options(self) -> None:
-        """The scans of the comparison for the state action, each tagged with its current state (the choice is kept where it still applies)."""
-        svc = self.svc
-        if svc is None:
-            return
-        opts: dict[str, str] = {}
-        for label, sid in dict(self.scans.options).items():
-            scan = svc.store.get_scan(sid)
-            if scan is not None:
-                opts[f"{label} · {STATE_LABELS[state_of(scan.meta)].lower()}"] = sid
-        keep = [v for v in self.state_pick.value if v in opts.values()]
-        self.state_pick.options = opts
-        self.state_pick.value = keep
-
-    def _apply_state(self) -> None:
-        """Set the electrochemical state of the chosen scans (stored in each scan) and redraw the phase evolution."""
-        svc = self.svc
-        ids = list(self.state_pick.value)
-        if svc is None or not ids:
-            self.state_msg.object = "<span style='color:#9a3412;'>Choose the scans first.</span>"
-            return
-        try:
-            n = svc.store.set_scan_state(ids, self.state_value.value)
-        except XrdStoreError as exc:
-            self.state_msg.object = f"<span style='color:#b91c1c;'>{html.escape(str(exc))}</span>"
-            return
-        what = STATE_LABELS[self.state_value.value].lower()
-        self.state_msg.object = f"<span style='color:#15803d;'>{n} of {len(ids)} scan(s) set to {what}.</span>"
-        self._refresh_state_options()
-        self._changed()
 
     def _changed(self) -> None:
         if self._silent or getattr(self.host, "_applying_spec", False):

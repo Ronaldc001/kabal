@@ -651,3 +651,17 @@ class ScanPicker:
 
 
 __all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "WindowNavigator"]
+
+
+#: Segmented control labels of the electrochemical state of an ex-situ scan (▲ charged, ▼ discharged, ■ pristine, ? unknown).
+STATE_SEGMENTS = {"▲ Charged": "charged", "▼ Discharged": "discharged", "■ Pristine": "pristine", "? Unknown": "unknown"}
+
+
+def state_segmented(state: str, on_change: Callable[[str], None], css: str = "kabal-xrd-state-seg", name: str = "") -> pn.widgets.RadioButtonGroup:
+    """One-click segmented control of a scan's electrochemical state; ``on_change(state)`` is called when the user picks one."""
+    group = pn.widgets.RadioButtonGroup(
+        name=name, options=STATE_SEGMENTS, value=state if state in STATE_SEGMENTS.values() else "unknown",
+        button_type="default", button_style="outline", sizing_mode="stretch_width", margin=(2, 6), css_classes=[css],
+    )  # fmt: skip
+    group.param.watch(lambda e: on_change(e.new), "value")
+    return group

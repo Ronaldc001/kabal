@@ -196,3 +196,30 @@ def test_visual_library_action_bar_appears_with_checked_items_and_opens_its_edit
             visual_wait.idle(page)
     page.wait_for_timeout(300)
     assert not page.locator(".kabal-lib-actionbar").first.is_visible()
+
+
+def test_visual_experiment_scan_list_has_the_state_control_next_to_each_potential(page: Page, ux_server: str) -> None:
+    _open_app(page, ux_server, (1280, 720))
+    ARTIFACTS.mkdir(exist_ok=True)
+    _open_row(page, "BBB1")  # three scans with potentials 0.1 / 0.9 / 1.5 V
+    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    visual_wait.idle(page)
+    groups = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state")
+    assert groups.count() == 3
+    rows_text = _deep_text(page, ".kabal-xrd-scan-list")
+    for e in ("E = 0.100 V", "E = 0.900 V", "E = 1.500 V"):
+        assert e in rows_text, rows_text
+    labels = [b.inner_text().strip() for b in groups.first.locator("button").all()]
+    assert labels == ["▲ Charged", "▼ Discharged", "■ Pristine", "? Unknown"], labels
+    boxes = [g.bounding_box() for g in groups.all()]
+    assert all(b for b in boxes)
+    assert len({round(b["x"]) for b in boxes if b}) == 1 and len({round(b["height"]) for b in boxes if b}) == 1, boxes
+    assert 24 <= boxes[0]["height"] <= 40, boxes[0]  # standard control height
+    groups.nth(0).locator("button", has_text="Discharged").click()
+    visual_wait.idle(page)
+    _open_row(page, "AAA1")
+    _open_row(page, "BBB1")
+    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    pressed = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").first.locator("button.bk-active, button[aria-pressed=true]")
+    assert pressed.count() == 1 and "Discharged" in pressed.first.inner_text()  # stored: survives leaving the experiment
+    page.screenshot(path=str(ARTIFACTS / "xrd_ux2_scan_state_list.png"), full_page=True)

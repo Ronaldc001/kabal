@@ -18,12 +18,14 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.xrd.evolution import state_of
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdScan
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.expanded_panel import ExpandedChrome
 from kabal.ui.xrd_view import XrdContext, XrdScanView
+from kabal.ui.xrd_widgets import state_segmented
 
 logger = logging.getLogger(__name__)
 
@@ -85,13 +87,18 @@ class XrdSection:
             None, sizing_mode="stretch_width", height=CARD_HEIGHT, margin=0, css_classes=["kabal-xrd-card-plot"],
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip
+        #: one row per scan: name, potential and the segmented control of its electrochemical state (▲ ▼ ■ ?)
+        self.scan_list = pn.Column(
+            sizing_mode="stretch_width", margin=(4, 0, 0, 0), css_classes=["kabal-xrd-scan-list"],
+            styles={"max-height": "190px", "overflow-y": "auto", "gap": "2px"},
+        )  # fmt: skip
         controls = pn.Row(
             self.scan_select, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.card_star.widget, self.expand_btn,
             sizing_mode="stretch_width", styles={"align-items": "center", "gap": "10px", "flex-wrap": "wrap", "min-width": "0", "padding": "2px 0 6px 0"},
             margin=(0, 0, 4, 0),
         )  # fmt: skip
         self.card = pn.Column(
-            pn.Row(self.title, margin=(0, 0, 4, 0), styles={"align-items": "center", "min-height": "36px"}), controls, self.info, self.card_plot,
+            pn.Row(self.title, margin=(0, 0, 4, 0), styles={"align-items": "center", "min-height": "36px"}), controls, self.info, self.card_plot, self.scan_list,
             sizing_mode="stretch_width", css_classes=["kabal-xrd-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -182,6 +189,7 @@ class XrdSection:
         finally:
             self._loading = False
         self.card.visible = bool(scans)
+        self._rebuild_scan_list()
         if scans:
             self.render_card()
         else:
@@ -189,6 +197,34 @@ class XrdSection:
             self.info.object = ""
         self.card_star.refresh()
         return bool(scans)
+
+    def _rebuild_scan_list(self) -> None:
+        """Name, potential and state control of every scan (the state is stored at once; the phase evolution reads it)."""
+        rows = []
+        for s in self.scans:
+            e = f"E = {s.potential_V:.3f} V" if s.potential_V is not None else "E = —"
+            label = pn.pane.HTML(
+                f"<div style='font-size:12.5px; line-height:30px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
+                f"title='{html.escape(s.name, quote=True)}'>{html.escape(s.name)} · {e}</div>",
+                sizing_mode="stretch_width", margin=(0, 6, 0, 0), min_width=90,
+            )  # fmt: skip
+            seg = state_segmented(state_of(s.meta), lambda st, sid=s.scan_id: self._state_picked(sid, st), css="kabal-xrd-card-state")
+            seg.sizing_mode, seg.width, seg.margin = None, 330, 0
+            rows.append(pn.Row(label, seg, sizing_mode="stretch_width", margin=0, styles={"align-items": "center"}))
+        self.scan_list.objects = rows
+        self.scan_list.visible = bool(rows)
+
+    def _state_picked(self, scan_id: str, state: str) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        try:
+            svc.store.set_scan_state([scan_id], state)
+        except Exception as exc:
+            logger.exception("Could not set the state of scan %s", scan_id)
+            self.ctx.notify("error", f"Could not set the state: {exc}")
+            return
+        self.ctx.library_changed()
 
     def _card_scan_changed(self, event: Any) -> None:
         if self._loading:

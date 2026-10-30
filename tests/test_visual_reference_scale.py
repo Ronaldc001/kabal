@@ -73,10 +73,6 @@ def test_visual_the_potential_scale_toggle_converts_li_in_to_lithium_and_names_t
     after = _read(page)
     assert after["xtitle"] == "Potential (V vs Li+/Li)", after
     assert sorted(after["x"]) == pytest.approx([0.72, 1.52, 2.12]), after  # + 0.62 V
-    visual_wait.open_section(page, "kabal-xrd-cmp-sec-state")
-    page.locator(".kabal-xrd-state-apply button").first.click()  # nothing chosen yet
-    visual_wait.idle(page)
-    assert "Choose the scans first" in _deep_text(page, ".kabal-xrd-state-msg")
     page.screenshot(path=str(ARTIFACTS / "reference_scale_li.png"), full_page=True)
     page.locator(".kabal-potential-scale button", has_text="vs reference").click()
     visual_wait.idle(page)

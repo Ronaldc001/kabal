@@ -570,13 +570,22 @@ def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: Kabal
     assert got.analysis["tracking"] == {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}
 
 
-def test_the_scan_state_action_sets_the_state_of_the_chosen_scans_and_the_phase_evolution_uses_it(
-    app: KabalApp,
-) -> None:
+def test_scan_state_is_set_in_the_experiment_view_and_the_phase_evolution_in_compare_uses_it(app: KabalApp) -> None:
+    """The state lives next to each scan's potential in the Experiment view (card list and scan properties); Compare has no state section."""
+    sec = app.experiment_view._xrd
+    sec.set_experiment("EXP-0001")
+    store = XrdStore(app.catalog)
+    ids = [s.scan_id for s in store.list_scans(experiment_id="EXP-0001")]
+    assert len(ids) == 3 and len(sec.scan_list.objects) == 3  # one row per scan: name · E and the segmented control
+    row = sec.scan_list.objects[0]
+    seg = row[1]
+    assert list(seg.options) == ["▲ Charged", "▼ Discharged", "■ Pristine", "? Unknown"] and seg.value == "unknown"
+    assert "E = 3.000 V" in row[0].object
+
     cv = _to_compare(app, ["EXP-0001"])
     x = cv._xrd
     cv._one_plot_selector.value = "XRD phase evolution"
-    assert x._sec_state.visible
+    assert not hasattr(x, "_sec_state")  # the section was removed from Compare
     x.refs.value = [next(iter(x.refs.options.values()))]
     main = lambda: next(
         t
@@ -585,25 +594,20 @@ def test_the_scan_state_action_sets_the_state_of_the_chosen_scans_and_the_phase_
     )
     symbols = lambda: [s for s, y in zip(main().marker.symbol, main().y, strict=True) if y is not None]
     assert set(symbols()) == {"circle"}  # no state known: markers only
-    ids = [
-        sid for label, sid in x.state_pick.options.items() if not label.startswith("Sample")
-    ]  # the three scans of the experiment
-    assert len(ids) == 3 and all("unknown" in label for label in x.state_pick.options)
-    x.state_apply.clicks += 1  # nothing chosen yet
-    assert "Choose the scans first" in x.state_msg.object
-    x.state_pick.value = ids[:2]
-    x.state_value.value = "discharged"
-    x.state_apply.clicks += 1
-    assert "2 of 2 scan(s) set to discharged" in x.state_msg.object
-    store = XrdStore(app.catalog)
+
+    for r in sec.scan_list.objects[:2]:  # one click on ▼ Discharged for two scans
+        r[1].value = "discharged"
     assert [store.require_scan(i).meta.get("state") for i in ids] == ["discharged", "discharged", None]
-    assert sum("discharged" in label for label in x.state_pick.options) == 2  # the list shows the new state
+    cv.refresh()
     assert symbols().count("triangle-down") == 2  # ▼ for the two discharged scans
-    x.state_pick.value = [ids[2]]
-    x.state_value.value = "pristine"
-    x.state_apply.clicks += 1
+
+    sec.scan_list.objects[2][1].value = "pristine"
+    cv.refresh()
     assert "square" in symbols()
-    x.state_pick.value = ids
-    x.state_value.value = "unknown"
-    x.state_apply.clicks += 1
-    assert [store.require_scan(i).meta.get("state") for i in ids] == [None, None, None] and set(symbols()) == {"circle"}
+
+    sec.open_workspace()  # the scan properties form has the same control, saved at once
+    sv = sec.scan_view
+    sv.show_scan(ids[0])
+    assert sv.p_state.value == "discharged"
+    sv.p_state.value = "unknown"
+    assert store.require_scan(ids[0]).meta.get("state") is None

@@ -19,6 +19,7 @@ import panel as pn
 from kabal.core.linking import format_base_experiment_label
 from kabal.core.xrd import peaks as pk
 from kabal.core.xrd import phases as ph
+from kabal.core.xrd.evolution import state_of
 from kabal.core.xrd.model import (
     BACKGROUND_TYPE,
     GEOMETRIES,
@@ -43,6 +44,7 @@ from kabal.ui.xrd_widgets import (
     recipe_html,
     section_card,
     set_section_title,
+    state_segmented,
 )
 
 logger = logging.getLogger(__name__)
@@ -319,6 +321,8 @@ class XrdScanView:
         )
         self.p_exp = pn.widgets.Select(name="Linked experiment (optional)", options={"(none)": ""}, **w)
         self.p_pot = pn.widgets.FloatInput(name="Potential E (V), blank = from cycling", value=None, step=0.01, **w)
+        # the electrochemical state of an ex-situ scan: one click, saved at once (it is not part of the Save button's fields)
+        self.p_state = state_segmented("unknown", self._state_picked, css="kabal-xrd-prop-state", name="State (ex-situ scan)")
         self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
         self.p_time = pn.widgets.TextInput(name="Timestamp (YYYY-MM-DDTHH:MM:SS)", **w)
         self.p_geom = pn.widgets.Select(name="Geometry", options=list(GEOMETRIES), **w)
@@ -388,7 +392,7 @@ class XrdScanView:
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
             self.p_tokens, self.p_tokens_btn,
-            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_type, self.p_exp, self.p_pot, self.p_state, self.p_ref, self.p_time, self.p_geom,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -725,6 +729,11 @@ class XrdScanView:
         }
         self.p_exp.value = scan.experiment_id or ""
         self.p_pot.value = scan.potential_V
+        self._loading_state = True
+        try:
+            self.p_state.value = state_of(scan.meta)
+        finally:
+            self._loading_state = False
         self.p_ref.value = scan.reference_electrode or ""
         self.p_time.value = scan.acquired_at or ""
         self.p_geom.value = scan.geometry or "unknown"
@@ -1381,6 +1390,17 @@ class XrdScanView:
             return
         self.ctx.library_changed()
         self.refresh()
+
+    def _state_picked(self, state: str) -> None:
+        """The state segmented control was clicked: store it in the open scan at once and tell the views that show scans."""
+        if getattr(self, "_loading_state", False) or self.scan_id is None or self.svc is None:
+            return
+        try:
+            self.svc.store.set_scan_state([self.scan_id], state)
+        except XrdStoreError as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        self.ctx.library_changed()
 
     def _save_properties(self) -> None:
         if self.scan_id is None or self.svc is None:
