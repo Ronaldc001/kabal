@@ -514,10 +514,20 @@ Current behaviour; supersedes the integration method of B5 and the single-axis D
   batch" in the metadata editor) is inherited by the experiments and scans of the batch that state none (`effective_reference_electrode`). A scan's potential
   carries the reference it is against (`PotentialInfo.reference`). Known offsets (`core/reference_electrode.py`): `E(vs Li+/Li) = E(vs ref) + offset`, Li-In = **+0.62 V**,
   Li+/Li = 0; other references have no offset (their potentials are never converted, with a note).
-* **Potential scale toggle** (header, "Potentials: vs reference / vs Li+/Li", one app-wide display preference `ui/potential_scale.py`): every potential axis follows
-  it — cycling voltage profile and dQ/dV (when the compared experiments share one reference), and in XRD the phase-evolution and peak-track x axis, the heatmap, the
-  state-of-charge figure (scans and profile) and the operando voltage. The axis title always names the scale ("Potential (V vs Li-In)", "Voltage (V vs Li+/Li)");
-  potentials against different references show "mixed references" and a note. Dashboard panels follow the current setting (the recipe does not store it).
+* **Potential scale** (`ui/potential_scale.py`, two levels). The **project default** ("Potential scale: vs reference / vs Li+/Li" in the Project ▾ menu, stored in the
+  project as `app_meta['potential_scale']`) applies to every plot that does not say otherwise. Each plot with a potential axis has a small **chip** ("V vs Li-In ⇄",
+  Compare One plot and the Experiment Voltage-profile / dQ/dV cards) that overrides the default **for that plot only**; the override is a `ContextVar`, so a draw on a
+  worker thread started inside it keeps it. The scale is stored in the **PlotSpec** (`potential_scale`, spec v2; a v1 spec reads as `reference`), so a ☆ dashboard
+  panel is drawn exactly as saved whatever the project default is; the ⓘ recipe shows it ("Potential scale: vs Li+/Li") and the recipe key differs only for kinds
+  with a potential axis (`POTENTIAL_KINDS`). Every potential axis follows it — cycling voltage profile and dQ/dV, and in XRD the phase-evolution and peak-track x axis,
+  the heatmap, the state-of-charge figure and the operando voltage. The axis title always names the scale ("Potential (V vs Li-In)", "Voltage (V vs Li+/Li)").
+  **Mixed references** (cycling): against Li+/Li every experiment is converted with its **own** offset; if the offset of any reference is unknown nothing is converted,
+  the axis stays "vs mixed references" and a note above the plot says which reference is unknown. Against the reference, different references show "mixed references".
+* **Schema v12** (`batches.reference_electrode`, `reference_offsets`): a real migration with the automatic backup replaces the earlier add-column-on-first-use. A
+  reference chosen with "Other…" (name + offset in V vs Li+/Li) is stored in `reference_offsets` and offered in every reference dropdown from then on.
+* **Library action bar and metadata.** With one or more items checked the Library shows a compact bar — Assign batch… / Set reference electrode… / Set state… — whose
+  editors open under the bar (autocomplete, the reference dropdown, the state segmented control). The metadata editor's reference electrode is the same dropdown with a
+  one-line status ("Override: …" / "Inherited from batch …" / "Not stated"); its batch field autocompletes the batches of the project.
 * **Scan state.** Set in the Experiment view (not in Compare): a one-click segmented control ▲ Charged | ▼ Discharged | ■ Pristine | ? Unknown per scan, in the XRD card's scan list (name · E, control) and in the scan properties under the potential; the Library action bar sets it for many scans at once. Stored in each scan's
   `meta["state"]`, `XrdStore.set_scan_state`). Charged ▲ and discharged ▼ join lines along their branch; pristine ■ and unknown ● are markers only. The older `leg` key still counts.
 

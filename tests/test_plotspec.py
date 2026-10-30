@@ -408,7 +408,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
 
 
 def _full(kind: str) -> dict[str, Any]:
-    d = {"spec_version": 1, "kind": kind, "spectra": None, "style_id": None, "provenance": {}}
+    d = {"spec_version": ps.SPEC_VERSION, "kind": kind, "spectra": None, "style_id": None, "provenance": {}, "potential_scale": "reference"}
     d.update(copy.deepcopy(EXAMPLES[kind]))
     return d
 
@@ -767,3 +767,29 @@ def test_color_by_cycle_needs_exactly_one_experiment() -> None:
     raw["display"]["color_by"] = "rainbow"
     assert "display.color_by" in ps.bad_paths(ps.parse(raw))
     assert "color_by" not in ps.default_display("retention") and ps.default_display("dqdv")["color_by"] == "experiment"
+
+
+# --------------------------------------------------------------------------------------------------- potential scale (spec v2)
+
+
+def test_spec_v2_stores_the_potential_scale_and_a_v1_spec_defaults_to_the_reference() -> None:
+    assert ps.SPEC_VERSION == 2
+    old = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A"}]})
+    assert old.ok and old.spec is not None
+    assert old.spec.spec_version == 2 and old.spec.potential_scale == "reference"
+    assert [i.code for i in old.issues if i.code == "migrated"] == ["migrated"]
+    new = ps.parse({"spec_version": 2, "kind": "xrd_soc", "experiments": [{"id": "S1"}], "potential_scale": "li"})
+    assert new.spec is not None and new.spec.potential_scale == "li"
+    assert ps.parse(ps.to_json(new.spec)).spec == new.spec  # round trip keeps it
+    bad = ps.parse({"spec_version": 2, "kind": "profile", "experiments": [{"id": "A"}], "potential_scale": "volts"})
+    assert bad.spec is not None and bad.spec.potential_scale == "reference" and ps.bad_paths(bad) == ["potential_scale"]
+
+
+def test_the_recipe_key_depends_on_the_scale_only_for_plots_with_a_potential_axis() -> None:
+    from dataclasses import replace
+
+    prof = ps.default_spec("profile", _refs("EXP-1"))
+    assert ps.recipe_key(prof) != ps.recipe_key(replace(prof, potential_scale="li"))
+    cap = ps.default_spec("capacity_ce", _refs("EXP-1"))
+    assert ps.recipe_key(cap) == ps.recipe_key(replace(cap, potential_scale="li"))
+    assert set(ps.POTENTIAL_KINDS) <= set(ps.KINDS)

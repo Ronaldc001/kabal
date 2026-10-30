@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -56,7 +57,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
-from kabal.core.plotspec import EIS_KINDS, XRD_KINDS, PlotSpec
+from kabal.core.plotspec import EIS_KINDS, POTENTIAL_KINDS, XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
@@ -420,6 +421,9 @@ class ExperimentView:
         self.xrd_scan_deleted: Callable[[str], None] = lambda _sid: None
         self._xrd_service: Any = None
         self._star_buttons: list[StarButton] = []
+        #: per card kind ("profile", "dqdv"): the potential scale this card overrides the project default with (its chip)
+        self.plot_scales: dict[str, str] = {}
+        self._scale_chips: dict[str, pn.widgets.Button] = {}
         self.active_experiment_id: str | None = None
         #: A sample-only XRD entry shown instead of an experiment (no electrochemistry): its scan id
         self.active_sample_scan_id: str | None = None
@@ -875,11 +879,18 @@ class ExperimentView:
             return spec_capture.experiment_eis_spec(
                 self, kind, source or ("workspace" if self._ws_active() else "card"), with_provenance
             )
-        return spec_capture.experiment_spec(self, kind, with_provenance)
+        with pscale.override(self.scale_for(kind)):
+            return spec_capture.experiment_spec(self, kind, with_provenance)
+
+    def scale_for(self, kind: str) -> str | None:
+        """The potential scale the card of ``kind`` overrides the project default with (``None`` = the default)."""
+        return self.plot_scales.get(kind)
 
     def apply_plot_spec(self, spec: PlotSpec) -> None:
         """Load a cycling spec into this view's state and controls (no rendering: call ``refresh`` afterwards)."""
         spec_capture.apply_experiment(self, spec)
+        if spec.kind in POTENTIAL_KINDS:
+            self.plot_scales[spec.kind] = spec.potential_scale  # the panel brings its own scale
 
     # ------------------------------------------------------------------------------------------ dQ/dV settings (Phase 10.5b)
 
@@ -2241,6 +2252,32 @@ class ExperimentView:
 
         _safe_execute(_apply)
 
+    def _flip_scale(self, kind: str) -> None:
+        """The chip of a card: switch its plot between against the reference electrode and against Li+/Li, and draw it again."""
+        current = self.plot_scales.get(kind) or pscale.get_default()
+        self.plot_scales[kind] = pscale.SCALE_REFERENCE if current == pscale.SCALE_LI else pscale.SCALE_LI
+        run_busy(self.refresh, label="Changing the potential scale…")
+
+    def _sync_scale_chips(self, figures: dict[str, Any]) -> None:
+        """Show each chip when its figure has a potential axis, naming the scale the axis is on."""
+        for kind, chip in self._scale_chips.items():
+            fig = figures.get(kind)
+            label = ""
+            layout = getattr(fig, "layout", None)
+            for axis in (getattr(layout, "yaxis", None), getattr(layout, "xaxis", None)):
+                m = re.search(r"\(V vs ([^)]+)\)", getattr(getattr(axis, "title", None), "text", None) or "")
+                if m:
+                    label = m.group(1)
+                    break
+            chip.visible = bool(label)
+            if label:
+                overridden = kind in self.plot_scales
+                chip.name = f"V vs {label} ⇄"
+                chip.button_type = "primary" if overridden else "default"
+                chip.description = "Potential scale of this plot: click to switch between against the reference electrode and against Li+/Li. " + (
+                    "This plot overrides the project default." if overridden else "Following the project default."
+                )
+
     def _build_plot_card(
         self,
         title: str,
@@ -2327,8 +2364,18 @@ class ExperimentView:
                 margin=0,
             )
 
+        title_items: list[Any] = [title_pane]
+        if spec_kind in POTENTIAL_KINDS:
+            chip = pn.widgets.Button(
+                name="V vs ⇄", button_type="default", visible=False, align="center", margin=(0, 0, 0, 6), height=26,
+                css_classes=["kabal-scale-chip"], styles={"font-size": "12px"},
+            )  # fmt: skip
+            chip.on_click(lambda _e, k=spec_kind: self._flip_scale(k))
+            self._scale_chips[spec_kind] = chip
+            title_items.append(chip)  # right of the title, above the axis it names
+
         card_header = pn.Row(
-            title_pane,
+            *title_items,
             pn.Spacer(sizing_mode="stretch_width"),
             right_controls,
             sizing_mode="stretch_width",
@@ -3130,7 +3177,7 @@ class ExperimentView:
         # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
         base_key = (
             data_fp, meta_fp, self.capacity_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
-            active_ref_mass, self.show_grid, uirevision, ref_electrode, pscale.get_scale(),
+            active_ref_mass, self.show_grid, uirevision, ref_electrode,
         )  # fmt: skip
 
         # 1. Profiles plot
@@ -3147,18 +3194,19 @@ class ExperimentView:
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
                 )
-                return build_profile_figure(
-                    traces=traces,
-                    is_single_exp=True,
-                    mode=self.capacity_mode,
-                    reference_electrode=ref_electrode,
-                    show_grid=self.show_grid,
-                    is_export=False,
-                    uirevision=uirevision,
-                )
+                with pscale.override(self.plot_scales.get("profile")):
+                    return build_profile_figure(
+                        traces=traces,
+                        is_single_exp=True,
+                        mode=self.capacity_mode,
+                        reference_electrode=ref_electrode,
+                        show_grid=self.show_grid,
+                        is_export=False,
+                        uirevision=uirevision,
+                    )
 
             try:
-                fig_p = figure_cache.cached("profile", base_key, _build_profile)
+                fig_p = figure_cache.cached("profile", (*base_key, self.plot_scales.get("profile") or pscale.get_default()), _build_profile)
             except ValueError:
                 fig_p = None
 
@@ -3189,16 +3237,17 @@ class ExperimentView:
                     peak_prominence=self.dqdv_peak_prominence,
                     max_peaks_per_trace=self.dqdv_max_peaks,
                 )
-                figure = build_dqdv_figure(
-                    traces=series,
-                    is_single_exp=True,
-                    mode=self.capacity_mode,
-                    reference_electrode=ref_electrode,
-                    show_grid=self.show_grid,
-                    show_peaks=self.show_dqdv_peaks,
-                    is_export=False,
-                    uirevision=uirevision,
-                )
+                with pscale.override(self.plot_scales.get("dqdv")):
+                    figure = build_dqdv_figure(
+                        traces=series,
+                        is_single_exp=True,
+                        mode=self.capacity_mode,
+                        reference_electrode=ref_electrode,
+                        show_grid=self.show_grid,
+                        show_peaks=self.show_dqdv_peaks,
+                        is_export=False,
+                        uirevision=uirevision,
+                    )
                 return figure, series  # the series also fill the expanded peaks table
 
             try:
@@ -3206,6 +3255,7 @@ class ExperimentView:
                     "dqdv",
                     (
                         *base_key,
+                        self.plot_scales.get("dqdv") or pscale.get_default(),
                         self.show_dqdv_peaks,
                         self.dqdv_peak_prominence,
                         self.dqdv_max_peaks,
@@ -3319,6 +3369,7 @@ class ExperimentView:
             self._dqdv_pane.object = fig_dq
             self._efficiency_pane.object = fig_eff
             self._retention_pane.object = fig_ret
+            self._sync_scale_chips({"profile": fig_p, "dqdv": fig_dq})
 
             # Also update expanded plot if currently expanded
             if self.expanded_plot_key:

@@ -512,28 +512,54 @@ def format_plot_legend_name(full_name: str, max_len: int = 32) -> str:
     return full_name[: max_len - 1] + "…"
 
 
-def _apply_potential_scale(traces: list[Any], reference_electrode: str | None) -> tuple[list[Any], str]:
-    """Put the voltages of profile / dQ/dV traces on the chosen potential scale (``kabal.ui.potential_scale``).
+def _apply_potential_scale(
+    traces: list[Any], reference_electrode: str | None, experiment_references: dict[str, str] | None = None
+) -> tuple[list[Any], str, str]:
+    """Put the voltages of profile / dQ/dV traces on the potential scale in force (``kabal.ui.potential_scale``).
 
-    ``reference_electrode`` is the one reference the compared experiments share ('' when none or when they differ: then nothing is
-    converted). Returns ``(traces, label of the scale the voltages are on)``; the label is what the axis title names."""
+    ``experiment_references`` maps each experiment to its reference electrode; without it every trace is taken to be against
+    ``reference_electrode`` (the one reference the compared experiments share). Against Li+/Li every experiment is converted with its
+    **own** offset; when the reference of any experiment is unknown nothing is converted and a note says so (the axis stays against
+    the reference). Returns ``(traces, label of the scale the voltages are on, note)``; the label is what the axis title names."""
     from dataclasses import replace
 
     from kabal.core import reference_electrode as rel
     from kabal.ui import potential_scale as pscale
 
-    ref = (reference_electrode or "").strip()
-    if not ref:
-        return traces, ""
-    sh = rel.shift_for(ref, pscale.get_scale())
-    if sh.offset_V == 0.0:
-        return traces, sh.label
+    trace_ids = {getattr(t, "experiment_id", "") for t in traces}
+    common = rel.canonical(reference_electrode)
+    if experiment_references:
+        every = {e: rel.canonical(r) for e, r in experiment_references.items()}
+        refs = {e: r for e, r in every.items() if e in trace_ids} or every  # no trace yet: the compared experiments name the scale
+    else:
+        refs = {e: common for e in (trace_ids or {""})}
+    own_label = rel.common_label(list(refs.values()))
+    if pscale.get_scale() != rel.SCALE_LI:
+        return traces, own_label, ""
+    if any(rel.offset_vs_li(r) is None for r in refs.values()):
+        names = sorted({r or "none stated" for r in refs.values() if rel.offset_vs_li(r) is None})
+        note = f"Shown vs reference: the offset to Li+/Li is unknown for {', '.join(names)}."
+        return traces, own_label, (note if traces else "")
+    if not traces:
+        return traces, rel.LI_SCALE, ""  # nothing to draw yet, but the axis already names the scale
     out = []
     for t in traces:
+        off = float(rel.offset_vs_li(refs.get(getattr(t, "experiment_id", ""), common)) or 0.0)
+        if off == 0.0:
+            out.append(t)
+            continue
         peaks = getattr(t, "peaks", None)
-        extra = {"peaks": [replace(p, voltage_V=p.voltage_V + sh.offset_V) for p in peaks]} if peaks else {}
-        out.append(replace(t, voltage_V=np.asarray(t.voltage_V, dtype=float) + sh.offset_V, **extra))
-    return out, sh.label
+        extra = {"peaks": [replace(p, voltage_V=p.voltage_V + off) for p in peaks]} if peaks else {}
+        out.append(replace(t, voltage_V=np.asarray(t.voltage_V, dtype=float) + off, **extra))
+    return out, rel.LI_SCALE, ""
+
+
+def _scale_note_annotation(note: str) -> dict[str, Any]:
+    """A small note above the plot area (shown when the Li+/Li scale was asked for but could not be applied)."""
+    return {
+        "text": note, "showarrow": False, "xref": "paper", "yref": "paper", "x": 0.0, "y": 1.0, "xanchor": "left",
+        "yanchor": "bottom", "font": {"family": PLOT_FONT_FAMILY, "size": 11, "color": "#9a3412"},
+    }  # fmt: skip
 
 
 def build_profile_figure(
@@ -553,6 +579,7 @@ def build_profile_figure(
     uirevision: Any = None,
     is_dashboard: bool = False,
     legend_position: str = "auto",
+    experiment_references: dict[str, str] | None = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for charge/discharge profiles.
 
@@ -603,7 +630,7 @@ def build_profile_figure(
     else:
         x_title = "Capacity (mAh)"
 
-    traces, scale_label = _apply_potential_scale(traces, reference_electrode)
+    traces, scale_label, scale_note = _apply_potential_scale(traces, reference_electrode, experiment_references)
     y_title = f"Voltage (V vs {scale_label})" if scale_label else "Voltage (V)"
 
     unit_str = "mAh" if mode == "nominal" else ("mAh/g" if mode == "specific" else "mAh/cm²")
@@ -638,7 +665,7 @@ def build_profile_figure(
     scatter_cls = go.Scatter if (is_export or not use_webgl) else go.Scattergl
 
     # Populate traces
-    annotations: list[dict[str, Any]] = []
+    annotations: list[dict[str, Any]] = [_scale_note_annotation(scale_note)] if scale_note else []
 
     # 1. Add line-style key entries (neutral slate color) at the top of the combined legend
     if not is_single_exp:
@@ -954,6 +981,7 @@ def build_dqdv_figure(
     uirevision: Any = None,
     is_dashboard: bool = False,
     legend_position: str = "auto",
+    experiment_references: dict[str, str] | None = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for differential capacity (dQ/dV).
 
@@ -996,7 +1024,7 @@ def build_dqdv_figure(
         tick_w = SCREEN_TICK_WIDTH
 
     # Axis titles
-    traces, scale_label = _apply_potential_scale(traces, reference_electrode)
+    traces, scale_label, scale_note = _apply_potential_scale(traces, reference_electrode, experiment_references)
     x_title = f"Voltage (V vs {scale_label})" if scale_label else "Voltage (V)"
     if mode == "specific":
         y_title = f"dQ/dV (mAh·g⁻¹·V⁻¹ [ref: {reference_label}])" if reference_label else "dQ/dV (mAh·g⁻¹·V⁻¹)"
@@ -1040,7 +1068,7 @@ def build_dqdv_figure(
     # Select trace class: for export ALWAYS go.Scatter (vector); on screen go.Scatter unless use_webgl
     scatter_cls = go.Scatter if (is_export or not use_webgl) else go.Scattergl
 
-    annotations: list[dict[str, Any]] = []
+    annotations: list[dict[str, Any]] = [_scale_note_annotation(scale_note)] if scale_note else []
 
     # 1. Add line-style key entries (neutral slate color) at the top of the combined legend
     if not is_single_exp:

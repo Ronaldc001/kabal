@@ -1080,6 +1080,7 @@ def make_spec(
     disp.update({k: v for k, v in display.items() if k in disp})
     spec = PlotSpec(
         kind=kind, experiments=scan_refs(svc, scan_ids), analysis=analysis, display=disp,
+        potential_scale=pscale.get_scale() if kind in ps.POTENTIAL_KINDS else pscale.SCALE_REFERENCE,
         provenance=xrd_provenance(svc, scan_ids) if with_provenance else {},
     )  # fmt: skip
     result = ps.parse(ps.to_json(spec))
@@ -1141,7 +1142,10 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
         sc = svc.store.get_scan(sid)
         return sc.name if sc is not None else sid
 
-    out = [sect("Plot", [KIND_LABELS.get(spec.kind, spec.kind)])]
+    plot_lines = [KIND_LABELS.get(spec.kind, spec.kind)]
+    if spec.kind in ps.POTENTIAL_KINDS:
+        plot_lines.append("Potential scale: " + pscale.SCALE_LABELS.get(spec.potential_scale, spec.potential_scale))
+    out = [sect("Plot", plot_lines)]
     refs = [r.id for r in spec.experiments]
     if spec.kind == "xrd_pattern":
         sid = refs[0]

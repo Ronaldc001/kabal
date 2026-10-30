@@ -37,8 +37,9 @@ from kabal.core.analysis.dqdv import (
 from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADES, MAX_GAP
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
+from kabal.core.reference_electrode import SCALES
 
-SPEC_VERSION = 1
+SPEC_VERSION = 2
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
@@ -55,6 +56,8 @@ XRD_KINDS = (
 )
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
+#: the kinds with a potential axis: only these depend on the potential scale
+POTENTIAL_KINDS = ("profile", "dqdv", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_phase_evol")
 
 CYCLE_MODES = ("all", "one", "pick")
 DIRECTIONS = ("both", "charge", "discharge")
@@ -407,7 +410,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
-    "style_id", "provenance",
+    "style_id", "provenance", "potential_scale",
 )  # fmt: skip
 
 
@@ -473,6 +476,8 @@ class PlotSpec:
     analysis: dict[str, Any] = field(default_factory=dict)
     display: dict[str, Any] = field(default_factory=dict)
     style_id: str | None = None
+    #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
+    potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)  # unknown top-level fields, written back unchanged
 
@@ -655,6 +660,7 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         "analysis": copy.deepcopy(spec.analysis),
         "display": copy.deepcopy(spec.display),
         "style_id": spec.style_id,
+        "potential_scale": spec.potential_scale,
         "provenance": copy.deepcopy(spec.provenance),
     }
     if include_title:
@@ -677,6 +683,8 @@ def recipe_key(spec: PlotSpec) -> str:
     d = to_dict(spec)
     for key in ("provenance", "title", "style_id"):
         d.pop(key, None)
+    if spec.kind not in POTENTIAL_KINDS:
+        d.pop("potential_scale", None)  # a plot without a potential axis does not depend on it
     d["experiments"] = [e["id"] for e in d["experiments"]]
     for key in list(d):
         if key not in _ENVELOPE_KEYS:
@@ -686,8 +694,14 @@ def recipe_key(spec: PlotSpec) -> str:
 
 # ------------------------------------------------------------------------------------------------------------- migrations
 
-#: ``SPEC_MIGRATIONS[n]`` turns a spec dict of version n into version n + 1 (pure function on a copy). Empty while v1 is current.
-SPEC_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
+    """Spec v2 stores the potential scale; a v1 spec was drawn against each experiment's own reference (``reference``)."""
+    raw.setdefault("potential_scale", "reference")
+    return raw
+
+
+#: ``SPEC_MIGRATIONS[n]`` turns a spec dict of version n into version n + 1 (pure function on a copy).
+SPEC_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_v1_to_v2}
 
 
 def migrate(raw: dict[str, Any]) -> tuple[dict[str, Any], list[Issue]]:
@@ -791,6 +805,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
     if title is not None and not isinstance(title, str):
         issues.append(Issue("error", "invalid_value", "title", "title must be text"))
         title = None
+    potential_scale = _enum(raw, "potential_scale", SCALES, "reference", issues)
     style_id = raw.get("style_id")
     if style_id is not None and not isinstance(style_id, str):
         issues.append(Issue("error", "invalid_value", "style_id", "style_id must be text or null"))
@@ -818,6 +833,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         analysis=analysis,
         display=display,
         style_id=style_id,
+        potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,
     )

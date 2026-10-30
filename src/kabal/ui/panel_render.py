@@ -32,6 +32,7 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     common_reference_electrode,
     compare_uirevision,
+    experiment_references,
     max_cycle_of,
     prepare_cycling_data,
     resolve_cycle_filter,
@@ -180,7 +181,10 @@ def spec_recipe_html(spec: PlotSpec) -> str:
     prov = spec.provenance or {}
     versions = [f"{label}: {prov[k]}" for k, label in (("app_version", "Kabal"), ("engine", "Engine"), ("engine_version", "Engine version"),
                                                       ("tracking_version", "Tracking"), ("figure_builder_revision", "Figure builder")) if prov.get(k)]  # fmt: skip
-    parts = [sect("Plot", [f"{KIND_LABELS.get(spec.kind, spec.kind)} · {auto_subtitle(spec)}"])]
+    plot_lines = [f"{KIND_LABELS.get(spec.kind, spec.kind)} · {auto_subtitle(spec)}"]
+    if spec.kind in ps.POTENTIAL_KINDS:
+        plot_lines.append("Potential scale: " + pscale.SCALE_LABELS.get(spec.potential_scale, spec.potential_scale))
+    parts = [sect("Plot", plot_lines)]
     if spec.analysis:
         parts.append(sect("Analysis settings", [f"{k}: {_plain(v)}" for k, v in sorted(spec.analysis.items())]))
     if spec.display:
@@ -293,6 +297,12 @@ def render_record(
 
 
 def render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool = True) -> RenderResult:
+    """Render a validated spec on the potential scale it states (a panel looks exactly as it was saved, whatever the project default)."""
+    with pscale.override(spec.potential_scale if spec.kind in ps.POTENTIAL_KINDS else None):
+        return _render_spec(spec, catalog, is_dashboard=is_dashboard)
+
+
+def _render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool = True) -> RenderResult:
     """Render a validated spec. Experiments that no longer exist are skipped with a note; with none left there is a message."""
     result = RenderResult(kind=spec.kind, spec=spec, subtitle=auto_subtitle(spec))
     try:
@@ -399,9 +409,10 @@ def _render_cycling(
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
         return
-    ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display, pscale.get_scale())
+    ex_refs = experiment_references(catalog, ids)
+    ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display, pscale.get_scale(), tuple(sorted(ex_refs.items())))
     result.figure = build_cycling_figure(
         spec.kind, data, inputs, display,
         reference_electrode=ref_el, cycle_label=cycle_label, uirevision=uirevision, is_dashboard=is_dashboard,
-        cache_kind=f"panel-{spec.kind}", cache_ctx=ctx,
+        cache_kind=f"panel-{spec.kind}", cache_ctx=ctx, experiment_references=ex_refs,
     )  # fmt: skip

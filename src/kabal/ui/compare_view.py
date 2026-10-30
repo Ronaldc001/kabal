@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -64,7 +65,7 @@ from kabal.core.analysis.profiles import (
 )
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
-from kabal.core.plotspec import XRD_KINDS, PlotSpec
+from kabal.core.plotspec import POTENTIAL_KINDS, XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import debounce, figure_cache, spec_capture
 from kabal.ui import potential_scale as pscale
@@ -77,6 +78,7 @@ from kabal.ui.cycling_render import (
     CyclingDisplay,
     CyclingInputs,
     build_cycling_figure,
+    experiment_references,
     prepare_cycling_data,
 )
 from kabal.ui.dqdv_settings import DqdvSettings
@@ -528,6 +530,8 @@ class CompareView:
             "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
         )
         self.active_one_plot_type: str = "Profile"  # "Profile", "dQ/dV", "Capacity & CE", "Retention"
+        #: per plot type: the potential scale this plot overrides the project default with (chip next to its axis title); absent = default
+        self.plot_scales: dict[str, str] = {}
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"  # "All", "One", "Pick..."
         self.eis_filter: SpectrumFilter = (
@@ -801,9 +805,27 @@ class CompareView:
 
     def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
         """The PlotSpec of one of the cycling plots (raises ``SpecCaptureError`` with a user message)."""
-        if kind in XRD_KINDS:
-            return self._xrd.to_spec(with_provenance)
-        return spec_capture.compare_spec(self, kind, with_provenance)
+        with pscale.override(self.plot_scale):  # the spec states the scale this plot is drawn on
+            if kind in XRD_KINDS:
+                return self._xrd.to_spec(with_provenance)
+            return spec_capture.compare_spec(self, kind, with_provenance)
+
+    @property
+    def plot_scale(self) -> str | None:
+        """The potential scale the current plot overrides the project default with (``None`` = the project default)."""
+        return self.plot_scales.get(self.active_one_plot_type)
+
+    def scale_for(self, kind: str) -> str | None:
+        """Same as :attr:`plot_scale` for a plot kind (the spec capture asks per kind)."""
+        label = spec_capture.ONE_PLOT_LABEL.get(kind) or next((k for k, v in XRD_PLOT_TYPES.items() if v == kind), "")
+        return self.plot_scales.get(label)
+
+    def _remember_spec_scale(self, spec: PlotSpec, label: str) -> None:
+        """A spec shown here (Edit of a dashboard panel) brings its own scale."""
+        if spec.kind in POTENTIAL_KINDS:
+            self.plot_scales[label] = spec.potential_scale
+        else:
+            self.plot_scales.pop(label, None)
 
     def apply_plot_spec(self, spec: PlotSpec) -> list[str]:
         """Show a cycling spec as the One plot: experiments, state, controls, plot type (the caller refreshes once).
@@ -819,6 +841,7 @@ class CompareView:
         self._detect_max_available_cycle()
         notes = spec_capture.apply_compare(self, spec)
         label = spec_capture.ONE_PLOT_LABEL[spec.kind]
+        self._remember_spec_scale(spec, label)
         self.active_one_plot_type = label
         self._applying_spec = True
         try:
@@ -848,6 +871,7 @@ class CompareView:
         self.selected_experiment_ids = exps
         self._update_chips_bar()
         label = next(k for k, v in XRD_PLOT_TYPES.items() if v == spec.kind)
+        self._remember_spec_scale(spec, label)
         self.active_one_plot_type = label
         self._applying_spec = True
         try:
@@ -1468,7 +1492,14 @@ class CompareView:
             margin=0,
         )
 
+        self._scale_chip = pn.widgets.Button(
+            name="V vs ⇄", button_type="default", visible=False, align="start", margin=(0, 0, 6, 0), height=26,
+            css_classes=["kabal-scale-chip"], styles={"font-size": "12px"},
+        )  # fmt: skip
+        self._scale_chip.on_click(self._on_scale_chip)
+        self._one_plot_pane.param.watch(self._sync_scale_chip, "object")
         self._one_plot_card = pn.Column(
+            self._scale_chip,
             self._one_plot_wrapper,
             sizing_mode="stretch_width",
             css_classes=["kabal-plot-card", "kabal-one-plot-card"],
@@ -1760,6 +1791,7 @@ class CompareView:
             kind, data, self._cycling_inputs(), self._cycling_display(),
             reference_electrode=ref_el, cycle_label=cycle_lbl, uirevision=uirevision, is_dashboard=is_dashboard,
             cache_kind=cache_kind, cache_ctx=self._fig_ctx,
+            experiment_references=experiment_references(self.catalog, self.selected_experiment_ids),
         )  # fmt: skip
 
     def _without_data(self) -> list[str]:
@@ -1863,6 +1895,7 @@ class CompareView:
             tuple(self._bundle_keys), ref_el, cycle_lbl, uirevision, self.capacity_mode, self.direction_mode, self.show_grid,
             self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
             self.retention_ref_cycle, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
+            tuple(sorted(experiment_references(self.catalog, self.selected_experiment_ids).items())),
         )  # fmt: skip
 
     def _cached_figure(self, kind: str, build: Any) -> Any:
@@ -1978,6 +2011,39 @@ class CompareView:
         return eis_spectra_data
 
     def _render_one_plot(self) -> None:
+        """Render the selected plot on the potential scale of this plot (its chip), else the project default."""
+        with pscale.override(self.plot_scale):
+            self._render_one_plot_impl()
+
+    def _sync_scale_chip(self, *_events: Any) -> None:
+        """The chip next to the axis title: shown when the plot has a potential axis, names the scale it is on, flips it on click."""
+        fig = self._one_plot_pane.object
+        label = ""
+        if fig is not None:
+            layout = getattr(fig, "layout", None)
+            for axis in (getattr(layout, "yaxis", None), getattr(layout, "xaxis", None)):
+                text = getattr(getattr(axis, "title", None), "text", None) or ""
+                m = re.search(r"\(V vs ([^)]+)\)", text)
+                if m:
+                    label = m.group(1)
+                    break
+        self._scale_chip.visible = bool(label)
+        if label:
+            overridden = self.plot_scale is not None
+            self._scale_chip.name = f"V vs {label} ⇄"
+            self._scale_chip.description = (
+                "Potential scale of this plot: click to switch between against the reference electrode and against Li+/Li. "
+                + ("This plot overrides the project default." if overridden else "Following the project default.")
+            )
+            self._scale_chip.button_type = "primary" if overridden else "default"
+
+    def _on_scale_chip(self, _event: Any) -> None:
+        """Flip this plot's scale (against the reference <-> against Li+/Li) and draw it again."""
+        current = self.plot_scale or pscale.get_default()
+        self.plot_scales[self.active_one_plot_type] = pscale.SCALE_REFERENCE if current == pscale.SCALE_LI else pscale.SCALE_LI
+        run_busy(self._render_one_plot, label="Changing the potential scale…")
+
+    def _render_one_plot_impl(self) -> None:
         """Render selected plot in large One-plot mode respecting figure shape and aspect ratio."""
         if self.active_one_plot_type in XRD_PLOT_TYPES:
             self._exclusion_banner.visible = False

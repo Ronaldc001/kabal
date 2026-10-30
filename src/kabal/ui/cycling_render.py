@@ -147,6 +147,17 @@ def common_reference_electrode(catalog: CatalogManager | None, experiment_ids: l
     return next(iter(refs)) if len(refs) == 1 else ""
 
 
+def experiment_references(catalog: CatalogManager | None, experiment_ids: list[str]) -> dict[str, str]:
+    """Each experiment's effective reference electrode ('' when none): what the Li+/Li conversion needs per experiment."""
+    if not catalog:
+        return {}
+    out: dict[str, str] = {}
+    for eid in experiment_ids:
+        exp = catalog.get_experiment(eid)
+        out[eid] = str((exp or {}).get("effective_reference_electrode") or "").strip()
+    return out
+
+
 def compare_uirevision(
     experiment_ids: list[str], cycle_mode_view: str, one: int, pick: str, direction_view: str, capacity_mode: str
 ) -> tuple[str, str | None]:
@@ -323,6 +334,7 @@ def build_cycling_figure(
     is_dashboard: bool,
     cache_kind: str,
     cache_ctx: tuple[Any, ...],
+    experiment_references: dict[str, str] | None = None,
 ) -> go.Figure:
     """The figure of ``kind`` (profile, dqdv, capacity_ce, retention) through the figure cache.
 
@@ -341,6 +353,7 @@ def build_cycling_figure(
                 mode=inputs.capacity_mode,
                 show_grid=display.show_grid,
                 reference_electrode=reference_electrode,
+                experiment_references=experiment_references,
                 is_export=False,
                 uirevision=uirevision,
                 is_dashboard=is_dashboard,
@@ -353,6 +366,7 @@ def build_cycling_figure(
                 show_grid=display.show_grid,
                 show_peaks=inputs.show_peaks,
                 reference_electrode=reference_electrode,
+                experiment_references=experiment_references,
                 is_export=False,
                 uirevision=uirevision,
                 is_dashboard=is_dashboard,
@@ -365,6 +379,7 @@ def build_cycling_figure(
                 comparison_info=data.comparison_info,
                 show_grid=display.show_grid,
                 reference_electrode=reference_electrode,
+                experiment_references=experiment_references,
                 is_export=False,
                 cycle_label=cycle_label,
                 uirevision=uirevision,
@@ -379,6 +394,7 @@ def build_cycling_figure(
                 show_grid=display.show_grid,
                 show_peaks=inputs.show_peaks,
                 reference_electrode=reference_electrode,
+                experiment_references=experiment_references,
                 is_export=False,
                 cycle_label=cycle_label,
                 uirevision=uirevision,

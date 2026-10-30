@@ -503,6 +503,10 @@ class KabalApp:
         self.active_project_path = Path(path).resolve()
         self.catalog = CatalogManager(self.db)
         self.catalog.load_reference_offsets()
+        stored_scale = self.catalog.get_meta(pscale.META_KEY, pscale.SCALE_REFERENCE)
+        pscale.set_default(stored_scale if stored_scale in (SCALE_REFERENCE, SCALE_LI) else SCALE_REFERENCE)
+        if hasattr(self, "_project_menu"):
+            self._project_menu.items = self._project_menu_items()
         self.import_service = ImportService(self.db, self.catalog)
         self.dqdv_settings.attach(self.catalog)
 
@@ -714,9 +718,25 @@ class KabalApp:
             self.dashboard_view.refresh()
         self._save_current_session()
 
-    def _on_potential_scale_changed(self, event: Any) -> None:
-        """The potential scale toggle: every figure drawn from now on uses it, and the open view is drawn again."""
-        pscale.set_scale(event.new)
+    def _project_menu_items(self) -> list[Any]:
+        """The Project ▾ menu: the project actions, then the project default potential scale (the current one is ticked)."""
+        scale_items = [
+            f"{'✓ ' if pscale.get_default() == k else ''}Potential scale: {SCALE_LABELS[k]}"
+            for k in (SCALE_REFERENCE, SCALE_LI)
+        ]
+        return [
+            "New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log", None, *scale_items,
+        ]  # fmt: skip
+
+    def _set_project_scale(self, mode: str) -> None:
+        """The project default potential scale (Project ▾ menu): stored in the project, applied to every plot that does not override
+        it and to the open view, which is drawn again."""
+        if mode == pscale.get_default():
+            return
+        pscale.set_default(mode)
+        if self.catalog is not None:
+            self.catalog.set_meta(pscale.META_KEY, mode)
+        self._project_menu.items = self._project_menu_items()
 
         def _redraw() -> None:
             mode = self.mode_switch.value
@@ -2433,10 +2453,11 @@ class KabalApp:
         # Project ▾ menu button
         project_menu = pn.widgets.MenuButton(
             name="Project ▾",
-            items=["New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log"],
+            items=self._project_menu_items(),
             button_type="default",
             width=120,
         )
+        self._project_menu = project_menu
 
         def on_project_menu(event: Any) -> None:
             if self.busy.is_busy:
@@ -2454,6 +2475,8 @@ class KabalApp:
                 self.compact_project()
             elif action == "Show Log":
                 self.show_log()
+            elif action.endswith(tuple(f"Potential scale: {lbl}" for lbl in SCALE_LABELS.values())):
+                self._set_project_scale(next(k for k, lbl in SCALE_LABELS.items() if action.endswith(f"scale: {lbl}")))
 
         project_menu.param.watch(on_project_menu, "clicked")
 
@@ -2466,24 +2489,9 @@ class KabalApp:
         )
         import_btn.on_click(lambda _e: not self.busy.is_busy and self._trigger_unified_import())
 
-        # Potential scale: every potential axis (cycling voltage, XRD vs potential, heatmap, phase evolution) against each experiment's
-        # own reference electrode, or all against Li+/Li (offsets known for the references in ``core.reference_electrode``)
-        self.potential_scale_toggle = pn.widgets.RadioButtonGroup(
-            name="Potential scale",
-            options={SCALE_LABELS[k]: k for k in (SCALE_REFERENCE, SCALE_LI)},
-            value=pscale.get_scale(),
-            button_type="default",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
-            css_classes=["kabal-potential-scale"],
-            margin=0,
-        )
-        self.potential_scale_toggle.param.watch(self._on_potential_scale_changed, "value")
-
         header_row = pn.Row(
             self.mode_switch,
             pn.Spacer(),
-            pn.pane.HTML("<span style='font-size:12px; color:#6b6e74;'>Potentials</span>", margin=(0, 4, 0, 0)),
-            self.potential_scale_toggle,
             self._project_title_pane,
             project_menu,
             import_btn,

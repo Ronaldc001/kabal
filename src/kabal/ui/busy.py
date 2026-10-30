@@ -21,6 +21,7 @@ Per specifications:
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import time
@@ -536,7 +537,8 @@ class BusyController:
 
                 _safe_execute(_finalize, doc=doc, loop=loop)
 
-        thread = threading.Thread(target=_worker, daemon=True, name=f"kabal-busy-{label}")
+        run_ctx = contextvars.copy_context()  # the worker keeps context values set by the caller (for example a plot's potential scale)
+        thread = threading.Thread(target=lambda: run_ctx.run(_worker), daemon=True, name=f"kabal-busy-{label}")
         thread.start()
         return True
 

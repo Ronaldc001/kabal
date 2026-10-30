@@ -67,15 +67,35 @@ def test_visual_the_potential_scale_toggle_converts_li_in_to_lithium_and_names_t
     before = _read(page)
     assert before["xtitle"] == "Potential (V vs Li-In)", before  # inherited from the batch, named
     assert sorted(before["x"]) == pytest.approx([0.1, 0.9, 1.5]), before
-    page.locator(".kabal-potential-scale button", has_text="vs Li+/Li").click()
+    page.locator(".kabal-scale-chip button", has_text="Li-In").click()  # the chip of this plot flips it to Li+/Li
     visual_wait.idle(page)
     page.wait_for_timeout(500)
     after = _read(page)
     assert after["xtitle"] == "Potential (V vs Li+/Li)", after
     assert sorted(after["x"]) == pytest.approx([0.72, 1.52, 2.12]), after  # + 0.62 V
     page.screenshot(path=str(ARTIFACTS / "reference_scale_li.png"), full_page=True)
-    page.locator(".kabal-potential-scale button", has_text="vs reference").click()
+    page.locator(".kabal-scale-chip button", has_text="Li+/Li").click()  # and back
     visual_wait.idle(page)
     page.wait_for_timeout(500)
     assert _read(page)["xtitle"] == "Potential (V vs Li-In)"
     _no_page_scroll(page)
+
+
+def test_visual_project_menu_holds_the_default_scale_and_the_chip_follows_it(page: Page, li_in_server: str) -> None:
+    _open_xrd_compare(page, li_in_server)
+    page.locator(".kabal-xrd-view-select select").first.select_option(label="Phase evolution")
+    visual_wait.idle(page)
+    visual_wait.open_section(page, "kabal-xrd-cmp-sec-refs")
+    page.locator(".kabal-xrd-cmp-ref-checks input").first.check()
+    visual_wait.idle(page)
+    assert page.locator(".kabal-potential-scale").count() == 0  # the header toggle is gone
+    assert _read(page)["xtitle"] == "Potential (V vs Li-In)"
+    page.get_by_role("button", name="Project").first.click()
+    page.get_by_text("✓ Potential scale: vs reference").first.wait_for(state="visible", timeout=5000)
+    page.get_by_text("Potential scale: vs Li+/Li").first.click()  # the project default
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    assert _read(page)["xtitle"] == "Potential (V vs Li+/Li)"
+    chip = page.locator(".kabal-scale-chip button").first
+    assert "Li+/Li" in chip.inner_text() and "⇄" in chip.inner_text()
+    page.screenshot(path=str(ARTIFACTS / "reference_scale_project_default.png"), full_page=True)

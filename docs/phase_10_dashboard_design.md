@@ -57,7 +57,7 @@ Contents: 1 Summary · 2 What the current code does · 3 PlotSpec · 4 Storage (
 
 ```jsonc
 {
-  "spec_version": 1,                 // integer; bumped only for breaking changes (migrations, 3.5)
+  "spec_version": 2,                 // integer; bumped only for breaking changes (migrations, 3.5)
   "kind": "dqdv",                    // profile | dqdv | capacity_ce | retention | nyquist | bode | kk |
                                      // drt_overlay | drt_cascade | drt_heatmap | drt_tracking
   "title": null,                     // optional user title; null = generated from the spec at render time
@@ -71,6 +71,7 @@ Contents: 1 Summary · 2 What the current code does · 3 PlotSpec · 4 Storage (
   "analysis": {},                    // kind-specific parameters of the computation (3.2)
   "display":  {"show_grid": false, "legend_position": "auto"}, // options that do not change numbers
   "style_id": null,                  // reserved for Phase 8d (null = the project's active style)
+  "potential_scale": "reference",    // spec v2: "reference" (each experiment's own) or "li" (vs Li+/Li); a v1 spec reads as "reference"
   "provenance": {                    // written when the spec is saved; compared on load (3.6)
     "app_version": "…", "engine": "native", "engine_version": "1.3", "tracking_version": "1",
     "figure_builder_revision": "1",

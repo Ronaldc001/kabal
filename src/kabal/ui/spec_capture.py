@@ -22,6 +22,7 @@ from kabal.core.linking import format_base_experiment_label
 from kabal.core.plotspec import PlotSpec, to_spec_enum, to_view_enum
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import panel_render
+from kabal.ui import potential_scale as pscale
 
 #: Cycling kinds <-> the plot-type labels of the Compare One-plot selector.
 ONE_PLOT_LABEL = {"profile": "Profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention"}
@@ -30,6 +31,15 @@ KIND_OF_ONE_PLOT = {v: k for k, v in ONE_PLOT_LABEL.items()}
 
 class SpecCaptureError(Exception):
     """The current view state cannot be turned into a valid spec (the message is for the user)."""
+
+
+def _scale_of(view: Any, kind: str) -> str:
+    """The potential scale a captured plot states: the view's own choice for this plot, else the project default.
+    A plot without a potential axis states ``reference`` (the value that does not matter)."""
+    if kind not in ps.POTENTIAL_KINDS:
+        return pscale.SCALE_REFERENCE
+    own = view.scale_for(kind) if hasattr(view, "scale_for") else None
+    return own or pscale.get_default()
 
 
 def _silent(widget: Any, value: Any) -> None:
@@ -110,6 +120,7 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         analysis=analysis,
         display=display,
         provenance=panel_render.current_provenance(catalog, [eid]) if with_provenance else {},
+        potential_scale=_scale_of(view, kind),
     )
     return _finish(spec)
 
@@ -197,6 +208,7 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
         analysis=analysis,
         display=display,
         provenance=panel_render.current_provenance(catalog, [eid]) if with_provenance else {},
+        potential_scale=_scale_of(view, kind),
     )
     return _finish(spec)
 
@@ -329,6 +341,7 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
         analysis=analysis,
         display=display,
         provenance=panel_render.current_provenance(catalog, [r.id for r in refs]) if with_provenance else {},
+        potential_scale=_scale_of(view, kind),
     )
     return _finish(spec)
 
