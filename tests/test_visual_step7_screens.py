@@ -3,6 +3,9 @@ Images go to ``test-artifacts/step7_*.png`` (git-ignored); the review reads them
 
 from __future__ import annotations
 
+import re
+from collections.abc import Generator
+
 import pytest
 from playwright.sync_api import Page
 
@@ -10,6 +13,7 @@ from tests import visual_wait
 from tests.test_visual_reference_scale import li_in_server  # noqa: F401
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
+    _deep_text,
     _open_app,
     configure_page,
     enforce_test_timeout,
@@ -63,3 +67,57 @@ def test_visual_step7_plot_with_the_scale_chip(page: Page, li_in_server: str) ->
     box = chip.bounding_box()
     print("CHIP", box)
     page.screenshot(path=str(ARTIFACTS / "step7_plot_chip.png"))
+
+
+@pytest.fixture()
+def suggest_server(tmp_path) -> Generator[str, None, None]:
+    """The ux project plus four sample-only scans named like the real files and without any batch: the Library suggests batches."""
+    from kabal.storage.catalog import CatalogManager
+    from kabal.storage.database import ProjectDatabase
+    from kabal.storage.xrd_service import XrdService
+    from tests import test_visual_xrd_ux as ux
+    from tests.test_visual_xrd import _serve, _stop
+
+    db_file = ux._ux_project(tmp_path)
+    db = ProjectDatabase.open(db_file)
+    try:
+        svc = XrdService(CatalogManager(db))
+        for i, name in enumerate(
+            (
+                "2026_10_05_V2S3-Li2S_1-1M_MIX_RC",
+                "2026_10_05_V2S3LI2S-1-1M_RC",  # the same batch, another spelling
+                "PSD7004_2026_10_06_LPSCL_RC",
+                "2026_10_27_LPSCL_3-4mSc_RC",  # a different batch
+            )
+        ):
+            parsed, kw = ux._xrd_scan(name, 28.4 + 0.1 * i, 40 + i)
+            svc.store.add_scan(parsed, scan_type="ex-situ", **kw)
+    finally:
+        db.close()
+    srv, url = _serve(db_file)
+    try:
+        yield url
+    finally:
+        _stop(srv)
+
+
+def test_visual_step7_library_with_batch_suggestions(page: Page, suggest_server: str) -> None:
+    _open_app(page, suggest_server, SIZE)
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
+    visual_wait.idle(page)
+    amber = page.locator(".kabal-xrd-batch-amber")
+    assert amber.count() == 4, amber.count()  # every scan row carries the amber marker
+    groups = [name for name, _n in re.findall(r"Batch:\s*(\S+)\s*\((\d+)\)", _deep_text(page, ".kabal-data-panel"))]
+    # B21, B22 and three suggested batches: the two spellings of V2S3-Li2S_1-1M are one group, LPSCL_3-4mSc is another one than LPSCL
+    assert len(groups) == 5 and sum(g.startswith("V2S3") for g in groups) == 1 and "LPSCL_3-4mSc" in groups and "LPSCL" in groups, groups
+    page.screenshot(path=str(ARTIFACTS / "step7_library_suggestions.png"))
+    page.locator(".kabal-xrd-row .kabal-exp-checkbox input").first.check()
+    visual_wait.idle(page)
+    page.locator(".kabal-lib-actions-menu button").first.click()
+    page.get_by_text("Confirm suggested batches", exact=True).first.wait_for(state="visible", timeout=5000)
+    page.screenshot(path=str(ARTIFACTS / "step7_library_suggestions_menu.png"))
+    page.get_by_text("Confirm suggested batches", exact=True).first.click()
+    visual_wait.idle(page)
+    assert page.locator(".kabal-xrd-batch-amber").count() == 3  # one confirmed, three still amber

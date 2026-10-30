@@ -430,6 +430,8 @@ class XrdStore:
                 continue
             if not scan.batch:
                 scan = self.update_scan(sid, batch=batch)
+            if batch not in existing:
+                existing.append(batch)  # the next scan of the same batch reuses this spelling instead of making a second one
             meta = dict(scan.meta)
             tokens = dict(meta.get("filename_tokens") or {})
             tokens["batch"] = {"value": batch, "confirmed": True, "kind": state}
@@ -461,6 +463,8 @@ class XrdStore:
             # material text after the date (a suggestion that reuses an existing spelling of the same batch)
             if not (scan.batch and not pending("batch")):
                 new_batch = tok.batch or suggest_batch(scan.source_filename, existing)
+                if new_batch is not None and new_batch not in existing:
+                    existing.append(new_batch)  # later scans of the same batch (another spelling) are proposed with this one
                 if new_batch is not None and (scan.batch or "").casefold() != new_batch.casefold():
                     kind = "filename" if tok.batch else "suggested"
                     out.append(FilenameChange(scan.scan_id, scan.name, "batch", scan.batch, new_batch, False, kind))

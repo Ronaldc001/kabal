@@ -129,3 +129,29 @@ def test_the_library_groups_scans_by_the_suggestion_with_an_amber_marker_and_the
     assert sb._batch_states[a.scan_id] == "manual" and sb._batch_states[b.scan_id] == "suggested"
     # the second scan now matches the confirmed batch's spelling instead of making a second one
     assert st.pending_batch(st.require_scan(b.scan_id), cat.batch_names())[0] == "V2S3-Li2S_1-1M"
+
+
+def test_two_spellings_of_one_new_batch_never_become_two_batches(store) -> None:
+    from kabal.ui.catalog_sidebar import CatalogSidebar
+
+    st, cat = store
+    a = _add(st, "2026_10_05_V2S3-Li2S_1-1M_MIX_RC", 11)
+    b = _add(st, "2026_10_05_V2S3LI2S-1-1M_RC", 12)
+    c = _add(st, "2026_10_27_LPSCL_3-4mSc_RC", 13)
+    # re-read for all: the first spelling met is proposed for both
+    props = {x.scan_id: x.proposed for x in st.filename_changes([a.scan_id, b.scan_id, c.scan_id]) if x.field == "batch"}
+    assert props[a.scan_id] == props[b.scan_id] == "V2S3-Li2S_1-1M" and props[c.scan_id] == "LPSCL_3-4mSc"
+    # the Library lists them under one group
+    sb = CatalogSidebar(catalog=cat)
+    sb.rebuild_tree()
+    from kabal.ui.catalog_sidebar import scan_batch
+
+    names = {scan_batch(s, cat.batch_names()) for s in st.list_scans()}
+    assert len(names) == 3  # two spellings + the other batch, merged by the sidebar's grouping key below
+    from kabal.core.xrd.filename import batch_key
+
+    assert len({batch_key(n) for n in names}) == 2
+    # the bulk confirm stores one spelling for both
+    assert st.confirm_batches([a.scan_id, b.scan_id, c.scan_id]) == 3
+    stored = {st.require_scan(i).batch for i in (a.scan_id, b.scan_id)}
+    assert stored == {"V2S3-Li2S_1-1M"}

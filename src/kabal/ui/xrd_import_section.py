@@ -117,6 +117,8 @@ class XrdImportSection:
                 suggestion = suggest_batch(item.path.name, getattr(self, "_batch_names", []))
                 if suggestion:
                     item.tokens, item.batch_kind = replace(item.tokens, batch=suggestion), "suggested"
+                    if suggestion not in self._batch_names:
+                        self._batch_names.append(suggestion)  # the next file of this import reuses the spelling
             store = self._store()
             if store is not None:
                 item.duplicate_of = [s.scan_id for s in store.find_by_hash(item.parsed.file_hash)]

@@ -97,7 +97,7 @@ class LibraryActionBar:
         self.count = pn.pane.HTML("", margin=(0, 8, 0, 0), align="center", css_classes=["kabal-lib-actionbar-count"])
         #: one compact row: how many are checked and a single Actions ▾ menu (the editors open under it only while one is in use)
         self.menu = pn.widgets.MenuButton(
-            name="Actions ▾", items=list(MENU_KEYS), button_type="default", width=120, height=28, margin=0, align="center",
+            name="Actions ▾", items=list(MENU_KEYS), button_type="default", width=190, height=28, margin=0, align="center",
             css_classes=["kabal-lib-actions-menu"], stylesheets=[MENU_CSS],
         )  # fmt: skip
         self.menu.param.watch(lambda e: self._toggle(MENU_KEYS.get(str(e.new))), "clicked")

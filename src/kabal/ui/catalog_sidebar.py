@@ -24,6 +24,7 @@ import panel as pn
 import param
 
 from kabal.core.techniques import filter_options, passes_filter, tag_labels
+from kabal.core.xrd.filename import batch_key
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
@@ -674,10 +675,10 @@ class CatalogSidebar(param.Parameterized):
                 groups.setdefault(b, []).append(exp)
 
             scans_by_batch: dict[str, list[Any]] = {}
-            by_fold = {name.casefold(): name for name in groups}
+            by_fold = {batch_key(name): name for name in groups}
             for scan in scans:
                 b = scan_batch(scan, batch_names) or "No batch"
-                b = by_fold.setdefault(b.casefold(), b)  # "b21" joins the group "B21"
+                b = by_fold.setdefault(batch_key(b), b)  # "b21" joins "B21"; "V2S3LI2S-1-1M" joins "V2S3-Li2S_1-1M" (case, "-" and "_" ignored)
                 scans_by_batch.setdefault(b, []).append(scan)
                 groups.setdefault(b, [])
 
