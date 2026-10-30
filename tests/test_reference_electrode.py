@@ -119,7 +119,7 @@ def test_the_metadata_editor_shows_the_inherited_reference_and_can_set_it_for_th
     assert other["reference_electrode_inherited"] is True
     editor.set_selection("EXP-0002", "experiment")
     ref_input = widgets("kabal-ref-electrode-input")[0]
-    assert ref_input.value == "__none__" and "Inherit from batch (Li-In" in list(ref_input.options)[0]  # inherited
+    assert ref_input.value == "__none__" and "Inherit from batch (Li-In" in next(iter(ref_input.options))  # inherited
     assert "Inherited" in widgets("kabal-ref-electrode-hint")[0].object and "V2S3" in widgets("kabal-ref-electrode-hint")[0].object
     db.close()
 
