@@ -2364,18 +2364,17 @@ class ExperimentView:
                 margin=0,
             )
 
-        title_items: list[Any] = [title_pane]
         if spec_kind in POTENTIAL_KINDS:
             chip = pn.widgets.Button(
-                name="V vs ⇄", button_type="default", visible=False, align="center", margin=(0, 0, 0, 6), height=26,
+                name="V vs ⇄", button_type="default", visible=False, align="center", margin=0, height=28,
                 css_classes=["kabal-scale-chip"], styles={"font-size": "12px"},
             )  # fmt: skip
             chip.on_click(lambda _e, k=spec_kind: self._flip_scale(k))
             self._scale_chips[spec_kind] = chip
-            title_items.append(chip)  # right of the title, above the axis it names
+            right_controls.insert(0, chip)  # in the existing header row, next to ☆ and Expand
 
         card_header = pn.Row(
-            *title_items,
+            title_pane,
             pn.Spacer(sizing_mode="stretch_width"),
             right_controls,
             sizing_mode="stretch_width",

@@ -99,3 +99,20 @@ def test_visual_project_menu_holds_the_default_scale_and_the_chip_follows_it(pag
     chip = page.locator(".kabal-scale-chip button").first
     assert "Li+/Li" in chip.inner_text() and "⇄" in chip.inner_text()
     page.screenshot(path=str(ARTIFACTS / "reference_scale_project_default.png"), full_page=True)
+
+
+def test_visual_scale_chip_sits_in_the_star_row_not_above_the_plot(page: Page, li_in_server: str) -> None:
+    _open_xrd_compare(page, li_in_server)
+    page.locator(".kabal-xrd-view-select select").first.select_option(label="Phase evolution")
+    visual_wait.idle(page)
+    visual_wait.open_section(page, "kabal-xrd-cmp-sec-refs")
+    page.locator(".kabal-xrd-cmp-ref-checks input").first.check()
+    visual_wait.idle(page)
+    chip = page.locator(".kabal-scale-chip button").first
+    assert page.locator(".kabal-one-plot-card .kabal-scale-chip").count() == 0  # not in the plot card: no extra row above the plot
+    card = page.locator(".kabal-one-plot-card").first.bounding_box()
+    wrapper = page.locator(".kabal-one-plot-card .kabal-one-plot-wrapper").first.bounding_box()
+    assert card and wrapper and wrapper["y"] - card["y"] <= 16, (card, wrapper)  # the plot starts at the card's padding
+    cb = chip.bounding_box()
+    assert cb and 20 <= cb["height"] <= 34, cb
+    assert page.locator(".kabal-expanded-actions .kabal-scale-chip").count() == 1  # in the existing Close / ☆ row

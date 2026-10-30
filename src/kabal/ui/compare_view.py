@@ -1496,13 +1496,13 @@ class CompareView:
         )
 
         self._scale_chip = pn.widgets.Button(
-            name="V vs ⇄", button_type="default", visible=False, align="start", margin=(0, 0, 6, 0), height=26,
+            name="V vs ⇄", button_type="default", visible=False, align="center", margin=0, height=28,
             css_classes=["kabal-scale-chip"], styles={"font-size": "12px"},
         )  # fmt: skip
         self._scale_chip.on_click(self._on_scale_chip)
         self._one_plot_pane.param.watch(self._sync_scale_chip, "object")
+        self._expanded_chrome.action_row.append(self._scale_chip)  # in the existing Close / ☆ row: no extra row above the plot
         self._one_plot_card = pn.Column(
-            self._scale_chip,
             self._one_plot_wrapper,
             sizing_mode="stretch_width",
             css_classes=["kabal-plot-card", "kabal-one-plot-card"],
