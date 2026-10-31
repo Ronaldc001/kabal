@@ -30,6 +30,7 @@ import param
 from kabal.core import reference_electrode as rel
 from kabal.core.requirements import get_field_status
 from kabal.storage.catalog import CatalogManager
+from kabal.ui.empty_state import empty_state_html
 from kabal.ui.reference_picker import ReferencePicker
 
 logger = logging.getLogger(__name__)
@@ -442,9 +443,10 @@ class MetadataEditor(param.Parameterized):
         if not self.catalog:
             self._panel.append(
                 pn.Card(
-                    pn.pane.Markdown(
-                        "### 📁 No Project Loaded\n\n*Create or open a `.batdb` project from the File menu to view and edit metadata.*",
-                        styles={"color": "#64748b", "padding": "15px"},
+                    pn.pane.HTML(
+                        empty_state_html(
+                            "folder", "No project loaded", "Create or open a .batdb project from the File menu to view and edit metadata.", height="200px"
+                        ),
                     ),
                     title="Metadata Editor",
                     sizing_mode="stretch_width",

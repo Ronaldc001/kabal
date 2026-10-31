@@ -207,33 +207,34 @@ def test_warnings_out_of_plot_cards_and_missing_mass_placeholder(tmp_path: Path)
     assert view._profiles_pane.visible is True
     assert view._profiles_missing_mass.visible is False
 
-    # 3. Switch to specific mode (mAh/g) with missing mass:
-    # Must show SAME-SIZE placeholder in the plot area
+    # 3. Switch to specific mode (mAh/g) with missing mass: the plots are NOT blocked, they show the absolute capacity (mAh / mAh/V)
+    # and a small muted hint with a link-style button offers to add the mass
     view.capacity_mode = "specific"
     view._rerender_active_plots()
 
-    assert view._profiles_missing_mass.visible is True
-    assert view._profiles_pane.visible is False
-    assert view._dqdv_missing_mass.visible is True
-    assert view._dqdv_pane.visible is False
-    assert view._efficiency_missing_mass.visible is True
-    assert view._efficiency_pane.visible is False
-
-    # Assert SAME-SIZE placeholder layout properties (fills the 4:3 plot wrapper)
+    for pane, hint in (
+        (view._profiles_pane, view._profiles_missing_mass),
+        (view._dqdv_pane, view._dqdv_missing_mass),
+        (view._efficiency_pane, view._efficiency_missing_mass),
+    ):
+        assert hint.visible is True and pane.visible is True
+    assert "mAh" in str(view._profiles_pane.object.layout.xaxis.title.text) and "mAh/g" not in str(
+        view._profiles_pane.object.layout.xaxis.title.text
+    )
+    assert "mAh/V" in str(view._dqdv_pane.object.layout.yaxis.title.text) or "mAh/V" in str(
+        view._dqdv_pane.object.layout.xaxis.title.text
+    )
     ph = view._profiles_missing_mass
-    assert ph.sizing_mode in ("scale_width", "stretch_both")
     assert "kabal-missing-mass-placeholder" in ph.css_classes
-
-    # Assert message and Add mass button
     ph_text = "".join(str(getattr(child, "object", "")) for child in ph)
-    assert "Needs active mass" in ph_text
-    assert "Specific capacity (mAh/g) requires active mass" in ph_text
+    assert "Add active mass to show mAh/g" in ph_text and "Needs active mass" not in ph_text
 
     add_mass_btn = next(
         (child for child in ph if "kabal-add-mass-btn" in (getattr(child, "css_classes", []) or [])), None
     )
     assert add_mass_btn is not None
     assert add_mass_btn.name == "Add mass"
+    assert "Active:" in view._card_active_lines["profiles"].object and "mAh" in view._card_active_lines["profiles"].object
 
     # Clicking Add mass triggers callback with focus="mass"
     called_focus = []

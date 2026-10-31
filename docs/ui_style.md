@@ -34,7 +34,7 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 
 ## Labels and toolbars
 
-* A group of controls has **one small muted label to its left** (12 px, 600, `#5b5e64`): `View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full]`.
+* A group of controls has **one small muted label to its left** (14 px, regular, muted `#5b5e64`, the size of the control text): `View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full]`.
   The controls inside a group carry no label of their own (their names stay on the widget for assistive tools, hidden by `HIDE_FIELD_LABEL_CSS`).
 * Groups are separated by a 1 px divider with 8 px either side; the toolbar is **one row** that wraps by group only when the window is too narrow.
 * Longer explanations and ranges go in a tooltip (the Window label shows the full data range), not as text beside the buttons.
@@ -73,3 +73,22 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * The **Data** group (Raw | Processed | Both, Mark peaks) belongs to the Pattern tab and is hidden on the others (Peaks and Phases have their own Data selector).
 * Chips are amber while their value comes from the file name and is unconfirmed; an unknown state is amber too. The minus sign is a real minus (−0.13 V).
 * No card heading or separate title repeats the tab name.
+
+## Empty states (round 2)
+
+* An empty state is **one centered column**: icon, title, text and (if any) button, centered horizontally and **vertically in the area** it replaces (`ui/empty_state.py`).
+* Icons are **monochrome line icons in the Lucide style** (24 px grid, 2 px round strokes, no fill), drawn at **32 px** in the muted text colour `#5b5e64`. **No emoji.**
+* A missing input never blocks a plot. Example: without active mass the voltage profile and dQ/dV are drawn in absolute capacity (mAh, mAh/V) and a small muted hint
+  line with a link-style button sits under the plot: "Add active mass to show mAh/g · Add mass". A true empty state is kept only when there is nothing to draw.
+
+## Analysis cards (round 2)
+
+* All analysis cards of the Experiment view (voltage profile, dQ/dV, capacity, retention, EIS, XRD) have **the same height** (`style.CARD_HEIGHT_PX`, 470 px).
+  Header = title, reference toggle (scale chip), "☆ Add to dashboard", "⤢ Analyze" (it wraps to a second line in a narrow window, the plot area absorbs the difference);
+  the plot area takes the rest (`flex: 1`); a footer holds the muted "Active: ..." line (for example "Active: ΔV 10 mV · SG 10/3 · peaks off").
+* Card-specific controls (dQ/dV ΔV / Window / Order / Peaks, EIS selections, the XRD scan list with state and cycle) live in the expanded view only ("⤢ Analyze").
+
+## Toolbar controls (round 2)
+
+* One control height, **32 px** (size M), for dropdowns, inputs, buttons and the segmented control. Checkbox boxes and their text are centered on the same line.
+* Every group is `align-items: center`; the group label (View, Window, Processed) is as large as the control text (14 px) and centered on the control line; separators are as tall as the controls.

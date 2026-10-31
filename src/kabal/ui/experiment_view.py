@@ -21,6 +21,7 @@ Per Phase 8b specifications:
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 import re
@@ -72,6 +73,7 @@ from kabal.ui.eis_analysis_plots import build_kk_figure
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
 from kabal.ui.eis_prefs import load_marker_prefs
 from kabal.ui.eis_workspace import EISWorkspace
+from kabal.ui.empty_state import empty_state_html
 from kabal.ui.expanded_panel import CyclingControls, ExpandedChrome, units_of
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
@@ -83,6 +85,7 @@ from kabal.ui.plot_style import (
     build_profile_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.style import CARD_HEIGHT_PX, LINK_BUTTON_CSS
 from kabal.ui.visibility import hide_with_visible
 from kabal.ui.xrd_experiment import XrdSection
 from kabal.ui.xrd_view import XrdContext
@@ -229,25 +232,56 @@ EXP_GRID_ROW_CSS = """
 }
 """
 
-EXP_PLOT_CARD_CSS = """
-:host, :host(.kabal-plot-card), .kabal-plot-card {
+EXP_PLOT_CARD_CSS = f"""
+:host, :host(.kabal-plot-card), .kabal-plot-card {{
   flex: 1 1 0 !important;
   flex-shrink: 0 !important;
   width: calc(50% - 7px) !important;
   min-width: 0 !important;
-  height: auto !important;
-  min-height: 0 !important;
-  max-height: none !important;
+  height: {CARD_HEIGHT_PX}px !important;
+  min-height: {CARD_HEIGHT_PX}px !important;
+  max-height: {CARD_HEIGHT_PX}px !important;
   flex-direction: column !important;
   background: #ffffff !important;
   border: 1px solid #e3e1dc !important;
   border-radius: 12px !important;
   padding: 8px 12px 10px 12px !important;
-  overflow: visible !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}}
+:host(:not(.kabal-hidden)) {{
+  display: flex !important;
+}}
+"""
+
+#: The plot area of an analysis card: no fixed aspect ratio, it takes all the height the header and the footer leave (flex: 1).
+CARD_PLOT_WRAPPER_CSS = """
+:host, :host(.kabal-plot-wrapper), .kabal-plot-wrapper {
+  position: relative !important;
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: none !important;
+  margin: 0 !important;
+  overflow: hidden !important;
   box-sizing: border-box !important;
 }
-:host(:not(.kabal-hidden)) {
-  display: flex !important;
+:host > *, .kabal-plot-wrapper > * {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+:host .bk-panel-models-plotly-Plotly, :host .bk-panel-models-plotly-PlotlyPlot, :host .js-plotly-plot, :host .plot-container,
+.bk-panel-models-plotly-Plotly, .bk-panel-models-plotly-PlotlyPlot, .js-plotly-plot, .plot-container {
+  width: 100% !important;
+  height: 100% !important;
+  overflow: visible !important;
 }
 """
 
@@ -421,6 +455,7 @@ class ExperimentView:
         self.xrd_scan_deleted: Callable[[str], None] = lambda _sid: None
         self._xrd_service: Any = None
         self._star_buttons: list[StarButton] = []
+        self._card_active_lines: dict[str, pn.pane.HTML] = {}  # plot key -> the muted "Active: ..." line under the card's plot
         #: per card kind ("profile", "dqdv"): the potential scale this card overrides the project default with (its chip)
         self.plot_scales: dict[str, str] = {}
         self._scale_chips: dict[str, pn.widgets.Button] = {}
@@ -714,7 +749,7 @@ class ExperimentView:
             hide_with_visible(_toggled)
         # a sample-only XRD entry (precursor, pristine, reference): the same card, alone in the Experiment area
         self._no_data_note = pn.pane.HTML(
-            "<div style='color:#64748b; font-size:14px; padding:12px 0;'>This experiment has no data to plot yet.</div>",
+            empty_state_html("bar-chart", "No data to plot yet", "This experiment has no data to plot yet.", height="320px"),
             visible=False,
             margin=0,
             css_classes=["kabal-no-data-note"],
@@ -768,10 +803,10 @@ class ExperimentView:
 
         # Empty state placeholder
         self._placeholder_pane = pn.pane.HTML(
-            "<div style='display: flex; flex-direction: column; align-items: center; justify-content: center; height: 360px; color: #5b5e64; text-align: center; gap: 10px;'>"
-            "<div style='font-size: 20px; font-weight: 600; color: #1c1d1f;'>Select an experiment in the Library</div>"
-            "<div style='font-size: 14px;'>Choose an experiment from the sidebar to view voltage profiles, dQ/dV, and cycling metrics.</div>"
-            "</div>",
+            empty_state_html(
+                "mouse-pointer", "Select an experiment in the Library",
+                "Choose an experiment from the sidebar to view voltage profiles, dQ/dV, and cycling metrics.", height="360px",
+            ),
             visible=True,
         )
 
@@ -1843,24 +1878,19 @@ class ExperimentView:
         if hasattr(self, "_cycling"):
             self._cycling.refresh_cycle_label()
 
-    def _create_missing_mass_placeholder(self) -> pn.Column:
-        """Create same-size placeholder when specific capacity is selected without active mass."""
-        msg_html = (
-            "<div style='text-align: center; padding: 16px;'>"
-            "<div style='font-size: 32px; margin-bottom: 8px;'>⚖️</div>"
-            "<div style='font-size: 16px; font-weight: 600; color: #1c1d1f; margin-bottom: 4px;'>Needs active mass</div>"
-            "<div style='font-size: 13px; color: #64748b; max-width: 260px; margin: 0 auto 12px auto;'>"
-            "Specific capacity (mAh/g) requires active mass."
-            "</div>"
-            "</div>"
+    def _create_missing_mass_placeholder(self) -> pn.Row:
+        """The hint under a plot while the active mass is missing: the plot shows the absolute capacity (mAh) and this small muted line with a
+        link-style button offers to add the mass (docs/ui_style.md: a missing input never blocks the plot)."""
+        hint = pn.pane.HTML(
+            "<span style='font-size:12px; color:#5b5e64;'>Add active mass to show mAh/g</span>", margin=0, css_classes=["kabal-missing-mass-hint"]
         )
         add_mass_btn = pn.widgets.Button(
             name="Add mass",
-            button_type="primary",
-            width=110,
-            css_classes=["kabal-btn-primary", "kabal-add-mass-btn"],
-            styles={"font-weight": "600"},
+            button_type="light",
+            css_classes=["kabal-add-mass-btn", "kabal-link-btn"],
+            stylesheets=[LINK_BUTTON_CSS],
             margin=0,
+            height=22,
         )
 
         def _on_add_mass(_e: Any) -> None:
@@ -1870,17 +1900,10 @@ class ExperimentView:
                 self.on_edit_experiment_requested("mass")
 
         add_mass_btn.on_click(_on_add_mass)
-
-        return pn.Column(
-            pn.pane.HTML(msg_html, margin=0),
-            add_mass_btn,
-            sizing_mode="stretch_both",
-            styles={"width": "100%", "height": "100%", "align-items": "center", "justify-content": "center"},
-            align="center",
-            css_classes=["kabal-missing-mass-placeholder"],
-            visible=False,
-            margin=0,
-        )
+        return pn.Row(
+            hint, add_mass_btn, styles={"align-items": "center", "gap": "4px", "flex-wrap": "nowrap"},
+            css_classes=["kabal-missing-mass-placeholder"], visible=False, margin=0,
+        )  # fmt: skip
 
     def _init_expanded_container(self) -> None:
         """Initialize the full-screen expanded plot view with side controls panel."""
@@ -2334,24 +2357,10 @@ class ExperimentView:
                 margin=0,
                 css_classes=["kabal-peaks-switch"],
             )
-            peaks_label = pn.pane.HTML(
-                "<label style='font-size:13px; font-weight:600; color:#1c1d1f; cursor:pointer; user-select:none; margin:0;'>Peaks</label>",
-                align="center",
-                margin=0,
-            )
-            peaks_toggle_box = pn.Row(
-                peaks_label,
-                self._card_dqdv_peaks_toggle,
-                styles={"align-items": "center", "gap": "6px", "cursor": "pointer"},
-                align="center",
-                margin=0,
-                css_classes=["kabal-peaks-toggle-box"],
-            )
-            right_controls = pn.Row(
-                peaks_toggle_box,
+            right_controls = pn.Row(  # the Peaks switch (and every dQ/dV setting) lives in the expanded view only
                 *([star.widget] if star else []),
                 expand_btn,
-                styles={"align-items": "center", "gap": "14px"},
+                styles={"align-items": "center", "gap": "8px"},
                 align="center",
                 margin=0,
             )
@@ -2381,9 +2390,11 @@ class ExperimentView:
             styles={
                 "align-items": "center",
                 "justify-content": "space-between",
-                "gap": "16px",
+                "gap": "8px 16px",
+                "flex-wrap": "wrap",
                 "width": "100%",
                 "min-height": "36px",
+                "flex": "0 0 auto",
             },
             margin=(0, 0, 8, 0),
             css_classes=["kabal-plot-card-header"],
@@ -2473,35 +2484,21 @@ class ExperimentView:
             )
             self._card_dqdv_fields = DqdvFields(self._on_dqdv_fields_edit, css="kabal-dqdv-card-fields")
             self._card_dqdv_fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
-            elements.append(
-                pn.Row(
-                    self._card_dqdv_fields.row,
-                    css_classes=["kabal-dqdv-card-settings-row"],
-                    margin=(0, 0, 8, 0),
-                    styles={"padding": "2px 0 4px 0"},
-                )
-            )
-            elements.append(self._card_dqdv_params_row)
+            # the card's own dQ/dV fields, peaks switch and sliders are no longer shown (they stay in sync with the expanded view's)
 
         plot_wrapper = pn.Column(
             loading_pane,
-            missing_mass_pane,
             plot_pane,
-            sizing_mode="stretch_width",
+            sizing_mode="stretch_both",
             css_classes=["kabal-plot-wrapper"],
-            stylesheets=[EXP_PLOT_WRAPPER_CSS],
-            styles={
-                "aspect-ratio": "4 / 3",
-                "width": "100%",
-                "max-width": "100%",
-                "margin": "0 auto",
-                "position": "relative",
-                "overflow": "hidden",
-                "box-sizing": "border-box",
-                "flex-shrink": "0",
-            },
+            stylesheets=[CARD_PLOT_WRAPPER_CSS],
+            styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "position": "relative", "overflow": "hidden", "box-sizing": "border-box"},
         )
         elements.append(plot_wrapper)
+        # footer: the muted summary of what the card shows, and (while the mass is missing) the hint with its link button
+        active_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-card-active-line"], styles={"flex": "0 0 auto"})
+        self._card_active_lines[plot_key] = active_line
+        elements.append(pn.Column(active_line, missing_mass_pane, margin=0, styles={"flex": "0 0 auto", "gap": "2px", "min-height": "40px"}, css_classes=["kabal-card-footer"]))
 
         card_styles = {
             "flex": "1 1 0",
@@ -2515,8 +2512,8 @@ class ExperimentView:
             "padding": "8px 12px 10px 12px",
             "box-sizing": "border-box",
             "margin-bottom": "0px",
-            "overflow": "visible",
-            "height": "auto",
+            "overflow": "hidden",
+            "height": f"{CARD_HEIGHT_PX}px",
         }
 
         return pn.Column(
@@ -2798,67 +2795,40 @@ class ExperimentView:
 
         card_header = pn.Row(
             title_pane,
-            styles={"align-items": "center", "gap": "16px", "width": "100%", "min-height": "36px"},
-            sizing_mode="stretch_width",
-            margin=(0, 0, 4, 0),
-            css_classes=["kabal-plot-card-header"],
-        )
-
-        # One wrapping row: spectra selection and Expand
-        params_row = pn.Row(
-            self._card_eis_status,
             pn.Spacer(sizing_mode="stretch_width", min_width=0),
             self._eis_star.widget,
             expand_btn,
+            styles={"align-items": "center", "gap": "8px 16px", "flex-wrap": "wrap", "width": "100%", "min-height": "36px", "flex": "0 0 auto"},
             sizing_mode="stretch_width",
-            styles={
-                "align-items": "center",
-                "gap": "10px",
-                "flex-wrap": "wrap",
-                "min-width": "0",
-                "padding": "2px 0 6px 0",
-            },
-            margin=(0, 0, 4, 0),
-            css_classes=["kabal-eis-card-params-row"],
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-plot-card-header"],
         )
-        status_row = pn.Row(
+        # footer: what is shown (follows Cycles / Direction) and the KK / DRT status links, like the "Active: ..." line of the other cards
+        footer = pn.Row(
+            self._card_eis_status,
+            pn.Spacer(sizing_mode="stretch_width", min_width=0),
             self._eis_kk_status_btn,
             pn.pane.HTML("<span style='color:#5b5e64;'>·</span>", margin=(6, 0, 0, 0)),
             self._eis_drt_status_btn,
-            styles={
-                "align-items": "center",
-                "gap": "4px",
-                "flex-wrap": "nowrap",
-                "min-width": "0",
-                "padding": "0 0 6px 0",
-            },
-            margin=(0, 0, 4, 0),
-            css_classes=["kabal-eis-status-row"],
+            sizing_mode="stretch_width",
+            styles={"align-items": "center", "gap": "4px", "flex-wrap": "wrap", "min-width": "0", "flex": "0 0 auto", "min-height": "40px"},
+            margin=(4, 0, 0, 0),
+            css_classes=["kabal-eis-card-params-row", "kabal-eis-status-row", "kabal-card-footer"],
         )
         plot_wrapper = pn.Column(
             self._eis_loading,
             self._eis_pane,
             self._probe_card,
-            sizing_mode="stretch_width",
+            sizing_mode="stretch_both",
             css_classes=["kabal-plot-wrapper", "kabal-eis-wrapper"],
-            stylesheets=[EIS_PLOT_WRAPPER_CSS],
-            styles={
-                "aspect-ratio": "1 / 1",
-                "width": "100%",
-                "max-width": "100%",
-                "margin": "0 auto",
-                "position": "relative",
-                "overflow": "hidden",
-                "box-sizing": "border-box",
-                "flex-shrink": "0",
-            },
+            stylesheets=[CARD_PLOT_WRAPPER_CSS],
+            styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "position": "relative", "overflow": "hidden", "box-sizing": "border-box"},
         )
 
         return pn.Column(
             card_header,
-            params_row,
-            status_row,
             plot_wrapper,
+            footer,
             sizing_mode="stretch_width",
             css_classes=["kabal-eis-card"],
             stylesheets=[EXP_PLOT_CARD_CSS, EIS_CARD_HALF_CSS],
@@ -2875,8 +2845,8 @@ class ExperimentView:
                 "padding": "8px 12px 10px 12px",
                 "box-sizing": "border-box",
                 "margin-bottom": "0px",
-                "overflow": "visible",
-                "height": "auto",
+                "overflow": "hidden",
+                "height": f"{CARD_HEIGHT_PX}px",
             },
         )
 
@@ -3104,6 +3074,23 @@ class ExperimentView:
             evidence.append((label, c0_evidence_text(kk.c0_info)))
         return kk_items, kk_rows, evidence
 
+    def _update_card_active_lines(self, cap_mode: str) -> None:
+        """The muted summary under each card's plot ("Active: ΔV 10 mV · SG 10/3 · peaks off"): the settings that live in the expanded view."""
+        from kabal.ui.expanded_panel import units_of
+
+        units = units_of(cap_mode)
+        cycles = {"All": "all cycles", "One": f"cycle {self.current_single_cycle}"}.get(self.cycle_mode, f"cycles {self.pick_cycle_spec or 'default'}")
+        direction = str(self.direction_mode).lower()
+        texts = {
+            "profiles": f"Active: {cycles} · {direction} · {units}",
+            "dqdv": f"Active: ΔV {self.delta_v_mv:g} mV · SG {self.smoothing_window_mv:g}/{self.savgol_order} · peaks {'on' if self.show_dqdv_peaks else 'off'}",
+            "efficiency": f"Active: {units} · {direction} · CE {'on' if self.show_ce else 'off'}",
+            "retention": f"Active: reference cycle {self.retention_ref_cycle} · {self.retention_basis}",
+        }
+        for key, line in self._card_active_lines.items():
+            if key in texts:
+                line.object = f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(texts[key])}</div>"
+
     def _resolve_selected_cycles(self) -> list[int] | None:
         """Resolve current cycle filter based on cycle_mode."""
         if self.cycle_mode == "All":
@@ -3144,13 +3131,15 @@ class ExperimentView:
             and (exp.get("active_mass_g") is None or exp.get("active_mass_g") <= 0)
         )
 
+        # No active mass: the plots are NOT blocked, they show the absolute capacity (mAh) and a small hint offers to add the mass
+        cap_mode = "nominal" if needs_mass else self.capacity_mode
         cycle_key = f"{self.cycle_mode}:{self.current_single_cycle}:{self.pick_cycle_spec}"
-        uirevision = f"{self.active_experiment_id}|{cycle_key}|{self.direction_mode}|{self.capacity_mode}"
+        uirevision = f"{self.active_experiment_id}|{cycle_key}|{self.direction_mode}|{cap_mode}"
 
         req_mode = "nominal_profile"
-        if self.capacity_mode == "specific":
+        if cap_mode == "specific":
             req_mode = "specific_profile"
-        elif self.capacity_mode == "areal":
+        elif cap_mode == "areal":
             req_mode = "areal_profile"
 
         exp_id = exp.get("experiment_id", "")
@@ -3175,20 +3164,20 @@ class ExperimentView:
 
         # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
         base_key = (
-            data_fp, meta_fp, self.capacity_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
+            data_fp, meta_fp, cap_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
             active_ref_mass, self.show_grid, uirevision, ref_electrode,
         )  # fmt: skip
 
         # 1. Profiles plot
         p_check = self.profiles_banner.update_evaluation(req_mode, dataset_tuples, reference_mass_g=active_ref_mass)
         fig_p = None
-        if not (needs_mass or p_check.status == "BLOCKED" or df is None or df.empty):
+        if not (p_check.status == "BLOCKED" or df is None or df.empty):
 
             def _build_profile() -> Any:
                 traces = prepare_profile_series(
                     df=df,
                     exp_metadata=clean_exp_meta,
-                    mode=self.capacity_mode,
+                    mode=cap_mode,
                     cycle_filter=selected_cycles,
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
@@ -3197,7 +3186,7 @@ class ExperimentView:
                     return build_profile_figure(
                         traces=traces,
                         is_single_exp=True,
-                        mode=self.capacity_mode,
+                        mode=cap_mode,
                         reference_electrode=ref_electrode,
                         show_grid=self.show_grid,
                         is_export=False,
@@ -3211,21 +3200,21 @@ class ExperimentView:
 
         # 2. dQ/dV plot
         dq_req_mode = "nominal_dqdv"
-        if self.capacity_mode == "specific":
+        if cap_mode == "specific":
             dq_req_mode = "specific_dqdv"
-        elif self.capacity_mode == "areal":
+        elif cap_mode == "areal":
             dq_req_mode = "areal_dqdv"
 
         dq_check = self.dqdv_banner.update_evaluation(dq_req_mode, dataset_tuples, reference_mass_g=active_ref_mass)
         fig_dq = None
         dq_traces: list[Any] = []
-        if not (needs_mass or dq_check.status == "BLOCKED" or df is None or df.empty):
+        if not (dq_check.status == "BLOCKED" or df is None or df.empty):
 
             def _build_dqdv() -> Any:
                 series = prepare_dqdv_series(
                     df=df,
                     exp_metadata=clean_exp_meta,
-                    mode=self.capacity_mode,
+                    mode=cap_mode,
                     cycle_filter=selected_cycles,
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
@@ -3240,7 +3229,7 @@ class ExperimentView:
                     figure = build_dqdv_figure(
                         traces=series,
                         is_single_exp=True,
-                        mode=self.capacity_mode,
+                        mode=cap_mode,
                         reference_electrode=ref_electrode,
                         show_grid=self.show_grid,
                         show_peaks=self.show_dqdv_peaks,
@@ -3269,9 +3258,9 @@ class ExperimentView:
 
         # 3. Efficiency & Retention plots
         eff_req_mode = "nominal_efficiency"
-        if self.capacity_mode == "specific":
+        if cap_mode == "specific":
             eff_req_mode = "specific_efficiency"
-        elif self.capacity_mode == "areal":
+        elif cap_mode == "areal":
             eff_req_mode = "areal_efficiency"
 
         eff_check = self.efficiency_banner.update_evaluation(
@@ -3279,14 +3268,14 @@ class ExperimentView:
         )
         fig_eff = None
         fig_ret = None
-        if not (needs_mass or eff_check.status == "BLOCKED" or df is None or df.empty):
+        if not (eff_check.status == "BLOCKED" or df is None or df.empty):
             first_hc = exp.get("first_half_cycle") or "discharge"
 
             def _build_efficiency() -> Any:
                 _sum_df, eff_rows = compute_cycle_summary_cached(
                     df=df,
                     first_half_cycle=first_hc,
-                    mode=self.capacity_mode,
+                    mode=cap_mode,
                     active_mass_g=exp.get("active_mass_g"),
                     area_cm2=exp.get("area_cm2"),
                     reference_mass_g=active_ref_mass,
@@ -3294,7 +3283,7 @@ class ExperimentView:
                 capacity_ce = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, [])],
                     view_type="capacity_ce",
-                    mode=self.capacity_mode,
+                    mode=cap_mode,
                     capacity_direction=self.direction_mode,
                     show_ce=self.show_ce,
                     ce_autoscale=self.ce_autoscale,
@@ -3307,7 +3296,7 @@ class ExperimentView:
                 retention = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, [])],
                     view_type="retention",
-                    mode=self.capacity_mode,
+                    mode=cap_mode,
                     capacity_direction=self.direction_mode,
                     reference_cycle=self.retention_ref_cycle,
                     retention_basis=self.retention_basis,
@@ -3341,28 +3330,18 @@ class ExperimentView:
 
         # Safely assign objects on the event loop
         def _apply_panes() -> None:
-            if needs_mass:
-                self._profiles_missing_mass.visible = True
-                self._profiles_pane.visible = False
-                self._dqdv_missing_mass.visible = True
-                self._dqdv_pane.visible = False
-                self._efficiency_missing_mass.visible = True
-                self._efficiency_pane.visible = False
-                self._retention_missing_mass.visible = True
-                self._retention_pane.visible = False
-                self._expanded_missing_mass.visible = True
-                self._expanded_plot_pane.visible = False
-            else:
-                self._profiles_missing_mass.visible = False
-                self._profiles_pane.visible = fig_p is not None
-                self._dqdv_missing_mass.visible = False
-                self._dqdv_pane.visible = fig_dq is not None
-                self._efficiency_missing_mass.visible = False
-                self._efficiency_pane.visible = fig_eff is not None
-                self._retention_missing_mass.visible = False
-                self._retention_pane.visible = fig_ret is not None
-                self._expanded_missing_mass.visible = False
-                self._expanded_plot_pane.visible = True
+            self._update_card_active_lines(cap_mode)
+            # the hint "Add active mass to show mAh/g" sits under each plot while the mass is missing; the plots are never hidden for it
+            for hint in (
+                self._profiles_missing_mass, self._dqdv_missing_mass, self._efficiency_missing_mass,
+                self._retention_missing_mass, self._expanded_missing_mass,
+            ):
+                hint.visible = bool(needs_mass)
+            self._profiles_pane.visible = fig_p is not None
+            self._dqdv_pane.visible = fig_dq is not None
+            self._efficiency_pane.visible = fig_eff is not None
+            self._retention_pane.visible = fig_ret is not None
+            self._expanded_plot_pane.visible = True
 
             self._profiles_pane.object = fig_p
             self._dqdv_pane.object = fig_dq

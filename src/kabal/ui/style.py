@@ -16,6 +16,10 @@ BUTTON_BORDER = "#8a8f98"
 #: The spacing grid: every margin, gap and padding is a multiple of 8 px (4 px only inside a control).
 GRID = 8
 
+#: Every analysis card of the Experiment view (voltage profile, dQ/dV, capacity, retention, EIS, XRD) has this height (px): a header row, a plot
+#: area that takes the rest, and a footer with the muted "Active: ..." line.
+CARD_HEIGHT_PX = 470
+
 #: Button heights (px): S in toolbars and rows, M the default, L for the main action of a dialog.
 BUTTON_HEIGHT = {"S": 28, "M": 32, "L": 40}
 
@@ -61,6 +65,32 @@ TAB_BAR_CSS = f"""
 }}
 """
 
+#: A link-style button for a small action inside a line of text ("Add mass"): accent text, underlined, no box.
+#: Toolbar controls share ONE height (``BUTTON_HEIGHT["M"]`` = 32 px): the field stylesheet (dropdowns, inputs; it also hides the widget's own label, the
+#: group label names it), the button stylesheet (buttons, downloads) and the checkbox stylesheet (box and text centered on the same line).
+TOOLBAR_FIELD_CSS = f"""
+:host {{ height: {BUTTON_HEIGHT["M"]}px !important; }}
+.bk-input-group {{ height: {BUTTON_HEIGHT["M"]}px !important; display: flex !important; align-items: center !important; margin: 0 !important; }}
+.bk-input-group > label, label.bk-input-label {{ display: none !important; }}
+.bk-input, select.bk-input {{ height: {BUTTON_HEIGHT["M"]}px !important; box-sizing: border-box !important; margin: 0 !important; font-size: 14px !important; }}
+"""
+TOOLBAR_BUTTON_CSS = f"""
+:host {{ height: {BUTTON_HEIGHT["M"]}px !important; }}
+.bk-btn {{ height: {BUTTON_HEIGHT["M"]}px !important; box-sizing: border-box !important; display: inline-flex !important; align-items: center !important;
+    justify-content: center !important; padding-top: 0 !important; padding-bottom: 0 !important; margin: 0 !important; font-size: 14px !important; }}
+"""
+TOOLBAR_CHECK_CSS = f"""
+:host {{ height: {BUTTON_HEIGHT["M"]}px !important; display: flex !important; align-items: center !important; gap: 6px !important; }}
+input[type=checkbox] {{ margin: 0 !important; }}
+.bk-label {{ font-size: 14px !important; line-height: 1 !important; margin: 0 !important; }}
+"""
+
+LINK_BUTTON_CSS = f"""
+.bk-btn {{ background: transparent !important; border: none !important; box-shadow: none !important; color: {ACCENT} !important;
+    text-decoration: underline !important; font-size: 12px !important; padding: 0 2px !important; min-height: 20px !important; font-weight: 500 !important; }}
+.bk-btn:hover {{ color: #142840 !important; }}
+"""
+
 _STAR_BASE = f"""
 :host {{ display: inline-block; }}
 .bk-btn {{
@@ -90,14 +120,19 @@ __all__ = [
     "ACCENT",
     "BUTTON_BORDER",
     "BUTTON_HEIGHT",
+    "CARD_HEIGHT_PX",
     "GOLD",
     "GOLD_FILL",
     "GRID",
     "ICON_MIN",
+    "LINK_BUTTON_CSS",
     "SEGMENTED_CSS",
     "STAR_CSS",
     "STAR_IN_CSS",
     "STAR_LABEL_ADD",
     "STAR_LABEL_IN",
     "TAB_BAR_CSS",
+    "TOOLBAR_BUTTON_CSS",
+    "TOOLBAR_CHECK_CSS",
+    "TOOLBAR_FIELD_CSS",
 ]
