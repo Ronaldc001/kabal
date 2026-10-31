@@ -307,7 +307,7 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
         and sb["x"] + sb["width"] <= eb["x"] + 1
         and sb["x"] + sb["width"] <= cb["x"] + cb["width"]
     )
-    assert star.inner_text().strip() == "☆"
+    assert star.inner_text().strip().startswith("☆ Add to dashboard")
 
     star.click()
     page.wait_for_selector(".kabal-add-dash-dialog", state="visible")
@@ -352,7 +352,7 @@ def test_visual_star_dialog_dashboard_and_edit_round_trip(page: Page, empty_serv
     page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
-    assert _star(page, "Voltage profile").inner_text().strip() == "★"
+    assert _star(page, "Voltage profile").inner_text().strip().startswith("★ In dashboard")
 
 
 def test_visual_compare_cards_and_one_plot_have_a_star(page: Page, empty_server: str) -> None:

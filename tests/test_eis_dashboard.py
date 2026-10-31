@@ -15,6 +15,7 @@ from kabal.ui import figure_cache, panel_render, spec_capture
 from kabal.ui.add_to_dashboard import DashboardHooks
 from kabal.ui.eis_render import select_spectra
 from kabal.ui.experiment_view import ExperimentView
+from kabal.ui.style import STAR_LABEL_IN
 from tests.evolution_fixtures import create_evolution_experiment
 
 
@@ -317,7 +318,7 @@ def test_add_the_eis_card_to_a_dashboard_and_see_it_there(app) -> None:
     (dash,) = store.list_dashboards()
     (panel,) = store.list_panels(dash.dashboard_id)
     assert panel.kind == "nyquist"
-    assert view._eis_star.widget.name == "★"  # the card now knows its recipe is in a dashboard
+    assert view._eis_star.widget.name == STAR_LABEL_IN  # the card now knows its recipe is in a dashboard
     app.mode_switch.value = "Dashboard"
     card = app.dashboard_view.cards[panel.panel_id]
     assert card.plot.visible and card.plot.object is not None

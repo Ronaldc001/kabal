@@ -326,7 +326,7 @@ def test_visual_a2_a3_star_in_expanded_view_and_edit_opens_the_expanded_view(pag
     page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
     visual_wait.idle(page)
     star = page.locator(".kabal-expanded-side-panel .kabal-star-btn button").first
-    assert star.is_visible() and star.inner_text().strip() == "☆"
+    assert star.is_visible() and star.inner_text().strip().startswith("☆ Add to dashboard")
     page.screenshot(path=str(ARTIFACTS / "a2_expanded_star.png"))
     star.click()
     page.wait_for_selector(".kabal-add-dash-dialog", state="visible")

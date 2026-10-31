@@ -33,6 +33,7 @@ from kabal.ui.dashboard_combo import (  # noqa: F401  (re-exported: the helpers 
 )
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
 from kabal.ui.spec_capture import SpecCaptureError
+from kabal.ui.style import STAR_CSS, STAR_IN_CSS, STAR_LABEL_ADD, STAR_LABEL_IN
 
 logger = logging.getLogger(__name__)
 
@@ -59,29 +60,30 @@ class EditHooks:
 
 
 class StarButton:
-    """``☆`` / ``★`` button of a plot card. ``factory`` captures the spec; ``hooks`` is read at click time (set by the app)."""
+    """The ONE dashboard button of the app: ``☆ Add to dashboard``, and ``★ In dashboard`` (gold icon and border) once a panel with the same
+    recipe is in a dashboard (docs/ui_style.md). ``factory`` captures the spec; ``hooks`` is read at click time (set by the app)."""
 
     def __init__(self, factory: SpecFactory, hooks: Callable[[], DashboardHooks | None]) -> None:
         self._factory = factory
         self._hooks = hooks
         self.widget = pn.widgets.Button(
-            name="☆",
+            name=STAR_LABEL_ADD,
             button_type="default",
-            width=34,
             css_classes=["kabal-star-btn"],
             description="Add to dashboard",
-            styles={
-                "font-size": "16px",
-                "color": "#1f3a5f",
-                "background": "transparent",
-                "border": "none",
-                "cursor": "pointer",
-                "padding": "0 6px",
-            },
+            stylesheets=[STAR_CSS],
             align="center",
             margin=0,
         )
         self.widget.on_click(self._clicked)
+
+    def _show(self, in_dashboard: bool, description: str) -> None:
+        label = STAR_LABEL_IN if in_dashboard else STAR_LABEL_ADD
+        if self.widget.name != label:
+            self.widget.name = label
+            self.widget.stylesheets = [STAR_IN_CSS if in_dashboard else STAR_CSS]
+            self.widget.css_classes = ["kabal-star-btn", "kabal-star-in"] if in_dashboard else ["kabal-star-btn"]
+        self.widget.description = description
 
     def _clicked(self, _event: Any) -> None:
         hooks = self._hooks()
@@ -101,8 +103,7 @@ class StarButton:
             spec = self._factory(False)
         except SpecCaptureError as exc:
             self.widget.disabled = True
-            self.widget.name = "☆"
-            self.widget.description = str(exc)
+            self._show(False, str(exc))
             return
         except Exception:
             logger.exception("Could not capture the plot for the dashboard star")
@@ -110,9 +111,9 @@ class StarButton:
             return
         self.widget.disabled = False
         names = hooks.names_with(spec)
-        self.widget.name = "★" if names else "☆"
-        self.widget.description = (
-            ("In dashboard: " + ", ".join(names) + " — click to add it again") if names else "Add to dashboard"
+        self._show(
+            bool(names),
+            ("In dashboard: " + ", ".join(names) + " — click to add it again") if names else "Add to dashboard",
         )
 
 

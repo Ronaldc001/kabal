@@ -14,6 +14,7 @@ from kabal.storage.dashboards import DashboardStore
 from kabal.storage.database import ProjectDatabase
 from kabal.ui import figure_cache
 from kabal.ui.app import KabalApp
+from kabal.ui.style import STAR_LABEL_ADD, STAR_LABEL_IN
 from tests.evolution_fixtures import create_evolution_experiment
 
 IDS = ["EXP-A", "EXP-B"]
@@ -66,7 +67,7 @@ def test_experiment_cards_have_a_star_each_and_it_is_enabled_with_an_open_experi
     view = app.experiment_view
     assert len(_stars(view)) == 4 and app.experiment_view.active_experiment_id == "EXP-A"
     view.refresh()
-    assert [s.widget.name for s in _stars(view)] == ["☆"] * 4
+    assert [s.widget.name for s in _stars(view)] == [STAR_LABEL_ADD] * 4
     assert all(not s.widget.disabled and s.widget.description == "Add to dashboard" for s in _stars(view))
 
 
@@ -152,15 +153,15 @@ def test_the_star_turns_into_a_filled_star_and_lists_the_dashboard(app: KabalApp
     _type(dialog, "Board")
     dialog.add_btn.clicks += 1
     stars = _stars(app.experiment_view)
-    assert stars[0].widget.name == "★" and "Board" in stars[0].widget.description
-    assert [s.widget.name for s in stars[1:]] == ["☆"] * 3  # only the profile card's recipe is in a dashboard
+    assert stars[0].widget.name == STAR_LABEL_IN and "Board" in stars[0].widget.description
+    assert [s.widget.name for s in stars[1:]] == [STAR_LABEL_ADD] * 3  # only the profile card's recipe is in a dashboard
     # a different option of the same plot is a different recipe
     app.experiment_view.show_grid = True
     app.experiment_view.refresh_stars()
-    assert stars[0].widget.name == "☆"
+    assert stars[0].widget.name == STAR_LABEL_ADD
     app.experiment_view.show_grid = False
     app.experiment_view.refresh_stars()
-    assert stars[0].widget.name == "★"
+    assert stars[0].widget.name == STAR_LABEL_IN
 
 
 def test_adding_to_an_existing_dashboard_with_its_columns_and_sizes(app: KabalApp) -> None:
@@ -422,7 +423,7 @@ def test_expanded_view_has_its_own_star_for_the_expanded_plot(app: KabalApp) -> 
     star = view._expanded_star
     assert star in view._star_buttons and star not in _stars(view)
     view.expand_plot_for_edit("dqdv")
-    assert view.expanded_plot_key == "dqdv" and not star.widget.disabled and star.widget.name == "☆"
+    assert view.expanded_plot_key == "dqdv" and not star.widget.disabled and star.widget.name == STAR_LABEL_ADD
     assert view.to_plot_spec(view._expanded_spec_kind()).kind == "dqdv"
     dialog = _open_dialog_from_experiment_star(
         app, 0
