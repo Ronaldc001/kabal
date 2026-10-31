@@ -410,6 +410,8 @@ class XrdStore:
             )
         )
         scan = self.require_scan(scan_id)
+        if vals.get("composition"):
+            self.catalog.learn_composition(vals["composition"])  # typed or assigned by the user
         for key, field_name in (("batch", "batch"), ("composition", "composition")):
             token = (scan.meta.get("filename_tokens") or {}).get(key)
             if vals.get(field_name) and isinstance(token, dict) and not token.get("confirmed", True):
@@ -435,6 +437,8 @@ class XrdStore:
                 [json.dumps(meta, default=str), _now(), scan_id],
             )
         )
+        if scan.composition:
+            self.catalog.learn_composition(scan.composition)  # confirmed: its unknown parts are recognised next time
         if scan.potential_source == "filename":
             return self.update_scan(scan_id, potential_source="user")
         return self.require_scan(scan_id)

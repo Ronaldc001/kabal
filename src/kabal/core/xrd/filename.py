@@ -22,11 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from kabal.core.filename_tokens import (
-    composition_key,
     is_cycle_token,
     parse_c_rate,
-    parse_composition,
     parse_cycle,
+    parse_material,
     parse_state,
 )
 
@@ -46,6 +45,7 @@ class XrdFilenameTokens:
     potential_V: float | None = None
     potential_token: str | None = None
     composition: str | None = None
+    description: str = ""  # free words in front of the composition (stored as the scan's notes)
     state: str | None = None  # charged | discharged | pristine
     cycle: int | None = None  # None = not in the name (the default cycle is 1)
     c_rate: float | None = None
@@ -93,17 +93,22 @@ def parse_xrd_filename(filename: str) -> XrdFilenameTokens:
             when = None
     pot = parse_potential_token(stem)
     rate = parse_c_rate(stem)
+    material = parse_material(stem)
     return XrdFilenameTokens(
         batch, cell, when, pot[0] if pot else None, pot[1] if pot else None,
-        composition=parse_composition(stem), state=parse_state(stem), cycle=parse_cycle(stem), c_rate=rate[0] if rate else None,
+        composition=material.composition or None, description=material.description, state=parse_state(stem), cycle=parse_cycle(stem),
+        c_rate=rate[0] if rate else None,
     )  # fmt: skip
+
+
+_BATCH_SEPARATORS = re.compile(r"[-_\s]+")
 
 
 def batch_key(name: str | None) -> str:
     """The key two spellings of one batch share: case-insensitive, ``-`` / ``_`` / spaces ignored.
 
     ``V2S3LI2S-1-1M``, ``V2S3-LI2S_1-1M`` and ``V2S3-Li2S_1-1M`` all give ``v2s3li2s11m``."""
-    return composition_key(name)
+    return _BATCH_SEPARATORS.sub("", (name or "").casefold())
 
 
 def match_batch(name: str, existing: Iterable[str]) -> str | None:

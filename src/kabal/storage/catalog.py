@@ -104,6 +104,56 @@ class CatalogManager:
             self._lock = threading.RLock()
             self._main_thread = threading.current_thread()
         self._timeseries_cache: dict[str, pd.DataFrame] = {}
+        try:
+            self.load_composition_terms()
+        except Exception:  # a connection without the schema yet (created before migration): the defaults stay
+            logger.debug("Composition dictionary not loaded", exc_info=True)
+
+    # ------------------------------------------------------------------------------------- composition dictionary (Phase 11g.5)
+
+    COMPOSITION_TERMS_KEY = "composition_terms"
+
+    def composition_terms(self) -> list[str]:
+        """The project's composition dictionary: the default abbreviations (LFP, NMC, ...) until the user edits it, plus learned terms."""
+        from kabal.core.filename_tokens import DEFAULT_TERMS
+
+        raw = self.get_meta(self.COMPOSITION_TERMS_KEY)
+        if not raw:
+            return list(DEFAULT_TERMS)
+        try:
+            terms = json.loads(raw)
+        except ValueError:
+            logger.warning("The composition dictionary of this project is unreadable; the defaults are used")
+            return list(DEFAULT_TERMS)
+        return [str(t) for t in terms if str(t).strip()] if isinstance(terms, list) else list(DEFAULT_TERMS)
+
+    def load_composition_terms(self) -> None:
+        """Make the parser use this project's dictionary (``core.filename_tokens.set_known_terms``)."""
+        from kabal.core.filename_tokens import set_known_terms
+
+        set_known_terms(self.composition_terms())
+
+    def set_composition_terms(self, terms: list[str]) -> list[str]:
+        """Replace the dictionary (the user edited it); duplicates that differ only in case are dropped. Returns the stored list."""
+        seen: dict[str, str] = {}
+        for t in terms:
+            t = " ".join(str(t).split())
+            if t:
+                seen.setdefault(t.casefold(), t)
+        stored = sorted(seen.values(), key=str.casefold)
+        self.set_meta(self.COMPOSITION_TERMS_KEY, json.dumps(stored))
+        self.load_composition_terms()
+        return stored
+
+    def learn_composition(self, composition: str | None) -> list[str]:
+        """The user confirmed or typed ``composition``: its parts the parser does not know yet join the dictionary. Returns the new terms."""
+        from kabal.core.filename_tokens import learn_terms
+
+        new = learn_terms(composition)
+        if new:
+            self.set_composition_terms([*self.composition_terms(), *new])
+            logger.info("Composition dictionary learned: %s", ", ".join(new))
+        return new
 
     def clear_timeseries_cache(self, dataset_id: str | None = None) -> None:
         """Clear cached timeseries dataframes. If dataset_id is None, clears all."""
@@ -800,6 +850,8 @@ class CatalogManager:
             f"UPDATE experiments SET {', '.join(set_clauses)} WHERE experiment_id = ?",
             values,
         )
+        if kwargs.get("composition") and kwargs.get("composition_confirmed"):
+            self.learn_composition(kwargs["composition"])  # confirmed or typed by the user: its unknown parts are recognised next time
 
         # Requirement 4: Recompute stored c_rate values when active mass or capacities change
         if any(k in kwargs for k in ["active_mass_g", "theoretical_capacity_mAh_g", "nominal_capacity_mAh"]):

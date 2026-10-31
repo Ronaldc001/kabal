@@ -491,8 +491,8 @@ def test_the_import_dialog_recognises_xrd_by_content_and_shows_filename_values_a
     # tokens: batch, cell, potential (p decimal); amber until confirmed
     assert (a.batch_input.value, a.cell_input.value, a.pot_input.value) == ("B22", "XCL08", 2.4)
     assert not a.confirm_chk.value and a.pot_input.stylesheets and "#fef3c7" in a.pot_input.stylesheets[0]
-    # nothing but free text in that name: it is read as the composition ("plain"), amber; no potential, so that field is not amber
-    assert b.composition_input.value == "plain" and not b.confirm_chk.value and not b.pot_input.stylesheets
+    # no material in that name: the composition is empty and amber ("not detected", the user types it); no potential, so that field is not amber
+    assert b.composition_input.value == "" and "not detected" in b.composition_input.placeholder and not b.pot_input.stylesheets
     assert b.composition_input.stylesheets and "#fef3c7" in b.composition_input.stylesheets[0]
     a.confirm_chk.value = True
     assert not a.pot_input.stylesheets
@@ -744,18 +744,18 @@ def test_import_reads_composition_state_cycle_amber_and_never_the_batch_from_the
     dlg.open_for_files([p, q])
     it, other = dlg.xrd.items
     assert (it.batch_input.value, it.composition_input.value, it.state_select.value, it.cycle_input.value) == (
-        "B21", "V2S3Li2S_1-1M", "discharged", 2
+        "B21", "1-1M V2S3-Li2S", "discharged", 2
     )
     assert it.pot_input.value == -0.13
     for wd in (it.composition_input, it.state_select, it.cycle_input):
         assert wd.stylesheets and "#fef3c7" in wd.stylesheets[0]  # amber until confirmed
-    assert other.batch_input.value == "" and other.composition_input.value == "V2S3Li2S_1-1M"  # the first spelling is reused
+    assert other.batch_input.value == "" and other.composition_input.value == "1-1M V2S3-Li2S"  # the first spelling is reused
     assert "B&lt;number&gt;" in _texts(dlg.xrd.card()) or "B<number>" in _texts(dlg.xrd.card())  # the convention is in the help text
     dlg.xrd.radiation.value = "Cu Kα"
     ids, errors, _notes = dlg.xrd.ingest()
     assert not errors and len(ids) == 2
     st = XrdStore(app.catalog)
     scan = st.require_scan(ids[0])
-    assert (scan.batch, scan.composition, scan.cycle, scan.meta["state"]) == ("B21", "V2S3Li2S_1-1M", 2, "discharged")
-    assert scan.unconfirmed_tokens["composition"] == "V2S3Li2S_1-1M" and scan.unconfirmed_tokens["state"] == "discharged"
+    assert (scan.batch, scan.composition, scan.cycle, scan.meta["state"]) == ("B21", "1-1M V2S3-Li2S", 2, "discharged")
+    assert scan.unconfirmed_tokens["composition"] == "1-1M V2S3-Li2S" and scan.unconfirmed_tokens["state"] == "discharged"
     assert st.require_scan(ids[1]).batch is None

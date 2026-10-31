@@ -112,9 +112,9 @@ def test_visual_step7_library_grouped_by_composition(page: Page, composition_ser
     page.locator(".kabal-group-by-select select").first.select_option(label="Composition")
     visual_wait.idle(page)
     text = _deep_text(page, ".kabal-data-panel")
-    groups = re.findall(r"Composition:\s*(\S+)\s*\((\d+)\)", text)
+    groups = re.findall(r"Composition:\s*([^()]+?)\s*\((\d+)\)", text)
     # the two spellings of V2S3Li2S_1-1M are one group; 1-3M, LPSCL and the experiments without a composition are others
-    assert sum(1 for g, _n in groups if g.upper().replace("-", "").replace("_", "").startswith("V2S3LI2S11M")) == 1, groups
-    assert any("1-3M" in g for g, _n in groups) and any(g == "LPSCL" for g, _n in groups), groups
+    assert sum(1 for g, _n in groups if g == "1-1M V2S3-Li2S") == 1, groups  # both spellings of the name, one canonical group
+    assert any("1-3M" in g for g, _n in groups) and any(g == "LPSCl" for g, _n in groups), groups
     assert "No composition" in text
     page.screenshot(path=str(ARTIFACTS / "step6_library_by_composition.png"))

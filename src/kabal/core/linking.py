@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from kabal.core.filename_tokens import parse_c_rate, parse_composition
+from kabal.core.filename_tokens import parse_c_rate, parse_material
 from kabal.core.model import (
     CAPACITY_COL,
     CURRENT_COL,
@@ -273,6 +273,7 @@ class ExperimentGroup:
     composition_source: str = "none"
     composition_confirmed: bool = False
     filename_c_rate: float | None = None
+    material_note: str = ""
     description: str = ""
     channel: int | str | None = None
     start_date: str | None = None
@@ -366,8 +367,10 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
             description = raw_segment.strip("_-")
 
     rate = parse_c_rate(user_stem)
+    material = parse_material(user_stem)
     return {
-        "composition": parse_composition(user_stem),
+        "composition": material.composition or None,
+        "material_note": material.description,  # free words in front of the composition (CTRL for): stored as the notes
         "c_rate": rate[0] if rate else None,
         "base_name": user_stem,
         "batch": batch,
@@ -853,6 +856,9 @@ def group_datasets_into_experiments(
         composition = next(
             (c for c in (extract_filename_metadata(m.metadata.source_filename).get("composition") for m in members) if c), None
         )
+        material_note = next(
+            (c for c in (extract_filename_metadata(m.metadata.source_filename).get("material_note") for m in members) if c), ""
+        )
         filename_c_rate = next(
             (c for c in (extract_filename_metadata(m.metadata.source_filename).get("c_rate") for m in members) if c), None
         )
@@ -1027,6 +1033,7 @@ def group_datasets_into_experiments(
             composition_source="filename" if composition else "none",
             composition_confirmed=False,
             filename_c_rate=filename_c_rate,
+            material_note=material_note,
             description=description,
             channel=channel,
             start_date=start_date_str,

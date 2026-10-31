@@ -725,7 +725,8 @@ class KabalApp:
             for k in (SCALE_REFERENCE, SCALE_LI)
         ]
         return [
-            "New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log", None, *scale_items,
+            "New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log", "Composition dictionary…", None,
+            *scale_items,
         ]  # fmt: skip
 
     def _set_project_scale(self, mode: str) -> None:
@@ -1851,6 +1852,37 @@ class KabalApp:
         if self.template is not None and hasattr(self.template, "open_modal"):
             self.template.open_modal()
 
+    def _show_composition_dictionary(self) -> None:
+        """Project ▾ Composition dictionary…: the abbreviations and learned terms the file-name parser recognises (one per line, editable)."""
+        if self.catalog is None:
+            self.notify_error("Open or create a project first.")
+            return
+        terms = self.catalog.composition_terms()
+        self.composition_terms_input = pn.widgets.TextAreaInput(
+            name="Known terms (one per line)", value="\n".join(terms), height=220, width=360, css_classes=["kabal-composition-terms"],
+        )
+        note = pn.pane.HTML(
+            "<div style='font-size:12px; color:#5b5e64; max-width:360px;'>Chemical formulas (V2S3, Li2S, Li6PS5Cl ...) are recognised from the element "
+            "symbols; this list adds abbreviations such as LFP or LPSCl. A composition you confirm or type teaches the parts it does not know yet.</div>",
+            margin=(0, 0, 8, 0),
+        )
+        save_btn = pn.widgets.Button(name="Save", button_type="primary", width=90, css_classes=["kabal-composition-terms-save"])
+        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90)
+
+        def _save(_e: Any) -> None:
+            stored = self.catalog.set_composition_terms(self.composition_terms_input.value.splitlines())
+            self._close_action_modal()
+            self.notify_success(f"Composition dictionary saved ({len(stored)} terms).")
+
+        save_btn.on_click(_save)
+        cancel_btn.on_click(lambda _e: self._close_action_modal())
+        self._action_modal.clear()
+        self._action_modal.extend([
+            pn.pane.HTML("<h3 style='margin:0 0 8px 0;'>Composition dictionary</h3>", margin=0), note, self.composition_terms_input,
+            pn.Row(cancel_btn, save_btn, margin=(8, 0, 0, 0), styles={"gap": "8px", "justify-content": "flex-end"}),
+        ])  # fmt: skip
+        self._open_action_modal()
+
     def _close_action_modal(self) -> None:
         """Dismiss the action dialog modal."""
         self._action_modal.clear()
@@ -2475,6 +2507,8 @@ class KabalApp:
                 self.compact_project()
             elif action == "Show Log":
                 self.show_log()
+            elif action == "Composition dictionary…":
+                self._show_composition_dictionary()
             elif action.endswith(tuple(f"Potential scale: {lbl}" for lbl in SCALE_LABELS.values())):
                 self._set_project_scale(next(k for k, lbl in SCALE_LABELS.items() if action.endswith(f"scale: {lbl}")))
 

@@ -92,15 +92,15 @@ def test_reread_fills_composition_state_and_cycle_of_existing_scans_amber_and_ne
         st._con.execute("UPDATE xrd_scans SET source_filename = name WHERE scan_id = ?", [s.scan_id])
     changes = st.filename_changes([a.scan_id, b.scan_id, c.scan_id, keep.scan_id])
     by = {(ch.scan_id, ch.field): ch for ch in changes}
-    assert by[(a.scan_id, "composition")].proposed == "V2S3Li2S_1-1M"
-    assert by[(b.scan_id, "composition")].proposed == "V2S3Li2S_1-1M"  # the spelling of the first scan is reused
-    assert by[(c.scan_id, "composition")].proposed == "V2S3Li2S_1-3M"
+    assert by[(a.scan_id, "composition")].proposed == "1-1M V2S3-Li2S"
+    assert by[(b.scan_id, "composition")].proposed == "1-1M V2S3-Li2S"  # the spelling of the first scan is reused
+    assert by[(c.scan_id, "composition")].proposed == "1-3M V2S3-Li2S"
     assert by[(a.scan_id, "state")].proposed == "discharged" and by[(c.scan_id, "state")].proposed == "charged"
     assert by[(c.scan_id, "cycle")].proposed == 2 and (a.scan_id, "cycle") not in by
     assert by[(keep.scan_id, "composition")].locked  # typed by the user: unticked in the UI, never applied by default
     st.apply_filename_changes([ch for ch in changes if not ch.locked])
     a2 = st.require_scan(a.scan_id)
-    assert a2.composition == "V2S3Li2S_1-1M" and a2.meta["state"] == "discharged"
+    assert a2.composition == "1-1M V2S3-Li2S" and a2.meta["state"] == "discharged"
     assert {"composition", "state", "potential"} <= set(a2.unconfirmed_tokens)  # amber until confirmed
     assert st.require_scan(keep.scan_id).composition == "Mine"
     assert st.require_scan(c.scan_id).cycle == 2 and st.require_scan(a.scan_id).cycle == 1
@@ -120,9 +120,9 @@ def test_reread_fills_the_composition_of_existing_experiments_from_their_files(p
     assert cat.reread_experiment_name_tokens(["EXP-1", "EXP-2", "EXP-3"]) == 2
     e1, e2, e3 = (cat.get_experiment(i) for i in ("EXP-1", "EXP-2", "EXP-3"))
     assert (e1["composition"], e1["composition_source"], e1["composition_confirmed"], e1["filename_c_rate"]) == (
-        "1-3M_V2S3-Li2S", "filename", False, 0.05
+        "1-3M V2S3-Li2S", "filename", False, 0.05
     )
-    assert e2["composition"] == "V2S3-LI2S-1-8M" and e3["composition"] == "Typed"
+    assert e2["composition"] == "1-8M V2S3-Li2S" and e3["composition"] == "Typed"
     assert cat.reread_experiment_name_tokens(["EXP-1"]) == 0  # nothing new
 
 
@@ -189,9 +189,31 @@ def test_importing_a_real_cycling_file_stores_the_composition_from_its_name(tmp_
         exps = cat.search_experiments()
         assert len(exps) == 1
         e = exps[0]
-        assert e["composition"] == "CTRL_FOR_1-1M-V2S3-Li2S"
+        assert e["composition"] == "1-1M V2S3-Li2S"
         assert (e["composition_source"], bool(e["composition_confirmed"]), e["filename_c_rate"]) == ("filename", False, 0.05)
         assert e["batch"] == "B24" and e["cell_id"] == "XCL08"
-        assert cat.composition_names() == ["CTRL_FOR_1-1M-V2S3-Li2S"]
+        assert cat.composition_names() == ["1-1M V2S3-Li2S"]
     finally:
         db.close()
+
+
+def test_the_project_dictionary_is_stored_edited_and_learns_from_a_confirmed_composition(project) -> None:
+    from kabal.core.filename_tokens import DEFAULT_TERMS, parse_composition, set_known_terms
+
+    cat, st = project
+    try:
+        assert cat.composition_terms() == list(DEFAULT_TERMS)  # a new project starts with the defaults
+        assert parse_composition("2026_09_01_B22_LNMO_0p1C") is None
+        cat.create_experiment(experiment_id="EXP-1", name="a", batch="B22", cell_id="ZQ6")
+        cat.update_experiment("EXP-1", composition="1-1M LNMO-Li2S", composition_confirmed=True, composition_source="user")
+        assert "LNMO" in cat.composition_terms()  # learned from the confirmed composition
+        assert parse_composition("2026_09_01_B22_LNMO_0p1C") == "LNMO"
+        scan = st.add_scan(_scan("s", 28.4, 1))
+        st.update_scan(scan.scan_id, composition="SiC-graphite")  # typed by the user on a scan
+        assert "SiC" in cat.composition_terms() or "graphite" in cat.composition_terms()
+        stored = cat.set_composition_terms(["LFP", "lfp", " NMC ", ""])  # edited by the user: duplicates (case) dropped
+        assert stored == ["LFP", "NMC"] and parse_composition("2026_09_01_B22_LNMO_0p1C") is None
+        again = CatalogManager(cat._db)  # reopening the project loads its dictionary
+        assert again.composition_terms() == ["LFP", "NMC"]
+    finally:
+        set_known_terms(DEFAULT_TERMS)

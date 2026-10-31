@@ -647,3 +647,23 @@ Written during the run of 2026-10-31 from the user's brief. Statements about the
 | Tab widths | the four tabs share the width of the bar | easy targets, clear separation |
 | Global segmented style | changed for the whole app (filled accent active segment), not only the XRD card | "one segmented-control style" |
 | Axis default of Phase evolution | still Potential | existing panels and habits |
+
+## 11g.5 Generic composition parsing (review round 3, step 1)
+
+* `core/filename_tokens.parse_material(name) -> Material(composition, description)`. A **formula** is built only from element symbols (the 118 of the periodic
+  table) and contains a digit (`V2S3`, `TiS2`, `Li6PS5Cl`, `LiFePO4`; `LI2S` is read case-insensitively as `Li2S`; `RC`, `Cyc`, `CNF` and cell ids such as `XCL08` are
+  not formulas; a count never starts with 0). A **known term** comes from the project dictionary. A **composite** joins them with `-`; adjacent formulas written
+  without a dash are split where a known term ends or before Li / Na / K / Mg that follows a counted element when both parts are formulas (`V2S3Li2S` ->
+  `V2S3-Li2S`; `Li6PS5Cl`, `LiFePO4` stay whole). Optional **modifier**: a ratio `\d+(-\d+)+M?` or `only` (also glued: `TiS2only`). Written
+  `<ratio> <composite> [only]`: `1-1M V2S3-Li2S`, `TiS2 only`.
+* The search starts after the batch token (else after the date). Words in front of the composition are the **description** (`CTRL for`: an all-capital
+  word with a vowel is lower-cased, an acronym without one stays). The composition ends at a stop word (state, potential, C-rate, cycle token such as `C2`) or at
+  the first word that is not part of it (`V2S3-Mix` -> `V2S3`). Nothing found: empty composition, shown amber "not detected" (metadata editor, XRD import).
+* **Dictionary**: project-level, stored in `app_meta['composition_terms']` (JSON list), seeded with LFP, NMC, NCM, LCO, LTO, LPSCl, LGPS, LPS, editable in
+  Project ▾ **Composition dictionary…**, loaded when a project opens (`CatalogManager.load_composition_terms` -> `set_known_terms`). **Learning**: a composition the
+  user confirms or types (experiment metadata, Assign composition, scan properties, Confirm on a scan) adds its parts that are neither a ratio, `only`, a formula nor
+  a known term (`learn_terms`).
+* **Matching** (`composition_key`) uses the canonical form, so `V2S3Li2S_1-1M`, `V2S3-LI2S_1-1M` and `1-1M V2S3-Li2S` are one composition in the Library.
+* **Open (not done):** the description is not stored. The experiment's `description` field is the verbatim file-name segment that tells apart experiments of one batch
+  and cell (labels), and notes must start empty (Rule 2, `tests/test_navigation_rules.py`). Where should "CTRL for" go: a new field (schema v14), the
+  description replacing the verbatim segment, or the notes?

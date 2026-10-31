@@ -779,7 +779,8 @@ class MetadataEditor(param.Parameterized):
         comp_val = exp.get("composition") or ""
         comp_confirmed = bool(exp.get("composition_confirmed"))
         comp_amber = bool(comp_val) and not comp_confirmed and exp.get("composition_source") == "filename"
-        comp_status = "AMBER" if comp_amber else "NORMAL"
+        comp_missing = not comp_val  # nothing detected in the file name: amber "not detected" until the user types it
+        comp_status = "AMBER" if (comp_amber or comp_missing) else "NORMAL"
         try:
             comp_options = XrdStore(self.catalog).composition_names()
         except Exception:
@@ -838,7 +839,11 @@ class MetadataEditor(param.Parameterized):
         )
         comp_subtext = self._make_subtext(
             comp_status,
-            ("Read from the file name, unconfirmed" if comp_amber else "Electrolyte / material text, as written") + rate_note,
+            (
+                "Read from the file name, unconfirmed" if comp_amber
+                else "Not detected in the file name: type it (e.g. 1-1M V2S3-Li2S)" if comp_missing
+                else "Composition"
+            ) + rate_note,
         )
         comp_container = pn.Column(
             pn.Row(comp_input, comp_confirm_btn, sizing_mode="stretch_width"),

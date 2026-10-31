@@ -223,7 +223,7 @@ class XrdImportSection:
             name="Potential E (V)", value=t.potential_V, step=0.01, width=120, css_classes=["kabal-xrd-import-pot"], **w
         )
         it.composition_input = pn.widgets.AutocompleteInput(
-            name="Composition", value=t.composition or "", options=list(getattr(self, "_composition_names", [])), restrict=False,
+            name="Composition", value=t.composition or "", placeholder="not detected: type it", options=list(getattr(self, "_composition_names", [])), restrict=False,
             min_characters=1, case_sensitive=False, width=210, css_classes=["kabal-xrd-import-composition"], **w,
         )  # fmt: skip
         it.state_select = pn.widgets.Select(
@@ -254,10 +254,11 @@ class XrdImportSection:
             )
             if tok is not None
         ]
-
         def _paint(confirmed: bool) -> None:
             for wd in amber_inputs:
                 wd.stylesheets = [] if confirmed else [AMBER_CSS]
+            if t.composition is None:  # "not detected": amber until the user types a composition, whatever the Confirm box says
+                it.composition_input.stylesheets = [] if (it.composition_input.value or "").strip() else [AMBER_CSS]
             note.visible = not confirmed and it.has_tokens
 
         def _on_confirm(e: Any) -> None:
@@ -267,6 +268,7 @@ class XrdImportSection:
             if not it.confirm_chk.value:
                 it.confirm_chk.value = True  # typing a value is confirming it
             hint.object = self._auto_hint(it.batch_input.value.strip(), it.cell_input.value.strip())
+            _paint(bool(it.confirm_chk.value))
 
         it.confirm_chk.param.watch(_on_confirm, "value")
         for wd in (it.batch_input, it.cell_input, it.pot_input, it.composition_input, it.state_select, it.cycle_input):
