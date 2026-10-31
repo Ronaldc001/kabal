@@ -24,7 +24,7 @@ from kabal.ui.section_card import (  # noqa: F401  (re-exported)
     section_card,
     set_section_title,
 )
-from kabal.ui.style import TAB_BAR_CSS
+from kabal.ui.style import TAB_BAR_CSS, TOOLBAR_BUTTON_CSS, TOOLBAR_FIELD_CSS
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +88,8 @@ class WindowNavigator:
         self.data_range: tuple[float, float] = (0.0, 180.0)
         self.axis = "2theta"
         self.wavelength: float | None = None  # Kα1 in Å, needed for the d and Q axes
-        self.prev_btn = pn.widgets.Button(name="◀", width=36, margin=(0, 2), css_classes=["kabal-xrd-win-prev"])
-        self.next_btn = pn.widgets.Button(name="▶", width=36, margin=(0, 2), css_classes=["kabal-xrd-win-next"])
+        self.prev_btn = pn.widgets.Button(name="◀", width=36, height=32, margin=(0, 2), css_classes=["kabal-xrd-win-prev"], stylesheets=[TOOLBAR_BUTTON_CSS])
+        self.next_btn = pn.widgets.Button(name="▶", width=36, height=32, margin=(0, 2), css_classes=["kabal-xrd-win-next"], stylesheets=[TOOLBAR_BUTTON_CSS])
         self.width_input = pn.widgets.FloatInput(
             name="Window width (°2θ)",
             value=width,
@@ -97,13 +97,14 @@ class WindowNavigator:
             end=180.0,
             step=1.0,
             width=78,
+            height=32,
             margin=(0, 4),
             css_classes=["kabal-xrd-win-width"],
-            stylesheets=[HIDE_FIELD_LABEL_CSS],  # the group label "Window" names it; the unit and the range are in the tooltip
+            stylesheets=[TOOLBAR_FIELD_CSS],  # the group label "Window" names it; the unit and the range are in the tooltip
         )
-        self.full_btn = pn.widgets.Button(name="Full", width=52, margin=(0, 2), css_classes=["kabal-xrd-win-full"])
+        self.full_btn = pn.widgets.Button(name="Full", width=52, height=32, margin=(0, 2), css_classes=["kabal-xrd-win-full"], stylesheets=[TOOLBAR_BUTTON_CSS])
         self.full_btn.description = "Show the whole pattern"
-        self.label = pn.pane.HTML("", margin=(0, 4, 0, 0), css_classes=["kabal-xrd-win-label"])
+        self.label = pn.pane.HTML("", margin=(0, 4, 0, 0), height=32, css_classes=["kabal-xrd-win-label"])
         self.prev_btn.on_click(lambda _e: self._step(-1))
         self.next_btn.on_click(lambda _e: self._step(+1))
         self.full_btn.on_click(lambda _e: self._set(None, notify=True))
@@ -277,7 +278,7 @@ class WindowNavigator:
         tip = f"Window width ({AXIS_UNITS[self.axis]}). Showing {text}; full range of the data {full}. ◀ ▶ step by one width."
         self.width_input.description = tip
         # the toolbar shows this pane as the group label "Window"; the range is in its tooltip (not as text beside the buttons)
-        self.label.object = f"<span title='{html.escape(tip, quote=True)}' style='font-size:12px; font-weight:600; color:#5b5e64; cursor:help;'>Window</span>"
+        self.label.object = f"<span title='{html.escape(tip, quote=True)}' style='font-size:14px; font-weight:400; color:#5b5e64; line-height:32px; cursor:help;'>Window</span>"
 
 
 #: Hides the field label of a widget whose name a group label already says (the name stays on the widget for assistive tools and tests).

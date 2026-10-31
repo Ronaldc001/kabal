@@ -165,3 +165,32 @@ def test_visual_star_turns_gold_only_when_the_plot_is_in_a_dashboard(page: Page,
     assert btn.evaluate("e => parseFloat(getComputedStyle(e, '::first-letter').fontSize)") >= 16  # icon size
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "step6_star_in_dashboard.png"))
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1903, 960)], ids=["1280", "1903"])
+def test_visual_toolbar_controls_share_one_height_and_are_centered(page: Page, card_server: str, size: tuple[int, int]) -> None:
+    """One control height (32 px) for dropdowns, inputs, buttons and the segmented control; checkboxes and group labels centered on the control
+    line; separators as tall as the controls. Screenshots: ``test-artifacts/r2_toolbar_<width>.png``."""
+    _open_workspace(page, card_server, size)
+    rows = page.locator(
+        ".kabal-xrd-toolbar select, .kabal-xrd-toolbar input[type=number], .kabal-xrd-toolbar .kabal-xrd-win-prev button, "
+        ".kabal-xrd-toolbar .kabal-xrd-win-next button, .kabal-xrd-toolbar .kabal-xrd-win-full button, .kabal-xrd-toolbar .kabal-xrd-pattern-view button, "
+        ".kabal-xrd-toolbar .kabal-xrd-export-pattern button"
+    ).evaluate_all("els => els.map(e => { const r = e.getBoundingClientRect(); return [e.tagName + '.' + (e.className || '').toString().split(' ')[0], r.height, r.y + r.height / 2]; })")
+    assert rows, "no toolbar controls found"
+    for name, h, _cy in rows:
+        assert abs(h - 32) <= 1.5, (name, h, rows)
+    # on every line of the toolbar the controls, checkbox boxes, labels and dividers share one centre line
+    items = page.locator(
+        ".kabal-xrd-toolbar select, .kabal-xrd-toolbar .kabal-xrd-logy input, .kabal-xrd-toolbar .kabal-xrd-grid input, "
+        ".kabal-xrd-toolbar .kabal-xrd-win-prev button, .kabal-xrd-toolbar .kabal-xrd-win-label span, .kabal-xrd-toolbar .kabal-xrd-tb-divider div"
+    ).evaluate_all("els => els.map(e => { const r = e.getBoundingClientRect(); return [e.tagName, Math.round(r.height), r.y + r.height / 2]; })")
+    first_line = [it for it in items if abs(it[2] - items[0][2]) < 20]  # the controls of the first toolbar line
+    assert len(first_line) >= 5, items
+    centres = [c for _t, _h, c in first_line]
+    assert max(centres) - min(centres) <= 2.0, first_line
+    dividers = [it for it in first_line if it[0] == "DIV"]
+    assert dividers and all(abs(h - 32) <= 1.5 for _t, h, _c in dividers), dividers
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / f"r2_toolbar_{size[0]}.png"))
+

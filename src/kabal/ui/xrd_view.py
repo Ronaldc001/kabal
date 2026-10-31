@@ -37,10 +37,9 @@ from kabal.ui import debounce
 from kabal.ui import xrd_plots as xp
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
-from kabal.ui.style import GRID, SEGMENTED_CSS
+from kabal.ui.style import GRID, SEGMENTED_CSS, TOOLBAR_BUTTON_CSS, TOOLBAR_CHECK_CSS, TOOLBAR_FIELD_CSS
 from kabal.ui.xrd_widgets import (
     AXIS_OPTIONS,
-    HIDE_FIELD_LABEL_CSS,
     ProcessingControls,
     TabBar,
     WindowNavigator,
@@ -270,17 +269,18 @@ class XrdScanView:
             options=AXIS_OPTIONS,
             value="2theta",
             width=104,
+            height=32,
             margin=(0, 4),
             css_classes=["kabal-xrd-axis"],
-            stylesheets=[HIDE_FIELD_LABEL_CSS],  # the group label "View" names it
+            stylesheets=[TOOLBAR_FIELD_CSS],  # also hides the widget label: the group label "View" names it
         )
         self.axis_sel.description = "x axis: 2θ, or d / Q when the wavelength is known"
-        self.log_y = pn.widgets.Checkbox(name="log y", value=False, margin=(0, 4), css_classes=["kabal-xrd-logy"])
-        self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=(0, 4), css_classes=["kabal-xrd-grid"])
+        self.log_y = pn.widgets.Checkbox(name="log y", value=False, height=32, margin=(0, 4), css_classes=["kabal-xrd-logy"], stylesheets=[TOOLBAR_CHECK_CSS])
+        self.grid = pn.widgets.Checkbox(name="grid", value=False, height=32, margin=(0, 4), css_classes=["kabal-xrd-grid"], stylesheets=[TOOLBAR_CHECK_CSS])
         self.navigator = WindowNavigator(self._on_window_changed)
         self.export_pattern = pn.widgets.FileDownload(
-            callback=self._pattern_csv, filename="xrd_pattern.csv", label="Export CSV", button_type="default", width=110,
-            margin=(0, 0, 0, 4), css_classes=["kabal-xrd-export-pattern"], styles={"margin-left": "auto"},
+            callback=self._pattern_csv, filename="xrd_pattern.csv", label="Export CSV", button_type="default", width=110, height=32,
+            margin=(0, 0, 0, 4), css_classes=["kabal-xrd-export-pattern"], styles={"margin-left": "auto"}, stylesheets=[TOOLBAR_BUTTON_CSS],
         )  # fmt: skip
         self.export_pattern.description = "Export the pattern shown (Processed pattern selected) as CSV; the peak table is exported from the Peaks tab"
         self.star = StarButton(self._star_spec, self.ctx.get_hooks)
@@ -297,9 +297,10 @@ class XrdScanView:
             options={ACTIVE_LABEL: ACTIVE},
             value=ACTIVE,
             width=190,
+            height=32,
             margin=(0, 4),
             css_classes=["kabal-xrd-version-select"],
-            stylesheets=[HIDE_FIELD_LABEL_CSS],  # the group label "Processed" names it
+            stylesheets=[TOOLBAR_FIELD_CSS],  # also hides the widget label: the group label "Processed" names it
         )
         self.version_sel.description = "Processed pattern: the active processing or a saved version (used by Pattern, Peaks, Phases and the dashboard)"
         self.version_sel.param.watch(self._version_changed, "value")
@@ -462,14 +463,14 @@ class XrdScanView:
     def _group(self, label: str | pn.pane.HTML, *objects: Any, css: str) -> pn.Row:
         """One group of the toolbar: a small muted label on the left (or a ready label pane), the controls after it, all on one line."""
         tag = label if not isinstance(label, str) else pn.pane.HTML(
-            f"<span style='font-size:12px; font-weight:600; color:#5b5e64;'>{html.escape(label)}</span>", margin=(0, 4, 0, 0)
+            f"<span style='font-size:14px; font-weight:400; color:#5b5e64; line-height:32px;'>{html.escape(label)}</span>", margin=(0, 4, 0, 0), height=32
         )  # fmt: skip
         return pn.Row(tag, *objects, margin=0, css_classes=[css], styles={"align-items": "center", "flex-wrap": "nowrap", "gap": "4px"})
 
     @staticmethod
     def _divider() -> pn.pane.HTML:
         return pn.pane.HTML(
-            "<div style='width:1px; height:24px; background:#d6d3cc;'></div>", margin=(0, GRID, 0, GRID), css_classes=["kabal-xrd-tb-divider"]
+            "<div style='width:1px; height:32px; background:#d6d3cc;'></div>", margin=(0, GRID, 0, GRID), height=32, css_classes=["kabal-xrd-tb-divider"]
         )
 
     def _build_toolbar(self) -> None:
@@ -495,11 +496,11 @@ class XrdScanView:
 
     def _build_pattern_tab(self) -> None:
         self.pat_view = pn.widgets.RadioButtonGroup(
-            name="Show", options=PATTERN_VIEWS, value="processed", button_type="default", margin=(0, 4), css_classes=["kabal-xrd-pattern-view"],
+            name="Show", options=PATTERN_VIEWS, value="processed", button_type="default", height=32, margin=(0, 4), css_classes=["kabal-xrd-pattern-view"],
             stylesheets=[SEGMENTED_CSS],
         )  # fmt: skip
         self.show_peaks = pn.widgets.Checkbox(
-            name="Mark peaks", value=False, margin=(0, 4), css_classes=["kabal-xrd-showpeaks"]
+            name="Mark peaks", value=False, height=32, margin=(0, 4), css_classes=["kabal-xrd-showpeaks"], stylesheets=[TOOLBAR_CHECK_CSS]
         )
         for wd in (self.pat_view, self.show_peaks):
             wd.param.watch(self._display_changed, "value")
