@@ -778,39 +778,39 @@ def _set_field(page: Page, selector: str, value: str) -> None:
 
 
 def test_visual_b_dqdv_fields_in_experiment_card_expanded_view_and_compare(page: Page, server_empty: str) -> None:
+    """Round 2: the dQ/dV fields live in the expanded view only; the card shows them in its muted "Active: ..." line and follows every change."""
     _open_app(page, server_empty)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
     visual_wait.idle(page)
     ARTIFACTS.mkdir(exist_ok=True)
     card = ".kabal-plot-card:has-text('dQ/dV')"
-    for cls in ("kabal-dqdv-delta", "kabal-dqdv-window", "kabal-dqdv-order"):
-        expect(page.locator(f"{card} .kabal-dqdv-card-fields .{cls} input").first).to_be_visible()
-    assert page.locator(f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta input").first.input_value() == "1"
+    assert page.locator(f"{card} .kabal-dqdv-card-fields input").count() == 0 or not any(
+        loc.is_visible() for loc in page.locator(f"{card} .kabal-dqdv-card-fields input").all()
+    )  # no fields on the card
+    assert "Active: ΔV 1 mV" in _deep_text(page, card)
     before = _dqdv_points(page, card)
     page.screenshot(path=str(ARTIFACTS / "b_dqdv_fields_card.png"))
 
-    # edit the step on the card: the plot is redrawn on the 2 mV grid
-    _set_field(page, f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta", "2")
-    for _ in range(50):
-        if _dqdv_points(page, card) < before:
-            break
-        page.wait_for_timeout(200)
-    assert _dqdv_points(page, card) < before, "the plot was not redrawn on the coarser grid"
-
-    # the expanded view shows the same numbers and edits them too
+    # the expanded view edits them; the card is redrawn and its Active line follows
     page.locator(f"{card} .kabal-expand-btn button").first.click()
     page.wait_for_selector(".kabal-fullscreen-overlay", state="visible", timeout=15000)
     visual_wait.idle(page)
     expect(page.locator(".kabal-dqdv-expanded-fields .kabal-dqdv-delta input").first).to_be_visible()
-    assert page.locator(".kabal-dqdv-expanded-fields .kabal-dqdv-delta input").first.input_value() == "2"
-    page.screenshot(path=str(ARTIFACTS / "b_dqdv_fields_expanded.png"))
+    assert page.locator(".kabal-dqdv-expanded-fields .kabal-dqdv-delta input").first.input_value() == "1"
+    _set_field(page, ".kabal-dqdv-expanded-fields .kabal-dqdv-delta", "2")
     _set_field(page, ".kabal-dqdv-expanded-fields .kabal-dqdv-window", "20")
+    page.screenshot(path=str(ARTIFACTS / "b_dqdv_fields_expanded.png"))
     page.locator(".kabal-expanded-close-btn button").first.click()
     page.wait_for_selector(".kabal-fullscreen-overlay", state="hidden", timeout=15000)
     visual_wait.idle(page)
-    assert page.locator(f"{card} .kabal-dqdv-card-fields .kabal-dqdv-window input").first.input_value() == "20"
+    for _ in range(50):
+        if _dqdv_points(page, card) < before:
+            break
+        page.wait_for_timeout(200)
+    assert _dqdv_points(page, card) < before, "the card was not redrawn on the coarser grid"
+    assert "ΔV 2 mV" in _deep_text(page, card) and "SG 20/" in _deep_text(page, card)
 
-    # Compare shows the same step and window, and a refused value is reported
+    # Compare shows the same step and window
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
     visual_wait.idle(page)
     page.locator(".kabal-exp-row input[type='checkbox']").nth(0).check()
@@ -830,15 +830,11 @@ def test_visual_b_dqdv_fields_in_experiment_card_expanded_view_and_compare(page:
             break
         page.wait_for_timeout(200)
     assert _dqdv_points(page, ".kabal-one-plot") > before, "Compare was not redrawn on the finer grid"
-    # and the Experiment card follows
+    # a value outside 0.5-10 mV is not applied (the input refuses it): the value in force stays
+    _set_field(page, f"{side} .kabal-dqdv-delta", "50")
+    page.wait_for_timeout(500)
+    # and the Experiment card follows the value in force
     page.locator(".kabal-mode-switcher button:has-text('Experiment')").first.click()
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-plot-card .js-plotly-plot", timeout=15000)
-    assert page.locator(f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta input").first.input_value() == "1"
-    # a value outside 0.5-10 mV is not applied (the input refuses it): the other views keep the value in force
-    _set_field(page, f"{card} .kabal-dqdv-card-fields .kabal-dqdv-delta", "50")
-    page.wait_for_timeout(500)
-    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
-    visual_wait.idle(page)
-    page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
-    assert page.locator(f"{side} .kabal-dqdv-delta input").first.input_value() == "1"
+    assert "Active: ΔV 1 mV" in _deep_text(page, card)
