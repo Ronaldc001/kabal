@@ -1182,8 +1182,9 @@ def test_visual_smoke_busy_sequence_select_units_compare(page: Page, app_server:
         expect(page.locator(".kabal-exp-summary-card").first).to_contain_text("Missing mass")
         # The requirements banner indicates active mass is missing
         expect(page.locator(".kabal-exp-main-container").first).to_contain_text("Active mass")
-        # Plots are blocked (no plotly plot is visible for ZQ3 in specific capacity mode)
-        expect(page.locator(".kabal-exp-main-container .js-plotly-plot").first).not_to_be_visible()
+        # Round 2: the plots are NOT blocked without active mass: they are drawn in mAh and a hint offers to add the mass
+        expect(page.locator(".kabal-exp-main-container .js-plotly-plot").first).to_be_visible()
+        expect(page.locator(".kabal-missing-mass-hint").first).to_contain_text("Add active mass to show mAh/g")
 
     run_and_assert_busy_step(_step3_action, _step3_verify, "3. Select Exp B (ZQ3)")
 
@@ -2503,15 +2504,10 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         expect(plot_loc).to_be_visible(timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-        # Verify square wrapper (1:1 aspect ratio) for Nyquist plot
+        # Round 2: the analysis cards have one height and the plot fills the card, so the Nyquist box is not square; the 1:1 scale of the axes
+        # (the real requirement) is checked on the physical screen just below
         wrapper_loc = page.locator(".kabal-eis-card .kabal-eis-wrapper").first
         expect(wrapper_loc).to_be_visible(timeout=5000)
-        wrapper_dims = wrapper_loc.evaluate(
-            "el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; }"
-        )
-        assert abs(wrapper_dims["w"] - wrapper_dims["h"]) <= 4.0, (
-            f"Nyquist wrapper not square: width={wrapper_dims['w']}px, height={wrapper_dims['h']}px"
-        )
 
         # Check Nyquist 1:1 aspect ratio on physical screen, axes start at 0, and NO trace point outside ranges
         aspect_info = plot_loc.evaluate(
