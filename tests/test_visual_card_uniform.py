@@ -143,7 +143,7 @@ def test_visual_card_headers_fit_on_one_line(page: Page, card_server: str, size:
     if narrow:
         assert max(star_widths) <= 34, star_widths  # icon only
         text = page.locator(".kabal-plot-card .kabal-star-btn button").first.inner_text().strip()
-        assert text.startswith("☆ Add to dashboard") or text.startswith("★ In dashboard"), text  # the words stay in the button (screen readers, tooltip)
+        assert text.startswith(("☆ Add to dashboard", "★ In dashboard")), text  # the words stay in the button (screen readers, tooltip)
     else:
         assert min(star_widths) > 100, star_widths  # "☆ Add to dashboard" with its text
     ARTIFACTS.mkdir(exist_ok=True)

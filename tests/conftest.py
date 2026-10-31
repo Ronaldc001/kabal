@@ -71,3 +71,61 @@ def fresh_section_cards(request: pytest.FixtureRequest, monkeypatch: pytest.Monk
         monkeypatch.setenv(section_card.FORCE_OPEN_ENV, "1")
     else:
         monkeypatch.delenv(section_card.FORCE_OPEN_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def visual_isolation(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Visual tests leave nothing behind (review round 3, step 4): after each test the Panel servers it started are stopped, the project database of
+    every KabalApp it created is closed, the figure cache is emptied and garbage is collected. The browser is the session browser of
+    pytest-playwright; its context and page are closed by pytest-playwright after each test.
+
+    ``KABAL_MEM_REPORT=<file.csv>`` records the memory at the start and the end of every visual test (``tests/visual_memory.py``);
+    ``KABAL_NO_LEAK_FIX=1`` turns the cleanup off (to measure the "before")."""
+    if request.node.get_closest_marker("visual") is None:
+        yield
+        return
+    import contextlib
+    import gc
+    import os
+
+    import panel as pn
+
+    from kabal.ui import app as app_mod
+    from kabal.ui import figure_cache
+    from tests import visual_memory
+
+    fix = os.environ.get("KABAL_NO_LEAK_FIX") != "1"
+    created: list = []
+    if fix:
+        original = app_mod.KabalApp.__init__
+
+        def tracking_init(self, *args, **kwargs):
+            created.append(self)
+            original(self, *args, **kwargs)
+
+        monkeypatch.setattr(app_mod.KabalApp, "__init__", tracking_init)
+    before = set(getattr(pn.state, "_servers", {}) or {})
+    visual_memory.record(request.node.nodeid, "start")
+    yield
+    if fix:
+        servers = getattr(pn.state, "_servers", {}) or {}
+        for key in [k for k in list(servers) if k not in before]:
+            entry = servers.get(key)
+            server = entry[0] if isinstance(entry, tuple) else entry
+            with contextlib.suppress(Exception):
+                server.stop()
+                if hasattr(server, "join"):
+                    server.join(timeout=2.0)
+            servers.pop(key, None)
+        for app in created:
+            db = getattr(app, "db", None)
+            if db is not None:
+                with contextlib.suppress(Exception):
+                    db.close()
+        created.clear()
+        with contextlib.suppress(Exception):
+            figure_cache.clear()
+        with contextlib.suppress(Exception):
+            pn.state.clear_caches()
+        gc.collect()
+    visual_memory.record(request.node.nodeid, "end")
