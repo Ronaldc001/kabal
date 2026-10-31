@@ -25,9 +25,11 @@ STATE_BUTTONS = {f"{STATE_ICONS[s]} {STATE_LABELS[s]}": s for s in STATES}
 #: the Actions ▾ menu: item -> editor key
 MENU_KEYS = {
     "Assign batch…": "batch",
+    "Assign composition…": "composition",
     "Set reference electrode…": "reference",
     "Set state…": "state",
-    "Confirm suggested batches": "confirm",
+    "Confirm batches from file names": "confirm",
+    "Re-read file names": "reread",
 }
 MENU_CSS = ".bk-btn { font-size: 12px !important; padding: 2px 8px !important; line-height: 1.5 !important; }"
 
@@ -48,6 +50,35 @@ def apply_batch(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str]
     for sid in scan_ids:
         store.update_scan(sid, batch=value)
     return len(exp_ids) + len(scan_ids)
+
+
+def apply_composition(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], composition: str) -> int:
+    """Set the composition of every checked experiment and sample-only scan (blank clears it); an existing spelling of the same
+    composition is reused. Returns how many items changed."""
+    from kabal.core.filename_tokens import match_composition
+
+    value = " ".join((composition or "").split())
+    value = (match_composition(value, catalog.composition_names()) or value) if value else ""
+    store = XrdStore(catalog)
+    for eid in exp_ids:
+        catalog.update_experiment(
+            eid, composition=value, composition_confirmed=bool(value), composition_source="user" if value else "none"
+        )
+    for sid in scan_ids:
+        store.update_scan(sid, composition=value)
+    return len(exp_ids) + len(scan_ids)
+
+
+def apply_reread(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str]) -> int:
+    """Re-read the file names of the checked experiments, the checked scans and the scans of the checked experiments with the current
+    parser. Values the user typed or confirmed are never replaced; the new ones are stored amber. Returns how many items changed."""
+    store = XrdStore(catalog)
+    n = catalog.reread_experiment_name_tokens(exp_ids)
+    ids = scans_for_state(catalog, exp_ids, scan_ids)
+    changes = [c for c in store.filename_changes(ids) if not c.locked]
+    touched = {c.scan_id for c in changes}
+    store.apply_filename_changes(changes)
+    return n + len(touched)
 
 
 def apply_reference(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], reference: str) -> int:
@@ -112,6 +143,12 @@ class LibraryActionBar:
         )  # fmt: skip
         self._batch_editor = self._editor("Assign batch", self.batch_input, "batch")
 
+        self.composition_input = pn.widgets.AutocompleteInput(
+            options=[], restrict=False, case_sensitive=False, min_characters=0,
+            placeholder="Type or pick a composition (empty clears)", sizing_mode="stretch_width", margin=0,
+        )  # fmt: skip
+        self._composition_editor = self._editor("Assign composition", self.composition_input, "composition")
+
         self.ref_picker = ReferencePicker(self._get_catalog(), none_label="Clear (inherit from batch)")
         self._ref_editor = self._editor("Reference electrode", self.ref_picker.panel, "reference")
 
@@ -122,7 +159,9 @@ class LibraryActionBar:
         self.state_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
         self._state_editor = self._editor("Scan state", pn.Column(self.state_group, self.state_note, margin=0), "state")
 
-        self._editors = {"batch": self._batch_editor, "reference": self._ref_editor, "state": self._state_editor}
+        self._editors = {
+            "batch": self._batch_editor, "composition": self._composition_editor, "reference": self._ref_editor, "state": self._state_editor,
+        }  # fmt: skip
         for ed in self._editors.values():
             ed.visible = False
         self.panel = pn.Column(
@@ -149,14 +188,18 @@ class LibraryActionBar:
         )  # fmt: skip
 
     def _toggle(self, key: str | None) -> None:
-        if key == "confirm":  # no editor: confirming needs no input
-            self._apply("confirm")
+        if key in ("confirm", "reread"):  # no editor: these need no input
+            self._apply(key)
             return
         self._open = None if key == self._open else key
         if self._open == "batch":
             cat = self._get_catalog()
             self.batch_input.options = cat.batch_names() if cat else []
             self.batch_input.value = ""
+        elif self._open == "composition":
+            cat = self._get_catalog()
+            self.composition_input.options = cat.composition_names() if cat else []
+            self.composition_input.value = ""
         elif self._open == "reference":
             self.ref_picker.catalog = self._get_catalog()
             self.ref_picker.reload()
@@ -196,9 +239,18 @@ class LibraryActionBar:
                 return
             n = apply_reference(cat, exp_ids, scan_ids, self.ref_picker.value)
             msg = f"Reference electrode set on {n} item{'s' if n != 1 else ''}"
+        elif key == "composition":
+            n = apply_composition(cat, exp_ids, scan_ids, self.composition_input.value or "")
+            msg = f"Composition set on {n} item{'s' if n != 1 else ''}"
+        elif key == "reread":
+            n = apply_reread(cat, exp_ids, scan_ids)
+            msg = (
+                f"File names re-read: {n} item{'s' if n != 1 else ''} updated (amber until confirmed)"
+                if n else "File names re-read: nothing to change (confirmed values are never replaced)"
+            )
         elif key == "confirm":
             n = apply_confirm_batches(cat, exp_ids, scan_ids)
-            msg = f"{n} suggested batch{'es' if n != 1 else ''} confirmed" if n else "No suggested batch to confirm in the selection"
+            msg = f"{n} batch{'es' if n != 1 else ''} confirmed" if n else "No batch read from a file name to confirm in the selection"
         else:
             n = apply_state(cat, exp_ids, scan_ids, STATE_BUTTONS[self.state_group.value])
             msg = f"State changed on {n} scan{'s' if n != 1 else ''}"
@@ -207,6 +259,6 @@ class LibraryActionBar:
 
 
 def apply_confirm_batches(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str]) -> int:
-    """Confirm the amber batches (suggested from the material name, or read from a B<number> token) of the checked scans and of the
+    """Confirm the amber batches (read from a B<number> token) of the checked scans and of the
     scans of the checked experiments: they become the user's. Returns how many were confirmed."""
     return XrdStore(catalog).confirm_batches(scans_for_state(catalog, exp_ids, scan_ids))

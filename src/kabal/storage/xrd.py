@@ -36,7 +36,7 @@ POTENTIAL_SOURCES = ("user", "cycling", "filename")
 class FilenameChange:
     """One proposed change of a scan's metadata from re-reading its file name with the current parser.
 
-    ``field`` is ``batch`` | ``cell`` | ``potential``; ``locked`` = the stored value was typed or confirmed by the user, so the change is
+    ``field`` is ``batch`` | ``cell`` | ``potential`` | ``composition`` | ``state`` | ``cycle``; ``locked`` = the stored value was typed or confirmed by the user, so the change is
     only a suggestion (never applied unless the user ticks it).
     """
 
@@ -46,7 +46,7 @@ class FilenameChange:
     current: str | float | None
     proposed: str | float | None
     locked: bool
-    #: where a batch comes from: ``filename`` (a B<number> token) or ``suggested`` (the material text after the date)
+    #: where a value comes from (always the file name now; kept for stored records of the older "suggested" batches)
     kind: str = "filename"
 
     @property
@@ -56,7 +56,6 @@ class FilenameChange:
 
         return (
             f"{self.scan_name}: {self.field} {show(self.current)} → {show(self.proposed)}"
-            + (" (suggested from the material name)" if self.kind == "suggested" else "")
             + (" · confirmed value" if self.locked else "")
         )
 
@@ -104,6 +103,15 @@ class XrdScan:
     processing_json: str | None
     created_at: str
     updated_at: str
+    composition: str | None = None
+
+    @property
+    def cycle(self) -> int:
+        """The cycle the scan was taken in (``meta["cycle"]``; 1 when none is stored)."""
+        try:
+            return max(1, int(self.meta.get("cycle") or 1))
+        except (TypeError, ValueError):
+            return 1
 
     @property
     def wavelength(self) -> Wavelength:
@@ -139,14 +147,14 @@ _COLUMNS = [
     "reference_electrode", "acquired_at", "source_filename", "file_hash", "file_format", "parser_version", "radiation",
     "wavelength_ka1_A", "wavelength_ka2_A", "ka2_ka1_ratio", "wavelength_source", "ratio_source", "two_theta_min",
     "two_theta_max", "step_deg", "time_per_step_s", "geometry", "n_points", "notes", "meta_json", "processing_json",
-    "created_at", "updated_at",
+    "created_at", "updated_at", "composition",
 ]  # fmt: skip
 _SELECT = ", ".join(_COLUMNS)
 
 #: Fields a caller may change with :meth:`XrdStore.update_scan`.
 EDITABLE_FIELDS = {
     "name", "batch", "sample_name", "scan_type", "experiment_id", "potential_V", "potential_source", "reference_electrode",
-    "acquired_at", "geometry", "time_per_step_s", "notes",
+    "acquired_at", "geometry", "time_per_step_s", "notes", "composition",
 }  # fmt: skip
 
 
@@ -230,8 +238,14 @@ class XrdStore:
         wavelength: Wavelength | None = None,
         geometry: str | None = None,
         notes: str | None = None,
+        composition: str | None = None,
+        state: str | None = None,
+        cycle: int | None = None,
     ) -> XrdScan:
-        """Store a parsed scan with its points. ``wavelength`` (the user's choice) replaces what the file had."""
+        """Store a parsed scan with its points. ``wavelength`` (the user's choice) replaces what the file had.
+
+        ``composition`` is free text, ``state`` is ``charged`` / ``discharged`` / ``pristine`` and ``cycle`` a positive integer (stored in
+        the metadata; none = cycle 1). The caller flags the ones read from a file name in ``parsed.meta["filename_tokens"]``."""
         if scan_type not in SCAN_TYPES:
             raise XrdStoreError(f"Scan type must be one of {', '.join(SCAN_TYPES)}.")
         clean_name = " ".join((name or parsed.name or parsed.source_filename or "").split())
@@ -247,6 +261,16 @@ class XrdStore:
             raise XrdStoreError(f"Geometry must be one of {', '.join(GEOMETRIES)}.")
         n = parsed.n_points
         meta = dict(parsed.meta)
+        if state and state != "unknown":
+            from kabal.core.xrd.evolution import STATES
+
+            if state not in STATES:
+                raise XrdStoreError(f"Unknown state '{state}' (use one of {', '.join(STATES)}).")
+            meta["state"] = state
+        if cycle is not None:
+            if int(cycle) < 1:
+                raise XrdStoreError("The cycle must be 1 or higher.")
+            meta["cycle"] = int(cycle)
         if parsed.comment:
             meta["comment"] = parsed.comment
         if parsed.warnings:
@@ -274,6 +298,7 @@ class XrdStore:
                     wl.radiation if wl.known else None, wl.ka1, wl.ka2, wl.ratio, wl.source if wl.known else "none",
                     wl.ratio_source if wl.ratio is not None else "none", float(tt.min()), float(tt.max()),
                     parsed.step, parsed.time_per_step_s, geo, n, notes or None, json.dumps(meta, default=str), None, now, now,
+                    " ".join(composition.split()) if composition else None,
                 ],
             )  # fmt: skip
             frame["scan_id"] = scan_id
@@ -371,7 +396,9 @@ class XrdStore:
                 datetime.fromisoformat(vals["acquired_at"])
             except ValueError as e:
                 raise XrdStoreError("The timestamp must look like 2026-10-05T15:49:00.") from e
-        for k in ("batch", "sample_name", "experiment_id", "reference_electrode", "notes", "acquired_at"):
+        if "composition" in vals:
+            vals["composition"] = " ".join((vals["composition"] or "").split())
+        for k in ("batch", "sample_name", "experiment_id", "reference_electrode", "notes", "acquired_at", "composition"):
             if k in vals and not vals[k]:
                 vals[k] = None
         if not vals:
@@ -383,13 +410,14 @@ class XrdStore:
             )
         )
         scan = self.require_scan(scan_id)
-        token = (scan.meta.get("filename_tokens") or {}).get("batch")
-        if vals.get("batch") and isinstance(token, dict) and not token.get("confirmed", True):
-            # a batch typed or assigned by the user (the metadata field, Assign batch…) is manual from now on: "Re-read" never overwrites it
-            meta = dict(scan.meta)
-            meta["filename_tokens"] = {**meta["filename_tokens"], "batch": {**token, "value": vals["batch"], "confirmed": True}}
-            self._write_meta(scan_id, meta)
-            scan = self.require_scan(scan_id)
+        for key, field_name in (("batch", "batch"), ("composition", "composition")):
+            token = (scan.meta.get("filename_tokens") or {}).get(key)
+            if vals.get(field_name) and isinstance(token, dict) and not token.get("confirmed", True):
+                # a value typed or assigned by the user (the metadata field, Assign batch…) is manual from now on: "Re-read" never overwrites it
+                meta = dict(scan.meta)
+                meta["filename_tokens"] = {**meta["filename_tokens"], key: {**token, "value": vals[field_name], "confirmed": True}}
+                self._write_meta(scan_id, meta)
+                scan = self.require_scan(scan_id)
         return scan
 
     def confirm_filename_tokens(self, scan_id: str) -> XrdScan:
@@ -412,7 +440,7 @@ class XrdStore:
         return self.require_scan(scan_id)
 
     def pending_batch(self, scan: XrdScan, existing: list[str] | None = None) -> tuple[str, str]:
-        """``(batch, state)`` of a scan: ``manual`` (typed, assigned or confirmed), ``filename`` / ``suggested`` (unconfirmed, amber) or ``none``."""
+        """``(batch, state)`` of a scan: ``manual`` (typed, assigned or confirmed), ``filename`` (a B<number> token, unconfirmed, amber) or ``none``."""
         from kabal.core.xrd.filename import batch_state
 
         token = (scan.meta.get("filename_tokens") or {}).get("batch")
@@ -426,7 +454,7 @@ class XrdStore:
         for sid in scan_ids:
             scan = self.require_scan(sid)
             batch, state = self.pending_batch(scan, existing)
-            if state not in ("filename", "suggested"):
+            if state != "filename":
                 continue
             if not scan.batch:
                 scan = self.update_scan(sid, batch=batch)
@@ -443,12 +471,16 @@ class XrdStore:
     def filename_changes(self, scan_ids: list[str] | None = None) -> list[FilenameChange]:
         """Re-read the source file name of the scans (all when ``scan_ids`` is None) with the current parser and list what would change.
 
-        Nothing is written. A change is ``locked`` when the stored value was typed or confirmed by the user.
+        Nothing is written. A change is ``locked`` when the stored value was typed or confirmed by the user. The batch comes only from a
+        B<number> token (or from the user); the composition, state and cycle are read as described in ``core/filename_tokens.py``.
         """
-        from kabal.core.xrd.filename import parse_xrd_filename, suggest_batch
+        from kabal.core.filename_tokens import composition_key, match_composition
+        from kabal.core.xrd.evolution import state_of
+        from kabal.core.xrd.filename import parse_xrd_filename
 
         out: list[FilenameChange] = []
         existing = self.catalog.batch_names()
+        compositions = self.composition_names()
         for scan in (self.require_scan(i) for i in scan_ids) if scan_ids is not None else self.list_scans():
             if not scan.source_filename:
                 continue
@@ -459,15 +491,13 @@ class XrdStore:
                 f = _flags.get(key)
                 return isinstance(f, dict) and not f.get("confirmed", True)
 
-            # batch, by priority: a batch the user typed, assigned or confirmed is never touched; then a B<number> token; then the
-            # material text after the date (a suggestion that reuses an existing spelling of the same batch)
-            if not (scan.batch and not pending("batch")):
-                new_batch = tok.batch or suggest_batch(scan.source_filename, existing)
-                if new_batch is not None and new_batch not in existing:
-                    existing.append(new_batch)  # later scans of the same batch (another spelling) are proposed with this one
-                if new_batch is not None and (scan.batch or "").casefold() != new_batch.casefold():
-                    kind = "filename" if tok.batch else "suggested"
-                    out.append(FilenameChange(scan.scan_id, scan.name, "batch", scan.batch, new_batch, False, kind))
+            # batch: a batch the user typed, assigned or confirmed is never touched; otherwise only a B<number> token proposes one
+            if tok.batch and not (scan.batch and not pending("batch")):
+                new_batch = tok.batch
+                if new_batch not in existing:
+                    existing.append(new_batch)
+                if (scan.batch or "").casefold() != new_batch.casefold():
+                    out.append(FilenameChange(scan.scan_id, scan.name, "batch", scan.batch, new_batch, False, "filename"))
             if tok.cell_id is not None and (scan.sample_name or "").casefold() != tok.cell_id.casefold():
                 out.append(
                     FilenameChange(
@@ -490,17 +520,56 @@ class XrdStore:
                         locked=cur_e is not None and scan.potential_source in ("user", "cycling"),
                     )
                 )
+            if tok.composition:
+                # an existing spelling of the same composition is reused instead of making a second one
+                new_comp = match_composition(tok.composition, compositions) or tok.composition
+                if new_comp not in compositions:
+                    compositions.append(new_comp)
+                if composition_key(scan.composition) != composition_key(new_comp):
+                    out.append(
+                        FilenameChange(
+                            scan.scan_id, scan.name, "composition", scan.composition, new_comp,
+                            locked=bool(scan.composition) and not pending("composition"),
+                        )
+                    )  # fmt: skip
+            cur_state = state_of(scan.meta)
+            if tok.state and cur_state != tok.state:
+                out.append(
+                    FilenameChange(
+                        scan.scan_id, scan.name, "state", cur_state, tok.state,
+                        locked=cur_state != "unknown" and not pending("state"),
+                    )
+                )  # fmt: skip
+            if tok.cycle is not None and scan.cycle != tok.cycle:
+                out.append(
+                    FilenameChange(
+                        scan.scan_id, scan.name, "cycle", scan.cycle, tok.cycle,
+                        locked="cycle" in scan.meta and not pending("cycle"),
+                    )
+                )  # fmt: skip
         return out
+
+    def composition_names(self) -> list[str]:
+        """Every composition in the project (experiments and XRD scans), without duplicates, alphabetical."""
+        return self.catalog.composition_names()
 
     def apply_filename_changes(self, changes: list[FilenameChange]) -> int:
         """Store the given changes as **unconfirmed** values read from the file name (amber until the user confirms them)."""
         applied = 0
         for ch in changes:
-            scan = self.require_scan(ch.scan_id)
+            self.require_scan(ch.scan_id)
             if ch.field == "batch":
                 self.update_scan(ch.scan_id, batch=ch.proposed)
             elif ch.field == "cell":
                 self.update_scan(ch.scan_id, sample_name=ch.proposed)
+            elif ch.field == "composition":
+                self.update_scan(ch.scan_id, composition=ch.proposed)
+            elif ch.field == "state":
+                self.set_scan_state([ch.scan_id], str(ch.proposed))
+            elif ch.field == "cycle":
+                meta = dict(self.require_scan(ch.scan_id).meta)
+                meta["cycle"] = int(ch.proposed)  # type: ignore[arg-type]
+                self._write_meta(ch.scan_id, meta)
             elif ch.field == "potential":
                 self.update_scan(
                     ch.scan_id,
@@ -510,18 +579,13 @@ class XrdStore:
             else:
                 raise XrdStoreError(f"Unknown file-name field {ch.field!r}.")
             if ch.proposed is not None:
-                meta = dict(scan.meta)
+                meta = dict(self.require_scan(ch.scan_id).meta)
                 tokens = dict(meta.get("filename_tokens") or {})
                 tokens[ch.field] = {"value": ch.proposed, "confirmed": False}
                 if ch.field == "batch":
                     tokens[ch.field]["kind"] = ch.kind
                 meta["filename_tokens"] = tokens
-                self._tx(
-                    lambda m=meta, sid=ch.scan_id: self._con.execute(
-                        "UPDATE xrd_scans SET meta_json = ?, updated_at = ? WHERE scan_id = ?",
-                        [json.dumps(m, default=str), _now(), sid],
-                    )
-                )
+                self._write_meta(ch.scan_id, meta)
             applied += 1
         return applied
 

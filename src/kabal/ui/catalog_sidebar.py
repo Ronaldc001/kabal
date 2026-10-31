@@ -3,7 +3,7 @@
 Per PRD Section 11.1 and UX redesign:
 - DATA (left): collapsible, resizable (min ~280 px, default ~360 px).
 - Search box: searches notebook ID, batch, cell, start date.
-- 'Group by' selector: Batch (default), Cell, Date, None.
+- 'Group by' selector: Batch (default), Cell, Composition, Date, None.
 - Collapsible groups: Experiments without batch grouped under "No batch".
 - ONE ROW PER EXPERIMENT (not per file):
   - Checkbox (add to comparison)
@@ -23,6 +23,7 @@ from typing import Any
 import panel as pn
 import param
 
+from kabal.core.filename_tokens import composition_key
 from kabal.core.techniques import filter_options, passes_filter, tag_labels
 from kabal.core.xrd.filename import batch_key
 from kabal.storage.catalog import CatalogManager
@@ -184,6 +185,8 @@ class CatalogSidebar(param.Parameterized):
     #: selected technique keys of the Library's Technique dropdown (``cycling`` / ``eis`` / ``cv`` / ``xrd``); empty = All
     technique_filter = param.List(default=[])
     cell_role_filter = param.String(default="All")
+    #: compositions ticked in Filters (spellings that differ only in case, "-" and "_" count as one); empty = all
+    composition_filter = param.List(default=[])
     is_collapsed = param.Boolean(default=False)
     checkboxes_visible = param.Boolean(default=False)
 
@@ -221,8 +224,9 @@ class CatalogSidebar(param.Parameterized):
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
-        self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | suggested | none (amber marker of a scan row)
+        self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | none (amber marker of a scan row)
         self._updating_technique_options = False
+        self._updating_composition_options = False
         self.build_ui()
 
     def set_catalog(self, catalog: CatalogManager | None) -> None:
@@ -338,9 +342,9 @@ class CatalogSidebar(param.Parameterized):
         # 2. Group By Selector
         self.group_by_select = pn.widgets.Select(
             name="Group by",
-            options=["Batch", "Cell", "Date", "None"],
+            options=["Batch", "Cell", "Composition", "Date", "None"],
             value=self.group_by,
-            width=118,
+            width=130,
             margin=(0, 6, 10, 0),
             css_classes=["kabal-group-by-select"],
         )
@@ -397,6 +401,23 @@ class CatalogSidebar(param.Parameterized):
 
         self.role_filter_select.param.watch(on_role_filter, "value")
 
+        self.composition_select = pn.widgets.MultiChoice(
+            name="Composition",
+            options=[],
+            value=[],
+            placeholder="All",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-composition-filter"],
+        )
+
+        def on_composition_filter(event: Any) -> None:
+            if get_busy_controller().is_busy or self._updating_composition_options:
+                return
+            self.composition_filter = list(event.new)
+            self.rebuild_tree()
+
+        self.composition_select.param.watch(on_composition_filter, "value")
+
         self.dup_switch = pn.widgets.Switch(
             name="Show Duplicates",
             value=self.show_duplicates,
@@ -413,6 +434,7 @@ class CatalogSidebar(param.Parameterized):
 
         filters_card = pn.Card(
             self.role_filter_select,
+            self.composition_select,
             pn.Row(
                 pn.pane.HTML(
                     "<small style='color: #64748b; font-size: 0.8rem;'>Include duplicate files</small>",
@@ -485,6 +507,36 @@ class CatalogSidebar(param.Parameterized):
         if wanted != self.technique_filter:
             self.technique_filter = wanted
 
+    def refresh_composition_options(self, compositions: list[str]) -> None:
+        """The Composition filter offers the compositions of the project (one entry per spelling-insensitive key). A ticked composition
+        that no longer exists is dropped."""
+        seen = self._canonical_spellings(compositions)
+        options = sorted(seen.values(), key=str.casefold)
+        if options == list(self.composition_select.options):
+            return
+        keep = [c for c in self.composition_select.value if composition_key(c) in seen]
+        keep = [seen[composition_key(c)] for c in keep]
+        self._updating_composition_options = True
+        try:
+            self.composition_select.options = options
+            self.composition_select.value = keep
+        finally:
+            self._updating_composition_options = False
+        self.composition_filter = keep
+
+    @staticmethod
+    def _canonical_spellings(compositions: list[str]) -> dict[str, str]:
+        """``composition_key -> the spelling shown`` (the first in plain string order, so the choice is the same on every run)."""
+        seen: dict[str, str] = {}
+        for c in sorted(c.strip() for c in compositions if c and c.strip()):
+            seen.setdefault(composition_key(c), c)
+        return seen
+
+    def _passes_composition(self, composition: str | None) -> bool:
+        if not self.composition_filter:
+            return True
+        return composition_key(composition) in {composition_key(c) for c in self.composition_filter}
+
     def set_active_xrd_scan(self, scan_id: str | None) -> None:
         """Highlight an XRD scan row (the experiment highlight is left as it is)."""
         self.active_xrd_scan_id = scan_id or ""
@@ -501,14 +553,14 @@ class CatalogSidebar(param.Parameterized):
         except Exception:
             logger.exception("Could not list the XRD scans")
             return []
-        scans = [s for s in scans if not s.experiment_id]
+        scans = [s for s in scans if not s.experiment_id and self._passes_composition(s.composition)]
         q = (self.search_query or "").casefold()
         if not q:
             return scans
         return [
             s
             for s in scans
-            if q in " ".join(filter(None, [s.name, s.batch, s.sample_name, s.scan_type, s.scan_id])).casefold()
+            if q in " ".join(filter(None, [s.name, s.batch, s.sample_name, s.composition, s.scan_type, s.scan_id])).casefold()
         ]
 
     def set_active_experiment(self, exp_id: str | None) -> None:
@@ -634,6 +686,10 @@ class CatalogSidebar(param.Parameterized):
 
         # Fetch experiments matching search
         all_experiments = self.catalog.search_experiments(query=self.search_query)
+        try:
+            self.refresh_composition_options(XrdStore(self.catalog).composition_names())
+        except Exception:
+            logger.exception("Could not list the compositions")
 
         # Apply technique and cell role filters (technique keys come from each experiment's data, one query for the project)
         try:
@@ -646,7 +702,7 @@ class CatalogSidebar(param.Parameterized):
             role = (exp.get("cell_role") or "active").lower()
             role_ok = (self.cell_role_filter == "All") or (role == self.cell_role_filter.lower())
             keys = self._technique_keys.get(exp["experiment_id"], [])
-            if role_ok and passes_filter(keys, self.technique_filter):
+            if role_ok and passes_filter(keys, self.technique_filter) and self._passes_composition(exp.get("composition")):
                 filtered_experiments.append(exp)
 
         scans = self._visible_xrd_scans()
@@ -700,6 +756,21 @@ class CatalogSidebar(param.Parameterized):
                 self.tree_container.append(section)
             if scans:
                 self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
+
+        elif self.group_by == "Composition":
+            # one group per composition key: "V2S3Li2S_1-1M" and "V2S3-LI2S_1-1M" are one group, shown with the first spelling met
+            comp_groups: dict[str, tuple[str, list[dict[str, Any]], list[Any]]] = {}
+            names = [str(e.get("composition") or "") for e in filtered_experiments] + [s.composition or "" for s in scans]
+            spelling = self._canonical_spellings(names)
+            for exp in filtered_experiments:
+                key = composition_key(exp.get("composition"))
+                comp_groups.setdefault(key, (spelling.get(key, "No composition"), [], []))[1].append(exp)
+            for scan in scans:
+                key = composition_key(scan.composition)
+                comp_groups.setdefault(key, (spelling.get(key, "No composition"), [], []))[2].append(scan)
+            for key in sorted(comp_groups, key=lambda k: (k == "", comp_groups[k][0].casefold())):
+                label, exps, group_scans = comp_groups[key]
+                self.tree_container.append(self._render_group_section(f"Composition: {label}", exps, group_scans))
 
         elif self.group_by == "Date":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -964,13 +1035,12 @@ class CatalogSidebar(param.Parameterized):
         )  # fmt: skip
         state = self._batch_states.get(scan.scan_id, "manual")
         amber = []
-        if state in ("suggested", "filename"):
-            why = "suggested from the material name" if state == "suggested" else "read from the file name"
+        if state == "filename":
             amber = [
                 pn.pane.HTML(
-                    f"<span title='Batch {why}: confirm it in the scan view or with Confirm suggested batches' style='font-size:10.5px; "
-                    "color:#92400e; background:#fef3c7; border-radius:4px; padding:1px 5px;'>"
-                    f"batch {'suggested' if state == 'suggested' else 'from name'}</span>",
+                    "<span title='Batch read from the file name: confirm it in the scan view or with Confirm batches from file names' "
+                    "style='font-size:10.5px; color:#92400e; background:#fef3c7; border-radius:4px; padding:1px 5px;'>"
+                    "batch from name</span>",
                     margin=0, css_classes=["kabal-xrd-batch-amber"],
                 )
             ]

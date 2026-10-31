@@ -771,6 +771,80 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
+        # 1.3b Composition (free text read from the file name, amber until confirmed; autocomplete from the project's compositions)
+        from kabal.storage.xrd import XrdStore
+
+        comp_val = exp.get("composition") or ""
+        comp_confirmed = bool(exp.get("composition_confirmed"))
+        comp_amber = bool(comp_val) and not comp_confirmed and exp.get("composition_source") == "filename"
+        comp_status = "AMBER" if comp_amber else "NORMAL"
+        try:
+            comp_options = XrdStore(self.catalog).composition_names()
+        except Exception:
+            logger.exception("Could not list the compositions")
+            comp_options = []
+        comp_input = pn.widgets.AutocompleteInput(
+            name="Composition",
+            value=comp_val,
+            options=comp_options,
+            restrict=False,
+            min_characters=1,
+            case_sensitive=False,
+            placeholder="e.g. V2S3-Li2S_1-1M",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-composition-input"],
+        )
+        comp_confirm_btn = pn.widgets.Button(
+            name="✓ Confirm",
+            button_type="warning" if comp_amber else "default",
+            width=85,
+            visible=comp_amber,
+            margin=(22, 0, 0, 5),
+        )
+
+        def on_comp_change(event: Any) -> None:
+            from kabal.core.filename_tokens import match_composition
+
+            new_val = " ".join((event.new or "").split()) or None
+            if new_val:  # an existing spelling of the same composition is reused instead of making a second one
+                new_val = match_composition(new_val, comp_options) or new_val
+            self.catalog.update_experiment(
+                exp_id,
+                composition=new_val or "",
+                composition_confirmed=bool(new_val),
+                composition_source="user" if new_val else "none",
+            )
+            self._show_toast()
+            self.refresh()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        comp_input.param.watch(on_comp_change, "value")
+
+        def on_confirm_comp(_e: Any) -> None:
+            self.catalog.update_experiment(
+                exp_id, composition=comp_input.value.strip(), composition_confirmed=True, composition_source="user"
+            )
+            self._show_toast("Composition confirmed ✓")
+            self.refresh()
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        comp_confirm_btn.on_click(on_confirm_comp)
+        rate_note = (
+            f" · C-rate in the file name: {exp['filename_c_rate']:g} C (information only)" if exp.get("filename_c_rate") else ""
+        )
+        comp_subtext = self._make_subtext(
+            comp_status,
+            ("Read from the file name, unconfirmed" if comp_amber else "Electrolyte / material text, as written") + rate_note,
+        )
+        comp_container = pn.Column(
+            pn.Row(comp_input, comp_confirm_btn, sizing_mode="stretch_width"),
+            comp_subtext,
+            css_classes=["kabal-field-container", f"kabal-field-{comp_status.lower()}"],
+            sizing_mode="stretch_width",
+        )
+
         # 1.4 Description
         desc_val = exp.get("description") or ""
         desc_input = pn.widgets.TextInput(
@@ -972,6 +1046,7 @@ class MetadataEditor(param.Parameterized):
             nb_container,
             batch_container,
             cell_container,
+            comp_container,
             desc_container,
             channel_container,
             start_date_container,

@@ -467,7 +467,7 @@ def _write_patterns(tmp_path: Path) -> dict[str, Path]:
     p = tmp_path / "PSD7100_2026_10_20_RC_B22_XCL08_2p4V.raw"  # STOE file with batch, cell and a potential in the name
     p.write_bytes(build_stoe_raw(np.round(y), name="SCAN_A"))
     paths["stoe"] = p
-    q = tmp_path / "plain_pristine.xy"  # ASCII: no wavelength, no tokens
+    q = tmp_path / "plain.xy"  # ASCII: no wavelength, no tokens
     q.write_text("".join(f"{a:.3f} {b:.0f}\n" for a, b in zip(x[::10], y[::10], strict=True)), encoding="ascii")
     paths["ascii"] = q
     r = tmp_path / "ascii_as_raw.raw"  # a text pattern with a misleading extension
@@ -491,7 +491,9 @@ def test_the_import_dialog_recognises_xrd_by_content_and_shows_filename_values_a
     # tokens: batch, cell, potential (p decimal); amber until confirmed
     assert (a.batch_input.value, a.cell_input.value, a.pot_input.value) == ("B22", "XCL08", 2.4)
     assert not a.confirm_chk.value and a.pot_input.stylesheets and "#fef3c7" in a.pot_input.stylesheets[0]
-    assert b.confirm_chk.value and not b.pot_input.stylesheets  # nothing was read from that name: nothing amber
+    # nothing but free text in that name: it is read as the composition ("plain"), amber; no potential, so that field is not amber
+    assert b.composition_input.value == "plain" and not b.confirm_chk.value and not b.pot_input.stylesheets
+    assert b.composition_input.stylesheets and "#fef3c7" in b.composition_input.stylesheets[0]
     a.confirm_chk.value = True
     assert not a.pot_input.stylesheets
     # the stoe file has a wavelength in the header; the ascii ones ask for it in this same dialog
@@ -730,21 +732,30 @@ def test_compare_plots_what_has_data_and_lists_the_experiments_without(app: Kaba
     assert not cv._without_data()
 
 
-def test_import_suggests_the_batch_from_the_material_text_amber_and_stores_it_unconfirmed(
+def test_import_reads_composition_state_cycle_amber_and_never_the_batch_from_the_material_text(
     app: KabalApp, tmp_path: Path
 ) -> None:
     x, y, _ = synthetic_pattern()
-    p = tmp_path / "2026_10_05_V2S3-Li2S_1-1M_MIX_RC.xy"  # no B<number> token
+    p = tmp_path / "2026_10_13_RC_B21_V2S3Li2S_1-1M_C2_Dischargeat_-0p13V.xy"
     p.write_text("".join(f"{a:.3f} {b:.0f}\n" for a, b in zip(x[::10], y[::10], strict=True)), encoding="ascii")
+    q = tmp_path / "2026_10_05_V2S3-Li2S_1-1M_MIX_RC.xy"  # no B<number> token: no batch, whatever the material text
+    q.write_text("".join(f"{a:.3f} {b:.0f}\n" for a, b in zip(x[::10], y[::10], strict=True)), encoding="ascii")
     dlg = _dialog(app)
-    dlg.open_for_files([p])
-    it = dlg.xrd.items[0]
-    assert it.batch_input.value == "V2S3-Li2S_1-1M" and it.batch_kind == "suggested"
-    assert it.batch_input.stylesheets and "#fef3c7" in it.batch_input.stylesheets[0]  # amber until confirmed
+    dlg.open_for_files([p, q])
+    it, other = dlg.xrd.items
+    assert (it.batch_input.value, it.composition_input.value, it.state_select.value, it.cycle_input.value) == (
+        "B21", "V2S3Li2S_1-1M", "discharged", 2
+    )
+    assert it.pot_input.value == -0.13
+    for wd in (it.composition_input, it.state_select, it.cycle_input):
+        assert wd.stylesheets and "#fef3c7" in wd.stylesheets[0]  # amber until confirmed
+    assert other.batch_input.value == "" and other.composition_input.value == "V2S3Li2S_1-1M"  # the first spelling is reused
     assert "B&lt;number&gt;" in _texts(dlg.xrd.card()) or "B<number>" in _texts(dlg.xrd.card())  # the convention is in the help text
     dlg.xrd.radiation.value = "Cu Kα"
     ids, errors, _notes = dlg.xrd.ingest()
-    assert not errors and len(ids) == 1
-    scan = XrdStore(app.catalog).require_scan(ids[0])
-    assert scan.batch == "V2S3-Li2S_1-1M" and scan.unconfirmed_tokens["batch"] == "V2S3-Li2S_1-1M"
-    assert scan.meta["filename_tokens"]["batch"]["kind"] == "suggested"
+    assert not errors and len(ids) == 2
+    st = XrdStore(app.catalog)
+    scan = st.require_scan(ids[0])
+    assert (scan.batch, scan.composition, scan.cycle, scan.meta["state"]) == ("B21", "V2S3Li2S_1-1M", 2, "discharged")
+    assert scan.unconfirmed_tokens["composition"] == "V2S3Li2S_1-1M" and scan.unconfirmed_tokens["state"] == "discharged"
+    assert st.require_scan(ids[1]).batch is None

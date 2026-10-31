@@ -2,24 +2,27 @@
 
 ``ImportDialog`` classifies each chosen file by CONTENT (``core.xrd.detect``); the XRD files come here. Every scan gets: a name, a
 scan type, the experiment it is attached to (or a *sample-only* entry: precursor, pristine, reference), and the values read from
-its filename (batch, cell, potential with the "p" decimal convention, date), shown **amber until the user confirms them** (the same
+its filename (batch, cell, composition, state, cycle, potential with the "p" decimal convention, date), shown **amber until the user confirms them** (the same
 rule as the active mass). A file without a wavelength is asked for here (nothing is guessed). Nothing is stored until the dialog's
 confirm button; ``ingest`` then stores the scans.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import panel as pn
 
+from kabal.core.filename_tokens import match_composition
 from kabal.core.linking import format_base_experiment_label
-from kabal.core.xrd.filename import XrdFilenameTokens, match_experiments, parse_xrd_filename, suggest_batch
+from kabal.core.xrd.evolution import STATE_LABELS
+from kabal.core.xrd.filename import XrdFilenameTokens, match_experiments, parse_xrd_filename
 from kabal.core.xrd.formats import parse_xrd_file
 from kabal.core.xrd.model import (
     RADIATIONS,
@@ -33,6 +36,11 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore, XrdStoreError
 
 logger = logging.getLogger(__name__)
+
+
+def replace_tokens(tokens: XrdFilenameTokens, **changes: Any) -> XrdFilenameTokens:
+    """A copy of ``tokens`` with some fields replaced (the dataclass is frozen)."""
+    return dataclasses.replace(tokens, **changes)
 
 UNKNOWN_RADIATION = "Leave unknown (2θ only)"
 RADIATION_CHOICES = [UNKNOWN_RADIATION, *[f"{n} Kα" for n in RADIATIONS]]
@@ -49,7 +57,7 @@ class XrdCandidate:
     parsed: ParsedScan | None = None
     error: str | None = None
     tokens: XrdFilenameTokens = field(default_factory=XrdFilenameTokens)
-    #: where the batch in ``tokens`` comes from: a B<number> token (``filename``) or the material text after the date (``suggested``)
+    #: where the batch in ``tokens`` comes from: always a B<number> token (``filename``); the composition text is never a batch
     batch_kind: str = "filename"
     duplicate_of: list[str] = field(default_factory=list)
     name_input: Any = None
@@ -58,13 +66,16 @@ class XrdCandidate:
     batch_input: Any = None
     cell_input: Any = None
     pot_input: Any = None
+    composition_input: Any = None
+    state_select: Any = None
+    cycle_input: Any = None
     confirm_chk: Any = None
     row: Any = None
 
     @property
     def has_tokens(self) -> bool:
         t = self.tokens
-        return any(v is not None for v in (t.batch, t.cell_id, t.potential_V))
+        return any(v is not None for v in (t.batch, t.cell_id, t.potential_V, t.composition, t.state, t.cycle))
 
 
 class XrdImportSection:
@@ -106,6 +117,7 @@ class XrdImportSection:
         cat = self._catalog_getter()
         self._experiments = cat.search_experiments() if cat is not None else []
         self._batch_names = cat.batch_names() if cat is not None else []
+        self._composition_names = XrdStore(cat).composition_names() if cat is not None else []
 
     def add(self, path: Path) -> XrdCandidate:
         """Read ``path`` (already recognised as XRD by content) into a candidate; a read error is kept on the candidate."""
@@ -113,12 +125,13 @@ class XrdImportSection:
         try:
             item.parsed = parse_xrd_file(path)
             item.tokens = parse_xrd_filename(item.path.name)
-            if item.tokens.batch is None:  # no B<number> token: suggest the material text after the date (an existing spelling of it if any)
-                suggestion = suggest_batch(item.path.name, getattr(self, "_batch_names", []))
-                if suggestion:
-                    item.tokens, item.batch_kind = replace(item.tokens, batch=suggestion), "suggested"
-                    if suggestion not in self._batch_names:
-                        self._batch_names.append(suggestion)  # the next file of this import reuses the spelling
+            comp = item.tokens.composition
+            if comp:  # an existing spelling of the same composition is reused instead of making a second one
+                known = getattr(self, "_composition_names", [])
+                comp = match_composition(comp, known) or comp
+                if comp not in known:
+                    known.append(comp)
+                item.tokens = replace_tokens(item.tokens, composition=comp)
             store = self._store()
             if store is not None:
                 item.duplicate_of = [s.scan_id for s in store.find_by_hash(item.parsed.file_hash)]
@@ -209,6 +222,17 @@ class XrdImportSection:
         it.pot_input = pn.widgets.FloatInput(
             name="Potential E (V)", value=t.potential_V, step=0.01, width=120, css_classes=["kabal-xrd-import-pot"], **w
         )
+        it.composition_input = pn.widgets.AutocompleteInput(
+            name="Composition", value=t.composition or "", options=list(getattr(self, "_composition_names", [])), restrict=False,
+            min_characters=1, case_sensitive=False, width=210, css_classes=["kabal-xrd-import-composition"], **w,
+        )  # fmt: skip
+        it.state_select = pn.widgets.Select(
+            name="State", options={**{lbl: s for s, lbl in STATE_LABELS.items() if s != "unknown"}, "Unknown": "unknown"},
+            value=t.state or "unknown", width=120, css_classes=["kabal-xrd-import-state"], **w,
+        )  # fmt: skip
+        it.cycle_input = pn.widgets.IntInput(
+            name="Cycle", value=t.cycle or 1, start=1, step=1, width=70, css_classes=["kabal-xrd-import-cycle"], **w
+        )
         it.confirm_chk = pn.widgets.Checkbox(
             name="Confirm values",
             value=not it.has_tokens,
@@ -224,7 +248,10 @@ class XrdImportSection:
         )  # fmt: skip
         amber_inputs = [
             wd
-            for wd, tok in ((it.batch_input, t.batch), (it.cell_input, t.cell_id), (it.pot_input, t.potential_V))
+            for wd, tok in (
+                (it.batch_input, t.batch), (it.cell_input, t.cell_id), (it.pot_input, t.potential_V),
+                (it.composition_input, t.composition), (it.state_select, t.state), (it.cycle_input, t.cycle),
+            )
             if tok is not None
         ]
 
@@ -242,13 +269,13 @@ class XrdImportSection:
             hint.object = self._auto_hint(it.batch_input.value.strip(), it.cell_input.value.strip())
 
         it.confirm_chk.param.watch(_on_confirm, "value")
-        for wd in (it.batch_input, it.cell_input, it.pot_input):
+        for wd in (it.batch_input, it.cell_input, it.pot_input, it.composition_input, it.state_select, it.cycle_input):
             wd.param.watch(_on_edit, "value")
         _paint(bool(it.confirm_chk.value))
         return pn.Column(
             pn.pane.HTML(f"<b>{html.escape(it.path.name)}</b><br><span style='font-size:12px; color:#475569;'>{info}</span>", margin=(0, 0, 2, 0)),
             pn.FlexBox(it.name_input, it.type_select, it.target_select, margin=0, align_items="flex-end"),
-            pn.FlexBox(it.batch_input, it.cell_input, it.pot_input, it.confirm_chk, note, hint, margin=0, align_items="flex-end"),
+            pn.FlexBox(it.batch_input, it.cell_input, it.composition_input, it.state_select, it.cycle_input, it.pot_input, it.confirm_chk, note, hint, margin=0, align_items="flex-end"),
             margin=(2, 0), css_classes=["kabal-xrd-import-row"], styles={"border-bottom": "1px solid #e3e1dc", "padding-bottom": "6px"},
         )  # fmt: skip
 
@@ -270,10 +297,13 @@ class XrdImportSection:
                 pn.pane.HTML(
                     "<div style='font-size:12px; color:#475569;'>Values read from the file name are <span style='background:#fef3c7; padding:0 4px;'>amber</span> "
                     "until you confirm them (tick <b>Confirm values</b> or edit them). The potential uses the “p” decimal: 2p4V = 2.4 V.<br>"
-                    "<b>Batch</b>, in this order: (1) one you type or assign always wins and is never overwritten; (2) a <b>B&lt;number&gt;</b> token in the file name "
-                    "(<code>B21</code>) is the batch; (3) otherwise the <b>material text after the date</b> is suggested "
-                    "(<code>2026_10_05_V2S3-Li2S_1-1M_MIX_RC</code> → <code>V2S3-Li2S_1-1M</code>, up to the operator initials / sample state such as RC, MIX, pristine). "
-                    "Upper / lower case and “-” / “_” do not matter when matching, so a suggestion reuses the existing batch it equals instead of creating a duplicate.</div>", margin=(0, 0, 6, 0)),
+                    "<b>Batch</b>: one you type or assign always wins and is never overwritten; otherwise a <b>B&lt;number&gt;</b> token in the file name "
+                    "(<code>B21</code>) is the batch. The batch is never guessed from the material text.<br>"
+                    "<b>Composition</b> is the text after the batch up to the state, potential or C-rate "
+                    "(<code>2026_10_13_RC_B21_V2S3Li2S_1-1M_Dischargeat_-0p13V</code> → <code>V2S3Li2S_1-1M</code>). Upper / lower case and “-” / “_” do not matter when "
+                    "matching, so a composition reuses the existing spelling it equals. "
+                    "<b>State</b> comes from a Charge / Discharge / Pristine / OCV word (<code>Dischargeat</code>, <code>charged</code>); <b>Cycle</b> from a token such as "
+                    "<code>C2</code> or <code>cycle2</code> (otherwise 1). Without a state word the state stays unknown.</div>", margin=(0, 0, 6, 0)),
                 pn.FlexBox(self.type_all, self.radiation, margin=0, align_items="flex-end"), self.override, self.dupes,
                 pn.pane.HTML(msg, margin=0), *[it.row for it in self.items], margin=0, sizing_mode="stretch_width",
             ),
@@ -343,6 +373,9 @@ class XrdImportSection:
                 ("cell", t.cell_id, cell),
                 ("potential", t.potential_V, pot),
                 ("date", t.date, t.date),
+                ("composition", t.composition, it.composition_input.value.strip() or None),
+                ("state", t.state, it.state_select.value if it.state_select.value != "unknown" else None),
+                ("cycle", t.cycle, int(it.cycle_input.value) if it.cycle_input.value else None),
             ):
                 if parsed_value is not None and parsed_value == now:
                     flags[key] = {"value": parsed_value, "confirmed": confirmed}
@@ -354,7 +387,8 @@ class XrdImportSection:
             try:
                 scan = store.add_scan(
                     p, name=it.name_input.value, batch=batch, sample_name=cell, scan_type=it.type_select.value, experiment_id=exp_id,
-                    potential_V=pot, wavelength=wl,
+                    potential_V=pot, wavelength=wl, composition=it.composition_input.value.strip() or None,
+                    state=it.state_select.value, cycle=int(it.cycle_input.value) if it.cycle_input.value else None,
                 )  # fmt: skip
                 if pot is not None and not confirmed and flags.get("potential"):
                     store.update_scan(scan.scan_id, potential_source="filename")

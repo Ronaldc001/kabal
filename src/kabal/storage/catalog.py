@@ -398,6 +398,46 @@ class CatalogManager:
         ).fetchall()
         return sorted({str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()}, key=str.casefold)
 
+    def composition_names(self) -> list[str]:
+        """Every composition in use (experiments and XRD scans), without duplicates, alphabetical."""
+        rows = self.con.execute(
+            "SELECT composition FROM experiments WHERE coalesce(composition, '') <> '' "
+            "UNION SELECT composition FROM xrd_scans WHERE coalesce(composition, '') <> ''"
+        ).fetchall()
+        return sorted({str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()}, key=str.casefold)
+
+    def reread_experiment_name_tokens(self, experiment_ids: list[str]) -> int:
+        """Read the composition (and the C-rate) from the source file names of the members of the experiments (Phase 11g).
+
+        Only experiments whose composition is empty or still an unconfirmed file-name suggestion are touched: a typed or confirmed value is
+        never overwritten. The result is stored as an amber suggestion and reuses an existing spelling of the same composition.
+        Returns how many experiments changed."""
+        from kabal.core.filename_tokens import match_composition, parse_c_rate, parse_composition
+
+        known = self.composition_names()
+        changed = 0
+        for eid in experiment_ids:
+            exp = self.get_experiment(eid)
+            if not exp:
+                continue
+            if exp.get("composition") and (exp.get("composition_confirmed") or exp.get("composition_source") != "filename"):
+                continue
+            names = [str(m.get("source_filename") or "") for m in exp.get("members", []) if not m.get("is_duplicate")]
+            comp = next((c for c in (parse_composition(n) for n in names) if c), None)
+            rate = next((r[0] for r in (parse_c_rate(n) for n in names) if r), None)
+            fields: dict[str, Any] = {}
+            if comp:
+                comp = match_composition(comp, known) or comp
+                if comp != (exp.get("composition") or ""):
+                    fields.update(composition=comp, composition_source="filename", composition_confirmed=False)
+                    known.append(comp)
+            if rate is not None and rate != exp.get("filename_c_rate"):
+                fields["filename_c_rate"] = rate
+            if fields:
+                self.update_experiment(eid, **fields)
+                changed += 1
+        return changed
+
     def reference_offsets(self) -> dict[str, float]:
         """The offsets (V vs Li+/Li) of the user-defined reference electrodes of this project."""
         rows = self.con.execute("SELECT name, offset_V FROM reference_offsets ORDER BY name").fetchall()
@@ -522,6 +562,10 @@ class CatalogManager:
         cell_id: str | None = None,
         cell_id_source: str = "none",
         cell_id_confirmed: bool = False,
+        composition: str | None = None,
+        composition_source: str = "none",
+        composition_confirmed: bool = False,
+        filename_c_rate: float | None = None,
         description: str = "",
         channel: int | str | None = None,
         start_date: str | None = None,
@@ -593,8 +637,9 @@ class CatalogManager:
                 cell_role, cell_role_confirmed,
                 reference_electrode, reference_electrode_source, reference_electrode_confirmed,
                 conflict_warnings_json,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_at, updated_at,
+                composition, composition_source, composition_confirmed, filename_c_rate
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -643,6 +688,10 @@ class CatalogManager:
                 warn_json,
                 now_iso,
                 now_iso,
+                composition or "",
+                composition_source,
+                composition_confirmed,
+                filename_c_rate,
             ],
         )
         return exp_id

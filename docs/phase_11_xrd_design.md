@@ -80,7 +80,7 @@ Rachinger; **user adjustable**). `wavelength_source` ∈ `file | user | none`.
 controls and says why. Scans with different λ in one comparison force the d or Q axis (11.7); a scan without λ cannot be on
 such an axis (it is listed with a note and left out).
 
-## 5. Storage — schema v11 (8d moves to v13: v12 is the reference-electrode migration)
+## 5. Storage — schema v11 (8d moves to v14: v12 is the reference-electrode migration, v13 the composition)
 
 Canonical DDL in `storage/schema.py` (`XRD_SCANS_DDL`, `XRD_POINTS_DDL`, `XRD_REFERENCES_DDL`), migration `v10 → v11`, added to
 `SCHEMA_TABLE_STATEMENTS` (so Compact copies them) and `CANONICAL_PRIMARY_KEYS`; the automatic backup before migrating already
@@ -220,7 +220,7 @@ Each one is adjustable in the UI (or in the scan's properties) unless stated.
 Written at the start of the second unattended run (2026-10-27). It **replaces** the "fourth top-level mode" of sections 9 / 13 above:
 XRD is **one more technique of an experiment / sample**, living in Experiment, Compare and Dashboard exactly like cycling and EIS.
 All core / storage code of Phase 11 stays; the schema stays at **v11** (no change was needed: a sample-only entry is a scan with no
-`experiment_id`, a filename-derived potential is `potential_source = 'filename'`), so Phase 8d was to keep v12 (now v13, see 11e.5).
+`experiment_id`, a filename-derived potential is `potential_source = 'filename'`), so Phase 8d was to keep v12 (now v14, see 11e.5 and 11g).
 
 ## 11b.1 Decisions
 
@@ -397,7 +397,7 @@ scan and derived on read, every default is conservative and user-adjustable.
 # Phase 11d — XRD UX round (from screenshots of Phase 11c)
 
 Written during the unattended run of 2026-10-27. Statements about code were read in this session; screenshots are cited by saved path
-(`test-artifacts/`, git-ignored). Schema stays at **v11** (nothing new is stored in a table: see C2), so Phase 8d was to keep v12 (now v13, see 11e.5).
+(`test-artifacts/`, git-ignored). Schema stays at **v11** (nothing new is stored in a table: see C2), so Phase 8d was to keep v12 (now v14, see 11e.5 and 11g).
 
 ## 11d.1 Bugs
 
@@ -537,13 +537,49 @@ Mo `.raw` files, STOE header fields, the 0.3062 float, real operando series and 
 the ex-situ fixtures of the test project, not on the V2S3 / Li2S series that exposed the problems above.
 | ⓘ | only on XRD panels (the ones computed from a recipe stored in the spec) | — |
 
-## 11f Batch of an XRD scan (three sources, one priority)
+## 11f Batch of an XRD scan (superseded by 11g.1)
 
-1. **Manual** — typed in the metadata field, assigned with Library ▸ Assign batch…, or confirmed — always wins; "Re-read filename metadata" never proposes a change to it.
-2. **A `B<number>` token** in the file name (`B21`) is the batch; amber until confirmed.
-3. **Otherwise a suggestion** from the *material text after the date* (`core/xrd/filename.py: material_part`): `2026_10_05_V2S3-Li2S_1-1M_MIX_RC` → `V2S3-Li2S_1-1M`. The text runs up to the
-   first non-material word (`NON_MATERIAL_TOKENS`: the operator's initials RC, MIX, pristine, charged, discharged, reactivo), a batch / cell token or a potential. No date: no suggestion.
-   Matching ignores case, `-`, `_` and spaces (`batch_key`): `V2S3LI2S-1-1M`, `V2S3-LI2S_1-1M` and `V2S3-Li2S_1-1M` are one batch, and a suggestion reuses the existing spelling instead of
-   creating a duplicate (`match_batch`). `2026_10_27_LPSCL_3-4mSc…` is a different batch from `…_LPSCL_RC`.
-   The suggestion is amber (`filename_tokens.batch.kind = "suggested"`) in the import dialog, the Library row and the scan's properties until it is confirmed (scan view Confirm, or the Library action
-   bar's **Confirm suggested batches**); editing it makes it manual. The import dialog's help text documents both conventions.
+The "material text becomes a suggested batch" rule of this section was removed in Phase 11g: a batch now comes **only** from manual input
+(typed, assigned, confirmed: always wins) or a `B<number>` token in the file name (amber until confirmed). Matching of batch spellings
+(`batch_key`: case, `-`, `_` and spaces ignored) is kept for grouping.
+
+---
+
+# Phase 11g — Composition, state / cycle from file names, Library layout, UI style (2026-10-31)
+
+Written during the run of 2026-10-31 from the user's brief. Statements about the user's naming come from that brief (names are quoted in
+`tests/test_filename_tokens.py`); no new data file was read. Schema **v13**; Phase 8d moves to **v14**.
+
+## 11g.1 Composition (step 1)
+
+* **Names.** XRD: `2026_10_13_RC_B21_V2S3Li2S_1-1M_Dischargeat_-0p13V` = date · initials · batch · composition · state · potential. Cycling:
+  `1-3M_V2S3-Li2S_0p05C`, `V2S3-LI2S-1-8M_Cyc_0p05C` = composition (+ C-rate).
+* **Rule 18 changed on the user's request.** The varying part of a name used to be "never interpreted". It is now read as ONE free-text
+  `composition` (never split into fields), plus a state word, a cycle token and a C-rate token. Every value is an amber suggestion until the
+  user confirms it. GEMINI.md rule 18 and PRD 6.x / 7.4 were updated accordingly.
+* **Parser** (`core/filename_tokens.py`, pure). Composition = text from the first token after the date that is not initials (2-3 capitals), a
+  batch token (`B21`) or a cell token (`ZQ6`), up to the token before the first stop token (state word, potential, C-rate, cycle token,
+  `Cyc`, `MIX`, `RC`). With no date the whole name is searched. EC-Lab suffix (`__02_GCPL_C04`) and known extensions are removed first.
+  `composition_key` (case, `-`, `_`, spaces ignored) gives `V2S3Li2S_1-1M` = `V2S3-LI2S_1-1M`; a new value reuses the existing spelling.
+* **C-rate token** `0p05C` -> 0.05 (digits, optional `p` decimal, capital C). Experiments have no stored "rate" field (the C-rate is derived per
+  half-cycle, PRD 6.2), so it is stored as **metadata** `experiments.filename_c_rate`, shown as information next to the composition and
+  **never used in a calculation**.
+* **Storage (schema v13).** `experiments.composition / composition_source / composition_confirmed / filename_c_rate`, `xrd_scans.composition`
+  (confirmation of a scan's composition lives in `meta.filename_tokens`, like the batch). The v12 -> v13 migration is a real migration with
+  the automatic backup. The material-based batch suggestion was removed (batch only from manual input or `B<number>`).
+* **Library.** Group by gains **Composition** (one group per spelling-insensitive key, labelled with the first spelling in string order;
+  experiments and scans together; "No composition" last). Filters gains a **Composition** multi-select. The metadata editor has a Composition
+  field with autocomplete and a Confirm button when amber. The Actions menu gains **Assign composition…** and **Re-read file names**
+  (experiments: composition and C-rate from the member file names; scans: the unlocked changes of `filename_changes`). Typed or confirmed values are
+  never replaced. "Re-read filename metadata" in the scan properties also proposes composition, state and cycle.
+* **Import dialog.** Each XRD file has Composition (autocomplete), State and Cycle fields beside Batch / Cell / Potential, amber until the row is confirmed.
+
+### Defaults chosen without the user (11g)
+
+| Topic | Default | Why / how to change |
+|---|---|---|
+| Whole name as composition | a name with no structure (`plain.xy`) gives composition `plain` | amber; edit or clear it |
+| OCV word | read as state `pristine` | rest state before cycling; change it in the state control |
+| Initials | any 2-3 capital letters right before the composition are skipped | the user's `RC`; edit the composition if it eats something |
+| Group label | the first spelling in plain string order, e.g. `V2S3-LI2S_1-1M` before `V2S3Li2S_1-1M` | deterministic; a typed spelling can be assigned with Assign composition… |
+| Experiment composition source | `filename` + unconfirmed on import and Re-read; `user` + confirmed when typed | same rule as batch and cell |

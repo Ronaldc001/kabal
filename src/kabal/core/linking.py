@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from kabal.core.filename_tokens import parse_c_rate, parse_composition
 from kabal.core.model import (
     CAPACITY_COL,
     CURRENT_COL,
@@ -268,6 +269,10 @@ class ExperimentGroup:
     cell_id: str | None = None
     cell_id_source: str = "none"
     cell_id_confirmed: bool = False
+    composition: str | None = None
+    composition_source: str = "none"
+    composition_confirmed: bool = False
+    filename_c_rate: float | None = None
     description: str = ""
     channel: int | str | None = None
     start_date: str | None = None
@@ -311,6 +316,9 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
     3. Description: filename segment between batch token and cell ID verbatim,
        stripping leading/trailing '_' or '-'.
     Channel: extracted from EC-Lab suffix __{NN}_{TECHNIQUE}_C{channel}.
+    Phase 11g additions (suggestions only, amber until confirmed): ``composition`` (free text, ``core/filename_tokens.py``) and
+    ``c_rate`` (a ``0p05C`` token; stored as file metadata, never used in a calculation: the C-rate of a half-cycle is always derived
+    from current and capacity basis).
     """
     stem = re.sub(r"\.[^.]+$", "", filename)
     stem = stem.removesuffix("_LOOP")
@@ -357,7 +365,10 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
             raw_segment = user_stem[start_pos:end_pos]
             description = raw_segment.strip("_-")
 
+    rate = parse_c_rate(user_stem)
     return {
+        "composition": parse_composition(user_stem),
+        "c_rate": rate[0] if rate else None,
         "base_name": user_stem,
         "batch": batch,
         "cell_id": cell_id,
@@ -839,6 +850,12 @@ def group_datasets_into_experiments(
             ),
             None,
         )
+        composition = next(
+            (c for c in (extract_filename_metadata(m.metadata.source_filename).get("composition") for m in members) if c), None
+        )
+        filename_c_rate = next(
+            (c for c in (extract_filename_metadata(m.metadata.source_filename).get("c_rate") for m in members) if c), None
+        )
         description = next(
             (
                 extract_filename_metadata(m.metadata.source_filename).get("description")
@@ -1006,6 +1023,10 @@ def group_datasets_into_experiments(
             cell_id=cell,
             cell_id_source="filename" if cell else "none",
             cell_id_confirmed=False,
+            composition=composition,
+            composition_source="filename" if composition else "none",
+            composition_confirmed=False,
+            filename_c_rate=filename_c_rate,
             description=description,
             channel=channel,
             start_date=start_date_str,

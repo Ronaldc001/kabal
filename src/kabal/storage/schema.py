@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
 
 
 class DatabaseVersionError(Exception):
@@ -147,7 +147,8 @@ XRD_SCANS_DDL = """
         meta_json VARCHAR,
         processing_json VARCHAR,
         created_at VARCHAR NOT NULL,
-        updated_at VARCHAR NOT NULL
+        updated_at VARCHAR NOT NULL,
+        composition VARCHAR
     );
 """
 
@@ -241,6 +242,10 @@ SCHEMA_TABLE_STATEMENTS = [
         cell_id VARCHAR,
         cell_id_source VARCHAR DEFAULT 'none',
         cell_id_confirmed BOOLEAN DEFAULT FALSE,
+        composition VARCHAR DEFAULT '',
+        composition_source VARCHAR DEFAULT 'none',
+        composition_confirmed BOOLEAN DEFAULT FALSE,
+        filename_c_rate DOUBLE,
         description VARCHAR DEFAULT '',
         channel VARCHAR,
         start_date VARCHAR,
@@ -1079,6 +1084,18 @@ def migrate_v11_to_v12(con: duckdb.DuckDBPyConnection) -> None:
     """Migrate schema from v11 to v12: the batch default reference electrode column and the user-defined reference offsets."""
     con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS reference_electrode VARCHAR DEFAULT ''")
     con.execute(REFERENCE_OFFSETS_DDL)
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=12)
+def migrate_v12_to_v13(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v12 to v13: the composition of an experiment (read from the file name, amber until confirmed) and of an XRD
+    scan, and the C-rate written in the file name (metadata only, never used in a calculation)."""
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS composition VARCHAR DEFAULT ''")
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS composition_source VARCHAR DEFAULT 'none'")
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS composition_confirmed BOOLEAN DEFAULT FALSE")
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS filename_c_rate DOUBLE")
+    con.execute("ALTER TABLE xrd_scans ADD COLUMN IF NOT EXISTS composition VARCHAR")
     con.execute("CHECKPOINT;")
 
 

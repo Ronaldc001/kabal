@@ -70,8 +70,9 @@ def test_visual_step7_plot_with_the_scale_chip(page: Page, li_in_server: str) ->
 
 
 @pytest.fixture()
-def suggest_server(tmp_path) -> Generator[str, None, None]:
-    """The ux project plus four sample-only scans named like the real files and without any batch: the Library suggests batches."""
+def composition_server(tmp_path) -> Generator[str, None, None]:
+    """The ux project plus four sample-only scans named like the real files; their composition is read from the name (amber)."""
+    from kabal.core.xrd.filename import parse_xrd_filename
     from kabal.storage.catalog import CatalogManager
     from kabal.storage.database import ProjectDatabase
     from kabal.storage.xrd_service import XrdService
@@ -84,14 +85,15 @@ def suggest_server(tmp_path) -> Generator[str, None, None]:
         svc = XrdService(CatalogManager(db))
         for i, name in enumerate(
             (
-                "2026_10_05_V2S3-Li2S_1-1M_MIX_RC",
-                "2026_10_05_V2S3LI2S-1-1M_RC",  # the same batch, another spelling
-                "PSD7004_2026_10_06_LPSCL_RC",
-                "2026_10_27_LPSCL_3-4mSc_RC",  # a different batch
+                "2026_10_13_RC_B21_V2S3Li2S_1-1M_Dischargeat_-0p13V",
+                "2026_10_13_RC_B21_V2S3-LI2S_1-1M_Dischargeat_-0p40V",  # the same composition, another spelling
+                "2026_10_13_RC_B21_V2S3Li2S_1-3M_Chargeat_1p6V",  # another concentration
+                "2026_10_06_LPSCL_RC",
             )
         ):
+            tok = parse_xrd_filename(name)
             parsed, kw = ux._xrd_scan(name, 28.4 + 0.1 * i, 40 + i)
-            svc.store.add_scan(parsed, scan_type="ex-situ", **kw)
+            svc.store.add_scan(parsed, scan_type="ex-situ", batch=tok.batch, composition=tok.composition, state=tok.state, **kw)
     finally:
         db.close()
     srv, url = _serve(db_file)
@@ -101,23 +103,18 @@ def suggest_server(tmp_path) -> Generator[str, None, None]:
         _stop(srv)
 
 
-def test_visual_step7_library_with_batch_suggestions(page: Page, suggest_server: str) -> None:
-    _open_app(page, suggest_server, SIZE)
+def test_visual_step7_library_grouped_by_composition(page: Page, composition_server: str) -> None:
+    _open_app(page, composition_server, SIZE)
     ARTIFACTS.mkdir(exist_ok=True)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     visual_wait.idle(page)
-    amber = page.locator(".kabal-xrd-batch-amber")
-    assert amber.count() == 4, amber.count()  # every scan row carries the amber marker
-    groups = [name for name, _n in re.findall(r"Batch:\s*(\S+)\s*\((\d+)\)", _deep_text(page, ".kabal-data-panel"))]
-    # B21, B22 and three suggested batches: the two spellings of V2S3-Li2S_1-1M are one group, LPSCL_3-4mSc is another one than LPSCL
-    assert len(groups) == 5 and sum(g.startswith("V2S3") for g in groups) == 1 and "LPSCL_3-4mSc" in groups and "LPSCL" in groups, groups
-    page.screenshot(path=str(ARTIFACTS / "step7_library_suggestions.png"))
-    page.locator(".kabal-xrd-row .kabal-exp-checkbox input").first.check()
+    page.locator(".kabal-group-by-select select").first.select_option(label="Composition")
     visual_wait.idle(page)
-    page.locator(".kabal-lib-actions-menu button").first.click()
-    page.get_by_text("Confirm suggested batches", exact=True).first.wait_for(state="visible", timeout=5000)
-    page.screenshot(path=str(ARTIFACTS / "step7_library_suggestions_menu.png"))
-    page.get_by_text("Confirm suggested batches", exact=True).first.click()
-    visual_wait.idle(page)
-    assert page.locator(".kabal-xrd-batch-amber").count() == 3  # one confirmed, three still amber
+    text = _deep_text(page, ".kabal-data-panel")
+    groups = re.findall(r"Composition:\s*(\S+)\s*\((\d+)\)", text)
+    # the two spellings of V2S3Li2S_1-1M are one group; 1-3M, LPSCL and the experiments without a composition are others
+    assert sum(1 for g, _n in groups if g.upper().replace("-", "").replace("_", "").startswith("V2S3LI2S11M")) == 1, groups
+    assert any("1-3M" in g for g, _n in groups) and any(g == "LPSCL" for g, _n in groups), groups
+    assert "No composition" in text
+    page.screenshot(path=str(ARTIFACTS / "step6_library_by_composition.png"))

@@ -316,6 +316,10 @@ class XrdScanView:
         self.p_name = pn.widgets.TextInput(name="Name", **w)
         self.p_batch = pn.widgets.TextInput(name="Batch", **w)
         self.p_sample = pn.widgets.TextInput(name="Sample / cell", **w)
+        self.p_composition = pn.widgets.AutocompleteInput(
+            name="Composition", options=[], restrict=False, min_characters=1, case_sensitive=False,
+            css_classes=["kabal-xrd-prop-composition"], **w,
+        )  # fmt: skip
         self.p_type = pn.widgets.Select(
             name="Scan type", options={SCAN_TYPE_LABELS.get(t, t): t for t in SCAN_TYPES}, **w
         )
@@ -392,7 +396,7 @@ class XrdScanView:
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
             self.p_tokens, self.p_tokens_btn,
-            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_type, self.p_exp, self.p_pot, self.p_state, self.p_ref, self.p_time, self.p_geom,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_state, self.p_ref, self.p_time, self.p_geom,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -722,6 +726,8 @@ class XrdScanView:
         self.p_name.value = scan.name
         self.p_batch.value = scan.batch or ""
         self.p_sample.value = scan.sample_name or ""
+        self.p_composition.options = svc.store.composition_names()
+        self.p_composition.value = scan.composition or ""
         self.p_type.value = scan.scan_type
         exps = svc.catalog.search_experiments()
         self.p_exp.options = {"(none)": ""} | {
@@ -753,16 +759,13 @@ class XrdScanView:
         self.p_confirm.visible = False
         unconfirmed = dict(scan.unconfirmed_tokens)
         batch, batch_state = svc.store.pending_batch(scan)
-        if batch_state in ("filename", "suggested"):
+        if batch_state == "filename":
             unconfirmed["batch"] = batch  # a scan with no stored batch shows the one its name gives
-        self.p_batch.placeholder = batch if batch_state in ("filename", "suggested") and not scan.batch else ""
+        self.p_batch.placeholder = batch if batch_state == "filename" and not scan.batch else ""
         self.p_tokens.visible = self.p_tokens_btn.visible = bool(unconfirmed)
         if unconfirmed:
             shown = ", ".join(f"{k} {v:g} V" if k == "potential" else f"{k} {v}" for k, v in unconfirmed.items())
-            how = (
-                " The batch is suggested from the material part of the name: Confirm it, or type the right one in the Batch field and Save."
-                if batch_state == "suggested" else ""
-            )  # fmt: skip
+            how = ""
             self.p_tokens.object = (
                 f"<div class='kabal-status-badge kabal-badge-amber' style='background:#fef3c7; padding:4px 8px; border-radius:6px; font-size:12px;'>"
                 f"From the file name, unconfirmed: {html.escape(shown)}.{html.escape(how)}</div>"
@@ -1417,7 +1420,8 @@ class XrdScanView:
         store = self.svc.store
         try:
             store.update_scan(
-                self.scan_id, name=self.p_name.value, batch=self.p_batch.value, sample_name=self.p_sample.value, scan_type=self.p_type.value,
+                self.scan_id, name=self.p_name.value, batch=self.p_batch.value, sample_name=self.p_sample.value, composition=self.p_composition.value,
+                scan_type=self.p_type.value,
                 experiment_id=self.p_exp.value, potential_V=self.p_pot.value, reference_electrode=self.p_ref.value,
                 acquired_at=self.p_time.value, geometry=self.p_geom.value, notes=self.p_notes.value,
             )  # fmt: skip

@@ -1,12 +1,13 @@
 """Filename tokens of an XRD scan: batch, cell, date and a potential written with the "p" decimal convention (Phase 11b).
 
-Only these tokens are read; the rest of the name (concentration, composition, state, ...) stays free text and is never interpreted
-(GEMINI.md rule 18). Every value is a *suggestion* shown amber until the user confirms it.
+Every value is a *suggestion* shown amber until the user confirms it. The composition is kept as free text (never split into fields);
+composition, state and cycle come from ``core/filename_tokens.py`` (Phase 11g, which replaces the old "free text, never read" rule).
 
 * batch: a token ``B\\d+`` (``B21``)
 * cell: the last token ``[A-Z]{1,4}\\d+`` that is not the batch and not the first token (the first token of an instrument file name
   is usually its scan counter, e.g. ``PSD7010``)
 * date: ``2026_10_06`` / ``2026-10-06`` / ``20261006``
+* composition / state / cycle: see ``core/filename_tokens.py`` (``V2S3Li2S_1-1M``, ``Dischargeat`` -> discharged, ``C2`` -> cycle 2)
 * potential: ``2p4V`` -> 2.4 V, ``LI-3p05V`` -> 3.05 V, ``4V`` -> 4.0 V (the unit is a capital V after the number); a sign that starts
   a token is kept: ``_-0p13V`` / ``_m0p13V`` -> -0.13 V
 """
@@ -19,6 +20,15 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
+
+from kabal.core.filename_tokens import (
+    composition_key,
+    is_cycle_token,
+    parse_c_rate,
+    parse_composition,
+    parse_cycle,
+    parse_state,
+)
 
 _POTENTIAL = re.compile(r"(?P<sign>[-+]|m)?(?P<whole>\d+)(?:[p.](?P<frac>\d+))?V(?![A-Za-z0-9])")
 _DATE = re.compile(r"(?<!\d)(20\d{2})[_-]?(\d{1,2})[_-]?(\d{1,2})(?!\d)")
@@ -35,6 +45,10 @@ class XrdFilenameTokens:
     date: str | None = None  # ISO yyyy-mm-dd
     potential_V: float | None = None
     potential_token: str | None = None
+    composition: str | None = None
+    state: str | None = None  # charged | discharged | pristine
+    cycle: int | None = None  # None = not in the name (the default cycle is 1)
+    c_rate: float | None = None
 
 
 def parse_potential_token(text: str) -> tuple[float, str] | None:
@@ -67,7 +81,7 @@ def parse_xrd_filename(filename: str) -> XrdFilenameTokens:
     cell = None
     for idx in range(len(tokens) - 1, 0, -1):
         tok = tokens[idx]
-        if _CELL.match(tok) and not _BATCH.match(tok):
+        if _CELL.match(tok) and not _BATCH.match(tok) and not is_cycle_token(tok):
             cell = tok
             break
     when = None
@@ -78,46 +92,18 @@ def parse_xrd_filename(filename: str) -> XrdFilenameTokens:
         except ValueError:
             when = None
     pot = parse_potential_token(stem)
-    return XrdFilenameTokens(batch, cell, when, pot[0] if pot else None, pot[1] if pot else None)
-
-
-#: Words of a file name that are not part of the material (the operator's initials, the sample state): the material text of a name ends
-#: before the first of them. A short, documented list; extend it here, never parse the rest of the name (GEMINI rule 18).
-NON_MATERIAL_TOKENS = frozenset({"RC", "MIX", "PRISTINE", "CHARGED", "DISCHARGED", "REACTIVO"})
-_SEPARATORS = re.compile(r"[-_\s]+")
-
-
-def material_part(filename: str) -> str | None:
-    """The material text after the date of a file name, as written: ``2026_10_05_V2S3-Li2S_1-1M_MIX_RC`` -> ``V2S3-Li2S_1-1M``.
-
-    It runs from the first token after the date to the token before the first non-material word (``NON_MATERIAL_TOKENS``), a batch
-    token (``B21``), a cell token (``ZQ6``) or a potential (``2p4V``). ``None`` when the name has no date or nothing is left.
-    This is only a *suggestion* for the batch (shown amber until the user confirms it); the text is never split into fields."""
-    stem = Path(filename).stem
-    m = _DATE.search(stem)
-    if not m:
-        return None
-    rest = stem[m.end() :].lstrip("-_ ")
-    end = len(rest)
-    for tok in re.finditer(r"[^-_\s]+", rest):
-        text = tok.group()
-        if (
-            text.upper() in NON_MATERIAL_TOKENS
-            or _BATCH.match(text)
-            or _CELL.match(text)
-            or parse_potential_token(text) is not None
-        ):
-            end = tok.start()
-            break
-    material = rest[:end].rstrip("-_ ")
-    return material or None
+    rate = parse_c_rate(stem)
+    return XrdFilenameTokens(
+        batch, cell, when, pot[0] if pot else None, pot[1] if pot else None,
+        composition=parse_composition(stem), state=parse_state(stem), cycle=parse_cycle(stem), c_rate=rate[0] if rate else None,
+    )  # fmt: skip
 
 
 def batch_key(name: str | None) -> str:
     """The key two spellings of one batch share: case-insensitive, ``-`` / ``_`` / spaces ignored.
 
     ``V2S3LI2S-1-1M``, ``V2S3-LI2S_1-1M`` and ``V2S3-Li2S_1-1M`` all give ``v2s3li2s11m``."""
-    return _SEPARATORS.sub("", (name or "").casefold())
+    return composition_key(name)
 
 
 def match_batch(name: str, existing: Iterable[str]) -> str | None:
@@ -128,25 +114,15 @@ def match_batch(name: str, existing: Iterable[str]) -> str | None:
     return next((b for b in existing if batch_key(b) == key), None)
 
 
-def suggest_batch(filename: str, existing: Iterable[str] = ()) -> str | None:
-    """A batch to suggest for a file that names none (no ``B<number>`` token): an existing batch that matches the material text of
-    the name, else the text itself. Never creates a second spelling of an existing batch."""
-    if parse_xrd_filename(filename).batch:
-        return None  # the B<number> convention wins
-    material = material_part(filename)
-    if material is None:
-        return None
-    return match_batch(material, existing) or material
-
-
 def batch_state(
     stored: str | None, token: dict[str, Any] | None, filename: str | None, existing: Iterable[str] = ()
 ) -> tuple[str, str]:
     """``(batch, state)`` shown for a scan. ``stored`` is its batch, ``token`` the ``filename_tokens["batch"]`` record (``value`` /
     ``confirmed`` / ``kind``), ``filename`` its source file name.
 
-    ``manual`` = typed, assigned or confirmed by the user (always wins); ``filename`` = read from a B<number> token, ``suggested`` = from
-    the material text after the date (both amber until confirmed); ``none``. A scan without a stored batch shows what its name gives."""
+    ``manual`` = typed, assigned or confirmed by the user (always wins); ``filename`` = read from a B<number> token (amber until
+    confirmed); ``none``. A scan without a stored batch shows the B<number> token of its name, if any. The batch is never guessed from
+    the composition text."""
     batch = (stored or "").strip()
     if batch:
         if isinstance(token, dict) and not token.get("confirmed", True):
@@ -157,8 +133,7 @@ def batch_state(
     tok = parse_xrd_filename(filename)
     if tok.batch:
         return tok.batch, "filename"
-    suggestion = suggest_batch(filename, existing)
-    return (suggestion, "suggested") if suggestion else ("", "none")
+    return "", "none"
 
 
 def match_experiments(tokens: XrdFilenameTokens, experiments: list[dict[str, Any]]) -> list[str]:
@@ -176,14 +151,11 @@ def match_experiments(tokens: XrdFilenameTokens, experiments: list[dict[str, Any
 
 
 __all__ = [
-    "NON_MATERIAL_TOKENS",
     "XrdFilenameTokens",
     "batch_key",
     "batch_state",
     "match_batch",
     "match_experiments",
-    "material_part",
     "parse_potential_token",
     "parse_xrd_filename",
-    "suggest_batch",
 ]

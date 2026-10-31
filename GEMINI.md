@@ -24,7 +24,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
    - Always close browser, context and Panel server in `finally` blocks.
    - The 90 s limit applies to commands that show NO progress for 90 s (hangs). pytest runs are governed by the 60 s per-test timeout; do not stop a pytest run that is making progress.
 17. Domain rule: the user does not always import every technique of a sequence. Gaps in step numbering (e.g. 07 → 09) are normal. Linking must never require contiguous step numbers and must never warn about missing steps.
-18. Domain rule: Experiments in the same batch may share the same cell ID and even date and channel, yet be different experiments (e.g. B22 · ZQ6 with 1 M vs 1-3 M electrolyte). The varying part of the filename (concentration, composition, C-rate, ...) is free-form, may be absent, and must NEVER be interpreted or parsed into fields.
+18. Domain rule: Experiments in the same batch may share the same cell ID and even date and channel, yet be different experiments (e.g. B22 · ZQ6 with 1 M vs 1-3 M electrolyte). The varying part of the filename (concentration, composition, C-rate, ...) is free-form, may be absent, and is never split into fields. Since Phase 11g (the user's explicit request) it is read as ONE free-text `composition` (plus a state word, a cycle token and a C-rate token such as `0p05C`), always as an amber suggestion until confirmed; the C-rate is only metadata and never enters a calculation. The batch comes only from manual input or a `B<number>` token.
 19. Shell is Windows PowerShell 5.1: no `&&` (use `;` or separate commands), no grep/sed/cat (use Select-String, Get-Content), quote git args containing + or $ with single quotes.
 20. Never describe a screenshot or UI state you did not capture in this session. Visual claims must cite a saved image path or values read from the DOM/figure.
 21. In PowerShell never pass code containing > or < inline (python -c, uv run python -c); write a scratch file instead.
@@ -37,6 +37,6 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 11 (XRD) was built in unattended runs and awaits review: see `docs/xrd_run_report.md`, `docs/run_report_xrd_integration.md`, `docs/run_report_xrd_feedback.md`, `docs/run_report_xrd_ux.md`, `docs/run_report_consolidation.md` (11e: phase evolution from fitted peaks, stacked difference, measured references) and `docs/phase_11_xrd_design.md` (11b integration, 11c feedback round, 11d UX round). Schema v11 is taken by XRD, and v12 is the reference-electrode migration, so Phase 8d moves to v13.
+Phase 11 (XRD) was built in unattended runs and awaits review: see `docs/xrd_run_report.md`, `docs/run_report_xrd_integration.md`, `docs/run_report_xrd_feedback.md`, `docs/run_report_xrd_ux.md`, `docs/run_report_consolidation.md` (11e: phase evolution from fitted peaks, stacked difference, measured references) and `docs/phase_11_xrd_design.md` (11b integration, 11c feedback round, 11d UX round). Schema v11 is taken by XRD, v12 is the reference-electrode migration and v13 the composition (Phase 11g), so Phase 8d moves to v14.
 Next: Phase 8d — Create Figure studio (Figure styles, style editor, real-size preview, generic export sizes, multi-panel export).
 
