@@ -583,3 +583,28 @@ Written during the run of 2026-10-31 from the user's brief. Statements about the
 | Initials | any 2-3 capital letters right before the composition are skipped | the user's `RC`; edit the composition if it eats something |
 | Group label | the first spelling in plain string order, e.g. `V2S3-LI2S_1-1M` before `V2S3Li2S_1-1M` | deterministic; a typed spelling can be assigned with Assign composition… |
 | Experiment composition source | `filename` + unconfirmed on import and Re-read; `user` + confirmed when typed | same rule as batch and cell |
+
+## 11g.2 State, cycle and the reaction path (step 2)
+
+* **Parsing** (`core/filename_tokens.py`, used by the import dialog and Re-read): a Charge / Discharge / Pristine / OCV word, case-insensitive,
+  tolerating `Dischargeat`, `Chargeat`, `charged`, `pristine`, gives the scan state; a cycle token `C1` / `C2` / `cycle2` gives the cycle
+  (default 1, never confused with a C-rate such as `0p05C`; a cycle token is also never taken as a cell id). Both are amber until confirmed
+  (`meta.filename_tokens.state / cycle`); picking a value in the control confirms it. Without a branch word the state stays `unknown` and is
+  amber-flagged in the scan list and the scan properties.
+* **Control.** The segmented ▲▼■? control of the XRD card and of the scan properties is replaced by a small dropdown (Unknown / Pristine /
+  Discharged / Charged) plus a small cycle field on the scan's own line (`xrd_widgets.state_dropdown`, `cycle_input`). The Library action bar's
+  "Set state…" for many scans is unchanged.
+* **Reaction path** (`core/xrd/path.py`, pure): pristine first; then per cycle the discharge branch by DEcreasing potential and the charge branch
+  by INcreasing potential; scans of unknown state last (not part of the path, not joined); a scan without a potential after those that have one on
+  its branch. Labels: `P`, `D −0.13`, `D −0.40`, `C 1.60`, `C 2.00` (a real minus sign); with more than one cycle the cycle follows the letter
+  (`D1 −0.13`, `C2 1.60`).
+* **Axis option "Reaction path"** for Phase evolution and Reflection tracking (`TRACK_X`, `XRD_TRACK_X` in plotspec; old panels stay valid): the
+  scans are ordered by the path (not by time), drawn at 0, 1, 2 … with the labels as ticks, and consecutive steps are joined ACROSS branches (pristine
+  → discharge → charge); unknown-state scans are markers only. "Potential" stays the other option with ▲/▼ branch lines (a line never runs from a
+  discharge point to a charge point).
+
+| Topic | Default | How to change |
+|---|---|---|
+| Axis of a new Phase evolution | still Potential (not Reaction path) | "Horizontal axis" |
+| Dropdown order | Unknown, Pristine, Discharged, Charged | — |
+| Potential used for ordering | the scan's potential as `XrdService.potential` gives it (stored, else interpolated from cycling) | the scan properties |

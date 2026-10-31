@@ -216,19 +216,20 @@ def test_visual_experiment_scan_list_has_the_state_control_next_to_each_potentia
     rows_text = _deep_text(page, ".kabal-xrd-scan-list")
     for e in ("E = 0.100 V", "E = 0.900 V", "E = 1.500 V"):
         assert e in rows_text, rows_text
-    labels = [b.inner_text().strip() for b in groups.first.locator("button").all()]
-    assert labels == ["▲ Charged", "▼ Discharged", "■ Pristine", "? Unknown"], labels
+    labels = [o.inner_text().strip() for o in groups.first.locator("option").all()]
+    assert labels == ["Unknown", "Pristine", "Discharged", "Charged"], labels
     boxes = [g.bounding_box() for g in groups.all()]
     assert all(b for b in boxes)
     assert len({round(b["x"]) for b in boxes if b}) == 1 and len({round(b["height"]) for b in boxes if b}) == 1, boxes
     assert 24 <= boxes[0]["height"] <= 40, boxes[0]  # standard control height
-    groups.nth(0).locator("button", has_text="Discharged").click()
+    assert page.locator(".kabal-xrd-scan-list .kabal-xrd-card-cycle input").count() == 3  # the cycle beside each state
+    groups.nth(0).locator("select").select_option(label="Discharged")
     visual_wait.idle(page)
     _open_row(page, "AAA1")
     _open_row(page, "BBB1")
     page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
-    pressed = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").first.locator("button.bk-active, button[aria-pressed=true]")
-    assert pressed.count() == 1 and "Discharged" in pressed.first.inner_text()  # stored: survives leaving the experiment
+    chosen = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state select").first.evaluate("e => e.options[e.selectedIndex].text")
+    assert chosen.strip() == "Discharged"  # stored: survives leaving the experiment
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_scan_state_list.png"), full_page=True)
 
 

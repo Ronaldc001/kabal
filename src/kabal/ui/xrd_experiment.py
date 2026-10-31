@@ -25,7 +25,7 @@ from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.expanded_panel import ExpandedChrome
 from kabal.ui.xrd_view import XrdContext, XrdScanView
-from kabal.ui.xrd_widgets import state_segmented
+from kabal.ui.xrd_widgets import cycle_input, mark_amber, state_dropdown
 
 logger = logging.getLogger(__name__)
 
@@ -201,21 +201,35 @@ class XrdSection:
         return bool(scans)
 
     def _rebuild_scan_list(self) -> None:
-        """Name, potential and state control of every scan (the state is stored at once; the phase evolution reads it)."""
+        """One line per scan: name, potential, and a small state dropdown + cycle (stored at once; the phase evolution reads them).
+
+        A scan whose state is unknown, or was read from the file name and not confirmed yet, is amber."""
         rows = []
         for s in self.scans:
             e = f"E = {s.potential_V:.3f} V" if s.potential_V is not None else "E = —"
             label = pn.pane.HTML(
-                f"<div style='font-size:12.5px; line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
+                f"<div style='font-size:12.5px; line-height:28px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
                 f"title='{html.escape(s.name, quote=True)}'>{html.escape(s.name)} · {e}</div>",
-                sizing_mode="stretch_width", margin=(0, 0, 0, 0), min_width=90,
+                sizing_mode="stretch_width", margin=(0, 0, 0, 0), min_width=60,
             )  # fmt: skip
-            seg = state_segmented(state_of(s.meta), lambda st, sid=s.scan_id: self._state_picked(sid, st), css="kabal-xrd-card-state")
-            seg.margin = (0, 0, 4, 0)  # the name sits on its own line above the control, which takes the card's width
-            rows.append(pn.Column(label, seg, sizing_mode="stretch_width", margin=0))
+            state = state_of(s.meta)
+            flags = s.meta.get("filename_tokens") or {}
+            pending = {k for k in ("state", "cycle") if isinstance(flags.get(k), dict) and not flags[k].get("confirmed", True)}
+            dd = state_dropdown(
+                state, lambda st, sid=s.scan_id: self._state_picked(sid, st), css="kabal-xrd-card-state", width=112
+            )
+            dd.description = (
+                "State not given in the file name: choose it (amber until you do)" if state == "unknown"
+                else "State read from the file name: change it or leave it to confirm" if "state" in pending else "Electrochemical state of the sample"
+            )  # fmt: skip
+            mark_amber(dd, state == "unknown" or "state" in pending)
+            cyc = cycle_input(s.cycle, lambda c, sid=s.scan_id: self._cycle_picked(sid, c), css="kabal-xrd-card-cycle", width=58)
+            cyc.description = "Cycle (1 = first)"
+            mark_amber(cyc, "cycle" in pending)
+            rows.append(pn.Row(label, dd, cyc, sizing_mode="stretch_width", margin=0, styles={"align-items": "center"}))
         self.scan_list.objects = rows
         self.scan_list.visible = bool(rows)
-        self.scan_list.height = 62 * len(rows) + 4  # name line + control + gaps of each row
+        self.scan_list.height = 34 * len(rows) + 4  # one line per scan
         self.plot_box.height = CARD_HEIGHT + (self.scan_list.height if rows else 0)
         self.card.min_height = 150 + self.plot_box.height  # title, selector and info lines above the box + the card padding
 
@@ -228,6 +242,18 @@ class XrdSection:
         except Exception as exc:
             logger.exception("Could not set the state of scan %s", scan_id)
             self.ctx.notify("error", f"Could not set the state: {exc}")
+            return
+        self.ctx.library_changed()
+
+    def _cycle_picked(self, scan_id: str, cycle: int) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        try:
+            svc.store.set_scan_cycle([scan_id], cycle)
+        except Exception as exc:
+            logger.exception("Could not set the cycle of scan %s", scan_id)
+            self.ctx.notify("error", f"Could not set the cycle: {exc}")
             return
         self.ctx.library_changed()
 

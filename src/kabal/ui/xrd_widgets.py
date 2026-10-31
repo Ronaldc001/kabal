@@ -653,15 +653,32 @@ class ScanPicker:
 __all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "WindowNavigator"]
 
 
-#: Segmented control labels of the electrochemical state of an ex-situ scan (▲ charged, ▼ discharged, ■ pristine, ? unknown).
-STATE_SEGMENTS = {"▲ Charged": "charged", "▼ Discharged": "discharged", "■ Pristine": "pristine", "? Unknown": "unknown"}
+#: Labels of the electrochemical state of an ex-situ scan, in the order of the dropdown (a scan without a branch word stays unknown).
+STATE_DROPDOWN = {"Unknown": "unknown", "Pristine": "pristine", "Discharged": "discharged", "Charged": "charged"}
+STATE_AMBER_CSS = ":host select, :host input { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
 
 
-def state_segmented(state: str, on_change: Callable[[str], None], css: str = "kabal-xrd-state-seg", name: str = "") -> pn.widgets.RadioButtonGroup:
-    """One-click segmented control of a scan's electrochemical state; ``on_change(state)`` is called when the user picks one."""
-    group = pn.widgets.RadioButtonGroup(
-        name=name, options=STATE_SEGMENTS, value=state if state in STATE_SEGMENTS.values() else "unknown",
-        button_type="default", button_style="outline", sizing_mode="stretch_width", margin=(2, 6), css_classes=[css],
+def mark_amber(widget: Any, amber: bool) -> None:
+    """Paint a state / cycle control amber (unknown or read from the file name and not confirmed yet) or back to normal."""
+    widget.stylesheets = [STATE_AMBER_CSS] if amber else []
+
+
+def state_dropdown(
+    state: str, on_change: Callable[[str], None], css: str = "kabal-xrd-state-dd", name: str = "", width: int | None = 118
+) -> pn.widgets.Select:
+    """A small dropdown for a scan's electrochemical state (Unknown / Pristine / Discharged / Charged); ``on_change(state)`` runs on a pick."""
+    sel = pn.widgets.Select(
+        name=name, options=STATE_DROPDOWN, value=state if state in STATE_DROPDOWN.values() else "unknown", width=width,
+        margin=(0, 4, 0, 0), css_classes=[css],
     )  # fmt: skip
-    group.param.watch(lambda e: on_change(e.new), "value")
-    return group
+    sel.param.watch(lambda e: on_change(e.new), "value")
+    return sel
+
+
+def cycle_input(cycle: int, on_change: Callable[[int], None], css: str = "kabal-xrd-cycle-in", name: str = "", width: int = 64) -> pn.widgets.IntInput:
+    """A small integer input for the cycle a scan was taken in (1 and up)."""
+    inp = pn.widgets.IntInput(
+        name=name, value=max(1, int(cycle or 1)), start=1, step=1, width=width, margin=(0, 0, 0, 0), css_classes=[css],
+    )  # fmt: skip
+    inp.param.watch(lambda e: on_change(int(e.new)) if e.new else None, "value")
+    return inp

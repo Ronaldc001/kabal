@@ -593,8 +593,9 @@ def build_peak_track_figure(
     x_title: str,
     show_grid: bool = False,
     has_wavelength: bool = True,
+    x_ticks: list[str] | None = None,
 ) -> go.Figure:
-    """Position, d, FWHM and area of a tracked reflection against potential / time / scan index (gaps where it was not found)."""
+    """Position, d, FWHM and area of a tracked reflection against potential / time / scan index / reaction path (gaps where it was not found)."""
     rows = [("Position 2θ (°)", track.position, track.position_err), ("d (Å)", track.d, None), ("FWHM (°)", track.fwhm, track.fwhm_err),
             ("Area (counts·°)", track.area, track.area_err)]  # fmt: skip
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.05)
@@ -618,6 +619,8 @@ def build_peak_track_figure(
         fig.update_yaxes(title_text=title, row=k, col=1)
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_xaxes(title_text=x_title, row=4, col=1)
+    if x_ticks is not None:
+        fig.update_xaxes(tickmode="array", tickvals=[float(v) for v in xs], ticktext=list(x_ticks))
     n_miss = sum(1 for s in track.status if s != "ok")
     if n_miss:
         fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.04, showarrow=False, xanchor="left",
@@ -661,9 +664,16 @@ def _nonnegative_ticks(top: float) -> list[float]:
     return [float(v) for v in np.arange(0.0, top + 0.01 * step, step)]
 
 
-def _connected(legs: list[str], stat: list[str], i: int, j: int) -> bool:
-    """Two scans that follow each other are joined by a line only when both have an area and lie on the same charge/discharge branch."""
-    return stat[i] == "detected" and stat[j] == "detected" and legs[i] in ("charge", "discharge") and legs[i] == legs[j]
+def _connected(legs: list[str], stat: list[str], i: int, j: int, join_path: bool = False) -> bool:
+    """Two scans that follow each other are joined by a line only when both have an area and lie on the same charge/discharge branch.
+
+    On the reaction path (``join_path``) consecutive steps are joined ACROSS branches (pristine -> discharge -> charge); a scan of unknown
+    state is not part of the path and is never joined."""
+    if stat[i] != "detected" or stat[j] != "detected":
+        return False
+    if join_path:
+        return bool(legs[i]) and bool(legs[j])
+    return legs[i] in ("charge", "discharge") and legs[i] == legs[j]
 
 
 def build_phase_evolution_figure(
@@ -673,6 +683,8 @@ def build_phase_evolution_figure(
     y_title: str,
     show_grid: bool = False,
     legs: list[str] | None = None,
+    x_ticks: list[str] | None = None,
+    join_path: bool = False,
 ) -> go.Figure:
     """Amount of each phase (fitted area of its reflection) per scan, one line per phase, points in the ORDER OF MEASUREMENT (the order
     of ``x_values``; they are not sorted by x).
@@ -736,7 +748,7 @@ def build_phase_evolution_figure(
             up.append(float(errs[i]))
             down.append(float(min(errs[i], vals[i])))  # an error bar never reaches below 0
             nxt = seq[k + 1] if k + 1 < len(seq) else None
-            if nxt is None or not _connected(legs, stat, i, nxt):
+            if nxt is None or not _connected(legs, stat, i, nxt, join_path):
                 px.append(None)  # break the line
                 py.append(None)
                 sym.append("circle")
@@ -824,6 +836,8 @@ def build_phase_evolution_figure(
         )
     fig.add_hline(y=0, line={"color": "#94a3b8", "width": 1})
     fig.update_xaxes(title_text=x_title)
+    if x_ticks is not None:  # the reaction path: one tick per step, labelled P / D -0.13 / C 1.60
+        fig.update_xaxes(tickmode="array", tickvals=[float(v) for v in xs], ticktext=list(x_ticks), range=[-0.5, max(n - 0.5, 0.5)])
     fig.update_yaxes(title_text=y_title, range=[y_lo, y_hi], tickvals=_nonnegative_ticks(y_hi), zeroline=False)
     fig.update_layout(
         uirevision=f"{UIREVISION}-evol",

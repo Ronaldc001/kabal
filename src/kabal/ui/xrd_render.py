@@ -835,6 +835,27 @@ def scaled_potentials(infos: list[Any], notes: list[str] | None = None) -> tuple
     return values, label
 
 
+def path_sequence(svc: XrdService, scan_ids: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """``(scan ids in reaction-path order, their tick labels, notes)``: pristine, then per cycle the discharge branch by falling potential
+    and the charge branch by rising potential (``core.xrd.path``). Scans of unknown state go last and are not joined."""
+    from kabal.core.xrd.evolution import state_of
+    from kabal.core.xrd.path import path_labels, path_order
+
+    scans = [svc.store.require_scan(s) for s in scan_ids]
+    states = [state_of(s.meta) for s in scans]
+    cycles = [s.cycle for s in scans]
+    pots = [svc.potential(s).value_V for s in scans]
+    order = path_order(states, cycles, pots)
+    labels = path_labels([states[i] for i in order], [cycles[i] for i in order], [pots[i] for i in order])
+    notes = []
+    unknown = [scans[i].name for i in order if states[i] == "unknown"]
+    if unknown:
+        notes.append(
+            f"{len(unknown)} scan(s) have no state (set Charged / Discharged / Pristine): placed last on the path and not joined by lines."
+        )
+    return [scan_ids[i] for i in order], labels, notes
+
+
 def _x_axis(scans: list[XrdScan], series: list[Any], x_mode: str, notes: list[str]) -> tuple[list[float], str] | str:
     """Horizontal values of a series figure: potential, time or scan index. A string is returned instead when nothing can be drawn."""
     if x_mode == "potential":
@@ -888,18 +909,27 @@ def figure_phase_evolution(
         if not scan_ids:
             return FigureOut(xp.message_figure("Choose at least one scan."), ["Choose at least one scan."])
         scans0 = [svc.store.require_scan(s) for s in scan_ids]
-        order = list(range(len(scans0)))
-        whens = [parse_datetime_flexible(s.acquired_at) if s.acquired_at else None for s in scans0]
-        if len(scans0) > 1 and all(w is not None for w in whens):
-            order = sorted(order, key=lambda i: whens[i])  # type: ignore[arg-type,return-value]  # measurement order
-        ids = [scan_ids[i] for i in order]
-        scans = [scans0[i] for i in order]
+        path_ticks: list[str] | None = None
+        if x_mode == "path":  # the reaction path decides the order, not the time of measurement
+            ids, path_ticks, path_notes = path_sequence(svc, list(scan_ids))
+            notes.extend(path_notes)
+            scans = [svc.store.require_scan(s) for s in ids]
+        else:
+            order = list(range(len(scans0)))
+            whens = [parse_datetime_flexible(s.acquired_at) if s.acquired_at else None for s in scans0]
+            if len(scans0) > 1 and all(w is not None for w in whens):
+                order = sorted(order, key=lambda i: whens[i])  # type: ignore[arg-type,return-value]  # measurement order
+            ids = [scan_ids[i] for i in order]
+            scans = [scans0[i] for i in order]
         # areas are compared across scans, so the per-scan normalisation stage is off (the normalisation of this figure is its own)
         series = svc.series(ids, without_normalisation(processing))
-        xa = _x_axis(scans, series, x_mode, notes)
-        if isinstance(xa, str):
-            return FigureOut(xp.message_figure(xa), [xa])
-        xs, x_title = xa
+        if path_ticks is not None:
+            xs, x_title = [float(i) for i in range(len(series))], "Reaction path"
+        else:
+            xa = _x_axis(scans, series, x_mode, notes)
+            if isinstance(xa, str):
+                return FigureOut(xp.message_figure(xa), [xa])
+            xs, x_title = xa
         no_wl = [s.name for s in scans if not s.has_wavelength]
         if no_wl:
             notes.append("Phases need the X-ray wavelength; not used for: " + ", ".join(no_wl) + ".")
@@ -992,12 +1022,16 @@ def figure_phase_evolution(
         if not lines:
             msg = "None of the chosen phases has a reflection inside the scanned range."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
-        fig = xp.build_phase_evolution_figure(xs, x_title, lines, Y_TITLES[normalise], show_grid, legs)
+        fig = xp.build_phase_evolution_figure(
+            xs, x_title, lines, Y_TITLES[normalise], show_grid, legs, x_ticks=path_ticks, join_path=path_ticks is not None
+        )
         notes.append(f"Fitted pseudo-Voigt area of each phase's reflection (peak within ±{window_deg / 2:g}° of its calculated position, passing the "
                      f"counting-statistics test), {NORMALISATION_LABELS[normalise]}; points joined in the order of measurement. "
                      "Hollow = not detected (0), cross below 0 = overlapped with another phase (no area), grey dash = reflection outside the scan. "
                      "▲ charge / ▼ discharge only for scans measured during cycling (or with the scan's state set under \"Scan state\": charged ▲, discharged ▼, pristine ■); "
-                     "● = state unknown: markers only, no line.")  # fmt: skip
+                     "● = state unknown: markers only, no line."
+                     + (" Reaction path: pristine (P), then per cycle the discharge branch (D) by falling potential and the charge branch (C) by rising potential; "
+                        "consecutive steps are joined across branches." if path_ticks is not None else ""))  # fmt: skip
         return FigureOut(fig, notes)
 
     return _guard(_do)
@@ -1013,9 +1047,18 @@ def figure_peak_track(
             return FigureOut(
                 xp.message_figure("Choose at least two scans to track a reflection."), ["Choose at least two scans."]
             )
-        track, series = svc.track(scan_ids, center, processing, window_deg, gate_deg, max_gap)
         notes: list[str] = []
-        if x_mode == "potential":
+        path_ticks: list[str] | None = None
+        ids_in_order = list(scan_ids)
+        if x_mode == "path":  # tracked in path order, drawn against the step number with the step labels as ticks
+            ids_in_order, path_ticks, path_notes = path_sequence(svc, list(scan_ids))
+            notes.extend(path_notes)
+            scans = [svc.store.require_scan(s) for s in ids_in_order]
+        track, series = svc.track(ids_in_order, center, processing, window_deg, gate_deg, max_gap)
+        if path_ticks is not None:
+            xs = [float(i) for i in range(len(series))]
+            title = "Reaction path"
+        elif x_mode == "potential":
             vals, label = scaled_potentials([p.potential for p in series], notes)
             xs = [v if v is not None else np.nan for v in vals]
             title = rel.axis_title("Potential (V)", label)
@@ -1036,7 +1079,7 @@ def figure_peak_track(
             if x_mode == "time":
                 notes.append("The scans have no timestamps: the horizontal axis is the scan index.")
         has_wl = all(s.has_wavelength for s in scans)
-        fig = xp.build_peak_track_figure(track, list(xs), title, show_grid, has_wl)
+        fig = xp.build_peak_track_figure(track, list(xs), title, show_grid, has_wl, x_ticks=path_ticks)
         if not has_wl:
             notes.append("d is not shown for scans without a wavelength.")
         return FigureOut(fig, notes)

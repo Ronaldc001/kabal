@@ -664,6 +664,30 @@ class XrdStore:
                 meta.pop("state", None)
             else:
                 meta["state"] = state
+            tokens = dict(meta.get("filename_tokens") or {})
+            flag = tokens.get("state")
+            if isinstance(flag, dict) and not flag.get("confirmed", True):
+                tokens["state"] = {**flag, "value": state, "confirmed": True}  # the user picked it: no longer a file-name suggestion
+                meta["filename_tokens"] = tokens
+            if meta != scan.meta:
+                self._write_meta(sid, meta)
+                n += 1
+        return n
+
+    def set_scan_cycle(self, scan_ids: list[str], cycle: int) -> int:
+        """Set the cycle a scan was taken in (1 and up; stored in ``meta["cycle"]``, 1 is the default). Returns how many scans changed."""
+        if int(cycle) < 1:
+            raise XrdStoreError("The cycle must be 1 or higher.")
+        n = 0
+        for sid in scan_ids:
+            scan = self.require_scan(sid)
+            meta = dict(scan.meta)
+            meta["cycle"] = int(cycle)
+            tokens = dict(meta.get("filename_tokens") or {})
+            flag = tokens.get("cycle")
+            if isinstance(flag, dict) and not flag.get("confirmed", True):
+                tokens["cycle"] = {**flag, "value": int(cycle), "confirmed": True}
+                meta["filename_tokens"] = tokens
             if meta != scan.meta:
                 self._write_meta(sid, meta)
                 n += 1

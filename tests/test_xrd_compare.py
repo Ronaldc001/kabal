@@ -576,10 +576,11 @@ def test_scan_state_is_set_in_the_experiment_view_and_the_phase_evolution_in_com
     sec.set_experiment("EXP-0001")
     store = XrdStore(app.catalog)
     ids = [s.scan_id for s in store.list_scans(experiment_id="EXP-0001")]
-    assert len(ids) == 3 and len(sec.scan_list.objects) == 3  # one row per scan: name · E and the segmented control
+    assert len(ids) == 3 and len(sec.scan_list.objects) == 3  # one row per scan: name · E, state dropdown, cycle
     row = sec.scan_list.objects[0]
     seg = row[1]
-    assert list(seg.options) == ["▲ Charged", "▼ Discharged", "■ Pristine", "? Unknown"] and seg.value == "unknown"
+    assert list(seg.options) == ["Unknown", "Pristine", "Discharged", "Charged"] and seg.value == "unknown"
+    assert row[2].value == 1  # the default cycle
     assert "E = 3.000 V" in row[0].object
 
     cv = _to_compare(app, ["EXP-0001"])

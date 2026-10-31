@@ -41,10 +41,12 @@ from kabal.ui.xrd_widgets import (
     ProcessingControls,
     WindowNavigator,
     active_processing_line,
+    cycle_input,
+    mark_amber,
     recipe_html,
     section_card,
     set_section_title,
-    state_segmented,
+    state_dropdown,
 )
 
 logger = logging.getLogger(__name__)
@@ -326,7 +328,10 @@ class XrdScanView:
         self.p_exp = pn.widgets.Select(name="Linked experiment (optional)", options={"(none)": ""}, **w)
         self.p_pot = pn.widgets.FloatInput(name="Potential E (V), blank = from cycling", value=None, step=0.01, **w)
         # the electrochemical state of an ex-situ scan: one click, saved at once (it is not part of the Save button's fields)
-        self.p_state = state_segmented("unknown", self._state_picked, css="kabal-xrd-prop-state", name="State (ex-situ scan)")
+        self.p_state = state_dropdown("unknown", self._state_picked, css="kabal-xrd-prop-state", name="State (ex-situ scan)", width=None)
+        self.p_state.sizing_mode = "stretch_width"
+        self.p_cycle = cycle_input(1, self._cycle_picked, css="kabal-xrd-prop-cycle", name="Cycle", width=70)
+        self.p_state_row = pn.Row(self.p_state, self.p_cycle, sizing_mode="stretch_width", margin=(2, 6), styles={"align-items": "flex-end"})
         self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
         self.p_time = pn.widgets.TextInput(name="Timestamp (YYYY-MM-DDTHH:MM:SS)", **w)
         self.p_geom = pn.widgets.Select(name="Geometry", options=list(GEOMETRIES), **w)
@@ -396,7 +401,7 @@ class XrdScanView:
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
             self.p_tokens, self.p_tokens_btn,
-            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_state, self.p_ref, self.p_time, self.p_geom,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_state_row, self.p_ref, self.p_time, self.p_geom,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -738,6 +743,11 @@ class XrdScanView:
         self._loading_state = True
         try:
             self.p_state.value = state_of(scan.meta)
+            self.p_cycle.value = scan.cycle
+            flags = scan.meta.get("filename_tokens") or {}
+            pend = {k for k in ("state", "cycle") if isinstance(flags.get(k), dict) and not flags[k].get("confirmed", True)}
+            mark_amber(self.p_state, self.p_state.value == "unknown" or "state" in pend)
+            mark_amber(self.p_cycle, "cycle" in pend)
         finally:
             self._loading_state = False
         self.p_ref.value = scan.reference_electrode or ""
@@ -1404,7 +1414,7 @@ class XrdScanView:
         self.refresh()
 
     def _state_picked(self, state: str) -> None:
-        """The state segmented control was clicked: store it in the open scan at once and tell the views that show scans."""
+        """A state was picked in the dropdown: store it in the open scan at once and tell the views that show scans."""
         if getattr(self, "_loading_state", False) or self.scan_id is None or self.svc is None:
             return
         try:
@@ -1412,6 +1422,19 @@ class XrdScanView:
         except XrdStoreError as exc:
             self.ctx.notify("error", str(exc))
             return
+        mark_amber(self.p_state, state == "unknown")
+        self.ctx.library_changed()
+
+    def _cycle_picked(self, cycle: int) -> None:
+        """The cycle was edited: store it in the open scan at once."""
+        if getattr(self, "_loading_state", False) or self.scan_id is None or self.svc is None:
+            return
+        try:
+            self.svc.store.set_scan_cycle([self.scan_id], cycle)
+        except XrdStoreError as exc:
+            self.ctx.notify("error", str(exc))
+            return
+        mark_amber(self.p_cycle, False)
         self.ctx.library_changed()
 
     def _save_properties(self) -> None:
