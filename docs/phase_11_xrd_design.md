@@ -608,3 +608,17 @@ Written during the run of 2026-10-31 from the user's brief. Statements about the
 | Axis of a new Phase evolution | still Potential (not Reaction path) | "Horizontal axis" |
 | Dropdown order | Unknown, Pristine, Discharged, Charged | — |
 | Potential used for ordering | the scan's potential as `XrdService.potential` gives it (stored, else interpolated from cycling) | the scan properties |
+
+## 11g.3 Library layout (step 3)
+
+* **Bug.** With many experiments the Filters panel overlapped the list and hid items. **Cause found** (bounding boxes read in the running app): the
+  group sections of the list were flex items of a column with a limited height, so they were shrunk, and Panel's default `max-height: 100%` on a
+  Column with no height made every group's rows box exactly as high as the visible list; the rows overflowed their box and were drawn over each
+  other.
+* **Fix.** The expanded Library is a flex column of the window's height (`calc(100vh - 67px)`; the header bar is 66.1 px, measured). On top, fixed
+  (`kabal-library-controls`): search, Group by, Technique, the collapsible Filters card (opening it pushes the list down) and the action bar.
+  Below, the list (`kabal-library-list`, `flex: 1 1 0; min-height: 0; overflow-y: auto`) fills what is left and scrolls on its own. Groups, group
+  rows and rows do not shrink (`flex-shrink: 0`, `max-height: none`).
+* **Test.** `tests/test_visual_library_layout.py`: 34 experiments, Group by None and Batch, Filters closed, open and closed again: the panel fits the
+  window, the controls and Filters end above the list, no two rows overlap, no row is squeezed, the list scrolls and its last row ends inside the
+  list's box.

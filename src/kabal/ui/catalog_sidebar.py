@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 #: Width of the expanded Library panel: ``--kabal-lib-w`` is set on the document by the drag handle (see ``app.py``) and remembered
 #: in the browser; the panel never gets narrower than 220 px nor wider than half the window.
+#: Height of the expanded Library: the window minus the header bar.
+LIBRARY_HEIGHT = "calc(100vh - 67px)"
 LIBRARY_WIDTH_STYLES = {
     "width": "var(--kabal-lib-w, 340px)",
     "min-width": "220px",
@@ -270,7 +272,7 @@ class CatalogSidebar(param.Parameterized):
                 "padding": "12px 4px",
                 "align-items": "center",
                 "overflow": "hidden",
-                "min-height": "calc(100vh - 65px)",
+                "min-height": "calc(100vh - 67px)",
                 "height": "100%",
             }
             expand_btn = pn.widgets.Button(
@@ -290,16 +292,21 @@ class CatalogSidebar(param.Parameterized):
             self._panel.extend([expand_btn, vertical_label])
             return
 
+        # A flex column of the window's height: the controls on top are fixed, the list below fills what is left and scrolls on its own
+        # (nothing overlays the list: opening Filters pushes the list down).
         self._panel.width = None
         self._panel.styles = {
             **LIBRARY_WIDTH_STYLES,
             "font-size": "15px",
             "background-color": "#ffffff",
             "border-right": "1px solid #e3e1dc",
-            "padding": "16px 12px 32px 12px",
-            "overflow-x": "hidden",
-            "overflow-y": "auto",
+            "padding": "16px 12px 0 12px",
+            "overflow": "hidden",
             "box-sizing": "border-box",
+            "display": "flex",
+            "flex-direction": "column",
+            "height": LIBRARY_HEIGHT,
+            "max-height": LIBRARY_HEIGHT,
         }
 
         # Header with Library title and collapse button
@@ -378,11 +385,18 @@ class CatalogSidebar(param.Parameterized):
 
         self.technique_select.param.watch(on_technique_change, "value")
 
-        # 3. Experiments Tree / List Container
+        # 3. Experiments Tree / List Container: takes the height that is left under the controls and scrolls on its own
         self.tree_container = pn.Column(
             sizing_mode="stretch_width",
-            margin=(0, 0, 16, 0),
-            styles={"margin-bottom": "16px", "padding-bottom": "8px"},
+            margin=(0, 0, 0, 0),
+            css_classes=["kabal-library-list"],
+            styles={
+                "flex": "1 1 0",
+                "min-height": "0",
+                "overflow-y": "auto",
+                "overflow-x": "hidden",
+                "padding-bottom": "16px",
+            },
         )
 
         # 4. Filters Section (Below)
@@ -448,9 +462,9 @@ class CatalogSidebar(param.Parameterized):
             sizing_mode="stretch_width",
             header_background="#f8fafc",
             header_color="#334155",
-            margin=(16, 0, 24, 0),
+            margin=(0, 0, 8, 0),
             css_classes=["kabal-library-filters-card"],
-            styles={"margin-top": "16px", "margin-bottom": "24px"},
+            styles={"flex": "0 0 auto"},
         )
 
         self.action_bar = LibraryActionBar(
@@ -458,16 +472,18 @@ class CatalogSidebar(param.Parameterized):
             lambda: (list(self.compared_experiment_ids), list(self.compared_scan_ids)),
             self._library_edited,
         )
-        self._panel.extend(
-            [
-                header_row,
-                self.search_input,
-                pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
-                self.action_bar.panel,
-                self.tree_container,
-                filters_card,
-            ]
+        controls = pn.Column(
+            header_row,
+            self.search_input,
+            pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
+            filters_card,
+            self.action_bar.panel,
+            margin=0,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-library-controls"],
+            styles={"flex": "0 0 auto"},
         )
+        self._panel.extend([controls, self.tree_container])
         self.action_bar.refresh()
         self.rebuild_tree()
 
@@ -800,7 +816,7 @@ class CatalogSidebar(param.Parameterized):
             *rows,
             sizing_mode="stretch_width",
             css_classes=["kabal-group-rows"],
-            styles={"gap": "0px", "width": "100%", "background": "#f3f6f9"},
+            styles={"gap": "0px", "width": "100%", "background": "#f3f6f9", "flex-shrink": "0", "max-height": "none"},
             margin=0,
         )
 
@@ -876,6 +892,8 @@ class CatalogSidebar(param.Parameterized):
                 "overflow": "hidden",
                 "margin-bottom": "8px",
                 "background": "#f3f6f9",
+                "flex-shrink": "0",  # a group never shrinks below its rows when the list is short: the list scrolls instead
+                "max-height": "none",  # Panel's default max-height: 100% of a parent with no height squeezed the rows over each other
             },
             margin=0,
         )
@@ -993,6 +1011,7 @@ class CatalogSidebar(param.Parameterized):
                 "border-radius": "0px",
                 "padding": "10px 14px",
                 "min-height": "48px",
+                "flex-shrink": "0",
                 "width": "100%",
                 "box-sizing": "border-box",
                 "overflow": "hidden",
@@ -1065,7 +1084,7 @@ class CatalogSidebar(param.Parameterized):
             styles={
                 "align-items": "center", "cursor": "pointer", "background": "#ede9fe" if is_active else "#f3f6f9", "border": "none",
                 "border-bottom": "1px solid #e3e1dc", "border-left": "3px solid #5b21b6" if is_active else "3px solid transparent",
-                "border-radius": "0px", "padding": "10px 14px", "min-height": "48px", "width": "100%", "box-sizing": "border-box", "overflow": "hidden",
+                "border-radius": "0px", "padding": "10px 14px", "min-height": "48px", "flex-shrink": "0", "width": "100%", "box-sizing": "border-box", "overflow": "hidden",
             },
             margin=0,
         )  # fmt: skip

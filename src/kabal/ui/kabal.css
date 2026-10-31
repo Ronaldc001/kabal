@@ -410,6 +410,14 @@ fast-design-provider {
   overflow-y: auto !important;
   min-height: calc(100vh - 65px) !important;
 }
+/* The expanded Library is a flex column of the window's height: fixed controls on top, the list scrolls by itself */
+.kabal-data-panel.kabal-lib-expanded {
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  height: calc(100vh - 67px) !important;
+  max-height: calc(100vh - 67px) !important;
+}
 
 
 /* Library Group Header (highlighted with light tint of accent color) */
@@ -1037,8 +1045,8 @@ body.kabal-busy-cancellable .kabal-busy-cancel {
 }
 
 .kabal-library-filters-card {
-  margin-top: 16px !important;
-  margin-bottom: 24px !important;
+  margin-top: 0 !important;
+  margin-bottom: 8px !important;
 }
 
 
