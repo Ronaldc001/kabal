@@ -56,3 +56,51 @@ Design notes and defaults: `docs/phase_11_xrd_design.md` sections 11g.1-11g.4; s
 ## Screenshots (1280 x 720; viewed in this session)
 `test-artifacts/step6_xrd_card_before.png` (built from commit 023db51 in a git worktree under the git-ignored `scratch/before_wt`, which I created and left in place),
 `step6_xrd_card_after.png`, `step6_star_in_dashboard.png`, `step6_library_by_composition.png`, `step6_library_filters_open.png`.
+
+# Review round 3 (2026-11-01): generic composition, Full screen, compact headers, visual-test memory, full visual run
+
+Non-visual suite at the end: 1150 passed, 11 skipped, 159 deselected (visual); ruff clean.
+
+Commits (none pushed): `bc6ef57` generic composition · `8cb1b6b` dashboard "⛶ Full screen" · `a8313e9` one-line card headers · `6c48ed2` visual-test cleanup + memory
+recorder · `d15a3ce` EIS footer + drt tests · then test updates for the round-2 cards (`overnight_a`, `step7_screens`, `smoke`).
+
+## Step 1: generic composition (`core/filename_tokens.parse_material`)
+Formulas only from element symbols with a digit; project dictionary (seeded LFP, NMC, NCM, LCO, LTO, LPSCl, LGPS, LPS; Project ▾ Composition dictionary…; learns the unknown parts
+of a confirmed or typed composition); composite with `-`; ratio `1-1M` or `only`; adjacent formulas split (`V2S3Li2S` -> `V2S3-Li2S`). Results of the names in the brief
+(unit tests): `…CTRL_FOR_1-1M-V2S3-Li2S_0p05C` -> `1-1M V2S3-Li2S` + description `CTRL for`; `…_1-3M_TiS2-Li2S_…` -> `1-3M TiS2-Li2S`; `…_V2S3_only_…` ->
+`V2S3 only`; `…_LFP_0p1C_…` -> `LFP`; no material -> empty (amber "not detected"); the XRD name -> `1-1M V2S3-Li2S`.
+**Open:** the description is returned by the parser but not stored: `experiments.description` is the verbatim segment used to tell experiments of one batch / cell apart, and
+notes must start empty (Rule 2 test). Needs a decision (new column, replace the description, or the notes).
+
+## Step 4: visual-test memory
+* One browser per session (pytest-playwright `browser` is session-scoped; no test launches its own: checked with grep); context and page are closed per test by pytest-playwright.
+* New autouse fixture `visual_isolation` (conftest): after every visual test it stops the Panel servers the test started, closes the database of every KabalApp it created,
+  clears the figure cache and Panel caches and collects garbage. `KABAL_NO_LEAK_FIX=1` turns it off.
+* `KABAL_MEM_REPORT=<csv>` records, at the start and end of each test, the pytest process working set (current, peak) and the summed working set of its child
+  processes (Playwright driver + Chromium) (`tests/visual_memory.py`, ctypes + PowerShell, no new dependency). Files in `test-artifacts/mem/`.
+* Before / after (one pytest process per file, MB at the end of the file): `xrd_card` 465 -> 404 (peak 465 -> 419), `card_uniform` 484 -> 407 (peak 484 -> 461).
+  Browser processes stayed flat at 309-320 MB (5 processes) in both. **Not eliminated:** the pytest process still grows by roughly 30-40 MB per test with the cleanup on;
+  the cause was not found in this round.
+* Peak per file in the step-5 run (MB; one pytest process per GROUP of two files, so the second file of a group includes what the first left): expand_parity 1762 (after drt),
+  overnight_a 1100, ux3 1100 (after overnight_a), drt 1061, xrd_ux2 866, dashboard 827, phase_9b3 762, drt_evolution 719, xrd 660, card_uniform 592,
+  real_compare_timing 548, smoke 536, xrd_consolidation 534, step7_screens 427, xrd_ux 373, reference_scale 359, library_resize 347, ux4 335, library_layout 270,
+  phase_evolution_fixture 253. Browser processes: 307-350 MB throughout.
+
+## Step 5: visual run (groups of 2, 10 s pauses, free memory 2.64-6.75 GB before each group, never below 2 GB)
+| group | files | result |
+|---|---|---|
+| g1 | dashboard, xrd_ux2 | 16 passed |
+| g2 | xrd_ux, xrd | 10 passed |
+| g3 | drt, expand_parity | 33 passed, 4 failed -> fixed (see below), the 4 pass |
+| g4 | overnight_a, ux3 | 22 passed, 1 failed -> fixed, passes |
+| g5 | ux4, step7_screens | 4 passed, 1 failed -> fixed, passes |
+| g6 | library_layout, library_resize | 2 passed |
+| g7 | reference_scale, phase_9b3 | 11 passed |
+| g8 | phase_evolution_fixture, real_compare_timing | 2 passed |
+| g9 | drt_evolution, xrd_consolidation | 10 passed |
+| g10 | smoke, card_uniform | 32 passed, 2 failed -> fixed, the 2 pass |
+| earlier in this round | xrd_card (5), card_uniform headers (2) | passed |
+
+All failures were tests that still described the cards before round 2 (status beside Analyze, a square Nyquist box, dQ/dV fields on the card, the scan list on the XRD
+card, plots blocked without active mass). One was a real layout defect: at 1280 px the EIS footer wrapped KK and DRT onto two lines; the footer is now two lines (what is
+shown, then KK · DRT). The fixed tests were re-run alone (not the whole group again).
