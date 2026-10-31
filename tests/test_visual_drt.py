@@ -258,8 +258,8 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(
         )
         _not_see(card, absent, exact=False)
 
-    # Phase 9b.3: the card has no spectrum selector of its own; the first row is what it shows (it follows Cycles /
-    # Direction) on the left and Expand on the right
+    # Phase 9b.3: the card has no spectrum selector of its own. Round 2 (uniform cards): Analyze is in the header, what the card shows (it follows
+    # Cycles / Direction) and the KK / DRT status are the footer line under the plot
     for gone in ("All", "One", "Pick..."):
         assert card.locator(f"button:has-text('{gone}')").count() == 0, (
             f"the card must not have its own {gone!r} selector"
@@ -276,12 +276,10 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(
     boxes = {text: card.locator(f"button:has-text('{text}')").first.bounding_box() for text in wanted}
     boxes["status"] = sel_label.bounding_box()
     assert all(b is not None for b in boxes.values()), boxes
-    ref = boxes["status"]
-    for name, b in boxes.items():
-        assert b["y"] < ref["y"] + ref["height"] and b["y"] + b["height"] > ref["y"], (
-            f"{name} is not on the first row at {size}: {boxes}"
-        )
-    assert boxes["status"]["x"] < boxes["Analyze"]["x"], f"unexpected control order {boxes}"
+    plot = card.locator(".js-plotly-plot").first.bounding_box()
+    assert plot is not None
+    assert boxes["Analyze"]["y"] + boxes["Analyze"]["height"] <= plot["y"] + 1, f"Analyze is not in the header at {size}: {boxes}"
+    assert boxes["status"]["y"] >= plot["y"] + plot["height"] - 1, f"the status line is not under the plot at {size}: {boxes} {plot}"
     cb = card.bounding_box()
     assert cb is not None
     for text, bb in boxes.items():
@@ -754,6 +752,8 @@ def _card_layout(page: Page) -> dict[str, Any]:
   return { vw: window.innerWidth, cardW: cr.width, cardLeft: cr.left, gridW: gr.width, gridLeft: gr.left, w: wr.width, h: wr.height, regionClientH: region.clientHeight,
            docScrollW: document.documentElement.scrollWidth, regionScrollW: region.scrollWidth, regionClientW: region.clientWidth,
            gdW: gd && gd._fullLayout ? gd._fullLayout.width : null, gdH: gd && gd._fullLayout ? gd._fullLayout.height : null,
+           ohmPerPxX: gd && gd._fullLayout ? Math.abs(gd._fullLayout.xaxis.range[1] - gd._fullLayout.xaxis.range[0]) / gd._fullLayout.xaxis._length : null,
+           ohmPerPxY: gd && gd._fullLayout ? Math.abs(gd._fullLayout.yaxis.range[1] - gd._fullLayout.yaxis.range[0]) / gd._fullLayout.yaxis._length : null,
            regionRight: rr.right, cardRight: cr.right };
 }"""
     )
@@ -768,12 +768,12 @@ def _check_card_layout(page: Page, tag: str, size: tuple[int, int]) -> None:
     assert abs(m["cardW"] - (m["gridW"] - 14) / 2) <= 2, f"EIS card is not half of its row, {where}"
     assert abs(m["cardLeft"] - m["gridLeft"]) <= 1, f"EIS card is not at the left of its row, {where}"
     inner = m["cardW"] - 24
-    assert abs(m["w"] - m["h"]) <= 3, f"Nyquist plot not square, {where}"
+    # round 2: every analysis card has the same height and the plot fills it, so the plot area is a rectangle; what Nyquist needs is ONE scale on
+    # both axes (the same ohms per pixel on Z' and -Z''), which the axis ranges give inside any box
+    assert m["ohmPerPxX"] and m["ohmPerPxY"], f"no axis ranges, {where}"
+    assert abs(m["ohmPerPxX"] / m["ohmPerPxY"] - 1) <= 0.03, f"Nyquist axes not on one scale, {where}"
     assert m["w"] <= inner + 1, f"Nyquist plot wider than its card, {where}"
-    assert m["w"] <= max(m["regionClientH"], 280) + 1, f"Nyquist plot taller than the visible region, {where}"
-    assert m["w"] >= 0.7 * min(inner, m["regionClientH"]) or m["w"] >= 279, (
-        f"Nyquist plot far smaller than the space, {where}"
-    )
+    assert m["w"] >= 0.8 * inner and m["h"] >= 200, f"Nyquist plot far smaller than the card, {where}"
     if m["gdW"] is not None:
         assert abs(m["gdW"] - m["w"]) <= 3 and abs(m["gdH"] - m["h"]) <= 3, (
             f"Plotly not resized to the wrapper, {where}"
@@ -784,7 +784,7 @@ def _check_card_layout(page: Page, tag: str, size: tuple[int, int]) -> None:
 def test_visual_layout_no_horizontal_scroll_square_plot_follows_library(
     page: Page, drt_server: str, size: tuple[int, int]
 ) -> None:
-    """No horizontal scroll with the Library open or closed; the square Nyquist plot follows the available space."""
+    """No horizontal scroll with the Library open or closed; the Nyquist plot (one scale on both axes) follows the available space."""
     page.set_viewport_size({"width": size[0], "height": size[1]})
     _open_experiment(page, drt_server)
     page.wait_for_timeout(500)

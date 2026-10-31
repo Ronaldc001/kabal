@@ -2793,17 +2793,19 @@ class ExperimentView:
             css_classes=["kabal-plot-card-header"],
         )
         # footer: what is shown (follows Cycles / Direction) and the KK / DRT status links, like the "Active: ..." line of the other cards
-        footer = pn.Row(
+        footer = pn.Column(
             self._card_eis_status,
-            pn.Spacer(sizing_mode="stretch_width", min_width=0),
-            self._eis_kk_status_btn,
-            pn.pane.HTML("<span style='color:#5b5e64;'>·</span>", margin=(6, 0, 0, 0)),
-            self._eis_drt_status_btn,
+            pn.Row(
+                self._eis_kk_status_btn,
+                pn.pane.HTML("<span style='color:#5b5e64;'>·</span>", margin=(6, 0, 0, 0)),
+                self._eis_drt_status_btn,
+                margin=0, css_classes=["kabal-eis-status-row"], styles={"align-items": "center", "gap": "4px", "flex-wrap": "nowrap"},
+            ),
             sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "4px", "flex-wrap": "wrap", "min-width": "0", "flex": "0 0 auto", "min-height": "40px"},
+            styles={"gap": "0px", "min-width": "0", "flex": "0 0 auto", "min-height": "40px"},
             margin=(4, 0, 0, 0),
-            css_classes=["kabal-eis-card-params-row", "kabal-eis-status-row", "kabal-card-footer"],
-        )
+            css_classes=["kabal-eis-card-params-row", "kabal-card-footer"],
+        )  # fmt: skip
         plot_wrapper = pn.Column(
             self._eis_loading,
             self._eis_pane,
