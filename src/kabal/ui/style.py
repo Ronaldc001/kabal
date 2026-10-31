@@ -91,6 +91,30 @@ LINK_BUTTON_CSS = f"""
 .bk-btn:hover {{ color: #142840 !important; }}
 """
 
+#: The analysis cards are size containers (``container-name: kabal-card``): below this card width the header buttons show their icon only (☆ / ★, ⤢)
+#: with the text in the tooltip, so title, chip, star and Analyze fit on one line.
+CARD_CONTAINER = "kabal-card"
+COMPACT_CARD_MAX_PX = 600
+_COMPACT_ICON = f"""
+@container {CARD_CONTAINER} (max-width: {COMPACT_CARD_MAX_PX}px) {{
+  .bk-btn {{ font-size: 0 !important; width: {BUTTON_HEIGHT["M"]}px !important; min-width: {BUTTON_HEIGHT["M"]}px !important; padding: 0 !important;
+             text-align: center !important; overflow: hidden !important; }}
+  .bk-btn::first-letter {{ font-size: 18px !important; }}
+}}
+"""
+
+#: "⤢ Analyze": the button that opens a card's analysis (expanded) view; icon only in a narrow card.
+ANALYZE_CSS = f"""
+:host {{ display: inline-block; }}
+.bk-btn {{
+    height: {BUTTON_HEIGHT["M"]}px !important; padding: 0 8px !important; font-size: 14px !important; font-weight: 500 !important; color: {ACCENT} !important;
+    background: transparent !important; border: none !important; box-shadow: none !important; display: block !important; white-space: nowrap !important;
+    line-height: {BUTTON_HEIGHT["M"]}px !important; cursor: pointer !important;
+}}
+.bk-btn::first-letter {{ font-size: 16px; }}
+.bk-btn:hover {{ background: #f1f5f9 !important; }}
+""" + _COMPACT_ICON
+
 _STAR_BASE = f"""
 :host {{ display: inline-block; }}
 .bk-btn {{
@@ -101,7 +125,7 @@ _STAR_BASE = f"""
 .bk-btn::first-letter {{ font-size: 18px; line-height: 1; }}
 .bk-btn:hover:not(:disabled) {{ background: #f1f5f9 !important; }}
 .bk-btn:disabled {{ opacity: 0.55 !important; }}
-"""
+""" + _COMPACT_ICON
 
 #: "☆ Add to dashboard": the normal (not yet in a dashboard) state of the star.
 STAR_CSS = _STAR_BASE
@@ -118,6 +142,7 @@ STAR_IN_CSS = (
 
 __all__ = [
     "ACCENT",
+    "ANALYZE_CSS",
     "BUTTON_BORDER",
     "BUTTON_HEIGHT",
     "CARD_HEIGHT_PX",

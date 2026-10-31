@@ -85,7 +85,7 @@ from kabal.ui.plot_style import (
     build_profile_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
-from kabal.ui.style import CARD_HEIGHT_PX, LINK_BUTTON_CSS
+from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, LINK_BUTTON_CSS
 from kabal.ui.visibility import hide_with_visible
 from kabal.ui.xrd_experiment import XrdSection
 from kabal.ui.xrd_view import XrdContext
@@ -241,6 +241,8 @@ EXP_PLOT_CARD_CSS = f"""
   height: {CARD_HEIGHT_PX}px !important;
   min-height: {CARD_HEIGHT_PX}px !important;
   max-height: {CARD_HEIGHT_PX}px !important;
+  container-type: inline-size !important;
+  container-name: {CARD_CONTAINER} !important;
   flex-direction: column !important;
   background: #ffffff !important;
   border: 1px solid #e3e1dc !important;
@@ -2313,26 +2315,19 @@ class ExperimentView:
         """Build a responsive card for one of the three plots matching Clean Laboratory mockup."""
         # Title (left)
         title_pane = pn.pane.HTML(
-            f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>{title}</h2>",
+            f"<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' title='{title}'>{title}</h2>",
             align="center",
             margin=0,
             css_classes=["kabal-plot-card-title"],
+            styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )
 
         expand_btn = pn.widgets.Button(
             name="⤢ Analyze",
             button_type="default",
-            width=98,
+            description="Analyze: open the expanded view with all the settings",
             css_classes=["kabal-expand-btn"],
-            styles={
-                "font-size": "14px",
-                "font-weight": "500",
-                "color": "#1f3a5f",
-                "background": "transparent",
-                "border": "none",
-                "cursor": "pointer",
-                "padding": "4px 8px",
-            },
+            stylesheets=[ANALYZE_CSS],
             align="center",
             margin=0,
         )
@@ -2360,7 +2355,7 @@ class ExperimentView:
             right_controls = pn.Row(  # the Peaks switch (and every dQ/dV setting) lives in the expanded view only
                 *([star.widget] if star else []),
                 expand_btn,
-                styles={"align-items": "center", "gap": "8px"},
+                styles={"align-items": "center", "gap": "8px", "flex": "0 0 auto"},
                 align="center",
                 margin=0,
             )
@@ -2368,7 +2363,7 @@ class ExperimentView:
             right_controls = pn.Row(
                 *([star.widget] if star else []),
                 expand_btn,
-                styles={"align-items": "center", "gap": "8px"},
+                styles={"align-items": "center", "gap": "8px", "flex": "0 0 auto"},
                 align="center",
                 margin=0,
             )
@@ -2390,8 +2385,8 @@ class ExperimentView:
             styles={
                 "align-items": "center",
                 "justify-content": "space-between",
-                "gap": "8px 16px",
-                "flex-wrap": "wrap",
+                "gap": "8px",
+                "flex-wrap": "nowrap",
                 "width": "100%",
                 "min-height": "36px",
                 "flex": "0 0 auto",
@@ -2764,26 +2759,20 @@ class ExperimentView:
     def _build_eis_card(self) -> pn.Column:
         """Build the normal EIS card: Nyquist only, what is shown (follows Cycles / Direction), Expand and the KK / DRT status."""
         title_pane = pn.pane.HTML(
-            "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>Electrochemical Impedance (EIS)</h2>",
+            "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
+            "title='Electrochemical Impedance (EIS)'>Electrochemical Impedance (EIS)</h2>",
             align="center",
             margin=0,
             css_classes=["kabal-plot-card-title"],
+            styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )
 
         expand_btn = pn.widgets.Button(
             name="⤢ Analyze",
             button_type="default",
-            width=98,
+            description="Analyze: open the expanded view with all the settings",
             css_classes=["kabal-expand-btn"],
-            styles={
-                "font-size": "14px",
-                "font-weight": "500",
-                "color": "#1f3a5f",
-                "background": "transparent",
-                "border": "none",
-                "cursor": "pointer",
-                "padding": "4px 8px",
-            },
+            stylesheets=[ANALYZE_CSS],
             align="center",
             margin=0,
         )
@@ -2798,7 +2787,7 @@ class ExperimentView:
             pn.Spacer(sizing_mode="stretch_width", min_width=0),
             self._eis_star.widget,
             expand_btn,
-            styles={"align-items": "center", "gap": "8px 16px", "flex-wrap": "wrap", "width": "100%", "min-height": "36px", "flex": "0 0 auto"},
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap", "width": "100%", "min-height": "36px", "flex": "0 0 auto"},
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
             css_classes=["kabal-plot-card-header"],
@@ -2847,6 +2836,8 @@ class ExperimentView:
                 "margin-bottom": "0px",
                 "overflow": "hidden",
                 "height": f"{CARD_HEIGHT_PX}px",
+                "container-type": "inline-size",
+                "container-name": CARD_CONTAINER,
             },
         )
 

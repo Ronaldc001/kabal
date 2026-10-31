@@ -116,3 +116,35 @@ def test_visual_missing_mass_shows_the_plot_in_mah_and_a_hint(page: Page, card_s
     assert note.locator("svg").count() == 1 and "⚖" not in _deep_text(page, ".kabal-no-data-note")
     size = note.locator("svg").first.evaluate("e => [e.getBoundingClientRect().width, e.getAttribute('stroke')]")
     assert size[0] == 32 and size[1] == "#5b5e64", size  # a 32 px monochrome line icon in the muted text colour
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1903, 960)], ids=["1280", "1903"])
+def test_visual_card_headers_fit_on_one_line(page: Page, card_server: str, size: tuple[int, int]) -> None:
+    """Below the card-width threshold the star and Analyze show their icon only (the text is in the tooltip): every header is one line."""
+    _open_app(page, card_server, size)
+    ux._open_row(page, "AAA1")
+    page.wait_for_selector(".kabal-xrd-card .js-plotly-plot", timeout=15000)
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    rows = page.locator(".kabal-plot-card-header").evaluate_all(
+        """els => els.filter(e => e.getBoundingClientRect().height > 0).map(e => {
+            const r = e.getBoundingClientRect(); const card = e.closest('[class*=kabal-]') || e;
+            const btns = [...e.querySelectorAll('.kabal-star-btn, .kabal-expand-btn')].map(b => Math.round(b.getBoundingClientRect().width));
+            return {h: Math.round(r.height), w: Math.round(r.width), btns}; })"""
+    )
+    assert len(rows) >= 6, rows
+    for row in rows:
+        assert row["h"] <= 40, rows  # one line
+    narrow = size[0] == 1280
+    star_widths = page.locator(".kabal-plot-card .kabal-star-btn button, .kabal-eis-card .kabal-star-btn button, .kabal-xrd-card .kabal-star-btn button").evaluate_all(
+        "els => els.filter(e => e.getBoundingClientRect().width > 0).map(e => Math.round(e.getBoundingClientRect().width))"
+    )
+    assert star_widths, "no star buttons"
+    if narrow:
+        assert max(star_widths) <= 34, star_widths  # icon only
+        text = page.locator(".kabal-plot-card .kabal-star-btn button").first.inner_text().strip()
+        assert text.startswith("☆ Add to dashboard") or text.startswith("★ In dashboard"), text  # the words stay in the button (screen readers, tooltip)
+    else:
+        assert min(star_widths) > 100, star_widths  # "☆ Add to dashboard" with its text
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / f"r3_card_headers_{size[0]}.png"))

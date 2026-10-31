@@ -24,7 +24,7 @@ from kabal.storage.xrd import XrdScan
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.expanded_panel import ExpandedChrome
-from kabal.ui.style import CARD_HEIGHT_PX
+from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX
 from kabal.ui.xrd_view import XrdContext, XrdScanView
 from kabal.ui.xrd_widgets import active_processing_line, cycle_input, mark_amber, state_dropdown
 
@@ -35,6 +35,7 @@ CARD_HEIGHT = 330
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
     "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "hidden", "height": f"{CARD_HEIGHT_PX}px", "min-height": f"{CARD_HEIGHT_PX}px", "max-height": f"{CARD_HEIGHT_PX}px", "min-width": "0", "flex-shrink": "0",
+    "container-type": "inline-size", "container-name": CARD_CONTAINER,
 }  # fmt: skip
 
 
@@ -67,8 +68,10 @@ class XrdSection:
 
         # ---- card
         self.title = pn.pane.HTML(
-            "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap;'>X-ray diffraction (XRD)</h2>",
+            "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
+            "title='X-ray diffraction (XRD)'>X-ray diffraction (XRD)</h2>",
             align="center", margin=0, css_classes=["kabal-plot-card-title", "kabal-xrd-card-title"],
+            styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )  # fmt: skip
         self.scan_select = pn.widgets.Select(
             name="", options={}, width=250, margin=(0, 6, 0, 0), css_classes=["kabal-xrd-card-scan"], visible=False
@@ -76,8 +79,8 @@ class XrdSection:
         self.scan_select.param.watch(self._card_scan_changed, "value")
         self.card_star = StarButton(self._card_spec, ctx.get_hooks)
         self.expand_btn = pn.widgets.Button(
-            name="⤢ Analyze", button_type="default", width=98, css_classes=["kabal-expand-btn", "kabal-xrd-expand"],
-            styles={"font-size": "14px", "font-weight": "500", "color": "#1f3a5f", "background": "transparent", "border": "none", "padding": "4px 8px"},
+            name="⤢ Analyze", button_type="default", css_classes=["kabal-expand-btn", "kabal-xrd-expand"], stylesheets=[ANALYZE_CSS],
+            description="Analyze: open the XRD workspace with all the settings",
             align="center", margin=0,
         )  # fmt: skip
         self.expand_btn.on_click(lambda _e: self.open_workspace())
@@ -102,7 +105,7 @@ class XrdSection:
         header = pn.Row(
             self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.card_star.widget, self.expand_btn,
             sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-plot-card-header"],
-            styles={"align-items": "center", "gap": "8px 16px", "flex-wrap": "wrap", "min-width": "0", "min-height": "36px", "flex": "0 0 auto"},
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap", "min-width": "0", "min-height": "36px", "flex": "0 0 auto"},
         )  # fmt: skip
         self.card = pn.Column(
             header, self.plot_box, self.info,

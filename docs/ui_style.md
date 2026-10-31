@@ -84,7 +84,9 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 ## Analysis cards (round 2)
 
 * All analysis cards of the Experiment view (voltage profile, dQ/dV, capacity, retention, EIS, XRD) have **the same height** (`style.CARD_HEIGHT_PX`, 470 px).
-  Header = title, reference toggle (scale chip), "☆ Add to dashboard", "⤢ Analyze" (it wraps to a second line in a narrow window, the plot area absorbs the difference);
+  Header = title, reference toggle (scale chip), "☆ Add to dashboard", "⤢ Analyze", always ONE line: the cards are size containers
+  (`container-name: kabal-card`) and below 600 px of card width the star and Analyze show their icon only (☆ / ★ stays gold when added, ⤢), the words stay in
+  the button and its tooltip; a long title ends with an ellipsis;
   the plot area takes the rest (`flex: 1`); a footer holds the muted "Active: ..." line (for example "Active: ΔV 10 mV · SG 10/3 · peaks off").
 * Card-specific controls (dQ/dV ΔV / Window / Order / Peaks, EIS selections, the XRD scan list with state and cycle) live in the expanded view only ("⤢ Analyze").
 
