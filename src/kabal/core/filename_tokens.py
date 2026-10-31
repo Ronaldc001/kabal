@@ -120,15 +120,24 @@ def parse_composition(name: str) -> str | None:
     rest = stem[m.end() :] if m else stem
     tokens = list(_TOKEN.finditer(rest))
     start = 0
+    after_batch = False
+    for k, tk in enumerate(tokens):  # text before the batch token (date leftovers, "Cyc", initials) is never the composition
+        if _BATCH.match(tk.group()):
+            start, after_batch = k + 1, True
+            break
     while start < len(tokens):
         t = tokens[start].group()
-        if _BATCH.match(t) or _CELL.match(t) or (_INITIALS.match(t) and t.upper() not in {"LI"}):
+        # right after the batch the text is the composition as written (CTRL_...); without a batch, leading initials (RC) are skipped
+        if (not after_batch and (_BATCH.match(t) or _CELL.match(t) or (_INITIALS.match(t) and t.upper() not in {"LI"}))) or (
+            after_batch and _CELL.match(t) and start + 1 < len(tokens) and start == k + 1
+        ):
             start += 1
             continue
         break
     end = start
-    while end < len(tokens) and not _is_stop(tokens[end].group()):
-        end += 1
+    last = len(tokens) - 1
+    while end < len(tokens) and not _is_stop(tokens[end].group()) and not (end == last and end > start and _CELL.match(tokens[end].group())):
+        end += 1  # a cell token that ends the name (..._XCL08) is the cell, not part of the composition
     if end <= start:
         return None
     return rest[tokens[start].start() : tokens[end - 1].end()] or None

@@ -175,3 +175,23 @@ def test_the_action_bar_assigns_a_composition_reusing_an_existing_spelling_and_r
     assert la.apply_reread(cat, [], [free.scan_id]) >= 1
     assert st.require_scan(free.scan_id).composition == "V2S3Li2S_1-1M"
     assert "Assign composition…" in la.MENU_KEYS and "Re-read file names" in la.MENU_KEYS
+
+
+def test_importing_a_real_cycling_file_stores_the_composition_from_its_name(tmp_path: Path) -> None:
+    """The import pipeline (not only Re-read) reads the composition: a real file of tests/data with ``..._B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_...``."""
+    from kabal.storage.service import ImportService
+
+    real = Path("tests/data/2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr")
+    db = ProjectDatabase.create_new(tmp_path / "imp.batdb")
+    try:
+        cat = CatalogManager(db)
+        ImportService(db, cat).import_files([real])
+        exps = cat.search_experiments()
+        assert len(exps) == 1
+        e = exps[0]
+        assert e["composition"] == "CTRL_FOR_1-1M-V2S3-Li2S"
+        assert (e["composition_source"], bool(e["composition_confirmed"]), e["filename_c_rate"]) == ("filename", False, 0.05)
+        assert e["batch"] == "B24" and e["cell_id"] == "XCL08"
+        assert cat.composition_names() == ["CTRL_FOR_1-1M-V2S3-Li2S"]
+    finally:
+        db.close()
