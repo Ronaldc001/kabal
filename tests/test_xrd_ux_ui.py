@@ -85,21 +85,17 @@ def test_only_scans_tagged_background_are_offered_as_holder_background(app: Kaba
     )
 
 
-def test_pattern_peaks_and_phases_plots_each_have_a_star(app: KabalApp) -> None:  # noqa: F811
+def test_one_star_at_the_top_right_of_the_title_captures_the_visible_tab(app: KabalApp) -> None:  # noqa: F811
+    """The per-plot titles and stars are gone (the tab names the plot): the one star next to the scan title captures whatever tab is open."""
     _sec, sv = _open(app, "pristine")
-    heads = [
-        o
-        for o in sv.pattern_tab.objects + sv.peaks_tab.objects + sv.phases_tab.objects
-        if "kabal-xrd-plot-head" in (getattr(o, "css_classes", None) or [])
-    ]
-    assert len(heads) == 3 and len(sv._plot_stars) == 3
+    assert sv.title_row.objects[-1] is sv.star.widget and sv.star.widget.name == "☆ Add to dashboard"
+    assert not sv._plot_stars
     for name, tab in (("Pattern", 0), ("Peaks", 2), ("Phases", 3)):
         sv.tabs.active = tab
         assert sv._star_spec(False).kind == "xrd_pattern"
-        for star in sv._plot_stars:
-            assert not star.widget.disabled or app.experiment_view.dashboard_hooks is None, (
-                name
-            )  # capturable whenever a dashboard exists
+        assert not sv.star.widget.disabled or app.experiment_view.dashboard_hooks is None, (
+            name
+        )  # capturable whenever a dashboard exists
 
 
 # ------------------------------------------------------------------------------------------------- Compare (B1 - B5)

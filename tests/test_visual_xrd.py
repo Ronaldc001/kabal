@@ -288,7 +288,7 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(
     _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
     visual_wait.idle(page)
     text = _deep_text(page, ".kabal-xrd-ws-main")
-    assert all(t in text for t in ("Pattern", "Processing", "Peaks", "Phases")) and "full range" in text
+    assert all(t in text for t in ("Pattern", "Processing", "Peaks", "Phases")) and "Window" in text  # the full range is in the Window label's tooltip
     # B1: the scan selector is at the top of the workspace (the experiment has four scans) and above the tabs
     box = page.locator(".kabal-xrd-ws-scan-box").first.bounding_box()
     tabs = page.locator(".kabal-xrd-tabs").first.bounding_box()

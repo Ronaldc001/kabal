@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 import panel as pn
+import param
 
 from kabal.core.xrd.geometry import d_to_two_theta, q_to_two_theta, two_theta_to_d, two_theta_to_q
 from kabal.core.xrd.model import Wavelength
@@ -23,6 +24,7 @@ from kabal.ui.section_card import (  # noqa: F401  (re-exported)
     section_card,
     set_section_title,
 )
+from kabal.ui.style import TAB_BAR_CSS
 
 logger = logging.getLogger(__name__)
 
@@ -86,32 +88,30 @@ class WindowNavigator:
         self.data_range: tuple[float, float] = (0.0, 180.0)
         self.axis = "2theta"
         self.wavelength: float | None = None  # Kα1 in Å, needed for the d and Q axes
-        self.prev_btn = pn.widgets.Button(name="◀", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-prev"])
-        self.next_btn = pn.widgets.Button(name="▶", width=38, margin=(0, 2), css_classes=["kabal-xrd-win-next"])
+        self.prev_btn = pn.widgets.Button(name="◀", width=36, margin=(0, 2), css_classes=["kabal-xrd-win-prev"])
+        self.next_btn = pn.widgets.Button(name="▶", width=36, margin=(0, 2), css_classes=["kabal-xrd-win-next"])
         self.width_input = pn.widgets.FloatInput(
             name="Window width (°2θ)",
             value=width,
             start=0.1,
             end=180.0,
             step=1.0,
-            width=130,
-            margin=(0, 6),
+            width=78,
+            margin=(0, 4),
             css_classes=["kabal-xrd-win-width"],
+            stylesheets=[HIDE_FIELD_LABEL_CSS],  # the group label "Window" names it; the unit and the range are in the tooltip
         )
-        self.full_btn = pn.widgets.Button(
-            name="Full range", width=90, margin=(0, 2), css_classes=["kabal-xrd-win-full"]
-        )
-        self.label = pn.pane.HTML(
-            "", margin=(6, 6), css_classes=["kabal-xrd-win-label"], styles={"font-size": "13px", "color": "#475569"}
-        )
+        self.full_btn = pn.widgets.Button(name="Full", width=52, margin=(0, 2), css_classes=["kabal-xrd-win-full"])
+        self.full_btn.description = "Show the whole pattern"
+        self.label = pn.pane.HTML("", margin=(0, 4, 0, 0), css_classes=["kabal-xrd-win-label"])
         self.prev_btn.on_click(lambda _e: self._step(-1))
         self.next_btn.on_click(lambda _e: self._step(+1))
         self.full_btn.on_click(lambda _e: self._set(None, notify=True))
         self._width_debounce = debounce.Debouncer(self._apply_width)
         self.width_input.param.watch(self._width_changed, "value")
         self.row = pn.Row(
-            self.prev_btn, self.width_input, self.next_btn, self.full_btn, self.label,
-            align="end", margin=0, css_classes=["kabal-xrd-win-nav"], styles={"flex-wrap": "wrap", "row-gap": "6px", "max-width": "100%", "min-width": "0"},
+            self.prev_btn, self.width_input, self.next_btn, self.full_btn,
+            align="center", margin=0, css_classes=["kabal-xrd-win-nav"], styles={"flex-wrap": "nowrap", "min-width": "0", "align-items": "center"},
         )  # fmt: skip
         self._update_label()
 
@@ -269,7 +269,46 @@ class WindowNavigator:
         text = (
             f"{what}{a:.2f} – {b:.2f} {AXIS_UNITS[self.axis]}" if self.axis != "2theta" else f"{what}{a:.2f} – {b:.2f}°"
         )
-        self.label.object = f"<span>{html.escape(text)}</span>"
+        full_lo, full_hi = self.data_range
+        full = (
+            f"{self._x(full_lo):.2f} – {self._x(full_hi):.2f} {AXIS_UNITS[self.axis]}"
+            if self.axis != "2theta" else f"{full_lo:.2f} – {full_hi:.2f}°"
+        )  # fmt: skip
+        tip = f"Window width ({AXIS_UNITS[self.axis]}). Showing {text}; full range of the data {full}. ◀ ▶ step by one width."
+        self.width_input.description = tip
+        # the toolbar shows this pane as the group label "Window"; the range is in its tooltip (not as text beside the buttons)
+        self.label.object = f"<span title='{html.escape(tip, quote=True)}' style='font-size:12px; font-weight:600; color:#5b5e64; cursor:help;'>Window</span>"
+
+
+#: Hides the field label of a widget whose name a group label already says (the name stays on the widget for assistive tools and tests).
+HIDE_FIELD_LABEL_CSS = ".bk-input-group > label, label.bk-input-label { display: none !important; }"
+
+
+class TabBar(param.Parameterized):
+    """A tab bar that is only the bar: the content is shown in ``content`` wherever the layout wants it (below the toolbar, for the XRD view).
+
+    Same ``active`` index as ``pn.Tabs``; the labels are bold, the active one has an accent underline and a hairline separates the bar from the
+    content (``style.TAB_BAR_CSS``). Only the active tab's content is in the layout."""
+
+    active = param.Integer(default=0)
+
+    def __init__(self, tabs: list[tuple[str, Any]], css: str = "kabal-xrd-tabs", **params: Any) -> None:
+        super().__init__(**params)
+        self._names = [name for name, _obj in tabs]
+        self._objects = [obj for _name, obj in tabs]
+        self.bar = pn.widgets.RadioButtonGroup(
+            options=self._names, value=self._names[0], button_type="default", sizing_mode="stretch_width", margin=0,
+            stylesheets=[TAB_BAR_CSS], css_classes=[css],
+        )  # fmt: skip
+        self.content = pn.Column(self._objects[0], sizing_mode="stretch_width", margin=0)
+        self.bar.param.watch(lambda e: setattr(self, "active", self._names.index(e.new)), "value")
+        self.param.watch(self._show, "active")
+
+    def _show(self, event: Any) -> None:
+        idx = int(event.new or 0)
+        if self.bar.value != self._names[idx]:
+            self.bar.value = self._names[idx]
+        self.content.objects = [self._objects[idx]]
 
 
 class ProcessingControls:
@@ -650,7 +689,7 @@ class ScanPicker:
         self._on_change(ids)
 
 
-__all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "WindowNavigator"]
+__all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "TabBar", "WindowNavigator"]
 
 
 #: Labels of the electrochemical state of an ex-situ scan, in the order of the dropdown (a scan without a branch word stays unknown).

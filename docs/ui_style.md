@@ -1,0 +1,75 @@
+# Kabal UI style guide
+
+Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; the page colours in `src/kabal/ui/kabal.css`
+(`--kabal-accent` = `#1f3a5f`, `--kabal-border` = `#e3e1dc`). Applied first to the XRD Experiment card (workspace); other views follow when they are touched.
+
+## Spacing
+
+* One grid: **8 px**. Margins, gaps and paddings between blocks are 8, 16, 24 ... (`style.GRID`). 4 px only *inside* a control (between a label and its box).
+* A block of controls is separated from the next by 8 px, a section by 16 px.
+
+## Segmented control (one style)
+
+* A row of buttons with a shared border and **one filled active segment**: accent fill `#1f3a5f`, white bold text (white on accent is 11.48 : 1, computed).
+  Inactive segments are white with grey text and a hover tint.
+* Used for 2-5 mutually exclusive choices that are all visible (Raw | Processed | Both; Cycles; plot buttons). More choices: a dropdown.
+* Implemented once: the global `.bk-btn-group` rule in `kabal.css` and `style.SEGMENTED_CSS`; do not restyle a group locally.
+
+## Buttons
+
+| Size | Height | Use |
+|---|---|---|
+| S | 28 px | in toolbars and table rows |
+| M | 32 px | the default; the dashboard button |
+| L | 40 px | the one main action of a dialog |
+
+* Text buttons carry a verb ("Export CSV", "Apply"). A button border is `#8a8f98` (3.25 : 1 on white), not the pale hairline (1.61 : 1).
+* Primary = filled accent, at most one per dialog or card. Destructive = red text, confirmed in a second step.
+
+## Tabs
+
+* **Bold** labels (600), the active tab **700 with a 3 px accent underline**, inactive tabs grey (6.5 : 1) with no underline.
+* A 1 px hairline runs under the whole bar and separates it from the content; the underline overlaps it by 1 px.
+* The tab bar comes before any toolbar: tabs choose *what* is shown, the toolbar below chooses *how* (`xrd_widgets.TabBar`, `style.TAB_BAR_CSS`).
+
+## Labels and toolbars
+
+* A group of controls has **one small muted label to its left** (12 px, 600, `#5b5e64`): `View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full]`.
+  The controls inside a group carry no label of their own (their names stay on the widget for assistive tools, hidden by `HIDE_FIELD_LABEL_CSS`).
+* Groups are separated by a 1 px divider with 8 px either side; the toolbar is **one row** that wraps by group only when the window is too narrow.
+* Longer explanations and ranges go in a tooltip (the Window label shows the full data range), not as text beside the buttons.
+* A line that only informs ("Active: SNIP 60 it. · Kα2 off") is small (12 px) and muted, with no box.
+* Checkboxes put the label on the right of the box.
+
+## Icons
+
+* Never smaller than **16 px**. The ☆ / ★ glyph of the dashboard button is drawn at 18 px.
+* An icon never stands alone when it starts an action that is not obvious: it is followed by its text ("☆ Add to dashboard").
+
+## Colour
+
+* **Gold is reserved for "in dashboard" and nothing else.** `#a67c00` (3.82 : 1 on white, 3.59 : 1 on the `#fff8e1` fill; both above the 3 : 1 of WCAG 1.4.11 for graphics) is used only on the border and the ★ of the dashboard button.
+* **Amber** (`#fef3c7` fill, `#7c4a03` text) means "read from a file name, not confirmed yet" (or a state that is still unknown). Confirming removes it.
+* Red is for errors and missing required data. Accent blue is for the active / primary state.
+
+## The dashboard button (one component everywhere)
+
+* `style.STAR_LABEL_ADD` = **"☆ Add to dashboard"** (M size, text + icon); once a panel with the same recipe is in a dashboard it becomes
+  **"★ In dashboard"** with a gold icon and border on a pale gold fill (`ui/add_to_dashboard.StarButton`). The tooltip lists the dashboards.
+* It sits at the top right of the card or panel title. Per-plot stars and "Add" icons of other designs are not used.
+
+## The XRD Experiment card (workspace)
+
+```
+┌ Title (scan name) XRD-0002                                   [☆ Add to dashboard]
+│ chips: ex-situ · B21 · V2S3Li2S_1-1M · Cu Kα1 1.540598 Å · 2026-10-13 · −0.13 V · Discharged
+├ Tabs (prominent): Pattern | Processing | Peaks | Phases
+├ Toolbar, one row, grouped with dividers:
+│  View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full] │ Data [Raw|Processed|Both] [Mark peaks] │ Processed [version ▾]      [Export CSV]
+│ small muted line: "Active: SNIP 60 it. · Kα2 off · smoothing 11/3 · normalised to area"
+└ Plot
+```
+
+* The **Data** group (Raw | Processed | Both, Mark peaks) belongs to the Pattern tab and is hidden on the others (Peaks and Phases have their own Data selector).
+* Chips are amber while their value comes from the file name and is unconfirmed; an unknown state is amber too. The minus sign is a real minus (−0.13 V).
+* No card heading or separate title repeats the tab name.

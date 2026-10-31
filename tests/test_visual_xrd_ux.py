@@ -262,11 +262,12 @@ def test_visual_workspace_save_processed_pattern_holder_background_stars_and_das
     page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
     _wait_count(page, ".kabal-xrd-ws-main .js-plotly-plot", 1)
     visual_wait.idle(page)
-    # C4: the Peaks and Phases plots have a star on their head, like the Pattern plot
+    # C4 (redesigned): ONE star at the top right of the scan title, whatever tab is open (the per-plot heads are gone)
     for tab in ("Pattern", "Peaks", "Phases"):
         page.locator(".kabal-xrd-tabs").get_by_text(tab, exact=True).first.click()
         visual_wait.idle(page, start_timeout_ms=500)
-        assert page.locator(".kabal-xrd-plot-head .kabal-star-btn:visible").count() >= 1, tab
+        assert page.locator(".kabal-xrd-title-row .kabal-star-btn:visible").count() == 1, tab
+        assert page.locator(".kabal-xrd-plot-head").count() == 0, tab
     page.locator(".kabal-xrd-tabs").get_by_text("Processing", exact=True).first.click()
     visual_wait.idle(page, start_timeout_ms=500)
     # C3: only scans tagged as background are offered (none here: only "None")

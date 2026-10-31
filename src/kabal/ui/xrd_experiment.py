@@ -106,7 +106,7 @@ class XrdSection:
         self.set_card_width(card_width)
 
         # ---- workspace
-        self.scan_view = XrdScanView(ctx, star_in_toolbar=False)
+        self.scan_view = XrdScanView(ctx)
         self.chrome = ExpandedChrome(
             on_close=on_close, star=self.scan_view.star, get_edit_hooks=get_edit_hooks, title="XRD workspace"
         )
@@ -121,6 +121,8 @@ class XrdSection:
             self.ws_scan, sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-xrd-ws-scan-box"],
             styles={"background": "#f8fafc", "border": "1px solid #e8edf3", "border-radius": "10px", "padding": "8px 12px"},
         )  # fmt: skip
+        # the dashboard star sits at the top right of the workspace title (same component everywhere), not in the side panel's Close row
+        self.chrome.action_row.remove(self.scan_view.star.widget)
         side = self.chrome.build(*self.scan_view.side_cards, self.bridge, extra_css=["kabal-xrd-ws-side"])
         main = pn.Column(
             self.ws_scan_box, self.scan_view.main, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-ws-main"],

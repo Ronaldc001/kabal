@@ -28,6 +28,7 @@ from kabal.core.xrd.model import (
     SCAN_TYPES,
     Wavelength,
 )
+from kabal.core.xrd.path import format_potential
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.core.xrd.versions import ACTIVE, PatternVersion
 from kabal.storage.xrd import XrdScan, XrdStoreError
@@ -36,9 +37,12 @@ from kabal.ui import debounce
 from kabal.ui import xrd_plots as xp
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
+from kabal.ui.style import GRID, SEGMENTED_CSS
 from kabal.ui.xrd_widgets import (
     AXIS_OPTIONS,
+    HIDE_FIELD_LABEL_CSS,
     ProcessingControls,
+    TabBar,
     WindowNavigator,
     active_processing_line,
     cycle_input,
@@ -94,27 +98,75 @@ def section_title(text: str) -> pn.pane.HTML:
     )
 
 
-def scan_header_html(scan: XrdScan, potential_note: str, potential_v: float | None) -> str:
+_CHIP = "display:inline-block; font-size:12px; line-height:20px; padding:0 8px; border-radius:10px; margin:0 6px 4px 0; white-space:nowrap;"
+_CHIP_PLAIN = f"{_CHIP} background:#edf1f6; color:#1f3a5f;"
+_CHIP_AMBER = f"{_CHIP} background:#fef3c7; color:#7c4a03;"
+
+
+def scan_chips(scan: XrdScan, potential_v: float | None, batch_state: str = "manual") -> list[tuple[str, str, str]]:
+    """``(css class, tooltip, text)`` of the chips under the title: type · batch · composition · radiation · date · potential · state.
+
+    A chip is amber while its value was only read from the file name and not confirmed yet, or when the state is unknown."""
+    from kabal.core.xrd.evolution import STATE_LABELS, state_of
+
+    flags = scan.meta.get("filename_tokens") or {}
+
+    def pending(key: str) -> bool:
+        f = flags.get(key)
+        return isinstance(f, dict) and not f.get("confirmed", True)
+
     wl = scan.wavelength
-    rad = (
-        f"{wl.radiation} Kα1 {wl.ka1:.6f} Å ({wl.source})" if wl.known and wl.ka1 is not None
-        else "<span style='color:#b91c1c;'>wavelength unknown</span>"
+    chips: list[tuple[str, str, str]] = [("plain", "Scan type", SCAN_TYPE_LABELS.get(scan.scan_type, scan.scan_type).lower())]
+    chips.append(
+        ("amber" if batch_state == "filename" else "plain",
+         "Batch read from the file name: not confirmed yet" if batch_state == "filename" else "Batch", scan.batch or "no batch")
     )  # fmt: skip
-    bits = [scan.scan_type, scan.batch or "no batch", scan.sample_name or "", rad]
-    if scan.acquired_at:
-        bits.append(scan.acquired_at.replace("T", " "))
+    if scan.sample_name:
+        chips.append(("amber" if pending("cell") else "plain", "Cell", scan.sample_name))
+    if scan.composition:
+        chips.append(
+            ("amber" if pending("composition") else "plain",
+             "Composition read from the file name: not confirmed yet" if pending("composition") else "Composition", scan.composition)
+        )  # fmt: skip
+    chips.append(
+        ("plain", f"Radiation, source of the wavelength: {wl.source}", f"{wl.radiation} Kα1 {wl.ka1:.6f} Å")
+        if wl.known and wl.ka1 is not None else ("red", "No wavelength: only the 2θ axis is available", "wavelength unknown")
+    )
+    when = scan.acquired_at.split("T")[0].split(" ")[0] if scan.acquired_at else ""
+    if not when and isinstance(flags.get("date"), dict):
+        when = str(flags["date"].get("value") or "")
+    if when:
+        chips.append(("plain", "Acquired" if scan.acquired_at else "Date read from the file name", when))
     if potential_v is not None:
         amber = scan.potential_source == "filename"
-        bits.append(
-            f"<span class='kabal-badge-amber' title='Read from the file name, not confirmed yet' style='background:#fef3c7; padding:0 4px; border-radius:3px;'>E = {potential_v:.3f} V (filename)</span>"
-            if amber else f"E = {potential_v:.3f} V"
+        chips.append(
+            ("amber" if amber else "plain", "Potential read from the file name: not confirmed yet" if amber else "Potential", f"{format_potential(potential_v)} V")
         )  # fmt: skip
-    meta = " · ".join(b if b.startswith("<span") else html.escape(b) for b in bits if b)
+    state = state_of(scan.meta)
+    cycle = f" · cycle {scan.cycle}" if scan.cycle > 1 else ""
+    chips.append(
+        (
+            "amber" if state == "unknown" or pending("state") else "plain",
+            "State not given in the file name: choose it in Scan properties" if state == "unknown"
+            else ("State read from the file name: not confirmed yet" if pending("state") else "State of the sample"),
+            STATE_LABELS[state] + cycle,
+        )
+    )  # fmt: skip
+    return chips
+
+
+def scan_header_html(scan: XrdScan, potential_note: str, potential_v: float | None, batch_state: str = "manual") -> str:
+    """The title (scan name, small id) and the chips line under it."""
+    style = {"plain": _CHIP_PLAIN, "amber": _CHIP_AMBER, "red": f"{_CHIP} background:#fef2f2; color:#991b1b;"}
+    chips = "".join(
+        f"<span class='kabal-xrd-chip kabal-xrd-chip-{kind}{" kabal-badge-amber" if kind == "amber" else ""}' title='{html.escape(tip, quote=True)}' style='{style[kind]}'>{html.escape(text)}</span>"
+        for kind, tip, text in scan_chips(scan, potential_v, batch_state)
+    )
     tip = html.escape(potential_note, quote=True)
     return (
-        f"<div class='kabal-xrd-header' title='{tip}'><span style='font-size:16px; font-weight:600; color:#1c1d1f;'>{html.escape(scan.name)}</span>"
+        f"<div class='kabal-xrd-header' title='{tip}'><span style='font-size:18px; font-weight:600; color:#1c1d1f;'>{html.escape(scan.name)}</span>"
         f" <span style='color:#6b6e74; font-size:12px;'>{html.escape(scan.scan_id)}</span>"
-        f"<div style='font-size:13px; color:#475569; margin-top:2px;'>{meta}</div></div>"
+        f"<div class='kabal-xrd-chips' style='margin-top:6px;'>{chips}</div></div>"
     )
 
 
@@ -180,9 +232,8 @@ class XrdScanView:
 
     TABS: ClassVar[list[str]] = ["Pattern", "Processing", "Peaks", "Phases"]
 
-    def __init__(self, ctx: XrdContext, star_in_toolbar: bool = True) -> None:
+    def __init__(self, ctx: XrdContext) -> None:
         self.ctx = ctx
-        self._star_in_toolbar = star_in_toolbar
         self.scan_id: str | None = None
         self.scan: XrdScan | None = None
         self.processing = ProcessingParams()
@@ -218,31 +269,26 @@ class XrdScanView:
             name="x axis",
             options=AXIS_OPTIONS,
             value="2theta",
-            width=120,
-            margin=(0, 6),
+            width=104,
+            margin=(0, 4),
             css_classes=["kabal-xrd-axis"],
+            stylesheets=[HIDE_FIELD_LABEL_CSS],  # the group label "View" names it
         )
-        self.log_y = pn.widgets.Checkbox(
-            name="log y", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-logy"]
-        )
-        self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=(22, 6, 0, 6), css_classes=["kabal-xrd-grid"])
+        self.axis_sel.description = "x axis: 2θ, or d / Q when the wavelength is known"
+        self.log_y = pn.widgets.Checkbox(name="log y", value=False, margin=(0, 4), css_classes=["kabal-xrd-logy"])
+        self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=(0, 4), css_classes=["kabal-xrd-grid"])
         self.navigator = WindowNavigator(self._on_window_changed)
         self.export_pattern = pn.widgets.FileDownload(
-            callback=self._pattern_csv, filename="xrd_pattern.csv", label="Export pattern CSV", button_type="default", width=150,
-            margin=(18, 6, 0, 6), css_classes=["kabal-xrd-export-pattern"],
+            callback=self._pattern_csv, filename="xrd_pattern.csv", label="Export CSV", button_type="default", width=110,
+            margin=(0, 0, 0, 4), css_classes=["kabal-xrd-export-pattern"], styles={"margin-left": "auto"},
         )  # fmt: skip
+        self.export_pattern.description = "Export the pattern shown (Processed pattern selected) as CSV; the peak table is exported from the Peaks tab"
         self.star = StarButton(self._star_spec, self.ctx.get_hooks)
-        self.star.widget.margin = (18, 6, 0, 6)
         for w in (self.axis_sel, self.log_y, self.grid):
             w.param.watch(self._display_changed, "value")
-        self.toolbar = pn.FlexBox(
-            self.axis_sel, self.log_y, self.grid, self.navigator.row, self.export_pattern, self.updating.pane,
-            *([self.star.widget] if self._star_in_toolbar else []),
-            margin=(0, 0, 4, 0), css_classes=["kabal-xrd-toolbar"], align_items="flex-end", sizing_mode="stretch_width",
-        )  # fmt: skip
-        #: the processing that is ACTIVE for this scan, always visible: "Active: SNIP 60 it. · Kα2 off"
+        #: the processing that is ACTIVE for this scan, always visible as a small muted line: "Active: SNIP 60 it. · Kα2 off"
         self.active_line = pn.pane.HTML(
-            "", margin=(0, 0, 6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-active-processing"]
+            "", margin=(0, 0, GRID // 2, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-active-processing"]
         )
         #: which processed pattern Pattern / Peaks / Phases (and the ☆) use as "Processed": the active processing or a saved version
         self.version_id: str = ACTIVE
@@ -250,13 +296,14 @@ class XrdScanView:
             name="Processed pattern",
             options={ACTIVE_LABEL: ACTIVE},
             value=ACTIVE,
-            width=250,
-            margin=(0, 10, 6, 0),
+            width=190,
+            margin=(0, 4),
             css_classes=["kabal-xrd-version-select"],
+            stylesheets=[HIDE_FIELD_LABEL_CSS],  # the group label "Processed" names it
         )
+        self.version_sel.description = "Processed pattern: the active processing or a saved version (used by Pattern, Peaks, Phases and the dashboard)"
         self.version_sel.param.watch(self._version_changed, "value")
-        self.version_row = pn.Row(self.version_sel, self.active_line, margin=0, sizing_mode="stretch_width", styles={"align-items": "flex-end", "flex-wrap": "wrap"},
-                                  css_classes=["kabal-xrd-version-row"])  # fmt: skip
+        self.version_row = self.active_line  # kept as the name of the line under the toolbar (older callers)
 
         #: one ☆ on the head of every plot (Pattern, Peaks, Phases), next to the one of the panel's chrome: all capture the visible tab
         self._plot_stars: list[StarButton] = []
@@ -275,11 +322,11 @@ class XrdScanView:
             self.pk_dist,
         )  # detection settings live in Peaks only; "Mark peaks" uses them
         self._build_phases_tab()
-        self.tabs = pn.Tabs(
-            ("Pattern", self.pattern_tab), ("Processing", self.processing_tab), ("Peaks", self.peaks_tab), ("Phases", self.phases_tab),
-            dynamic=True, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-tabs"],
-        )  # fmt: skip
+        self.tabs = TabBar(
+            [("Pattern", self.pattern_tab), ("Processing", self.processing_tab), ("Peaks", self.peaks_tab), ("Phases", self.phases_tab)]
+        )
         self.tabs.param.watch(self._tab_changed, "active")
+        self._build_toolbar()
 
         self.props_card = pn.Card(
             self.props_box,
@@ -305,8 +352,14 @@ class XrdScanView:
         )  # fmt: skip
         self.side_cards = [self.options_card, self.props_card]
         side = pn.Column(*self.side_cards, width=350, margin=(0, 12, 0, 0))
+        #: title and chips on the left, the dashboard star on the right; then the prominent tab bar, ONE grouped toolbar, the muted active line, the plot
+        self.title_row = pn.Row(
+            self.header, pn.Spacer(sizing_mode="stretch_width", min_width=GRID), self.star.widget,
+            sizing_mode="stretch_width", margin=(0, 0, GRID, 0), css_classes=["kabal-xrd-title-row"],
+            styles={"align-items": "flex-start", "gap": f"{GRID}px"},
+        )  # fmt: skip
         self.main = pn.Column(
-            self.header, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0), self.toolbar, self.version_row, self.tabs,
+            self.title_row, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0), self.tabs.bar, self.toolbar, self.active_line, self.tabs.content,
             sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-scan-main"],
         )  # fmt: skip
         self._panel = pn.Row(
@@ -406,14 +459,33 @@ class XrdScanView:
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
 
-    def _plot_head(self, title: str) -> pn.Row:
-        """Title of a plot with its own ☆ (it captures what the visible tab shows, exactly)."""
-        star = StarButton(self._star_spec, self.ctx.get_hooks)
-        self._plot_stars.append(star)
-        return pn.Row(
-            pn.pane.HTML(f"<div style='font-size:14px; font-weight:600; color:#1c1d1f;'>{html.escape(title)}</div>", margin=0), pn.Spacer(sizing_mode="stretch_width"),
-            star.widget, margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-plot-head"], styles={"align-items": "center"},
+    def _group(self, label: str | pn.pane.HTML, *objects: Any, css: str) -> pn.Row:
+        """One group of the toolbar: a small muted label on the left (or a ready label pane), the controls after it, all on one line."""
+        tag = label if not isinstance(label, str) else pn.pane.HTML(
+            f"<span style='font-size:12px; font-weight:600; color:#5b5e64;'>{html.escape(label)}</span>", margin=(0, 4, 0, 0)
         )  # fmt: skip
+        return pn.Row(tag, *objects, margin=0, css_classes=[css], styles={"align-items": "center", "flex-wrap": "nowrap", "gap": "4px"})
+
+    @staticmethod
+    def _divider() -> pn.pane.HTML:
+        return pn.pane.HTML(
+            "<div style='width:1px; height:24px; background:#d6d3cc;'></div>", margin=(0, GRID, 0, GRID), css_classes=["kabal-xrd-tb-divider"]
+        )
+
+    def _build_toolbar(self) -> None:
+        """ONE toolbar for every tab, in groups with dividers: View · Window · Data (Pattern tab only) · Processed pattern ... Export."""
+        self.tb_view = self._group("View", self.axis_sel, self.log_y, self.grid, css="kabal-xrd-tb-view")
+        self.tb_window = self._group(self.navigator.label, self.navigator.row, css="kabal-xrd-tb-window")
+        self.tb_data = self._group("Data", self.pat_view, self.show_peaks, css="kabal-xrd-tb-data")
+        self.tb_version = self._group("Processed", self.version_sel, css="kabal-xrd-tb-version")
+        self.tb_data_div = self._divider()
+        self.toolbar = pn.FlexBox(
+            self.tb_view, self._divider(), self.tb_window, self.tb_data_div, self.tb_data, self._divider(), self.tb_version,
+            self.updating.pane, self.export_pattern,
+            margin=(GRID, 0, GRID // 2, 0), css_classes=["kabal-xrd-toolbar"], align_items="center", sizing_mode="stretch_width",
+            styles={"row-gap": f"{GRID}px"},
+        )  # fmt: skip
+        self._tab_changed(None)
 
     def refresh_stars(self) -> None:
         """★ / ☆ of the panel's star and of the plots' stars."""
@@ -423,24 +495,18 @@ class XrdScanView:
 
     def _build_pattern_tab(self) -> None:
         self.pat_view = pn.widgets.RadioButtonGroup(
-            name="Show", options=PATTERN_VIEWS, value="processed", button_type="default", margin=(0, 0, 4, 0), css_classes=["kabal-xrd-pattern-view"],
+            name="Show", options=PATTERN_VIEWS, value="processed", button_type="default", margin=(0, 4), css_classes=["kabal-xrd-pattern-view"],
+            stylesheets=[SEGMENTED_CSS],
         )  # fmt: skip
         self.show_peaks = pn.widgets.Checkbox(
-            name="Mark peaks", value=False, margin=(8, 6, 0, 6), css_classes=["kabal-xrd-showpeaks"]
+            name="Mark peaks", value=False, margin=(0, 4), css_classes=["kabal-xrd-showpeaks"]
         )
         for wd in (self.pat_view, self.show_peaks):
             wd.param.watch(self._display_changed, "value")
         self.pattern_plot = plot_pane()
         self.pattern_plot.param.watch(self._relayout, "relayout_data")
         self.pattern_notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"])
-        self.pattern_tab = pn.Column(
-            section_card(
-                "Pattern", pn.FlexBox(pn.Column(pn.pane.HTML("<span style='font-size:12px; color:#475569;'>Data</span>", margin=0), self.pat_view, margin=0),
-                                      self.show_peaks, margin=0, align_items="flex-end"),
-                css="kabal-xrd-sec-pattern", open=True,
-            ),
-            self._plot_head("Pattern"), self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0,
-        )  # fmt: skip
+        self.pattern_tab = pn.Column(self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0)
 
     def _build_processing_tab(self) -> None:
         """The scan's ACTIVE processing in four titled sections (Instrument & background, Baseline, Smoothing, Normalisation) with ONE baseline
@@ -600,7 +666,7 @@ class XrdScanView:
                 "Crystallite size (Scherrer)", pn.FlexBox(self.pk_k, self.pk_inst, self.pk_std, self.pk_std_btn, margin=0, align_items="flex-end"),
                 css="kabal-xrd-sec-scherrer", note="Sizes are shown only when the instrumental FWHM is above 0. K = 0.9 unless you change it.",
             ),
-            self._plot_head("Peaks"), self.peaks_plot, self.peaks_table, self.peaks_notes, sizing_mode="stretch_width", margin=0,
+            self.peaks_plot, self.peaks_table, self.peaks_notes, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
     def _build_phases_tab(self) -> None:
@@ -659,7 +725,7 @@ class XrdScanView:
             ),
             self.ph_section,
             section_card("Matching", self.ph_data, pn.FlexBox(self.ph_mode, self.ph_tol, self.ph_strong, margin=0, align_items="flex-end"), css="kabal-xrd-sec-match"),
-            self._plot_head("Phases"), self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
+            self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
     # --------------------------------------------------------------------------------------------------------- public
@@ -705,7 +771,7 @@ class XrdScanView:
         svc = self.svc
         assert svc is not None
         pot = svc.potential(scan)
-        self.header.object = scan_header_html(scan, pot.note, pot.value_V)
+        self.header.object = scan_header_html(scan, pot.note, pot.value_V, svc.store.pending_batch(scan)[1])
         has_wl = scan.has_wavelength
         self.nowl.visible = self.set_cu.visible = self.set_mo.visible = not has_wl
         # axes
@@ -798,8 +864,7 @@ class XrdScanView:
             else active_processing_line(self.processing, prefix)
         )
         self.active_line.object = (
-            f"<div class='kabal-xrd-active' style='font-size:13px; color:#1f3a5f; background:#eef3fa; border-radius:6px; padding:4px 10px; "
-            f"display:inline-block;'>{html.escape(line)}</div>"
+            f"<div class='kabal-xrd-active' style='font-size:12px; color:#5b5e64;'>{html.escape(line)}</div>"
         )
 
     def _baseline_hint(self, scan: XrdScan) -> None:
@@ -963,7 +1028,11 @@ class XrdScanView:
     # ------------------------------------------------------------------------------------------------------ callbacks
 
     def _tab_changed(self, _event: Any) -> None:
-        self._render_active()
+        # the Data group (Raw | Processed | Both, Mark peaks) belongs to the Pattern tab; Peaks and Phases have their own Data selector
+        on_pattern = (self.tabs.active or 0) == 0
+        self.tb_data.visible = self.tb_data_div.visible = on_pattern
+        if getattr(self, "scan_id", None) is not None:
+            self._render_active()
 
     def _display_changed(self, event: Any) -> None:
         if self._loading:

@@ -274,12 +274,13 @@ select,
   cursor: pointer;
 }
 
+/* ONE segmented-control style (docs/ui_style.md): the active segment is FILLED with the accent colour, white bold text */
 .bk-btn-group > .bk-btn.bk-active {
-  background: #ffffff !important;
-  background-color: #ffffff !important;
-  color: var(--kabal-text-primary) !important;
+  background: var(--kabal-accent) !important;
+  background-color: var(--kabal-accent) !important;
+  color: #ffffff !important;
   font-weight: 600 !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+  box-shadow: none !important;
 }
 
 /* Mode Switcher Segmented Control in Header */

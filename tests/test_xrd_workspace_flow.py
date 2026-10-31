@@ -131,10 +131,11 @@ def test_the_active_processing_is_always_summarised(app: KabalApp) -> None:
     assert "Active: no baseline · Kα2 off" in sv.active_line.object
     sv._use_baseline(ProcessingParams(baseline="snip", snip_iterations=60))
     assert "Active: SNIP 60 it. · Kα2 off" in sv.active_line.object
-    for tab in range(4):  # the line sits above the tabs: visible whichever one is open
+    for tab in range(4):  # the line sits under the toolbar, between the tab bar and the content: visible whichever tab is open
         sv.tabs.active = tab
-        assert sv.active_line.visible and sv.active_line in sv.version_row.objects and sv.version_row in sv.main.objects
-    assert sv.main.objects.index(sv.version_row) < sv.main.objects.index(sv.tabs)
+        assert sv.active_line.visible and sv.active_line in sv.main.objects
+    objs = sv.main.objects
+    assert objs.index(sv.tabs.bar) < objs.index(sv.toolbar) < objs.index(sv.active_line) < objs.index(sv.tabs.content)
 
 
 def test_active_processing_line_text() -> None:
@@ -288,7 +289,6 @@ def test_the_phases_star_keeps_the_references_and_the_data_choice(app: KabalApp)
 def test_controls_are_grouped_in_titled_sections(app: KabalApp) -> None:
     _sec, sv = _open(app)
     for tab, expected in (
-        (0, "kabal-xrd-sec-pattern"),
         (1, "kabal-xrd-sec-instrument"),
         (2, "kabal-xrd-sec-detect"),
         (3, "kabal-xrd-sec-refs"),
