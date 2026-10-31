@@ -148,7 +148,7 @@ class PanelCard:
             )
         self.edit_btn.on_click(lambda _e: self._on_edit(self.record.panel_id) if self._on_edit else None)
         self.expand_btn = pn.widgets.Button(
-            name="⤢ Analyze", button_type="default", width=98, margin=0, css_classes=["kabal-dash-expand"],
+            name="⛶ Full screen", button_type="default", width=110, margin=0, css_classes=["kabal-dash-expand"],
             description="Show this panel full screen (Esc closes)",
         )  # fmt: skip
         self.expand_btn.on_click(lambda _e: self._on_expand(self.record.panel_id) if self._on_expand else None)
