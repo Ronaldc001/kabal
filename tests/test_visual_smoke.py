@@ -533,7 +533,7 @@ def test_visual_smoke_experiment_mode_expand_and_restore(page: Page, app_server:
     page.wait_for_selector(".kabal-plot-card", timeout=10000)
 
     # Click Expand on the first plot card
-    expand_btn = page.locator(".kabal-plot-card button:has-text('Expand')").first
+    expand_btn = page.locator(".kabal-plot-card button:has-text('Analyze')").first
     expect(expand_btn).to_be_visible(timeout=10000)
     expand_btn.click()
     page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
@@ -1266,7 +1266,7 @@ def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(page: Page, ap
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
     # 1. Click Expand button on first plot card
-    expand_btn = page.locator(".kabal-plot-card button:has-text('Expand')").first
+    expand_btn = page.locator(".kabal-plot-card button:has-text('Analyze')").first
     expect(expand_btn).to_be_visible(timeout=10000)
     expand_btn.click()
 
@@ -1408,7 +1408,7 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(page: Page, a
         # 3. Assert Expand is clickable via elementFromPoint on all cards
         for i in range(card_count):
             card = plot_cards.nth(i)
-            expand_btn = card.locator("button:has-text('Expand')").first
+            expand_btn = card.locator("button:has-text('Analyze')").first
             expect(expand_btn).to_be_visible()
             expand_btn.scroll_into_view_if_needed()
             page.wait_for_timeout(200)
@@ -2591,7 +2591,7 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         # The normal card is Nyquist only; the display options (Equal axes, Exclude Z' < 0, Max Z', Markers, ...)
         # live in the Nyquist tab of the EIS workspace
         card_plot = plot_loc
-        page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+        page.locator(".kabal-eis-card button:has-text('Analyze')").first.click()
         page.wait_for_selector(".kabal-fullscreen-overlay", timeout=10000)
         page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot", timeout=10000)
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -2782,7 +2782,7 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
             timeout_ms=15000,
             diag=lambda: card_plot.evaluate(_ZOOM_JS),
         )
-        page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+        page.locator(".kabal-eis-card button:has-text('Analyze')").first.click()
         page.wait_for_selector(".kabal-eis-ws-wrapper .js-plotly-plot", timeout=10000)
         max_z_ws = page.locator(".kabal-eis-ws-side input[placeholder*='Auto']").first
         expect(max_z_ws).to_have_value("600", timeout=5000)

@@ -2297,9 +2297,9 @@ class ExperimentView:
         )
 
         expand_btn = pn.widgets.Button(
-            name="⤢ Expand",
+            name="⤢ Analyze",
             button_type="default",
-            width=85,
+            width=98,
             css_classes=["kabal-expand-btn"],
             styles={
                 "font-size": "14px",
@@ -2774,9 +2774,9 @@ class ExperimentView:
         )
 
         expand_btn = pn.widgets.Button(
-            name="⤢ Expand",
+            name="⤢ Analyze",
             button_type="default",
-            width=85,
+            width=98,
             css_classes=["kabal-expand-btn"],
             styles={
                 "font-size": "14px",

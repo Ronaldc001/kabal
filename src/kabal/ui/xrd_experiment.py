@@ -1,7 +1,7 @@
 """XRD as one more technique of an experiment (or of a sample-only entry): the Experiment view's XRD card and its workspace (Phase 11b).
 
 * The **card** appears in the Experiment view only when the experiment has XRD scans. It shows a compact pattern like the EIS card
-  (one scan, or all scans as a cascade), a ☆ and ⤢ Expand.
+  (one scan, or all scans as a cascade), a ☆ and ⤢ Analyze.
 * The **workspace** is the full-screen overlay opened by Expand. It is built from the shared expanded-panel component
   (``ExpandedChrome``: Close / ☆ / the Update panel box of a dashboard edit) and shows the scan view: the tabs
   **Pattern | Processing | Peaks | Phases**, the window navigator (10° default, ◀ ▶) and the axis 2θ / d / Q.
@@ -75,7 +75,7 @@ class XrdSection:
         self.scan_select.param.watch(self._card_scan_changed, "value")
         self.card_star = StarButton(self._card_spec, ctx.get_hooks)
         self.expand_btn = pn.widgets.Button(
-            name="⤢ Expand", button_type="default", width=85, css_classes=["kabal-expand-btn", "kabal-xrd-expand"],
+            name="⤢ Analyze", button_type="default", width=98, css_classes=["kabal-expand-btn", "kabal-xrd-expand"],
             styles={"font-size": "14px", "font-weight": "500", "color": "#1f3a5f", "background": "transparent", "border": "none", "padding": "4px 8px"},
             align="center", margin=0,
         )  # fmt: skip

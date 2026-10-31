@@ -239,7 +239,7 @@ def test_visual_experiment_expand_and_eis_workspace_use_the_same_cards(
     page.locator(".kabal-expanded-close-btn button:visible").first.click()
     visual_wait.idle(page)
     # the EIS workspace: the shared cards are folded, the section of the tab is open
-    page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+    page.locator(".kabal-eis-card button:has-text('Analyze')").first.click()
     page.wait_for_selector(".kabal-eis-ws-side", timeout=10000)
     visual_wait.idle(page)
     for css in ("kabal-eis-filter-box", "kabal-eis-ws-selection", "kabal-eis-ws-kk-shared", "kabal-eis-ws-display"):

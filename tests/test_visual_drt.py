@@ -189,7 +189,7 @@ TAB_NAMES = ("Nyquist", "Bode", "KK", "DRT")
 def _open_ws(page: Page, how: str = "expand") -> None:
     """Open the EIS workspace from the normal card: Expand, or the KK / DRT status button."""
     sel = {
-        "expand": ".kabal-eis-card button:has-text('Expand')",
+        "expand": ".kabal-eis-card button:has-text('Analyze')",
         "kk": ".kabal-eis-status-kk button, .kabal-eis-card button:has-text('KK:')",
         "drt": ".kabal-eis-status-drt button, .kabal-eis-card button:has-text('DRT:')",
     }[how]
@@ -272,7 +272,7 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(
         )
     )
     assert "spectra" in sel_text and "all cycles" in sel_text, sel_text
-    wanted = ["Expand"]
+    wanted = ["Analyze"]
     boxes = {text: card.locator(f"button:has-text('{text}')").first.bounding_box() for text in wanted}
     boxes["status"] = sel_label.bounding_box()
     assert all(b is not None for b in boxes.values()), boxes
@@ -281,7 +281,7 @@ def test_visual_normal_card_shows_only_nyquist_and_status_line(
         assert b["y"] < ref["y"] + ref["height"] and b["y"] + b["height"] > ref["y"], (
             f"{name} is not on the first row at {size}: {boxes}"
         )
-    assert boxes["status"]["x"] < boxes["Expand"]["x"], f"unexpected control order {boxes}"
+    assert boxes["status"]["x"] < boxes["Analyze"]["x"], f"unexpected control order {boxes}"
     cb = card.bounding_box()
     assert cb is not None
     for text, bb in boxes.items():

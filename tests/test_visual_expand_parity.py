@@ -239,7 +239,7 @@ def test_visual_expand_parity_cycling(page: Page, server: str, kind: str) -> Non
 
 
 def _eis_experiment(page: Page, tab: str) -> dict[str, Any]:
-    page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+    page.locator(".kabal-eis-card button:has-text('Analyze')").first.click()
     page.wait_for_selector(".kabal-eis-ws-side", timeout=10000)
     visual_wait.idle(page)
     page.locator(f".kabal-eis-ws-tabs button:has-text('{tab}')").first.click()
@@ -397,7 +397,7 @@ def test_visual_experiment_panel_size_equals_the_plot_container_eis(
     visual_wait.idle(page)
     page.wait_for_timeout(500)
     _assert_panel_size_is_container(page, ".kabal-eis-card", "EIS card")
-    page.locator(".kabal-eis-card button:has-text('Expand')").first.click()
+    page.locator(".kabal-eis-card button:has-text('Analyze')").first.click()
     page.wait_for_selector(".kabal-eis-ws-side", timeout=10000)
     visual_wait.idle(page)
     for tab in ("Nyquist", "Bode"):
