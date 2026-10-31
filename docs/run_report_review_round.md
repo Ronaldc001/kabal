@@ -31,3 +31,28 @@ Visual runs (groups of 3 files, one pytest process each, 10 s pause, free memory
 * smoke + ux4 + xrd: 37 passed, 1 failed (smoke metadata tab: the action bar's hidden batch editor had a "Batch" label that the test's locator hit first; label removed, test passes)
 * xrd_consolidation + xrd_ux + xrd_ux2: 15 passed
 Not re-run after this round's changes: dashboard, drt, drt_evolution, expand_parity, library_resize (52 passed before the round).
+
+# Run of 2026-10-31: composition, state / reaction path, Library layout, UI style, star (commits, none pushed)
+
+`240cd02` composition (schema v13) · `ad2dccd` state, cycle, reaction path · `023db51` Library flex column · `a7d8718` dashboard button · `2490c6e` XRD card + style guide · plus the test / report commit after it.
+Design notes and defaults: `docs/phase_11_xrd_design.md` sections 11g.1-11g.4; style guide: `docs/ui_style.md`.
+
+## Changes that contradict earlier rules (done on your request)
+* GEMINI rule 18 and PRD 6.2 / 7.4 said file names are never interpreted. They now allow composition, state, cycle and a `0p05C` token (amber until confirmed; the C-rate is only
+  metadata `experiments.filename_c_rate`, never used in a calculation). Both files were edited. The material-based batch suggestion was removed.
+* The Library "Confirm suggested batches" action is now "Confirm batches from file names".
+
+## Step 7: test runs
+* Non-visual suite: 1104 passed, 11 skipped, 152 deselected (visual). 1 failure (`test_migration_v12` asserted schema == 12; fixed to 13, passes) and 9 errors
+  (`fixture 'caplog' not found`, caused by my own `-p no:logging` flag, not by the code; the three files pass when run normally: 12 passed).
+* **Visual suite: NOT run as groups.** The first group (dashboard, drt, drt_evolution) was started with 4.83 GB free; Claude Code then stopped the run because the system was
+  critically low on memory. Nothing was restarted. Results of that group are unknown.
+* Visual tests that were run alone earlier in this session and passed: `test_visual_library_layout` (1), `test_visual_xrd_card` (3), `test_visual_step7_screens -k composition` (1).
+* Visual tests edited but **not re-run**: `test_visual_xrd_ux2` (scan list now a dropdown + cycle), `test_visual_xrd` (Window label), `test_visual_xrd_ux` (one star in the title),
+  `test_visual_dashboard` / `test_visual_overnight_a` (star text; `test_visual_dashboard` also asserts the star sits clear of Expand: the star is now wider, so this may fail).
+  Everything else in the 20 visual files is unverified after the style change (global segmented-control fill, star size, Library layout).
+**To run next, when memory allows, in groups of 2-3 files:** all 20 visual files, starting with dashboard, xrd_ux2, xrd, xrd_ux, overnight_a.
+
+## Screenshots (1280 x 720; viewed in this session)
+`test-artifacts/step6_xrd_card_before.png` (built from commit 023db51 in a git worktree under the git-ignored `scratch/before_wt`, which I created and left in place),
+`step6_xrd_card_after.png`, `step6_star_in_dashboard.png`, `step6_library_by_composition.png`, `step6_library_filters_open.png`.

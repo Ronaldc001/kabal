@@ -622,3 +622,28 @@ Written during the run of 2026-10-31 from the user's brief. Statements about the
 * **Test.** `tests/test_visual_library_layout.py`: 34 experiments, Group by None and Batch, Filters closed, open and closed again: the panel fits the
   window, the controls and Filters end above the list, no two rows overlap, no row is squeezed, the list scrolls and its last row ends inside the
   list's box.
+
+## 11g.4 UI style guide, the XRD Experiment card and the dashboard button (steps 4 and 5)
+
+* **Style guide:** `docs/ui_style.md` (tokens in `ui/style.py`): one segmented control with a filled active segment (the global `.bk-btn-group` rule now fills the
+  active segment with the accent colour instead of a white chip), a button size scale S 28 / M 32 / L 40 px, a tab bar (bold labels, 3 px accent underline, hairline
+  under the bar), an 8 px spacing grid, group labels to the left of a group of controls, icons of at least 16 px, **gold only for "in dashboard"**.
+* **XRD workspace layout** (`XrdScanView`): title (scan name, small id) with the dashboard star at the top right; a chips line (type · batch · composition · radiation ·
+  date · potential · state; amber while read from the file name and unconfirmed, and for an unknown state); the tab bar (`xrd_widgets.TabBar`, same `active` index as
+  `pn.Tabs`); ONE toolbar for every tab in groups with dividers: **View** (axis, log y, grid) | **Window** (◀ width ▶ Full) | **Data** (Raw | Processed | Both, Mark peaks;
+  Pattern tab only) | **Processed** (version) ... **Export CSV**; the muted "Active: ..." line; then the plot. The duplicate "PATTERN" card heading, the separate "Pattern" /
+  "Peaks" / "Phases" plot titles and the per-plot stars are removed (the one star next to the title captures the visible tab). The full data range is in the tooltip of the
+  "Window" label. The side panel no longer holds the star.
+* **Dashboard button** (`StarButton`, used by every view): "☆ Add to dashboard" (M size, text + icon); once a panel with the same recipe is in a dashboard, "★ In dashboard"
+  with a gold icon and border on a pale gold fill. Contrast, computed: gold `#a67c00` on white 3.82 : 1, on the fill `#fff8e1` 3.59 : 1 (graphics need 3 : 1); text accent
+  on the fill 10.81 : 1; the normal button border `#8a8f98` 3.25 : 1.
+
+### Defaults and deviations (11g.4)
+
+| Topic | Choice | Why |
+|---|---|---|
+| "Export ▾" | a plain **Export CSV** button (the pattern shown); the peak table is exported from the Peaks tab | a Panel download button cannot sit inside a menu; a real menu needs custom JavaScript |
+| Toolbar width | one row in a 1903 px window (toolbar 1527 px wide, measured in `test_visual_xrd_card`); in a 1280 px window the groups wrap as whole units (in the screenshot the "Processed" group is on a second line) | the groups need more width than the workspace has at 1280 px |
+| Tab widths | the four tabs share the width of the bar | easy targets, clear separation |
+| Global segmented style | changed for the whole app (filled accent active segment), not only the XRD card | "one segmented-control style" |
+| Axis default of Phase evolution | still Potential | existing panels and habits |
