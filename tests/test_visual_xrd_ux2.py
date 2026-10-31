@@ -205,12 +205,20 @@ def test_visual_library_action_bar_appears_with_checked_items_and_opens_its_edit
     assert not page.locator(".kabal-lib-actionbar").first.is_visible()
 
 
+def _open_state_list(page: Page, row: str = "BBB1") -> None:
+    """The scan list (state, cycle) lives in the XRD workspace now: open the experiment, then ⤢ Analyze."""
+    _open_row(page, row)
+    page.wait_for_selector(".kabal-xrd-card .js-plotly-plot", timeout=10000)
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    visual_wait.idle(page)
+
+
 def test_visual_experiment_scan_list_has_the_state_control_next_to_each_potential(page: Page, ux_server: str) -> None:
     _open_app(page, ux_server, (1280, 720))
     ARTIFACTS.mkdir(exist_ok=True)
-    _open_row(page, "BBB1")  # three scans with potentials 0.1 / 0.9 / 1.5 V
-    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
-    visual_wait.idle(page)
+    _open_state_list(page)  # three scans with potentials 0.1 / 0.9 / 1.5 V
     groups = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state")
     assert groups.count() == 3
     rows_text = _deep_text(page, ".kabal-xrd-scan-list")
@@ -225,24 +233,26 @@ def test_visual_experiment_scan_list_has_the_state_control_next_to_each_potentia
     assert page.locator(".kabal-xrd-scan-list .kabal-xrd-card-cycle input").count() == 3  # the cycle beside each state
     groups.nth(0).locator("select").select_option(label="Discharged")
     visual_wait.idle(page)
+    page.locator(".kabal-xrd-workspace button:has-text('Close')").first.click()
+    visual_wait.idle(page)
     _open_row(page, "AAA1")
-    _open_row(page, "BBB1")
-    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    _open_state_list(page)
     chosen = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state select").first.evaluate("e => e.options[e.selectedIndex].text")
     assert chosen.strip() == "Discharged"  # stored: survives leaving the experiment
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_scan_state_list.png"), full_page=True)
 
 
-def test_visual_scan_list_stays_inside_the_xrd_card(page: Page, ux_server: str) -> None:
+def test_visual_scan_list_is_in_the_workspace_and_not_in_the_xrd_card(page: Page, ux_server: str) -> None:
     _open_app(page, ux_server, (1280, 720))
     _open_row(page, "BBB1")
-    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    page.wait_for_selector(".kabal-xrd-card .js-plotly-plot", timeout=10000)
     visual_wait.idle(page)
-    page.wait_for_timeout(500)
-    card = page.locator(".kabal-xrd-card").first.bounding_box()
+    assert not any(loc.is_visible() for loc in page.locator(".kabal-xrd-card .kabal-xrd-scan-list").all())  # the card shows the plot only
+    _open_state_list(page)
+    box = page.locator(".kabal-xrd-ws-state-box").first.bounding_box()
     last = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").last.bounding_box()
-    assert card and last
-    assert last["y"] + last["height"] <= card["y"] + card["height"] + 1, (card, last)
+    assert box and last
+    assert last["y"] + last["height"] <= box["y"] + box["height"] + 1, (box, last)  # stays inside its box
 
 
 def _pressed_plot_buttons(page: Page) -> list[str]:
