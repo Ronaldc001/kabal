@@ -84,3 +84,9 @@ Measurements below are live (Chromium + server, real ZQ6 / T02 / XCL08, seconds 
 
 ## 13. XRD follow-ups
 - [ ] **Persist per-scan Peaks settings (prominence, min distance, k) so measured references and phase evolution reuse the user's fit instead of defaults.** Today they use the Peaks-tab starting values (2 %, 0.2°, k = 3) plus the chosen data version (see `docs/run_report_consolidation.md`).
+
+## 14. Metadata
+- [ ] **Optional Control tag (yes / no) for control cells.** Added 2026-11-01 (review round 3). Words such as `CTRL_FOR` stay only in the verbatim description (not parsed into a field). The analyses already read `cell_role` (`active` / `control`, e.g. `core/analysis/profiles.py`, `core/analysis/dqdv.py`); how the tag maps to it is to be designed.
+
+## 15. Visual tests
+- [ ] **The pytest process still grows by roughly 30-40 MB per visual test** with the `visual_isolation` cleanup on (cause not found; measured with `KABAL_MEM_REPORT`, see `docs/run_report_review_round.md`, review round 3, step 4). Until fixed, run the visual suite in groups of two files.

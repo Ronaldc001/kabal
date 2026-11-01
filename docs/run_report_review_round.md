@@ -69,8 +69,8 @@ Formulas only from element symbols with a digit; project dictionary (seeded LFP,
 of a confirmed or typed composition); composite with `-`; ratio `1-1M` or `only`; adjacent formulas split (`V2S3Li2S` -> `V2S3-Li2S`). Results of the names in the brief
 (unit tests): `…CTRL_FOR_1-1M-V2S3-Li2S_0p05C` -> `1-1M V2S3-Li2S` + description `CTRL for`; `…_1-3M_TiS2-Li2S_…` -> `1-3M TiS2-Li2S`; `…_V2S3_only_…` ->
 `V2S3 only`; `…_LFP_0p1C_…` -> `LFP`; no material -> empty (amber "not detected"); the XRD name -> `1-1M V2S3-Li2S`.
-**Open:** the description is returned by the parser but not stored: `experiments.description` is the verbatim segment used to tell experiments of one batch / cell apart, and
-notes must start empty (Rule 2 test). Needs a decision (new column, replace the description, or the notes).
+**Decided (2026-11-01):** the description is returned by the parser but not stored separately: it is already in the verbatim `experiments.description`. Backlog
+items added: an optional Control tag for control cells (`DESIGN_BACKLOG.md` §14) and the visual-test memory growth (§15).
 
 ## Step 4: visual-test memory
 * One browser per session (pytest-playwright `browser` is session-scoped; no test launches its own: checked with grep); context and page are closed per test by pytest-playwright.

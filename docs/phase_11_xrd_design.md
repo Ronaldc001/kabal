@@ -664,6 +664,6 @@ Written during the run of 2026-10-31 from the user's brief. Statements about the
   user confirms or types (experiment metadata, Assign composition, scan properties, Confirm on a scan) adds its parts that are neither a ratio, `only`, a formula nor
   a known term (`learn_terms`).
 * **Matching** (`composition_key`) uses the canonical form, so `V2S3Li2S_1-1M`, `V2S3-LI2S_1-1M` and `1-1M V2S3-Li2S` are one composition in the Library.
-* **Open (not done):** the description is not stored. The experiment's `description` field is the verbatim file-name segment that tells apart experiments of one batch
-  and cell (labels), and notes must start empty (Rule 2, `tests/test_navigation_rules.py`). Where should "CTRL for" go: a new field (schema v14), the
-  description replacing the verbatim segment, or the notes?
+* **Decision (user, 2026-11-01):** the words in front of the composition are **not stored separately**; they are already part of the experiment's verbatim
+  `description` (the file-name segment that tells apart experiments of one batch and cell). The parser still returns them, nothing writes them to a field, and
+  notes stay empty on import (Rule 2). An optional Control tag for control cells is in `DESIGN_BACKLOG.md` section 14.
