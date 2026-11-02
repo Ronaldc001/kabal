@@ -131,7 +131,8 @@ class LibraryActionBar:
             name="Actions ▾", items=list(MENU_KEYS), button_type="default", width=190, height=28, margin=0, align="center",
             css_classes=["kabal-lib-actions-menu"], stylesheets=[MENU_CSS],
         )  # fmt: skip
-        self.menu.param.watch(lambda e: self._toggle(MENU_KEYS.get(str(e.new))), "clicked")
+        # onlychanged=False: choosing the same item twice must fire again (it closes the editor it opened)
+        self.menu.param.watch(lambda e: self._toggle(MENU_KEYS.get(str(e.new))), "clicked", onlychanged=False)
         self._bar = pn.Row(
             self.count, pn.Spacer(sizing_mode="stretch_width"), self.menu,
             sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px", "flex-wrap": "nowrap"},

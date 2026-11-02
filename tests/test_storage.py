@@ -31,6 +31,7 @@ Acceptance criteria per PRD Section 8, Section 14, and Phase 3 specifications:
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -552,7 +553,8 @@ except Exception as e:
     db.close()
 
     assert proc.returncode == 42
-    assert "This project is already open in another window or is locked by another program (e.g. sync)." in proc.stdout
+    # DuckDB names the holder: the message gives its PID (this test process)
+    assert f"This project is open in another process (PID {os.getpid()}" in proc.stdout, proc.stdout
 
 
 # =========================================================================

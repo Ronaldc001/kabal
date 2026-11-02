@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,7 @@ from kabal.ui.dialogs import (
     ask_open_project_file,
     ask_save_project_copy,
     can_use_native_dialogs,
+    dialog_is_open,
     get_projects_dir,
     is_codespaces,
 )
@@ -392,6 +394,71 @@ class KabalApp:
             logger.exception("Failed to create new project")
             self.notify_error(f"Could not create project: {e}")
 
+    def _set_project_menu_waiting(self, label: str | None) -> None:
+        """Immediate feedback on the Project ▾ button while a file dialog is open (``label``, e.g. "Opening…"), or back to normal."""
+        menu = getattr(self, "_project_menu", None)
+        if menu is None:
+            return
+        menu.name = label or "Project ▾"
+        menu.disabled = label is not None
+        menu.description = (
+            "A file dialog is open. If you do not see it, it may be behind the browser window." if label else ""
+        )
+
+    def _ask_then(self, ask: Callable[[], Any], then: Callable[[Any], None], label: str) -> None:
+        """Run the native dialog ``ask`` without freezing the app, then ``then(result)`` on the session's loop.
+
+        The Project button says ``label`` at once (the click is visibly received) and stays disabled while the dialog is open, so a
+        second dialog is never stacked behind the first. Every error is logged and shown. In a session the dialog runs in a worker
+        thread (the server keeps answering and the "Opening…" label is really sent to the browser); without one (tests) it runs inline."""
+        if dialog_is_open():
+            self.notify_warning("A file dialog is already open. It may be behind the browser window: finish or close it first.")
+            return
+        self._set_project_menu_waiting(label)
+        doc = getattr(pn.state, "curdoc", None)
+
+        def finish(result: Any, error: BaseException | None) -> None:
+            self._set_project_menu_waiting(None)
+            if error is not None:
+                logger.error("File dialog failed: %s", error)
+                self.notify_error(f"The file dialog failed: {error}")
+                return
+            try:
+                then(result)
+            except Exception as exc:
+                logger.exception("Project action after the dialog failed")
+                self.notify_error(f"Could not complete the action: {exc}")
+
+        if doc is None or getattr(doc, "session_context", None) is None:
+            try:
+                res = ask()
+            except Exception as exc:  # noqa: BLE001 - shown to the user in finish
+                finish(None, exc)
+                return
+            finish(res, None)
+            return
+
+        def worker() -> None:
+            result: Any = None
+            error: BaseException | None = None
+            try:
+                result = ask()
+            except BaseException as exc:  # noqa: BLE001 - shown to the user in finish
+                error = exc
+
+            def on_loop() -> None:
+                from panel.io.state import set_curdoc
+
+                with set_curdoc(doc):
+                    finish(result, error)
+
+            try:
+                doc.add_next_tick_callback(on_loop)
+            except Exception:  # noqa: BLE001 - the browser tab was closed meanwhile
+                logger.warning("The session closed while the file dialog was open; result dropped")
+
+        threading.Thread(target=worker, name="kabal-file-dialog", daemon=True).start()
+
     def open_project(self, file_path: str | Path | None = None, sync: bool = False) -> None:
         """Open an existing .batdb project."""
         try:
@@ -401,26 +468,35 @@ class KabalApp:
                     self._show_headless_open_project_dialog()
                     return
                 logger.info("Open Project clicked (native dialog mode)")
-                p = ask_open_project_file()
-            else:
-                p = file_path
-            if not p:
+                self._ask_then(ask_open_project_file, lambda p: self.open_project(p) if p else None, "Opening…")
                 return
+            p = file_path
 
             def _do_open() -> None:
+                previous = self.active_project_path if self.db else None
                 try:
                     if self.db:
-                        self.db.close()
-
+                        self.db.close()  # CHECKPOINT and release the file before the other one is opened
+                        self.db = None
                     self.db = ProjectDatabase.open(p)
                     self._init_project_state(p)
                     self.notify_success(f"Opened project: {Path(p).name}")
+                    return
                 except StorageError as e:
                     logger.exception("Storage error opening project")
                     self.notify_error(str(e))
                 except Exception as e:
                     logger.exception("Unexpected error opening project")
                     self.notify_error(f"Failed to open project: {e}")
+                # the new project could not be opened: go back to the previous one instead of leaving a closed connection
+                if self.db is None and previous is not None and Path(previous).is_file():
+                    try:
+                        self.db = ProjectDatabase.open(previous)
+                        self._init_project_state(previous)
+                        logger.info("Reopened the previous project %s", Path(previous).name)
+                    except Exception:
+                        logger.exception("Could not reopen the previous project %s", previous)
+                        self.notify_error(f"Could not reopen the previous project {Path(previous).name}.")
 
             if sync:
                 _do_open()
@@ -2492,9 +2568,20 @@ class KabalApp:
         self._project_menu = project_menu
 
         def on_project_menu(event: Any) -> None:
-            if self.busy.is_busy:
-                return
+            try:
+                handle_project_menu(event)
+            except Exception as exc:
+                logger.exception("Project menu action failed")
+                self.notify_error(f"The Project menu action failed: {exc}")
+
+        def handle_project_menu(event: Any) -> None:
             action = getattr(event, "new", None) or str(event)
+            if self.busy.is_busy:
+                # never a silent no-op: the click was received, say why nothing happens
+                label = self.busy.current_label or "a task"
+                logger.info("Project menu '%s' ignored: busy with '%s'", action, label)
+                self.notify_info(f"Kabal is busy ({label.rstrip('…')}). Try “{action}” again when it is done.")
+                return
             if action == "New Project":
                 self.create_new_project()
             elif action == "Open Project":
@@ -2512,7 +2599,9 @@ class KabalApp:
             elif action.endswith(tuple(f"Potential scale: {lbl}" for lbl in SCALE_LABELS.values())):
                 self._set_project_scale(next(k for k, lbl in SCALE_LABELS.items() if action.endswith(f"scale: {lbl}")))
 
-        project_menu.param.watch(on_project_menu, "clicked")
+        # onlychanged=False: MenuButton sets ``clicked`` to the item name, so choosing the SAME item twice in a row (Open Project after
+        # Open Project) does not change the value and a plain watch never fired: the second click did nothing at all, without a log
+        project_menu.param.watch(on_project_menu, "clicked", onlychanged=False)
 
         # Single Import button
         import_btn = pn.widgets.Button(

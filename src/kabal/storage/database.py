@@ -68,6 +68,29 @@ class ProjectLockedError(StorageError):
     """Raised when the database file is locked by another process or open in another window."""
 
 
+LOCKED_MESSAGE = "This project is already open in another window or is locked by another program (e.g. sync)."
+_LOCK_HINTS = ("lock", "conflict", "used by another process", "already open", "cannot access the file")
+#: DuckDB names the process that holds the file: 'File is already open in C:\...\python.exe (PID 23092)'
+_HOLDER_RE = re.compile(r"already open in\s+(?P<exe>.+?)\s*\(PID (?P<pid>\d+)\)", re.IGNORECASE | re.DOTALL)
+
+
+def locked_message(exc: BaseException) -> str | None:
+    """The message for the user when ``exc`` (from ``duckdb.connect``) says the file is held by another process, else None.
+
+    With the holder's PID when DuckDB gives it: "This project is open in another process (PID 23092, python.exe). ..."."""
+    text = str(exc)
+    if not any(k in text.lower() for k in _LOCK_HINTS):
+        return None
+    m = _HOLDER_RE.search(text)
+    if m is None:
+        return LOCKED_MESSAGE
+    exe = Path(m.group("exe").strip().strip('"')).name
+    return (
+        f"This project is open in another process (PID {m.group('pid')}, {exe}). "
+        "Close it there (another Kabal window, or a sync program) and try again."
+    )
+
+
 class ProjectDatabase:
     """Manages the connection and lifecycle of a Kabal .batdb DuckDB database."""
 
@@ -171,14 +194,9 @@ class ProjectDatabase:
         try:
             con = duckdb.connect(str(path))
         except Exception as e:
-            msg = str(e).lower()
-            if any(
-                k in msg
-                for k in ["lock", "conflict", "used by another process", "already open", "cannot access the file"]
-            ):
-                raise ProjectLockedError(
-                    "This project is already open in another window or is locked by another program (e.g. sync)."
-                ) from e
+            locked = locked_message(e)
+            if locked is not None:
+                raise ProjectLockedError(locked) from e
             raise StorageError(f"Failed to create database: {e}") from e
 
         init_database_schema(con)
@@ -214,14 +232,9 @@ class ProjectDatabase:
         try:
             con = duckdb.connect(str(path), read_only=read_only)
         except Exception as e:
-            msg = str(e).lower()
-            if any(
-                k in msg
-                for k in ["lock", "conflict", "used by another process", "already open", "cannot access the file"]
-            ):
-                raise ProjectLockedError(
-                    "This project is already open in another window or is locked by another program (e.g. sync)."
-                ) from e
+            locked = locked_message(e)
+            if locked is not None:
+                raise ProjectLockedError(locked) from e
             raise StorageError(f"Failed to open project file: {e}") from e
 
         recovery_msg: str | None = None
@@ -619,12 +632,13 @@ class ProjectDatabase:
                 try:
                     self._con.execute("CHECKPOINT")
                 except duckdb.Error as e:
-                    logger.debug("Error during close checkpoint: %s", e)
+                    logger.warning("CHECKPOINT on close of %s failed: %s", self._path.name, e)
                 try:
                     self._con.close()
                 except duckdb.Error as e:
-                    logger.debug("Error during close: %s", e)
+                    logger.warning("Closing %s failed: %s", self._path.name, e)
                 self._con = None
+                logger.info("Closed project %s", self._path.name)
 
     def get_meta(self, key: str, default: str | None = None) -> str | None:
         """Retrieve a string metadata value from app_meta."""

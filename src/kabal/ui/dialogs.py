@@ -14,6 +14,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,38 @@ import io
 import json
 import sys
 
+
+def bring_to_front(root, owner):
+    # Windows: make the (hidden) dialog root owned by the browser window that had the focus when the user clicked, topmost, and
+    # take the foreground (AttachThreadInput lets a background process do that), so the dialog cannot open behind the Kabal window.
+    if sys.platform != "win32":
+        root.lift()
+        root.focus_force()
+        return
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    root.update_idletasks()
+    hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
+    if owner:
+        user32.SetWindowLongPtrW(ctypes.c_void_p(hwnd), -8, ctypes.c_void_p(owner))  # GWLP_HWNDPARENT = owner window
+    fg = user32.GetForegroundWindow()
+    fg_thread = user32.GetWindowThreadProcessId(fg, None)
+    me = kernel32.GetCurrentThreadId()
+    attached = bool(fg_thread and fg_thread != me and user32.AttachThreadInput(me, fg_thread, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            user32.AttachThreadInput(me, fg_thread, False)
+    root.lift()
+    root.focus_force()
+
+
 def main():
+    root = None
     try:
         # Enforce UTF-8 for stdin/stdout on Windows
         if sys.platform == "win32":
@@ -40,14 +72,19 @@ def main():
         import tkinter as tk
         from tkinter import filedialog
 
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-
         raw_in = sys.stdin.read()
         payload = json.loads(raw_in) if raw_in.strip() else {}
         dtype = payload.get("type")
         kwargs = payload.get("kwargs", {})
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            bring_to_front(root, payload.get("owner"))
+        except Exception as exc:  # never fatal: the dialog still opens, maybe behind
+            sys.stderr.write(f"bring_to_front failed: {exc}\\n")
+        kwargs["parent"] = root
 
         if dtype == "open_file":
             res = filedialog.askopenfilename(**kwargs)
@@ -60,17 +97,48 @@ def main():
         else:
             res = None
 
-        root.destroy()
         sys.stdout.write(json.dumps({"status": "ok", "result": res}))
         sys.stdout.flush()
     except Exception as exc:
         sys.stderr.write(f"Dialog error: {exc}")
         sys.stderr.flush()
         sys.exit(1)
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
 
 if __name__ == "__main__":
     main()
 """
+
+
+class DialogBusyError(DialogError):
+    """Raised when a file dialog is requested while another one is still open."""
+
+
+#: held while a native dialog subprocess runs: a second dialog is refused instead of stacking up behind the first one
+_DIALOG_LOCK = threading.Lock()
+
+
+def dialog_is_open() -> bool:
+    """True while a native file dialog is open."""
+    return _DIALOG_LOCK.locked()
+
+
+def _foreground_window() -> int | None:
+    """Handle of the window that has the focus now (the browser showing Kabal, when the user just clicked), Windows only."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        return int(ctypes.windll.user32.GetForegroundWindow()) or None
+    except Exception:
+        logger.debug("GetForegroundWindow failed", exc_info=True)
+        return None
 
 
 def is_codespaces() -> bool:
@@ -110,21 +178,31 @@ def _run_tkinter_dialog_subprocess(dialog_type: str, kwargs: dict) -> Any:
     'Dialog cancelled by user' and returns None (or [] for multi-file).
     Any empty or invalid result raises DialogError.
     """
-    logger.info("Dialog subprocess started for dialog_type='%s', kwargs=%s", dialog_type, kwargs)
+    if not _DIALOG_LOCK.acquire(blocking=False):
+        msg = "A file dialog is already open. It may be behind another window: finish or close it first."
+        logger.warning("Dialog '%s' refused: %s", dialog_type, msg)
+        raise DialogBusyError(msg)
     try:
-        payload = json.dumps({"type": dialog_type, "kwargs": kwargs})
-        proc = subprocess.run(
-            [sys.executable, "-u", "-c", DIALOG_RUNNER_SCRIPT],
-            input=payload,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
-    except Exception as exc:
-        err_msg = f"Failed to execute native dialog subprocess: {exc}"
-        logger.error(err_msg)
-        raise DialogError(err_msg) from exc
+        owner = _foreground_window()
+        logger.info("Dialog subprocess started for dialog_type='%s', kwargs=%s, owner=%s", dialog_type, kwargs, owner)
+        try:
+            payload = json.dumps({"type": dialog_type, "kwargs": kwargs, "owner": owner})
+            proc = subprocess.run(
+                [sys.executable, "-u", "-c", DIALOG_RUNNER_SCRIPT],
+                input=payload,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+        except Exception as exc:
+            err_msg = f"Failed to execute native dialog subprocess: {exc}"
+            logger.error(err_msg)
+            raise DialogError(err_msg) from exc
+    finally:
+        _DIALOG_LOCK.release()
+    if proc.stderr and proc.returncode == 0:
+        logger.warning("Dialog subprocess stderr: %s", proc.stderr.strip())
 
     logger.info("Dialog subprocess finished with returncode=%d", proc.returncode)
     logger.info("Dialog subprocess raw stdout received: %r", proc.stdout)
