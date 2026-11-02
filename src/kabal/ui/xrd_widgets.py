@@ -321,9 +321,14 @@ class ProcessingControls:
         with_background: bool = True,
         badge: debounce.UpdatingBadge | None = None,
         on_background_file: Callable[[str, bytes], None] | None = None,
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         self._on_change = on_change
         self._on_background_file = on_background_file
+        #: told when a change cannot be applied (the previous processing stays active): the view shows it as a notification
+        self._on_error = on_error
+        #: the Savitzky–Golay order the user asked for (the order used may be lower while the window is small)
+        self._order_wanted = 3
         self._silent = False
         self._debounce = debounce.Debouncer(
             self._apply, badge
@@ -469,6 +474,7 @@ class ProcessingControls:
             self.smooth.value = p.smooth
             self.smooth_window.value = p.smooth_window
             self.smooth_order.value = p.smooth_order
+            self._order_wanted = p.smooth_order
             self.normalise.value = p.normalise
             self.norm_peak.value = p.norm_peak_two_theta
         finally:
@@ -498,33 +504,51 @@ class ProcessingControls:
             arpls_lambda=float(self.arpls_lambda.value or 1e5),
             arpls_ratio=float(self.arpls_ratio.value or 1e-3),
             smooth=bool(self.smooth.value),
-            smooth_window=int(self.smooth_window.value or 11),
-            smooth_order=int(self.smooth_order.value or 3),
+            smooth_window=self._smoothing_values()[0],
+            smooth_order=self._smoothing_values()[1],
             normalise=self.normalise.value,
             norm_peak_two_theta=self.norm_peak.value,
         )
 
-    def _clamp_smooth_order(self) -> None:
-        """Savitzky–Golay with an order close to the window barely smooths: keep order <= window - 2 and say so."""
-        w, o = int(self.smooth_window.value or 11), int(self.smooth_order.value or 3)
-        limit = max(w - 2, 1)
-        if o > limit:
-            self._silent = True
-            try:
-                self.smooth_order.value = limit
-            finally:
-                self._silent = False
-            self.smooth_hint.object = f"Order limited to {limit} (at most window − 2; a higher order barely smooths)."
-        else:
-            self.smooth_hint.object = ""
-        self.smooth_hint.visible = bool(self.smooth_hint.object)
+    def _smoothing_values(self) -> tuple[int, int, str]:
+        """``(window, order, hint)`` that Savitzky–Golay will really use: the window odd and at least 3 (an even window goes up by
+        one), the order between 1 and window − 2 (a higher order barely smooths). The order the user typed is remembered, so it comes
+        back when the window grows again. The hint says what was changed (empty when nothing was)."""
+        typed_w = int(self.smooth_window.value or 11)
+        w = max(typed_w, 3)
+        if w % 2 == 0:
+            w += 1
+        wanted = max(int(self._order_wanted), 1)
+        o = min(wanted, w - 2)
+        notes = []
+        if w != typed_w:
+            notes.append(f"window {typed_w} → {w} (it must be odd and at least 3)")
+        if o != wanted:
+            notes.append(f"order limited to {o} (at most window − 2; a higher order barely smooths)")
+        return w, o, ("Smoothing uses " + "; ".join(notes) + ".") if notes else ""
+
+    def _sync_smoothing_widgets(self) -> None:
+        """Show the values that are really used in the two fields (no callback) and say what was corrected in the hint under them."""
+        w, o, hint = self._smoothing_values()
+        self.smooth_hint.object = hint
+        self.smooth_hint.visible = bool(hint)
+        self._silent = True
+        try:
+            if self.smooth_window.value != w:
+                self.smooth_window.value = w
+            if self.smooth_order.value != o:
+                self.smooth_order.value = o
+        finally:
+            self._silent = False
 
     def _changed(self, event: Any) -> None:
         self._sync_visibility()
         if self._silent:
             return
-        if event.obj in (self.smooth_window, self.smooth_order):
-            self._clamp_smooth_order()
+        if event.obj is self.smooth_order:
+            self._order_wanted = int(event.new or 3)
+        if event.obj in (self.smooth_window, self.smooth_order, self.smooth):
+            self._sync_smoothing_widgets()
         if isinstance(event.obj, (pn.widgets.FloatInput, pn.widgets.IntInput)):
             self._debounce.trigger()
             return
@@ -536,7 +560,12 @@ class ProcessingControls:
         try:
             p.validate()
         except ValueError as exc:
-            self.message.object = html.escape(str(exc))
+            # never silent: the old processing stays active, so say so where the user looks (notification) and in the log
+            msg = f"{exc} The previous processing stays active."
+            self.message.object = html.escape(msg)
+            logger.warning("XRD processing not applied: %s", exc)
+            if self._on_error is not None:
+                self._on_error(msg)
             return
         self.message.object = ""
         self._params = p

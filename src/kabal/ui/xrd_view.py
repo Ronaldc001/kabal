@@ -310,8 +310,9 @@ class XrdScanView:
         self._plot_stars: list[StarButton] = []
         # processing
         self.proc = ProcessingControls(
-            self._processing_changed, badge=self.updating, on_background_file=self._add_background_file
-        )
+            self._processing_changed, badge=self.updating, on_background_file=self._add_background_file,
+            on_error=lambda msg: self.ctx.notify("warning", msg),
+        )  # fmt: skip
         # properties
         self._build_properties()
         # tabs

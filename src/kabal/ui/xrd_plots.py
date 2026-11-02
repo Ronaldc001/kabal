@@ -238,11 +238,13 @@ def build_baseline_figure(
     legend_position: str = "auto",
     max_points: int = DEFAULT_MAX_POINTS,
     clip_to_baselines: bool = False,
+    smoothed: tuple[np.ndarray, str] | None = None,
 ) -> go.Figure:
     """Comparison view: the pattern with several baselines overlaid (top) and the residual of each below.
 
     ``clip_to_baselines`` cuts the top panel just above the baselines (and the background level of the pattern) so that their
-    differences are visible; the peaks run off the top.
+    differences are visible; the peaks run off the top. ``smoothed`` = (smoothed pattern on the same 2θ grid, legend label) is drawn
+    over the pattern in the accent colour.
     """
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.66, 0.34])
     rng = axis_range(window, axis, wavelength)
@@ -254,6 +256,13 @@ def build_baseline_figure(
     )
     top: list[np.ndarray] = [yy[window_mask(tt, window)] if window is not None else yy]
     bottom: list[np.ndarray] = []
+    if smoothed is not None:
+        _, ys = _visible_slice(two_theta, smoothed[0], window)
+        sd = decimate(x, ys, max_points)
+        fig.add_trace(
+            go.Scatter(x=sd[0], y=sd[1], mode="lines", name=smoothed[1], line={"color": "#1f3a5f", "width": 1.6}),
+            row=1, col=1,
+        )  # fmt: skip
     for i, (label, (base, resid)) in enumerate(baselines.items()):
         color = get_dataset_color(i + 1)
         _, b = _visible_slice(two_theta, base, window)

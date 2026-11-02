@@ -264,6 +264,11 @@ def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams
     stage = replace(processing, baseline="none", smooth=False, normalise="none")
     res = svc.pattern(scan_id, stage)
     comp = baseline_comparison(res.two_theta, res.after_ka2, candidates)
+    # the preview sits beside the smoothing controls: when smoothing is on, the smoothed pattern is drawn over the measured one
+    smoothed = None
+    if processing.smooth:
+        sm = svc.pattern(scan_id, replace(processing, baseline="none", normalise="none"))
+        smoothed = (sm.smoothed, f"smoothed ({processing.smooth_window}/{processing.smooth_order})")
     fig = xp.build_baseline_figure(
         res.two_theta,
         res.after_ka2,
@@ -273,6 +278,7 @@ def _figure_baseline(svc: XrdService, scan_id: str, processing: ProcessingParams
         scan.wavelength if scan.has_wavelength else None,
         show_grid,
         clip_to_baselines=not full_height,
+        smoothed=smoothed,
     )
     notes = list(res.notes)
     if not full_height:
