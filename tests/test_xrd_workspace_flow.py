@@ -128,14 +128,22 @@ def test_tabs_and_the_pattern_data_toggle(app: KabalApp) -> None:
 
 def test_the_active_processing_is_always_summarised(app: KabalApp) -> None:
     _sec, sv = _open(app)
-    assert "Active: no baseline · Kα2 off" in sv.active_line.object
+    # the status line: "Version: [Active processing ▾] · no baseline · Kα2 off"
+    assert sv.version_sel in sv.status_row.objects and sv.active_line in sv.status_row.objects
+    assert sv.status_row.objects.index(sv.version_sel) < sv.status_row.objects.index(sv.active_line)
+    assert "· no baseline · Kα2 off" in sv.active_line.object
     sv._use_baseline(ProcessingParams(baseline="snip", snip_iterations=60))
-    assert "Active: SNIP 60 it. · Kα2 off" in sv.active_line.object
+    assert "· SNIP 60 it. · Kα2 off" in sv.active_line.object
     for tab in range(4):  # the line sits under the toolbar, between the tab bar and the content: visible whichever tab is open
         sv.tabs.active = tab
-        assert sv.active_line.visible and sv.active_line in sv.main.objects
+        assert sv.status_row.visible and sv.active_line.visible and sv.status_row in sv.main.objects
     objs = sv.main.objects
-    assert objs.index(sv.tabs.bar) < objs.index(sv.toolbar) < objs.index(sv.active_line) < objs.index(sv.tabs.content)
+    assert objs.index(sv.tabs.bar) < objs.index(sv.toolbar) < objs.index(sv.status_row) < objs.index(sv.tabs.content)
+    # the toolbar holds View, Window and Data only; Export is an icon button next to the star
+    assert sv.version_sel not in sv.toolbar.objects and sv.export_pattern not in sv.toolbar.objects
+    assert sv.export_pattern in sv.title_actions.objects and sv.export_pattern.label == "⬇" and sv.export_pattern.description == "Export CSV"
+    t = sv.title_actions.objects
+    assert t.index(sv.export_pattern) == t.index(sv.star.widget) - 1
 
 
 def test_active_processing_line_text() -> None:

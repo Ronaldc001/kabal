@@ -49,7 +49,9 @@ def test_save_rename_delete_and_select_a_processed_pattern(app: KabalApp) -> Non
     sv.proc.normalise.value = "none"
     sv.version_sel.value = versions[0].version_id
     assert sv.shown_processing.baseline == "snip" and sv.processing.baseline == "none"
-    assert "Saved pattern “SNIP + max”" in sv.active_line.object
+    # the status line names the saved version in its dropdown and gives that version's recipe
+    assert sv.version_sel.value == versions[0].version_id
+    assert "· SNIP 60 it. · Kα2 off · normalised to the maximum" in sv.active_line.object
     spec = sv._star_spec(True)
     assert (
         spec.analysis["processing"]["baseline"] == "snip" and spec.analysis["version"]["name"] == "SNIP + max"
@@ -88,7 +90,7 @@ def test_only_scans_tagged_background_are_offered_as_holder_background(app: Kaba
 def test_one_star_at_the_top_right_of_the_title_captures_the_visible_tab(app: KabalApp) -> None:  # noqa: F811
     """The per-plot titles and stars are gone (the tab names the plot): the one star next to the scan title captures whatever tab is open."""
     _sec, sv = _open(app, "pristine")
-    assert sv.title_row.objects[-1] is sv.star.widget and sv.star.widget.name == "☆ Add to dashboard"
+    assert sv.title_row.objects[-1].objects[-1] is sv.star.widget and sv.star.widget.name == "☆ Add to dashboard"  # rightmost, after ⬇
     assert not sv._plot_stars
     for name, tab in (("Pattern", 0), ("Peaks", 2), ("Phases", 3)):
         sv.tabs.active = tab

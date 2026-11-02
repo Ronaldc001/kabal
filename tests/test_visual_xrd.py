@@ -299,7 +299,7 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(
         and page.locator(".kabal-xrd-ws-scan select option").count() == 4
     )
     # B2: the active processing is always summarised, and Pattern has the Raw | Processed | Both toggle
-    assert "Active: no baseline · Kα2 off" in text
+    assert "Version:" in text and "Active processing" in text and "· no baseline · Kα2 off" in text
     assert [t.strip() for t in page.locator(".kabal-xrd-pattern-view button").all_inner_texts()] == [
         "Raw",
         "Processed",

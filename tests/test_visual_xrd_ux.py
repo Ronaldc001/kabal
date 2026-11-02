@@ -291,7 +291,7 @@ def test_visual_workspace_save_processed_pattern_holder_background_stars_and_das
     assert versions == ["Active processing", "SNIP 60 (saved)"], versions
     page.locator(".kabal-xrd-version-select select").first.select_option(label="SNIP 60 (saved)")
     visual_wait.idle(page, start_timeout_ms=500)
-    assert "Saved pattern “SNIP 60”" in _deep_text(page, ".kabal-xrd-active-processing")
+    assert "· SNIP 60 it." in _deep_text(page, ".kabal-xrd-active-processing")  # the saved recipe, named in the Version dropdown
     page.screenshot(path=str(ARTIFACTS / "xrd_ux_workspace_processing.png"), full_page=True)
     _no_page_scroll(page)
     page.locator(".kabal-expanded-close-btn button").first.click()

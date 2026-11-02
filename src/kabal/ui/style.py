@@ -79,6 +79,28 @@ TOOLBAR_BUTTON_CSS = f"""
 .bk-btn {{ height: {BUTTON_HEIGHT["M"]}px !important; box-sizing: border-box !important; display: inline-flex !important; align-items: center !important;
     justify-content: center !important; padding-top: 0 !important; padding-bottom: 0 !important; margin: 0 !important; font-size: 14px !important; }}
 """
+#: an icon-only button (⬇ export next to the ☆): the glyph at 18 px (icons are never smaller than 16 px); the tooltip names the action
+ICON_BUTTON_CSS = """
+.bk-btn { font-size: 18px !important; padding: 0 !important; line-height: 1 !important; }
+"""
+def css_tooltip(text: str) -> str:
+    """A hover tooltip drawn by CSS, for widgets whose ``description`` Panel does not render (``FileDownload``): the text appears under
+    the widget while the pointer is on it. ``text`` must not contain double quotes."""
+    return (
+        ':host { position: relative; overflow: visible !important; }\n'
+        f':host(:hover)::after {{ content: "{text}"; position: absolute; top: calc(100% + 6px); right: 0; z-index: 1000; pointer-events: none;'
+        " background: #1c1d1f; color: #ffffff; font-size: 12px; line-height: 16px; padding: 4px 8px; border-radius: 4px; white-space: nowrap; }\n"
+    )
+
+
+#: a small, muted dropdown inside a 12 px status line ("Version: [Active processing ▾] · ..."); the label is hidden (text in front names it)
+STATUS_SELECT_CSS = """
+:host { height: 24px !important; }
+.bk-input-group { height: 24px !important; display: flex !important; align-items: center !important; margin: 0 !important; }
+.bk-input-group > label, label.bk-input-label { display: none !important; }
+select.bk-input { height: 24px !important; min-height: 24px !important; font-size: 12px !important; color: #5b5e64 !important;
+  padding: 0 22px 0 6px !important; margin: 0 !important; border-color: #d6d3cc !important; background-color: #ffffff !important; }
+"""
 TOOLBAR_CHECK_CSS = f"""
 :host {{ height: {BUTTON_HEIGHT["M"]}px !important; display: flex !important; align-items: center !important; gap: 6px !important; }}
 input[type=checkbox] {{ margin: 0 !important; }}

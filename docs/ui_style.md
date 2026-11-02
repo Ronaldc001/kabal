@@ -36,7 +36,11 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 
 * A group of controls has **one small muted label to its left** (14 px, regular, muted `#5b5e64`, the size of the control text): `View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full]`.
   The controls inside a group carry no label of their own (their names stay on the widget for assistive tools, hidden by `HIDE_FIELD_LABEL_CSS`).
-* Groups are separated by a 1 px divider with 8 px either side; the toolbar is **one row** that wraps by group only when the window is too narrow.
+* **More space between groups than inside them:** controls inside a group are 8 px apart (the label included); groups are separated by a 1 px
+  divider with 8 px either side (16 px of space). The toolbar is **one row** that wraps by group only when the window is too narrow
+  (checked at 1280 and 1903 px wide).
+* A toolbar holds the controls that change *how* the plot is drawn. A choice of *which* data version is shown, and the active settings,
+  go in the muted status line under it; export goes in the card header.
 * Longer explanations and ranges go in a tooltip (the Window label shows the full data range), not as text beside the buttons.
 * A line that only informs ("Active: SNIP 60 it. · Kα2 off") is small (12 px) and muted, with no box.
 * Checkboxes put the label on the right of the box.
@@ -45,6 +49,8 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 
 * Never smaller than **16 px**. The ☆ / ★ glyph of the dashboard button is drawn at 18 px.
 * An icon never stands alone when it starts an action that is not obvious: it is followed by its text ("☆ Add to dashboard").
+  Exception: a universally known glyph in a card header may be icon-only when its tooltip names the action: ⬇ = "Export CSV"
+  (32 px button, glyph 18 px). Where Panel does not render a widget's `description` (`FileDownload`), the tooltip is `style.css_tooltip`.
 
 ## Colour
 
@@ -61,16 +67,19 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 ## The XRD Experiment card (workspace)
 
 ```
-┌ Title (scan name) XRD-0002                                   [☆ Add to dashboard]
-│ chips: ex-situ · B21 · V2S3Li2S_1-1M · Cu Kα1 1.540598 Å · 2026-10-13 · −0.13 V · Discharged
+┌ Title (scan name) XRD-0002                                            [⬇] [☆ Add to dashboard]
+│ chips: ex-situ · B21 · V2S3Li2S_1-1M · Cu Kα1 1.540598 Å · 2026-10-13 · −0.13 V · [Discharged ▾] · [C1 ▾]
 ├ Tabs (prominent): Pattern | Processing | Peaks | Phases
-├ Toolbar, one row, grouped with dividers:
-│  View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full] │ Data [Raw|Processed|Both] [Mark peaks] │ Processed [version ▾]      [Export CSV]
-│ small muted line: "Active: SNIP 60 it. · Kα2 off · smoothing 11/3 · normalised to area"
+├ Toolbar, ONE row, grouped with dividers (8 px inside a group, 16 px between groups):
+│  View [2θ ▾] [log y] [grid] │ Window [◀] [10] [▶] [Full] │ Data [Raw|Processed|Both] [Mark peaks]
+│ muted status line (12 px): Version: [Active processing ▾] · no baseline · Kα2 off · smoothing 11/3
 └ Plot
 ```
 
 * The **Data** group (Raw | Processed | Both, Mark peaks) belongs to the Pattern tab and is hidden on the others (Peaks and Phases have their own Data selector).
+* **Version** (the active processing or a saved processed pattern) is a small 24 px dropdown at the start of the status line; the text after
+  it is the recipe of the version shown. The "updating…" badge sits at the end of that line.
+* **⬇ Export CSV** is an icon button in the header, just left of the ☆, on the same centre line.
 * Chips are amber while their value comes from the file name and is unconfirmed; an unknown state is amber too. The minus sign is a real minus (−0.13 V).
 * No card heading or separate title repeats the tab name.
 
@@ -96,4 +105,4 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 ## Toolbar controls (round 2)
 
 * One control height, **32 px** (size M), for dropdowns, inputs, buttons and the segmented control. Checkbox boxes and their text are centered on the same line.
-* Every group is `align-items: center`; the group label (View, Window, Processed) is as large as the control text (14 px) and centered on the control line; separators are as tall as the controls.
+* Every group is `align-items: center`; the group label (View, Window, Data) is as large as the control text (14 px) and centered on the control line; separators are as tall as the controls.

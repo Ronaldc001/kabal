@@ -50,6 +50,11 @@ def active_processing_line(p: ProcessingParams, prefix: str = "Active") -> str:
 
     Always names the baseline and Kα2; the other stages appear only when they are on.
     """
+    return f"{prefix}: {processing_parts(p)}"
+
+
+def processing_parts(p: ProcessingParams) -> str:
+    """The stages of ``p`` joined by " · " (``no baseline · Kα2 off · smoothing 11/3``), without a prefix."""
     if p.baseline == "snip":
         base = f"SNIP {p.snip_iterations} it."
     elif p.baseline == "poly":
@@ -69,7 +74,7 @@ def active_processing_line(p: ProcessingParams, prefix: str = "Active") -> str:
         )
     elif p.normalise != "none":
         parts.append(f"normalised to {'the maximum' if p.normalise == 'max' else 'the area'}")
-    return f"{prefix}: " + " · ".join(parts)
+    return " · ".join(parts)
 
 
 class WindowNavigator:
@@ -88,23 +93,23 @@ class WindowNavigator:
         self.data_range: tuple[float, float] = (0.0, 180.0)
         self.axis = "2theta"
         self.wavelength: float | None = None  # Kα1 in Å, needed for the d and Q axes
-        self.prev_btn = pn.widgets.Button(name="◀", width=36, height=32, margin=(0, 2), css_classes=["kabal-xrd-win-prev"], stylesheets=[TOOLBAR_BUTTON_CSS])
-        self.next_btn = pn.widgets.Button(name="▶", width=36, height=32, margin=(0, 2), css_classes=["kabal-xrd-win-next"], stylesheets=[TOOLBAR_BUTTON_CSS])
+        self.prev_btn = pn.widgets.Button(name="◀", width=36, height=32, margin=0, css_classes=["kabal-xrd-win-prev"], stylesheets=[TOOLBAR_BUTTON_CSS])
+        self.next_btn = pn.widgets.Button(name="▶", width=36, height=32, margin=0, css_classes=["kabal-xrd-win-next"], stylesheets=[TOOLBAR_BUTTON_CSS])
         self.width_input = pn.widgets.FloatInput(
             name="Window width (°2θ)",
             value=width,
             start=0.1,
             end=180.0,
             step=1.0,
-            width=78,
+            width=64,
             height=32,
-            margin=(0, 4),
+            margin=0,
             css_classes=["kabal-xrd-win-width"],
             stylesheets=[TOOLBAR_FIELD_CSS],  # the group label "Window" names it; the unit and the range are in the tooltip
         )
-        self.full_btn = pn.widgets.Button(name="Full", width=52, height=32, margin=(0, 2), css_classes=["kabal-xrd-win-full"], stylesheets=[TOOLBAR_BUTTON_CSS])
+        self.full_btn = pn.widgets.Button(name="Full", width=48, height=32, margin=0, css_classes=["kabal-xrd-win-full"], stylesheets=[TOOLBAR_BUTTON_CSS])
         self.full_btn.description = "Show the whole pattern"
-        self.label = pn.pane.HTML("", margin=(0, 4, 0, 0), height=32, css_classes=["kabal-xrd-win-label"])
+        self.label = pn.pane.HTML("", margin=0, height=32, css_classes=["kabal-xrd-win-label"])
         self.prev_btn.on_click(lambda _e: self._step(-1))
         self.next_btn.on_click(lambda _e: self._step(+1))
         self.full_btn.on_click(lambda _e: self._set(None, notify=True))
@@ -112,7 +117,7 @@ class WindowNavigator:
         self.width_input.param.watch(self._width_changed, "value")
         self.row = pn.Row(
             self.prev_btn, self.width_input, self.next_btn, self.full_btn,
-            align="center", margin=0, css_classes=["kabal-xrd-win-nav"], styles={"flex-wrap": "nowrap", "min-width": "0", "align-items": "center"},
+            align="center", margin=0, css_classes=["kabal-xrd-win-nav"], styles={"flex-wrap": "nowrap", "min-width": "0", "align-items": "center", "gap": "8px"},
         )  # fmt: skip
         self._update_label()
 

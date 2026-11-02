@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Generator
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -123,18 +124,25 @@ def test_visual_xrd_card_layout_follows_the_style_guide(page: Page, card_server:
     assert by["Pattern"][1] == "rgb(31, 58, 95)" and by["Pattern"][2] == "3px", by
     assert int(by["Pattern"][0]) >= 700 and all(int(by[n][0]) >= 600 for n in by), by
     assert by["Peaks"][2] == "3px" and by["Peaks"][1] == "rgba(0, 0, 0, 0)", by
-    # ONE toolbar row at this width: every control of the groups on the same line; dividers between the groups
-    ys = page.locator(".kabal-xrd-toolbar select, .kabal-xrd-toolbar .kabal-xrd-win-prev button, .kabal-xrd-toolbar .kabal-xrd-export-pattern button").evaluate_all(
-        "els => els.map(e => Math.round(e.getBoundingClientRect().y))"
-    )
-    groups = page.locator(".kabal-xrd-toolbar [class*='kabal-xrd-tb-'], .kabal-xrd-toolbar .kabal-xrd-export-pattern").evaluate_all(
-        "els => els.map(e => { const r = e.getBoundingClientRect(); return [e.className.split(' ').find(c => c.startsWith('kabal-xrd-tb')) || e.tagName, Math.round(r.x), Math.round(r.y), Math.round(r.width)]; })"
-    )
-    widths = {g[0]: g[3] for g in groups if g[0] != "kabal-xrd-tb-divider"}
-    assert max(ys) - min(ys) <= 8, (ys, widths, page.locator(".kabal-xrd-updating").count(), page.locator(".kabal-xrd-toolbar").first.bounding_box())
-    assert page.locator(".kabal-xrd-tb-divider").count() >= 3
-    for label in ("View", "Window", "Data", "Processed"):
+    _assert_one_toolbar_row(page)
+    for label in ("View", "Window", "Data"):
         assert label in _deep_text(page, ".kabal-xrd-toolbar"), label
+    assert "Processed pattern" not in _deep_text(page, ".kabal-xrd-toolbar") and page.locator(".kabal-xrd-toolbar .kabal-xrd-version-select").count() == 0
+    # the version is chosen in the muted status line: "Version: [Active processing ▾] · no baseline · Kα2 off"
+    status = " ".join(_deep_text(page, ".kabal-xrd-status-line").split())
+    assert status.startswith("Version:") and "Active processing" in status and "· no baseline · Kα2 off" in status, status
+    # Export is an icon button (⬇, tooltip "Export CSV") in the title row, just left of the star
+    exp = page.locator(".kabal-xrd-title-row .kabal-xrd-export-pattern button").first
+    assert exp.inner_text().strip() == "⬇", exp.inner_text()
+    eb, sb = exp.bounding_box(), star
+    assert eb and eb["x"] + eb["width"] <= sb["x"] and abs(eb["y"] - sb["y"]) <= 4, (eb, sb)
+    assert float(exp.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")) >= 16  # icons are never smaller than 16 px
+    exp.hover()
+    page.wait_for_timeout(300)
+    host = page.locator(".kabal-xrd-title-row .kabal-xrd-export-pattern").first
+    tip = host.evaluate("e => [getComputedStyle(e, '::after').content, getComputedStyle(e, '::after').display]")
+    assert tip[0] == '"Export CSV"' and tip[1] != "none", tip  # the tooltip names the action while hovered
+    page.screenshot(path=str(ARTIFACTS / "xrd_export_tooltip.png"), clip={"x": 1300, "y": 60, "width": 600, "height": 160})
     # the full range is in the Window tooltip, not as text beside the buttons
     tip = page.locator(".kabal-xrd-win-label").first.evaluate("e => (e.shadowRoot ? e.shadowRoot.querySelector('[title]') : e.querySelector('[title]')).title")
     assert "full range of the data 20.00 – 59.98°" in tip or "full range of the data" in tip, tip
@@ -143,6 +151,32 @@ def test_visual_xrd_card_layout_follows_the_style_guide(page: Page, card_server:
         "e => [getComputedStyle(e).color, getComputedStyle(e).fontSize]"
     )
     assert color == "rgb(91, 94, 100)" and size == "12px", (color, size)
+
+
+def _assert_one_toolbar_row(page: Page) -> None:
+    """View │ Window │ Data on ONE line; 16 px (+ the 1 px divider) between groups, 8 px between the controls inside a group."""
+    groups = page.locator(".kabal-xrd-toolbar [class*='kabal-xrd-tb-']").evaluate_all(
+        "els => els.filter(e => e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); "
+        "return [e.className.split(' ').find(c => c.startsWith('kabal-xrd-tb')), r.x, r.y + r.height / 2, r.width]; })"
+    )
+    names = [g[0] for g in groups]
+    assert names == ["kabal-xrd-tb-view", "kabal-xrd-tb-divider", "kabal-xrd-tb-window", "kabal-xrd-tb-divider", "kabal-xrd-tb-data"], names
+    centres = [g[2] for g in groups]
+    assert max(centres) - min(centres) <= 2, groups  # one row
+    for left, div, right in ((groups[0], groups[1], groups[2]), (groups[2], groups[3], groups[4])):
+        gap_l, gap_r = div[1] - (left[1] + left[3]), right[1] - (div[1] + div[3])
+        assert abs(gap_l - 8) <= 1 and abs(gap_r - 8) <= 1, (left, div, right)  # 8 + 1 + 8 between groups
+    chains = [
+        ["kabal-xrd-axis", "kabal-xrd-logy", "kabal-xrd-grid"],
+        ["kabal-xrd-win-prev", "kabal-xrd-win-width", "kabal-xrd-win-next", "kabal-xrd-win-full"],
+        ["kabal-xrd-pattern-view", "kabal-xrd-showpeaks"],
+    ]
+    inside = []
+    for chain in chains:
+        boxes = [page.locator(f".kabal-xrd-toolbar .{c}").first.bounding_box() for c in chain]
+        assert all(boxes), (chain, boxes)
+        inside += [round(b["x"] - (a["x"] + a["width"]), 1) for a, b in pairwise(boxes)]  # type: ignore[index]
+    assert all(abs(g - 8) <= 1 for g in inside), inside
 
 
 def test_visual_star_turns_gold_only_when_the_plot_is_in_a_dashboard(page: Page, card_server: str) -> None:
@@ -177,8 +211,7 @@ def test_visual_toolbar_controls_share_one_height_and_are_centered(page: Page, c
     _open_workspace(page, card_server, size)
     rows = page.locator(
         ".kabal-xrd-toolbar select, .kabal-xrd-toolbar input[type=number], .kabal-xrd-toolbar .kabal-xrd-win-prev button, "
-        ".kabal-xrd-toolbar .kabal-xrd-win-next button, .kabal-xrd-toolbar .kabal-xrd-win-full button, .kabal-xrd-toolbar .kabal-xrd-pattern-view button, "
-        ".kabal-xrd-toolbar .kabal-xrd-export-pattern button"
+        ".kabal-xrd-toolbar .kabal-xrd-win-next button, .kabal-xrd-toolbar .kabal-xrd-win-full button, .kabal-xrd-toolbar .kabal-xrd-pattern-view button"
     ).evaluate_all("els => els.map(e => { const r = e.getBoundingClientRect(); return [e.tagName + '.' + (e.className || '').toString().split(' ')[0], r.height, r.y + r.height / 2]; })")
     assert rows, "no toolbar controls found"
     for name, h, _cy in rows:
@@ -194,6 +227,7 @@ def test_visual_toolbar_controls_share_one_height_and_are_centered(page: Page, c
     assert max(centres) - min(centres) <= 2.0, first_line
     dividers = [it for it in first_line if it[0] == "DIV"]
     assert dividers and all(abs(h - 32) <= 1.5 for _t, h, _c in dividers), dividers
+    _assert_one_toolbar_row(page)  # one row at 1280 px too
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / f"r2_toolbar_{size[0]}.png"))
 
