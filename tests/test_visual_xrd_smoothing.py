@@ -58,9 +58,9 @@ def _y(page: Page) -> np.ndarray:
 
 
 def _active(page: Page) -> str:
-    text = _deep_text(page, ".kabal-xrd-ws-main .kabal-xrd-active-processing")
-    assert "Active" in text, text  # the line is always there
-    return " ".join(text.split())
+    text = " ".join(_deep_text(page, ".kabal-xrd-ws-main .kabal-xrd-active-processing").split())
+    assert text.startswith("· "), text  # the recipe after "Version: [▾]" in the status line is always there
+    return text
 
 
 def _wait_y_change(page: Page, before: np.ndarray, timeout_ms: int = 8000) -> np.ndarray:
@@ -132,3 +132,36 @@ def test_visual_smoothing_changes_the_trace_and_the_active_line(page: Page, real
         "gd => gd.data.map(d => d.name)"
     )
     assert "smoothed (13/3)" in names, names
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (1903, 960)], ids=["1280", "1903"])
+def test_visual_xrd_card_screenshots_before_and_after_smoothing(page: Page, real_server: str, size: tuple[int, int]) -> None:
+    """Screenshots for review: ``test-artifacts/xrd_card_<width>_before.png`` / ``_after.png`` (first 10° window of the real scan, smoothing
+    11/3). The roughness (std of successive differences of the plotted y) is printed and must drop."""
+    _open_app(page, real_server, size)
+    ARTIFACTS.mkdir(exist_ok=True)
+    _open_row(page, "RRR1")
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    _wait_count(page, _PLOT, 1)
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-win-next button").first.click()  # the first 10° of the pattern
+    visual_wait.idle(page, start_timeout_ms=500)
+    page.wait_for_timeout(500)
+    before = _y(page)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_card_{size[0]}_before.png"))
+    tabs = page.locator(".kabal-xrd-tabs")
+    tabs.get_by_text("Processing", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    visual_wait.open_section(page, "kabal-xrd-sec-smooth")
+    page.locator(".kabal-xrd-sec-smooth input[type=checkbox]").first.check()
+    visual_wait.idle(page, start_timeout_ms=800)
+    tabs.get_by_text("Pattern", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    after = _wait_y_change(page, before)
+    page.wait_for_timeout(500)
+    page.screenshot(path=str(ARTIFACTS / f"xrd_card_{size[0]}_after.png"))
+    print(f"ROUGHNESS {size[0]}: before {_roughness(before):.2f}, after {_roughness(after):.2f}, points {before.size}")
+    assert "smoothing 11/3" in _active(page)
+    assert _roughness(after) < _roughness(before)
