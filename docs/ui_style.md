@@ -88,7 +88,10 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   (`container-name: kabal-card`) and below 600 px of card width the star and Analyze show their icon only (☆ / ★ stays gold when added, ⤢), the words stay in
   the button and its tooltip; a long title ends with an ellipsis;
   the plot area takes the rest (`flex: 1`); a footer holds the muted "Active: ..." line (for example "Active: ΔV 10 mV · SG 10/3 · peaks off").
-* Card-specific controls (dQ/dV ΔV / Window / Order / Peaks, EIS selections, the XRD scan list with state and cycle) live in the expanded view only ("⤢ Analyze").
+* Card-specific controls (dQ/dV ΔV / Window / Order / Peaks, EIS selections) live in the expanded view only ("⤢ Analyze").
+* The state and cycle of an XRD scan are two chips at the end of its metadata line in the workspace ("· Pristine · C1"), amber while
+  unknown or unconfirmed; clicking a chip opens a small menu (states; C1–C10 and "Other…"), and picking a value stores and confirms it.
+  This is the only per-scan place where they are edited (`xrd_widgets.ScanStateChips`); there is no separate state-and-cycle panel.
 
 ## Toolbar controls (round 2)
 

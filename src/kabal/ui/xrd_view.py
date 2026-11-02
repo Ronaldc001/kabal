@@ -41,15 +41,13 @@ from kabal.ui.style import GRID, SEGMENTED_CSS, TOOLBAR_BUTTON_CSS, TOOLBAR_CHEC
 from kabal.ui.xrd_widgets import (
     AXIS_OPTIONS,
     ProcessingControls,
+    ScanStateChips,
     TabBar,
     WindowNavigator,
     active_processing_line,
-    cycle_input,
-    mark_amber,
     recipe_html,
     section_card,
     set_section_title,
-    state_dropdown,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,10 +100,13 @@ _CHIP_PLAIN = f"{_CHIP} background:#edf1f6; color:#1f3a5f;"
 _CHIP_AMBER = f"{_CHIP} background:#fef3c7; color:#7c4a03;"
 
 
-def scan_chips(scan: XrdScan, potential_v: float | None, batch_state: str = "manual") -> list[tuple[str, str, str]]:
+def scan_chips(
+    scan: XrdScan, potential_v: float | None, batch_state: str = "manual", include_state: bool = True
+) -> list[tuple[str, str, str]]:
     """``(css class, tooltip, text)`` of the chips under the title: type · batch · composition · radiation · date · potential · state.
 
-    A chip is amber while its value was only read from the file name and not confirmed yet, or when the state is unknown."""
+    A chip is amber while its value was only read from the file name and not confirmed yet, or when the state is unknown.
+    ``include_state=False`` leaves out the state (the scan view draws state and cycle as clickable chips, :class:`ScanStateChips`)."""
     from kabal.core.xrd.evolution import STATE_LABELS, state_of
 
     flags = scan.meta.get("filename_tokens") or {}
@@ -141,6 +142,8 @@ def scan_chips(scan: XrdScan, potential_v: float | None, batch_state: str = "man
         chips.append(
             ("amber" if amber else "plain", "Potential read from the file name: not confirmed yet" if amber else "Potential", f"{format_potential(potential_v)} V")
         )  # fmt: skip
+    if not include_state:
+        return chips
     state = state_of(scan.meta)
     cycle = f" · cycle {scan.cycle}" if scan.cycle > 1 else ""
     chips.append(
@@ -154,19 +157,27 @@ def scan_chips(scan: XrdScan, potential_v: float | None, batch_state: str = "man
     return chips
 
 
-def scan_header_html(scan: XrdScan, potential_note: str, potential_v: float | None, batch_state: str = "manual") -> str:
-    """The title (scan name, small id) and the chips line under it."""
+def scan_chips_html(scan: XrdScan, potential_v: float | None, batch_state: str = "manual", include_state: bool = True) -> str:
+    """The chips as inline HTML spans."""
     style = {"plain": _CHIP_PLAIN, "amber": _CHIP_AMBER, "red": f"{_CHIP} background:#fef2f2; color:#991b1b;"}
-    chips = "".join(
-        f"<span class='kabal-xrd-chip kabal-xrd-chip-{kind}{" kabal-badge-amber" if kind == "amber" else ""}' title='{html.escape(tip, quote=True)}' style='{style[kind]}'>{html.escape(text)}</span>"
-        for kind, tip, text in scan_chips(scan, potential_v, batch_state)
-    )
-    tip = html.escape(potential_note, quote=True)
+    return "".join(
+        f"<span class='kabal-xrd-chip kabal-xrd-chip-{kind}{' kabal-badge-amber' if kind == 'amber' else ''}' title='{html.escape(tip, quote=True)}' style='{style[kind]}'>{html.escape(text)}</span>"
+        for kind, tip, text in scan_chips(scan, potential_v, batch_state, include_state)
+    )  # fmt: skip
+
+
+def scan_title_html(scan: XrdScan, potential_note: str) -> str:
+    """The title: scan name and its small id."""
     return (
-        f"<div class='kabal-xrd-header' title='{tip}'><span style='font-size:18px; font-weight:600; color:#1c1d1f;'>{html.escape(scan.name)}</span>"
-        f" <span style='color:#6b6e74; font-size:12px;'>{html.escape(scan.scan_id)}</span>"
-        f"<div class='kabal-xrd-chips' style='margin-top:6px;'>{chips}</div></div>"
-    )
+        f"<div class='kabal-xrd-header' title='{html.escape(potential_note, quote=True)}'><span style='font-size:18px; font-weight:600; color:#1c1d1f;'>"
+        f"{html.escape(scan.name)}</span> <span style='color:#6b6e74; font-size:12px;'>{html.escape(scan.scan_id)}</span></div>"
+    )  # fmt: skip
+
+
+def scan_header_html(scan: XrdScan, potential_note: str, potential_v: float | None, batch_state: str = "manual") -> str:
+    """The title (scan name, small id) and the chips line under it, all as HTML (state included as a plain chip)."""
+    chips = scan_chips_html(scan, potential_v, batch_state)
+    return scan_title_html(scan, potential_note).removesuffix("</div>") + f"<div class='kabal-xrd-chips' style='margin-top:6px;'>{chips}</div></div>"
 
 
 def no_wavelength_html() -> str:
@@ -249,6 +260,16 @@ class XrdScanView:
 
     def _build(self) -> None:
         self.header = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width")
+        #: the metadata line: the read-only chips, then the state and cycle chips that open a menu (the only place they are edited)
+        self.chips_pane = pn.pane.HTML(
+            "", margin=0, css_classes=["kabal-xrd-chips"], styles={"flex": "0 1 auto", "width": "fit-content", "max-width": "100%"},
+        )  # fmt: skip
+        self.state_chips = ScanStateChips(self._state_picked, self._cycle_picked)
+        self.chips_row = pn.FlexBox(
+            self.chips_pane, *self.state_chips.objects, margin=(GRID - 2, 0, 0, 0), align_items="center", flex_wrap="wrap",
+            css_classes=["kabal-xrd-chips-row"],
+        )  # fmt: skip
+        self.header_box = pn.Column(self.header, self.chips_row, margin=0, sizing_mode="stretch_width")
         self.nowl = pn.pane.HTML(no_wavelength_html(), visible=False, margin=(0, 0, 6, 0), sizing_mode="stretch_width")
         self.set_cu = pn.widgets.Button(
             name="Set Cu Kα", width=100, visible=False, margin=(0, 4), css_classes=["kabal-xrd-set-cu"]
@@ -355,8 +376,10 @@ class XrdScanView:
         self.side_cards = [self.options_card, self.props_card]
         side = pn.Column(*self.side_cards, width=350, margin=(0, 12, 0, 0))
         #: title and chips on the left, the dashboard star on the right; then the prominent tab bar, ONE grouped toolbar, the muted active line, the plot
+        # the title and its metadata line take all the width left of the star (the chips need it to stay on one line)
+        self.header_box.styles = {"flex": "1 1 auto", "min-width": "0"}
         self.title_row = pn.Row(
-            self.header, pn.Spacer(sizing_mode="stretch_width", min_width=GRID), self.star.widget,
+            self.header_box, self.star.widget,
             sizing_mode="stretch_width", margin=(0, 0, GRID, 0), css_classes=["kabal-xrd-title-row"],
             styles={"align-items": "flex-start", "gap": f"{GRID}px"},
         )  # fmt: skip
@@ -382,11 +405,7 @@ class XrdScanView:
         )
         self.p_exp = pn.widgets.Select(name="Linked experiment (optional)", options={"(none)": ""}, **w)
         self.p_pot = pn.widgets.FloatInput(name="Potential E (V), blank = from cycling", value=None, step=0.01, **w)
-        # the electrochemical state of an ex-situ scan: one click, saved at once (it is not part of the Save button's fields)
-        self.p_state = state_dropdown("unknown", self._state_picked, css="kabal-xrd-prop-state", name="State (ex-situ scan)", width=None)
-        self.p_state.sizing_mode = "stretch_width"
-        self.p_cycle = cycle_input(1, self._cycle_picked, css="kabal-xrd-prop-cycle", name="Cycle", width=70)
-        self.p_state_row = pn.Row(self.p_state, self.p_cycle, sizing_mode="stretch_width", margin=(2, 6), styles={"align-items": "flex-end"})
+        # the state and the cycle are edited only through their chips in the metadata line under the title (ScanStateChips)
         self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
         self.p_time = pn.widgets.TextInput(name="Timestamp (YYYY-MM-DDTHH:MM:SS)", **w)
         self.p_geom = pn.widgets.Select(name="Geometry", options=list(GEOMETRIES), **w)
@@ -456,7 +475,7 @@ class XrdScanView:
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
             self.p_tokens, self.p_tokens_btn,
-            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_state_row, self.p_ref, self.p_time, self.p_geom,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -749,9 +768,11 @@ class XrdScanView:
                 "<div style='color:#64748b;'>No XRD scan selected. Choose one in the Library or import scans.</div>"
             )
             self.active_line.object = ""
+            self.chips_row.visible = False
             for pane in (self.pattern_plot, self.baseline_plot, self.peaks_plot, self.phases_plot):
                 pane.object = None
             return
+        self.chips_row.visible = True
         self._loading = True
         try:
             self.scan_id, self.scan = scan.scan_id, scan
@@ -773,7 +794,8 @@ class XrdScanView:
         svc = self.svc
         assert svc is not None
         pot = svc.potential(scan)
-        self.header.object = scan_header_html(scan, pot.note, pot.value_V, svc.store.pending_batch(scan)[1])
+        self.header.object = scan_title_html(scan, pot.note)
+        self._show_chips(scan, pot.value_V)
         has_wl = scan.has_wavelength
         self.nowl.visible = self.set_cu.visible = self.set_mo.visible = not has_wl
         # axes
@@ -808,16 +830,6 @@ class XrdScanView:
         }
         self.p_exp.value = scan.experiment_id or ""
         self.p_pot.value = scan.potential_V
-        self._loading_state = True
-        try:
-            self.p_state.value = state_of(scan.meta)
-            self.p_cycle.value = scan.cycle
-            flags = scan.meta.get("filename_tokens") or {}
-            pend = {k for k in ("state", "cycle") if isinstance(flags.get(k), dict) and not flags[k].get("confirmed", True)}
-            mark_amber(self.p_state, self.p_state.value == "unknown" or "state" in pend)
-            mark_amber(self.p_cycle, "cycle" in pend)
-        finally:
-            self._loading_state = False
         self.p_ref.value = scan.reference_electrode or ""
         self.p_time.value = scan.acquired_at or ""
         self.p_geom.value = scan.geometry or "unknown"
@@ -1484,28 +1496,34 @@ class XrdScanView:
         self.ctx.library_changed()
         self.refresh()
 
+    def _show_chips(self, scan: XrdScan, potential_v: float | None) -> None:
+        """The metadata line: read-only chips, then the state and cycle chips (amber while unknown / unconfirmed)."""
+        svc = self.svc
+        batch_state = svc.store.pending_batch(scan)[1] if svc is not None else "manual"
+        self.chips_pane.object = scan_chips_html(scan, potential_v, batch_state, include_state=False)
+        flags = scan.meta.get("filename_tokens") or {}
+        pend = {k for k in ("state", "cycle") if isinstance(flags.get(k), dict) and not flags[k].get("confirmed", True)}
+        self.state_chips.set(state_of(scan.meta), scan.cycle, "state" in pend, "cycle" in pend)
+
     def _state_picked(self, state: str) -> None:
-        """A state was picked in the dropdown: store it in the open scan at once and tell the views that show scans."""
-        if getattr(self, "_loading_state", False) or self.scan_id is None or self.svc is None:
-            return
-        try:
-            self.svc.store.set_scan_state([self.scan_id], state)
-        except XrdStoreError as exc:
-            self.ctx.notify("error", str(exc))
-            return
-        mark_amber(self.p_state, state == "unknown")
-        self.ctx.library_changed()
+        """A state was picked from the state chip's menu: store it in the open scan at once (this confirms it) and tell the views."""
+        self._store_state_or_cycle(lambda store, sid: store.set_scan_state([sid], state))
 
     def _cycle_picked(self, cycle: int) -> None:
-        """The cycle was edited: store it in the open scan at once."""
-        if getattr(self, "_loading_state", False) or self.scan_id is None or self.svc is None:
+        """A cycle was picked from the cycle chip's menu: store it in the open scan at once (this confirms it)."""
+        self._store_state_or_cycle(lambda store, sid: store.set_scan_cycle([sid], cycle))
+
+    def _store_state_or_cycle(self, write: Callable[[Any, str], Any]) -> None:
+        if self.scan_id is None or self.svc is None:
             return
         try:
-            self.svc.store.set_scan_cycle([self.scan_id], cycle)
+            write(self.svc.store, self.scan_id)
         except XrdStoreError as exc:
+            logger.warning("Could not store the state / cycle of %s: %s", self.scan_id, exc)
             self.ctx.notify("error", str(exc))
             return
-        mark_amber(self.p_cycle, False)
+        self.scan = self.svc.store.require_scan(self.scan_id)
+        self._show_chips(self.scan, self.svc.potential(self.scan).value_V)
         self.ctx.library_changed()
 
     def _save_properties(self) -> None:

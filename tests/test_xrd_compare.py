@@ -570,18 +570,24 @@ def test_the_new_series_kinds_edit_in_compare_and_come_back_unchanged(app: Kabal
     assert got.analysis["tracking"] == {"center": 28.55, "window_deg": 1.2, "gate_deg": 0.4, "max_gap": 1}
 
 
-def test_scan_state_is_set_in_the_experiment_view_and_the_phase_evolution_in_compare_uses_it(app: KabalApp) -> None:
-    """The state lives next to each scan's potential in the Experiment view (card list and scan properties); Compare has no state section."""
+def test_scan_state_is_set_with_the_scan_chips_and_the_phase_evolution_in_compare_uses_it(app: KabalApp) -> None:
+    """State and cycle are two chips of the open scan's metadata line (the only place they are edited); Compare has no state section."""
+    from kabal.ui.xrd_widgets import CHIP_MENU_AMBER_CSS
+
     sec = app.experiment_view._xrd
     sec.set_experiment("EXP-0001")
     store = XrdStore(app.catalog)
     ids = [s.scan_id for s in store.list_scans(experiment_id="EXP-0001")]
-    assert len(ids) == 3 and len(sec.scan_list.objects) == 3  # one row per scan: name · E, state dropdown, cycle
-    row = sec.scan_list.objects[0]
-    seg = row[1]
-    assert list(seg.options) == ["Unknown", "Pristine", "Discharged", "Charged"] and seg.value == "unknown"
-    assert row[2].value == 1  # the default cycle
-    assert "E = 3.000 V" in row[0].object
+    assert len(ids) == 3
+    assert not hasattr(sec, "ws_state_box") and not hasattr(sec, "scan_list")  # the "Scans: state and cycle" panel is gone
+    sec.open_workspace()
+    sv = sec.scan_view
+    assert not hasattr(sv, "p_state") and not hasattr(sv, "p_cycle")  # and so are the fields in Scan properties
+    chips = sv.state_chips
+    assert list(chips.state_menu.items) == ["Unknown", "Pristine", "Discharged", "Charged"]
+    assert chips.state_menu.name == "Unknown" and CHIP_MENU_AMBER_CSS in chips.state_menu.stylesheets  # unknown = amber
+    assert chips.cycle_menu.name == "C1" and CHIP_MENU_AMBER_CSS not in chips.cycle_menu.stylesheets
+    assert chips.state_menu in sv.chips_row.objects and chips.cycle_menu in sv.chips_row.objects
 
     cv = _to_compare(app, ["EXP-0001"])
     x = cv._xrd
@@ -596,22 +602,40 @@ def test_scan_state_is_set_in_the_experiment_view_and_the_phase_evolution_in_com
     symbols = lambda: [s for s, y in zip(main().marker.symbol, main().y, strict=True) if y is not None]
     assert set(symbols()) == {"circle"}  # no state known: markers only
 
-    for r in sec.scan_list.objects[:2]:  # one click on ▼ Discharged for two scans
-        r[1].value = "discharged"
+    for sid in ids[:2]:  # the state chip's menu: Discharged for two scans
+        sv.show_scan(sid)
+        chips.state_menu.clicked = "Discharged"
+        assert chips.state_menu.name == "Discharged" and CHIP_MENU_AMBER_CSS not in chips.state_menu.stylesheets
     assert [store.require_scan(i).meta.get("state") for i in ids] == ["discharged", "discharged", None]
     cv.refresh()
     assert symbols().count("triangle-down") == 2  # ▼ for the two discharged scans
 
-    sec.scan_list.objects[2][1].value = "pristine"
+    sv.show_scan(ids[2])
+    chips.state_menu.clicked = "Pristine"
+    chips.cycle_menu.clicked = "C3"
+    assert store.require_scan(ids[2]).cycle == 3 and chips.cycle_menu.name == "C3"
+    chips.cycle_menu.clicked = "Other…"  # a higher cycle is typed
+    assert chips.cycle_other.visible
+    chips.cycle_other.value = 14
+    assert store.require_scan(ids[2]).cycle == 14 and chips.cycle_menu.name == "C14" and not chips.cycle_other.visible
     cv.refresh()
     assert "square" in symbols()
 
-    sec.open_workspace()  # the scan properties form has the same control, saved at once
-    sv = sec.scan_view
     sv.show_scan(ids[0])
-    assert sv.p_state.value == "discharged"
-    sv.p_state.value = "unknown"
-    assert store.require_scan(ids[0]).meta.get("state") is None
+    assert chips.state_menu.name == "Discharged"
+    chips.state_menu.clicked = "Unknown"
+    assert store.require_scan(ids[0]).meta.get("state") is None and CHIP_MENU_AMBER_CSS in chips.state_menu.stylesheets
+
+    # read from the file name and not confirmed: amber; picking the value shown confirms it
+    meta = dict(store.require_scan(ids[1]).meta)
+    meta["filename_tokens"] = {"state": {"value": "discharged", "confirmed": False}, "cycle": {"value": 1, "confirmed": False}}
+    store._write_meta(ids[1], meta)
+    sv.show_scan(ids[1])
+    assert CHIP_MENU_AMBER_CSS in chips.state_menu.stylesheets and CHIP_MENU_AMBER_CSS in chips.cycle_menu.stylesheets
+    chips.state_menu.clicked = "Discharged"
+    chips.cycle_menu.clicked = "C1"
+    assert CHIP_MENU_AMBER_CSS not in chips.state_menu.stylesheets and CHIP_MENU_AMBER_CSS not in chips.cycle_menu.stylesheets
+    assert not {"state", "cycle"} & set(store.require_scan(ids[1]).unconfirmed_tokens)
 
 
 def _highlight_matches_the_plot(cv: Any) -> None:

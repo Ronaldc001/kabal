@@ -90,7 +90,7 @@ def test_visual_all_analysis_cards_have_the_same_height_and_no_card_controls(pag
     dq = page.locator(".kabal-plot-card").filter(has_text="dQ/dV").first
     for gone in (".kabal-dqdv-card-settings-row", ".kabal-dqdv-card-params-row", ".kabal-peaks-toggle-box"):
         assert not any(loc.is_visible() for loc in dq.locator(gone).all()), gone
-    assert not any(loc.is_visible() for loc in page.locator(".kabal-xrd-scan-list").all())  # the XRD state list moved to the workspace
+    assert page.locator(".kabal-xrd-card .kabal-xrd-state-chip").count() == 0  # state and cycle are chips in the workspace only
     # the muted "Active: ..." line under the plot
     dq_text = _deep_text(page, ".kabal-plot-card:has-text('dQ/dV')")
     assert "Active: ΔV" in dq_text and "peaks off" in dq_text, dq_text

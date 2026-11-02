@@ -18,7 +18,6 @@ from typing import Any
 
 import panel as pn
 
-from kabal.core.xrd.evolution import state_of
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdScan
 from kabal.ui import xrd_render as xr
@@ -26,7 +25,7 @@ from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.expanded_panel import ExpandedChrome
 from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX
 from kabal.ui.xrd_view import XrdContext, XrdScanView
-from kabal.ui.xrd_widgets import active_processing_line, cycle_input, mark_amber, state_dropdown
+from kabal.ui.xrd_widgets import active_processing_line
 
 logger = logging.getLogger(__name__)
 
@@ -92,13 +91,8 @@ class XrdSection:
             None, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-card-plot"],
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip
-        #: one row per scan: name, potential and the segmented control of its electrochemical state (▲ ▼ ■ ?)
-        self.scan_list = pn.Column(
-            sizing_mode="stretch_width", margin=(4, 0, 0, 0), css_classes=["kabal-xrd-scan-list"],
-            styles={"gap": "2px"},
-        )  # fmt: skip
-        #: the plot and the scan list in one box with an explicit height (the card does not count stacked children by itself)
-        #: the plot fills the card between the header and the footer; the scan list (state, cycle) and the scan selector live in the workspace
+        #: the plot in one box with an explicit height (the card does not count stacked children by itself)
+        #: the plot fills the card between the header and the footer; the scan selector lives in the workspace, state and cycle are chips of the scan
         self.plot_box = pn.Column(
             self.card_plot, sizing_mode="stretch_both", margin=0, styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "overflow": "hidden"}
         )
@@ -129,17 +123,11 @@ class XrdSection:
             self.ws_scan, sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-xrd-ws-scan-box"],
             styles={"background": "#f8fafc", "border": "1px solid #e8edf3", "border-radius": "10px", "padding": "8px 12px"},
         )  # fmt: skip
-        #: the state and cycle of every scan (they moved here from the card, which only shows the plot)
-        self.ws_state_box = pn.Column(
-            pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#5b5e64; margin-bottom:4px;'>Scans: state and cycle</div>", margin=0),
-            self.scan_list, sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-xrd-ws-state-box"],
-            styles={"background": "#f8fafc", "border": "1px solid #e8edf3", "border-radius": "10px", "padding": "8px 12px"},
-        )  # fmt: skip
         # the dashboard star sits at the top right of the workspace title (same component everywhere), not in the side panel's Close row
         self.chrome.action_row.remove(self.scan_view.star.widget)
         side = self.chrome.build(*self.scan_view.side_cards, self.bridge, extra_css=["kabal-xrd-ws-side"])
         main = pn.Column(
-            self.ws_scan_box, self.ws_state_box, self.scan_view.main, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-ws-main"],
+            self.ws_scan_box, self.scan_view.main, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-ws-main"],
             styles={"flex": "1 1 auto", "min-width": "0", "height": "100%", "overflow-y": "auto", "overflow-x": "hidden", "padding": "4px 8px"},
         )  # fmt: skip
         self.side_panel = side
@@ -207,7 +195,6 @@ class XrdSection:
         finally:
             self._loading = False
         self.card.visible = bool(scans)
-        self._rebuild_scan_list()
         if scans:
             self.render_card()
         else:
@@ -215,62 +202,6 @@ class XrdSection:
             self.info.object = ""
         self.card_star.refresh()
         return bool(scans)
-
-    def _rebuild_scan_list(self) -> None:
-        """One line per scan: name, potential, and a small state dropdown + cycle (stored at once; the phase evolution reads them).
-
-        A scan whose state is unknown, or was read from the file name and not confirmed yet, is amber."""
-        rows = []
-        for s in self.scans:
-            e = f"E = {s.potential_V:.3f} V" if s.potential_V is not None else "E = —"
-            label = pn.pane.HTML(
-                f"<div style='font-size:12.5px; line-height:28px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
-                f"title='{html.escape(s.name, quote=True)}'>{html.escape(s.name)} · {e}</div>",
-                sizing_mode="stretch_width", margin=(0, 0, 0, 0), min_width=60,
-            )  # fmt: skip
-            state = state_of(s.meta)
-            flags = s.meta.get("filename_tokens") or {}
-            pending = {k for k in ("state", "cycle") if isinstance(flags.get(k), dict) and not flags[k].get("confirmed", True)}
-            dd = state_dropdown(
-                state, lambda st, sid=s.scan_id: self._state_picked(sid, st), css="kabal-xrd-card-state", width=112
-            )
-            dd.description = (
-                "State not given in the file name: choose it (amber until you do)" if state == "unknown"
-                else "State read from the file name: change it or leave it to confirm" if "state" in pending else "Electrochemical state of the sample"
-            )  # fmt: skip
-            mark_amber(dd, state == "unknown" or "state" in pending)
-            cyc = cycle_input(s.cycle, lambda c, sid=s.scan_id: self._cycle_picked(sid, c), css="kabal-xrd-card-cycle", width=58)
-            cyc.description = "Cycle (1 = first)"
-            mark_amber(cyc, "cycle" in pending)
-            rows.append(pn.Row(label, dd, cyc, sizing_mode="stretch_width", margin=0, styles={"align-items": "center"}))
-        self.scan_list.objects = rows
-        self.scan_list.visible = bool(rows)
-        self.scan_list.height = 34 * len(rows) + 4  # one line per scan
-        self.ws_state_box.visible = bool(rows)
-
-    def _state_picked(self, scan_id: str, state: str) -> None:
-        svc = self.svc
-        if svc is None:
-            return
-        try:
-            svc.store.set_scan_state([scan_id], state)
-        except Exception as exc:
-            logger.exception("Could not set the state of scan %s", scan_id)
-            self.ctx.notify("error", f"Could not set the state: {exc}")
-            return
-        self.ctx.library_changed()
-
-    def _cycle_picked(self, scan_id: str, cycle: int) -> None:
-        svc = self.svc
-        if svc is None:
-            return
-        try:
-            svc.store.set_scan_cycle([scan_id], cycle)
-        except Exception as exc:
-            logger.exception("Could not set the cycle of scan %s", scan_id)
-            self.ctx.notify("error", f"Could not set the cycle: {exc}")
-            return
-        self.ctx.library_changed()
 
     def _card_scan_changed(self, event: Any) -> None:
         if self._loading:

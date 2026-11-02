@@ -40,13 +40,12 @@ def test_visual_step7_screens(page: Page, li_in_server: str) -> None:  # noqa: F
     page.screenshot(path=str(ARTIFACTS / "step7_metadata.png"))
     page.get_by_role("button", name="Close").first.click()  # back to the experiment cards
     visual_wait.idle(page)
-    # round 2: the scan list (state, cycle) lives in the XRD workspace, not on the card
+    # round 4: state and cycle are two chips of the scan's metadata line in the XRD workspace
     page.locator(".kabal-xrd-expand button").first.click()
     page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
     visual_wait.idle(page)
-    lst = page.locator(".kabal-xrd-scan-list").first
-    lst.scroll_into_view_if_needed()
-    page.screenshot(path=str(ARTIFACTS / "step7_scan_list.png"))
+    page.locator(".kabal-xrd-state-chip").first.scroll_into_view_if_needed()
+    page.screenshot(path=str(ARTIFACTS / "step7_scan_state_chips.png"))
     page.locator(".kabal-xrd-workspace button:has-text('Close')").first.click()
     visual_wait.idle(page)
     # Compare: Library action bar with the reference editor open

@@ -719,35 +719,106 @@ class ScanPicker:
         self._on_change(ids)
 
 
-__all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "TabBar", "WindowNavigator"]
+__all__ = ["AXIS_OPTIONS", "BASELINE_METHODS", "ProcessingControls", "RefPicker", "ScanPicker", "ScanStateChips", "TabBar", "WindowNavigator"]
 
 
 #: Labels of the electrochemical state of an ex-situ scan, in the order of the dropdown (a scan without a branch word stays unknown).
 STATE_DROPDOWN = {"Unknown": "unknown", "Pristine": "pristine", "Discharged": "discharged", "Charged": "charged"}
-STATE_AMBER_CSS = ":host select, :host input { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
 
 
-def mark_amber(widget: Any, amber: bool) -> None:
-    """Paint a state / cycle control amber (unknown or read from the file name and not confirmed yet) or back to normal."""
-    widget.stylesheets = [STATE_AMBER_CSS] if amber else []
+#: a MenuButton drawn as one chip of the scan's metadata line (same size, radius and colours as the HTML chips)
+CHIP_MENU_CSS = """
+:host { margin: 0 6px 4px 0 !important; }
+.bk-btn-group, .bk-btn-group > .bk-btn, .bk-btn { height: 20px !important; min-height: 20px !important; }
+.bk-btn { font-size: 12px !important; line-height: 20px !important; padding: 0 8px !important; border-radius: 10px !important;
+  border: none !important; background: #edf1f6 !important; color: #1f3a5f !important; box-shadow: none !important; white-space: nowrap; }
+.bk-btn:hover { background: #dfe6ee !important; }
+.bk-btn .bk-caret, .bk-btn::after { transform: scale(0.75); }
+"""
+CHIP_MENU_AMBER_CSS = """
+.bk-btn { background: #fef3c7 !important; color: #7c4a03 !important; }
+.bk-btn:hover { background: #fde68a !important; }
+"""
+#: the cycle chip's menu; "Other…" shows a small number field for higher cycles
+CYCLE_MENU_ITEMS = [f"C{i}" for i in range(1, 11)] + ["Other…"]
 
 
-def state_dropdown(
-    state: str, on_change: Callable[[str], None], css: str = "kabal-xrd-state-dd", name: str = "", width: int | None = 118
-) -> pn.widgets.Select:
-    """A small dropdown for a scan's electrochemical state (Unknown / Pristine / Discharged / Charged); ``on_change(state)`` runs on a pick."""
-    sel = pn.widgets.Select(
-        name=name, options=STATE_DROPDOWN, value=state if state in STATE_DROPDOWN.values() else "unknown", width=width,
-        margin=(0, 4, 0, 0), css_classes=[css],
-    )  # fmt: skip
-    sel.param.watch(lambda e: on_change(e.new), "value")
-    return sel
+class ScanStateChips:
+    """The state and the cycle of the open scan as two chips at the end of its metadata line ("· Pristine · C1").
+
+    A chip is amber while its value is unknown or was read from the file name and not confirmed yet. Clicking a chip opens a small
+    menu; picking a value stores it at once (``on_state`` / ``on_cycle``) and confirms it, also when it is the value already shown.
+    This is the only place where the state and the cycle of one scan are edited."""
+
+    def __init__(self, on_state: Callable[[str], None], on_cycle: Callable[[int], None]) -> None:
+        self._on_state, self._on_cycle = on_state, on_cycle
+        labels = {v: k for k, v in STATE_DROPDOWN.items()}
+        self._state_labels = labels
+        self.state_menu = pn.widgets.MenuButton(
+            name="Unknown", items=list(STATE_DROPDOWN), button_type="light", margin=0, css_classes=["kabal-xrd-chip-menu", "kabal-xrd-state-chip"],
+            stylesheets=[CHIP_MENU_CSS],
+        )  # fmt: skip
+        self.cycle_menu = pn.widgets.MenuButton(
+            name="C1", items=CYCLE_MENU_ITEMS, button_type="light", margin=0, css_classes=["kabal-xrd-chip-menu", "kabal-xrd-cycle-chip"],
+            stylesheets=[CHIP_MENU_CSS],
+        )  # fmt: skip
+        self.cycle_other = pn.widgets.IntInput(
+            name="Cycle", value=None, start=1, step=1, width=64, height=24, margin=(0, 6, 4, 0), visible=False,
+            css_classes=["kabal-xrd-cycle-other"], stylesheets=[HIDE_FIELD_LABEL_CSS],
+        )  # fmt: skip
+        self.cycle_other.description = "Cycle (1 = first): type it and press Enter"
+        # onlychanged=False: picking the value already shown fires too (it confirms an amber suggestion)
+        self.state_menu.param.watch(self._state_clicked, "clicked", onlychanged=False)
+        self.cycle_menu.param.watch(self._cycle_clicked, "clicked", onlychanged=False)
+        self.cycle_other.param.watch(self._other_typed, "value")
+        self._silent = False
+
+    @property
+    def objects(self) -> list[Any]:
+        return [self.state_menu, self.cycle_menu, self.cycle_other]
+
+    def set(self, state: str, cycle: int, state_pending: bool, cycle_pending: bool) -> None:
+        """Show ``state`` / ``cycle`` (amber when unknown or unconfirmed), without calling back."""
+        st = state if state in self._state_labels else "unknown"
+        self.state_menu.name = self._state_labels[st]
+        self.state_menu.stylesheets = [CHIP_MENU_CSS, *([CHIP_MENU_AMBER_CSS] if st == "unknown" or state_pending else [])]
+        self.state_menu.description = (
+            "State not known yet: click to choose it" if st == "unknown"
+            else "State read from the file name, not confirmed: click to change or confirm it" if state_pending
+            else "Electrochemical state of the sample: click to change it"
+        )  # fmt: skip
+        c = max(1, int(cycle or 1))
+        self.cycle_menu.name = f"C{c}"
+        self.cycle_menu.stylesheets = [CHIP_MENU_CSS, *([CHIP_MENU_AMBER_CSS] if cycle_pending else [])]
+        self.cycle_menu.description = (
+            "Cycle read from the file name, not confirmed: click to change or confirm it" if cycle_pending
+            else "Cycle the scan was taken in (C1 = first): click to change it"
+        )  # fmt: skip
+        self._silent = True
+        try:
+            self.cycle_other.value = None
+        finally:
+            self._silent = False
+        self.cycle_other.visible = False
+
+    def _state_clicked(self, event: Any) -> None:
+        label = str(event.new or "")
+        if label in STATE_DROPDOWN:
+            self._on_state(STATE_DROPDOWN[label])
+
+    def _cycle_clicked(self, event: Any) -> None:
+        item = str(event.new or "")
+        if item == "Other…":
+            self.cycle_other.visible = True
+            return
+        if item.startswith("C") and item[1:].isdigit():
+            self.cycle_other.visible = False
+            self._on_cycle(int(item[1:]))
+
+    def _other_typed(self, event: Any) -> None:
+        if self._silent or not event.new:
+            return
+        self.cycle_other.visible = False
+        self._on_cycle(max(1, int(event.new)))
 
 
-def cycle_input(cycle: int, on_change: Callable[[int], None], css: str = "kabal-xrd-cycle-in", name: str = "", width: int = 64) -> pn.widgets.IntInput:
-    """A small integer input for the cycle a scan was taken in (1 and up)."""
-    inp = pn.widgets.IntInput(
-        name=name, value=max(1, int(cycle or 1)), start=1, step=1, width=width, margin=(0, 0, 0, 0), css_classes=[css],
-    )  # fmt: skip
-    inp.param.watch(lambda e: on_change(int(e.new)) if e.new else None, "value")
-    return inp

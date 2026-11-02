@@ -205,54 +205,60 @@ def test_visual_library_action_bar_appears_with_checked_items_and_opens_its_edit
     assert not page.locator(".kabal-lib-actionbar").first.is_visible()
 
 
-def _open_state_list(page: Page, row: str = "BBB1") -> None:
-    """The scan list (state, cycle) lives in the XRD workspace now: open the experiment, then ⤢ Analyze."""
+def _open_xrd_workspace(page: Page, row: str = "BBB1") -> None:
+    """Open the experiment, then ⤢ Analyze: the scan's state and cycle are chips of its metadata line in the workspace."""
     _open_row(page, row)
     page.wait_for_selector(".kabal-xrd-card .js-plotly-plot", timeout=10000)
     page.locator(".kabal-xrd-expand button").first.click()
     page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
-    page.wait_for_selector(".kabal-xrd-scan-list .kabal-xrd-card-state", timeout=10000)
+    page.wait_for_selector(".kabal-xrd-state-chip button", timeout=10000)
     visual_wait.idle(page)
 
 
-def test_visual_experiment_scan_list_has_the_state_control_next_to_each_potential(page: Page, ux_server: str) -> None:
+def _chip(page: Page, css: str):
+    return page.locator(f".kabal-xrd-ws-main .{css} button").first
+
+
+def _bg(loc) -> str:
+    return str(loc.evaluate("e => getComputedStyle(e).backgroundColor"))
+
+
+AMBER_BG = "rgb(254, 243, 199)"
+
+
+def test_visual_state_and_cycle_are_chips_of_the_metadata_line(page: Page, ux_server: str) -> None:
     _open_app(page, ux_server, (1280, 720))
     ARTIFACTS.mkdir(exist_ok=True)
-    _open_state_list(page)  # three scans with potentials 0.1 / 0.9 / 1.5 V
-    groups = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state")
-    assert groups.count() == 3
-    rows_text = _deep_text(page, ".kabal-xrd-scan-list")
-    for e in ("E = 0.100 V", "E = 0.900 V", "E = 1.500 V"):
-        assert e in rows_text, rows_text
-    labels = [o.inner_text().strip() for o in groups.first.locator("option").all()]
-    assert labels == ["Unknown", "Pristine", "Discharged", "Charged"], labels
-    boxes = [g.bounding_box() for g in groups.all()]
-    assert all(b for b in boxes)
-    assert len({round(b["x"]) for b in boxes if b}) == 1 and len({round(b["height"]) for b in boxes if b}) == 1, boxes
-    assert 24 <= boxes[0]["height"] <= 40, boxes[0]  # standard control height
-    assert page.locator(".kabal-xrd-scan-list .kabal-xrd-card-cycle input").count() == 3  # the cycle beside each state
-    groups.nth(0).locator("select").select_option(label="Discharged")
+    _open_xrd_workspace(page)  # three scans, no state given in their names
+    assert "state and cycle" not in _deep_text(page, ".kabal-xrd-workspace")  # the panel is gone
+    assert page.locator(".kabal-xrd-ws-state-box, .kabal-xrd-scan-list, .kabal-xrd-prop-state").count() == 0
+    state, cycle = _chip(page, "kabal-xrd-state-chip"), _chip(page, "kabal-xrd-cycle-chip")
+    assert "Unknown" in state.inner_text() and "C1" in cycle.inner_text()
+    assert _bg(state) == AMBER_BG, _bg(state)  # unknown = amber
+    # the chips sit on the same line as the other chips, after them
+    last_chip = page.locator(".kabal-xrd-ws-main .kabal-xrd-chip").last.bounding_box()
+    sb, cb = state.bounding_box(), cycle.bounding_box()
+    assert last_chip and sb and cb
+    assert abs((sb["y"] + sb["height"] / 2) - (last_chip["y"] + last_chip["height"] / 2)) <= 4, (sb, last_chip)
+    assert last_chip["x"] < sb["x"] < cb["x"], (last_chip, sb, cb)
+    assert sb["height"] <= 24, sb  # chip-sized, not a 32 px control
+    page.screenshot(path=str(ARTIFACTS / "xrd_state_chips_before.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 260})
+    state.click()
+    page.get_by_text("Discharged", exact=True).first.click()
     visual_wait.idle(page)
+    state = _chip(page, "kabal-xrd-state-chip")
+    assert "Discharged" in state.inner_text() and _bg(state) != AMBER_BG, _bg(state)
+    cycle.click()
+    page.get_by_text("C3", exact=True).first.click()
+    visual_wait.idle(page)
+    assert "C3" in _chip(page, "kabal-xrd-cycle-chip").inner_text()
+    page.screenshot(path=str(ARTIFACTS / "xrd_state_chips_after.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 260})
     page.locator(".kabal-xrd-workspace button:has-text('Close')").first.click()
     visual_wait.idle(page)
     _open_row(page, "AAA1")
-    _open_state_list(page)
-    chosen = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state select").first.evaluate("e => e.options[e.selectedIndex].text")
-    assert chosen.strip() == "Discharged"  # stored: survives leaving the experiment
-    page.screenshot(path=str(ARTIFACTS / "xrd_ux2_scan_state_list.png"), full_page=True)
-
-
-def test_visual_scan_list_is_in_the_workspace_and_not_in_the_xrd_card(page: Page, ux_server: str) -> None:
-    _open_app(page, ux_server, (1280, 720))
-    _open_row(page, "BBB1")
-    page.wait_for_selector(".kabal-xrd-card .js-plotly-plot", timeout=10000)
-    visual_wait.idle(page)
-    assert not any(loc.is_visible() for loc in page.locator(".kabal-xrd-card .kabal-xrd-scan-list").all())  # the card shows the plot only
-    _open_state_list(page)
-    box = page.locator(".kabal-xrd-ws-state-box").first.bounding_box()
-    last = page.locator(".kabal-xrd-scan-list .kabal-xrd-card-state").last.bounding_box()
-    assert box and last
-    assert last["y"] + last["height"] <= box["y"] + box["height"] + 1, (box, last)  # stays inside its box
+    _open_xrd_workspace(page)
+    assert "Discharged" in _chip(page, "kabal-xrd-state-chip").inner_text()  # stored: survives leaving the experiment
+    assert "C3" in _chip(page, "kabal-xrd-cycle-chip").inner_text()
 
 
 def _pressed_plot_buttons(page: Page) -> list[str]:

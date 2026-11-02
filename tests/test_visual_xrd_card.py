@@ -104,7 +104,10 @@ def test_visual_xrd_card_layout_follows_the_style_guide(page: Page, card_server:
     chips = [c.strip() for c in page.locator(".kabal-xrd-chip").all_inner_texts()]
     assert chips[0] == "ex-situ" and "B21" in chips and "V2S3Li2S_1-1M" in chips, chips
     assert any(re.fullmatch(r"Cu Kα1 1\.5\d+ Å", c) for c in chips) and "2026-10-13" in chips, chips
-    assert "−0.13 V" in chips and "Discharged" in chips, chips  # a real minus sign, the state as a word
+    assert "−0.13 V" in chips, chips  # a real minus sign
+    # the state as a word and the cycle, as the two clickable chips at the end of the line
+    assert "Discharged" in page.locator(".kabal-xrd-state-chip button").first.inner_text()
+    assert "C1" in page.locator(".kabal-xrd-cycle-chip button").first.inner_text()
     # no duplicate "Pattern" heading: the tab is the only place the word appears as a heading
     assert page.locator(".kabal-xrd-plot-head").count() == 0 and page.locator(".kabal-xrd-sec-pattern").count() == 0
     assert len(re.findall(r"\bPattern\b", main)) <= 2, main  # the tab label (+ the "Processed pattern" is lower case)

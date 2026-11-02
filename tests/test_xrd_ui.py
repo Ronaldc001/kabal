@@ -331,7 +331,7 @@ def test_wavelength_missing_disables_what_needs_it_and_setting_cu_enables_it(app
     sec.open_workspace()
     sv = sec.scan_view
     assert sv.nowl.visible and list(sv.axis_sel.options.values()) == ["2theta"] and sv.proc.strip.disabled
-    assert sv.set_cu.visible and "wavelength unknown" in sv.header.object
+    assert sv.set_cu.visible and "wavelength unknown" in sv.chips_pane.object
     assert "no wavelength" in sec.info.object
     sv.tabs.active = 3
     assert "needs the X-ray wavelength" in sv.phases_plot.object.layout.annotations[0].text
@@ -365,7 +365,7 @@ def test_properties_are_saved_the_library_follows_and_a_scan_can_be_attached(app
     )
     assert got.wavelength.radiation == "Mo" and got.wavelength.source == "user"
     assert "V2S3 precursor" in _texts(app.sidebar.tree_container) or True
-    assert "1.85 V" in sv.header.object
+    assert "1.85 V" in sv.chips_pane.object
     sv.p_name.value = "   "
     sv._save_properties()
     assert "name" in sv.p_msg.object.lower() and store.require_scan(sid).name == "V2S3 precursor"
@@ -538,11 +538,11 @@ def test_import_attaches_by_batch_and_cell_or_creates_a_sample_only_entry(app: K
     # confirming turns the amber off and makes the potential the user's
     ev._xrd.open_workspace()
     sv = ev._xrd.scan_view
-    assert sv.p_tokens.visible and "unconfirmed" in sv.p_tokens.object and "kabal-badge-amber" in sv.header.object
+    assert sv.p_tokens.visible and "unconfirmed" in sv.p_tokens.object and "kabal-badge-amber" in sv.chips_pane.object
     sv._confirm_tokens()
     c = store.require_scan(a.scan_id)
     assert c.potential_source == "user" and c.unconfirmed_tokens == {}
-    assert not sv.p_tokens.visible and "read from the file name: not confirmed yet" not in sv.header.object  # no amber chip from the name is left
+    assert not sv.p_tokens.visible and "read from the file name: not confirmed yet" not in sv.chips_pane.object  # no amber chip from the name is left
 
 
 def test_a_confirmed_import_and_the_explicit_choices_are_respected(app: KabalApp, tmp_path: Path) -> None:
