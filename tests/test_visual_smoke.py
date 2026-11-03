@@ -581,7 +581,7 @@ def test_visual_smoke_cycle_table_modal_shows_visible_rows(page: Page, app_serve
 
 
 def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(page: Page, app_server: str) -> None:
-    """Verify that clicking 'Edit experiment info' opens a side sheet (~520px wide) with no horizontal overflow."""
+    """Verify that clicking 'Edit experiment info' opens the overlay drawer (~420 px wide) with no horizontal overflow."""
     page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
@@ -605,7 +605,7 @@ def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(page: Page, app_ser
     side_sheet = page.locator(".kabal-edit-side-sheet").first
     box = side_sheet.bounding_box()
     assert box is not None, "Side sheet container missing bounding box"
-    assert box["width"] >= 500, f"Expected side sheet width >= 500 px, got {box['width']}"
+    assert 400 <= box["width"] <= 440, f"Expected the drawer about 420 px wide, got {box['width']}"
 
     # Evaluate scrollWidth vs clientWidth on the side sheet
     overflow_info = side_sheet.evaluate(
@@ -623,7 +623,7 @@ def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(page: Page, app_ser
         f"clientWidth={overflow_info['clientWidth']}"
     )
 
-    close_btn = side_sheet.locator("button:has-text('Close')").first
+    close_btn = side_sheet.locator(".kabal-drawer-close button").first  # ✕ in the drawer header
     expect(close_btn).to_be_visible(timeout=10000)
     close_btn.click()
     page.wait_for_timeout(300)

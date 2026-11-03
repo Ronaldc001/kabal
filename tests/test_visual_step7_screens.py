@@ -38,7 +38,7 @@ def test_visual_step7_screens(page: Page, li_in_server: str) -> None:  # noqa: F
     ref = page.locator(".kabal-ref-electrode-input").first
     ref.scroll_into_view_if_needed()
     page.screenshot(path=str(ARTIFACTS / "step7_metadata.png"))
-    page.get_by_role("button", name="Close").first.click()  # back to the experiment cards
+    page.keyboard.press("Escape")  # closes the Edit Experiment Info drawer: back to the experiment cards
     visual_wait.idle(page)
     # round 4: state and cycle are two chips of the scan's metadata line in the XRD workspace
     page.locator(".kabal-xrd-expand button").first.click()

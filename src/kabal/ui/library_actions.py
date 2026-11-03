@@ -1,8 +1,8 @@
 """Library multi-select action bar: with one or more items checked, assign a batch, a reference electrode or a scan state to all of them.
 
-The bar sits above the Library list and is hidden while nothing is checked. Each action opens a small editor panel under the bar (an
-autocomplete for the batch, the reference dropdown, a segmented control for the state) and applies it to every checked experiment and
-sample-only XRD entry. The state applies to XRD scans only: the checked scans plus the scans linked to the checked experiments.
+The bar sits above the Library list and is hidden while nothing is checked. Each action opens its editor in an overlay drawer on the
+right (an autocomplete for the batch, the reference dropdown, a segmented control for the state; :mod:`kabal.ui.drawer`), so the list
+and the plots keep their place, and applies it to every checked experiment and sample-only XRD entry. The state applies to XRD scans only: the checked scans plus the scans linked to the checked experiments.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import panel as pn
 from kabal.core.xrd.evolution import STATE_LABELS, STATES
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
+from kabal.ui.drawer import Drawer
 from kabal.ui.reference_picker import ReferencePicker
 
 logger = logging.getLogger(__name__)
@@ -151,22 +152,29 @@ class LibraryActionBar:
         self._composition_editor = self._editor("Assign composition", self.composition_input, "composition")
 
         self.ref_picker = ReferencePicker(self._get_catalog(), none_label="Clear (inherit from batch)")
-        self._ref_editor = self._editor("Reference electrode", self.ref_picker.panel, "reference")
+        self._ref_editor = self._editor("Set reference electrode", self.ref_picker.panel, "reference")
 
         self.state_group = pn.widgets.RadioButtonGroup(
             options=list(STATE_BUTTONS), value=list(STATE_BUTTONS)[-1], button_type="default", button_style="outline",
             sizing_mode="stretch_width", margin=0, css_classes=["kabal-lib-state-group"],
         )  # fmt: skip
         self.state_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
-        self._state_editor = self._editor("Scan state", pn.Column(self.state_group, self.state_note, margin=0), "state")
+        self._state_editor = self._editor("Set scan state", pn.Column(self.state_group, self.state_note, margin=0), "state")
 
         self._editors = {
             "batch": self._batch_editor, "composition": self._composition_editor, "reference": self._ref_editor, "state": self._state_editor,
         }  # fmt: skip
         for ed in self._editors.values():
             ed.visible = False
+        #: "3 selected" at the top of the drawer: what the action applies to
+        self.drawer_note = pn.pane.HTML("", margin=(0, 0, 8, 0), css_classes=["kabal-lib-drawer-note"])
+        #: the editors open in one overlay drawer (the title names the action); closing it (✕, Esc, backdrop) cancels
+        self.drawer = Drawer(
+            "Library action", pn.Column(self.drawer_note, *self._editors.values(), margin=0, sizing_mode="stretch_width"),
+            key="library-action", on_close=lambda: self._toggle(None) if self._open else None,
+        )  # fmt: skip
         self.panel = pn.Column(
-            self._bar, *self._editors.values(),
+            self._bar,
             sizing_mode="stretch_width", visible=False, margin=(0, 0, 8, 0), stylesheets=[BAR_CSS],
             css_classes=["kabal-lib-actionbar"],
             styles={"background": "#f8fafc", "border": "1px solid #e3e1dc", "border-radius": "6px", "padding": "4px 8px"},
@@ -181,11 +189,10 @@ class LibraryActionBar:
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=70, margin=(6, 0, 0, 0))
         apply_btn.on_click(lambda _e, k=key: self._apply(k))
         cancel_btn.on_click(lambda _e: self._toggle(None))
+        self._titles = {**getattr(self, "_titles", {}), key: title}
         return pn.Column(
-            pn.pane.HTML(f"<div style='font-size:12px;font-weight:600;color:#475569;'>{title}</div>", margin=(6, 0, 2, 0)),
-            body, pn.Row(apply_btn, cancel_btn, margin=0),
+            body, pn.Row(apply_btn, cancel_btn, margin=(8, 0, 0, 0)),
             sizing_mode="stretch_width", margin=0, css_classes=[f"kabal-lib-editor-{key}"],
-            styles={"border-top": "1px solid #e3e1dc", "margin-top": "6px"},
         )  # fmt: skip
 
     def _toggle(self, key: str | None) -> None:
@@ -214,6 +221,14 @@ class LibraryActionBar:
             )
         for k, ed in self._editors.items():
             ed.visible = k == self._open
+        if self._open:
+            exp_ids, scan_ids = self._selection()
+            n = len(exp_ids) + len(scan_ids)
+            self.drawer.set_title(self._titles[self._open])
+            self.drawer_note.object = f"<div style='font-size:12px;color:#5b5e64;'>{n} selected item{'s' if n != 1 else ''}</div>"
+            self.drawer.open()
+        else:
+            self.drawer.close()
 
     def refresh(self) -> None:
         """Show the bar while something is checked (and keep the count current); hide it and its editor otherwise."""

@@ -67,6 +67,8 @@ from kabal.ui.dialogs import (
 )
 from kabal.ui.dqdv_settings import DqdvSettings
 from kabal.ui.dqdv_view import DQDVView
+from kabal.ui.drawer import Drawer
+from kabal.ui.drawer import link as link_drawers
 from kabal.ui.efficiency_view import EfficiencyView
 from kabal.ui.experiment_view import ExperimentView
 from kabal.ui.import_dialog import ImportDialog
@@ -1207,19 +1209,16 @@ class KabalApp:
             logger.warning("Could not restore session state: %s", e)
 
     def _open_edit_side_sheet(self, focus: str | None = None) -> None:
-        """Open right slide-over side sheet with full metadata editor."""
+        """Open the Edit Experiment Info drawer over the page (the plots under it keep their size)."""
         logger.info("Opening Edit experiment info side sheet (focus=%s)", focus)
         if self.sidebar.active_experiment_id:
             self.editor.set_selection(self.sidebar.active_experiment_id, "experiment", focus=focus)
-        self.properties_sidebar.panel().visible = False
-        self._side_sheet.visible = True
+        self._side_sheet.open()
 
     def _close_edit_side_sheet(self) -> None:
-        """Close right slide-over side sheet."""
+        """Close the Edit Experiment Info drawer (✕, Esc and a click on the backdrop close it too)."""
         logger.info("Closing Edit experiment info side sheet")
-        self._side_sheet.visible = False
-        if self.mode_switch.value != "Experiment":
-            self.properties_sidebar.panel().visible = True
+        self._side_sheet.close()
 
     def _show_cycle_summary_modal(self, sum_df: pd.DataFrame, exp_name: str, notice: str | None = None) -> None:
         """Show full cycle summary table modal with CSV download."""
@@ -2649,53 +2648,16 @@ class KabalApp:
             styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )
 
-        # Right slide-over side sheet for editing experiment info
-        close_side_sheet_btn = pn.widgets.Button(
-            name="✕ Close",
-            button_type="default",
-            width=80,
-            styles={"font-size": "0.85rem"},
-        )
-        close_side_sheet_btn.on_click(lambda _e: self._close_edit_side_sheet())
+        # Edit Experiment Info: an overlay drawer (a root of its own, position: fixed), so opening it never resizes a plot
+        self._side_sheet = Drawer("Edit Experiment Info", self.editor.panel(), key="edit-experiment")
+        self._side_sheet.sheet.css_classes = [*self._side_sheet.sheet.css_classes, "kabal-edit-side-sheet"]
+        link_drawers(self._side_sheet, self.sidebar.action_bar.drawer)
 
-        side_sheet_header = pn.Row(
-            pn.pane.HTML(
-                "<h3 style='margin:0; color:#1f3a5f; font-size:1.1rem; font-weight:700;'>Edit Experiment Info</h3>"
-            ),
-            pn.Spacer(),
-            close_side_sheet_btn,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(0, 0, 10, 0),
-        )
-
-        self._side_sheet = pn.Column(
-            side_sheet_header,
-            self.editor.panel(),
-            sizing_mode="fixed",
-            width=520,
-            visible=False,
-            css_classes=["kabal-edit-side-sheet"],
-            styles={
-                "background": "#ffffff",
-                "border-left": "1px solid #cbd5e1",
-                "box-shadow": "-3px 0 10px rgba(0,0,0,0.06)",
-                "padding": "16px",
-                "overflow-y": "auto",
-                "overflow-x": "hidden",
-                "max-width": "600px",
-                "min-width": "520px",
-                "box-sizing": "border-box",
-                "height": "100%",
-            },
-        )
-
-        # Main area: Left Library panel + Center Canvas + Right Properties panel + Side sheet
+        # Main area: Left Library panel + Center Canvas + Right Properties panel (the editor drawers float over it)
         self.main_layout = pn.Row(
             self.sidebar.panel(),
             self._canvas_container,
             self.properties_sidebar.panel(),
-            self._side_sheet,
             sizing_mode="stretch_both",
             css_classes=["kabal-main-row"],
             stylesheets=[MAIN_ROW_CSS],
@@ -3088,7 +3050,7 @@ class KabalApp:
         self.template = KabalTemplate(
             title="Kabal — Straight to the insight",
             header=[header_row, self._status_alert],
-            main=[self.main_layout],
+            main=[self.main_layout, self._side_sheet.layer, self.sidebar.action_bar.drawer.layer],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
             sidebar=[self.busy.bridge],

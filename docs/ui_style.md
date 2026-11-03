@@ -106,3 +106,13 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 
 * One control height, **32 px** (size M), for dropdowns, inputs, buttons and the segmented control. Checkbox boxes and their text are centered on the same line.
 * Every group is `align-items: center`; the group label (View, Window, Data) is as large as the control text (14 px) and centered on the control line; separators are as tall as the controls.
+
+## Editor drawers (round 5)
+
+* An editor that opens on demand (Edit Experiment Info, the Library's bulk "Assign batch…", "Set state…", ...) is an **overlay drawer**
+  (`ui/drawer.Drawer`): fixed on the right, over the content, **420 px** wide (at most **90 vw**), the full window height, its own vertical
+  scroll, a shadow on its left edge, a dimmed backdrop over the rest of the page.
+* It never pushes the content: opening and closing it changes the size of no plot (it is a root of its own outside the main row;
+  checked by bounding boxes in `tests/test_visual_drawer.py`).
+* Header: the title (16 px, 700, accent) and a ✕ (tooltip "Close (Esc)"). It closes with ✕, Esc or a click on the backdrop. One drawer at a time.
+* Fixed side columns that only collapse vertically (the Compare controls card, the XRD workspace's Scan properties) stay where they are: they do not change a plot's width.

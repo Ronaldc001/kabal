@@ -190,12 +190,18 @@ def test_visual_library_action_bar_appears_with_checked_items_and_opens_its_edit
     assert box and lib and box["x"] >= lib["x"] and box["x"] + box["width"] <= lib["x"] + lib["width"] + 1, (box, lib)
     open_action(page, "Set state…")
     visual_wait.idle(page, start_timeout_ms=300)
-    states = [b.inner_text().strip() for b in bar.locator(".kabal-lib-state-group button").all()]
+    drawer = page.locator(".kabal-drawer-sheet-library-action").first  # the editors open in the overlay drawer
+    drawer.wait_for(state="visible", timeout=5000)
+    states = [b.inner_text().strip() for b in drawer.locator(".kabal-lib-state-group button").all()]
     assert states == ["▲ Charged", "▼ Discharged", "■ Pristine", "? Unknown"], states
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_library_action_bar_state.png"), full_page=True)
+    page.keyboard.press("Escape")
+    drawer.wait_for(state="hidden", timeout=5000)
     open_action(page, "Set reference electrode…")
     visual_wait.idle(page, start_timeout_ms=300)
     page.screenshot(path=str(ARTIFACTS / "xrd_ux2_library_action_bar_reference.png"), full_page=True)
+    page.keyboard.press("Escape")
+    drawer.wait_for(state="hidden", timeout=5000)
     _untick_all = page.locator(".kabal-exp-row:not(.kabal-xrd-row) .kabal-exp-checkbox input")
     for cb in _untick_all.all():
         if cb.is_checked():
