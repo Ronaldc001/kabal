@@ -74,17 +74,53 @@ tooltip "Export CSV" (a CSS tooltip: Panel's FileDownload does not render `descr
 * At 1280 × 720 the plot's x axis is below the fold (the plot is 560 px high); unchanged by this round.
 
 ## 6. Test runs
-**Not completed.** The full non-visual run (`uv run pytest`) was stopped by Claude Code because the machine ran critically low on memory; no result was
-produced and it was not restarted. The visual groups of 2 (xrd + xrd_card; xrd_consolidation + xrd_ux; xrd_ux2 + xrd_smoothing; library_layout +
-library_resize; open_project + step7_screens; card_uniform) were therefore not run as a group run.
+The first attempt at a full non-visual run (`uv run pytest`) was stopped by Claude Code because the machine ran critically low on memory. After a reboot it
+was rerun on 2026-11-03 at commit `89ec889` (code unchanged since then), **as 3 pytest processes split by file name**, then the visual files in groups of 2
+with 10 s pauses. **All green; no failures, no flaky tests, nothing to fix.**
 
-What did run during the round (targeted runs, all passing at the time of each commit):
+| Run | Files | Result | Time |
+|---|---|---|---|
+| non-visual chunk 1 (`test_a*`–`test_d*`) | 32 | 300 passed | 6:12 |
+| non-visual chunk 2 (`test_e*`–`test_r*`) | 53 | 503 passed, 11 skipped, 4 deselected | 5:26 |
+| non-visual chunk 3 (`test_s*`–`test_x*`) | 33 | 359 passed | 5:07 |
+| visual 1: card_uniform + step7_screens | 2 | 8 passed | 2:24 |
+| visual 2: xrd_ux2 + xrd | 2 | 16 passed | 5:10 |
+| visual 3: xrd_ux + xrd_consolidation | 2 | 5 passed | 2:03 |
+| visual 4: library_layout + library_resize | 2 | 2 passed | 0:47 |
+
+`uv run ruff check`: clean. The 118 non-visual files are all covered by the three chunks (32 + 53 + 33).
+
+**Memory and processes before / after each run** (free physical memory; counts of `python*`, `chrom*`, `headless_shell*` processes):
+
+```
+02:29:18 before non-visual chunk 1   free 5.05 GB  python 2  chromium 0  headless_shell 0
+02:35:34 after  non-visual chunk 1   free 5.67 GB  python 2  chromium 0  headless_shell 0
+02:35:43 before non-visual chunk 2   free 5.65 GB  python 2  chromium 0  headless_shell 0
+02:41:13 after  non-visual chunk 2   free 5.64 GB  python 2  chromium 0  headless_shell 0
+02:41:22 before non-visual chunk 3   free 5.22 GB  python 2  chromium 0  headless_shell 0
+02:46:33 after  non-visual chunk 3   free 5.59 GB  python 2  chromium 0  headless_shell 0
+02:46:46 before visual group 1       free 5.56 GB  python 2  chromium 0  headless_shell 0
+02:49:15 after  visual group 1       free 5.77 GB  python 2  chromium 0  headless_shell 0
+02:49:25 before visual group 2       free 5.78 GB  python 2  chromium 0  headless_shell 0
+02:54:47 after  visual group 2       free 5.72 GB  python 2  chromium 0  headless_shell 0
+02:54:57 before visual group 3       free 5.73 GB  python 2  chromium 0  headless_shell 0
+02:57:04 after  visual group 3       free 5.76 GB  python 2  chromium 0  headless_shell 0
+02:57:14 before visual group 4       free 5.81 GB  python 2  chromium 0  headless_shell 0
+02:58:05 after  visual group 4       free 5.75 GB  python 2  chromium 0  headless_shell 0
+```
+
+**No leak across runs:** free memory stayed between 5.05 and 5.81 GB (never near the 2 GB stop threshold), and no python, chromium or headless_shell process
+was left after any run. The 2 python processes that are always there are a running Kabal app (`.venv\Scripts\kabal.exe`: the venv launcher and its
+interpreter, 59 MB), not test processes. So the low-memory stop of the first attempt is not explained by a leak in the tests: it was a single process running
+all ~1160 tests at once on a machine that had less free memory at the time.
+
+Not re-run in this pass (they ran and passed during the round, see below): `test_visual_xrd_card`, `test_visual_xrd_smoothing`, `test_visual_open_project`.
+
+What ran during the round (targeted runs, all passing at the time of each commit):
 * non-visual: `test_xrd_smoothing_path` (4), `test_open_project` (8), `test_storage` + `test_ui` + `test_library_actions` + `test_headless_dialogs` (68 with
   test_open_project), `test_xrd_ui` (25), `test_xrd_workspace_flow` + `test_xrd_ux_ui` + `test_xrd_ui` + `test_xrd_smoothing_path` + `test_xrd_compare` (71),
   `test_xrd_ux2`, `test_xrd_plots`; `uv run ruff check` clean.
 * visual: `test_visual_xrd_smoothing` (3), `test_visual_open_project` (1), `test_visual_xrd_card` (5, both widths), the chips test of `test_visual_xrd_ux2`.
-* not run after the changes: the rest of `test_visual_xrd_ux2`, `test_visual_xrd`, `test_visual_xrd_ux`, `test_visual_xrd_consolidation`,
-  `test_visual_library_*`, `test_visual_step7_screens`, `test_visual_card_uniform` (the last two were edited for the chips).
 
 ## Open questions
 1. **Library "Actions ▾ → Scan state"** (bulk, several scans at once) is still there. "One place only" could mean removing it too; I kept it because it is the only
