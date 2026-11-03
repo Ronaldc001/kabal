@@ -38,6 +38,57 @@ def test_controls_clamp_the_order_and_report_changed_params() -> None:
     assert got and got[-1].smooth_window == 7 and got[-1].smooth_order == 5
 
 
+@pytest.mark.parametrize(
+    ("window", "order", "expected"),
+    [
+        (11, 3, (11, 3)), (12, 3, (13, 3)), (10, 3, (11, 3)), (4, 3, (5, 3)), (3, 3, (5, 3)), (1, 1, (5, 1)), (-7, 2, (5, 2)),
+        (0, 3, (5, 3)), (302, 3, (301, 3)), (5, 9, (5, 3)), (7, 0, (7, 1)), (21, 15, (21, 9)), (None, None, (11, 3)),
+    ],
+)  # fmt: skip
+def test_valid_smoothing_rounds_to_the_nearest_usable_pair(window, order, expected) -> None:
+    from kabal.ui.xrd_widgets import valid_smoothing
+
+    w, o = valid_smoothing(window, order)
+    assert (w, o) == expected
+    assert w % 2 == 1 and 5 <= w <= 301 and 1 <= o <= w - 2
+    ProcessingParams(smooth=True, smooth_window=w, smooth_order=o).validate()
+
+
+def test_the_window_field_steps_by_2_from_5_and_the_order_stops_at_window_minus_2() -> None:
+    pc = ProcessingControls(on_change=lambda _p: None)
+    assert (pc.smooth_window.start, pc.smooth_window.step, pc.smooth_window.end) == (5, 2, 301)
+    assert pc.smooth_order.end == 9
+    pc.smooth.value = True
+    pc.smooth_window.value = 5
+    assert pc.smooth_order.end == 3 and pc.smooth_order.value == 3
+    pc.smooth_window.value = 14  # typed by hand: shown as the value used
+    assert pc.smooth_window.value == 15 and "window 14 → 15" in pc.smooth_hint.object
+
+
+def test_a_stored_window_below_5_is_shown_as_the_nearest_usable_one() -> None:
+    pc = ProcessingControls(on_change=lambda _p: None)
+    pc.set_params(ProcessingParams(smooth=True, smooth_window=3, smooth_order=1))
+    assert pc.smooth_window.value == 5 and pc.smooth_order.value == 1
+    assert pc.smooth_hint.visible and "3/1" in pc.smooth_hint.object
+
+
+def test_every_numeric_field_is_clamped_not_rejected() -> None:
+    got: list[ProcessingParams] = []
+    pc = ProcessingControls(on_change=got.append)
+    pc.baseline.value = "poly"
+    pc.poly_order.value = 14  # each hint tells what the last edit corrected
+    assert pc.poly_order.value == 10 and "polynomial order 14 → 10" in pc.hints["baseline"].object
+    pc.bg_scale.value = -1.0
+    assert "background scale -1 → 0" in pc.hints["instrument"].object
+    pc.ka2_ratio.value = 1.5
+    assert "Kα2/Kα1 ratio 1.5 → 1" in pc.hints["instrument"].object
+    pc._debounce.cancel()
+    pc._apply()
+    p = got[-1]
+    assert (p.poly_order, p.background_scale, p.ka2_ratio) == (10, 0.0, 1.0)
+    assert (pc.poly_order.value, pc.bg_scale.value, pc.ka2_ratio.value) == (10, 0.0, 1.0)
+
+
 def test_xrd_only_summary_shows_sample_info_not_cycling_fields() -> None:
     from types import SimpleNamespace
 

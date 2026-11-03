@@ -32,6 +32,32 @@ DEFAULT_WINDOW_WIDTH = 10.0
 BASELINE_LABELS = {"None": "none", "Polynomial": "poly", "SNIP": "snip", "arPLS": "arpls"}
 NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen peak": "peak"}
 AXIS_OPTIONS = {"2θ": "2theta", "d (Å)": "d", "Q (Å⁻¹)": "Q"}
+#: the Savitzky–Golay fields: the window takes odd values from 5 to 301 (its arrows step by 2), the order 1 to min(window − 2, 9)
+SMOOTH_WINDOW_MIN, SMOOTH_WINDOW_MAX = 5, 301
+SMOOTH_ORDER_MIN, SMOOTH_ORDER_MAX = 1, 9
+SMOOTH_WINDOW_DEFAULT = 11
+
+
+def valid_smoothing(window: float | None, order: float | None) -> tuple[int, int]:
+    """The nearest usable ``(window, order)``: the window rounded to the nearest odd integer (a tie goes up: 12 → 13) and clamped to
+    [5, 301]; the order rounded and clamped to [1, min(window − 2, 9)]. ``None`` gives the default window 11 / order 3."""
+    if window is None or not math.isfinite(float(window)):
+        w = SMOOTH_WINDOW_DEFAULT
+    else:
+        w = 2 * math.floor(float(window) / 2) + 1  # the nearest odd: 12 → 13, 11 → 11, 10.2 → 11, 9.6 → 9
+        w = min(max(w, SMOOTH_WINDOW_MIN), SMOOTH_WINDOW_MAX)
+    o = 3 if order is None or not math.isfinite(float(order)) else round(float(order))
+    return w, min(max(o, SMOOTH_ORDER_MIN), smoothing_order_end(w))
+
+
+def smoothing_order_end(window: int) -> int:
+    """The highest order the order field allows for ``window``: window − 2, at most 9."""
+    return max(SMOOTH_ORDER_MIN, min(int(window) - 2, SMOOTH_ORDER_MAX))
+
+
+def _num(v: float) -> str:
+    """A field value for a hint: whole numbers plain, others in the shortest form (``1e-06``, ``0.5``)."""
+    return str(int(v)) if float(v).is_integer() and abs(v) < 1e15 else f"{v:g}"
 #: unit of the window width for each x axis (the window itself is always stored in degrees 2θ)
 AXIS_UNITS = {"2theta": "°2θ", "d": "Å", "Q": "Å⁻¹"}
 
@@ -370,10 +396,13 @@ class ProcessingControls:
             name="arPLS ratio", value=1e-3, start=1e-9, end=0.5, step=1e-3, width=116, **w
         )
         self.smooth = pn.widgets.Checkbox(name="Smooth (Savitzky–Golay)", value=False, **w)
+        # the arrows step the window by 2 through odd values only; the order's arrows stop at window − 2
         self.smooth_window = pn.widgets.IntInput(
-            name="Window (points, odd)", value=11, start=3, end=301, step=2, width=116, **w
+            name="Window (points, odd)", value=11, start=SMOOTH_WINDOW_MIN, end=SMOOTH_WINDOW_MAX, step=2, width=116, **w
         )
-        self.smooth_order = pn.widgets.IntInput(name="Order", value=3, start=1, end=9, width=116, **w)
+        self.smooth_order = pn.widgets.IntInput(
+            name="Order", value=3, start=SMOOTH_ORDER_MIN, end=smoothing_order_end(11), width=116, **w
+        )
         self.normalise = pn.widgets.Select(
             name="Normalise to", options=NORMALISE_LABELS, value="none", sizing_mode="stretch_width", **w
         )
@@ -383,21 +412,26 @@ class ProcessingControls:
         self.message = pn.pane.HTML(
             "", margin=(2, 6), styles={"color": "#b91c1c", "font-size": "12px"}, css_classes=["kabal-xrd-proc-msg"]
         )
+        #: one small muted note per section, under its fields: what was corrected to a usable value (hidden when nothing was)
+        self.hints = {
+            key: pn.pane.HTML("", margin=(0, 6), styles={"font-size": "12px", "color": "#5b5e64"}, css_classes=[f"kabal-xrd-{key}-hint"], visible=False)
+            for key in ("instrument", "baseline", "norm")
+        }  # fmt: skip
         for wd in (self.background, self.bg_scale, self.strip, self.ka2_ratio, self.baseline, self.poly_order, self.snip_iter,
                    self.arpls_lambda, self.arpls_ratio, self.smooth, self.smooth_window, self.smooth_order, self.normalise, self.norm_peak):  # fmt: skip
             wd.param.watch(self._changed, "value")
         # the stages as titled sections: the Processing tab places them (the baseline one beside its comparison plot)
         self.sec_instrument = section_card(
-            "Instrument & background", *([self.background, self.bg_scale, self.bg_note, pn.pane.HTML("<div style='font-size:12px; color:#64748b;'>Or add a background file (stored as “Background (holder/capillary)”):</div>", margin=(0, 6)), self.bg_upload] if with_background else []), self.strip, self.ka2_ratio, css="kabal-xrd-sec-instrument"
+            "Instrument & background", *([self.background, self.bg_scale, self.bg_note, pn.pane.HTML("<div style='font-size:12px; color:#64748b;'>Or add a background file (stored as “Background (holder/capillary)”):</div>", margin=(0, 6)), self.bg_upload] if with_background else []), self.strip, self.ka2_ratio, self.hints["instrument"], css="kabal-xrd-sec-instrument"
         )  # fmt: skip
         self.sec_baseline = section_card(
             "Baseline", self.baseline, pn.Row(self.poly_order, self.snip_iter, margin=0), pn.Row(self.arpls_lambda, self.arpls_ratio, margin=0),
-            css="kabal-xrd-sec-baseline", open=True,
+            self.hints["baseline"], css="kabal-xrd-sec-baseline", open=True,
         )  # fmt: skip
         self.smooth_hint = pn.pane.HTML(
             "",
             margin=(0, 6),
-            styles={"font-size": "12px", "color": "#9a3412"},
+            styles={"font-size": "12px", "color": "#5b5e64"},
             css_classes=["kabal-xrd-smooth-hint"],
             visible=False,
         )
@@ -413,7 +447,7 @@ class ProcessingControls:
                 else "Off"
             ),
         )
-        self.sec_norm = section_card("Normalisation", self.normalise, self.norm_peak, css="kabal-xrd-sec-norm")
+        self.sec_norm = section_card("Normalisation", self.normalise, self.norm_peak, self.hints["norm"], css="kabal-xrd-sec-norm")
         self.box = pn.Column(
             self.sec_instrument, self.sec_baseline, self.sec_smooth, self.sec_norm, self.message,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-proc-box"],
@@ -477,15 +511,26 @@ class ProcessingControls:
             self.arpls_lambda.value = p.arpls_lambda
             self.arpls_ratio.value = p.arpls_ratio
             self.smooth.value = p.smooth
-            self.smooth_window.value = p.smooth_window
-            self.smooth_order.value = p.smooth_order
             self._order_wanted = p.smooth_order
+            shown_w, shown_o = valid_smoothing(p.smooth_window, p.smooth_order)
+            self.smooth_order.end = smoothing_order_end(shown_w)
+            self.smooth_window.value = shown_w
+            self.smooth_order.value = shown_o
             self.normalise.value = p.normalise
             self.norm_peak.value = p.norm_peak_two_theta
         finally:
             self._silent = False
         self._params = p
         self.message.object = ""
+        # a recipe stored before the window minimum of 5 (window 3) is shown as the nearest usable pair and said so
+        legacy = (
+            f"The stored smoothing {p.smooth_window}/{p.smooth_order} is below the allowed range: the fields show "
+            f"{shown_w}/{shown_o}, used from your next change."
+            if p.smooth and (shown_w, shown_o) != (p.smooth_window, p.smooth_order) else ""
+        )  # fmt: skip
+        self.smooth_hint.object, self.smooth_hint.visible = legacy, bool(legacy)
+        for pane in self.hints.values():
+            pane.object, pane.visible = "", False
         self._sync_visibility()
 
     def _sync_visibility(self) -> None:
@@ -498,62 +543,109 @@ class ProcessingControls:
         self.bg_scale.visible = self._with_background and bool(self.background.value)
 
     def read(self) -> ProcessingParams:
-        return ProcessingParams(
+        """The processing the controls describe, every field brought to a usable value (see :meth:`_coerced`)."""
+        return self._coerced()[0]
+
+    def _coerced(self) -> tuple[ProcessingParams, dict[str, list[str]]]:
+        """``(params, notes)``: the fields as :class:`ProcessingParams`, each one clamped or rounded to the nearest usable value
+        instead of rejecting the whole change. ``notes`` maps a section (``instrument``, ``baseline``, ``smooth``, ``norm``) to what
+        was corrected in it, for the small hint under its fields."""
+        notes: dict[str, list[str]] = {"instrument": [], "baseline": [], "smooth": [], "norm": []}
+
+        def clamp(value: float | None, lo: float, hi: float, default: float, label: str, section: str, as_int: bool = False) -> Any:
+            if value is None or not math.isfinite(float(value)):
+                return int(default) if as_int else float(default)
+            v = round(float(value)) if as_int else float(value)
+            got = min(max(v, lo), hi)
+            got = int(got) if as_int else float(got)
+            if got != v:
+                notes[section].append(f"{label} {_num(v)} → {_num(got)}")
+            return got
+
+        bg_scale = clamp(self.bg_scale.value, 0.0, math.inf, 1.0, "background scale", "instrument")
+        ka2 = None if self.ka2_ratio.value is None else clamp(self.ka2_ratio.value, 0.0, 1.0, 0.5, "Kα2/Kα1 ratio", "instrument")
+        poly = clamp(self.poly_order.value, 0, 10, 3, "polynomial order", "baseline", as_int=True)
+        snip = clamp(self.snip_iter.value, 1, 2000, 60, "SNIP iterations", "baseline", as_int=True)
+        lam = clamp(self.arpls_lambda.value, 1e-6, math.inf, 1e5, "arPLS λ", "baseline")
+        ratio = clamp(self.arpls_ratio.value, 1e-9, 0.5, 1e-3, "arPLS ratio", "baseline")
+        w, o, smooth_note = self._smoothing_values()
+        if smooth_note:
+            notes["smooth"].append(smooth_note)
+        peak = self.norm_peak.value
+        if peak is not None:
+            peak = clamp(peak, 0.0, 180.0, 0.0, "peak position", "norm")
+        normalise = self.normalise.value
+        if normalise == "peak" and peak is None:
+            normalise = "none"  # the rest of the recipe still applies
+            notes["norm"].append("Enter the peak's 2θ to normalise to it; until then the pattern is not normalised.")
+        params = ProcessingParams(
             background_scan_id=(self.background.value or None) if self._with_background else None,
-            background_scale=float(self.bg_scale.value if self.bg_scale.value is not None else 1.0),
+            background_scale=bg_scale,
             strip_ka2=bool(self.strip.value),
-            ka2_ratio=self.ka2_ratio.value,
+            ka2_ratio=ka2,
             baseline=self.baseline.value,
-            poly_order=int(self.poly_order.value or 0),
-            snip_iterations=int(self.snip_iter.value or 1),
-            arpls_lambda=float(self.arpls_lambda.value or 1e5),
-            arpls_ratio=float(self.arpls_ratio.value or 1e-3),
+            poly_order=poly,
+            snip_iterations=snip,
+            arpls_lambda=lam,
+            arpls_ratio=ratio,
             smooth=bool(self.smooth.value),
-            smooth_window=self._smoothing_values()[0],
-            smooth_order=self._smoothing_values()[1],
-            normalise=self.normalise.value,
-            norm_peak_two_theta=self.norm_peak.value,
+            smooth_window=w,
+            smooth_order=o,
+            normalise=normalise,
+            norm_peak_two_theta=peak,
         )
+        return params, notes
 
     def _smoothing_values(self) -> tuple[int, int, str]:
-        """``(window, order, hint)`` that Savitzky–Golay will really use: the window odd and at least 3 (an even window goes up by
-        one), the order between 1 and window − 2 (a higher order barely smooths). The order the user typed is remembered, so it comes
-        back when the window grows again. The hint says what was changed (empty when nothing was)."""
-        typed_w = int(self.smooth_window.value or 11)
-        w = max(typed_w, 3)
-        if w % 2 == 0:
-            w += 1
-        wanted = max(int(self._order_wanted), 1)
-        o = min(wanted, w - 2)
+        """``(window, order, note)`` that Savitzky–Golay will use (:func:`valid_smoothing`): the window rounded to the nearest odd
+        value from 5 to 301, the order from 1 to window − 2. The order the user typed is remembered, so it comes back when the window
+        grows again. The note says what was corrected (empty when nothing was)."""
+        typed_w = self.smooth_window.value
+        w, o = valid_smoothing(typed_w, self._order_wanted)
         notes = []
-        if w != typed_w:
-            notes.append(f"window {typed_w} → {w} (it must be odd and at least 3)")
-        if o != wanted:
-            notes.append(f"order limited to {o} (at most window − 2; a higher order barely smooths)")
+        if typed_w is not None and w != typed_w:
+            notes.append(f"window {typed_w} → {w} (odd, {SMOOTH_WINDOW_MIN} to {SMOOTH_WINDOW_MAX})")
+        if o != self._order_wanted:
+            notes.append(f"order limited to {o} (at most window − 2)")
         return w, o, ("Smoothing uses " + "; ".join(notes) + ".") if notes else ""
 
-    def _sync_smoothing_widgets(self) -> None:
-        """Show the values that are really used in the two fields (no callback) and say what was corrected in the hint under them."""
-        w, o, hint = self._smoothing_values()
-        self.smooth_hint.object = hint
-        self.smooth_hint.visible = bool(hint)
+    def _show_coerced(self, params: ProcessingParams, notes: dict[str, list[str]]) -> None:
+        """Write the values really used back into their fields (no callback), stop the order's arrows at window − 2, and say under
+        each section what was corrected."""
         self._silent = True
         try:
-            if self.smooth_window.value != w:
-                self.smooth_window.value = w
-            if self.smooth_order.value != o:
-                self.smooth_order.value = o
+            self.smooth_order.end = smoothing_order_end(params.smooth_window)
+            for widget, value in (
+                (self.smooth_window, params.smooth_window), (self.smooth_order, params.smooth_order),
+                (self.bg_scale, params.background_scale), (self.ka2_ratio, params.ka2_ratio), (self.poly_order, params.poly_order),
+                (self.snip_iter, params.snip_iterations), (self.arpls_lambda, params.arpls_lambda), (self.arpls_ratio, params.arpls_ratio),
+                (self.norm_peak, params.norm_peak_two_theta),
+            ):  # fmt: skip
+                if widget.value != value:
+                    widget.value = value
         finally:
             self._silent = False
+        self.smooth_hint.object = " ".join(notes["smooth"])
+        self.smooth_hint.visible = bool(notes["smooth"])
+        for key, pane in self.hints.items():
+            if key == "norm":
+                text = " ".join(notes[key])
+            else:
+                text = f"Using {'; '.join(notes[key])}." if notes[key] else ""
+            pane.object = html.escape(text, quote=False)
+            pane.visible = bool(text)
+
+    def _sync_smoothing_widgets(self) -> None:
+        """Show the corrected values in the fields at once (before the debounced recompute)."""
+        self._show_coerced(*self._coerced())
 
     def _changed(self, event: Any) -> None:
         self._sync_visibility()
         if self._silent:
             return
-        if event.obj is self.smooth_order:
-            self._order_wanted = int(event.new or 3)
-        if event.obj in (self.smooth_window, self.smooth_order, self.smooth):
-            self._sync_smoothing_widgets()
+        if event.obj is self.smooth_order and event.new is not None:
+            self._order_wanted = max(int(event.new), SMOOTH_ORDER_MIN)
+        self._sync_smoothing_widgets()
         if isinstance(event.obj, (pn.widgets.FloatInput, pn.widgets.IntInput)):
             self._debounce.trigger()
             return
@@ -561,17 +653,21 @@ class ProcessingControls:
         self._apply()
 
     def _apply(self) -> None:
-        p = self.read()
+        """Apply the controls: every field is first brought to a usable value, so one bad field never blocks the others."""
+        p, notes = self._coerced()
+        if any(notes.values()):  # else the hints of the last edit stay (the fields already show the corrected values)
+            self._show_coerced(p, notes)
         try:
-            p.validate()
+            p.validate()  # a guard only: the coerced values always pass
         except ValueError as exc:
-            # never silent: the old processing stays active, so say so where the user looks (notification) and in the log
             msg = f"{exc} The previous processing stays active."
             self.message.object = html.escape(msg)
-            logger.warning("XRD processing not applied: %s", exc)
+            logger.error("XRD processing not applied although its fields were coerced: %s (%s)", exc, p)
             if self._on_error is not None:
                 self._on_error(msg)
             return
+        if any(notes.values()):
+            logger.info("XRD processing applied with corrected fields: %s", {k: v for k, v in notes.items() if v})
         self.message.object = ""
         self._params = p
         self._on_change(p)

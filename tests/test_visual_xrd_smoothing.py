@@ -134,6 +134,55 @@ def test_visual_smoothing_changes_the_trace_and_the_active_line(page: Page, real
     assert "smoothed (13/3)" in names, names
 
 
+_CMP_PLOT = ".kabal-xrd-proc-controls ~ * .js-plotly-plot, .kabal-xrd-sec-comparison .js-plotly-plot"
+
+
+def _smoothed_trace(page: Page, w: int, timeout_ms: int = 8000) -> np.ndarray | None:
+    """The y of the "smoothed (w/3)" trace of the Processing preview, once it is drawn (None if it never is)."""
+    js = f"gd => {{ const t = gd.data.find(d => d.name === 'smoothed ({w}/3)'); return t ? Array.from(t.y) : null; }}"
+    for _ in range(timeout_ms // 200):
+        y = page.locator(_CMP_PLOT).first.evaluate(js)
+        if y is not None:
+            return np.asarray(y, dtype=float)
+        page.wait_for_timeout(200)
+    return None
+
+
+def test_visual_window_arrows_step_through_odd_values_and_change_the_trace(page: Page, real_server: str) -> None:
+    """The window spinner's ▲ goes 11 → 13 → … → 21 (step 2, odd only) and every step redraws the smoothed trace."""
+    _open_app(page, real_server)
+    _open_row(page, "RRR1")
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    _wait_count(page, _PLOT, 1)
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-tabs").get_by_text("Processing", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    visual_wait.open_section(page, "kabal-xrd-sec-smooth")
+    page.locator(".kabal-xrd-sec-smooth input[type=checkbox]").first.check()
+    visual_wait.idle(page, start_timeout_ms=800)
+    prev = _smoothed_trace(page, 11)
+    assert prev is not None, "no smoothed (11/3) trace"
+    win = page.locator(".kabal-xrd-sec-smooth input").nth(1)
+    up = page.locator(".kabal-xrd-sec-smooth .bk-spin-btn-up").first
+    seen = []
+    for w in range(13, 23, 2):
+        up.click()
+        for _ in range(20):  # the field shows the next odd value at once
+            if win.input_value() == str(w):
+                break
+            page.wait_for_timeout(100)
+        assert win.input_value() == str(w), f"after ▲ the field shows {win.input_value()}, expected {w}"
+        y = _smoothed_trace(page, w)
+        assert y is not None, f"window {w}: no smoothed ({w}/3) trace"
+        assert y.shape == prev.shape and not np.allclose(y, prev), f"window {w}: the trace did not change"
+        seen.append(w)
+        prev = y
+    assert seen == [13, 15, 17, 19, 21]
+    assert "smoothing 21/3" in _active(page), _active(page)
+
+
 @pytest.mark.parametrize("size", [(1280, 720), (1903, 960)], ids=["1280", "1903"])
 def test_visual_xrd_card_screenshots_before_and_after_smoothing(page: Page, real_server: str, size: tuple[int, int]) -> None:
     """Screenshots for review: ``test-artifacts/xrd_card_<width>_before.png`` / ``_after.png`` (first 10° window of the real scan, smoothing
