@@ -75,6 +75,36 @@ Answered in `docs/run_report_review_round4.md` (section "Open questions"):
 * `test-artifacts/drawer_library_batch_1280.png`: Compare with AAA1 and CCC1 ticked, the page dimmed, the drawer "Assign batch" with "2 selected items",
   the batch field and Apply / Cancel; the Library list and the Compare profile plot are where they were.
 
+## 6. Test runs (2026-11-03, at commit `f785483`)
+Non-visual suite as 3 pytest processes split by file name, then the visual files touched this round in groups of 2 (`test_visual_smoke` alone: it
+holds 29 tests). **All green; no failures, nothing to fix.**
+
+| Run | Files | Result | Time |
+|---|---|---|---|
+| non-visual chunk 1 (`test_a*`–`test_d*`) | 33 | 304 passed | 5:21 |
+| non-visual chunk 2 (`test_e*`–`test_r*`) | 54 | 507 passed, 11 skipped, 4 deselected | 5:26 |
+| non-visual chunk 3 (`test_s*`–`test_x*`) | 33 | 377 passed | 5:07 |
+| visual 1: xrd_smoothing + drawer | 2 | 7 passed | 2:11 |
+| visual 2: xrd_ux2 + step7_screens | 2 | 12 passed | 3:49 |
+| visual 3: smoke | 1 | 29 passed | 5:26 |
+
+The 120 non-visual files are all covered (33 + 54 + 33; new this round: `test_drawer.py`, `test_metadata_form_polish.py`). `uv run ruff check`: clean.
+
+Memory and processes (free physical memory; counts of `python*`, `chrom*`, `headless_shell*`). The snapshot before and after chunk 1 was not taken: my
+snapshot script was refused by the machine's PowerShell execution policy; from chunk 2 on it ran inline.
+
+```
+18:42:53 before non-visual chunk 2  free 3.47 GB  python 2  chromium 0  headless_shell 0
+18:48:22 after  non-visual chunk 2  free 3.49 GB  python 2  chromium 0  headless_shell 0
+18:53:33 after  non-visual chunk 3  free 3.6 GB   python 2  chromium 0  headless_shell 0
+18:56:04 after  visual group 1      free 3.54 GB  python 2  chromium 0  headless_shell 0
+19:00:03 after  visual group 2      free 3.5 GB   python 2  chromium 0  headless_shell 0
+19:05:34 after  visual group 3      free 3.69 GB  python 2  chromium 0  headless_shell 0
+```
+
+Free memory stayed between 3.47 and 3.69 GB and no chromium or headless_shell process was left after any run. The 2 python processes were there before
+the first snapshot and after the last; in round 4 they were a running Kabal app. I did not check what they are this time.
+
 ## Open questions
 1. While a Library drawer is open, its backdrop covers the Library list, so the selection cannot be changed without closing it first (Esc). The drawer
    says how many items it applies to. Acceptable, or should the Library stay clickable (a drawer without backdrop for that case)?
