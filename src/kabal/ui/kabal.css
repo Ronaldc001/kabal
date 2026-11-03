@@ -109,15 +109,6 @@ a:hover {
   overflow: hidden !important;
 }
 
-/* The editor drawers (ui/drawer.py) are roots of their own in <main>: their wrapper takes no space (the drawer inside is position: fixed) */
-.kabal-main > div:has(> .kabal-drawer) {
-  flex: 0 0 0px !important;
-  width: 0 !important;
-  min-width: 0 !important;
-  height: 0 !important;
-  overflow: visible !important;
-}
-
 .kabal-main .kabal-main-row,
 .kabal-main > .bk-root > .bk-Row,
 .kabal-main > div > .bk-Row {

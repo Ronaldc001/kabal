@@ -79,3 +79,52 @@ def test_a_non_modal_drawer_has_no_backdrop_and_a_subtitle() -> None:
     d.keys.close_request += 1  # Esc still closes it
     assert not d.is_open
     assert Drawer("M", pn.pane.HTML("b"), key="m").modal  # Edit Experiment Info keeps the default: modal
+
+
+def test_the_page_template_mounts_drawers_outside_main_in_an_inline_styled_slot() -> None:
+    """Review round 6: as extra roots in <main> the drawers' wrappers took 2/3 of the width whenever the browser used a kabal.css cached
+    from before round 5 (the rule that collapsed them was only in that file). They now go to a fixed zero-size slot outside <main>."""
+    import kabal.ui
+    from kabal.ui.drawer import DRAWER_TAG
+
+    assert DRAWER_TAG in Drawer("T", pn.pane.HTML("b"), key="tag").layer.tags
+    html = (Path(kabal.ui.__file__).parent / "kabal.html").read_text(encoding="utf-8")
+    main_block = html.split('<main id="kabal-main"')[1].split("</main>")[0]
+    assert f'"{DRAWER_TAG}" not in root.tags' in main_block
+    slot = html.split('<div id="kabal-drawer-slot"')[1].split("</div>")[0]
+    assert "position: fixed" in slot and "width: 0" in slot and "height: 0" in slot
+    assert f'"{DRAWER_TAG}" in root.tags' in slot
+    css = (Path(kabal.ui.__file__).parent / "kabal.css").read_text(encoding="utf-8")
+    assert "kabal-drawer" not in css  # the layout no longer depends on a rule in the external stylesheet
+
+
+def test_the_stylesheet_url_carries_a_content_hash() -> None:
+    """A changed kabal.css is a new URL, so a browser cannot keep an old copy under a newer page."""
+    from kabal.ui.template import KabalTemplate, stylesheet_version
+
+    url = KabalTemplate().resolve_resources()["css"]["base_kabal.css"]
+    assert url.endswith(f"kabal.css?v={stylesheet_version()}"), url
+    assert len(stylesheet_version()) == 12
+
+
+def test_the_form_styles_stay_inside_the_editor(tmp_path: Path) -> None:
+    """The Edit form styles are per-component stylesheets on the editor's own widgets: nothing in the main row carries them."""
+    from kabal.ui.app import KabalApp
+    from kabal.ui.metadata_editor import CONFIRM_CSS, FIELD_BOX_CSS, FORM_HEADING_CSS, FORM_HELP_CSS
+
+    os.environ["KABAL_SESSION_FILE"] = str(tmp_path / "session.json")
+    db_path = tmp_path / "d.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    CatalogManager(db).create_experiment(experiment_id="EXP-0001", name="Cell", batch="B01", cell_id="C1")
+    db.close()
+    app = KabalApp(initial_db_path=db_path)
+    try:
+        app._open_edit_side_sheet()
+        app._close_edit_side_sheet()
+        form_css = {CONFIRM_CSS, FIELD_BOX_CSS, FORM_HEADING_CSS, FORM_HELP_CSS}
+        leaked = [type(o).__name__ for o in app.main_layout.select() if form_css.intersection(getattr(o, "stylesheets", []) or [])]
+        assert not leaked, leaked
+    finally:
+        if app.db:
+            app.db.close()
+        os.environ.pop("KABAL_SESSION_FILE", None)

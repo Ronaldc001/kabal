@@ -86,12 +86,24 @@
   <main id="kabal-main" class="kabal-main">
     {% for doc in docs %}
     {% for root in doc.roots %}
-    {% if "main" in root.tags %}
+    {% if "main" in root.tags and "kabal-drawer" not in root.tags %}
     {{ embed(root) }}
     {% endif %}
     {% endfor %}
     {% endfor %}
   </main>
+  <!-- The editor drawers (ui/drawer.py) are out of the layout flow: a zero-size fixed slot outside <main>, styled inline so the layout
+       never depends on a stylesheet the browser may have cached from an older version (review round 6). Each drawer is itself
+       position: fixed and display: none while closed. -->
+  <div id="kabal-drawer-slot" style="position: fixed; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 950;">
+    {% for doc in docs %}
+    {% for root in doc.roots %}
+    {% if "main" in root.tags and "kabal-drawer" in root.tags %}
+    {{ embed(root) }}
+    {% endif %}
+    {% endfor %}
+    {% endfor %}
+  </div>
   {% endblock %}
 
   <!-- Global Busy Overlay in Light DOM -->

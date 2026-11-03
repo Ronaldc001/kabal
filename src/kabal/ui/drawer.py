@@ -23,6 +23,8 @@ import param
 
 logger = logging.getLogger(__name__)
 
+#: the tag kabal.html looks for to mount a drawer outside the layout flow (Bokeh hands the template a root's tags, not its classes)
+DRAWER_TAG = "kabal-drawer"
 DRAWER_WIDTH_PX = 420
 DRAWER_MAX_VW = 90
 
@@ -140,6 +142,8 @@ class Drawer:
             self.sheet, self.keys,
             visible=False, margin=0, css_classes=["kabal-drawer", f"kabal-drawer-{key}", "kabal-drawer-modal" if modal else "kabal-drawer-nonmodal"],
             stylesheets=[LAYER_CSS if modal else NONMODAL_LAYER_CSS],
+            # the page template (kabal.html) mounts a root tagged DRAWER_TAG outside <main>, in a fixed zero-size slot
+            tags=[DRAWER_TAG],
         )  # fmt: skip
 
     def set_title(self, title: str) -> None:
