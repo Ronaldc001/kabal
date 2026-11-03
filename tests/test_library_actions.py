@@ -91,3 +91,21 @@ def test_apply_from_the_bar_regroups_and_reports(project) -> None:
     bar._apply("batch")
     assert store.require_scan(free1).batch == "B24"
     assert messages == ["Batch set on 1 item"] and not bar._batch_editor.visible
+
+
+def test_the_bulk_drawer_is_non_modal_and_its_header_follows_the_selection_live(project) -> None:
+    """Review round 6: no backdrop over the Library; ticking or unticking while it is open updates "Applies to N selected"."""
+    cat, _store, _on, free1, free2 = project
+    sb = CatalogSidebar(catalog=cat)
+    bar = sb.action_bar
+    assert not bar.drawer.modal and "kabal-drawer-nonmodal" in bar.drawer.layer.css_classes
+    sb.toggle_scan_comparison(free1, True)
+    bar.menu.clicked = "Set state…"
+    assert bar.drawer.is_open and "Applies to 1 selected" in bar.drawer.subtitle.object
+    sb.toggle_scan_comparison(free2, True)  # the selection stays editable while the drawer is open
+    assert bar.drawer.is_open and "Applies to 2 selected" in bar.drawer.subtitle.object
+    assert "2 XRD scans" in bar.state_note.object
+    sb.toggle_scan_comparison(free2, False)
+    assert "Applies to 1 selected" in bar.drawer.subtitle.object
+    sb.toggle_scan_comparison(free1, False)  # nothing left: the drawer closes
+    assert not bar.drawer.is_open

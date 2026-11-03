@@ -166,12 +166,11 @@ class LibraryActionBar:
         }  # fmt: skip
         for ed in self._editors.values():
             ed.visible = False
-        #: "3 selected" at the top of the drawer: what the action applies to
-        self.drawer_note = pn.pane.HTML("", margin=(0, 0, 8, 0), css_classes=["kabal-lib-drawer-note"])
-        #: the editors open in one overlay drawer (the title names the action); closing it (✕, Esc, backdrop) cancels
+        #: the editors open in one NON-modal drawer (the title names the action, the subtitle says "Applies to N selected" and follows
+        #: the Library ticks live, which stay editable); closing it (✕, Esc) cancels
         self.drawer = Drawer(
-            "Library action", pn.Column(self.drawer_note, *self._editors.values(), margin=0, sizing_mode="stretch_width"),
-            key="library-action", on_close=lambda: self._toggle(None) if self._open else None,
+            "Library action", pn.Column(*self._editors.values(), margin=0, sizing_mode="stretch_width"),
+            key="library-action", on_close=lambda: self._toggle(None) if self._open else None, modal=False,
         )  # fmt: skip
         self.panel = pn.Column(
             self._bar,
@@ -212,23 +211,25 @@ class LibraryActionBar:
             self.ref_picker.catalog = self._get_catalog()
             self.ref_picker.reload()
             self.ref_picker.set("")
-        elif self._open == "state":
-            exp_ids, scan_ids = self._selection()
+        for k, ed in self._editors.items():
+            ed.visible = k == self._open
+        if self._open:
+            self.drawer.set_title(self._titles[self._open])
+            self._show_applies_to()
+            self.drawer.open()
+        else:
+            self.drawer.close()
+
+    def _show_applies_to(self) -> None:
+        """"Applies to N selected" in the drawer header (and the scan count of Set state), from the current Library ticks."""
+        exp_ids, scan_ids = self._selection()
+        self.drawer.set_subtitle(f"Applies to {len(exp_ids) + len(scan_ids)} selected")
+        if self._open == "state":
             cat = self._get_catalog()
             n = len(scans_for_state(cat, exp_ids, scan_ids)) if cat else 0
             self.state_note.object = (
                 f"<div style='font-size:12px;color:#64748b;'>Applies to {n} XRD scan{'s' if n != 1 else ''} of the selection.</div>"
             )
-        for k, ed in self._editors.items():
-            ed.visible = k == self._open
-        if self._open:
-            exp_ids, scan_ids = self._selection()
-            n = len(exp_ids) + len(scan_ids)
-            self.drawer.set_title(self._titles[self._open])
-            self.drawer_note.object = f"<div style='font-size:12px;color:#5b5e64;'>{n} selected item{'s' if n != 1 else ''}</div>"
-            self.drawer.open()
-        else:
-            self.drawer.close()
 
     def refresh(self) -> None:
         """Show the bar while something is checked (and keep the count current); hide it and its editor otherwise."""
@@ -238,6 +239,8 @@ class LibraryActionBar:
         self.count.object = f"<span style='font-size:12px;font-weight:600;color:#334155;'>{n} selected</span>"
         if n == 0 and self._open:
             self._toggle(None)
+        elif self._open:
+            self._show_applies_to()  # the drawer is non-modal: ticking or unticking while it is open updates it live
 
     # -------------------------------------------------------------------------------------------------------- apply
 

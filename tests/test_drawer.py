@@ -64,3 +64,18 @@ def test_the_app_mounts_the_drawers_outside_the_main_row(tmp_path: Path) -> None
         if app.db:
             app.db.close()
         os.environ.pop("KABAL_SESSION_FILE", None)
+
+
+def test_a_non_modal_drawer_has_no_backdrop_and_a_subtitle() -> None:
+    from kabal.ui.drawer import LAYER_CSS, NONMODAL_LAYER_CSS
+
+    d = Drawer("T", pn.pane.HTML("b"), key="nm", modal=False)
+    assert NONMODAL_LAYER_CSS in d.layer.stylesheets and LAYER_CSS not in d.layer.stylesheets
+    assert "inset: 0" not in NONMODAL_LAYER_CSS and "width: 420px" in NONMODAL_LAYER_CSS and "rgba" not in NONMODAL_LAYER_CSS
+    assert not d.subtitle.visible
+    d.set_subtitle("Applies to 3 selected")
+    assert d.subtitle.visible and "Applies to 3 selected" in d.subtitle.object
+    d.open()
+    d.keys.close_request += 1  # Esc still closes it
+    assert not d.is_open
+    assert Drawer("M", pn.pane.HTML("b"), key="m").modal  # Edit Experiment Info keeps the default: modal

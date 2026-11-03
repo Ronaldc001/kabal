@@ -1,7 +1,8 @@
 """Editor drawers float over the content: opening and closing "Edit Experiment Info" or a Library bulk editor never changes the size
 or place of any plot (no relayout).
 
-Every plot's bounding box is read from the DOM before opening, while open and after closing; all three must be identical. The drawer
+Every plot's bounding box is read from the DOM before opening, while open and after closing; all three must be identical. Edit
+Experiment Info is modal (dimmed backdrop); the Library bulk drawer is not (round 6): the selection stays editable while it is open. The drawer
 itself is measured (fixed position, ~420 px, at most 90 vw, its own scroll, a shadow). Screenshots of the Experiment view with the
 drawer open and closed at 1280 × 720 go to ``test-artifacts/drawer_experiment_{closed,open}_1280.png``."""
 
@@ -162,7 +163,22 @@ def test_visual_edit_experiment_drawer_overlays_without_resizing_any_plot(page: 
     assert _plot_boxes(page) == before
 
 
-def test_visual_library_bulk_editor_is_a_drawer_over_compare(page: Page, drawer_server: str) -> None:
+def _subtitle(page: Page) -> str:
+    return " ".join(_deep_text(page, f"{LIB_SHEET} .kabal-drawer-subtitle").split())
+
+
+def _wait_subtitle(page: Page, want: str) -> str:
+    for _ in range(40):
+        got = _subtitle(page)
+        if want in got:
+            return got
+        page.wait_for_timeout(100)
+    return _subtitle(page)
+
+
+def test_visual_library_bulk_editor_is_a_non_modal_drawer_over_compare(page: Page, drawer_server: str) -> None:
+    """Review round 6: the Library drawer has no backdrop; the Library stays usable while it is open and its header ("Applies to N
+    selected") follows the ticks live. Opening it changes no plot and does not push the list."""
     _open_app(page, drawer_server, (1280, 720))
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
@@ -180,10 +196,26 @@ def test_visual_library_bulk_editor_is_a_drawer_over_compare(page: Page, drawer_
     _settle(page)
     assert _plot_boxes(page) == before
     assert page.locator(".kabal-data-panel").first.bounding_box() == lib_before  # the list is not pushed down either
-    text = _deep_text(page, LIB_SHEET)
-    assert "Assign batch" in text and "2 selected items" in text, text
+    assert "Assign batch" in _deep_text(page, LIB_SHEET)
+    assert "Applies to 2 selected" in _wait_subtitle(page, "Applies to 2 selected")
+    # no backdrop: the layer is only the drawer's strip, nothing dims or covers the Library
+    layer = page.locator(".kabal-drawer-library-action").first.evaluate(
+        "e => { const r = e.getBoundingClientRect(); return {x: r.x, w: r.width, bg: getComputedStyle(e).backgroundColor}; }"
+    )
+    assert abs(layer["w"] - 420) <= 1 and abs(layer["x"] - (1280 - 420)) <= 1 and layer["bg"] in ("rgba(0, 0, 0, 0)", "transparent"), layer
     page.screenshot(path=str(ARTIFACTS / "drawer_library_batch_1280.png"))
-    page.mouse.click(300, 400)  # backdrop
+    # the selection stays editable while the drawer is open, and the header follows it
+    ux._tick(page, "BBB1")
+    assert "Applies to 3 selected" in _wait_subtitle(page, "Applies to 3 selected"), _subtitle(page)
+    assert page.locator(LIB_SHEET).first.is_visible()
+    page.screenshot(path=str(ARTIFACTS / "drawer_library_batch_3_selected_1280.png"))
+    page.locator(".kabal-exp-row:not(.kabal-xrd-row)").filter(has_text="BBB1").first.locator(".kabal-exp-checkbox input").first.uncheck()
+    visual_wait.idle(page)
+    assert "Applies to 2 selected" in _wait_subtitle(page, "Applies to 2 selected"), _subtitle(page)
+    page.mouse.click(600, 400)  # a click on the page beside the drawer does not close it (non-modal)
+    page.wait_for_timeout(400)
+    assert page.locator(LIB_SHEET).first.is_visible()
+    page.keyboard.press("Escape")
     _wait_closed(page, LIB_SHEET)
     _settle(page)
     assert _plot_boxes(page) == before

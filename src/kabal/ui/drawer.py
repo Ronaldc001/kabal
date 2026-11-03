@@ -4,7 +4,10 @@ One component for every editor that used to push the content aside (Edit Experim
 separate root of the page with ``position: fixed``: opening and closing it never changes the size of a plot under it (no relayout).
 
 * ~420 px wide (at most 90 vw on a narrow window), the full height of the window, its own vertical scroll, a shadow on its left edge.
-* A dimmed backdrop covers the rest of the page; a click on it closes the drawer, as do the ✕ in its header and the Esc key.
+* Modal (the default, Edit Experiment Info): a dimmed backdrop covers the rest of the page; a click on it closes the drawer, as do the ✕
+  in its header and the Esc key. Non-modal (``modal=False``, the Library bulk actions): no backdrop, the page beside the drawer stays
+  usable (the Library selection can change while it is open); ✕ and Esc close it.
+* The header holds the title, an optional muted subtitle (``set_subtitle``, e.g. "Applies to 3 selected") and the ✕.
 * At most one drawer is open: drawers of one page are linked (:func:`link`) and opening one closes the others. Nothing is shared
   between pages (each browser session builds its own drawers).
 """
@@ -30,6 +33,14 @@ LAYER_CSS = """
   width: auto !important; height: auto !important; margin: 0 !important;
   background: rgba(15, 23, 42, 0.32) !important; cursor: pointer;
 }
+"""
+#: a non-modal drawer: the layer is only the sheet's strip on the right, the rest of the page gets the clicks
+NONMODAL_LAYER_CSS = f"""
+:host {{
+  position: fixed !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: auto !important; z-index: 950 !important;
+  width: {DRAWER_WIDTH_PX}px !important; max-width: {DRAWER_MAX_VW}vw !important; height: auto !important; margin: 0 !important;
+  background: transparent !important;
+}}
 """
 SHEET_CSS = f"""
 :host {{
@@ -96,20 +107,24 @@ class Drawer:
         body: Any,
         key: str,
         on_close: Callable[[], None] | None = None,
+        modal: bool = True,
     ) -> None:
         self.key = key
+        self.modal = modal
         self._on_close = on_close
         #: the other drawers of the same page (see :func:`link`)
         self.peers: list[Drawer] = []
         self.title = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-drawer-title"])
         self.set_title(title)
+        self.subtitle = pn.pane.HTML("", margin=0, visible=False, sizing_mode="stretch_width", css_classes=["kabal-drawer-subtitle"])
         self.close_btn = pn.widgets.Button(
             name="✕", width=36, height=32, margin=0, css_classes=["kabal-drawer-close"], stylesheets=[CLOSE_CSS]
         )
         self.close_btn.description = "Close (Esc)"
         self.close_btn.on_click(lambda _e: self.close())
+        heading = pn.Column(self.title, self.subtitle, margin=0, sizing_mode="stretch_width", styles={"min-width": "0"})
         header = pn.Row(
-            self.title, self.close_btn, sizing_mode="stretch_width", css_classes=["kabal-drawer-header"], stylesheets=[HEADER_CSS],
+            heading, self.close_btn, sizing_mode="stretch_width", css_classes=["kabal-drawer-header"], stylesheets=[HEADER_CSS],
             styles={"align-items": "center", "flex-wrap": "nowrap", "flex": "0 0 auto"},
         )  # fmt: skip
         # never shrunk or capped (Panel layouts default to max-height: 100%) to the sheet height: the sheet scrolls the whole body
@@ -123,7 +138,8 @@ class Drawer:
         self.keys.param.watch(lambda _e: self.close(), "close_request")
         self.layer = pn.Column(
             self.sheet, self.keys,
-            visible=False, margin=0, css_classes=["kabal-drawer", f"kabal-drawer-{key}"], stylesheets=[LAYER_CSS],
+            visible=False, margin=0, css_classes=["kabal-drawer", f"kabal-drawer-{key}", "kabal-drawer-modal" if modal else "kabal-drawer-nonmodal"],
+            stylesheets=[LAYER_CSS if modal else NONMODAL_LAYER_CSS],
         )  # fmt: skip
 
     def set_title(self, title: str) -> None:
@@ -132,6 +148,13 @@ class Drawer:
         self.title.object = (
             f"<h3 style='margin:0; color:#1f3a5f; font-size:16px; font-weight:700; line-height:32px;'>{html.escape(title)}</h3>"
         )
+
+    def set_subtitle(self, text: str) -> None:
+        """The muted line under the title (hidden when empty)."""
+        import html
+
+        self.subtitle.object = f"<div style='font-size:12px; color:#5b5e64; line-height:16px;'>{html.escape(text)}</div>" if text else ""
+        self.subtitle.visible = bool(text)
 
     @property
     def is_open(self) -> bool:
