@@ -367,7 +367,9 @@ class KabalApp:
                     self._show_headless_new_project_dialog()
                     return
                 logger.info("New Project clicked (native dialog mode)")
-                p = ask_new_project_file()
+                # the same path as Open Project: the dialog in a worker thread, "Creating…" on the button, never two dialogs
+                self._ask_then(ask_new_project_file, lambda p: self.create_new_project(p, sync=sync) if p else None, "Creating…")
+                return
             else:
                 p = target_path
             if not p:
@@ -407,20 +409,42 @@ class KabalApp:
             "A file dialog is open. If you do not see it, it may be behind the browser window." if label else ""
         )
 
-    def _ask_then(self, ask: Callable[[], Any], then: Callable[[Any], None], label: str) -> None:
+    def _set_import_waiting(self, label: str | None) -> None:
+        """Immediate feedback on the Import button while its file dialog is open (``label``, e.g. "Choosing files…"), or back to normal."""
+        btn = getattr(self, "_import_btn", None)
+        if btn is None:
+            return
+        btn.name = label or "Import data"
+        btn.disabled = label is not None
+        btn.description = "A file dialog is open. If you do not see it, it may be behind the browser window." if label else ""
+
+    def _notify_busy(self, action: str) -> bool:
+        """True (and say so) when a busy task runs: a click is never dropped without a word."""
+        if not self.busy.is_busy:
+            return False
+        label = self.busy.current_label or "a task"
+        logger.info("'%s' ignored: busy with '%s'", action, label)
+        self.notify_info(f"Kabal is busy ({label.rstrip('…')}). Try “{action}” again when it is done.")
+        return True
+
+    def _ask_then(
+        self, ask: Callable[[], Any], then: Callable[[Any], None], label: str, waiting: Callable[[str | None], None] | None = None
+    ) -> None:
         """Run the native dialog ``ask`` without freezing the app, then ``then(result)`` on the session's loop.
 
         The Project button says ``label`` at once (the click is visibly received) and stays disabled while the dialog is open, so a
         second dialog is never stacked behind the first. Every error is logged and shown. In a session the dialog runs in a worker
-        thread (the server keeps answering and the "Opening…" label is really sent to the browser); without one (tests) it runs inline."""
+        thread (the server keeps answering and the "Opening…" label is really sent to the browser); without one (tests) it runs inline.
+        ``waiting`` shows the label (default: on the Project ▾ button; the Import dialogs put it on the Import button)."""
+        waiting = waiting or self._set_project_menu_waiting
         if dialog_is_open():
             self.notify_warning("A file dialog is already open. It may be behind the browser window: finish or close it first.")
             return
-        self._set_project_menu_waiting(label)
+        waiting(label)
         doc = getattr(pn.state, "curdoc", None)
 
         def finish(result: Any, error: BaseException | None) -> None:
-            self._set_project_menu_waiting(None)
+            waiting(None)
             if error is not None:
                 logger.error("File dialog failed: %s", error)
                 self.notify_error(f"The file dialog failed: {error}")
@@ -526,7 +550,8 @@ class KabalApp:
                 if not self.db:
                     self.notify_warning("No active project to save.")
                     return
-                p = ask_save_project_copy()
+                self._ask_then(ask_save_project_copy, lambda p: self.save_project_copy(p) if p else None, "Saving…")
+                return
             else:
                 if not self.db:
                     self.notify_warning("No active project to save.")
@@ -668,9 +693,29 @@ class KabalApp:
 
         pn.state.execute(_show)
 
+    def _after_import_files(self, files: list[Path] | None) -> None:
+        """The Import Files dialog returned: open the review dialog, or say that nothing was chosen."""
+        if not files:
+            logger.info("Import Files: nothing chosen")
+            self.notify_warning("No files selected.")
+            return
+        self.open_import_dialog_for_files(files)
+
+    def _after_import_folder(self, files: list[Path] | None) -> None:
+        """The Import Folder dialog returned: ``None`` = cancelled, ``[]`` = a folder without supported files."""
+        if files is None:
+            logger.info("Import Folder: cancelled")
+            return
+        if not files:
+            self.notify_warning(
+                "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml) found in selected folder."
+            )
+            return
+        self.open_import_dialog_for_files(files)
+
     def _trigger_import_files(self) -> None:
         """Handle Import Files action."""
-        if self.busy.is_busy:
+        if self._notify_busy("Import Files"):
             return
         try:
             if not can_use_native_dialogs():
@@ -683,16 +728,9 @@ class KabalApp:
                 return
 
             if can_use_native_dialogs():
-                files = ask_import_files()
-                if files is None:
-                    # Cancelled by user
-                    self._close_action_modal()
-                    return
-                if len(files) == 0:
-                    self._close_action_modal()
-                    self.notify_warning("No files selected.")
-                    return
-                self.open_import_dialog_for_files(files)
+                # the same path as Open Project: the dialog in a worker thread, "Choosing files…" on the Import button
+                self._close_action_modal()
+                self._ask_then(ask_import_files, self._after_import_files, "Choosing files…", waiting=self._set_import_waiting)
             else:
                 self._action_modal.clear()
                 self._action_modal.visible = False
@@ -712,7 +750,7 @@ class KabalApp:
 
     def _trigger_import_folder(self) -> None:
         """Handle Import Folder action."""
-        if self.busy.is_busy:
+        if self._notify_busy("Import Folder"):
             return
         try:
             if not can_use_native_dialogs():
@@ -725,18 +763,8 @@ class KabalApp:
                 return
 
             if can_use_native_dialogs():
-                files = ask_import_folder()
-                if files is None:
-                    # Cancelled by user
-                    self._close_action_modal()
-                    return
-                if len(files) == 0:
-                    self._close_action_modal()
-                    self.notify_warning(
-                        "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml) found in selected folder."
-                    )
-                    return
-                self.open_import_dialog_for_files(files)
+                self._close_action_modal()
+                self._ask_then(ask_import_folder, self._after_import_folder, "Choosing folder…", waiting=self._set_import_waiting)
             else:
                 self._action_modal.clear()
                 self._action_modal.visible = False
@@ -1440,7 +1468,7 @@ class KabalApp:
 
     def _trigger_unified_import(self) -> None:
         """Handle single Import button: dialog to select files or folder."""
-        if self.busy.is_busy:
+        if self._notify_busy("Import data"):
             return
         logger.info("Import clicked")
         if not self.db:
@@ -2575,11 +2603,7 @@ class KabalApp:
 
         def handle_project_menu(event: Any) -> None:
             action = getattr(event, "new", None) or str(event)
-            if self.busy.is_busy:
-                # never a silent no-op: the click was received, say why nothing happens
-                label = self.busy.current_label or "a task"
-                logger.info("Project menu '%s' ignored: busy with '%s'", action, label)
-                self.notify_info(f"Kabal is busy ({label.rstrip('…')}). Try “{action}” again when it is done.")
+            if self._notify_busy(action):  # never a silent no-op: the click was received, say why nothing happens
                 return
             if action == "New Project":
                 self.create_new_project()
@@ -2609,7 +2633,8 @@ class KabalApp:
             width=120,
             css_classes=["kabal-btn-primary"],
         )
-        import_btn.on_click(lambda _e: not self.busy.is_busy and self._trigger_unified_import())
+        import_btn.on_click(lambda _e: self._trigger_unified_import())  # a busy click is answered there, never dropped
+        self._import_btn = import_btn
 
         header_row = pn.Row(
             self.mode_switch,

@@ -200,3 +200,112 @@ def test_the_lock_message_names_the_process() -> None:
     )
     assert locked_message(RuntimeError("database is locked")) == LOCKED_MESSAGE
     assert locked_message(RuntimeError("syntax error")) is None
+
+
+# --------------------------------------------------------------------------- round 6: New Project, Save Copy and Import on the same path
+
+
+def test_new_project_and_save_copy_open_their_dialog_every_time_and_show_the_waiting_label(
+    two_projects: tuple[Path, Path],
+) -> None:
+    alpha, _beta = two_projects
+    app = _app(alpha)
+    seen: list[tuple[str, bool]] = []
+
+    def ask_none():
+        seen.append((app._project_menu.name, app._project_menu.disabled))  # what the button shows while the dialog is open
+
+    try:
+        with patch("kabal.ui.app.can_use_native_dialogs", return_value=True), patch(
+            "kabal.ui.app.ask_new_project_file", side_effect=ask_none
+        ) as ask_new, patch("kabal.ui.app.ask_save_project_copy", side_effect=ask_none) as ask_copy:
+            for _ in range(10):  # cancel ten times: the same menu item every time
+                _click(app, "New Project")
+            for _ in range(10):
+                _click(app, "Save Copy...")
+        assert ask_new.call_count == 10 and ask_copy.call_count == 10
+        assert seen[:10] == [("Creating…", True)] * 10 and seen[10:] == [("Saving…", True)] * 10
+        assert app._project_menu.name == "Project ▾" and not app._project_menu.disabled
+    finally:
+        app.db.close()
+
+
+def test_new_project_and_save_copy_complete_after_the_dialog(two_projects: tuple[Path, Path], tmp_path: Path) -> None:
+    alpha, _beta = two_projects
+    app = _app(alpha)
+    try:
+        copy = tmp_path / "copy.batdb"
+        with patch("kabal.ui.app.can_use_native_dialogs", return_value=True), patch(
+            "kabal.ui.app.ask_save_project_copy", return_value=copy
+        ):
+            _click(app, "Save Copy...")
+        assert copy.is_file()
+        new = tmp_path / "fresh.batdb"
+        with patch("kabal.ui.app.can_use_native_dialogs", return_value=True), patch(
+            "kabal.ui.app.ask_new_project_file", return_value=new
+        ):
+            _click(app, "New Project")
+        assert app.active_project_path == new.resolve() and new.is_file()
+    finally:
+        app.db.close()
+
+
+def test_import_files_and_folder_open_their_dialog_every_time_with_the_label_on_the_import_button(
+    two_projects: tuple[Path, Path], tmp_path: Path
+) -> None:
+    alpha, _beta = two_projects
+    app = _app(alpha)
+    told = _Told(app)
+    labels: list[tuple[str, bool]] = []
+    opened: list[list[Path]] = []
+    app.open_import_dialog_for_files = lambda files: opened.append(list(files))
+    f = tmp_path / "a.mpt"
+    f.write_text("x")
+
+    def ask_files():
+        labels.append((app._import_btn.name, app._import_btn.disabled))
+        return []
+
+    def ask_folder():
+        labels.append((app._import_btn.name, app._import_btn.disabled))
+
+    try:
+        with patch("kabal.ui.app.can_use_native_dialogs", return_value=True), patch(
+            "kabal.ui.app.ask_import_files", side_effect=ask_files
+        ) as af, patch("kabal.ui.app.ask_import_folder", side_effect=ask_folder) as ad:
+            for _ in range(5):  # Import data → Import Files… (cancelled), five times in a row
+                app._import_btn.clicks += 1
+                app._trigger_import_files()
+            for _ in range(5):
+                app._import_btn.clicks += 1
+                app._trigger_import_folder()
+        assert af.call_count == 5 and ad.call_count == 5
+        assert labels == [("Choosing files…", True)] * 5 + [("Choosing folder…", True)] * 5
+        assert app._import_btn.name == "Import data" and not app._import_btn.disabled
+        assert told.levels("warning").count("No files selected.") == 5  # never silent
+        with patch("kabal.ui.app.can_use_native_dialogs", return_value=True), patch(
+            "kabal.ui.app.ask_import_files", return_value=[f]
+        ):
+            app._trigger_import_files()
+        assert opened == [[f]]
+    finally:
+        app.db.close()
+
+
+def test_import_while_busy_says_why_instead_of_doing_nothing(two_projects: tuple[Path, Path]) -> None:
+    alpha, _beta = two_projects
+    app = _app(alpha)
+    told = _Told(app)
+    try:
+        with app.busy._lock:
+            app.busy._is_busy, app.busy._current_label = True, "Fitting plot…"
+        with patch("kabal.ui.app.can_use_native_dialogs", return_value=True), patch("kabal.ui.app.ask_import_files") as af:
+            app._import_btn.clicks += 1
+            app._trigger_import_files()
+            _click(app, "New Project")
+        assert af.call_count == 0
+        assert len([m for m in told.levels("info") if "busy" in m and "Fitting plot" in m]) == 3, told.calls
+    finally:
+        with app.busy._lock:
+            app.busy._is_busy, app.busy._current_label = False, ""
+        app.db.close()
