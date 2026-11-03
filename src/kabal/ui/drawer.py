@@ -42,7 +42,8 @@ SHEET_CSS = f"""
 """
 HEADER_CSS = """
 :host { position: sticky !important; top: -16px; z-index: 2; background: #ffffff; margin: -16px -16px 8px -16px !important;
-        padding: 16px 16px 8px 16px !important; border-bottom: 1px solid #e3e1dc; box-sizing: border-box; width: auto !important; }
+        padding: 16px 16px 8px 16px !important; border-bottom: 1px solid #e3e1dc; box-sizing: border-box;
+        width: calc(100% + 32px) !important; max-width: none !important; }
 """
 CLOSE_CSS = """
 .bk-btn { font-size: 18px !important; line-height: 1 !important; padding: 4px 8px !important; border: none !important;
@@ -109,9 +110,12 @@ class Drawer:
         self.close_btn.on_click(lambda _e: self.close())
         header = pn.Row(
             self.title, self.close_btn, sizing_mode="stretch_width", css_classes=["kabal-drawer-header"], stylesheets=[HEADER_CSS],
-            styles={"align-items": "center", "flex-wrap": "nowrap"},
+            styles={"align-items": "center", "flex-wrap": "nowrap", "flex": "0 0 auto"},
         )  # fmt: skip
-        self.body = pn.Column(body, sizing_mode="stretch_width", margin=0, css_classes=["kabal-drawer-body"])
+        # never shrunk or capped (Panel layouts default to max-height: 100%) to the sheet height: the sheet scrolls the whole body
+        self.body = pn.Column(
+            body, sizing_mode="stretch_width", margin=0, css_classes=["kabal-drawer-body"], styles={"flex": "0 0 auto", "max-height": "none"}
+        )
         self.sheet = pn.Column(
             header, self.body, margin=0, css_classes=["kabal-drawer-sheet", f"kabal-drawer-sheet-{key}"], stylesheets=[SHEET_CSS]
         )

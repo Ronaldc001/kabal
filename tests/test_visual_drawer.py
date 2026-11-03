@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page
 
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.database import ProjectDatabase
 from tests import test_visual_xrd_ux as ux
 from tests import visual_wait
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
@@ -32,9 +34,23 @@ EXP_SHEET = ".kabal-drawer-sheet-edit-experiment"
 LIB_SHEET = ".kabal-drawer-sheet-library-action"
 
 
+def _project(tmp_path: Path) -> Path:
+    """The UX project; AAA1's batch and cell ID are read from the file name and not confirmed (amber), so the form shows its
+    ✓ Confirm buttons and "Confirm all suggestions"."""
+    path = ux._ux_project(tmp_path)
+    db = ProjectDatabase.open(path)
+    try:
+        CatalogManager(db).update_experiment(
+            "EXP-0001", batch_source="filename", batch_confirmed=False, cell_id_source="filename", cell_id_confirmed=False
+        )
+    finally:
+        db.close()
+    return path
+
+
 @pytest.fixture()
 def drawer_server(tmp_path: Path) -> Generator[str, None, None]:
-    srv, url = _serve(ux._ux_project(tmp_path))
+    srv, url = _serve(_project(tmp_path))
     try:
         yield url
     finally:
@@ -104,6 +120,25 @@ def test_visual_edit_experiment_drawer_overlays_without_resizing_any_plot(page: 
     layer = page.locator(".kabal-drawer-edit-experiment").first.evaluate("e => getComputedStyle(e).position")
     assert layer == "fixed", layer
     assert "Edit Experiment Info" in _deep_text(page, EXP_SHEET)
+    # the form (round 5 polish): one "Confirm all" at the top, small outline ✓ Confirm buttons, headings, help under each field
+    confirm_all = page.locator(f"{EXP_SHEET} .kabal-confirm-all button").first
+    assert confirm_all.is_visible() and "Confirm all suggestions" in confirm_all.inner_text()
+    form = page.locator(f"{EXP_SHEET} .kabal-section-header").first.evaluate(
+        "e => { const s = getComputedStyle(e); return {size: s.fontSize, weight: s.fontWeight, color: s.color, border: s.borderBottomWidth}; }"
+    )
+    assert form == {"size": "15px", "weight": "700", "color": "rgb(31, 58, 95)", "border": "1px"}, form
+    help_text = page.locator(f"{EXP_SHEET} .kabal-field-subtext").first.evaluate(
+        "e => ({size: getComputedStyle(e).fontSize, color: getComputedStyle(e).color})"
+    )
+    assert help_text == {"size": "12px", "color": "rgb(91, 94, 100)"}, help_text
+    confirm = page.locator(f"{EXP_SHEET} button:text-is('✓ Confirm')").first
+    cb = confirm.evaluate("e => ({h: e.getBoundingClientRect().height, bg: getComputedStyle(e).backgroundColor})")
+    assert cb["h"] <= 28.5 and cb["bg"] == "rgb(255, 255, 255)", cb
+    scrolled = page.locator(EXP_SHEET).first.evaluate("e => { e.scrollTop = 420; return e.scrollTop; }")
+    assert scrolled == 420, scrolled  # the drawer scrolls the whole form (no inner scroll box)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(ARTIFACTS / "drawer_experiment_open_scrolled_1280.png"))
+    assert _plot_boxes(page) == before  # scrolling the drawer moves nothing under it
     page.locator(f"{EXP_SHEET} .kabal-drawer-close button").first.click()
     _wait_closed(page, EXP_SHEET)
     _settle(page)

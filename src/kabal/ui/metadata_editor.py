@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import html
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import panel as pn
@@ -376,6 +377,87 @@ div#pn-Modal > .pn-modal-content {
 """
 
 
+#: The form is drawn inside Panel's shadow roots, where the page-level rules above do not reach; :func:`polish_form` attaches these
+#: per-component stylesheets instead (docs/ui_style.md: 8 px grid, muted 12 px help, accent headings, amber = from the file name).
+FORM_HEADING_CSS = """
+.kabal-section-header { font-size: 15px; font-weight: 700; color: #1f3a5f; line-height: 1.3; letter-spacing: 0;
+  margin: 16px 0 0 0; padding: 0 0 4px 0; border-bottom: 1px solid #e3e1dc; text-transform: none; }
+"""
+FORM_HELP_CSS = """
+.kabal-field-subtext { font-size: 12px; line-height: 1.35; color: #5b5e64; font-weight: 400; margin: 0; }
+.kabal-field-subtext-amber { color: #7c4a03; }
+.kabal-field-subtext-red { color: #b91c1c; }
+.kabal-field-subtext-normal { color: #5b5e64; }
+"""
+FORM_TITLE_CSS = ".kabal-page-title { font-size: 12px; color: #5b5e64; margin: 0; } .kabal-page-title code { font-size: 12px; }"
+FIELD_BOX_CSS = """
+:host(.kabal-field-container) { border: 1px solid #e3e1dc; border-radius: 6px; background: #ffffff; padding: 0 0 8px 0;
+  box-sizing: border-box; }
+:host(.kabal-field-amber) { border-color: #d9a441; background: #fffbeb; }
+:host(.kabal-field-red) { border-color: #dc2626; background: #fef2f2; }
+"""
+#: a field's ✓ Confirm: small (S, 28 px) and outlined, so the value, not the button, draws the eye
+CONFIRM_CSS = """
+.bk-btn { height: 28px !important; min-height: 28px !important; padding: 0 8px !important; font-size: 12px !important;
+  font-weight: 500 !important; background: #ffffff !important; color: #7c4a03 !important; border: 1px solid #8a8f98 !important;
+  border-radius: 6px !important; box-shadow: none !important; }
+.bk-btn:hover { background: #fef3c7 !important; }
+"""
+CONFIRM_ALL_CSS = """
+.bk-btn { height: 32px !important; padding: 0 12px !important; font-size: 13px !important; font-weight: 600 !important;
+  background: #fef3c7 !important; color: #7c4a03 !important; border: 1px solid #d9a441 !important; border-radius: 6px !important;
+  box-shadow: none !important; }
+.bk-btn:hover { background: #fde68a !important; }
+"""
+CONFIRM_LABEL = "✓ Confirm"
+
+
+def polish_form(
+    elements: list[Any], confirm_all: pn.widgets.Button, on_confirm_all: Callable[[list[pn.widgets.Button]], None]
+) -> list[pn.widgets.Button]:
+    """Style the built form and wire "Confirm all": group names become section headings, help texts sit small and muted directly
+    under their own field (inside its box), each field's ✓ Confirm becomes a small outline button. ``confirm_all`` is shown when more
+    than one field waits for a confirmation. Returns the pending ✓ Confirm buttons."""
+    pending: list[pn.widgets.Button] = []
+    seen: set[int] = set()
+    for el in elements:
+        for obj in el.select() if hasattr(el, "select") else [el]:
+            if id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            if isinstance(obj, pn.pane.HTML):
+                text = str(obj.object or "")
+                if "kabal-section-header" in text:
+                    obj.stylesheets = [*obj.stylesheets, FORM_HEADING_CSS]
+                    obj.margin = (0, 10, 8, 10)
+                    obj.sizing_mode = "stretch_width"
+                elif "kabal-page-title" in text:
+                    obj.stylesheets = [*obj.stylesheets, FORM_TITLE_CSS]
+                    obj.margin = (0, 10, 8, 10)
+                elif "kabal-field-subtext" in text:
+                    obj.stylesheets = [*obj.stylesheets, FORM_HELP_CSS]
+                    obj.margin = (0, 10, 0, 10)  # directly under its field
+            elif isinstance(obj, pn.Column) and "kabal-field-container" in (obj.css_classes or []):
+                obj.stylesheets = [*obj.stylesheets, FIELD_BOX_CSS]
+                obj.margin = (0, 0, 8, 0)
+                for child in obj.objects:  # a help pane that is empty now (filled later) gets the style too
+                    if isinstance(child, pn.pane.HTML) and "kabal-section-header" not in str(child.object or ""):
+                        child.stylesheets = [*child.stylesheets, FORM_HELP_CSS]
+                        child.margin = (0, 10, 0, 10)
+            elif isinstance(obj, pn.widgets.Button) and obj.name == CONFIRM_LABEL:
+                obj.button_type = "default"
+                obj.button_style = "outline"
+                obj.width = 84
+                obj.stylesheets = [*obj.stylesheets, CONFIRM_CSS]
+                obj.margin = (26, 10, 0, 0)  # level with the input box (its label sits above)
+                if obj.visible and not obj.disabled:
+                    pending.append(obj)
+    confirm_all.visible = len(pending) > 1
+    confirm_all.name = f"✓ Confirm all suggestions ({len(pending)})"
+    confirm_all.on_click(lambda _e: on_confirm_all(list(pending)))
+    return pending
+
+
 class MetadataEditor(param.Parameterized):
     """Panel component for inspecting and editing experiment-level and file metadata."""
 
@@ -392,15 +474,11 @@ class MetadataEditor(param.Parameterized):
 
     def __init__(self, catalog: CatalogManager | None = None, **params: Any) -> None:
         super().__init__(catalog=catalog, **params)
+        # no scroll or padding of its own: it lives in the Edit Experiment Info drawer, which scrolls and pads (ui/drawer.py)
         self._panel = pn.Column(
-            scroll=True,
             sizing_mode="stretch_width",
-            styles={
-                "overflow-y": "auto",
-                "overflow-x": "hidden",
-                "padding": "16px 20px",
-                "box-sizing": "border-box",
-            },
+            margin=0,
+            styles={"box-sizing": "border-box", "max-height": "none"},
         )
         if not self.selected_id and self.catalog:
             exps = self.catalog.search_experiments()
@@ -433,11 +511,15 @@ class MetadataEditor(param.Parameterized):
 
     def _show_toast(self, message: str = "Saved ✓") -> None:
         """Display an auto-dismissing toast notification (3-4 s)."""
+        if getattr(self, "_bulk_confirm", False):
+            return  # "Confirm all" shows one toast at the end
         if getattr(pn.state, "notifications", None) is not None:
             pn.state.notifications.success(message, duration=3500)
 
     def refresh(self) -> None:
         """Re-render the editor based on current selection."""
+        if getattr(self, "_bulk_confirm", False):
+            return  # "Confirm all" redraws once at the end
         self._panel.clear()
 
         if not self.catalog:
@@ -1633,9 +1715,11 @@ class MetadataEditor(param.Parameterized):
             margin=(20, 0, 20, 0),
         )
 
-        # Assemble full form (single-column layout)
+        # Assemble full form (single-column layout); one "Confirm all" at the top when more than one field is amber
+        confirm_all = self._confirm_all_button()
         elements: list[pn.viewable.Viewable] = [
             page_title,
+            confirm_all,
             name_input,
             *conflict_elements,
             sec_ident_header,
@@ -1650,7 +1734,40 @@ class MetadataEditor(param.Parameterized):
             danger_card,
         ]
 
+        polish_form(elements, confirm_all, self._confirm_all)
         self._panel.extend(elements)
+
+    def _confirm_all_button(self) -> pn.widgets.Button:
+        btn = pn.widgets.Button(
+            name="✓ Confirm all suggestions", button_type="default", button_style="outline", height=32, margin=(0, 10, 8, 10),
+            visible=False, css_classes=["kabal-confirm-all"], stylesheets=[CONFIRM_ALL_CSS],
+        )  # fmt: skip
+        btn.description = "Confirm every value read from the file name (the amber fields) as it is shown"
+        return btn
+
+    def _confirm_all(self, buttons: list[pn.widgets.Button]) -> None:
+        """Confirm every amber field at once: each field's own ✓ Confirm runs, the form is redrawn and the views told once."""
+        callback = self.on_change_callback
+        self._bulk_confirm = True
+        n = 0
+        try:
+            self.on_change_callback = None
+            for b in buttons:
+                if b.visible and not b.disabled:
+                    b.clicks += 1  # runs that field's confirm handler
+                    n += 1
+        except Exception:
+            logger.exception("Confirm all suggestions failed after %d field(s)", n)
+            if getattr(pn.state, "notifications", None) is not None:
+                pn.state.notifications.error(f"Confirm all stopped after {n} field(s); see the log.", duration=6000)
+        finally:
+            self._bulk_confirm = False
+            self.on_change_callback = callback
+        logger.info("Confirmed %d suggestion(s) of %s", n, self.selected_id)
+        self.refresh()
+        self._show_toast(f"{n} suggestion{'s' if n != 1 else ''} confirmed ✓")
+        if callback:
+            callback()
 
     def _make_subtext(self, status: str, text: str) -> pn.pane.HTML:
         """Create small sub-label status text underneath input."""

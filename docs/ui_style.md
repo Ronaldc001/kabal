@@ -116,3 +116,13 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   checked by bounding boxes in `tests/test_visual_drawer.py`).
 * Header: the title (16 px, 700, accent) and a ✕ (tooltip "Close (Esc)"). It closes with ✕, Esc or a click on the backdrop. One drawer at a time.
 * Fixed side columns that only collapse vertically (the Compare controls card, the XRD workspace's Scan properties) stay where they are: they do not change a plot's width.
+
+## Edit forms (round 5)
+
+* **Group names are section headings**, not field labels: 15 px, 700, accent, a 1 px hairline under them, 16 px above (`metadata_editor.FORM_HEADING_CSS`).
+* Every field sits in its own box (1 px `#e3e1dc`, radius 6, amber fill and border while its value comes from the file name). Its **help text is
+  inside that box, directly under the input**: 12 px, muted `#5b5e64` (amber help `#7c4a03`), no space above, so it never reads as the label of the next field.
+* A field's **✓ Confirm** is a small outline button (S, 28 px, white with the `#8a8f98` border, amber text), level with the input box.
+* When more than one field waits for a confirmation, **one "✓ Confirm all suggestions (N)"** sits at the top of the form (amber fill); it confirms
+  every amber field as shown and redraws once.
+* The page-level CSS does not reach inside Panel's shadow roots: form styles are attached per component (`metadata_editor.polish_form`).
