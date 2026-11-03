@@ -122,11 +122,14 @@ What ran during the round (targeted runs, all passing at the time of each commit
   `test_xrd_ux2`, `test_xrd_plots`; `uv run ruff check` clean.
 * visual: `test_visual_xrd_smoothing` (3), `test_visual_open_project` (1), `test_visual_xrd_card` (5, both widths), the chips test of `test_visual_xrd_ux2`.
 
-## Open questions
-1. **Library "Actions ▾ → Scan state"** (bulk, several scans at once) is still there. "One place only" could mean removing it too; I kept it because it is the only
-   way to set many scans at once. Remove it?
-2. **A page that never connects** (19:42:55 above) shows nothing. Add a small banner "Not connected to Kabal: reload the page" when no websocket opens within a few
-   seconds?
-3. New Project, Save Copy and Import still open their dialogs on the server's main thread (they get the "in front" and "never two" fixes, not the "Opening…" label
-   and the free server). Move them to the same worker-thread path?
-4. A temporary file `locked.batdb` from the lock probe is left in `%TEMP%\tmp…` (outside the repository; deleting it needs your OK).
+## Open questions (answered in review round 5, 2026-11-03)
+1. **Library "Actions ▾ → Set state…"** (bulk, several scans at once): **kept**, as you decided. The chips remain the only *per-scan* place; the menu item is
+   the bulk path.
+2. **A page that never connects** (19:42:55 above) shows nothing. Recommendation: **yes**. If no websocket is open 5 s after the page loads, show the existing
+   disconnect banner with "Not connected to Kabal: reload the page" and its Reload button. It is one timer in the existing banner script and turns a silent dead
+   page into a visible one. Not implemented (not part of round 5); waiting for your go.
+3. New Project, Save Copy and Import still open their dialogs on the server's main thread. Recommendation: **yes, move them to the worker-thread path** of Open
+   Project, so all four show "…ing" on the button, stay disabled while their dialog is open and leave the server answering; one code path to maintain. Not
+   implemented (not part of round 5); waiting for your go.
+4. The temporary `locked.batdb` (`%TEMP%\tmpcfau0l4g\locked.batdb`, 12 288 bytes, the only file in that folder) was **deleted with your OK**, with its empty
+   folder.
