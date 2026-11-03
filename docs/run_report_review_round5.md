@@ -105,7 +105,79 @@ snapshot script was refused by the machine's PowerShell execution policy; from c
 Free memory stayed between 3.47 and 3.69 GB and no chromium or headless_shell process was left after any run. The 2 python processes were there before
 the first snapshot and after the last; in round 4 they were a running Kabal app. I did not check what they are this time.
 
+## Open questions (answered 2026-11-03, implemented in the follow-up below)
+1. Library drawer over the list: **non-modal** (no backdrop, the selection stays editable, "Applies to N selected" live). Edit Experiment Info stays modal.
+2. "Confirm all": **kept filled** as the single primary action; per-field Confirm stays outlined.
+
+# Follow-up (your answers): non-modal Library drawer, connection banner, dialogs on the worker path
+
+`9c0f46a` dialogs · `825ee36` banner · `ebec148` non-modal drawer · plus this update. None pushed.
+
+## A. Library bulk-action drawer is non-modal
+* `Drawer(..., modal=False)`: the layer is only the sheet's 420 px strip (`position: fixed` on the right, transparent), so nothing dims or covers the
+  page beside it; ✕ and Esc close it, a click on the page does not. Edit Experiment Info keeps the modal default (backdrop, click closes).
+* The header has a muted subtitle: **"Applies to N selected"**, recomputed on every Library tick while the drawer is open (the Set state note
+  "Applies to N XRD scans of the selection" too); unticking everything closes the drawer. The old "N selected items" line in the body is gone.
+* Tests: `test_library_actions.py` (non-modal; 1 → 2 → 1 selected while open, scan count 2; closes at 0), `test_drawer.py` (no backdrop CSS, subtitle,
+  Esc), browser `test_visual_drawer.py::test_visual_library_bulk_editor_is_a_non_modal_drawer_over_compare`: the layer measures 420 px at x = 860 with a
+  transparent background; with the drawer open BBB1 is ticked in the Library and the header goes from "Applies to 2 selected" to "Applies to 3
+  selected", then back to 2 on untick; a click at (600, 400) leaves it open; Esc closes it; the Compare plot boxes are identical before opening and
+  after closing (the ticks in between legitimately change the plot). Screenshots: `test-artifacts/drawer_library_batch_1280.png`,
+  `drawer_library_batch_3_selected_1280.png` (page not dimmed, three ticks, "Assign batch / Applies to 3 selected" in the drawer header).
+
+## B. "Confirm all" stays filled
+No code change; `docs/ui_style.md` now says it is the form's single filled (primary) action and the per-field ✓ Confirm stays outlined.
+
+## C. "Not connected to Kabal: reload the page"
+* A script in a pane only runs after the page has connected, so the watch is in the template's `<head>` (`ui/kabal.html`): it replaces `WebSocket` with
+  a **subclass** (so `WebSocket.OPEN` and the other static constants Bokeh reads stay intact) that records the first `open`; 5 s after load, if none
+  opened, a fixed banner (light DOM, `role="alert"`) says **"Not connected to Kabal: reload the page.** Your data is saved." with a Reload button. It
+  hides if a socket opens later. The existing banner for a connection *lost* later is unchanged.
+* Tests: `test_connection_banner.py` (the watch is in the preamble, subclass, 5000 ms, reload); browser `test_visual_connection_banner.py`: with a
+  `WebSocket` that never opens (installed before any page script), no banner at 3.5 s, the banner with its text and Reload button by 5–9 s,
+  `kabalWsOpened` false (`test-artifacts/noconnect_banner.png`: the white bar at the top, the rest of the page empty); a normal page has
+  `kabalWsOpened` true and no banner after 5.5 s.
+
+## D. New Project, Save Copy and Import on the Open Project path
+* `_ask_then` (dialog in a worker thread, result back on the session's loop, a second dialog refused, every error logged and shown) now serves all four:
+  New Project ("Creating…") and Save Copy ("Saving…") on the Project ▾ button; Import Files ("Choosing files…") and Import Folder ("Choosing
+  folder…") on the **Import data** button (the import chooser closes first). The button is disabled while the dialog is open.
+* "Nothing happens" protections: the Project menu already fires on the same item twice (`onlychanged=False`); the Import button is a plain button
+  (every click counts). A click while a task runs now **says why** everywhere (`_notify_busy`): before, the Import button and the Import Files /
+  Folder buttons dropped it silently. A cancelled Import Files says "No files selected." as before.
+* Tests: `test_open_project.py` (+4): New Project and Save Copy cancelled 10 times each, each call saw "Creating…" / "Saving…" with the button
+  disabled, back to "Project ▾" after; both complete after the dialog (copy file written, new project active); Import Files and Folder 5 times each
+  with "Choosing files…" / "Choosing folder…" on the Import button, 5 "No files selected.", chosen files reach the review dialog; while busy,
+  Import button, Import Files and New Project each give the busy message and no dialog. Browser `test_visual_project_dialogs.py`: New Project and Save
+  Copy twice in a row each reach the stub dialog with the label and a disabled button; while the first dialog is open a Library search is answered by
+  the server (the row disappears); Import data → Import Files… twice, "Choosing files…" disabled on the Import button
+  (`test-artifacts/import_choosing_files.png`).
+
+## E. Test runs (2026-11-03, at commit `ebec148`)
+**All green; no failures.** `uv run ruff check`: clean. 121 non-visual files (34 + 54 + 33).
+
+| Run | Files | Result | Time |
+|---|---|---|---|
+| non-visual chunk 1 (`test_a*`–`test_d*`) | 34 | 306 passed | 5:43 |
+| non-visual chunk 2 (`test_e*`–`test_r*`) | 54 | 512 passed, 11 skipped, 4 deselected | 6:04 |
+| non-visual chunk 3 (`test_s*`–`test_x*`) | 33 | 377 passed | 6:32 |
+| visual 1: drawer + connection_banner | 2 | 5 passed | 1:23 |
+| visual 2: project_dialogs + open_project | 2 | 4 passed | 1:04 |
+| visual 3: xrd_ux2 + step7_screens (use the Library drawer) | 2 | 12 passed | 4:03 |
+| visual 4: smoke (drives the import dialog) | 1 | 29 passed | 6:25 |
+
+```
+19:40:54 before non-visual chunk 1  free 3.15 GB  python 2  chromium 0  headless_shell 0
+19:46:40 after  non-visual chunk 1  free 4.4 GB   python 2  chromium 0  headless_shell 0
+19:52:48 after  non-visual chunk 2  free 3.49 GB  python 2  chromium 0  headless_shell 0
+19:59:25 after  non-visual chunk 3  free 3.75 GB  python 2  chromium 0  headless_shell 0
+20:01:09 after  visual group 1      free 3.82 GB  python 2  chromium 0  headless_shell 0
+20:02:17 after  visual group 2      free 3.93 GB  python 2  chromium 0  headless_shell 0
+20:06:30 after  visual group 3      free 2.64 GB  python 2  chromium 0  headless_shell 0
+20:13:01 after  visual group 4      free 2.85 GB  python 2  chromium 0  headless_shell 0
+```
+No chromium or headless_shell process was left after any run. Free memory stayed between 2.64 and 4.4 GB, above the 2 GB stop threshold; the drop
+after visual group 3 did not grow in group 4. The 2 python processes were present before and after (not identified this time).
+
 ## Open questions
-1. While a Library drawer is open, its backdrop covers the Library list, so the selection cannot be changed without closing it first (Esc). The drawer
-   says how many items it applies to. Acceptable, or should the Library stay clickable (a drawer without backdrop for that case)?
-2. "Confirm all suggestions" uses an amber fill so it reads as part of the amber state; the per-field Confirm is outline. If you prefer it outline too, it is one stylesheet.
+None new. The real native dialogs (tkinter in a subprocess) were not opened in these tests; they are stubbed, as in round 4.
