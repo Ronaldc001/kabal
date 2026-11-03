@@ -15,7 +15,54 @@
     height: 100vh;
     overflow: hidden;
   }
+  #kabal-noconnect-banner {
+    display: none; position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 9999999; box-sizing: border-box;
+    padding: 0 24px; align-items: center; justify-content: space-between; background: #ffffff;
+    border-bottom: 1px solid #dcdad5; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); font-size: 14px; color: #1c1d1f;
+  }
+  #kabal-noconnect-banner button {
+    background: #1f3a5f; color: #ffffff; border: none; border-radius: 6px; padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
 </style>
+<script>
+  /* A page whose websocket never opens used to show nothing at all (review round 4): every click went nowhere. This runs before
+     Panel connects: it notes when a websocket opens and, if none has 5 s after load, shows "Not connected to Kabal: reload the page".
+     A subclass, not a wrapper function, so WebSocket.OPEN and the other static constants Bokeh reads stay intact. */
+  (function () {
+    var Orig = window.WebSocket;
+    if (!Orig || Orig._kabalConnectWatch) return;
+    window.kabalWsOpened = false;
+    class KabalWS extends Orig {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('open', function () { window.kabalWsOpened = true; hideNoConnect(); });
+      }
+    }
+    KabalWS._kabalConnectWatch = true;
+    window.WebSocket = KabalWS;
+    function hideNoConnect() {
+      var b = document.getElementById('kabal-noconnect-banner');
+      if (b) b.style.display = 'none';
+    }
+    function showNoConnect() {
+      if (window.kabalWsOpened || !document.body) return;
+      var b = document.getElementById('kabal-noconnect-banner');
+      if (!b) {
+        b = document.createElement('div');
+        b.id = 'kabal-noconnect-banner';
+        b.setAttribute('role', 'alert');
+        b.innerHTML = '<span><strong>Not connected to Kabal: reload the page.</strong> Your data is saved.</span>' +
+                      '<button type="button" id="kabal-noconnect-reload">Reload</button>';
+        document.body.appendChild(b);
+        document.getElementById('kabal-noconnect-reload').addEventListener('click', function () { window.location.reload(); });
+      }
+      b.style.display = 'flex';
+      if (window.console) console.warn('Kabal: no websocket connection 5 s after the page loaded');
+    }
+    window.kabalNoConnectDelayMs = window.kabalNoConnectDelayMs || 5000;
+    setTimeout(showNoConnect, window.kabalNoConnectDelayMs);
+  })();
+</script>
 {% endblock %}
 
 {% block contents %}
