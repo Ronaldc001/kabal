@@ -63,7 +63,7 @@ from kabal.core.analysis.profiles import (
     ProfileTraceData,
     parse_cycle_spec,
 )
-from kabal.core.analysis.rate import step_options
+from kabal.core.analysis.rate import match_basis, step_options
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
 from kabal.core.plotspec import POTENTIAL_KINDS, XRD_KINDS, PlotSpec
@@ -81,6 +81,7 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     experiment_references,
     prepare_cycling_data,
+    rate_steps_for,
 )
 from kabal.ui.dqdv_settings import DqdvSettings
 from kabal.ui.eis_labels import absolute_spectrum_start_times, experiment_eis_labels
@@ -1111,6 +1112,7 @@ class CompareView:
         )
         self._cycling = c
         c.current.color_allowed = False  # Compare colours by experiment; Colour by Current is an Experiment-view option
+        c.current.match_row.visible = True  # Match by: C-rate | Current (Compare only)
         o = EisOptions(
             self,
             lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label),
@@ -1747,10 +1749,12 @@ class CompareView:
         self._label_map = data.label_map
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
-        # Phase 12b: the Current chips list the union of the rate steps of the selected experiments (those with two or more steps)
+        # Phase 12b: the Current chips list the union of the rate steps of the selected experiments (those with two or more steps),
+        # matched by C-rate when every cell has 1C (and the user did not ask for current), else by current
         series = [st for st in data.rate_steps.values() if len(st) >= 2]
-        options = step_options(series) if series else []
-        _safe_execute(lambda: self._cycling.set_rate_options(options))
+        basis = match_basis(series, self.rate_match_by)
+        options = step_options(series, match=basis) if series else []
+        _safe_execute(lambda: self._cycling.set_rate_options(options, basis=basis))
         return data.comparison_info, data.profile_traces, data.dqdv_traces, data.datasets_summary, data.excluded_names
 
     def _cycling_inputs(self) -> CyclingInputs:
@@ -1769,9 +1773,23 @@ class CompareView:
             reference_cycle=self.retention_ref_cycle,
             retention_basis=self.retention_basis,
             rate_keys=tuple(self.rate_selected_keys),
-            rate_cycles_per_step=self.rate_cycles_per_step,
-            rate_pick=self.rate_pick,
+            rate_match_by=self._rate_basis(),
+            cycle_mode={"All": "all", "First": "first", "Last": "last", "One": "one", "Pick...": "pick"}.get(self.cycle_mode, "all"),
+            cycle_one=int(self.current_single_cycle),
+            cycle_pick=self.pick_cycle_spec,
         )
+
+    def _rate_basis(self) -> str:
+        """How the Current chips match steps across the selected cells (``c_rate`` when asked and every cell has 1C, else ``current``)."""
+        if not self.catalog:
+            return "current"
+        series = []
+        for eid in self.selected_experiment_ids:
+            exp = self.catalog.get_experiment(eid)
+            steps = rate_steps_for(self.catalog, eid, exp, self._get_timeseries(eid)) if exp else []
+            if len(steps) >= 2:
+                series.append(steps)
+        return match_basis(series, self.rate_match_by)
 
     def _cycling_display(self) -> CyclingDisplay:
         """The display options of the cycling figures."""

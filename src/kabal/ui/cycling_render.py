@@ -29,10 +29,11 @@ from kabal.core.analysis.profiles import ProfileTraceData, parse_cycle_spec, pre
 from kabal.core.analysis.rate import (
     RateSelection,
     RateStep,
-    combine_cycle_filters,
+    cycles_in,
     detect_rate_steps,
     selected_steps,
     selection_cycles,
+    step_cycles,
     steps_to_blocks,
 )
 from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
@@ -68,15 +69,19 @@ class CyclingInputs:
     #: What to prepare: "profile", "dqdv", "summary" (cycle summary for capacity & CE and retention). A single dashboard
     #: panel asks for the one part it plots; the Compare view prepares all three.
     parts: tuple[str, ...] = ("profile", "dqdv", "summary")
-    #: Phase 12b, the Current section: chosen rate steps (``step_key``; empty = all), cycles per step (all / first / last / pick) and
-    #: the positions for pick. It narrows every cycling kind per experiment (intersection with ``cycle_filter``).
+    #: Phase 12b: the chosen rate steps (``step_key``; empty = all) and the basis the keys match on (``c_rate`` / ``current``). The
+    #: Cycles control as typed (spec enumeration all / first / last / one / pick, the n of One, the Pick text): for a rate series it
+    #: applies within each selected step, otherwise First / Last are each experiment's own first / last cycle. Profiles and dQ/dV
+    #: follow it; capacity, CE and retention show every cycle of the selected steps.
     rate_keys: tuple[str, ...] = ()
-    rate_cycles_per_step: str = "all"
-    rate_pick: str = ""
+    rate_match_by: str = "current"
+    cycle_mode: str = "all"
+    cycle_one: int = 1
+    cycle_pick: str = ""
 
     @property
     def rate_selection(self) -> RateSelection:
-        return RateSelection(self.rate_keys, self.rate_cycles_per_step, self.rate_pick)
+        return RateSelection(self.rate_keys, self.cycle_mode, self.cycle_pick, one=self.cycle_one)
 
 
 @dataclass(frozen=True)
@@ -174,13 +179,18 @@ def rate_blocks_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, 
 
 
 def apply_rate_selection(
-    steps: list[RateStep], sel: RateSelection, cycle_filter: list[int] | None
-) -> tuple[list[int] | None, list[RateStep]]:
-    """(cycle filter, steps shown) of one experiment under the Current selection: the selection's cycles intersected with the Cycles
-    control, and the steps it keeps (all steps when the experiment has fewer than two)."""
-    if len(steps) < 2:
-        return cycle_filter, steps
-    return combine_cycle_filters(cycle_filter, selection_cycles(steps, sel)), selected_steps(steps, sel.keys)
+    steps: list[RateStep], sel: RateSelection, cycle_filter: list[int] | None, all_cycles: list[int] | None = None
+) -> tuple[list[int] | None, list[int] | None, list[RateStep]]:
+    """(profile / dQ/dV cycles, capacity cycles, steps shown) of one experiment.
+
+    A rate series (two or more steps): the Cycles control within each selected step, every cycle of the selected steps for the
+    capacity plots. Otherwise the global ``cycle_filter``, except First / Last which are this experiment's own first / last cycle
+    (``all_cycles``); the capacity plots are never thinned (None)."""
+    if len(steps) >= 2:
+        return selection_cycles(steps, sel), step_cycles(steps, sel.keys), selected_steps(steps, sel.keys)
+    if sel.cycle_mode in ("first", "last") and all_cycles:
+        return cycles_in(sorted(all_cycles), sel.cycle_mode), None, steps
+    return cycle_filter, None, steps
 
 
 def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> tuple[int, int]:
@@ -198,7 +208,8 @@ def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> t
 
 
 def resolve_cycle_filter(mode: str, one: int, pick: str, max_cycle: int) -> tuple[int, ...] | None:
-    """The cycle filter of the shared controls: ``mode`` is the spec enumeration (all / one / pick); None = every cycle."""
+    """The cycle filter of the shared controls: ``mode`` is the spec enumeration (all / first / last / one / pick); None = every cycle
+    (First / Last are resolved per experiment by :func:`apply_rate_selection`)."""
     if mode == "one":
         return (one,)
     if mode == "pick":
@@ -239,7 +250,7 @@ def compare_uirevision(
     exp_key = ",".join(sorted(experiment_ids))
     cycle_key = f"{cycle_mode_view}:{one}:{pick}"
     uirevision = f"{exp_key}|{cycle_key}|{direction_view}|{capacity_mode}"
-    cycle_label = str(one) if cycle_mode_view == "One" else (pick if cycle_mode_view == "Pick..." else None)
+    cycle_label = str(one) if cycle_mode_view == "One" else (pick if cycle_mode_view == "Pick..." else (cycle_mode_view.lower() if cycle_mode_view in ("First", "Last") else None))
     return uirevision, cycle_label
 
 
@@ -310,7 +321,9 @@ def prepare_cycling_data(
         # Phase 12b: the Current selection narrows this experiment's cycles (and its rate blocks) before anything is prepared
         all_steps = rate_steps_for(catalog, exp_id, exp, df)
         out.rate_steps[exp_id] = all_steps
-        exp_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles)
+        cyc_col = df[CYCLE_COL].dropna() if CYCLE_COL in df.columns else None
+        own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
+        exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
 
         # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A change that adds or removes
         # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
@@ -320,12 +333,13 @@ def prepare_cycling_data(
             tuple(exp_cycles) if exp_cycles is not None else None, step_types, ref_m, inputs.delta_v_mV,
             inputs.smoothing_window_mV, inputs.savgol_order, inputs.show_peaks, inputs.peak_prominence, inputs.max_peaks,
             inputs.reference_cycle, inputs.retention_basis, first_dir, inputs.parts,
-            tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity) for st in shown_steps),
+            tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in shown_steps),
+            tuple(capacity_cycles) if capacity_cycles is not None else None,
         )  # fmt: skip
 
         def _build_bundle(
             df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir,
-            selected_cycles=exp_cycles, all_steps=all_steps, shown_steps=shown_steps,
+            selected_cycles=exp_cycles, all_steps=all_steps, shown_steps=shown_steps, capacity_cycles=capacity_cycles,
         ) -> dict[str, Any]:
             p_traces: list[ProfileTraceData] = []
             dq_traces: list[DQDVTraceData] = []
@@ -376,8 +390,8 @@ def prepare_cycling_data(
                     reference_cycle=inputs.reference_cycle,
                     retention_basis=inputs.retention_basis,
                 )
-                if selected_cycles is not None and len(all_steps) >= 2:
-                    keep = set(selected_cycles)
+                if capacity_cycles is not None:  # every cycle of the selected steps: the Cycles control never thins these plots
+                    keep = set(capacity_cycles)
                     rows = [r for r in rows if r.cycle in keep]
                 blocks = steps_to_blocks(shown_steps) if len(all_steps) >= 2 else []
                 summary = (sum_df, rows, blocks)
@@ -430,6 +444,14 @@ def build_cycling_figure(
         raise ValueError(f"Not a cycling plot kind: {kind!r}")
 
     def _build() -> go.Figure:
+        fig = _make()
+        # Phase 12b: a comparison narrowed to some rate steps says how the steps were matched across the cells
+        if inputs.rate_keys and len(data.rate_steps) > 1 and not (display.color_by_cycle or display.color_by_current):
+            basis = "C-rate" if inputs.rate_match_by == "c_rate" else "current"
+            fig.update_layout(legend_title_text=f"Steps matched by {basis}")
+        return fig
+
+    def _make() -> go.Figure:
         single = display.color_by_cycle or display.color_by_current
         step_colors = None
         if display.color_by_current and len(data.rate_steps) == 1:

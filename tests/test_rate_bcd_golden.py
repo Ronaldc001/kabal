@@ -131,13 +131,15 @@ def test_c_rates_from_the_composition_dictionary_and_the_summary(imported, proto
             for n in BCD_STEPS
         ]
         assert [s.label for s in steps] == expected
-        assert steps[0].label == "2 µA · C/145"  # the user's example (2 µA / 0.289 mA)
+        assert steps[0].label == "2 µA · C/150"  # the user's example (2 µA / 0.289 mA = C/144.5, 2 significant figures)
         assert step_display_label(steps[-1]) == expected[-1].join(["post-rate · ", ""])
         # the c_rate column follows the same basis (never the file's battery capacity)
         first = ts[(ts["cycle"] == 1) & (ts["current_A"].abs() > 1e-9)]["c_rate"].dropna()
         assert float(first.median()) == pytest.approx(2e-6 / basis.capacity_Ah, rel=0.05)
         # 20 µA (technique 07): every half-cycle hits a voltage limit within a few points -> no usable capacity
-        assert [s.no_capacity for s in steps] == [False, False, False, True, False]
+        assert [s.no_capacity for s in steps] == [False, False, False, True, False]  # < 2 % AND limit within <= 5 points
+        assert not any(s.low_capacity for s in steps)
+        assert steps[3].limit_share >= 0.5
         _df, rows = compute_cycle_summary_cached(
             ts, first_half_cycle=exp.get("first_half_cycle") or "discharge", mode="specific", active_mass_g=exp.get("active_mass_g"),
             area_cm2=exp.get("area_cm2"),

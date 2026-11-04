@@ -34,7 +34,12 @@ from kabal.core.linking import (
 from kabal.core.model import CYCLE_COL, DatasetMetadata
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop
-from kabal.core.parsers.biologic_mps import attach_protocols, parse_biologic_mps, programmed_current_A
+from kabal.core.parsers.biologic_mps import (
+    attach_protocols,
+    parse_biologic_mps,
+    programmed_current_A,
+    sibling_settings_files,
+)
 from kabal.core.xrd.detect import detect_xrd_format
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.service import ImportService
@@ -287,6 +292,14 @@ class ImportDialog(param.Parameterized):
                     self._failed_items.append((p, str(e)))
                     logger.warning("Error parsing candidate file %s: %s", p.name, e)
 
+        # Phase 12b: the series' .mps next to the data files, when it was not selected
+        selected = list(self.candidate_paths)
+        for sib in sibling_settings_files(selected, selected):
+            try:
+                self._protocols.append(parse_biologic_mps(sib))
+                self._helper_items.append((sib, "EC-Lab settings found next to the data files (not selected)"))
+            except (ValueError, OSError) as e:
+                logger.warning("Could not read settings file %s: %s", sib.name, e)
         # Programmed protocol of each data file (Phase 12a), then linking & deduplication only on new candidate datasets
         if self._protocols:
             for warn in attach_protocols(datasets_for_linking, self._protocols):

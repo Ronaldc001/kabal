@@ -36,7 +36,7 @@ from kabal.core.linking import (
 from kabal.core.model import CYCLE_COL, TIME_COL, DatasetMetadata, compute_timeseries_fingerprint
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
-from kabal.core.parsers.biologic_mps import attach_protocols, parse_biologic_mps
+from kabal.core.parsers.biologic_mps import attach_protocols, parse_biologic_mps, sibling_settings_files
 from kabal.core.techniques import CYCLING_TECHNIQUES, is_cycling
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
@@ -458,6 +458,13 @@ class ImportService:
         raw_files_info: dict[str, tuple[str, int, float, str | None, str]] = {}
 
         resolved_paths = [Path(p).resolve() for p in file_paths]
+        # Phase 12b: the series' .mps next to the data files is read even when it was not selected (programmed currents)
+        for sib in sibling_settings_files(resolved_paths, resolved_paths):
+            try:
+                protocols.append(parse_biologic_mps(sib))
+                result.helper_files.append((sib.name, "EC-Lab settings found next to the data files (not selected): protocol read"))
+            except (ValueError, OSError) as e:
+                result.warnings.append(f"Could not read the EC-Lab settings file {sib.name}: {e}")
         # 1. Read files, verify hash, buffer raw metadata, parse into canonical model
         for f_path in file_paths:
             path = Path(f_path).resolve()

@@ -15,6 +15,20 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * Used for 2-5 mutually exclusive choices that are all visible (Raw | Processed | Both; Cycles; plot buttons). More choices: a dropdown.
 * Implemented once: the global `.bk-btn-group` rule in `kabal.css` and `style.SEGMENTED_CSS`; do not restyle a group locally.
 
+### Multi-select variant (chips; Phase 12b)
+
+* For a choice of **several** items from a list that can be long (the Current chips `[All] [2 µA · C/150] …`): the same segment look —
+  selected = **filled navy `#1f3a5f` with a ✓ and white bold text**, unselected = white with a grey outline and grey text, hover tint —
+  and the **same height as a segmented group (31 px)**.
+* Each chip is its own button with 4 px between chips, so the row **wraps by chip** (a joined group cannot wrap in a 300 px side panel).
+  `All` is the first chip; choosing it clears the others, choosing any other chip clears `All`, clearing every chip selects `All`.
+* A chip's tooltip carries the exact values behind its rounded label (measured current, exact C-rate).
+* Implemented once: `ui/rate_controls.ChipGroup` with `CHIP_CSS` (the colours of `TOGGLE_BUTTON_GROUP_CSS`).
+* The one exception to "do not restyle a group locally": a five-segment group in the 300 px side panel (Cycles: All | First | Last |
+  One | Pick…) uses `expanded_panel.NARROW_SEGMENTS_CSS` (4 px padding, 0.8 rem) so no segment is cut; colours and height are unchanged.
+* In a control bar every group is `label + control` on one line: the label is 14 px / 600 with a 31 px line box (`rate_controls.group_label`),
+  so the labels of all groups (Cycles, Direction, Units, Current, Colour by) sit on one baseline.
+
 ## Buttons
 
 | Size | Height | Use |

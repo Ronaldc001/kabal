@@ -70,6 +70,8 @@ KIND_LABELS = {
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
 _CYCLE_MODE_VIEW = {
     "all": "All",
+    "first": "First",
+    "last": "Last",
     "one": "One",
     "pick": "Pick...",
 }  # the strings the Compare view uses in its keys and labels
@@ -345,6 +347,16 @@ def _render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool 
     return result
 
 
+def effective_cycle_mode(spec: PlotSpec) -> tuple[str, str]:
+    """(cycle mode, pick text) a spec is drawn with. A spec saved in the first Phase 12b round kept "Cycles per step" in
+    ``analysis.rate.cycles_per_step``; with ``cycles.mode == "all"`` that value is the cycle mode now (one Cycles control)."""
+    rate = spec.analysis.get("rate") or {}
+    legacy = str(rate.get("cycles_per_step") or "all")
+    if spec.cycles.mode == "all" and legacy != "all":
+        return legacy, str(rate.get("pick") or "")
+    return spec.cycles.mode, spec.cycles.pick
+
+
 def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment_ids: list[str]) -> CyclingInputs:
     """The data-preparation options of a cycling spec (only the part it plots is prepared)."""
     _min_c, max_c = max_cycle_of(catalog, experiment_ids)
@@ -352,6 +364,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
     ana = ps.default_analysis("dqdv") | (spec.analysis if spec.kind == "dqdv" else {})
     ret = ps.default_analysis("retention") | (spec.analysis if spec.kind == "retention" else {})
     rate = spec.analysis.get("rate") or {}  # Phase 12b: the saved Current selection (absent before 12b = all steps)
+    mode, pick = effective_cycle_mode(spec)
     return CyclingInputs(
         capacity_mode=spec.capacity_mode,
         direction=_DIRECTION_VIEW[spec.direction],
@@ -366,8 +379,10 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         retention_basis=ret["retention_basis"],
         parts=_PARTS_OF_KIND[spec.kind],
         rate_keys=tuple(rate.get("steps") or ()),
-        rate_cycles_per_step=str(rate.get("cycles_per_step") or "all"),
-        rate_pick=str(rate.get("pick") or ""),
+        rate_match_by=str(rate.get("match_by") or "current"),
+        cycle_mode=mode,
+        cycle_one=int(spec.cycles.one),
+        cycle_pick=pick,
     )
 
 

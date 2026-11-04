@@ -403,12 +403,15 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(page: Page, 
 
 def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(page: Page, app_server: str) -> None:
     """Verify toggling an experiment checkbox updates comparison chips without URL navigation."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
-    page.wait_for_selector(".kabal-data-panel", timeout=10000)
+    # a cold server (the first test after a change) can take more than 10 s to serve the first session: wait for the app itself
+    page.goto(app_server, wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_selector(".kabal-data-panel", timeout=30000)
+    visual_wait.idle(page)
 
-    # Switch to Compare mode
+    # Switch to Compare mode and wait until the switch is done (real conditions, no fixed sleeps: the test was intermittent)
     page.locator("button:has-text('Compare')").first.click()
-    page.wait_for_timeout(500)
+    visual_wait.idle(page)
+    page.locator(".kabal-compare-experiments-toggle button").first.wait_for(state="visible", timeout=10000)
 
     initial_url = page.url
 
@@ -416,14 +419,14 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(page
     jj3_row = page.locator(".kabal-exp-row").filter(has_text="ZQ3").first
     expect(jj3_row).to_be_visible(timeout=5000)
     chk_jj3 = jj3_row.locator("input[type='checkbox']").first
-    chk_jj3.click()
-    page.wait_for_timeout(1000)
+    if not chk_jj3.is_checked():
+        chk_jj3.click()
+    expect(chk_jj3).to_be_checked(timeout=10000)
+    visual_wait.idle(page)
 
     # Verify ZQ3 chip is rendered in top chips bar
-    # (the chips sit under the collapsible "Experiments (N)" row of the Compare-only section)
-    toggle = page.locator(".kabal-compare-experiments-toggle button").first
-    expect(toggle).to_be_visible(timeout=10000)
-    toggle.click()
+    # (the chips sit under the collapsible "Experiments (N)" row: opened only when it is closed, a click on an open row closes it)
+    visual_wait.open_experiments(page)
     expect(page.locator(".kabal-compare-chip").filter(has_text="ZQ3").first).to_be_visible(timeout=10000)
 
     # Verify NO navigation occurred (URL unchanged)

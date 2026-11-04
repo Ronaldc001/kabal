@@ -59,6 +59,7 @@ from kabal.core.analysis.rate import (
     NO_CAPACITY_NOTE,
     RateSelection,
     format_current,
+    longest_step,
     rate_summary,
     resolve_one_c,
     selection_cycles,
@@ -99,7 +100,7 @@ from kabal.ui.plot_style import (
     cycle_colors_by_step,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
-from kabal.ui.rate_controls import CurrentControls, view_state_defaults
+from kabal.ui.rate_controls import CurrentControls, group_label, view_state_defaults
 from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, LINK_BUTTON_CSS
 from kabal.ui.visibility import hide_with_visible
 from kabal.ui.xrd_experiment import XrdSection
@@ -491,6 +492,8 @@ class ExperimentView:
         # Phase 12b: the Current section (ui/rate_controls.py) and the rate steps of the open experiment
         view_state_defaults(self)
         self._rate_steps: list[Any] = []
+        #: a rate series: the Cycles control (First / Last / One / Pick…) works within each step, the stepper counts cycles in a step
+        self.cycles_within_steps: bool = False
 
         # EIS State
         self.eis_spectra: list[EISSpectrum] = []
@@ -1172,8 +1175,14 @@ class ExperimentView:
         # 3. Compute first discharge capacity dynamically
         first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
         steps = rate_steps_for(self.catalog, self.active_experiment_id, exp, df) if df is not None else []
-        if len(steps) >= 2:  # a rate series has no single C-rate: the header names the steps (Phase 12b)
+        self._rate_steps = steps
+        self.cycles_within_steps = len(steps) >= 2
+        if self.cycles_within_steps:  # a rate series has no single C-rate: the header names the steps (Phase 12b)
             computed_c_rate = f"{len(steps)} rate steps"
+            # One / the stepper count the cycles inside a step (the longest step bounds it)
+            self.max_available_cycle = max(1, longest_step(steps))
+            self.current_single_cycle = max(1, min(self.current_single_cycle, self.max_available_cycle))
+            self._sync_stepper_labels()
 
         # 4. Render Summary Card
         has_cycling_data = df is not None and not df.empty and "voltage_V" in df.columns
@@ -1268,7 +1277,7 @@ class ExperimentView:
 
         self._cycle_stepper_label.object = (
             f"<span style='font-size:0.9rem; font-weight:600; padding:4px 8px;'>"
-            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
+            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}{' in each step' if self.cycles_within_steps else ''}</span>"
         )
 
     def _compute_first_discharge_capacity(
@@ -1671,10 +1680,11 @@ class ExperimentView:
         # 1. Cycle selection widgets
         self._cycle_mode_btn = pn.widgets.RadioButtonGroup(
             name="Cycles",
-            options=["All", "One", "Pick..."],
+            options=["All", "First", "Last", "One", "Pick..."],
             value="All",
             button_type="default",
-            width=180,
+            width=300,
+            css_classes=["kabal-cycles-mode"],
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
 
@@ -1830,10 +1840,7 @@ class ExperimentView:
         self._direction_mode_btn.param.watch(on_direction_change, "value")
 
         cycles_group = pn.Row(
-            pn.pane.HTML(
-                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Cycles</span>",
-                margin=(6, 4, 0, 0),
-            ),
+            group_label("Cycles"),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
@@ -1841,19 +1848,13 @@ class ExperimentView:
             margin=0,
         )
         direction_group = pn.Row(
-            pn.pane.HTML(
-                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Direction</span>",
-                margin=(6, 4, 0, 0),
-            ),
+            group_label("Direction"),
             self._direction_mode_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
         units_group = pn.Row(
-            pn.pane.HTML(
-                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Units</span>",
-                margin=(6, 4, 0, 0),
-            ),
+            group_label("Units"),
             self._unit_mode_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
@@ -1880,7 +1881,7 @@ class ExperimentView:
 
     def _sync_current_options(self, steps: list[Any]) -> None:
         """Offer the open experiment's steps in both Current sections (hidden with fewer than two steps)."""
-        options = step_options([steps]) if len(steps) >= 2 else []
+        options = step_options([steps]) if len(steps) >= 2 else []  # (label, key, tooltip): programmed current, exact values in the tip
         self._current_bar.set_options(options)
         if hasattr(self, "_cycling"):
             self._cycling.set_rate_options(options)
@@ -1890,8 +1891,10 @@ class ExperimentView:
         """The step table of the Rate capability card: step, role, current, C-rate, cycles, mean ± sd, retention."""
         if not rows:
             return ""
-        from kabal.core.analysis.rate import format_c_rate
+        from kabal.core.analysis.rate import LOW_CAPACITY_NOTE, format_c_rate, format_c_rate_exact, step_current_text
         from kabal.core.formatting import format_sig_figs
+
+        muted = "<div style='font-size:11px; color:#5b5e64;'>{}</div>"
 
         head = "".join(
             f"<th style='text-align:left; padding:4px 8px; font-weight:600; color:#5b5e64; border-bottom:1px solid #e3e1dc; white-space:nowrap;'>{h}</th>"
@@ -1901,7 +1904,10 @@ class ExperimentView:
         for r in rows:
             st = r.step
             role = {"recovery": "recovery", "post_rate": "post-rate", "formation": "formation"}.get(st.role, "")
-            note = f"<div style='color:#64748b; font-style:italic;'>{html.escape(NO_CAPACITY_NOTE)}</div>" if st.no_capacity else ""
+            word = NO_CAPACITY_NOTE if st.no_capacity else (LOW_CAPACITY_NOTE if st.low_capacity else "")
+            note = f"<div style='color:#64748b; font-style:italic;'>{html.escape(word)}</div>" if word else ""
+            measured = muted.format("measured " + html.escape(format_current(st.current_A)))
+            exact = muted.format(html.escape(format_c_rate_exact(st.c_rate))) if st.c_rate else ""
             mean = format_sig_figs(r.mean, 4) if r.mean is not None else "—"
             sd = f" ± {format_sig_figs(r.sd, 3)}" if r.sd is not None else ""
             ret = f"{r.retention_pct:.1f} %" if r.retention_pct is not None else ("not used" if st.role == "post_rate" else "—")
@@ -1909,8 +1915,8 @@ class ExperimentView:
             body.append(
                 f"<tr class='kabal-rate-step-row' data-role='{st.role}'>"
                 f"<td style='padding:4px 8px;'>{st.index}{(' · <i>' + role + '</i>') if role else ''}{warn}</td>"
-                f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(format_current(st.nominal_A))}</td>"
-                f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(format_c_rate(st.c_rate)) if st.c_rate else '—'}</td>"
+                f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(step_current_text(st))}{measured}</td>"
+                f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(format_c_rate(st.c_rate)) if st.c_rate else '—'}{exact}</td>"
                 f"<td style='padding:4px 8px;'>{st.start_cycle}–{st.end_cycle} ({st.n_cycles})</td>"
                 f"<td style='padding:4px 8px; font-family:monospace;'>{mean}{sd}{note}</td>"
                 f"<td style='padding:4px 8px; font-family:monospace;'>{ret}</td></tr>"
@@ -1949,7 +1955,7 @@ class ExperimentView:
 
         if "cycle_mode" in settings:
             cy_m = settings["cycle_mode"]
-            if cy_m in ["All", "One", "Pick..."]:
+            if cy_m in ["All", "First", "Last", "One", "Pick..."]:
                 self.cycle_mode = cy_m
                 self._cycle_mode_btn.value = cy_m
                 self._update_cycle_stepper_visibility()
@@ -2020,7 +2026,7 @@ class ExperimentView:
         """Keep stepper labels in sync across main controls and expanded side panel."""
         lbl_text = (
             f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>"
-            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}</span>"
+            f"Cycle {self.current_single_cycle} of {self.max_available_cycle}{' in each step' if self.cycles_within_steps else ''}</span>"
         )
         self._cycle_stepper_label.object = lbl_text
         if hasattr(self, "_cycling"):
@@ -3235,10 +3241,21 @@ class ExperimentView:
             if key in texts:
                 line.object = f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(texts[key])}</div>"
 
+    def _rate_selection(self) -> RateSelection:
+        """The Current chips and the Cycles control as a ``RateSelection`` (spec enumerations)."""
+        mode = {"All": "all", "First": "first", "Last": "last", "One": "one", "Pick...": "pick"}.get(self.cycle_mode, "all")
+        return RateSelection(tuple(self.rate_selected_keys), mode, self.pick_cycle_spec, self.rate_color_by, int(self.current_single_cycle))
+
     def _resolve_selected_cycles(self) -> list[int] | None:
-        """Resolve current cycle filter based on cycle_mode."""
+        """Resolve current cycle filter based on cycle_mode (a rate series: within each selected step; None = every cycle)."""
+        if len(self._rate_steps) >= 2:
+            return selection_cycles(self._rate_steps, self._rate_selection())
         if self.cycle_mode == "All":
             return None
+        if self.cycle_mode == "First":
+            return self.available_cycles[:1] or None
+        if self.cycle_mode == "Last":
+            return self.available_cycles[-1:] or None
         elif self.cycle_mode == "One":
             return [self.current_single_cycle]
         elif self.cycle_mode == "Pick...":
@@ -3264,18 +3281,19 @@ class ExperimentView:
         if df is None:
             df = self._get_timeseries(self.active_experiment_id)
 
-        selected_cycles = self._resolve_selected_cycles()
-        # Phase 12b: rate steps and the Current selection (it narrows every cycling card like Direction does)
+        # Phase 12b: rate steps and the Current selection (it narrows every cycling card like Direction does). Profiles and dQ/dV
+        # follow the Cycles control within each selected step; capacity, CE and retention show every cycle of the selected steps.
         steps = rate_steps_for(self.catalog, self.active_experiment_id, exp, df) if df is not None else []
         self._rate_steps = steps
         has_rates = len(steps) >= 2
-        rate_sel = RateSelection(tuple(self.rate_selected_keys), self.rate_cycles_per_step, self.rate_pick, self.rate_color_by)
-        selected_cycles, shown_steps = apply_rate_selection(steps, rate_sel, selected_cycles)
-        rate_cycles = selection_cycles(steps, rate_sel) if has_rates else None  # capacity / retention / CE: the Current selection only
+        rate_sel = self._rate_selection()
+        selected_cycles, rate_cycles, shown_steps = apply_rate_selection(
+            steps, rate_sel, None if has_rates else self._resolve_selected_cycles(), self.available_cycles
+        )
         step_colors = cycle_colors_by_step(steps) if (has_rates and self.rate_color_by == "current") else None
         rate_key = (
-            tuple(self.rate_selected_keys), self.rate_cycles_per_step, self.rate_pick, self.rate_color_by if has_rates else "cycle",
-            tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity) for st in steps),
+            tuple(self.rate_selected_keys), self.rate_color_by if has_rates else "cycle",
+            tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in steps),
         )  # fmt: skip
         ref_electrode = exp.get("effective_reference_electrode") or ""
         cell_role = exp.get("cell_role", "active")

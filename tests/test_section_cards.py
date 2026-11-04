@@ -41,8 +41,7 @@ class _Host:
     savgol_order = 3
     min_available_cycle = 1
     rate_selected_keys: list[str] = []  # noqa: RUF012 - Phase 12b Current section (no steps: hidden)
-    rate_cycles_per_step = "all"
-    rate_pick = ""
+    rate_match_by = "c_rate"
     rate_color_by = "cycle"
 
     def controls_locked(self) -> bool:

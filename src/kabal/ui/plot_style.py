@@ -121,39 +121,49 @@ def get_cycle_color(cycle: int, min_cycle: int = 1, max_cycle: int = 100) -> str
     return VIRIDIS_TRUNCATED[idx]
 
 
+#: "Colour by: Current" (review answer 16.3-3): distinct colours in a fixed order (by increasing current), post-rate grey and dashed
+RATE_STEP_PALETTE: list[str] = ["#0072B2", "#009E73", "#E69F00", "#D55E00", "#CC79A7", "#56B4E9", "#000000", "#8C564B", "#F0A3C7"]
+POST_RATE_COLOR = "#8a8f98"
+
+
 def rate_step_colors(steps: Sequence[Any]) -> dict[int, str]:
-    """Phase 12b "Colour by: Current": one colour per distinct current (truncated viridis by increasing current), keyed by step index.
-    Two steps at the same current (a rate step and its recovery) share the colour; the legend names them apart."""
-    from kabal.core.analysis.rate import cluster_currents
-
-    if not steps:
-        return {}
-    clusters = cluster_currents([float(st.nominal_A) for st in steps])
-    n = max(clusters) + 1
-    palette = get_cycle_palette(n) if n > 1 else [VIRIDIS_TRUNCATED[len(VIRIDIS_TRUNCATED) // 2]]
-    return {st.index: palette[c] for st, c in zip(steps, clusters, strict=True)}
+    """One distinct colour per step, keyed by step index: the rate / recovery / formation steps in order of increasing current (ties in
+    step order) take ``RATE_STEP_PALETTE`` in order; post-rate steps are grey (``POST_RATE_COLOR``)."""
+    ordered = sorted((st for st in steps if st.role != "post_rate"), key=lambda st: (float(st.nominal_A), st.index))
+    out = {st.index: RATE_STEP_PALETTE[k % len(RATE_STEP_PALETTE)] for k, st in enumerate(ordered)}
+    out.update({st.index: POST_RATE_COLOR for st in steps if st.role == "post_rate"})
+    return out
 
 
-def cycle_colors_by_step(steps: Sequence[Any]) -> dict[int, tuple[str, str]]:
-    """``{cycle: (legend label of its step, colour)}`` for profile / dQ/dV coloured by current."""
+def cycle_colors_by_step(steps: Sequence[Any]) -> dict[int, tuple[str, str, bool]]:
+    """``{cycle: (legend label of its step, colour, post-rate)}`` for profile / dQ/dV coloured by current."""
     from kabal.core.analysis.rate import step_display_label
 
     colors = rate_step_colors(steps)
-    return {c: (step_display_label(st), colors[st.index]) for st in steps for c in st.cycles}
+    return {c: (step_display_label(st), colors[st.index], st.role == "post_rate") for st in steps for c in st.cycles}
 
 
-def _add_step_legend(fig: go.Figure, traces: Sequence[Any], step_colors: dict[int, tuple[str, str]], width: float) -> None:
-    """One legend line per rate step that has a plotted trace (order of the cycles)."""
-    seen: list[tuple[str, str]] = []
+def step_dash(entry: tuple[Any, ...] | None, direction: str) -> str:
+    """Line dash of a trace coloured by current: charge solid / discharge dashed; a post-rate step dashed / dotted."""
+    post = bool(entry and len(entry) > 2 and entry[2])
+    if direction == "charge":
+        return "dash" if post else "solid"
+    return "dot" if post else "dash"
+
+
+def _add_step_legend(fig: go.Figure, traces: Sequence[Any], step_colors: dict[int, tuple[Any, ...]], width: float) -> None:
+    """One legend line per rate step that has a plotted trace (order of the cycles); a post-rate line is dashed."""
+    seen: list[tuple[Any, ...]] = []
     for t in sorted(traces, key=lambda tr: tr.cycle):
         entry = step_colors.get(t.cycle)
         if entry and len(getattr(t, "voltage_V", [])) > 0 and entry not in seen:
             seen.append(entry)
-    for label, color in seen:
+    for entry in seen:
+        label, color = entry[0], entry[1]
         fig.add_trace(
             go.Scatter(
-                x=[None], y=[None], mode="lines", line={"color": color, "width": width}, name=label, legendgroup=f"__step_{label}",
-                showlegend=True, hoverinfo="none",
+                x=[None], y=[None], mode="lines", line={"color": color, "width": width, "dash": "dash" if len(entry) > 2 and entry[2] else "solid"},
+                name=label, legendgroup=f"__step_{label}", showlegend=True, hoverinfo="none",
             )
         )  # fmt: skip
 
@@ -546,10 +556,17 @@ def choose_legend_placement(
 
 
 def format_plot_legend_name(full_name: str, max_len: int = 32) -> str:
-    """Format plot legend name with ellipsis if exceeding max length."""
+    """A legend name: the experiment's display name in full (review e). Up to ``max_len`` characters on one line; longer names wrap onto
+    a second line at the last separator (`` · ``, ``_``, ``-``, space) before ``max_len``; only a name longer than two lines is cut
+    (``…``). The hover of every trace carries the full name."""
     if len(full_name) <= max_len:
         return full_name
-    return full_name[: max_len - 1] + "…"
+    head = full_name[:max_len]
+    cut = max((head.rfind(sep) + len(sep) for sep in (" · ", "_", "-", " ") if head.rfind(sep) > max_len // 3), default=max_len)
+    first, rest = full_name[:cut].rstrip(), full_name[cut:].lstrip()
+    if len(rest) > max_len:
+        rest = rest[: max_len - 1] + "…"
+    return f"{html.escape(first)}<br>{html.escape(rest)}"
 
 
 def _apply_potential_scale(
@@ -750,7 +767,7 @@ def build_profile_figure(
 
         for t in traces:
             color = step_colors[t.cycle][1] if step_colors and t.cycle in step_colors else get_cycle_color(t.cycle, min_c, max_c)
-            dash_style = "solid" if t.direction == "charge" else "dash"
+            dash_style = step_dash(step_colors.get(t.cycle) if step_colors else None, t.direction)
             custom_data = (
                 np.column_stack(
                     [
@@ -1199,7 +1216,7 @@ def build_dqdv_figure(
             if len(t.voltage_V) == 0:
                 continue
             color = step_colors[t.cycle][1] if step_colors and t.cycle in step_colors else get_cycle_color(t.cycle, min_c, max_c)
-            dash_style = "solid" if t.direction == "charge" else "dash"
+            dash_style = step_dash(step_colors.get(t.cycle) if step_colors else None, t.direction)
             custom_data = np.column_stack(
                 [
                     np.full(len(t.voltage_V), t.display_name),
@@ -1631,12 +1648,13 @@ def build_efficiency_figure(
                     label = f"{label}<br><i>{role}</i>"
                 elif role == "post_rate":
                     label = f"{label}<br><i>post-rate</i>"
-                if getattr(b, "no_capacity", False):
-                    from kabal.core.analysis.rate import NO_CAPACITY_NOTE
+                if getattr(b, "no_capacity", False) or getattr(b, "low_capacity", False):
+                    from kabal.core.analysis.rate import LOW_CAPACITY_NOTE, NO_CAPACITY_NOTE
 
+                    note = NO_CAPACITY_NOTE if getattr(b, "no_capacity", False) else LOW_CAPACITY_NOTE
                     fig.add_annotation(
                         x=(x0 + x1) / 2.0, y=0.02, yref="paper", yanchor="bottom",
-                        text="<i>" + html.escape(NO_CAPACITY_NOTE).replace(" (", "<br>(") + "</i>", showarrow=False,
+                        text="<i>" + html.escape(note).replace(" (", "<br>(") + "</i>", showarrow=False,
                         font={"family": PLOT_FONT_FAMILY, "size": 9, "color": "#64748b"}, align="center", name=f"rate-step-{idx + 1}-note",
                     )  # fmt: skip
                 fig.add_annotation(
@@ -2333,6 +2351,7 @@ def build_rate_summary_figure(
     A step with no usable capacity keeps its point, hollow, with the note ``NO_CAPACITY_NOTE``.
     """
     from kabal.core.analysis.rate import (
+        LOW_CAPACITY_NOTE,
         NO_CAPACITY_NOTE,
         ROLE_POST_RATE,
         ROLE_RATE,
@@ -2340,6 +2359,7 @@ def build_rate_summary_figure(
         format_c_rate,
         format_current,
         step_display_label,
+        step_tooltip,
     )
     from kabal.core.formatting import format_sig_figs
 
@@ -2370,9 +2390,9 @@ def build_rate_summary_figure(
         def _hover(r: Any, exp_name: str = exp_name) -> str:
             sd = f" ± {format_sig_figs(r.sd, 3)}" if r.sd is not None else ""
             ret = f"<br>Retention vs lowest rate: {r.retention_pct:.1f} %" if r.retention_pct is not None else ""
-            note = f"<br><i>{NO_CAPACITY_NOTE}</i>" if r.step.no_capacity else ""
+            note = f"<br><i>{NO_CAPACITY_NOTE}</i>" if r.step.no_capacity else (f"<br><i>{LOW_CAPACITY_NOTE}</i>" if r.step.low_capacity else "")
             return (
-                f"<b>{html.escape(exp_name)}</b><br>{html.escape(step_display_label(r.step))}<br>"
+                f"<b>{html.escape(exp_name)}</b><br>{html.escape(step_display_label(r.step))}<br>{html.escape(step_tooltip(r.step))}<br>"
                 f"cycles {r.step.start_cycle}–{r.step.end_cycle} (n = {r.n})<br>"
                 f"{format_sig_figs(r.mean, 4)}{sd} {unit}{ret}{note}<extra></extra>"
             )

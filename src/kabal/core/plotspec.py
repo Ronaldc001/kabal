@@ -59,7 +59,7 @@ DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 #: the kinds with a potential axis: only these depend on the potential scale
 POTENTIAL_KINDS = ("profile", "dqdv", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_phase_evol")
 
-CYCLE_MODES = ("all", "one", "pick")
+CYCLE_MODES = ("all", "first", "last", "one", "pick")  # first / last: Phase 12b round 2 (one Cycles control)
 DIRECTIONS = ("both", "charge", "discharge")
 CAPACITY_MODES = ("nominal", "specific", "areal")
 SPECTRA_BY = ("cycles", "filter")
@@ -109,12 +109,15 @@ COLOR_BY = (
     "cycle",
     "current",
 )  # profile / dqdv: one colour per experiment (Compare), per cycle with a colour bar (Experiment), or per rate step (Phase 12b)
-#: The Current section (Phase 12b): "Cycles per step"
+#: Phase 12b (first round) "Cycles per step"; replaced by the Cycles control (``cycles.mode`` first / last / one / pick). Still read from
+#: specs saved in that round: a spec with ``cycles.mode == "all"`` and another value here is drawn with that cycle mode.
 RATE_CYCLES_PER_STEP = ("all", "first", "last", "pick")
+#: How Compare matches rate steps across cells (C-rate when every cell has 1C, else current)
+RATE_MATCH_BY = ("c_rate", "current")
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
 VIEW_ENUMS: dict[str, dict[str, str]] = {
-    "cycle_mode": {"All": "all", "One": "one", "Pick...": "pick", "Pick…": "pick"},
+    "cycle_mode": {"All": "all", "First": "first", "Last": "last", "One": "one", "Pick...": "pick", "Pick…": "pick"},
     "direction": {"Both": "both", "Charge": "charge", "Discharge": "discharge"},
     "spectrum_filter": {
         "All": "all",
@@ -271,8 +274,9 @@ _GRID = {"show_grid": _f("bool", False)}
 #: restriction), so it renders as before.
 RATE_SELECTION_FIELDS: dict[str, Field] = {
     "steps": _f("strlist", []),
-    "cycles_per_step": _f("enum", "all", choices=RATE_CYCLES_PER_STEP),
-    "pick": _f("str", ""),
+    "match_by": _f("enum", "c_rate", choices=RATE_MATCH_BY),
+    "cycles_per_step": _f("enum", "all", choices=RATE_CYCLES_PER_STEP),  # deprecated (see RATE_CYCLES_PER_STEP)
+    "pick": _f("str", ""),  # deprecated, with cycles_per_step
 }
 _RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS)}
 _LEGEND = {"legend_position": _f("enum", "auto", choices=LEGEND_POSITIONS)}

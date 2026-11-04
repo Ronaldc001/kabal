@@ -28,9 +28,11 @@ from kabal.ui.section_card import SectionCard, section_card
 
 #: Label of the "pick cycles" mode (the state value in both views).
 PICK = "Pick..."
+#: five segments in the 300 px side panel (All | First | Last | One | Pick…): tighter padding so none is cut (docs/ui_style.md)
+NARROW_SEGMENTS_CSS = ".bk-btn-group .bk-btn { padding-left: 4px !important; padding-right: 4px !important; font-size: 0.8rem !important; }"
 #: the Experiment view's Rate capability card (Phase 12b; not a dashboard kind yet)
 RATE_SUMMARY_KIND = "rate_summary"
-CYCLE_MODES = ["All", "One", PICK]
+CYCLE_MODES = ["All", "First", "Last", "One", PICK]  # Phase 12b round 2: one Cycles control (within each step for a rate series)
 DIRECTIONS = ["Charge", "Discharge", "Both"]
 UNITS = ["mAh", "mAh/g", "mAh/cm²"]
 #: Cycling plot kinds (the PlotSpec kinds) and the EIS ones the panel knows.
@@ -201,9 +203,8 @@ class CyclingHost(Protocol):
     savgol_order: int
     # Phase 12b, the Current section (ui/rate_controls.py)
     rate_selected_keys: list[str]
-    rate_cycles_per_step: str
-    rate_pick: str
     rate_color_by: str
+    rate_match_by: str
 
     @property
     def min_available_cycle(self) -> int: ...
@@ -235,7 +236,8 @@ class CyclingControls:
         # Cycles
         self.cycle_mode_btn = pn.widgets.RadioButtonGroup(
             name="Cycles", options=CYCLE_MODES, value=host.cycle_mode, button_type="default", sizing_mode="stretch_width",
-            stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            css_classes=["kabal-cycles-mode"],
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS, NARROW_SEGMENTS_CSS],
         )  # fmt: skip
         self.prev_btn = pn.widgets.Button(
             name="‹", width=36, height=36, button_type="default", css_classes=["kabal-stepper-btn"]
@@ -459,8 +461,11 @@ class CyclingControls:
 
     def _cycles_summary(self) -> str:
         h = self.host
+        scope = " in each step" if getattr(h, "cycles_within_steps", False) else ""
         if h.cycle_mode == "One":
-            return f"Cycle {h.current_single_cycle} of {h.max_available_cycle}"
+            return f"Cycle {h.current_single_cycle} of {h.max_available_cycle}{scope}"
+        if h.cycle_mode in ("First", "Last"):
+            return f"{h.cycle_mode} cycle{scope}"
         if h.cycle_mode == PICK:
             return f"Cycles: {h.pick_cycle_spec}" if h.pick_cycle_spec else "Cycles: pick…"
         return "All cycles"
@@ -475,7 +480,7 @@ class CyclingControls:
         self.cycles_section.refresh_summary()
         self.cycle_label.object = (
             f"<span style='font-family: \"IBM Plex Mono\", monospace; font-size: 13px; font-weight: 500; padding: 0 4px;'>"
-            f"Cycle {h.current_single_cycle} of {h.max_available_cycle}</span>"
+            f"Cycle {h.current_single_cycle} of {h.max_available_cycle}{' in each step' if getattr(h, 'cycles_within_steps', False) else ''}</span>"
         )
 
     def sync_cycle_visibility(self) -> None:
@@ -540,9 +545,9 @@ class CyclingControls:
         self.sync_current_visibility()
         self.sync_peaks_visibility()
 
-    def set_rate_options(self, options: list[tuple[str, str]]) -> None:
-        """The steps the Current chips offer ((label, key)); the section shows only with two or more."""
-        self.current.set_options(options)
+    def set_rate_options(self, options: list[tuple[str, ...]], basis: str | None = None) -> None:
+        """The steps the Current chips offer ((label, key, tooltip)); the section shows only with two or more."""
+        self.current.set_options(options, basis=basis)
         self.sync_current_visibility()
 
     def sync_current_visibility(self) -> None:

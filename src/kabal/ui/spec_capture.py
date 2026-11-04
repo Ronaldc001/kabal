@@ -77,8 +77,9 @@ def _rate_analysis(view: Any) -> dict[str, Any]:
     """The Current section of a view as the spec's ``analysis.rate`` group (Phase 12b)."""
     return {
         "steps": [str(k) for k in getattr(view, "rate_selected_keys", [])],
-        "cycles_per_step": str(getattr(view, "rate_cycles_per_step", "all")),
-        "pick": str(getattr(view, "rate_pick", "")),
+        "match_by": str(getattr(view, "rate_match_by", "c_rate")),
+        "cycles_per_step": "all",  # replaced by the Cycles control (cycles.mode first / last / one / pick)
+        "pick": "",
     }
 
 
@@ -86,8 +87,11 @@ def _apply_rate(view: Any, spec: PlotSpec) -> None:
     """Load ``analysis.rate`` (and Colour by Current) into a view's Current state; a spec saved before 12b has the defaults."""
     rate = spec.analysis.get("rate") or {}
     view.rate_selected_keys = [str(k) for k in rate.get("steps") or []]
-    view.rate_cycles_per_step = str(rate.get("cycles_per_step") or "all")
-    view.rate_pick = str(rate.get("pick") or "")
+    view.rate_match_by = str(rate.get("match_by") or "c_rate")
+    mode, pick = panel_render.effective_cycle_mode(spec)  # a first-round 12b spec kept "Cycles per step" in analysis.rate
+    if mode != spec.cycles.mode:
+        view.cycle_mode = to_view_enum("cycle_mode", mode)
+        view.pick_cycle_spec = pick
     if spec.kind in ("profile", "dqdv") and spec.display.get("color_by") in ("cycle", "current"):
         view.rate_color_by = str(spec.display["color_by"])
     for name in ("_current_bar",):

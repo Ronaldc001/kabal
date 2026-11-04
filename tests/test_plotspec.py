@@ -47,7 +47,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"},
         "direction": "both",
         "units": {"capacity_mode": "specific"},
-        "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "cycles_per_step": "last", "pick": ""}},
+        "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "match_by": "c_rate", "cycles_per_step": "last", "pick": ""}},
         "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "dqdv": {
@@ -56,7 +56,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "direction": "discharge",
         "units": {"capacity_mode": "specific"},
         "analysis": {
-            "rate": {"steps": [], "cycles_per_step": "all", "pick": ""},
+            "rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""},
             "delta_v_mV": 2.0,
             "smoothing_window_mV": 10.0,
             "savgol_order": 3,
@@ -70,7 +70,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""},
         "direction": "both",
         "units": {"capacity_mode": "nominal"},
-        "analysis": {"rate": {"steps": ["rate:5e-06"], "cycles_per_step": "pick", "pick": "1, last"}},
+        "analysis": {"rate": {"steps": ["rate:5e-06"], "match_by": "c_rate", "cycles_per_step": "pick", "pick": "1, last"}},
         "display": {
             "show_ce": True,
             "ce_autoscale": False,
@@ -86,7 +86,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""},
         "direction": "discharge",
         "units": {"capacity_mode": "nominal"},
-        "analysis": {"rate": {"steps": [], "cycles_per_step": "all", "pick": ""}, "reference_cycle": 1, "retention_basis": "discharge"},
+        "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 1, "retention_basis": "discharge"},
         "display": {"show_incomplete_cycles": False, "show_grid": False, "legend_position": "auto"},
     },
     "nyquist": {

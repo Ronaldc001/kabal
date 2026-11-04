@@ -23,7 +23,7 @@ ROOT = "26062026_PROJA-3_100Dips10G_PelletSE_LI-2p00_2p0mgLFP"
 
 pytestmark = pytest.mark.skipif(not (DATA / f"{ROOT}.mps").is_file(), reason="real rate files not in tests/data/rate_bcd/")
 
-EXPECTED_CHIPS = ["All", "2 µA · C/145", "5 µA · C/58", "10 µA · C/29", "20 µA · C/14", "post-rate · 1 µA · C/289"]
+EXPECTED_CHIPS = ["All", "2 µA · C/150", "5 µA · C/58", "10 µA · C/29", "20 µA · C/14", "post-rate · 1 µA · C/290"]
 
 
 @pytest.fixture(scope="module")
@@ -66,17 +66,28 @@ def test_current_bar_offers_the_steps_and_narrows_every_plot(project) -> None:
     profile_all = _cycles_of(view._profiles_pane.object)
     assert profile_all == set(range(1, 32))
 
+    # one Cycles control (review b): All | First | Last | One | Pick…, within each selected step for a rate series
+    assert list(view._cycle_mode_btn.options) == ["All", "First", "Last", "One", "Pick..."]
+    assert view.max_available_cycle == 7 and view.cycles_within_steps  # One counts the cycles inside a step (longest: 7)
+
     # choose 5 µA and the post-rate step, last cycle of each
-    keys = [bar.chips.options["5 µA · C/58"], bar.chips.options["post-rate · 1 µA · C/289"]]
+    keys = [bar.chips.options["5 µA · C/58"], bar.chips.options["post-rate · 1 µA · C/290"]]
     bar.chips.value = keys
-    bar.cycles_per_step.value = "Last"
-    assert view.rate_selected_keys == keys and view.rate_cycles_per_step == "last"
+    view._cycle_mode_btn.value = "Last"
+    assert view.rate_selected_keys == keys and view.cycle_mode == "Last"
     assert _cycles_of(view._profiles_pane.object) == {13, 31}
-    cap = view._efficiency_pane.object
-    cap_x = {int(x) for t in cap.data if t.x is not None for x in t.x if x is not None}
-    assert cap_x == {13, 31}
-    labels = [a.text for a in cap.layout.annotations if (a.name or "").startswith("rate-step-")]
-    assert len(labels) == 2 and "post-rate" in labels[1]
+    # bug a: capacity / CE / retention are never thinned: every cycle of the two steps, one band label per step
+    for pane in (view._efficiency_pane, view._retention_pane):
+        fig = pane.object
+        xs = {int(x) for t in fig.data if t.x is not None for x in t.x if x is not None}
+        assert xs == set(range(8, 14)) | set(range(26, 32)), xs
+        labels = [a.text for a in fig.layout.annotations if (a.name or "").startswith("rate-step-") and not a.name.endswith("-note")]
+        assert len(labels) == 2 and "post-rate" in labels[1]
+    # One: the 2nd cycle of each chosen step
+    view._cycle_mode_btn.value = "One"
+    view.current_single_cycle = 2
+    view._rerender_active_plots()
+    assert _cycles_of(view._profiles_pane.object) == {9, 27}
     # the side panel mirrors the bar
     assert view._cycling.current.chips.value == keys
 
@@ -92,6 +103,9 @@ def test_colour_by_current_gives_one_legend_line_per_step(project) -> None:
     fig = view._profiles_pane.object
     legend = [t.name for t in fig.data if t.showlegend]
     assert legend == EXPECTED_CHIPS[1:]
+    lines = {t.name: t.line for t in fig.data if t.showlegend}
+    assert len({ln.color for ln in lines.values()}) == 5 and lines["post-rate · 1 µA · C/290"].dash == "dash"
+    assert lines["post-rate · 1 µA · C/290"].color == "#8a8f98"
     assert not any(getattr(t.marker, "colorbar", None) and t.marker.showscale for t in fig.data)  # no cycle colour bar
     spec = spec_capture.experiment_spec(view, "profile")
     assert spec.display["color_by"] == "current"
@@ -104,13 +118,14 @@ def test_rate_card_summary_and_step_table(project) -> None:
     view = _view(catalog, exp_id)
     fig = view._rate_pane.object
     assert fig is not None and fig.layout.xaxis.type == "log"
-    assert list(fig.layout.xaxis.ticktext) == ["C/289", "C/145", "C/58", "C/29", "C/14"]
+    assert list(fig.layout.xaxis.ticktext) == ["C/290", "C/150", "C/58", "C/29", "C/14"]
     assert any(t.name == "Post-rate (not in retention)" and t.x[0] is not None for t in fig.data)
     assert any((a.name or "") == "no-capacity-4" for a in fig.layout.annotations)
     table = view._rate_table.object
     assert table.count("kabal-rate-step-row") == 5
     assert "no usable capacity (voltage limit reached)" in table
     assert "not used" in table  # the post-rate row's retention
+    assert "C/144.5" in table and "measured 5 µA" in table  # exact C-rate and measured current under the rounded labels
 
 
 def test_saved_selection_renders_as_saved(project) -> None:
@@ -119,7 +134,7 @@ def test_saved_selection_renders_as_saved(project) -> None:
     key = view._current_bar.chips.options["10 µA · C/29"]
     view._current_bar.chips.value = [key]
     spec = spec_capture.experiment_spec(view, "capacity_ce")
-    assert spec.analysis["rate"] == {"steps": [key], "cycles_per_step": "all", "pick": ""}
+    assert spec.analysis["rate"] == {"steps": [key], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}
     back = ps.parse(ps.to_json(spec)).spec
     fig = panel_render.render_spec(back, catalog, is_dashboard=False).figure
     xs = {int(x) for t in fig.data if t.x is not None for x in t.x if x is not None}
@@ -139,6 +154,8 @@ def test_compare_lists_the_union_of_the_steps(project) -> None:
     assert list(chips.chips.options) == EXPECTED_CHIPS
     assert view._cycling.current_section.visible
     assert not chips.color_row.visible  # Compare colours by experiment
-    chips.chips.value = [chips.chips.options["2 µA · C/145"]]
+    assert chips.match_row.visible and view._rate_basis() == "c_rate"  # 1C known (LFP 170 mAh/g): matched by C-rate
+    assert chips.chips.options["2 µA · C/150"].startswith("rate:c=")
+    chips.chips.value = [chips.chips.options["2 µA · C/150"]]
     spec = spec_capture.compare_spec(view, "capacity_ce")
-    assert spec.analysis["rate"]["steps"] == [chips.chips.options["2 µA · C/145"]]
+    assert spec.analysis["rate"]["steps"] == [chips.chips.options["2 µA · C/150"]]

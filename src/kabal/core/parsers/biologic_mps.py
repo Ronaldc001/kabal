@@ -224,3 +224,25 @@ def attach_protocols(items: list[tuple[Any, Any]], protocols: list[MpsProtocol])
             meta.header_extra["ec_lab_protocol"] = step
             break
     return warnings
+
+
+def sibling_settings_files(data_paths: list[Path], selected: list[Path]) -> list[Path]:
+    """EC-Lab settings files (``<series root>.mps``) next to the selected data files that were not selected themselves (Phase 12b).
+
+    A user who imports only the ``.mpr`` files of a rate series still gets the programmed currents: the ``.mps`` of the same root in the
+    same folder is read as a helper file. Only an existing file whose name is exactly the root of an EC-Lab suffix (``_NN_TECH``) counts."""
+    from kabal.core.filename_tokens import split_ec_lab_suffix
+
+    chosen = {Path(p).resolve() for p in selected}
+    out: list[Path] = []
+    for p in data_paths:
+        p = Path(p)
+        if p.suffix.lower() not in (".mpr", ".mpt", ".txt"):
+            continue
+        parts = split_ec_lab_suffix(p.stem)
+        if parts.sequence_index is None and parts.technique is None:
+            continue
+        cand = p.parent / f"{parts.user_stem}.mps"
+        if cand.is_file() and cand.resolve() not in chosen and cand not in out:
+            out.append(cand)
+    return out

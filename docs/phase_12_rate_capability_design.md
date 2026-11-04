@@ -125,7 +125,7 @@ cells; the selection is stored in the PlotSpec so ☆ panels render as saved; hi
   `rate_summary_card.png`, `rate_summary_row.png`, `rate_current_analyze.png`; `tests/test_visual_rate_capacity.py` updated (last label
   *post-rate*, the 20 µA note).
 - Golden 9d.1 snapshots (T02, XCL08, ZQ6, Compare) were rewritten: the only differences were C-rate values / labels (`C/20`, `C/40` →
-  `—`): those C-rates came from the battery capacity in the files, which is no longer used. Old snapshots kept outside the repository.
+  `—`): those C-rates came from the battery capacity in the files, which is no longer used. Old snapshots: `docs/golden_snapshots_pre12b/` (round 2).
 
 ### 16.3 Not done in 12b / open questions
 
@@ -140,6 +140,38 @@ d. **Compare matching** is by role + current (±5 %). Cells with different masse
 e. **Descending protocols** (highest current first): no recovery / post-rate is assigned. OK?
 f. Composite mass (`5p00mg-Composite`, answer d) and standalone CA (answer f) are not built yet (they need schema v14 / hold-step
    detection); the Rate capability card has no ☆ yet (12e).
+
+**Answers (2026-11-04, second review):** 1) labels with 2 significant figures (`C/150`, `C/58`, `C/29`, `C/14`, `C/290`), exact n in
+the tooltip and the table; 2) *no usable capacity* needs BOTH a median capacity < 2 % of the largest step AND the voltage limit reached
+within ≤ 5 points; the first condition alone is *low capacity*; 3) distinct ordered colours per step, post-rate grey and dashed;
+4) Compare matches by C-rate by default when every cell has 1C, with a toggle *Match by: C-rate | Current*, the basis in the legend title;
+5) OK; 6) OK.
+
+---
+
+## 17. Step 12b, review round 2 (2026-11-04)
+
+### 17.1 What changed
+
+| Item | Where |
+|---|---|
+| **C-rate labels, 2 significant figures**: n = 1 / rate rounded to an integer, then to 2 s.f. halves up (2 µA / 0.289 mA: 144.5 → 145 → `C/150`; 1 µA: 289 → `C/290`); `nC` with 2 s.f. at or above 1C. The exact value (`C/144.5`) is in the chip tooltip, the summary hover and under the label in the step table. | `rate.format_c_rate`, `format_c_rate_exact`, `step_tooltip` |
+| **No usable capacity = both conditions**: median half-cycle charge < 2 % of the largest step's AND most of its half-cycles stop at a voltage limit within ≤ 5 points (≤ 5 points under current, ending within 20 mV of the experiment's highest charge / lowest discharge end voltage). Only the first: **low capacity** (note "low capacity", normal markers). On your files only 20 µA is flagged (no usable capacity); none is "low". | `rate._limit_share`, `_flag_no_capacity`, `RateStep.low_capacity`, `CRateBlock.low_capacity` |
+| **Colour by: Current**: distinct colours in a fixed order (by increasing current: blue, green, orange, vermillion, …), post-rate grey `#8a8f98` and dashed (charge dashed, discharge dotted; legend line dashed). | `plot_style.RATE_STEP_PALETTE`, `rate_step_colors`, `step_dash` |
+| **Compare: Match by C-rate \| Current** (default C-rate; falls back to current with a note when a cell has no 1C). C-rate keys are `role:c=<rate>`; the chip shows the current only when every cell runs the same one. A comparison narrowed to some steps has the legend title *Steps matched by C-rate / current*. Stored in `analysis.rate.match_by`. | `rate.match_basis`, `step_options(match=…)`, `rate_controls` (*Match by*), `cycling_render.build_cycling_figure`, `compare_view._rate_basis` |
+| **Bug a (fixed)**: the Cycles choice never thins Capacity & CE or Retention: they show every cycle of the selected currents, with a band label for every selected step. First / Last / One / Pick affect profiles and dQ/dV only. | `cycling_render.apply_rate_selection` (separate profile / capacity cycles), `experiment_view._rerender_active_plots` |
+| **One Cycles control**: `All \| First \| Last \| One \| Pick…` (Experiment bar, Analyze side panel, Compare). With 2 or more steps it applies within each selected current (One = the n-th cycle of each step, the stepper says "Cycle k of N in each step", N = the longest step; Pick… = positions such as `1, last`); otherwise First / Last are each experiment's own first / last cycle. "Cycles per step" is gone. PlotSpec `cycles.mode` gains `first` / `last`; a spec saved in the first 12b round with `analysis.rate.cycles_per_step` is drawn with that value as its cycle mode. | `rate.cycles_in`, `selection_cycles`, `plotspec.CYCLE_MODES`, `panel_render.effective_cycle_mode`, `spec_capture._apply_rate` |
+| **Chip current = the programmed one** from the `.mps`, rounded; without a protocol the measured median is rounded to 2 s.f.; the measured value is in the tooltip. The import (service and dialog) now also reads the series' `.mps` from the folder of the selected data files when it was not selected (listed as a helper file "found next to the data files"). | `rate.step_current_text`, `parsers/biologic_mps.sibling_settings_files`, `service.import_files`, `import_dialog` |
+| **One control style**: chips = the multi-select variant of the segmented control (selected filled navy with ✓, unselected outline, 31 px like the segmented groups, wrap by chip; Button chips so they carry a tooltip); *Colour by* and *Match by* use the segmented style; every bar group label is `rate_controls.group_label` (one 31 px line box). `docs/ui_style.md` has the variant and the one exception (five narrow segments in the side panel). | `ui/rate_controls.py`, `ui/experiment_view.py`, `ui/expanded_panel.py`, `docs/ui_style.md` |
+| **Legend names**: the experiment's display name in full, wrapped onto a second line at a separator instead of cut at 32 characters; the hover has the full name. (This cell has no batch / cell, so its display name is the long file-name description + date; setting *Display Name* in *Edit experiment info* shortens it.) | `plot_style.format_plot_legend_name` |
+| Flaky `test_visual_smoke` toggling test: fixed sleeps replaced by real conditions (`visual_wait.idle`, the checkbox checked, `visual_wait.open_experiments` instead of a blind toggle click that closed an already open row) and 30 s for the first page of a cold server; 10 runs in a row passed. | `tests/test_visual_smoke.py` |
+| The 9d.1 golden snapshots from before 12b (rewritten in the first 12b round) are kept in `docs/golden_snapshots_pre12b/` (hashes of the plotted arrays, labels and layout; no measured values). | `docs/golden_snapshots_pre12b/` |
+
+### 17.2 Not reproduced
+
+The chip text "5.01 µA" of your review: on these files the 5 µA step's measured median is 5 µA to 3 significant figures, with or without
+the `.mps` (checked by importing the five `.mpr` files alone). The chips now always show the programmed current (or the measured one
+rounded to 2 s.f.), so a value like 5.01 µA can appear only in the tooltip.
 
 ---
 

@@ -176,14 +176,20 @@ def test_disambiguate_experiment_labels_no_date():
 
 
 def test_plot_legend_ellipsis():
-    """Verify plot legend helper truncates with ellipsis if > 32 characters."""
+    """Legend names (Phase 12b review e): up to 32 characters on one line; a longer display name wraps onto a second line at a
+    separator instead of being cut; only a name longer than two lines ends with an ellipsis."""
     short_name = "B22 · ZQ6 · 1-1M"
     assert format_plot_legend_name(short_name) == short_name
 
     long_name = "B22 · ZQ6 · CTRL_FOR_1-1M-V2S3-Li2S_0p05C"
-    truncated = format_plot_legend_name(long_name)
-    assert len(truncated) == 32
-    assert truncated.endswith("…")
+    wrapped = format_plot_legend_name(long_name)
+    assert "<br>" in wrapped and "…" not in wrapped
+    assert all(len(line) <= 32 for line in wrapped.split("<br>"))
+    assert wrapped.replace("<br>", " ").split() == long_name.split() or wrapped.replace("<br>", "") == long_name
+
+    very_long = "X" * 40 + "_" + "Y" * 60
+    cut = format_plot_legend_name(very_long)
+    assert cut.endswith("…") and len(cut.split("<br>")[1]) == 32
 
 
 # =====================================================================
