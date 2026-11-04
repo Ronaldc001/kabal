@@ -1,0 +1,562 @@
+# Phase 12 — Rate capability (design only)
+
+Status: **design for review, no code.** Written 2026-11-04 after reading `GEMINI.md`, `PRD.md`, `DESIGN_BACKLOG.md` and the code named
+below. Numbers in this document were either computed in this session from the sample files (marked *measured*) or are written
+"to be computed" (GEMINI.md rule 14).
+
+---
+
+## 0. Read first: what was and was not verified
+
+| Item | Status |
+|---|---|
+| Real BCD files in `tests/data/rate_bcd/` | **Not available.** That folder does not exist. A folder `tests/data/rateb_bcd/` (note the extra `b`) exists but is **empty** (listed 2026-11-04). Nothing in this document about BCD files is verified against real data: every BCD statement comes from reading Kabal's code, and the BCD golden tests (section 11) wait for the files. |
+| EC-Lab MB `.mpr` import | **Verified** with the two MB files in `tests/data/` (`…XCL08__03_MB_C04.mpr`, `…XCL08__05_MB_C04.mpr`), galvani 0.5.0 and `parse_biologic_mpr` (section 4.1). Both are single-rate files, so they test import, not rate splitting. |
+| Maccor multi-step file | **No sample.** The only Maccor file (`2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt`) is the minimal 4-column export (PRD 7.4): no `Step`/`State`/`Cycle` columns. Maccor is designed here (section 3.3) but cannot be verified. |
+| EC-Lab `.mps` settings | Read (`tests/data/mpr_settings/…ZQ6_.mps`, lines 86–104 and 278–300): MB sequences show `ctrl_type`, `Apply I/C` (`C / N`), `ctrl1_val` with unit, `N`, `charge/discharge`. Kabal does **not** parse `.mps` files today (only `.mpt` headers carry `current_mode`). |
+
+**Action for you:** copy the BCD files (one file per current, same cell) into `tests/data/rate_bcd/` (or tell me to use `rateb_bcd/`).
+Note: the current `.gitignore` rules (`tests/data/*.mpr`, …) match only the top level of `tests/data/`, so the subfolder needs its
+own rule before the files are copied (section 11.4).
+
+---
+
+## 1. Goal and scope
+
+Rate capability = the same cell cycled at a sequence of currents (e.g. C/20 → C/10 → C/5 → C/2 → 1C → back to C/20), reported as
+capacity per rate, retention vs the lowest rate, and voltage profiles per rate.
+
+**Principles**
+
+1. **Rate steps come from the data**, never from the technique name or the file name: |current| per half-cycle, clustered.
+2. **A rate step is a dimension of every cycling analysis**, not a separate island. A rate series is one experiment with global cycle
+   numbering plus a derived `rate_step` per cycle, so profiles, dQ/dV, capacity & CE, retention and Compare work on it unchanged.
+3. **Technique-agnostic:** BCD, MB, GCPL (single or linked), CP and Maccor all end up as the same canonical time series.
+4. The filename C-rate (`0p05C`) is a **hint** only (PRD 6.1, GEMINI.md rule 18): it can label or cross-check, never compute.
+5. 1C is **the user's definition** (theoretical capacity of the composition × mass); the **measured current** is always shown next to
+   the C-rate so a wrong 1C is visible.
+
+**Out of scope for Phase 12:** GITT / pulse techniques, Peukert or diffusion fits (b-value, Dunn), power–energy (Ragone) plots,
+automatic control-cell subtraction (PRD 3, future), parsing `.mps` files (proposed as optional 12f, section 13).
+
+---
+
+## 2. Concepts and vocabulary
+
+| Term | Definition |
+|---|---|
+| **Half-cycle current** `I_hc` | Median of |I| over the constant-current points of a half-cycle (rest excluded, CV-hold tail excluded, section 3.4). Stored per half-cycle in the derived cycle table, in A. |
+| **Current cluster** | A group of half-cycles of the **same direction** whose `I_hc` agree within the tolerance (default ±5 %, relative). Charge and discharge are clustered **separately**. |
+| **Rate step** | A maximal run of consecutive cycles with the same (charge cluster, discharge cluster) pair. Numbered 1…S in time order. Two steps can share a cluster (formation and recovery at C/20 are different steps with the same current). |
+| **Step role** | `formation`, `rate`, `recovery`, or `other`. Auto-suggested (amber), user-editable (section 3.5). |
+| **Step rate** | `I_cluster / I_1C`, where `I_1C = Q_1C / 1 h` (section 5). Label from the existing `format_c_rate_label` (`C/20`, `1C`, …). NaN when 1C is unknown; the step is then labelled by its current (`I mA`). |
+| **Rate series** | An experiment whose cycles contain ≥ 2 rate steps with different clusters. Built either from several files (case a) or from one file (case b). |
+| **Varying direction** | The direction whose cluster changes between steps (`discharge`, `charge` or `both`). Decides which rate labels a step in asymmetric protocols. |
+
+The **existing** pieces this builds on (read in this session):
+
+- `core/segmentation.py`: half-cycles from current sign + `Ns` changes + time gaps; cycles per `first_half_cycle` (PRD 6.3); C-rate per
+  half-cycle = mean |I| / basis (`compute_c_rates`). `classify_step_types` labels every non-rest point `cc_*`; CV holds are **not**
+  detected (`TODO` in the code).
+- `core/analysis/efficiency.py`: `CycleSummaryRow` with `c_rate_label`/`c_rate_numeric`, and `detect_c_rate_blocks` (contiguous cycles
+  with the same **label**). `ui/efficiency_view.py` already draws shaded rate bands from these blocks (`show_rate_bands`, PlotSpec
+  `capacity_ce.display.show_rate_bands`, default true).
+- Limitation of today's bands: they depend on the C-rate label, so with no basis every cycle is `—` and there is one band; they do not
+  separate charge and discharge rates; a recovery step at C/20 is just another `C/20` block; tolerance is the label rounding (8 %).
+  Phase 12 replaces the block source by the current-cluster steps and keeps the drawing code.
+
+---
+
+## 3. Detection
+
+### 3.1 Pipeline (pure, `core/analysis/rate.py`, no Panel/DuckDB)
+
+```
+canonical time series (one experiment, global cycles)
+  │ 1. per half-cycle: direction, I_hc (CC part), CV-hold flag + hold capacity, n points, duration
+  │ 2. cluster I_hc per direction (log scale, single linkage, tolerance ±tol)
+  │ 3. per cycle: (charge cluster, discharge cluster); transition cycles flagged
+  │ 4. steps = runs of equal pairs; varying direction; roles suggested
+  │ 5. apply the user's overrides (merge / split / role / excluded cycles / tolerance)
+  ▼
+RateProtocol { steps[], cycle→step map, clusters[], warnings[] }   (+ per-cycle `rate_step` column in the cycle table)
+```
+
+`RateProtocol` is derived on read and memoised (like the cycle summary, `compute_cycle_summary_cached`), never stored as data. Only the
+user's overrides are stored (section 10).
+
+**Clustering details**
+
+- Work on `log(I_hc)`; sort; start a new cluster when the gap to the previous value exceeds `log(1 + tol)`. Cluster value = median of
+  members. Single linkage on sorted 1-D data is deterministic and O(n log n).
+- A chain of small drifts could merge two real rates; guard: if a cluster's max/min ratio exceeds `(1 + tol)²`, split it at its largest
+  internal gap and warn.
+- Half-cycles with fewer than `min_points` (default 10) CC points or shorter than 30 s are not clustered (shown as "too short", e.g. the
+  first seconds before a cut-off); their cycle takes the step of its other half.
+- EC-Lab current-range switches (`I Range` column present in the MB files, see 4.1) only change noise; the median absorbs them.
+- Tolerance default ±5 % (your proposal), editable 1–20 % per experiment.
+
+**Step boundaries inside a cycle.** With `first_half_cycle = discharge`, a protocol that changes the current between the discharge and
+the charge of the same cycle gives a cycle with pair (new charge cluster, old discharge cluster). Rule: the step of a cycle is decided by
+its half in the **varying direction**; a cycle whose other half disagrees with both neighbouring steps is a **transition cycle**: kept
+in the step, flagged, and excluded from "mean ± sd" by default (option).
+
+### 3.2 Case (a): one file per rate (your BCD data) — assembling a rate series
+
+Today these files would **not** become one experiment (from reading `core/linking.py`):
+
+1. `group_datasets_into_experiments` only unions files with the **same `base_name`** (the user stem before the EC-Lab suffix) and the
+   **same description**. Files that differ by the C-rate token (`…_0p05C_ZQ6…` vs `…_0p1C_ZQ6…`) have different base names, so each
+   becomes its own experiment.
+2. A file whose EC-Lab suffix says `BCD` gets `technique = "bcd"` (the parser maps only `MB, GCPL, CYC, CYCLING, CA, CP` to cycling;
+   linking only `MB, GCPL, CYC, CYCLING`), and `normalize_technique("bcd")` returns `None`. Consequences: no GCPL tag in the Library,
+   and `merge_experiment_cycling` (which keeps only `technique == "cycling"`) would drop it. *Code reading; to be confirmed with a real
+   BCD file.*
+3. Ordering by time is fragile: for the MB `.mpr` samples, `header_extra["started"]` is a **date only** (`2026-09-22`, *measured*; the
+   files have only the `VMP Set` and `VMP data` modules, no log module). `merge_experiment_cycling` adds `(member date − first date)`
+   to members whose time restarts near 0, so two files of the **same day** get offset 0 and their points would interleave after the
+   sort. Separate BCD runs most likely restart at t = 0 (to be verified).
+
+**Design (finishes DESIGN_BACKLOG item 11 "group by EC-Lab filename root")**
+
+*Series root.* Root = user stem (EC-Lab `_NN_TECH_Cnn` suffix removed; if the name contains `__`, the root ends there — the backlog
+convention) **with the C-rate token removed** (the `0p05C` token found by `filename_tokens.parse_c_rate`). Only for grouping; nothing
+is parsed into metadata beyond what Phase 11g already reads (rule 18).
+
+*Candidate rate series* = cycling files (after the technique fix, 4.3) that share, all of:
+
+| Cue | Rule |
+|---|---|
+| batch + cell ID | equal (both required; from the filename suggestion or confirmed values) |
+| series root | equal, **or** the user merges manually (different description, typo: backlog item 3 "manual merge") |
+| composition | equal after `composition_key` (rule 18: same cell, different electrolyte = different experiment) |
+| channel | equal when both known (a different channel → not proposed, can be merged by hand) |
+| mass, area | agree within 0.1 % (existing "Members disagree on active mass" warning otherwise; never block) |
+| time | do not overlap; total span ≤ gap threshold (48 h default, existing) **between consecutive files**, not first-to-last (a rate test can last weeks) |
+| current | each file's dominant current differs from the others (else it is a repeat at the same rate: still allowed, e.g. recovery) |
+
+*Order* (first available, shown in the dialog with its source):
+1. absolute start date **and time** from the header (`.mpt` "Acquisition started on", galvani log module when present);
+2. EC-Lab sequence index `__NN_` when all files carry one (linked GCPL sequences);
+3. the filename C-rate hint, ascending, **with recovery** placed after the highest rate when a rate repeats (a guess: always amber);
+4. user order (drag / ↑↓ in the dialog).
+
+*Time axis.* Each member gets `experiment_members.time_offset_s` (column exists): if the order came from real timestamps, offset =
+start − series start; otherwise offset = previous member's end + one median Δt, and the gap is marked "unknown pause" (the Time
+axis shows a break, no fake rest time is inserted: PRD 6.5.3).
+
+*Result.* One experiment (`series_kind = "rate_series"`), members in `experiment_members` with `sequence_order`, merged by the
+existing `merge_experiment_cycling` (fixed to honour `sequence_order` and the stored offsets instead of re-deriving offsets from dates)
+and segmented once → **global cycle numbering**; the rate step of each cycle is then detected from the currents (3.1), and, for an
+assembled series, each member file is at least one step boundary (a step never spans two files with different clusters; one file may
+hold several steps).
+
+*User confirmation (import dialog).* The proposed series is shown as one group (sketch 8.4) with its order, per-file dominant
+current, cycles, filename hint, and conflicts; buttons: *Confirm series*, *Split* (back to separate experiments), *Move ↑/↓*,
+*Add file…* / *Remove*. A series is never assembled silently when any cue is ambiguous (PRD 6.5.4); a fully consistent series (all
+cues pass, real timestamps) is assembled and announced with the non-modal banner. Assembly can also be done later from the Library
+(select experiments → *Assemble rate series…*) and undone (*Split series*).
+
+### 3.3 Case (b): one file with all steps (MB, GCPL with loops, Maccor)
+
+Nothing to assemble: the experiment already has global cycles; detection (3.1) splits by current. Specific notes:
+
+- **EC-Lab MB:** each MB sequence (`Ns`) has its own current; `Ns` changes are already half-cycle boundaries. The current, not `Ns`, decides
+  the step (one rate often uses two `Ns`: discharge and charge).
+- **EC-Lab GCPL with loops:** one current per GCPL technique, so a rate test is usually several *linked* GCPL techniques = several files
+  with the same root and `__NN_` (already grouped by today's linking) → behaves like case (b) after merge.
+- **Maccor (designed now, implemented in 12e or later):** a full export with `Cycle`, `Step`, `State`, `Amps` provides sign and steps; a
+  multi-step procedure changes `Amps` between steps → same detection. The minimal 4-column export (the only sample) has no State: sign is
+  inferred from voltage (existing warning) and the step boundaries are less reliable; detection still runs, with that warning
+  attached. Maccor's header `C Rate` is the instrument basis (PRD 7.4) and is shown as a cross-check against the composition 1C, not used
+  as 1C unless you decide so (open question Q7). **No multi-step Maccor sample exists**; a synthetic one is used in tests until you
+  provide one.
+
+### 3.4 CC-CV holds and asymmetric protocols
+
+- **CV hold detection (new, in `segmentation.classify_step_types`):** inside a half-cycle, after the CC part, points where |dV/dt| is below
+  a threshold (default 0.1 mV/min over a 60 s window) **and** |I| has fallen below `(1 − tol) · I_cc` are `cv_charge` / `cv_discharge`.
+  `I_hc` uses only the CC points; the hold capacity is reported separately (`Q_cv`, and `Q_cv / Q_total` in the step table). dQ/dV
+  already excludes CV points (PRD 9.2) once they are labelled.
+- **Asymmetric:** a protocol "charge always C/10, discharge C/10 … 2C" has one charge cluster and several discharge clusters: varying
+  direction = discharge, the steps are labelled by the discharge rate, and the band label shows both (`C/10 ch · 1C dis`) in the step
+  table and tooltip. If both directions vary, the label is the pair.
+- Rate retention and the summary use the **varying direction's** capacity by default (discharge for the common protocol), switchable.
+
+### 3.5 Formation, recovery, variable cycles per step
+
+- **Variable cycles per step:** any count ≥ 1 is a step. Steps with one cycle are allowed (warning "single cycle: no sd").
+- **Recovery (auto-suggested):** a step whose varying-direction cluster equals that of an **earlier** step and comes after a step at a
+  higher current → role `recovery`, labelled `C/20 (recovery)`, drawn with a distinct marker in the summary (section 6.2), excluded from
+  the retention reference.
+- **Formation (needs your rule, Q3):** proposed default — the leading step(s) before the first rate increase are `formation` **only if** a
+  later step returns to the same cluster (so a plain C/20 → C/10 → … series keeps C/20 as the first rate step). The user can mark any
+  step as formation. Formation steps are excluded from the summary by default and drawn greyed in the capacity plot.
+- **Exclude first cycle of each step:** a summary option (default on? Q4) because the first cycle after a current change often differs.
+- Overrides per experiment: tolerance, step role, merge two adjacent steps, split a step at a cycle, exclude cycles. Stored (section 10),
+  amber/confirmed like other suggestions.
+
+---
+
+## 4. Import coverage
+
+### 4.1 Verified in this session (MB `.mpr`)
+
+`uv run python <scratch probe>` on the two XCL08 MB files (galvani 0.5.0 + `parse_biologic_mpr`):
+
+| File | galvani | Kabal | Notes (*measured*) |
+|---|---|---|---|
+| `…XCL08__03_MB_C04.mpr` | OK, 8711 rows | OK, technique `cycling` | columns: `flags, Ns, I Range, time/s, control/mA, Ewe/V, Ece/V, I/mA, dq/mA.h, (Q-Qo)/mA.h, Q charge/discharge/mA.h, half cycle, Energy charge/W.h, Energy discharge/W.h, Energy ce charge/W.h, Energy ce discharge/W.h, Capacitance charge/µF, Capacitance discharge/µF, step time/s`; `Ns` ∈ {0,1,2}; 4 half-cycles, all discharge (linked-technique split, PRD 6.5); `started = 2026-09-22` (date only) |
+| `…XCL08__05_MB_C04.mpr` | OK, 6353 rows | OK, technique `cycling` | same columns; 3 half-cycles, all charge |
+
+Per half-cycle median |I| agreed within the 5–95 % spread of 0.1 % (*measured*), i.e. the ±5 % default tolerance is wide for this
+instrument's noise; the default stays 5 % because protocol currents in a rate test differ by ≥ 2×.
+
+### 4.2 EC-Lab techniques (status from code reading unless marked)
+
+| EC-Lab technique (file suffix) | Today | Rate-capability case | Needed |
+|---|---|---|---|
+| **MB** (Modulo Bat) | cycling (filename tag); **verified** import (4.1) | (b), also split linked files (PRD 6.5) | none for import |
+| **GCPL** | cycling (filename tag); no GCPL sample in `tests/data` | (b) via linked GCPL files | verify with a sample |
+| **GCPL2 … GCPL7** | **not mapped**: tag `GCPL2` → technique `gcpl2` → not cycling | (b) | add to the alias table |
+| **BCD** | **not mapped**: technique `bcd` → not cycling, dropped from merge (3.2) | (a) | alias + verify columns with your files |
+| **CP** (chronopotentiometry) | cycling in the parser's list, **not** in linking's list (falls back to the parser's `cycling`: consistent today but by accident) | (b) if steps alternate | one shared alias table |
+| **CA** | mapped to cycling in the parser (a potentiostatic technique: questionable) | n/a | review (Q8) |
+| **CCCV** / CC-CV in MB | no separate tag known; CV holds not detected (3.4) | (b) | CV-hold detection; confirm the suffix EC-Lab writes (Q8) |
+| **CV, PEIS, GEIS, OCV** | cv / eis / ocv | n/a | none |
+| Files **without** an EC-Lab suffix | content: any non-zero current → cycling | (a) or (b) | none |
+
+`galvani` does not report the technique name; Kabal reads it from the filename suffix only, and the PRD forbids reverse-engineering the
+binary settings (PRD 7.3). This is fine for Phase 12 because detection uses the currents.
+
+### 4.3 Changes (implementation, not this round)
+
+- One alias table in `core/techniques.py` used by the parser, `detect.py` and `linking.py` (today three separate lists):
+  `BCD, GCPL, GCPL2-7, MB, CP, CYC, CYCLING → cycling`; keep the original tag in `header_extra["ec_lab_technique"]` and show it in the
+  Library tag tooltip (`GCPL · BCD`).
+- `detect.py` header keywords for `.mpt`: add `battery capacity determination` (exact EC-Lab wording **to verify** with a BCD `.mpt`).
+- A one-off migration re-tags already-imported datasets whose technique is an alias (section 10).
+- If galvani fails on a BCD column ID, the existing "export as .mpt" message appears; we then register the column like
+  `EXTRA_VMP_COLUMN_TYPES` **only** after checking the `.mpt` export of the same file (rule 4).
+
+---
+
+## 5. C-rate definition (1C)
+
+**Definition (yours):** `Q_1C [mAh] = q_theo(composition) [mAh/g] × m [g]`, `I_1C = Q_1C / 1 h`, step rate = `I_step / I_1C`.
+
+The mass `m`: you wrote "mAh/g **of composite** × **active** mass". These only multiply consistently if the composition's mass is the
+mass the capacity refers to (e.g. the V₂S₃–Li₂S composite *is* the active material and its mass is what EC-Lab's "mass of active
+material" holds). Proposal: each composition entry says which mass it refers to (`active` or `composite`, default `active`), and the
+experiment's matching mass is used (`active_mass_g`, or `composite_mass_g`). **Q1** confirms.
+
+**Storage.** Today the "Composition dictionary" (Project ▾) is a list of parser terms in `app_meta["composition_terms"]` (LFP, LPSCl,
+…), not per-composition data. Phase 12 adds a **compositions table** (section 10) shown as a second section of the same dialog:
+
+```
+Composition dictionary
+ ┌ Known terms (parser) ─────────┐   ┌ Compositions ─────────────────────────────────────────────────────┐
+ │ LFP                           │   │ Composition       q_theo (mAh/g)  per      source   used by      │
+ │ LPSCl  …                      │   │ V2S3-Li2S 1-1M    [ q1 ]          active ▾ user     N experiments│
+ └───────────────────────────────┘   │ TiS2              [ q2 ]          active ▾ helper   N experiments│
+                                     │                          [Compute from formula…]  [+ Add]      │
+                                     └────────────────────────────────────────────────────────────────────┘
+```
+(values above are placeholders, not computed.)
+
+**Precedence for an experiment's 1C** (proposal, **Q2**): experiment value typed by the user > composition dictionary > file
+(`nominal_capacity_mAh` or EC-Lab C/N basis, amber). Today `parse_biologic_mpr` derives `theoretical_capacity_mAh_g` from the file's
+battery capacity ÷ active mass (`theoretical_capacity_source = "file"`); that stays as the last fallback. The experiment's
+`theoretical_capacity_*` fields keep their role; a new source value `composition` marks an inherited value. Changing the dictionary
+updates every experiment that inherits it (with a banner "1C changed for N experiments").
+
+**Formula helper (optional).** Per component i: `q_i = n_i · F / (3.6 · M_i)` mAh/g (F = 96485.33212 C/mol, M from the formula with a
+standard atomic-weight table in `core/`, no new dependency), `n_i` entered by the user (never guessed); composite
+`q = Σ w_i q_i` with mass fractions `w_i`. If the composition gives a ratio (`1-1M`), the dialog asks whether it is molar or mass (Q5)
+and converts molar → mass with `M_i`. The helper shows each `M_i`, `q_i`, `w_i` and the result, and writes `source = helper` plus the
+inputs (so it can be re-opened).
+
+**Always visible:** every place that shows a step's C-rate also shows its measured current (`C/10 · I mA` style, I = the
+cluster median), and the step table shows `I_step / I_1C` next to the filename hint; a hint that differs from the computed rate by
+> 10 % gets an amber "filename says 0.05C, current gives C/x" note. When 1C is unknown: steps are labelled by current, the C-rate x-axis
+is BLOCKED with *"1C undefined: set the theoretical capacity of {composition}. [Set 1C]"*.
+
+---
+
+## 6. Rate-specific plots
+
+### 6.1 Capacity vs cycle with rate bands (extends `capacity_ce`)
+
+Specific (or nominal / areal) capacity vs **global** cycle, CE (%) on the secondary axis (existing figure). New:
+- bands from the detected steps (not from C-rate labels), alternating light greys (status colours are never used for data, PRD 11.5);
+  label at the top of each band: `C/20` (two lines when space allows: `C/20` / `I mA`); recovery band labelled `C/20 ↺`; formation
+  greyed with `formation`;
+- transition cycles drawn hollow; excluded cycles drawn as `×`.
+
+### 6.2 Rate summary (new kind `rate_summary`)
+
+- x: rate (log axis; or current density / specific current, section 7), y: mean ± sd of the chosen capacity per step (error bars),
+  secondary y or separate panel: retention % vs the **lowest-rate rate step** (default; or the first rate step);
+- recovery step a separate marker (open symbol) at its rate, not joined to the line; formation excluded by default;
+- options: exclude first cycle of each step; exclude transition cycles; direction (discharge / charge / varying); statistic mean ± sd
+  (sd = sample sd, n − 1; n = 1 → no bar);
+- multi-experiment (Compare): one line per experiment, Okabe-Ito colours.
+
+### 6.3 Voltage profiles per step
+
+One representative cycle per step, overlaid, coloured by rate (sequential colormap, low rate light → high rate dark, colorbar labelled in
+the chosen rate unit); legend `0.05C (cycle 3)`. This is **not a new kind**: it is the profile kind with the cycle selector in *By rate*
+mode (section 8), so dQ/dV gets it for free.
+
+---
+
+## 7. X-axis options (summary plot, band labels, tooltips)
+
+| Option | Value | Requires | If missing |
+|---|---|---|---|
+| C-rate | `I / I_1C` | 1C (section 5) | BLOCKED, *[Set 1C]* |
+| Current density | `I / A` in mA/cm² | `area_cm2` | BLOCKED: *"Electrode area unknown. [Enter area]"* (existing message, PRD 10) |
+| Specific current | `I / m` in mA/g | the mass of 5 (active or composite) | BLOCKED: *"Active mass not found… [Enter mass]"* |
+
+`area_cm2` **already exists** in the metadata (experiment column `area_cm2` + `area_source` / `area_confirmed`, and the `.mpr` VMP
+settings provide it: `0.785 cm²` read from the XCL08 MB files in this session), so no new field is needed. Unconfirmed mass/area →
+WARNING banner as today.
+
+---
+
+## 8. Integration with all cycling analyses (the central part)
+
+### 8.1 Data model
+
+- A rate series is **one experiment** (`EXP-xxxx`) with global cycles 1…N. The derived cycle table (`CycleSummaryRow`) gains
+  `rate_step: int | None`, `step_role`, `i_charge_A`, `i_discharge_A`, `is_transition`; the time series gets a derived `rate_step` column
+  through the cycle → step map (cheap join on `cycle`, computed on read like `capacity_Ah`).
+- Experiments without a second cluster have one step: the selector's *By rate* entry is hidden for them (no change for today's users).
+- Applies to any technique and to Maccor once imported, because it reads only the canonical columns.
+
+### 8.2 Cycle selector: `All | One | Pick… | By rate`
+
+*By rate* shows, for the current experiment:
+- a step checklist (all ticked by default; formation unticked): `☑ C/20 · I1 · cycles a–b`, …, `☑ C/20 ↺ · cycles x–y`;
+- *Representative cycle*: `last` (default, **Q6**) | `second` | `first` | `cycle # in step [n]`; if a step has fewer cycles than n, its last
+  cycle is used and the legend says so;
+- colour by rate (sequential), legend `0.05C (cycle 3)`, colorbar or legend (legend when ≤ 8 steps).
+
+Direction (Both/Charge/Discharge) and every other control keep working; dQ/dV uses the same cycles; the EIS card follows the chosen
+cycles as it does for *Pick…* (spectra after those cycles).
+
+### 8.3 Retention
+
+Retention gains `Reference: Cycle n (today) | Series first cycle | First cycle of each step`. With *each step*, every cycle is divided
+by the first (non-excluded) cycle of its own step: within-step fade per rate. *Series first cycle* = cycle 1 of the series (formation
+included or not: follows the formation toggle).
+
+### 8.4 UI sketches
+
+Experiment view, side panel of the expanded profile plot (By rate):
+
+```
+┌ Voltage profile ─────────────────────────────────────────────── ☆  ⤢ ┐
+│ Cycles  [All][One][Pick…][By rate]          │   V                     │
+│ Steps                                        │   │╲ C/20 (cycle c1)    │
+│  ☐ formation  C/20 · I1 · cycles …           │   │ ╲╲ C/10 (cycle c2)  │
+│  ☑ C/20  · I1 · cycles …                     │   │  ╲╲╲ C/5 (…)         │
+│  ☑ C/10  · I2 · cycles …                     │   │   ╲╲╲╲ 1C (cycle c5) │
+│  ☐ C/5   · I3 · cycles …                     │   └────────────── Q     │
+│  ☑ 1C    · I5 · cycles …                     │   colour = C-rate ▮▮▮▮  │
+│  ☑ C/20↺ · I1 · cycles …                     │                         │
+│ Representative  [last ▾]                     │                         │
+│ Direction [Both][Charge][Discharge]          │                         │
+│ 1C = [Q] mAh (V2S3-Li2S, dictionary) [edit]  │                         │
+└──────────────────────────────────────────────┴─────────────────────────┘
+```
+(I1…I5, Q and the cycle numbers are placeholders, not data.)
+
+Import dialog, proposed rate series:
+
+```
+Rate series  B22 · ZQ6 · V2S3-Li2S 1-3M     order: from header times ✓        [Confirm series] [Split]
+ #  file (hypothetical names)              I (measured)  hint   cycles  start
+ 1  …_0p05C_ZQ6_01_BCD_C13.mpr             I1            0.05C  n1      date time  ↑↓  ✕
+ 2  …_0p1C_ZQ6_01_BCD_C13.mpr              I2            0.1C   n2      date time  ↑↓  ✕
+ …
+ ⚠ order of files 3 and 4 inferred from the filename C-rate (no time of day in .mpr): check
+```
+
+Compare, side panel:
+
+```
+Plot  [Profile][dQ/dV][Capacity & CE][Retention][Rate summary]
+Cycles [All][One][Pick…][By rate]
+  Match steps across experiments by:  (•) rate (±tol)  ( ) step number
+  Rates:  ☑ 0.05C  ☐ 0.1C  ☐ 0.2C  ☑ 1C   ☐ recovery
+  Representative [last ▾]
+```
+→ e.g. dQ/dV at 0.1C of cell A vs B: tick only `0.1C`; one curve per experiment (colour by experiment, Okabe-Ito), legend
+`B22 · ZQ6 · 0.1C (cycle 8)`. An experiment without that rate is listed as excluded with the reason (PRD 10, partial plotting).
+Matching by rate uses each experiment's own 1C; when 1C is unknown for one of them, matching falls back to current and says so.
+
+### 8.5 Experiment card, "Analyze" view, Compare, Dashboard
+
+- **Experiment view card** "Rate capability" (only when the experiment has ≥ 2 rate steps): the summary plot (6.2) + a compact step table
+  (step, role, rate, measured I ch/dis, cycles, mean Q ± sd, retention %, CV-hold share). It takes the right half of the EIS row, or a new
+  row if that half is reserved for CV (**Q9**). The Capacity & CE card shows the new bands automatically.
+- **Analyze (expanded) view** of the rate card (Expand, like every card): tabs *Steps* (editable table: role, merge with next, split at
+  cycle, exclude cycles, tolerance; amber until confirmed, *Confirm steps*), *Summary*, *Capacity vs cycle*, *Profiles by rate*,
+  plus CSV export of the step table. (I read "Analyze view" as this expanded view; **Q10** if you meant something else.)
+- **Compare:** new plot type *Rate summary*; *By rate* in the cycle selector of Profile / dQ/dV; Capacity & CE and Retention with bands
+  per experiment (bands drawn only when one experiment is shown, otherwise markers per step to avoid overlapping bands).
+- **Dashboard ☆:** every one of these plots goes through the existing *Add to dashboard* dialog; the PlotSpec carries the fields below.
+
+### 8.6 PlotSpec changes (spec v2 → v3)
+
+| Where | Field | Values / default |
+|---|---|---|
+| `KINDS` | new kind `rate_summary` | — |
+| `CycleSelection.mode` | add `by_rate` | `CYCLE_MODES = ("all","one","pick","by_rate")` |
+| `CycleSelection` | `rate_steps: tuple[str,…]` | step keys (below); empty = all rate + recovery steps |
+| `CycleSelection` | `representative: str` | `last` \| `second` \| `first` \| `nth` (default `last`) |
+| `CycleSelection` | `representative_n: int` | 1 |
+| `CycleSelection` | `match_by: str` | `rate` \| `step` (Compare; default `rate`) |
+| `analysis` (all cycling kinds + rate_summary) | `rate` group | `tolerance_pct` (5.0), `include_formation` (false), `exclude_first_cycle` (Q4), `exclude_transition` (true), `direction` (`varying`\|`charge`\|`discharge`) |
+| `analysis.retention` | `reference_mode` | `cycle` (today) \| `series_first` \| `step_first` |
+| `analysis.rate_summary` | `x_axis` | `c_rate` \| `current_density` \| `specific_current` |
+| `analysis.rate_summary` | `retention_ref` | `lowest_rate` \| `first_step` |
+| `display.capacity_ce` | `show_rate_bands` (exists), `band_labels` | `rate` \| `current` \| `both` |
+| `display.rate_summary` | `show_retention`, `show_recovery`, `log_x` (true), grid, legend | — |
+| `provenance` | `rate_detect_version`, `one_c_basis` per experiment (value + source) | badge "1C changed since saved" when it differs |
+
+*Step key* = `"{role}:{rate rounded to 3 significant figures}"` (e.g. `rate:0.05`, `recovery:0.05`), so a saved panel survives
+re-detection and matches across experiments; when 1C is unknown the key uses the current (`rate:I=<current in A, 3 s.f.>`). Migration v2→v3: pure
+`setdefault`s (no behaviour change for existing panels). Unknown future fields are already preserved (`extra`).
+
+---
+
+## 9. Requirements and warnings (additions to PRD 10)
+
+| Situation | Level | Message |
+|---|---|---|
+| By rate / rate summary with 1 detected step | BLOCKED | *"Only one current found in this experiment (± 5 %). Rate steps need at least two."* |
+| C-rate axis, 1C unknown | BLOCKED | *"1C undefined: set the theoretical capacity of {composition}. [Set 1C]"* |
+| 1C from file, unconfirmed | WARNING | *"1C taken from the file ({x} mAh) — confirm or set it per composition. [Confirm] [Set]"* |
+| Filename hint ≠ computed rate (> 10 %) | INFO per step | *"File name says 0.05C; the current gives C/x with 1C = {Q} mAh."* |
+| Cluster wider than (1+tol)² | WARNING | *"Currents of step n vary by x %: check the protocol or the tolerance."* |
+| Assembled series, order not from timestamps | WARNING (until confirmed) | *"File order inferred from {source}; confirm in the series editor."* |
+| CV hold > 20 % of half-cycle capacity | INFO | *"Step n: x % of the charge capacity comes from the CV hold."* |
+
+---
+
+## 10. Schema changes
+
+GEMINI.md: v13 is the current schema (`CURRENT_SCHEMA_VERSION = 13`, read in `storage/schema.py`) and **v14 is reserved for Phase 8d**
+(`figure_styles`). Phase 12 therefore takes **v15** if 8d lands first, or v14 if you want Phase 12 before 8d (**Q11**). Real migration
+with the automatic backup (like v12).
+
+| Change | Detail |
+|---|---|
+| new table `compositions` | `composition_key VARCHAR PK` (the `composition_key()` form), `display VARCHAR`, `theoretical_capacity_mAh_g DOUBLE`, `mass_basis VARCHAR DEFAULT 'active'`, `source VARCHAR` (`user` \| `helper`), `helper_json VARCHAR` (components, n, M, fractions, ratio kind), `notes VARCHAR`, `updated_at VARCHAR` |
+| `experiments` | `series_kind VARCHAR DEFAULT 'single'` (`single` \| `linked` \| `rate_series`); `rate_settings_json VARCHAR` (tolerance, overrides: roles, merges, splits, excluded cycles, confirmed flag); `theoretical_capacity_source` gains the value `composition` (no DDL change) |
+| `experiment_members` | `order_source VARCHAR DEFAULT 'time'` (`time` \| `sequence` \| `hint` \| `user`); existing `sequence_order`, `time_offset_s`, `cycle_offset` are reused |
+| `datasets` | no DDL change; migration rewrites `technique` of alias tags (`bcd`, `gcpl2`…) to `cycling` and stores the original in `header_extra_json.ec_lab_technique`, then marks affected experiments for re-merge |
+| `timeseries` | **no change**: `rate_step` is derived on read |
+| `app_meta` | `rate_tolerance_default_pct` (project default) |
+
+`dashboard_panels` keep their JSON; the PlotSpec migration (v2→v3) runs in memory on open (existing mechanism).
+
+---
+
+## 11. Test plan
+
+### 11.1 Synthetic (committed, known answers)
+
+A generator `tests/rate_synth.py` builds canonical time series with exact CC segments (capacity = I·t):
+1. symmetric C/20, C/10, C/5, C/2, 1C, 2C, C/20 with 5 cycles each → 7 steps, roles (rate ×6, recovery), cycle ranges exact;
+2. variable cycles per step (1, 3, 10) and a single-cycle step (sd = NaN, warning);
+3. asymmetric (charge fixed, discharge varies) → steps by discharge, labels with both;
+4. CC-CV charge: CV tail with exponential current decay → `I_hc` equals the CC current, hold capacity equals the integral of the tail;
+5. formation (2 × C/20) + rate + recovery → formation suggested only when the series returns to C/20;
+6. noise ±0.5 % and current-range switches → same steps; drift that chains two rates → split + warning;
+7. step change between the two halves of a cycle → transition cycle flagged;
+8. tolerance edges: currents 4.9 % and 5.1 % apart;
+9. assembly (case a): 5 single-rate frames restarting at t = 0, date-only stamps on the same day → order from sequence/hint/user, offsets
+   monotonic, no interleaving (regression test for the date-only offset issue, 3.2);
+10. 1C helper: `q = nF/(3.6 M)` for a one-component formula and a two-component mass-weighted mix against hand-computed values (computed in
+    the test from the formula, not typed in);
+11. PlotSpec v2 → v3 migration and round-trip; step keys stable after re-detection;
+12. Maccor full export (synthetic `Cycle/Step/State/Amps`) with three current steps.
+
+### 11.2 Real MB files (existing, local)
+
+The two XCL08 MB files: one cluster per direction, a single step, *By rate* hidden — guards against false steps from noise.
+
+### 11.3 Golden tests with your BCD files (when they are in `tests/data/rate_bcd/`)
+
+Following the Phase 9d.1 pattern (`tests/_golden_local/`, never committed; tests skip with a clear reason when the files are absent):
+1. **Import:** each file imports through galvani + Kabal; report columns, rows, technique tag (`BCD` → `cycling`), mass, area, start
+   stamp (date only or date + time). If galvani fails: stop and report (rule 4).
+2. **Assembly:** the files of one cell form one proposed series; order and its source; global cycles contiguous; no time overlap.
+3. **Steps:** per step the measured current, cycles and role; cross-check each file's dominant current against the filename hint × 1C
+   (only as a report, not an assertion, until you approve the 1C).
+4. **Capacity:** recomputed capacity vs the instrument's `Q charge/discharge` column within 0.5 % per half-cycle (PRD 13.2).
+5. **Validation report** `docs/validation_rate_bcd.md`: per step mean ± sd capacity, retention, CE — for you to check against EC-Lab.
+   After your approval the values become regression assertions (PRD 13.2), stored in `tests/_golden_local/rate_bcd.json`.
+6. Visual tests (marked `visual`, 60 s): By rate legend text read from the figure; bands present; summary plot markers count.
+
+### 11.4 Data hygiene
+
+Add `tests/data/rate_bcd/` (and `tests/data/rateb_bcd/`) to `.gitignore` before the files are copied: the current rules
+(`tests/data/*.mpr` …) match only the top level of `tests/data/`.
+
+---
+
+## 12. Module plan (where code would go)
+
+| Module | Change |
+|---|---|
+| `core/analysis/rate.py` (new) | half-cycle currents, clustering, steps, roles, overrides, `RateProtocol`, summary statistics |
+| `core/composition_capacity.py` (new) | atomic weights, `q = nF/(3.6M)`, mass-weighted mix |
+| `core/segmentation.py` | CV-hold classification |
+| `core/techniques.py` | one alias table used everywhere |
+| `core/linking.py` | series root, rate-series candidates, merge honouring `sequence_order` / offsets |
+| `core/analysis/efficiency.py` | `rate_step` fields in rows; bands from steps; retention reference modes |
+| `core/plotspec.py` | v3 fields and kind |
+| `core/requirements.py` | section 9 checks |
+| `storage/schema.py`, `catalog.py` | migration, compositions CRUD, rate settings |
+| `ui/…` | selector *By rate*, rate card + expanded view, import-dialog series group, composition dialog section, Compare plot type |
+
+`core/` stays free of Panel/DuckDB (rule 3).
+
+## 13. Proposed sub-phases (each ends with tests, ruff and your review)
+
+- **12a** Import coverage: alias table, BCD/GCPLn tagging, migration, BCD files verified (needs the files).
+- **12b** Detection core (`rate.py`, CV holds) + synthetic tests + validation report on your BCD data.
+- **12c** Assembly of multi-file series (linking + import dialog + Library assemble/split).
+- **12d** 1C: compositions table, dictionary dialog, formula helper, precedence.
+- **12e** Plots and integration: bands, rate summary, *By rate* selector, retention modes, rate card, Compare, PlotSpec v3, Dashboard.
+- **12f** (optional) Maccor multi-step verification with a real file; `.mps` reading as a cross-check of programmed currents.
+
+---
+
+## 14. Open questions for you
+
+1. **Mass for 1C:** "mAh/g of composite × active mass" — is the composition's capacity per gram of the mass EC-Lab stores as "active
+   material" (so `m = active_mass_g`), or per gram of composite (`m = composite_mass_g`)? Should each composition carry this choice?
+2. **1C precedence:** experiment value > composition dictionary > file value — agreed? Should the file's battery capacity / C-N basis
+   ever be used as 1C, or only shown as a cross-check?
+3. **Formation rule:** default "leading steps are formation only when the series later returns to that current" — or should formation be
+   only what you mark by hand? How many formation cycles do you usually run, and at which rate?
+4. **Exclude the first cycle of each step** in the summary: on or off by default?
+5. **Composition ratio** (`1-1M`, `1-3M`, `1-8M`): molar ratio, mass ratio, or something else (the `M`)? Needed for the formula helper's
+   mass fractions — or would you rather type the mass fractions?
+6. **Representative cycle** for *By rate*: last cycle of the step by default, or the second?
+7. **Maccor `C Rate` header:** use as 1C when no composition value exists, or only as a cross-check?
+8. **EC-Lab techniques:** which ones do you actually use besides MB and BCD (GCPL, GCPL2–7, CP, a CC-CV technique)? What suffix does EC-Lab
+   write for your CC-CV runs? Should `CA` (potentiostatic) stay mapped to cycling?
+9. **Rate card placement:** right half of the EIS row (reserved for the future CV card, `DESIGN_BACKLOG.md` §9) or a new row?
+10. **"Analyze view":** did you mean the expanded card view (my reading), or a new top-level view?
+11. **Schema order:** Phase 8d (v14) first and Phase 12 at v15, or Phase 12 first?
+12. **BCD files:** please copy them into `tests/data/rate_bcd/` (the folder does not exist; `tests/data/rateb_bcd/` is empty). Are they
+    `.mpr` only, or do you also have `.mpt` exports (these carry the start **time**, which fixes the ordering problem of 3.2)?
+13. **Separate BCD runs:** does each BCD file restart time at 0, and are the files of one series run back-to-back on the same channel
+    (or could a cell be moved between channels mid-series)?
+14. **Recovery:** is a return to the lowest rate always the last step, or can there be several recoveries (e.g. after 1C and after 2C)?
