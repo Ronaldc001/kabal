@@ -16,10 +16,46 @@ TECHNIQUE_TAG = {"cycling": "GCPL", "eis": "EIS", "cv": "CV", "ocv": "OCV", "xrd
 #: (see :func:`filter_options`).
 FILTER_OPTIONS = {"GCPL/MB": "cycling", "EIS": "eis", "CV": "cv", "OCV": "ocv", "XRD": "xrd"}
 
+#: EC-Lab technique tags (the ``TECH`` of an ``_NN_TECH[_Cnn]`` file-name suffix) and the technique each one is stored as. This is the
+#: ONE table the parsers, the detector, the linking and the storage queries share (Phase 12a). ``CA`` keeps the mapping the .mpr parser
+#: had before 12a (open question Q8 of docs/phase_12_rate_capability_design.md).
+EC_LAB_TECHNIQUE_TAGS: dict[str, str] = {
+    "MB": "cycling", "BCD": "cycling", "GCPL": "cycling",
+    **{f"GCPL{i}": "cycling" for i in range(2, 8)},
+    "CYC": "cycling", "CYCLING": "cycling", "CP": "cycling", "CA": "cycling",
+    "PEIS": "peis", "GEIS": "peis", "EIS": "peis",
+    "OCV": "ocv", "WAIT": "ocv",
+    "CV": "cv",
+}  # fmt: skip
+#: Tags that may also end a file name WITHOUT a step number, followed by capital letters only (``_PEISFINAL``): impedance tags only,
+#: never OCV: a trailing ``_OCV`` in an XRD file name is the pristine STATE (core.filename_tokens.state_word).
+EC_LAB_UNNUMBERED_TAGS = ("PEIS", "GEIS")
+
+#: Stored technique strings that mean galvanostatic cycling (lower case: older projects stored the tag itself, e.g. ``mb``, ``bcd``).
+CYCLING_TECHNIQUES: tuple[str, ...] = tuple(
+    sorted({"cycling", "galvanostatic", *(t.lower() for t, k in EC_LAB_TECHNIQUE_TAGS.items() if k == "cycling")})
+)
+
+
+def technique_from_tag(tag: str | None) -> str | None:
+    """Stored technique (``cycling`` / ``peis`` / ``ocv`` / ``cv``) of an EC-Lab tag (``BCD`` -> ``cycling``), or ``None`` if unknown."""
+    return EC_LAB_TECHNIQUE_TAGS.get((tag or "").strip().upper())
+
+
+def is_cycling(raw: str | None) -> bool:
+    """True for every stored spelling of galvanostatic cycling (``cycling``, ``mb``, ``bcd``, ``gcpl3`` ...)."""
+    return (raw or "").strip().lower() in CYCLING_TECHNIQUES
+
+
+def cycling_sql_list() -> str:
+    """``'bcd', 'ca', ...`` for an SQL ``IN (...)`` over stored techniques (constant strings only, no user input)."""
+    return ", ".join(f"'{t}'" for t in CYCLING_TECHNIQUES)
+
+
 _ALIASES = {
-    "cycling": "cycling", "mb": "cycling", "gcpl": "cycling", "cyc": "cycling", "galvanostatic": "cycling",
+    **{t: "cycling" for t in CYCLING_TECHNIQUES},
     "eis": "eis", "peis": "eis", "geis": "eis",
-    "cv": "cv", "ocv": "ocv", "xrd": "xrd",
+    "cv": "cv", "ocv": "ocv", "wait": "ocv", "xrd": "xrd",
 }  # fmt: skip
 
 
@@ -68,5 +104,7 @@ def passes_filter(keys: Iterable[str], selected: Iterable[str]) -> bool:
 
 
 __all__ = [
-    "FILTER_OPTIONS", "TECHNIQUE_ORDER", "TECHNIQUE_TAG", "filter_options", "normalize_technique", "passes_filter", "tag_labels", "technique_keys",
+    "CYCLING_TECHNIQUES", "EC_LAB_TECHNIQUE_TAGS", "EC_LAB_UNNUMBERED_TAGS", "FILTER_OPTIONS", "TECHNIQUE_ORDER", "TECHNIQUE_TAG",
+    "cycling_sql_list", "filter_options", "is_cycling", "normalize_technique", "passes_filter", "tag_labels", "technique_from_tag",
+    "technique_keys",
 ]  # fmt: skip

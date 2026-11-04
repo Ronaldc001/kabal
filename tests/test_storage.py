@@ -677,8 +677,8 @@ def test_cross_import_value_duplicate_detection(tmp_path: Path):
 
     exp_before = catalog.get_experiment(exp_id)
     assert exp_before is not None
-    # Text file has no start date in header
-    assert exp_before.get("start_date") is None or exp_before.get("start_date_source") == "none"
+    # Text file has no start date in header (since Phase 12a the date written in the file name is an amber suggestion)
+    assert exp_before.get("start_date") is None or exp_before.get("start_date_source") in ("none", "filename")
 
     # 2. Second import call in separate session: .mpr file of same measurement
     res2 = service.import_files([mpr_file])

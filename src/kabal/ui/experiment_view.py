@@ -59,6 +59,7 @@ from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
 from kabal.core.plotspec import EIS_KINDS, POTENTIAL_KINDS, XRD_KINDS, PlotSpec
+from kabal.core.techniques import is_cycling
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
@@ -67,6 +68,7 @@ from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
+from kabal.ui.cycling_render import rate_blocks_for
 from kabal.ui.dqdv_settings import DqdvFields, DqdvSettings
 from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
@@ -1155,7 +1157,7 @@ class ExperimentView:
             cycling_canonical = [
                 m
                 for m in members
-                if not m.get("is_duplicate") and (m.get("technique") or "").lower() in ("cycling", "mb", "gcpl", "cyc")
+                if not m.get("is_duplicate") and is_cycling(m.get("technique"))
             ]
             if cycling_canonical:
                 target_ds_id = cycling_canonical[0]["dataset_id"]
@@ -3273,8 +3275,10 @@ class ExperimentView:
                     area_cm2=exp.get("area_cm2"),
                     reference_mass_g=active_ref_mass,
                 )
+                # Phase 12a: rate steps detected from the current (labelled from the .mps protocol when imported)
+                step_blocks = rate_blocks_for(self.catalog, exp_id, exp, df)
                 capacity_ce = build_efficiency_figure(
-                    datasets_summary=[(exp_id, dname, eff_rows, [])],
+                    datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
                     view_type="capacity_ce",
                     mode=cap_mode,
                     capacity_direction=self.direction_mode,
@@ -3287,7 +3291,7 @@ class ExperimentView:
                     uirevision=uirevision,
                 )
                 retention = build_efficiency_figure(
-                    datasets_summary=[(exp_id, dname, eff_rows, [])],
+                    datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
                     view_type="retention",
                     mode=cap_mode,
                     capacity_direction=self.direction_mode,

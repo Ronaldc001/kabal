@@ -18,6 +18,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
+
+from kabal.core.techniques import EC_LAB_TECHNIQUE_TAGS, EC_LAB_UNNUMBERED_TAGS
 
 _DATE = re.compile(r"(?<!\d)(20\d{2})[_-]?(\d{1,2})[_-]?(\d{1,2})(?!\d)")
 _TOKEN = re.compile(r"[^-_\s]+")
@@ -27,8 +30,105 @@ _CELL = re.compile(r"^[A-Z]{1,4}\d+$")
 _POTENTIAL_TOKEN = re.compile(r"^[-+m]?\d+(?:[p.]\d+)?V$")
 _C_RATE = re.compile(r"^(?P<whole>\d+)(?:[p.](?P<frac>\d+))?C$")
 _CYCLE = re.compile(r"^(?:C|cycle|Cycle|CYCLE)(?P<n>\d{1,3})$")
-_EXTENSION = re.compile(r"\.(?:raw|xy|xye|dat|txt|csv|mpr|mpt|xrdml|xlsx?|asc|ras|brml|dta)$", re.IGNORECASE)
-_EC_LAB_SUFFIX = re.compile(r"_{1,2}\d+_[A-Za-z0-9]+_C\d+$")
+_EXTENSION = re.compile(r"\.(?:raw|xy|xye|dat|txt|csv|mpr|mpt|mps|mpl|xrdml|xlsx?|asc|ras|brml|dta)$", re.IGNORECASE)
+#: EC-Lab linked-technique suffix with the channel: ``__03_MB_C04`` (any technique word).
+_EC_LAB_SUFFIX = re.compile(r"_{1,2}(?P<seq>\d+)_(?P<tech>[A-Za-z0-9]+)_C(?P<channel>\d+)$")
+#: Without the channel (Phase 12a, e.g. ``_01_BCD``): only a KNOWN technique tag counts, so a user word is never taken for one.
+_EC_LAB_SUFFIX_NO_CHANNEL = re.compile(
+    r"_{1,2}(?P<seq>\d+)_(?P<tech>" + "|".join(sorted(EC_LAB_TECHNIQUE_TAGS, key=len, reverse=True)) + r")$", re.IGNORECASE
+)
+#: Without a step number either: an impedance / rest tag followed only by capital letters (``_PEISFINAL``).
+_EC_LAB_SUFFIX_UNNUMBERED = re.compile(r"_{1,2}(?P<tech>" + "|".join(EC_LAB_UNNUMBERED_TAGS) + r")[A-Z]*$")
+#: Day-month-year written without separators (``26062026`` = 2026-06-26), Phase 12a.
+_DATE_DMY = re.compile(r"(?<!\d)(\d{2})(\d{2})(20\d{2})(?!\d)")
+#: A mass with its material: ``2p0mgLFP`` = 1.7 mg of LFP (``p`` is the decimal point). A bare ``5p00mg`` is not read (what it is the
+#: mass of is not written in the token).
+_MASS_TOKEN = re.compile(r"^(?P<whole>\d+)(?:[p.](?P<frac>\d+))?mg(?P<material>[A-Za-z][A-Za-z0-9]*)$")
+#: Plausibility bounds of a mass read from a file name, the same as for a mass read from an .mpr header (mg).
+MASS_MG_RANGE = (0.01, 5000.0)
+
+
+@dataclass(frozen=True)
+class EcLabSuffix:
+    """The EC-Lab part at the end of a file stem: ``user_stem`` (the series root), step number, technique tag and channel (``None`` = absent)."""
+
+    user_stem: str
+    sequence_index: int | None = None
+    technique: str | None = None
+    channel: int | None = None
+
+
+def split_ec_lab_suffix(stem: str) -> EcLabSuffix:
+    """Split ``<root>_NN_TECH[_Cnn]`` (or ``<root>_PEISFINAL``) into the root and its parts; a stem without such a suffix is all root.
+
+    ``_LOOP`` (EC-Lab loop index files) is removed first. The root is used for grouping only (GEMINI.md rule 18)."""
+    stem = stem.removesuffix("_LOOP")
+    m = _EC_LAB_SUFFIX.search(stem)
+    if m:
+        return EcLabSuffix(stem[: m.start()], int(m.group("seq")), m.group("tech"), int(m.group("channel")))
+    m = _EC_LAB_SUFFIX_NO_CHANNEL.search(stem)
+    if m:
+        return EcLabSuffix(stem[: m.start()], int(m.group("seq")), m.group("tech").upper(), None)
+    m = _EC_LAB_SUFFIX_UNNUMBERED.search(stem)
+    if m:
+        return EcLabSuffix(stem[: m.start()], None, m.group("tech"), None)
+    return EcLabSuffix(stem)
+
+
+def _valid_date(year: int, month: int, day: int) -> date | None:
+    try:
+        d = date(year, month, day)
+    except ValueError:
+        return None
+    return d if 2000 <= d.year <= 2099 else None
+
+
+def parse_filename_date(name: str) -> date | None:
+    """The date written in a file name: ``2026_9_22`` / ``20260922`` (year first) or ``26062026`` (day, month, year; Phase 12a).
+
+    Sanity check: a real calendar date in 2000-2099. An 8-digit token that reads as a valid date both ways is ambiguous and gives
+    ``None`` (never guessed). The caller compares the result with the acquisition date of the file (see ``core.linking``)."""
+    stem = _stem(name)
+    ymd = _DATE.search(stem)
+    dmy = _DATE_DMY.search(stem)
+    d_ymd = _valid_date(int(ymd.group(1)), int(ymd.group(2)), int(ymd.group(3))) if ymd else None
+    d_dmy = _valid_date(int(dmy.group(3)), int(dmy.group(2)), int(dmy.group(1))) if dmy else None
+    if d_ymd and d_dmy and d_ymd != d_dmy and ymd.span() == dmy.span():
+        return None
+    return d_ymd or d_dmy
+
+
+def date_span(name: str) -> tuple[int, int] | None:
+    """Position of the date in the stem (for code that must skip it), or ``None``."""
+    stem = _stem(name)
+    for rx in (_DATE, _DATE_DMY):
+        m = rx.search(stem)
+        if m:
+            return m.span()
+    return None
+
+
+@dataclass(frozen=True)
+class MassToken:
+    """``2p0mgLFP``: ``mass_g`` (1.7e-3), the ``material`` (``LFP``) and the ``token`` as written."""
+
+    mass_g: float
+    material: str
+    token: str
+
+
+def parse_mass_token(name: str) -> MassToken | None:
+    """The first ``<number>mg<material>`` token of a file name (``2p0mgLFP`` -> 1.7 mg of LFP), within 0.01-5000 mg, else ``None``.
+
+    A suggestion only (amber until confirmed), like the batch and the cell ID; a bare ``5p00mg`` (no material) is not read."""
+    for m in _TOKEN.finditer(_stem(name)):
+        t = _MASS_TOKEN.match(m.group())
+        if not t:
+            continue
+        value = float(f"{t.group('whole')}.{t.group('frac')}") if t.group("frac") else float(t.group("whole"))
+        if MASS_MG_RANGE[0] <= value <= MASS_MG_RANGE[1]:
+            return MassToken(round(value * 1e-3, 12), t.group("material"), m.group())
+    return None
 
 #: Words that are never composition nor description (the operator's initials, "mixture", "reagent", the cycling label).
 _STOP_WORDS = frozenset({"RC", "MIX", "REACTIVO", "CYC", "CYCLE", "CYCLING"})
@@ -60,8 +160,7 @@ def is_c_rate_token(token: str) -> bool:
 
 def _stem(name: str) -> str:
     stem = _EXTENSION.sub("", name.strip())
-    stem = stem.removesuffix("_LOOP")
-    return _EC_LAB_SUFFIX.sub("", stem)
+    return split_ec_lab_suffix(stem).user_stem
 
 
 def parse_c_rate(name: str) -> tuple[float, str] | None:
@@ -376,10 +475,14 @@ def parse_name_tokens(name: str) -> NameTokens:
 __all__ = [
     "DEFAULT_TERMS",
     "ELEMENTS",
+    "MASS_MG_RANGE",
     "STATES",
+    "EcLabSuffix",
+    "MassToken",
     "Material",
     "NameTokens",
     "composition_key",
+    "date_span",
     "is_c_rate_token",
     "is_cycle_token",
     "known_terms",
@@ -389,10 +492,13 @@ __all__ = [
     "parse_c_rate",
     "parse_composition",
     "parse_cycle",
+    "parse_filename_date",
     "parse_formula",
+    "parse_mass_token",
     "parse_material",
     "parse_name_tokens",
     "parse_state",
     "set_known_terms",
+    "split_ec_lab_suffix",
     "state_word",
 ]

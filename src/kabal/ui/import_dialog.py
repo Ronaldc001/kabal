@@ -22,7 +22,8 @@ import pandas as pd
 import panel as pn
 import param
 
-from kabal.core.detect import detect_file_format
+from kabal.core.analysis.rate import PROGRAMMED_TOLERANCE, dominant_current_A, format_current, is_rate_series
+from kabal.core.detect import companion_export_of, detect_file_format
 from kabal.core.linking import (
     LINKING_WEIGHTS,
     ExperimentGroup,
@@ -30,9 +31,10 @@ from kabal.core.linking import (
     extract_filename_metadata,
     group_datasets_into_experiments,
 )
-from kabal.core.model import DatasetMetadata
+from kabal.core.model import CYCLE_COL, DatasetMetadata
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop
+from kabal.core.parsers.biologic_mps import attach_protocols, parse_biologic_mps, programmed_current_A
 from kabal.core.xrd.detect import detect_xrd_format
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.service import ImportService
@@ -61,6 +63,11 @@ class ImportDialog(param.Parameterized):
         self._parsed_items: list[tuple[Any, DatasetMetadata, list[str], Path]] = []
         self._loop_items: list[tuple[Path, list[int]]] = []
         self._failed_items: list[tuple[Path, str]] = []
+        #: Phase 12a: EC-Lab settings files (.mps) read with this import, helper files that are not datasets (.mps, .mpl, partial
+        #: text exports next to their .mpr) with what is done with them, and the series roots the user chose NOT to assemble
+        self._protocols: list[Any] = []
+        self._helper_items: list[tuple[Path, str]] = []
+        self._split_series: set[str] = set()
         self._groups: list[ExperimentGroup] = []
         self._existing_duplicates: dict[str, dict[str, Any]] = {}
         self._duplicate_actions: dict[str, str] = {}
@@ -192,6 +199,9 @@ class ImportDialog(param.Parameterized):
         self._parsed_items = []
         self._loop_items = []
         self._failed_items = []
+        self._protocols = []
+        self._helper_items = []
+        self._split_series = set()
         self._existing_duplicates = {}
         self._duplicate_actions = {}
         self._existing_extensions = {}
@@ -213,6 +223,21 @@ class ImportDialog(param.Parameterized):
                 except (ValueError, OSError, RuntimeError) as e:
                     self._failed_items.append((p, str(e)))
                 continue
+            if fmt == "biologic_mps":
+                try:
+                    self._protocols.append(parse_biologic_mps(p))
+                    self._helper_items.append((p, "EC-Lab settings (protocol)"))
+                except (ValueError, OSError) as e:
+                    self._failed_items.append((p, str(e)))
+                continue
+            if fmt == "biologic_log":
+                self._helper_items.append((p, "EC-Lab log: not needed"))
+                continue
+            if fmt == "generic":
+                source_mpr = companion_export_of(p, self.candidate_paths)
+                if source_mpr:
+                    self._helper_items.append((p, f"partial export of {source_mpr}"))
+                    continue
 
             try:
                 df, meta, warns = parse_file(p)
@@ -262,8 +287,90 @@ class ImportDialog(param.Parameterized):
                     self._failed_items.append((p, str(e)))
                     logger.warning("Error parsing candidate file %s: %s", p.name, e)
 
-        # Run linking & deduplication only on new candidate datasets
+        # Programmed protocol of each data file (Phase 12a), then linking & deduplication only on new candidate datasets
+        if self._protocols:
+            for warn in attach_protocols(datasets_for_linking, self._protocols):
+                logger.warning(warn)
         self._groups = group_datasets_into_experiments(datasets_for_linking)
+
+    def _rate_series_section(self, grp: ExperimentGroup, members: list[ExperimentMember]) -> pn.Column | None:
+        """Phase 12a: when the cycling files of one proposed experiment run at different currents, list them in step order with the
+        programmed current (EC-Lab .mps, when imported) and the measured one, and let the user confirm or decline the assembly.
+
+        Declining puts the series root in ``self._split_series``: each file then becomes its own experiment at import."""
+        cycling = [m for m in members if not m.is_duplicate and m.technique == "cycling"]
+        currents = [dominant_current_A(m.df) for m in cycling]
+        if len(cycling) < 2 or not is_rate_series(currents):
+            return None
+        rows_html: list[str] = []
+        n_disagree = 0
+        for m, measured in zip(cycling, currents, strict=True):
+            step = (m.metadata.header_extra or {}).get("ec_lab_protocol") or {}
+            programmed = programmed_current_A(step)
+            n_cycles = int(m.df[CYCLE_COL].max()) if m.df is not None and len(m.df) and CYCLE_COL in m.df else 0
+            fn = extract_filename_metadata(m.metadata.source_filename or "")
+            step_txt = f"{fn['sequence_index']:02d} {fn['technique'] or ''}" if fn.get("sequence_index") is not None else "—"
+            check = ""
+            if programmed and measured:
+                dev = abs(measured - programmed) / programmed
+                if dev > PROGRAMMED_TOLERANCE:
+                    n_disagree += 1
+                    check = f"<span class='kabal-status-badge kabal-badge-amber'>differs {dev * 100:.1f} %</span>"
+                else:
+                    check = "<span style='color:#16a34a;'>✓ matches</span>"
+            expected = step.get("executions")
+            cycles_txt = f"{n_cycles}" + (f" / {expected} programmed" if expected else "")
+            rows_html.append(
+                "<tr>"
+                f"<td style='font-family:monospace;'>{html.escape(step_txt)}</td>"
+                f"<td style='font-family:monospace;'>{html.escape(format_current(programmed)) if programmed else '—'}</td>"
+                f"<td style='font-family:monospace;'>{html.escape(format_current(measured))}</td>"
+                f"<td style='font-family:monospace;'>{html.escape(cycles_txt)}</td>"
+                f"<td>{check}</td>"
+                "</tr>"
+            )
+        source = next(
+            ((m.metadata.header_extra or {}).get("ec_lab_protocol", {}).get("settings_file") for m in cycling
+             if (m.metadata.header_extra or {}).get("ec_lab_protocol")),
+            None,
+        )  # fmt: skip
+        order_note = (
+            "Order: EC-Lab step number (NN)." if all(m.sequence_index is not None for m in cycling) else "Order: start time."
+        )
+        source_note = f"Programmed currents from {html.escape(source)}." if source else "No EC-Lab settings file (.mps) in this import."
+        table = (
+            "<table class='kabal-rate-series-table' style='font-size:0.82rem; border-collapse:collapse; width:100%;'>"
+            "<tr style='text-align:left; color:#475569;'><th>Step</th><th>Programmed</th><th>Measured</th><th>Cycles</th><th></th></tr>"
+            + "".join(rows_html)
+            + "</table>"
+        )
+        warn = (
+            f"<div style='color:#b45309; font-size:0.8rem; margin-top:4px;'>⚠ {n_disagree} file(s): measured current differs from the "
+            f"programmed one by more than {PROGRAMMED_TOLERANCE * 100:.0f} %.</div>"
+            if n_disagree
+            else ""
+        )
+        info = pn.pane.HTML(
+            f"<div style='margin-top:8px;'><div style='font-size:0.85rem; font-weight:600; color:#334155;'>Rate series: "
+            f"{len(cycling)} files at different currents, one cell</div>{table}"
+            f"<div style='font-size:0.78rem; color:#64748b; margin-top:4px;'>{order_note} {source_note} Cycles are numbered "
+            f"continuously over the series.</div>{warn}</div>",
+            sizing_mode="stretch_width",
+        )
+        assemble = pn.widgets.Checkbox(
+            name=f"Assemble these {len(cycling)} files into one experiment",
+            value=grp.base_name not in self._split_series,
+            css_classes=["kabal-rate-series-assemble"],
+        )
+
+        def _on_assemble(event: Any, root: str = grp.base_name) -> None:
+            if event.new:
+                self._split_series.discard(root)
+            else:
+                self._split_series.add(root)
+
+        assemble.param.watch(_on_assemble, "value")
+        return pn.Column(info, assemble, sizing_mode="stretch_width", css_classes=["kabal-rate-series"], margin=0)
 
     def _render_dialog_contents(self) -> None:
         """Render candidate files table, auto-linking review, and score breakdowns."""
@@ -478,6 +585,9 @@ class ImportDialog(param.Parameterized):
                 nb_input,
                 members_summary,
             ]
+            series_section = self._rate_series_section(grp, sorted_members)
+            if series_section is not None:
+                card_items.append(series_section)
             if cue_breakdown_card is not None:
                 card_items.append(cue_breakdown_card)
 
@@ -532,7 +642,8 @@ class ImportDialog(param.Parameterized):
         n_skipped = len(skipped_filenames)
         n_failed = len(failed_filenames)
         n_xrd = len(self.xrd.items)
-        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed - n_xrd
+        n_helper = len(self._helper_items)
+        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed - n_xrd - n_helper
 
         summary_parts = [
             f"{n_will_import} will import",
@@ -545,6 +656,7 @@ class ImportDialog(param.Parameterized):
             [
                 f"{n_skipped} skipped (duplicate / no data)",
                 f"{n_loop} loop helpers",
+                *([f"{n_helper} EC-Lab helper files"] if n_helper else []),
             ]
         )
         if n_failed > 0:
@@ -792,6 +904,27 @@ class ImportDialog(param.Parameterized):
             )
             file_rows.append(row)
 
+        for p, what in self._helper_items:
+            file_rows.append(
+                pn.Row(
+                    pn.pane.HTML(
+                        f"<div style='max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; "
+                        f"font-family: monospace; color: #64748b;' title='{html.escape(p.name)}'>{html.escape(p.name)}</div>",
+                        styles={"flex": "2.8", "min-width": "0"},
+                    ),
+                    pn.pane.HTML("<span style='font-size: 0.85rem; color: #64748b;'>EC-Lab helper</span>", styles={"flex": "1.3", "min-width": "0"}),
+                    pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", styles={"flex": "1.1", "min-width": "0"}),
+                    pn.pane.HTML("<span style='color: #94a3b8;'>-</span>", styles={"flex": "1.2", "min-width": "0"}),
+                    pn.pane.HTML(
+                        f"<span class='kabal-status-badge kabal-badge-normal' title='{html.escape(what)}'>{html.escape(what[:40])}</span>",
+                        styles={"flex": "2.0", "min-width": "0"},
+                    ),
+                    sizing_mode="stretch_width",
+                    css_classes=["kabal-helper-file-row"],
+                    styles={"border-bottom": "1px solid #f1f5f9", "padding": "6px 0", "gap": "10px", "align-items": "center"},
+                )
+            )
+
         for p, err in self._failed_items:
             fn_meta = extract_filename_metadata(p.name)
             fn_tokens = []
@@ -983,6 +1116,7 @@ class ImportDialog(param.Parameterized):
                     paths_to_import,
                     skip_hash_duplicates=True,
                     skip_format_duplicates=True,
+                    split_series=set(self._split_series),
                 )
             else:
                 from kabal.storage.service import ImportResult

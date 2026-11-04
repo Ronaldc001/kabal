@@ -34,6 +34,7 @@ from kabal.core.model import (
     compute_file_sha256,
 )
 from kabal.core.segmentation import segment_timeseries
+from kabal.core.techniques import technique_from_tag
 
 logger = logging.getLogger(__name__)
 
@@ -494,16 +495,11 @@ def parse_biologic_mpr(
 
     fn_meta = extract_filename_metadata(path.name)
     fn_tech = fn_meta.get("technique")
-    if fn_tech:
-        fn_tech_up = fn_tech.upper()
-        if fn_tech_up in ["PEIS", "GEIS", "EIS"]:
-            detected_technique = "peis"
-        elif fn_tech_up in ["OCV", "WAIT"]:
-            detected_technique = "ocv"
-        elif fn_tech_up in ["MB", "GCPL", "CYC", "CYCLING", "CA", "CP"]:
-            detected_technique = "cycling"
-        else:
-            detected_technique = fn_tech.lower()
+    if "freq/Hz" in field_names:
+        # content first: a frequency column is an impedance file whatever its name says (e.g. ``_PEISFINAL`` without a step number)
+        detected_technique = "peis"
+    elif fn_tech:
+        detected_technique = technique_from_tag(fn_tech) or fn_tech.lower()
     elif np.any(np.abs(current_A) > 1e-9):
         detected_technique = "cycling"
     elif len(current_A) > 0:

@@ -37,6 +37,10 @@ def _dispatch(
     fmt = detect_file_format(file_path)
     if fmt == "biologic_loop":
         raise ValueError("BioLogic loop index helper file (_LOOP.txt) cannot be parsed as a standalone dataset.")
+    elif fmt == "biologic_mps":
+        raise ValueError("EC-Lab settings file (.mps): read as the protocol of its data files, not as a dataset.")
+    elif fmt == "biologic_log":
+        raise ValueError("EC-Lab log file (.mpl): not needed by Kabal (the .mpr holds the same start time), not imported.")
     elif fmt == "biologic_mpr":
         return parse_biologic_mpr(file_path, **kwargs)
     elif fmt == "biologic_mpt":

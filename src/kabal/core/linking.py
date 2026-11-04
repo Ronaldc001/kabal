@@ -27,7 +27,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from kabal.core.filename_tokens import parse_c_rate, parse_material
+from kabal.core.filename_tokens import (
+    date_span,
+    parse_c_rate,
+    parse_filename_date,
+    parse_mass_token,
+    parse_material,
+    split_ec_lab_suffix,
+)
 from kabal.core.model import (
     CAPACITY_COL,
     CURRENT_COL,
@@ -38,6 +45,7 @@ from kabal.core.model import (
     DatasetMetadata,
 )
 from kabal.core.segmentation import segment_timeseries
+from kabal.core.techniques import is_cycling, technique_from_tag
 
 # Weights for composite confidence score per PRD Section 6.5.2
 LINKING_WEIGHTS: dict[str, float] = {
@@ -322,20 +330,13 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
     from current and capacity basis).
     """
     stem = re.sub(r"\.[^.]+$", "", filename)
-    stem = stem.removesuffix("_LOOP")
 
-    # 1. EC-Lab linked-technique suffix: __{NN}_{TECHNIQUE}_C{channel} or _{NN}_{TECHNIQUE}_C{channel}
-    ec_lab_match = re.search(r"_{1,2}(?P<seq>\d+)_(?P<tech>[A-Za-z0-9]+)_C(?P<channel>\d+)$", stem)
-    channel = None
-    sequence_index = None
-    technique = None
-    if ec_lab_match:
-        channel = int(ec_lab_match.group("channel"))
-        sequence_index = int(ec_lab_match.group("seq"))
-        technique = ec_lab_match.group("tech")
-        user_stem = stem[: ec_lab_match.start()]
-    else:
-        user_stem = stem
+    # 1. EC-Lab linked-technique suffix: _{NN}_{TECHNIQUE}[_C{channel}] (or _PEISFINAL); shared with core.filename_tokens (Phase 12a)
+    suffix = split_ec_lab_suffix(stem)
+    channel = suffix.channel
+    sequence_index = suffix.sequence_index
+    technique = suffix.technique
+    user_stem = suffix.user_stem
 
     tokens = user_stem.split("_")
 
@@ -368,9 +369,23 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
 
     rate = parse_c_rate(user_stem)
     material = parse_material(user_stem)
+    mass = parse_mass_token(user_stem)
+    filename_date = parse_filename_date(user_stem)
+
+    # Phase 12a: a name without batch and cell ID (``26062026_PROJA-3_..._2p0mgLFP``) keeps its free text as the description: the
+    # root without the date and the mass token. Never split into fields (rule 18).
+    if batch is None and cell_id is None:
+        span = date_span(user_stem)
+        rest = user_stem[: span[0]] + user_stem[span[1] :] if span else user_stem
+        words = [w for w in rest.split("_") if w and not (mass and w == mass.token)]
+        description = "_".join(words).strip("_-")
+
     return {
-        "composition": material.composition or None,
+        "composition": material.composition or (mass.material if mass else None),
         "material_note": material.description,  # free words in front of the composition (CTRL for): stored as the notes
+        "active_mass_g": mass.mass_g if mass else None,
+        "active_material": mass.material if mass else None,
+        "filename_date": filename_date,
         "c_rate": rate[0] if rate else None,
         "base_name": user_stem,
         "batch": batch,
@@ -526,6 +541,14 @@ def parse_datetime_flexible(val: Any) -> datetime | None:
     cleaned = val.strip()
     if not cleaned:
         return None
+    # ISO 8601 as the .mpr parser writes it (``2026-07-12T10:59:36.717000``): fractional seconds were rejected before Phase 12a, which
+    # left every .mpr with a log module without a start date ("No date" in the Library).
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", cleaned):
+        try:
+            parsed = datetime.fromisoformat(cleaned)
+            return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+        except ValueError:
+            pass
     patterns = [
         "%m/%d/%Y %I:%M:%S %p",  # 9/23/2026 5:24:08 PM
         "%m/%d/%Y %H:%M:%S",  # 09/22/2026 17:36:55
@@ -737,6 +760,11 @@ def _aggregate_member_field(
             return unique_vals[0], "conflict", False
 
 
+def _fn(member: ExperimentMember) -> dict[str, Any]:
+    """File-name metadata of a member (``extract_filename_metadata`` of its source file name)."""
+    return extract_filename_metadata(member.metadata.source_filename or "")
+
+
 def group_datasets_into_experiments(
     datasets: list[Any],
     gap_threshold_hours: float = 48.0,
@@ -760,15 +788,14 @@ def group_datasets_into_experiments(
         t_start = float(df[TIME_COL].iloc[0]) if len(df) > 0 else 0.0
         t_end = float(df[TIME_COL].iloc[-1]) if len(df) > 0 else 0.0
 
-        raw_tech = fn_meta.get("technique") or meta.technique
-        if raw_tech.upper() in ["PEIS", "GEIS", "EIS"]:
+        # The technique the parser found from the CONTENT wins for impedance (a freq/Hz column); otherwise the shared tag table
+        # (core.techniques) maps the file-name tag, and an unknown tag keeps the parser's technique.
+        if meta.technique in ("peis", "eis"):
             tech = "peis"
-        elif raw_tech.upper() in ["OCV", "WAIT"]:
-            tech = "ocv"
-        elif raw_tech.upper() in ["MB", "GCPL", "CYC", "CYCLING"]:
-            tech = "cycling"
         else:
-            tech = meta.technique
+            tech = technique_from_tag(fn_meta.get("technique")) or meta.technique
+            if is_cycling(tech):
+                tech = "cycling"
 
         mem = ExperimentMember(
             dataset_id=meta.dataset_id,
@@ -969,21 +996,42 @@ def group_datasets_into_experiments(
         if is_ambiguous or avg_confidence < AUTO_LINK_THRESHOLD:
             is_ambiguous = True
 
+        # Aggregate cell-level metadata across members (Part A)
+        conflict_warnings: list[str] = []
+
         earliest_dt = min(member_dts) if member_dts else None
         start_date_str = earliest_dt.strftime("%Y-%m-%d") if earliest_dt else None
+        start_date_source = "file" if start_date_str else "none"
+        # Phase 12a: the date written in the file name (2026_9_22, 26062026) is the fallback when no header has a date. Sanity check
+        # against the acquisition date when both exist: a file-name date AFTER the acquisition start is reported, never used.
+        fn_date = next((d for d in (_fn(m).get("filename_date") for m in members) if d), None)
+        if fn_date is not None:
+            if earliest_dt is None:
+                start_date_str, start_date_source = fn_date.isoformat(), "filename"
+            elif fn_date > earliest_dt.date():
+                conflict_warnings.append(
+                    f"The date in the file name ({fn_date.isoformat()}) is after the acquisition start "
+                    f"({earliest_dt.date().isoformat()}); the acquisition date is used."
+                )
         display_name = format_experiment_display_name(
             batch=batch,
             cell_id=cell,
-            start_dt=earliest_dt,
+            start_dt=start_date_str,
+            # no batch and no cell ID: the free text of the name identifies the cell (Phase 12a)
+            description=description if not (batch or cell) else None,
             fallback=f"{batch or 'Exp'} · {cell or '1'}" if (batch or cell) else "Unnamed Experiment",
         )
-
-        # Aggregate cell-level metadata across members (Part A)
-        conflict_warnings: list[str] = []
 
         act_mass, act_src, act_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "active_mass_g", None), "Active mass"
         )
+        if act_mass is None:
+            # Phase 12a: an active mass written in the file name (2p0mgLFP) is the suggestion when no file header has one (amber)
+            fn_masses = {round(v, 12) for v in (_fn(m).get("active_mass_g") for m in members) if v}
+            if len(fn_masses) == 1:
+                act_mass, act_src, act_conf = next(iter(fn_masses)), "filename", False
+            elif len(fn_masses) > 1:
+                conflict_warnings.append("Members disagree on the active mass written in their file names; none is used.")
         char_mass, char_src, char_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "characteristic_mass_g", None), "Characteristic mass"
         )
@@ -1037,7 +1085,7 @@ def group_datasets_into_experiments(
             description=description,
             channel=channel,
             start_date=start_date_str,
-            start_date_source="file" if start_date_str else "none",
+            start_date_source=start_date_source,
             start_date_confirmed=False,
             active_mass_g=act_mass,
             active_mass_source=act_src,
@@ -1077,6 +1125,48 @@ def group_datasets_into_experiments(
     return experiment_groups
 
 
+def split_groups(
+    groups: list[ExperimentGroup], roots: set[str], gap_threshold_hours: float = 48.0
+) -> list[ExperimentGroup]:
+    """The groups whose ``base_name`` is in ``roots`` broken into one experiment per member file (the user declined the assembled
+    series in the import dialog, Phase 12a); every other group is returned unchanged."""
+    out: list[ExperimentGroup] = []
+    for grp in groups:
+        if grp.base_name not in roots or len(grp.members) < 2:
+            out.append(grp)
+            continue
+        for m in grp.members:
+            out.extend(group_datasets_into_experiments([(m.df, m.metadata)], gap_threshold_hours=gap_threshold_hours))
+    return out
+
+
+def sequential_time_offsets(spans: list[tuple[int | None, float, float, float]]) -> tuple[list[float], bool]:
+    """Time offsets that put the members of one series one after the other in step order (Phase 12a).
+
+    ``spans`` = ``(sequence_index, t_start_s, t_end_s, offset_s)`` per member, in any order. Only when EVERY member has a step number:
+    walking in step order, a member whose own time **restarted at 0** (``t_start_s`` < 1 s) and that, with its offset, would start before
+    the previous one ends (no clock time could place it) is moved to start right after it. Members whose times genuinely interleave
+    (the MB linked-technique split of PRD 6.5: one file of discharges, one of charges) do not restart at 0 and are never moved. Members
+    already in order keep their offset. Returns ``(offsets in input order, moved)``.
+    """
+    offsets = [float(s[3] or 0.0) for s in spans]
+    if len(spans) < 2 or any(s[0] is None for s in spans):
+        return offsets, False
+    order = sorted(range(len(spans)), key=lambda k: (spans[k][0], spans[k][1]))
+    moved = False
+    prev_end: float | None = None
+    for k in order:
+        start = spans[k][1] + offsets[k]
+        end = spans[k][2] + offsets[k]
+        if prev_end is not None and start < prev_end and spans[k][1] < 1.0:
+            shift = prev_end - start
+            offsets[k] += shift
+            end += shift
+            moved = True
+        prev_end = end if prev_end is None else max(prev_end, end)
+    return offsets, moved
+
+
 def merge_experiment_cycling(
     experiment: ExperimentGroup | list[ExperimentMember],
 ) -> tuple[pd.DataFrame, DatasetMetadata] | None:
@@ -1099,8 +1189,11 @@ def merge_experiment_cycling(
     if len(cycling_members) == 1:
         return cycling_members[0].df.copy(), cycling_members[0].metadata
 
-    # Order cycling members by start time
-    cycling_members = sorted(cycling_members, key=lambda m: m.t_start_s)
+    # Order cycling members by their EC-Lab step number when every member has one (one linked protocol, Phase 12a), else by start time
+    if all(m.sequence_index is not None for m in cycling_members):
+        cycling_members = sorted(cycling_members, key=lambda m: (m.sequence_index, m.t_start_s))
+    else:
+        cycling_members = sorted(cycling_members, key=lambda m: m.t_start_s)
 
     # Check time alignment: adjust restart-at-zero members if absolute timestamps available
     dfs_to_concat = []
@@ -1124,6 +1217,17 @@ def merge_experiment_cycling(
                 offset_s = (m_dt - exp_start_dt).total_seconds()
                 df_m[TIME_COL] += offset_s
         dfs_to_concat.append(df_m)
+
+    # Members with step numbers whose times overlap (restart at 0, no clock time) are chained in step order (Phase 12a)
+    spans = [
+        (m.sequence_index, float(d[TIME_COL].iloc[0]), float(d[TIME_COL].iloc[-1]), 0.0)
+        for m, d in zip(cycling_members, dfs_to_concat, strict=True)
+    ]
+    chained, moved = sequential_time_offsets(spans)
+    if moved:
+        for d, off in zip(dfs_to_concat, chained, strict=True):
+            if off:
+                d[TIME_COL] += off
 
     # Concatenate without inserting synthetic rows
     merged_df = pd.concat(dfs_to_concat, ignore_index=True)

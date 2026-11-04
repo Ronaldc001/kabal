@@ -11,6 +11,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from kabal.core.filename_tokens import split_ec_lab_suffix
+from kabal.core.techniques import technique_from_tag
+
 BIOLOGIC_MPR_MAGIC = b"BIO-LOGIC MODULAR FILE"
 
 
@@ -55,6 +58,11 @@ def detect_file_format(file_path: str | Path) -> str:
     # BioLogic Loop index helper file: starts with 'VMP EXPERIMENT LOOP INDEXES'
     if lines and lines[0].startswith("VMP EXPERIMENT LOOP INDEXES"):
         return "biologic_loop"
+    # BioLogic settings (.mps, the programmed protocol) and log (.mpl) helper files (Phase 12a): never a dataset of their own
+    if lines[0].upper().startswith("EC-LAB SETTING FILE"):
+        return "biologic_mps"
+    if lines[0].upper().startswith("EC-LAB LOG FILE"):
+        return "biologic_log"
 
     # BioLogic MPT: contains 'EC-Lab ASCII FILE' or 'Nb header lines'
     if any("EC-Lab ASCII FILE" in line or "Nb header lines" in line for line in lines[:10]):
@@ -79,6 +87,22 @@ def detect_file_format(file_path: str | Path) -> str:
         return "biologic_txt"
 
     return "generic"
+
+
+def companion_export_of(file_path: str | Path, all_paths: list[str | Path]) -> str | None:
+    """The name of the ``.mpr`` this text file is a partial EC-Lab export of, or ``None`` (Phase 12a).
+
+    A text file that no parser accepts (format ``generic``) and that sits next to an ``.mpr`` of the same stem in the same import is a
+    column subset EC-Lab exported from it (e.g. ``cycle number`` + ``Q discharge/mA.h``, or ``Re(Z)/Ohm`` ``-Im(Z)/Ohm`` ``freq/Hz`` as
+    read in tests/data/rate_bcd): the .mpr holds the full data, so the text file is reported, not imported and not counted as failed."""
+    path = Path(file_path)
+    if path.suffix.lower() == ".mpr":
+        return None
+    for other in all_paths:
+        o = Path(other)
+        if o.suffix.lower() == ".mpr" and o.stem == path.stem and o.parent == path.parent:
+            return o.name
+    return None
 
 
 def detect_technique(
@@ -114,13 +138,24 @@ def detect_technique(
                     return "cv"
                 if "open circuit voltage" in header_sample:
                     return "ocv"
-                if "modulo bat" in header_sample or "gcpl" in header_sample or "cycling" in header_sample:
+                if (
+                    "modulo bat" in header_sample
+                    or "gcpl" in header_sample
+                    or "cycling" in header_sample
+                    or "battery capacity determination" in header_sample
+                ):
                     return "cycling"
                 break
             except UnicodeDecodeError:
                 pass
 
-    # 3. Check filename indicators (e.g. EC-Lab linked technique naming: __01_OCV_, __02_PEIS_, __03_MB_)
+    # 3. EC-Lab suffix with a known technique tag (shared table, Phase 12a): _01_BCD, __03_MB_C04, _PEISFINAL
+    tag = split_ec_lab_suffix(path.stem).technique
+    stored = technique_from_tag(tag)
+    if stored is not None:
+        return "eis" if stored == "peis" else stored
+
+    # 4. Check filename indicators (e.g. EC-Lab linked technique naming: __01_OCV_, __02_PEIS_, __03_MB_)
     if (
         re.search(r"__\d+_(peis|geis|eis)[\._]", filename_lower)
         or "_peis_" in filename_lower

@@ -371,7 +371,7 @@ Every parser returns: `(timeseries_df, metadata_dict, warnings_list)`.
 - `dashboards`, `dashboard_panels`: dashboards and the PlotSpec of every panel (Phase 10, schema v10).
 - `xrd_scans`, `xrd_points`, `xrd_references`: XRD scans (batch / sample, type, optional experiment link, potential, timestamp, radiation and its source, stored processing parameters), their points (2θ, intensity, optional esd) and the project's phase library (CIF text or peak list) (Phase 11, schema v11; see `docs/phase_11_xrd_design.md`).
 - `batches.reference_electrode` (the default reference electrode of a batch) and `reference_offsets` (offsets in V vs Li+/Li of user-defined references) (schema v12; the upgrade from v11 is a real migration with the automatic backup).
-- `experiments.composition`, `composition_source`, `composition_confirmed`, `filename_c_rate` and `xrd_scans.composition` (schema v13, Phase 11g): the composition text read from the file name (or typed), amber until confirmed. Phase 8d (`figure_styles`) moves to schema v14.
+- `experiments.composition`, `composition_source`, `composition_confirmed`, `filename_c_rate` and `xrd_scans.composition` (schema v13, Phase 11g): the composition text read from the file name (or typed), amber until confirmed. Phase 12 (rate capability) takes schema v14 and Phase 8d (`figure_styles`) moves to v15 (review 2026-11-04). Phase 12a stores the EC-Lab protocol of a data file in `datasets.header_extra_json` (`ec_lab_protocol`) and derives rate steps on read: no schema change.
 - `mapping_profiles`: reserved for the deferred generic importer (`profile_id`, `name`, `format_json`, `created_at`).
 
 ### 8.3 Catalog operations

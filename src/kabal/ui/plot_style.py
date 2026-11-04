@@ -15,6 +15,7 @@ Per PRD Section 11.5 ("Clean laboratory" visual design system):
 
 from __future__ import annotations
 
+import html
 import logging
 import math
 from collections.abc import Sequence
@@ -74,6 +75,8 @@ EXPORT_TICK_LEN = 5
 EXPORT_TICK_WIDTH = 1.0
 
 SCREEN_LINE_WIDTH = 2.0
+#: Top margin (px) of the Capacity & CE / Retention figures when rate-step labels (up to two lines) are written above the plot (Phase 12a)
+RATE_LABEL_MARGIN_PX = 36
 SCREEN_AXIS_FONT_PX = 16.0
 SCREEN_TICK_FONT_PX = 14.0
 SCREEN_LEGEND_FONT_PX = 13.0
@@ -1544,32 +1547,38 @@ def build_efficiency_figure(
     max_cyc = max(all_cycles) if all_cycles else 1
     x_range = [max(0.5, min_cyc - 0.5), max_cyc + 0.5] if all_cycles else [0.5, 10.5]
 
-    # 1. Rate capability shaded bands
+    rate_labels_drawn = False
+    # 1. Rate capability (Phase 12a): one block per detected rate step, a dotted separator between steps and the step's rate written
+    # above it, as in a standard rate-capability figure; the recovery step is named, a formation step is greyed (both are suggestions).
     if show_rate_bands and datasets_summary:
         primary_blocks = datasets_summary[0][3]
         if len(primary_blocks) >= 2:
+            rate_labels_drawn = True
             for idx, b in enumerate(primary_blocks):
                 x0 = b.start_cycle - 0.5
                 x1 = b.end_cycle + 0.5
-                if idx % 2 == 1:
-                    fig.add_vrect(
-                        x0=x0,
-                        x1=x1,
-                        fillcolor="#f8fafc",
-                        opacity=0.7,
-                        layer="below",
-                        line_width=1,
-                        line_dash="dot",
-                        line_color="#e2e8f0",
-                    )
+                if idx > 0:
+                    fig.add_vline(x=x0, line_width=1, line_dash="dot", line_color="#64748b", layer="below")
+                role = getattr(b, "role", "rate")
+                label = html.escape(b.c_rate_label)
+                if role == "recovery":
+                    label = f"{label}<br><i>recovery</i>"
+                elif role == "formation":
+                    label = f"{label}<br><i>formation</i>"
                 fig.add_annotation(
                     x=(x0 + x1) / 2.0,
-                    y=1.02,
+                    y=1.0,
                     yref="paper",
-                    text=f"<b>{b.c_rate_label}</b>",
+                    yanchor="bottom",
+                    text=label,
                     showarrow=False,
-                    font={"family": PLOT_FONT_FAMILY, "size": 10, "color": "#475569"},
+                    font={
+                        "family": PLOT_FONT_FAMILY,
+                        "size": 10,
+                        "color": "#94a3b8" if role == "formation" else "#334155",
+                    },
                     align="center",
+                    name=f"rate-step-{idx + 1}",
                 )
 
     # 2. Add Traces
@@ -1694,7 +1703,7 @@ def build_efficiency_figure(
             requested_position=legend_position,
         )
 
-        top_margin = 15
+        top_margin = RATE_LABEL_MARGIN_PX if rate_labels_drawn else 15
         if placement.get("top_margin"):
             top_margin = max(top_margin, placement["top_margin"])
         right_margin = 25
@@ -2125,7 +2134,7 @@ def build_efficiency_figure(
     right_margin = 85 if show_ce else 25
     if placement.get("right_margin"):
         right_margin = max(right_margin, placement["right_margin"])
-    top_margin = 15
+    top_margin = RATE_LABEL_MARGIN_PX if rate_labels_drawn else 15
     if placement.get("top_margin"):
         top_margin = max(top_margin, placement["top_margin"])
 

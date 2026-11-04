@@ -67,6 +67,10 @@ class CRateBlock:
     end_cycle: int
     c_rate_label: str
     c_rate_numeric: float | None
+    #: Phase 12a (blocks from detected current steps, ``core.analysis.rate``): ``rate`` / ``recovery`` / ``formation`` and the currents
+    role: str = "rate"
+    current_A: float | None = None
+    programmed_A: float | None = None
 
 
 def format_c_rate_label(c_rate: float | None) -> str:

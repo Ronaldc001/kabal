@@ -39,6 +39,7 @@ from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.linking import (
     format_experiment_display_name,
     parse_datetime_flexible,
+    sequential_time_offsets,
 )
 from kabal.core.model import (
     C_RATE_COL,
@@ -69,6 +70,7 @@ from kabal.core.segmentation import (
     integrate_half_cycle_quantities,
     segment_timeseries,
 )
+from kabal.core.techniques import cycling_sql_list, is_cycling
 from kabal.storage.database import ProjectDatabase
 
 logger = logging.getLogger(__name__)
@@ -1022,6 +1024,39 @@ class CatalogManager:
             members.append(d)
         return members
 
+    def experiment_programmed_segments(self, experiment_id: str) -> list[Any]:
+        """The programmed techniques of an experiment's cycling members (EC-Lab ``.mps`` read at import, Phase 12a) on the experiment's
+        time axis, as ``core.analysis.rate.ProgrammedSegment``; empty when no settings file was imported with the data."""
+        from kabal.core.analysis.rate import ProgrammedSegment
+        from kabal.core.parsers.biologic_mps import programmed_current_A
+
+        rows = self.con.execute(
+            f"""
+            SELECT m.time_offset_s, d.header_extra_json, d.source_filename
+            FROM experiment_members m
+            JOIN datasets d ON m.dataset_id = d.dataset_id
+            WHERE m.experiment_id = ? AND NOT m.is_duplicate AND d.technique IN ({cycling_sql_list()})
+            ORDER BY m.sequence_order ASC NULLS LAST
+            """,
+            [experiment_id],
+        ).fetchall()
+        out: list[Any] = []
+        for offset, hdr_json, fname in rows:
+            step = (_safe_json_loads(hdr_json, {}) or {}).get("ec_lab_protocol")
+            if not isinstance(step, dict) or step.get("t_start_s") is None or step.get("t_end_s") is None:
+                continue
+            off = float(offset or 0.0)
+            out.append(
+                ProgrammedSegment(
+                    t_start_s=float(step["t_start_s"]) + off,
+                    t_end_s=float(step["t_end_s"]) + off,
+                    current_A=programmed_current_A(step),
+                    technique_index=step.get("technique_index"),
+                    filename=str(fname or ""),
+                )
+            )
+        return out
+
     def experiment_technique_keys(self) -> dict[str, list[str]]:
         """Technique keys (``cycling`` / ``eis`` / ``cv`` / ``ocv`` / ``xrd``, see ``core.techniques``) of every experiment, derived from
         the data it holds: the techniques of its non-duplicate member datasets, and ``xrd`` when XRD scans are linked to it."""
@@ -1180,12 +1215,12 @@ class CatalogManager:
                 exp_cols = [c[0] for c in self.con.description]
                 exp_dict = dict(zip(exp_cols, exp_row, strict=False))
                 first_hc_row = self.con.execute(
-                    """
+                    f"""
                     SELECT d.first_half_cycle
                     FROM experiment_members em
                     JOIN datasets d ON em.dataset_id = d.dataset_id
                     WHERE em.experiment_id = ? AND em.is_canonical = TRUE AND NOT em.is_duplicate
-                      AND d.technique IN ('cycling', 'mb', 'gcpl', 'cyc')
+                      AND d.technique IN ({cycling_sql_list()})
                     ORDER BY em.sequence_order ASC, em.dataset_id ASC
                     LIMIT 1
                     """,
@@ -1664,12 +1699,12 @@ class CatalogManager:
 
         # Query canonical cycling members
         members = self.con.execute(
-            """
+            f"""
             SELECT m.dataset_id, m.sequence_order, m.time_offset_s, d.header_extra_json
             FROM experiment_members m
             JOIN datasets d ON m.dataset_id = d.dataset_id
             WHERE m.experiment_id = ? AND m.is_canonical = TRUE AND NOT m.is_duplicate
-              AND (d.technique IN ('cycling', 'mb', 'gcpl', 'cyc'))
+              AND (d.technique IN ({cycling_sql_list()}))
             ORDER BY m.sequence_order ASC, m.dataset_id ASC
             """,
             [experiment_id],
@@ -1726,13 +1761,27 @@ class CatalogManager:
             concat_df = concat_df.drop(columns=["temperature_C"])
 
         time_offsets = {m[0]: float(m[2] or 0.0) for m in members}
+        # Phase 12a: members with EC-Lab step numbers whose times overlap (restart at 0 without a clock time) are chained in step order
+        t_range = concat_df.groupby("dataset_id")[TIME_COL].agg(["min", "max"])
+        spans = [
+            (m[1], float(t_range.loc[m[0], "min"]), float(t_range.loc[m[0], "max"]), time_offsets[m[0]])
+            for m in members
+            if m[0] in t_range.index
+        ]
+        chained, moved = sequential_time_offsets(spans)
+        if moved:
+            ids_with_rows = [m[0] for m in members if m[0] in t_range.index]
+            time_offsets.update(dict(zip(ids_with_rows, chained, strict=True)))
+            logger.info("Experiment %s: member times overlapped; chained in step order", experiment_id)
         for ds_id, offset in time_offsets.items():
             if offset != 0.0:
                 mask = concat_df["dataset_id"] == ds_id
                 concat_df.loc[mask, TIME_COL] += offset
 
-        concat_df = concat_df.sort_values(by=TIME_COL).reset_index(drop=True)
-        concat_df = concat_df.drop(columns=["dataset_id"])
+        seq_of = {m[0]: (m[1] if m[1] is not None else 1 << 30) for m in members}
+        concat_df["_seq"] = concat_df["dataset_id"].map(seq_of)
+        concat_df = concat_df.sort_values(by=[TIME_COL, "_seq"], kind="stable").reset_index(drop=True)
+        concat_df = concat_df.drop(columns=["dataset_id", "_seq"])
 
         # Capacity basis for C-rate
         exp = self.get_experiment(experiment_id)
@@ -1788,7 +1837,7 @@ class CatalogManager:
             if not meta:
                 continue
             tech = (m_info.get("technique") or meta.technique or "").lower()
-            if tech in ("cycling", "mb", "gcpl", "cyc"):
+            if is_cycling(tech):
                 cycling_members_info.append(m_info)
 
         if len(cycling_members_info) < 2:

@@ -52,3 +52,6 @@ tests/_golden_local/
 # Screenshots written by the visual tests
 test-artifacts/
 tests/data/local_xrd/
+
+# Raw experimental data in any tests/data subfolder is never committed (Phase 12a, GEMINI.md rule 7)
+tests/data/*/

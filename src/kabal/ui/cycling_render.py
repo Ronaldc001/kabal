@@ -23,10 +23,10 @@ from kabal.core.analysis.efficiency import (
     CRateBlock,
     CycleSummaryRow,
     compute_cycle_summary_cached,
-    detect_c_rate_blocks,
 )
 from kabal.core.analysis.memo import frame_fingerprint, meta_fingerprint
 from kabal.core.analysis.profiles import ProfileTraceData, parse_cycle_spec, prepare_profile_series
+from kabal.core.analysis.rate import detect_rate_steps, one_c_capacity_Ah, steps_to_blocks
 from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
@@ -107,6 +107,25 @@ def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.Dat
             if df is not None and not df.empty:
                 return df
     return None
+
+
+def rate_blocks_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, Any] | None, df: pd.DataFrame | None) -> list[CRateBlock]:
+    """The rate steps of an experiment as Capacity & CE blocks (Phase 12a): detected from the measured current, labelled with the
+    programmed current of its EC-Lab protocol when one was imported, and with the C-rate when 1C (theoretical capacity × active mass)
+    is known. Empty when the experiment has fewer than two steps (no bands are drawn then)."""
+    if df is None or df.empty:
+        return []
+    try:
+        segments = catalog.experiment_programmed_segments(exp_id) if catalog else []
+    except Exception:  # never let the bands break the plot; the cause is logged
+        logger.exception("Could not read the programmed protocol of %s", exp_id)
+        segments = []
+    try:
+        steps = detect_rate_steps(df, one_c_Ah=one_c_capacity_Ah(exp), programmed=segments)
+    except (ValueError, KeyError, TypeError) as e:
+        logger.warning("Rate step detection failed for %s: %s", exp_id, e)
+        return []
+    return steps_to_blocks(steps) if len(steps) >= 2 else []
 
 
 def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> tuple[int, int]:
@@ -295,7 +314,7 @@ def prepare_cycling_data(
                     reference_cycle=inputs.reference_cycle,
                     retention_basis=inputs.retention_basis,
                 )
-                summary = (sum_df, rows, detect_c_rate_blocks(rows))
+                summary = (sum_df, rows, rate_blocks_for(catalog, exp_id, exp, df))
             except _NotWanted:
                 summary = None
             except (ValueError, KeyError, RuntimeError, TypeError) as e:

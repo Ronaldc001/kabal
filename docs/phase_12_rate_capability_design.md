@@ -1,8 +1,88 @@
-# Phase 12 — Rate capability (design only)
+# Phase 12 — Rate capability
 
-Status: **design for review, no code.** Written 2026-11-04 after reading `GEMINI.md`, `PRD.md`, `DESIGN_BACKLOG.md` and the code named
-below. Numbers in this document were either computed in this session from the sample files (marked *measured*) or are written
-"to be computed" (GEMINI.md rule 14).
+Status: design written and reviewed 2026-11-04; **step 12a implemented** (section 15). Numbers in this document were either computed in
+this session from the sample files (marked *measured*) or are written "to be computed" (GEMINI.md rule 14). Sections 0–14 are the
+original design; where the review or the real data changed it, section 15 says so and wins.
+
+---
+
+## 15. Review answers and step 12a as built (2026-11-04)
+
+### 15.1 Answers to the open questions (section 14)
+
+| Q | Answer | Effect on the design |
+|---|---|---|
+| 1 mass for 1C | 1C uses the **same mass and theoretical-capacity basis as the specific capacity and the utilization**; C-rate, mAh/g and utilization must stay consistent | 12a labels steps with `theoretical_capacity_mAh_g × active_mass_g` (`core.analysis.rate.one_c_capacity_Ah`). **Conflict found:** the experiment header and the `c_rate` column still use the file's battery capacity first (`catalog.get_experiment_timeseries`, `parse_biologic_mpr`); for the real cell this prints `0.84C` next to the start date (screenshot `test-artifacts/rate_capacity_page.png`). Fixing that basis is part of 12d. |
+| 2 precedence | experiment manual value > composition dictionary > file value, source shown | 12d |
+| 3 formation | auto-detected as an amber suggestion, user confirms | 12a suggests `formation` only when step 2 repeats step 1's programmed current (see 15.4); confirmation UI in 12e |
+| 4 composition ratio | **molar** (1-1M = 1:1 molar; the later of your two answers). The formula helper converts the molar ratio to mass fractions with the molar masses, computes `Q = nF/(3.6·M)` per component (n entered by you) and shows the mass fractions and the resulting mAh/g | 12d |
+| 5 schema | Phase 12 first: **v14**; Phase 8d moves to **v15** | 12a needed **no schema change** (protocol in `header_extra_json`, steps derived on read). v14 stays reserved for the 12d tables. GEMINI.md and PRD 8.2 updated. |
+| 6 gitignore | raw data in `tests/data` subfolders is never committed | `.gitignore`: `tests/data/*/`. Files already tracked in `tests/data/mpr_settings/` (approved samples) stay tracked. |
+
+### 15.2 Facts read from the real files (`tests/data/rate_bcd/`, 2026-11-04)
+
+The folder holds 25 files: five `…_2p0mgLFP_{01,03,05,07,09}_BCD.mpr` with their `.txt`, `_LOOP.txt` and `.mpl`, the shared
+`…_2p0mgLFP.mps`, and `…_PEISFINAL.{mpr,mps,mpl,txt}`. Read in this session:
+
+- **Even techniques are Loops, not rests.** The `.mps` (EC-Lab v11.43, Latin-1, `.` decimals; the older ZQ6 `.mps` uses `,`) has 10
+  linked techniques: odd = *Battery Capacity Determination* (`Set I/C = I`, `Is1` / `Is2` in µA), even = *Loop* (`goto Ne` = the BCD
+  before it, `nt times`). Programmed currents: 01 = 2 µA (nt 6), 03 = 5 µA (nt 5), 05 = 10 µA, 07 = 20 µA, 09 = 1 µA (nt 5 each).
+- `nt times N` → the technique runs **N + 1** times: the `_LOOP.txt` files list 8 / 7 / 7 / 7 / 7 row indices (start rows + end), and the
+  imported files have 7 / 6 / 6 / 6 / 6 cycles (*measured*).
+- **One time axis:** each `.mpr` starts where the previous ends (01: 0 … 38884 s, 03: 38884 … 43332 s, …, 09: 43793 … 148145 s,
+  *measured*), and all five carry the same start stamp `2026-07-12T10:59:36.717` (the protocol start; the `01_BCD.mpl` shows the same time — the other logs were not read).
+- The file names have **no channel** (`_01_BCD`, not `_01_BCD_C07`): Kabal's suffix rule required `_Cnn`, so no technique, step or root
+  was read → six single-file experiments. The `.mpl` says `Run on channel : 7`.
+- `parse_datetime_flexible` rejected ISO times with fractions (`…T10:59:36.717000`) → `start_date = None` → *Date: No date*.
+- `…_PEISFINAL.mpr` has a `freq/Hz` column but was tagged *cycling* (nothing in its name matched).
+- The `.txt` files are **partial exports**: `cycle number` + `Q discharge/mA.h` (BCD), `Re(Z)/Ohm` `-Im(Z)/Ohm` `freq/Hz` (PEIS).
+- `07_BCD` (20 µA) has 36 rows: every half-cycle hits 4.0 V or 2.5 V within 1–3 points (*measured*), so its capacity is about zero.
+  Kabal keeps it as a step (it is real data); see open question 15.6-c.
+- The 1 µA step (09) is **lower** than the first step (2 µA), not a return to it.
+- The `.mps` header says `Characteristic mass : 0.001 g` (a placeholder); the mass comes from the file name `2p0mgLFP`.
+
+### 15.3 Step 12a — what was built
+
+| Item | Where |
+|---|---|
+| **One technique table** (BCD, GCPL, GCPL2–7, MB, CP, CYC, CA → cycling; PEIS/GEIS/EIS; OCV/WAIT; CV) used by the .mpr parser, `detect.py`, linking, the import service, the catalog queries and the Experiment view (seven copies of `('cycling','mb','gcpl','cyc')` and the parser / linking tag lists are replaced; the frozen v5→v6 migration in `schema.py` keeps its own) | `core/techniques.py` |
+| EC-Lab suffix **with or without channel** (`_01_BCD`, `__03_MB_C04`; without channel only a known tag counts) and `_PEISFINAL` (impedance tags only; `_OCV` stays the XRD pristine state) | `core/filename_tokens.split_ec_lab_suffix` |
+| **Series root** = everything before `_NN_TECH`; members ordered by NN; a member whose clock restarted at 0 is chained after the previous step (interleaved MB splits are never moved) | `core/linking` (`sequential_time_offsets`, `merge_experiment_cycling`), `catalog.get_experiment_timeseries` |
+| Content first: a `freq/Hz` column makes an `.mpr` impedance | `parsers/biologic_mpr.py` |
+| ISO start times with fractions | `linking.parse_datetime_flexible` |
+| **DDMMYYYY** dates (`26062026` → 2026-06-26): valid calendar date in 2000–2099; an 8-digit token valid both ways is ambiguous → none. Used as start date only when no header has one (source `filename`, amber); a file-name date after the acquisition start is reported, not used. A header date replaces a filename-only date unless confirmed. | `filename_tokens.parse_filename_date`, `linking`, `service` |
+| **Mass token** `2p0mgLFP` → active mass 1.7 mg + material LFP (amber; 0.01–5000 mg). The material becomes the composition when no other is read. A bare `5p00mg` is not read (Q 15.6-d). Without batch and cell, the rest of the name is the description and names the experiment | `filename_tokens.parse_mass_token`, `linking` |
+| **`.mps` parser**: techniques, BCD `Set I/C`, `Is1/Is2` with units (A, mA, µA, nA), Loop `goto Ne` / `nt times`; attached to every data file of the same root by NN (`header_extra["ec_lab_protocol"]`, with the file's time range) | `parsers/biologic_mps.py` |
+| `.mpl` logs and partial `.txt` exports next to their `.mpr` are **helper files** (reported, not failed, not datasets) | `detect.py`, `service`, import dialog |
+| **Current-step detection** (median \|I\| per half-cycle, log clustering ±5 %, charge and discharge separately, programmed current labels, > 5 % measured-vs-programmed warning, recovery / formation suggestions, C-rate from theoretical capacity × mass) | `core/analysis/rate.py` |
+| **Capacity card**: dotted separator between steps, the step's rate above it, *recovery* written under the last step; same on Retention; Experiment, Compare, Dashboard and the legacy view | `ui/plot_style.py`, `ui/cycling_render.rate_blocks_for` |
+| **Confirm dialog**: the proposed experiment card gets a *Rate series* block (step, programmed, measured, cycles / programmed executions, ✓ or "differs x %") and *Assemble these N files into one experiment* (untick → one experiment per file) | `ui/import_dialog.py`, `service.import_files(split_series=…)` |
+
+### 15.4 Rules that differ from sections 3–8
+
+- **A technique boundary forces a new step only when both techniques program an explicit current** (BCD `Set I/C = I`). Found on the
+  T02 golden snapshot: its linked MB techniques are `C / N` (no current in A), and splitting at every technique drew false rate bands
+  on a constant-current cell.
+- **Recovery** = a step after the highest-current step whose current is at or below the lowest current used before it (so 1 µA after
+  2 µA … 20 µA is recovery). **Formation** = the first step when the next step repeats its current.
+- Steps never drop short half-cycles (the 20 µA step has 1–3 points per half-cycle); min_points of section 3.1 is not applied.
+- CV-hold detection (3.4) is **not** in 12a.
+
+### 15.5 Verified
+
+Golden `tests/test_rate_bcd_golden.py` (real files): one experiment with the five BCD files in NN order and the final PEIS as EIS; cycles
+1 … 31 continuous; five steps with technique indices 1, 3, 5, 7, 9, step cycle counts equal to `nt times + 1` and programmed currents
+equal to the `.mps` values (read in the test), measured within 5 %; last step recovery. Dialog: `tests/test_rate_series_dialog.py`.
+Visual: `tests/test_visual_rate_capacity.py` → `test-artifacts/rate_capacity_card.png`.
+
+### 15.6 New open questions
+
+a. Recovery rule above (1 µA lower than the first 2 µA counts as recovery): agreed?
+b. The C-rate basis conflict of Q1 (header shows `0.84C` from the file's battery capacity): fix in 12d, or now?
+c. A step whose half-cycles hit the voltage limits at once (20 µA here: capacity ≈ 0): flag it ("no usable capacity"), or plot as is?
+d. `5p00mg-Composite` (XCL08 names): read as composite mass 5.76 mg, or leave unread?
+e. Is the `LFP` of `2p0mgLFP` the composition you want, or only the active material (separate field)?
+f. `CA` (potentiostatic) still maps to cycling (Q8 unanswered).
 
 ---
 

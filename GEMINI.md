@@ -37,6 +37,7 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 - Lint: `uv run ruff check`
 
 ## Current phase
-Phase 11 (XRD) was built in unattended runs and awaits review: see `docs/xrd_run_report.md`, `docs/run_report_xrd_integration.md`, `docs/run_report_xrd_feedback.md`, `docs/run_report_xrd_ux.md`, `docs/run_report_consolidation.md` (11e: phase evolution from fitted peaks, stacked difference, measured references) and `docs/phase_11_xrd_design.md` (11b integration, 11c feedback round, 11d UX round). Schema v11 is taken by XRD, v12 is the reference-electrode migration and v13 the composition (Phase 11g), so Phase 8d moves to v14.
-Next: Phase 8d — Create Figure studio (Figure styles, style editor, real-size preview, generic export sizes, multi-panel export).
+Phase 11 (XRD) was built in unattended runs and awaits review: see `docs/xrd_run_report.md`, `docs/run_report_xrd_integration.md`, `docs/run_report_xrd_feedback.md`, `docs/run_report_xrd_ux.md`, `docs/run_report_consolidation.md` (11e: phase evolution from fitted peaks, stacked difference, measured references) and `docs/phase_11_xrd_design.md` (11b integration, 11c feedback round, 11d UX round). Schema v11 is taken by XRD, v12 is the reference-electrode migration and v13 the composition (Phase 11g). Phase 12 (rate capability) comes first and takes v14; Phase 8d moves to v15.
+Phase 12 — rate capability: design in `docs/phase_12_rate_capability_design.md`; step 12a (BCD/GCPLn as cycling with one shared technique table, rate-series assembly with a confirm dialog, `.mps` protocol, current-step detection, Capacity-card step bands) built and awaiting review (section 15 of that document). 12a needed no schema change.
+Next: Phase 12b (see section 13 of the Phase 12 design), then Phase 8d — Create Figure studio (Figure styles, style editor, real-size preview, generic export sizes, multi-panel export).
 

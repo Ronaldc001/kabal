@@ -23,7 +23,7 @@ from typing import Any
 import duckdb
 import pandas as pd
 
-from kabal.core.detect import detect_file_format
+from kabal.core.detect import companion_export_of, detect_file_format
 from kabal.core.linking import (
     FORMAT_PRIORITY,
     check_is_duplicate,
@@ -31,10 +31,13 @@ from kabal.core.linking import (
     extract_filename_metadata,
     group_datasets_into_experiments,
     parse_datetime_flexible,
+    split_groups,
 )
 from kabal.core.model import CYCLE_COL, TIME_COL, DatasetMetadata, compute_timeseries_fingerprint
 from kabal.core.parsers import parse_file
 from kabal.core.parsers.biologic_loop import parse_biologic_loop, validate_loop_indexes
+from kabal.core.parsers.biologic_mps import attach_protocols, parse_biologic_mps
+from kabal.core.techniques import CYCLING_TECHNIQUES, is_cycling
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 
@@ -57,6 +60,8 @@ class ImportResult:
     rebuilt_merged_experiment_ids: list[str] = field(default_factory=list)
     duplicate_matches: list[dict[str, Any]] = field(default_factory=list)
     update_matches: list[dict[str, Any]] = field(default_factory=list)
+    #: EC-Lab helper files read but not stored as datasets (Phase 12a): ``(file name, what was done with it)``
+    helper_files: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def total_imported(self) -> int:
@@ -80,6 +85,10 @@ class ImportResult:
             details.append("Failures:")
             for fn, reason in self.failed_files:
                 details.append(f"  • {fn}: {reason}")
+        if self.helper_files:
+            details.append("EC-Lab helper files (not datasets):")
+            for fn, what in self.helper_files:
+                details.append(f"  • {fn}: {what}")
         if self.updated_files:
             details.append("Updated (extended files):")
             for m in self.update_matches:
@@ -181,7 +190,7 @@ class ImportService:
             ex_tech = (ex_ds.get("technique") or "").lower()
             new_tech = (meta.technique or "").lower()
             if ex_tech and new_tech and ex_tech not in ("unknown", "") and new_tech not in ("unknown", ""):
-                cycling_set = {"cycling", "mb", "gcpl", "cyc"}
+                cycling_set = set(CYCLING_TECHNIQUES)
                 if (ex_tech in cycling_set) != (new_tech in cycling_set):
                     continue
 
@@ -227,7 +236,7 @@ class ImportService:
             if check_is_duplicate(df, ex_df):
                 exp_row = self.db.connection.execute(
                     """
-                    SELECT e.experiment_id, e.name, e.start_date
+                    SELECT e.experiment_id, e.name, e.start_date, e.start_date_source, e.start_date_confirmed
                     FROM experiment_members em
                     JOIN experiments e ON em.experiment_id = e.experiment_id
                     WHERE em.dataset_id = ?
@@ -238,6 +247,9 @@ class ImportService:
                 matched_exp_id = exp_row[0] if exp_row else "unknown"
                 matched_exp_name = exp_row[1] if exp_row else matched_exp_id
                 matched_exp_start_date = exp_row[2] if exp_row else None
+                # a date only suggested by the file name (Phase 12a) is replaced by a header date unless the user confirmed it
+                if exp_row and exp_row[3] == "filename" and not exp_row[4]:
+                    matched_exp_start_date = None
 
                 new_s_date = new_dt.date().isoformat() if new_dt else None
                 has_more_metadata = False
@@ -308,7 +320,7 @@ class ImportService:
             ex_tech = (ex_ds.get("technique") or "").lower()
             new_tech = (meta.technique or "").lower()
             if ex_tech and new_tech and ex_tech not in ("unknown", "") and new_tech not in ("unknown", ""):
-                cycling_set = {"cycling", "mb", "gcpl", "cyc"}
+                cycling_set = set(CYCLING_TECHNIQUES)
                 if (ex_tech in cycling_set) != (new_tech in cycling_set):
                     continue
 
@@ -406,7 +418,8 @@ class ImportService:
             if dt:
                 s_date = dt.date().isoformat()
                 exp = self.catalog.get_experiment(exp_id)
-                if exp and (not exp.get("start_date") or exp.get("start_date_source") == "none"):
+                replaceable = exp.get("start_date_source") in ("none", "filename") and not exp.get("start_date_confirmed") if exp else False
+                if exp and (not exp.get("start_date") or replaceable):
                     self.catalog.update_experiment(exp_id, start_date=s_date, start_date_source="file")
 
         return res
@@ -419,6 +432,7 @@ class ImportService:
         skip_hash_duplicates: bool = True,
         skip_format_duplicates: bool = False,
         gap_threshold_hours: float = 48.0,
+        split_series: set[str] | None = None,
     ) -> ImportResult:
         """Import a batch of files into the project database transactionally.
 
@@ -428,6 +442,8 @@ class ImportService:
             batch_id: Optional batch ID to assign to imported datasets.
             skip_hash_duplicates: If True, files whose SHA-256 is already stored in datasets are skipped.
             gap_threshold_hours: Time gap threshold for candidate experiment grouping.
+            split_series: Series roots (``base_name`` of a proposed experiment) the user chose NOT to assemble in the import dialog:
+                each of their files becomes its own experiment (Phase 12a).
 
         Returns:
             ImportResult containing statistics and IDs of imported entities.
@@ -438,8 +454,10 @@ class ImportService:
         result = ImportResult()
         parsed_items: list[tuple[pd.DataFrame, DatasetMetadata]] = []
         loop_files: list[tuple[Path, str]] = []
+        protocols: list[Any] = []  # EC-Lab settings files (.mps) of this import
         raw_files_info: dict[str, tuple[str, int, float, str | None, str]] = {}
 
+        resolved_paths = [Path(p).resolve() for p in file_paths]
         # 1. Read files, verify hash, buffer raw metadata, parse into canonical model
         for f_path in file_paths:
             path = Path(f_path).resolve()
@@ -490,6 +508,26 @@ class ImportService:
             if fmt == "biologic_loop":
                 loop_files.append((path, file_hash))
                 result.imported_files.append(path.name)
+                continue
+            if fmt == "generic":
+                source_mpr = companion_export_of(path, resolved_paths)
+                if source_mpr:
+                    raw_files_info.pop(file_hash, None)
+                    result.helper_files.append((path.name, f"partial EC-Lab export of {source_mpr} (the .mpr is imported)"))
+                    continue
+            if fmt in ("biologic_mps", "biologic_log"):
+                raw_files_info.pop(file_hash, None)
+                if fmt == "biologic_log":
+                    result.helper_files.append((path.name, "EC-Lab log (.mpl): not needed, not imported"))
+                    continue
+                try:
+                    protocol = parse_biologic_mps(path)
+                except (ValueError, OSError) as e:
+                    result.warnings.append(f"Could not read the EC-Lab settings file {path.name}: {e}")
+                    logger.warning("Could not read settings file %s: %s", path.name, e)
+                    continue
+                protocols.append(protocol)
+                result.warnings.extend(protocol.warnings)
                 continue
 
             # Parse file
@@ -643,8 +681,17 @@ class ImportService:
         if not parsed_items:
             return result
 
+        # Programmed protocol (.mps) of each data file it describes (Phase 12a): labels and checks the rate steps
+        if protocols:
+            result.warnings.extend(attach_protocols(parsed_items, protocols))
+            for protocol in protocols:
+                n = sum(1 for _df, m in parsed_items if (m.header_extra or {}).get("ec_lab_protocol", {}).get("settings_file") == protocol.filename)
+                result.helper_files.append((protocol.filename, f"EC-Lab settings: protocol attached to {n} data file(s)"))
+
         # 2. Duplicate detection by values & experiment linking
         groups = group_datasets_into_experiments(parsed_items, gap_threshold_hours=gap_threshold_hours)
+        if split_series:
+            groups = split_groups(groups, split_series, gap_threshold_hours=gap_threshold_hours)
 
         # Remove skipped format duplicates from raw_files_info so they are not inserted into raw_files
         if skip_format_duplicates:
@@ -858,7 +905,7 @@ class ImportService:
                 [
                     m
                     for m in members
-                    if not m.get("is_duplicate") and m.get("technique") in ("cycling", "mb", "gcpl", "cyc")
+                    if not m.get("is_duplicate") and is_cycling(m.get("technique"))
                 ]
             )
             if cycling_count >= 2:

@@ -23,12 +23,12 @@ from kabal.core.analysis.efficiency import (
     CRateBlock,
     CycleSummaryRow,
     compute_cycle_summary_cached,
-    detect_c_rate_blocks,
 )
 from kabal.core.model import DatasetMetadata
 from kabal.core.requirements import evaluate_dataset_for_plot
 from kabal.storage.catalog import CatalogManager
 from kabal.ui.banners import RequirementsBanner
+from kabal.ui.cycling_render import rate_blocks_for
 from kabal.ui.plot_style import build_efficiency_figure
 
 logger = logging.getLogger(__name__)
@@ -345,7 +345,7 @@ class EfficiencyView:
                 logger.warning("Could not compute cycle summary for %s: %s", exp_id, e)
                 continue
 
-            blocks = detect_c_rate_blocks(rows)
+            blocks = rate_blocks_for(self.catalog, exp_id, exp, df)
             summary_payloads.append((exp_id, exp_name, rows, blocks))
             table_dfs.append((exp_name, sum_df))
 
@@ -508,7 +508,7 @@ class EfficiencyView:
             except ValueError:
                 continue
 
-            blocks = detect_c_rate_blocks(rows)
+            blocks = rate_blocks_for(self.catalog, exp_id, exp, df)
             summary_payloads.append((exp_id, exp_name, rows, blocks))
 
         if not summary_payloads:
