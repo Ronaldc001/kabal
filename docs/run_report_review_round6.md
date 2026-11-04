@@ -93,18 +93,26 @@ stylesheet, and no test checked that `<main>` holds only the main row.
 | non-visual chunk 3 (`test_s*`–`test_z*`) | 33 | 377 passed | 7:51 |
 | visual: `test_visual_experiment_layout.py` alone, during the fix | 1 | 8 passed | 2:56 |
 | visual group 1: `card_uniform` + `dashboard` | 2 | 11 passed | 5:13 |
-| visual group 2: `drawer` + `drt` | 2 | **not finished**: stopped, see below | — |
-| visual groups 3–11 | 17 | **not run** | — |
+| visual group 2: `drawer` + `drt` | 2 | 18 passed, 1 error (see below) | 6:52 |
+| visual group 2 again, alone | 2 | 19 passed | 7:18 |
+| visual group 3: `expand_parity` + `experiment_layout` | 2 | 29 passed | 15:44 |
+| visual group 4: `library_layout` + `library_resize` | 2 | 2 passed | 1:11 |
+| visual group 5: `overnight_a` + `phase_9b3` | 2 | 25 passed | 13:04 |
+| visual group 6: `project_dialogs` + `real_compare_timing` | 2 | 4 passed | 2:38 |
+| visual group 7: `smoke` + `step7_screens` | 2 | 32 passed | 9:49 |
+| visual group 8: `ux3` + `ux4` | 2 | 8 passed | 3:59 |
+| visual group 9: `xrd` + `xrd_card` | 2 | 12 passed | 5:27 |
+| visual group 10: `xrd_smoothing` + `xrd_ux` | 2 | 7 passed | 3:53 |
+| visual group 11: `xrd_ux2` | 1 | 9 passed | 4:14 |
 
 `uv run ruff check`: all checks passed.
 
 21 of the 27 visual files touch Experiment, Library or the drawer (they use the Library rows, the Experiment view or the drawer
-selectors): `card_uniform`, `dashboard`, `drawer`, `drt`, `expand_parity`, `experiment_layout`, `library_layout`, `library_resize`,
-`overnight_a`, `phase_9b3`, `project_dialogs`, `real_compare_timing`, `smoke`, `step7_screens`, `ux3`, `ux4`, `xrd`, `xrd_card`,
-`xrd_smoothing`, `xrd_ux`, `xrd_ux2`. They ran in one background loop, two files per pytest run. During group 2 (started 00:09:06,
-4.84 GB free, no browser process), Claude Code stopped the loop because the machine was critically low on memory. Afterwards a pytest
-process of that group was still alive (about 900 MB), with 3 browser processes and 3.75 GB free; I was not allowed to stop it. The
-remaining 19 visual files still have to be run.
+selectors); all 21 ran, two files per pytest run, in one background loop. During group 2 Claude Code reported the loop as stopped for
+low memory, but only its wrapper ended: the loop went on. The user then ended that group's pytest process tree (PID 14616) with
+`taskkill /T /F`; group 2 finished with 18 passed and 1 error. My loop kept only the summary line, so which test errored and why is
+not recorded. That error is consistent with the kill, but not proven to come from it. Run again on its own after the loop, the same
+two files gave 19 passed with no error.
 
 Memory and processes (free physical memory; browser = `chrom*` + `headless_shell*`):
 
@@ -114,7 +122,17 @@ Memory and processes (free physical memory; browser = `chrom*` + `headless_shell
 23:55:19 before non-visual chunk 3  free 4.37 GB  python 2  chromium 0
 00:03:39 before visual group 1      free 4.81 GB  python 2  browser 0
 00:09:06 before visual group 2      free 4.84 GB  python 2  browser 0
-after the stop                      free 3.75 GB  python 4  browser 3
+(during group 2, after the stop notice: free 3.75 GB, later 2.61 GB while group 5 ran)
+00:16:22 before visual group 3      free 4.65 GB  python 2  browser 0
+00:32:46 before visual group 4      free 5.27 GB  python 2  browser 0
+00:34:04 before visual group 5      free 5.25 GB  python 2  browser 0
+00:47:37 before visual group 6      free 3.74 GB  python 2  browser 0
+00:50:22 before visual group 7      free 4.06 GB  python 2  browser 0
+01:00:22 before visual group 8      free 4.33 GB  python 2  browser 0
+01:04:32 before visual group 9      free 4.33 GB  python 2  browser 0
+01:10:16 before visual group 10     free 4.2 GB   python 2  browser 0
+01:14:21 before visual group 11     free 4.49 GB  python 2  browser 0
+01:18:48 after the last group       free 4.9 GB   python 2  browser 0
 ```
 
 The two Python processes present throughout are the user's own running `kabal.exe` (not touched).
