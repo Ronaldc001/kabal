@@ -147,6 +147,53 @@ class CatalogManager:
         self.load_composition_terms()
         return stored
 
+    # ------------------------------------------------------------------------- theoretical capacity per composition (Phase 12b)
+
+    COMPOSITION_CAPACITIES_KEY = "composition_capacities"
+
+    def composition_capacities(self) -> dict[str, dict[str, Any]]:
+        """The composition dictionary's theoretical capacities: ``{composition_key: {"display": text, "mAh_g": value}}`` (project
+        metadata, no schema change; the compositions table with the formula helper is Phase 12d)."""
+        raw = self.get_meta(self.COMPOSITION_CAPACITIES_KEY)
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            logger.warning("The composition capacities of this project are unreadable; none are used")
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        if isinstance(data, dict):
+            for key, entry in data.items():
+                if isinstance(entry, dict) and isinstance(entry.get("mAh_g"), (int, float)) and entry["mAh_g"] > 0:
+                    out[str(key)] = {"display": str(entry.get("display") or key), "mAh_g": float(entry["mAh_g"])}
+        return out
+
+    def composition_capacity_values(self) -> dict[str, float]:
+        """``{composition_key: mAh/g}`` (what ``core.analysis.rate.resolve_one_c`` reads)."""
+        return {k: v["mAh_g"] for k, v in self.composition_capacities().items()}
+
+    def set_composition_capacities(self, entries: dict[str, float]) -> dict[str, dict[str, Any]]:
+        """Replace the capacities: ``{composition as typed: mAh/g}`` (values <= 0 are dropped). Every cached time series is recomputed
+        on the next read (its C-rate column depends on 1C)."""
+        from kabal.core.filename_tokens import composition_key
+
+        data: dict[str, dict[str, Any]] = {}
+        for display, value in entries.items():
+            key = composition_key(display)
+            if key and value is not None and float(value) > 0:
+                data[key] = {"display": " ".join(str(display).split()), "mAh_g": float(value)}
+        self.set_meta(self.COMPOSITION_CAPACITIES_KEY, json.dumps(data, ensure_ascii=False))
+        self.clear_timeseries_cache()
+        return data
+
+    def one_c_basis(self, exp: dict[str, Any] | None) -> Any:
+        """1C of an experiment (``core.analysis.rate.OneC``): its own typed theoretical capacity, else its composition's, × active mass.
+        The file's battery capacity is never used (review answer 1, 2026-11-04)."""
+        from kabal.core.analysis.rate import resolve_one_c
+
+        return resolve_one_c(exp, self.composition_capacity_values())
+
     def learn_composition(self, composition: str | None) -> list[str]:
         """The user confirmed or typed ``composition``: its parts the parser does not know yet join the dictionary. Returns the new terms."""
         from kabal.core.filename_tokens import learn_terms
@@ -856,7 +903,10 @@ class CatalogManager:
             self.learn_composition(kwargs["composition"])  # confirmed or typed by the user: its unknown parts are recognised next time
 
         # Requirement 4: Recompute stored c_rate values when active mass or capacities change
-        if any(k in kwargs for k in ["active_mass_g", "theoretical_capacity_mAh_g", "nominal_capacity_mAh"]):
+        if any(
+            k in kwargs
+            for k in ["active_mass_g", "theoretical_capacity_mAh_g", "theoretical_capacity_source", "nominal_capacity_mAh", "composition"]
+        ):  # 1C = theoretical capacity (typed, else the composition's) × mass (Phase 12b)
             self.recompute_experiment_c_rates(experiment_id)
 
         exp = self.get_experiment(experiment_id)
@@ -1660,9 +1710,10 @@ class CatalogManager:
         df[ENERGY_COL] = energy_Wh
 
         # Compute c_rate
+        # C-rate basis (Phase 12b): theoretical capacity (typed, else the composition's) × active mass; never the file's battery capacity
         exp_row = self.con.execute(
             """
-            SELECT e.nominal_capacity_mAh, e.active_mass_g, e.theoretical_capacity_mAh_g
+            SELECT e.experiment_id
             FROM experiments e
             JOIN experiment_members em ON e.experiment_id = em.experiment_id
             WHERE em.dataset_id = ?
@@ -1670,13 +1721,7 @@ class CatalogManager:
             """,
             [dataset_id],
         ).fetchone()
-        c_basis_Ah = None
-        if exp_row:
-            nom_cap, act_mass, theo_cap = exp_row[0], exp_row[1], exp_row[2]
-            if nom_cap and nom_cap > 0:
-                c_basis_Ah = nom_cap * 1e-3
-            elif act_mass and theo_cap and act_mass > 0 and theo_cap > 0:
-                c_basis_Ah = (act_mass * theo_cap) * 1e-3
+        c_basis_Ah = self.one_c_basis(self.get_experiment(exp_row[0])).capacity_Ah if exp_row else None
 
         df[C_RATE_COL] = compute_c_rates(
             current_A=current_A,
@@ -1785,15 +1830,7 @@ class CatalogManager:
 
         # Capacity basis for C-rate
         exp = self.get_experiment(experiment_id)
-        c_basis_Ah = None
-        if exp:
-            nom_cap = exp.get("nominal_capacity_mAh")
-            act_mass = exp.get("active_mass_g")
-            theo_cap = exp.get("theoretical_capacity_mAh_g")
-            if nom_cap and nom_cap > 0:
-                c_basis_Ah = nom_cap * 1e-3
-            elif act_mass and theo_cap and act_mass > 0 and theo_cap > 0:
-                c_basis_Ah = (act_mass * theo_cap) * 1e-3
+        c_basis_Ah = self.one_c_basis(exp).capacity_Ah if exp else None  # never the file's battery capacity (Phase 12b)
 
         # Re-segment to obtain unified half-cycles, cycles, capacities, energy, c_rates
         active_mask = concat_df[CURRENT_COL].abs() > 1e-9

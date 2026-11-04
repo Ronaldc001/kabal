@@ -351,6 +351,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
     cycle_filter = resolve_cycle_filter(spec.cycles.mode, spec.cycles.one, spec.cycles.pick, max_c)
     ana = ps.default_analysis("dqdv") | (spec.analysis if spec.kind == "dqdv" else {})
     ret = ps.default_analysis("retention") | (spec.analysis if spec.kind == "retention" else {})
+    rate = spec.analysis.get("rate") or {}  # Phase 12b: the saved Current selection (absent before 12b = all steps)
     return CyclingInputs(
         capacity_mode=spec.capacity_mode,
         direction=_DIRECTION_VIEW[spec.direction],
@@ -364,6 +365,9 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         reference_cycle=ret["reference_cycle"],
         retention_basis=ret["retention_basis"],
         parts=_PARTS_OF_KIND[spec.kind],
+        rate_keys=tuple(rate.get("steps") or ()),
+        rate_cycles_per_step=str(rate.get("cycles_per_step") or "all"),
+        rate_pick=str(rate.get("pick") or ""),
     )
 
 
@@ -376,6 +380,7 @@ def cycling_display_from_spec(spec: PlotSpec) -> CyclingDisplay:
         ce_autoscale=bool(d["ce_autoscale"]),
         ce_range=(float(d["ce_range"][0]), float(d["ce_range"][1])),
         color_by_cycle=spec.display.get("color_by") == "cycle" and len(spec.experiments) == 1,
+        color_by_current=spec.display.get("color_by") == "current" and len(spec.experiments) == 1,
     )
 
 

@@ -391,15 +391,13 @@ def parse_biologic_mpr(
     nominal_capacity_source = "file" if nominal_capacity_mAh is not None else "none"
     nominal_capacity_confirmed = False
 
-    # Capacity basis & theoretical capacity per Phase 8e.2 spec
+    # Theoretical capacity: only a value the user gives. The EC-Lab battery capacity (``nominal_capacity_mAh``, source "file") is kept as
+    # file information and never becomes a theoretical capacity or a C-rate basis: in the user's files it is an EC-Lab default they never
+    # set (Phase 12 review answer 1, 2026-11-04; 1C = theoretical capacity of the composition × active mass).
     if theoretical_capacity_mAh_g is not None:
         theo_cap = theoretical_capacity_mAh_g
         theo_source = "user"
         theo_confirmed = True
-    elif nominal_capacity_mAh is not None and active_mass_g is not None and active_mass_g > 0:
-        theo_cap = nominal_capacity_mAh / active_mass_g
-        theo_source = "file"
-        theo_confirmed = False
     else:
         theo_cap = None
         theo_source = "none"
@@ -413,13 +411,9 @@ def parse_biologic_mpr(
     if theo_cap is not None and active_mass_g is not None:
         c_rate_basis_mAh = theo_cap * active_mass_g
         capacity_basis_Ah = c_rate_basis_mAh * 1e-3
-        c_rate_basis_source = "theoretical_user" if theo_source == "user" else "instrument"
-    elif nominal_capacity_mAh is not None:
-        c_rate_basis_mAh = nominal_capacity_mAh
-        capacity_basis_Ah = c_rate_basis_mAh * 1e-3
-        c_rate_basis_source = "instrument"
+        c_rate_basis_source = "theoretical_user"
     else:
-        warnings.append("No confirmed theoretical capacity or C-rate basis available; c_rate set to NaN.")
+        warnings.append("No theoretical capacity given; c_rate set to NaN until 1C is known (theoretical capacity × active mass).")
 
     # Build canonical DataFrame
     canonical_df = pd.DataFrame(

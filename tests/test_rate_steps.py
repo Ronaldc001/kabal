@@ -11,6 +11,7 @@ import pytest
 
 from kabal.core.analysis.rate import (
     ROLE_FORMATION,
+    ROLE_POST_RATE,
     ROLE_RATE,
     ROLE_RECOVERY,
     ProgrammedSegment,
@@ -54,18 +55,30 @@ def _ranges(steps):
     return [(s.start_cycle, s.end_cycle) for s in steps]
 
 
-def test_symmetric_series_with_recovery_gives_one_step_per_current() -> None:
+def test_a_lower_current_after_the_highest_is_post_rate_not_recovery() -> None:
+    # review answer 2 (2026-11-04): recovery only on a return to the FIRST step's current; 1 µA after 2 µA ... 20 µA is post-rate
     df = _protocol([(2e-6, 3), (5e-6, 2), (10e-6, 2), (20e-6, 2), (1e-6, 3)])
     steps = detect_rate_steps(df)
     assert _ranges(steps) == [(1, 3), (4, 5), (6, 7), (8, 9), (10, 12)]
     assert [s.current_A for s in steps] == pytest.approx([2e-6, 5e-6, 10e-6, 20e-6, 1e-6])
-    assert [s.role for s in steps] == [ROLE_RATE, ROLE_RATE, ROLE_RATE, ROLE_RATE, ROLE_RECOVERY]
+    assert [s.role for s in steps] == [ROLE_RATE, ROLE_RATE, ROLE_RATE, ROLE_RATE, ROLE_POST_RATE]
+    assert ROLE_RECOVERY not in [s.role for s in steps]
     assert [s.label for s in steps] == ["2 µA", "5 µA", "10 µA", "20 µA", "1 µA"]
 
 
 def test_return_to_the_first_current_is_recovery_not_a_new_rate() -> None:
     steps = detect_rate_steps(_protocol([(1e-4, 2), (2e-4, 2), (5e-4, 2), (1e-4, 2)]))
     assert [s.role for s in steps] == [ROLE_RATE, ROLE_RATE, ROLE_RATE, ROLE_RECOVERY]
+
+
+def test_only_the_first_return_is_recovery_and_later_steps_are_post_rate() -> None:
+    steps = detect_rate_steps(_protocol([(1e-4, 2), (5e-4, 2), (2e-4, 2), (1e-4, 2), (3e-4, 2)]))
+    assert [s.role for s in steps] == [ROLE_RATE, ROLE_RATE, ROLE_POST_RATE, ROLE_RECOVERY, ROLE_POST_RATE]
+
+
+def test_a_descending_protocol_has_neither_recovery_nor_post_rate() -> None:
+    steps = detect_rate_steps(_protocol([(5e-4, 2), (2e-4, 2), (1e-4, 2)]))
+    assert [s.role for s in steps] == [ROLE_RATE, ROLE_RATE, ROLE_RATE]
 
 
 def test_variable_number_of_cycles_and_a_single_cycle_step() -> None:
@@ -128,8 +141,8 @@ def test_c_rate_label_uses_the_specific_capacity_basis() -> None:
     assert one_c == pytest.approx(2e-4)
     steps = detect_rate_steps(_protocol([(1e-5, 2), (2e-4, 2)]), one_c_Ah=one_c)
     assert steps[0].c_rate == pytest.approx(0.05)
-    assert steps[0].label == "C/20 · 10 µA"
-    assert steps[1].label == "1C · 200 µA"
+    assert steps[0].label == "10 µA · C/20"
+    assert steps[1].label == "200 µA · 1C"
     assert one_c_capacity_Ah({"theoretical_capacity_mAh_g": None, "active_mass_g": 0.002}) is None
 
 

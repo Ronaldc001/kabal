@@ -40,6 +40,10 @@ class _Host:
     smoothing_window_mv = 11.0
     savgol_order = 3
     min_available_cycle = 1
+    rate_selected_keys: list[str] = []  # noqa: RUF012 - Phase 12b Current section (no steps: hidden)
+    rate_cycles_per_step = "all"
+    rate_pick = ""
+    rate_color_by = "cycle"
 
     def controls_locked(self) -> bool:
         return False
@@ -48,7 +52,7 @@ class _Host:
 def test_cycling_controls_are_cards_with_cycles_open_and_a_summary_for_the_rest() -> None:
     c = CyclingControls(_Host(), lambda _k: None, lambda *_a: None)
     cards = [s for s in c.box.objects if isinstance(s, SectionCard)]
-    assert len(cards) == len(c.box.objects) == 8  # every section of the panel is a card
+    assert len(cards) == len(c.box.objects) == 9  # every section of the panel is a card (Current: Phase 12b)
     assert c.cycles_section.is_open and not any(s.is_open for s in cards if s is not c.cycles_section)
     c.direction_section.refresh_summary()
     assert "Discharge" in c.direction_section.summary_pane.object

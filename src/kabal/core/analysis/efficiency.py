@@ -71,6 +71,8 @@ class CRateBlock:
     role: str = "rate"
     current_A: float | None = None
     programmed_A: float | None = None
+    #: Phase 12b: the step passes almost no charge (``core.analysis.rate.NO_CAPACITY_NOTE``): hollow markers and a note
+    no_capacity: bool = False
 
 
 def format_c_rate_label(c_rate: float | None) -> str:

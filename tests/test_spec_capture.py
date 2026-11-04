@@ -249,6 +249,7 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
     assert spec.capacity_mode == "areal" and spec.display["show_grid"] is True
     if kind == "dqdv":
         assert spec.analysis == {
+            "rate": {"steps": [], "cycles_per_step": "all", "pick": ""},
             "delta_v_mV": 4.0,
             "smoothing_window_mV": 20.0,
             "savgol_order": 2,
@@ -262,7 +263,7 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
             [70.0, 99.0],
         )
     if kind == "retention":
-        assert spec.analysis == {"reference_cycle": 2, "retention_basis": "charge"}
+        assert spec.analysis == {"rate": {"steps": [], "cycles_per_step": "all", "pick": ""}, "reference_cycle": 2, "retention_basis": "charge"}
     if kind in ("profile", "dqdv"):
         assert spec.display["color_by"] == "experiment"
     # the plot the Compare view shows (its One plot) and the panel built from the spec plot the same data

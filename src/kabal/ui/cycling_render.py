@@ -24,14 +24,22 @@ from kabal.core.analysis.efficiency import (
     CycleSummaryRow,
     compute_cycle_summary_cached,
 )
-from kabal.core.analysis.memo import frame_fingerprint, meta_fingerprint
+from kabal.core.analysis.memo import LRUMemo, frame_fingerprint, meta_fingerprint
 from kabal.core.analysis.profiles import ProfileTraceData, parse_cycle_spec, prepare_profile_series
-from kabal.core.analysis.rate import detect_rate_steps, one_c_capacity_Ah, steps_to_blocks
+from kabal.core.analysis.rate import (
+    RateSelection,
+    RateStep,
+    combine_cycle_filters,
+    detect_rate_steps,
+    selected_steps,
+    selection_cycles,
+    steps_to_blocks,
+)
 from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import figure_cache
-from kabal.ui.plot_style import build_dqdv_figure, build_efficiency_figure, build_profile_figure
+from kabal.ui.plot_style import build_dqdv_figure, build_efficiency_figure, build_profile_figure, cycle_colors_by_step
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +68,15 @@ class CyclingInputs:
     #: What to prepare: "profile", "dqdv", "summary" (cycle summary for capacity & CE and retention). A single dashboard
     #: panel asks for the one part it plots; the Compare view prepares all three.
     parts: tuple[str, ...] = ("profile", "dqdv", "summary")
+    #: Phase 12b, the Current section: chosen rate steps (``step_key``; empty = all), cycles per step (all / first / last / pick) and
+    #: the positions for pick. It narrows every cycling kind per experiment (intersection with ``cycle_filter``).
+    rate_keys: tuple[str, ...] = ()
+    rate_cycles_per_step: str = "all"
+    rate_pick: str = ""
+
+    @property
+    def rate_selection(self) -> RateSelection:
+        return RateSelection(self.rate_keys, self.rate_cycles_per_step, self.rate_pick)
 
 
 @dataclass(frozen=True)
@@ -74,6 +91,8 @@ class CyclingDisplay:
     #: Profile / dQ/dV of ONE experiment coloured by cycle with a colour bar (the Experiment view's look) instead of one
     #: colour per experiment (Compare).
     color_by_cycle: bool = False
+    #: Phase 12b: profile / dQ/dV of ONE experiment coloured by rate step (one colour per current, a legend entry per step)
+    color_by_current: bool = False
 
 
 @dataclass
@@ -88,6 +107,8 @@ class CyclingData:
     bundle_keys: list[Any] = field(default_factory=list)
     cycle_summaries: list[tuple[str, pd.DataFrame]] = field(default_factory=list)
     label_map: dict[str, str] = field(default_factory=dict)
+    #: Phase 12b: the detected rate steps of each experiment (every step, before the selection)
+    rate_steps: dict[str, list[RateStep]] = field(default_factory=dict)
 
 
 def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.DataFrame | None:
@@ -109,23 +130,57 @@ def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.Dat
     return None
 
 
-def rate_blocks_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, Any] | None, df: pd.DataFrame | None) -> list[CRateBlock]:
-    """The rate steps of an experiment as Capacity & CE blocks (Phase 12a): detected from the measured current, labelled with the
-    programmed current of its EC-Lab protocol when one was imported, and with the C-rate when 1C (theoretical capacity × active mass)
-    is known. Empty when the experiment has fewer than two steps (no bands are drawn then)."""
+#: detected steps per (data SHA, 1C, programmed protocol): detection reads every half-cycle, the views ask for it on every redraw
+_STEPS = LRUMemo(32)
+
+
+def _copy_steps(steps: list[RateStep]) -> list[RateStep]:
+    return [RateStep(**{**st.__dict__, "warnings": list(st.warnings)}) for st in steps]
+
+
+def rate_steps_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, Any] | None, df: pd.DataFrame | None) -> list[RateStep]:
+    """The rate steps of an experiment (Phase 12a/12b): detected from the measured current, labelled with the programmed current of its
+    EC-Lab protocol when one was imported and with the C-rate when 1C (theoretical capacity x active mass, ``catalog.one_c_basis``) is
+    known. One step for a constant-current experiment; empty without data. Never raises (a failure is logged)."""
     if df is None or df.empty:
         return []
     try:
         segments = catalog.experiment_programmed_segments(exp_id) if catalog else []
-    except Exception:  # never let the bands break the plot; the cause is logged
+    except Exception:  # never let the steps break a plot; the cause is logged
         logger.exception("Could not read the programmed protocol of %s", exp_id)
         segments = []
     try:
-        steps = detect_rate_steps(df, one_c_Ah=one_c_capacity_Ah(exp), programmed=segments)
+        one_c = catalog.one_c_basis(exp).capacity_Ah if (catalog and exp) else None
+    except Exception:  # an unreadable dictionary must not break the plots
+        logger.exception("Could not resolve 1C of %s", exp_id)
+        one_c = None
+    key = (frame_fingerprint(df, list(df.columns)), one_c, tuple(segments))
+    hit = _STEPS.peek(key)
+    if hit is not None:
+        return _copy_steps(hit)
+    try:
+        steps = detect_rate_steps(df, one_c_Ah=one_c, programmed=segments)
     except (ValueError, KeyError, TypeError) as e:
         logger.warning("Rate step detection failed for %s: %s", exp_id, e)
         return []
+    _STEPS.put(key, steps)
+    return _copy_steps(steps)
+
+
+def rate_blocks_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, Any] | None, df: pd.DataFrame | None) -> list[CRateBlock]:
+    """The rate steps of an experiment as Capacity & CE blocks. Empty when the experiment has fewer than two steps (no bands then)."""
+    steps = rate_steps_for(catalog, exp_id, exp, df)
     return steps_to_blocks(steps) if len(steps) >= 2 else []
+
+
+def apply_rate_selection(
+    steps: list[RateStep], sel: RateSelection, cycle_filter: list[int] | None
+) -> tuple[list[int] | None, list[RateStep]]:
+    """(cycle filter, steps shown) of one experiment under the Current selection: the selection's cycles intersected with the Cycles
+    control, and the steps it keeps (all steps when the experiment has fewer than two)."""
+    if len(steps) < 2:
+        return cycle_filter, steps
+    return combine_cycle_filters(cycle_filter, selection_cycles(steps, sel)), selected_steps(steps, sel.keys)
 
 
 def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> tuple[int, int]:
@@ -252,18 +307,25 @@ def prepare_cycling_data(
             out.bundle_keys.append(("excluded-area", exp_id, exp_name))
             continue
 
+        # Phase 12b: the Current selection narrows this experiment's cycles (and its rate blocks) before anything is prepared
+        all_steps = rate_steps_for(catalog, exp_id, exp, df)
+        out.rate_steps[exp_id] = all_steps
+        exp_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles)
+
         # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A change that adds or removes
         # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
         first_dir = str(exp.get("first_half_cycle") or "discharge")
         bundle_key = (
             frame_fingerprint(df, list(df.columns)), meta_fingerprint(exp), exp_name, inputs.capacity_mode,
-            tuple(selected_cycles) if selected_cycles is not None else None, step_types, ref_m, inputs.delta_v_mV,
+            tuple(exp_cycles) if exp_cycles is not None else None, step_types, ref_m, inputs.delta_v_mV,
             inputs.smoothing_window_mV, inputs.savgol_order, inputs.show_peaks, inputs.peak_prominence, inputs.max_peaks,
             inputs.reference_cycle, inputs.retention_basis, first_dir, inputs.parts,
+            tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity) for st in shown_steps),
         )  # fmt: skip
 
         def _build_bundle(
-            df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir
+            df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir,
+            selected_cycles=exp_cycles, all_steps=all_steps, shown_steps=shown_steps,
         ) -> dict[str, Any]:
             p_traces: list[ProfileTraceData] = []
             dq_traces: list[DQDVTraceData] = []
@@ -314,7 +376,11 @@ def prepare_cycling_data(
                     reference_cycle=inputs.reference_cycle,
                     retention_basis=inputs.retention_basis,
                 )
-                summary = (sum_df, rows, rate_blocks_for(catalog, exp_id, exp, df))
+                if selected_cycles is not None and len(all_steps) >= 2:
+                    keep = set(selected_cycles)
+                    rows = [r for r in rows if r.cycle in keep]
+                blocks = steps_to_blocks(shown_steps) if len(all_steps) >= 2 else []
+                summary = (sum_df, rows, blocks)
             except _NotWanted:
                 summary = None
             except (ValueError, KeyError, RuntimeError, TypeError) as e:
@@ -364,7 +430,11 @@ def build_cycling_figure(
         raise ValueError(f"Not a cycling plot kind: {kind!r}")
 
     def _build() -> go.Figure:
-        single = display.color_by_cycle
+        single = display.color_by_cycle or display.color_by_current
+        step_colors = None
+        if display.color_by_current and len(data.rate_steps) == 1:
+            only = next(iter(data.rate_steps.values()))
+            step_colors = cycle_colors_by_step(only) if len(only) >= 2 else None
         if kind == "profile" and single:
             return build_profile_figure(
                 traces=data.profile_traces,
@@ -376,6 +446,7 @@ def build_cycling_figure(
                 is_export=False,
                 uirevision=uirevision,
                 is_dashboard=is_dashboard,
+                step_colors=step_colors,
             )
         if kind == "dqdv" and single:
             return build_dqdv_figure(
@@ -389,6 +460,7 @@ def build_cycling_figure(
                 is_export=False,
                 uirevision=uirevision,
                 is_dashboard=is_dashboard,
+                step_colors=step_colors,
             )
         if kind == "profile":
             return build_profile_figure(

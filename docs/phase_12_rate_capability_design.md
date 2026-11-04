@@ -1,6 +1,6 @@
 # Phase 12 — Rate capability
 
-Status: design written and reviewed 2026-11-04; **step 12a implemented** (section 15). Numbers in this document were either computed in
+Status: design written and reviewed 2026-11-04; **steps 12a and 12b implemented** (sections 15 and 16). Numbers in this document were either computed in
 this session from the sample files (marked *measured*) or are written "to be computed" (GEMINI.md rule 14). Sections 0–14 are the
 original design; where the review or the real data changed it, section 15 says so and wins.
 
@@ -75,14 +75,71 @@ Golden `tests/test_rate_bcd_golden.py` (real files): one experiment with the fiv
 equal to the `.mps` values (read in the test), measured within 5 %; last step recovery. Dialog: `tests/test_rate_series_dialog.py`.
 Visual: `tests/test_visual_rate_capacity.py` → `test-artifacts/rate_capacity_card.png`.
 
-### 15.6 New open questions
+### 15.6 Open questions of 12a — answered 2026-11-04
 
-a. Recovery rule above (1 µA lower than the first 2 µA counts as recovery): agreed?
-b. The C-rate basis conflict of Q1 (header shows `0.84C` from the file's battery capacity): fix in 12d, or now?
-c. A step whose half-cycles hit the voltage limits at once (20 µA here: capacity ≈ 0): flag it ("no usable capacity"), or plot as is?
-d. `5p00mg-Composite` (XCL08 names): read as composite mass 5.76 mg, or leave unread?
-e. Is the `LFP` of `2p0mgLFP` the composition you want, or only the active material (separate field)?
-f. `CA` (potentiostatic) still maps to cycling (Q8 unanswered).
+| Q | Answer (yours) | Where it went |
+|---|---|---|
+| a recovery rule | **Recovery only if a later step returns to the FIRST step's current (±5 %).** Otherwise a step after the highest current is **post-rate cycling** (your `_09_` file at 1 µA starts the long-term cycling; it is not a recovery). Label it `post-rate · 1 µA · C/290`, show it separately in the summary, never use it for recovery or rate retention. This series has no recovery step; none is invented. Later a separate long-cycling file of the same cell may be appended to the series. | 12b (§16) |
+| b C-rate basis | **Fix now:** 1C = theoretical capacity of the COMPOSITION × active mass (LFP 170 mAh/g × 1.7 mg ≈ 0.289 mA). Never use the file's battery-capacity field for C-rates (in your files it is an EC-Lab default you never set); show it only as file information. Step labels show both, e.g. `2 µA · C/145` (`C/n` below 1C, `nC` at or above). | 12b (§16) |
+| c no-capacity steps | Plot as measured, **hollow markers** and the note *"no usable capacity (voltage limit reached)"*; keep them in the capacity-vs-rate summary, marked the same way. | 12b (§16) |
+| d `5p00mg-Composite` | Read as **composite mass** (a separate field, amber until confirmed); the active mass is not changed. | **not built yet** (needs the field: schema v14 with 12d) |
+| e active material | No separate active-material field: 1C comes from the composition's theoretical capacity in the composition dictionary (LFP = 170 mAh/g; composites computed with the molar-ratio helper). | 12b: capacities in the dictionary; helper in 12d |
+| f `CA` | CA counts as cycling **only as a hold step inside a series** (the CV part of CCCV). A standalone CA file (e.g. DC polarization of an electrolyte) gets its own technique tag and an I–t plot, not cycling. | **not built yet** (12c/12f: needs the hold-step detection of §3.4 and an I–t plot) |
+
+**New request (same message): a Current selector** in the Experiment cards, the Analyze view and Compare, like Direction: multi-select
+chips `[All] [2 µA · C/145] [5 µA …] … [1 µA · recovery]`, *Colour by: Cycle / Current*, *Cycles per step: All / First / Last / Pick…*;
+applies to voltage profiles, dQ/dV, capacity, retention and CE; in Compare the chips list the union of the currents of the selected
+cells; the selection is stored in the PlotSpec so ☆ panels render as saved; hidden with only one step. Built in 12b (§16).
+
+---
+
+## 16. Step 12b as built (2026-11-04)
+
+### 16.1 What changed
+
+| Item | Where |
+|---|---|
+| **1C basis** = theoretical capacity × active mass: the experiment's own typed value, else the composition's capacity from the **composition dictionary**; a value with source `file` (EC-Lab battery capacity ÷ mass) is never used. The `.mpr` parser no longer derives a theoretical capacity or a C-rate basis from the file's battery capacity (kept as `nominal_capacity_mAh`, source `file`). The `c_rate` column (single datasets and merged experiments) uses the same basis. | `core/analysis/rate.resolve_one_c`, `catalog.one_c_basis`, `catalog.get_timeseries` / `get_experiment_timeseries`, `parsers/biologic_mpr.py` |
+| **Composition capacities**: Project ▾ Composition dictionary has a second field *Theoretical capacities (composition = mAh/g, one per line)*, e.g. `LFP = 170`; stored in `app_meta["composition_capacities"]` keyed by `composition_key` (no schema change; the compositions table and the formula helper stay in 12d). Saving clears the time-series cache, so C-rates follow at once. | `catalog.composition_capacities` / `set_composition_capacities`, `ui/app.py`, `rate.parse_capacity_lines` |
+| Experiment header: *Theor. capacity* shows the resolved value (+ "LFP · dictionary") and, when the file has one, "file: x mAh (not used)"; a rate series shows "5 rate steps" instead of one C-rate (the `0.84C` of 12a is gone). | `ui/experiment_view.py` |
+| **Labels**: `2 µA · C/145` (current first; `C/n` with n = 1/rate rounded half up below 1C, `nC` with 3 significant figures at or above). Role words: `2 µA · C/145 · recovery`, `post-rate · 1 µA · C/289`, `… · formation`. | `rate.format_c_rate`, `step_label`, `step_display_label` |
+| **Roles**: formation (unchanged); **recovery** = the first step after the highest current that returns to the first step's current ±5 %; **post-rate** = every other step after the highest current; a protocol that starts at its highest current (descending) gets neither. | `rate._assign_roles` |
+| **No usable capacity**: a step whose median half-cycle charge (trapezoid of \|I\| over time) is below 2 % of the largest step's. Capacity & CE and Retention draw its points hollow and write the note under its label; the summary draws it hollow with the note; the step table repeats the note. | `rate._flag_no_capacity`, `plot_style.build_efficiency_figure`, `build_rate_summary_figure` |
+| **Current section** (Experiment control bar, the Analyze side panel, Compare side panel): chips (All + one per step; Compare: union over the selected experiments with ≥ 2 steps, matched by role and current ±5 %; a chip shows the C-rate only when every cell agrees on it), *Colour by* (Experiment profile / dQ/dV only), *Cycles per step* (All / First / Last / Pick… = positions inside each step, e.g. `1, last`). The selection is intersected with the Cycles control for profile / dQ/dV and narrows Capacity & CE, Retention and the rate bands; hidden with fewer than two steps. | `ui/rate_controls.py`, `ui/expanded_panel.CyclingControls`, `ui/experiment_view.py`, `ui/compare_view.py`, `ui/cycling_render.apply_rate_selection` |
+| **Colour by: Current**: one colour per distinct current (truncated viridis by increasing current), one legend line per step, no cycle colour bar. | `plot_style.rate_step_colors`, `cycle_colors_by_step`, `build_profile_figure` / `build_dqdv_figure(step_colors=…)` |
+| **PlotSpec**: `analysis.rate = {steps: [step keys], cycles_per_step, pick}` on the four cycling kinds; `display.color_by` gains `current`. A spec saved before 12b gets the defaults (= all steps), so it renders as before; no version bump. Step key = `role:current` (A, 3 significant figures), e.g. `rate:2e-06`, `post_rate:1e-06`. Experiment ☆ / Compare ☆ store it; dashboard panels and *Edit* restore it. | `core/plotspec.py`, `ui/spec_capture.py`, `ui/panel_render.py` |
+| **Rate capability card** (Experiment view, new row under Capacity / Retention, only with ≥ 2 steps): capacity vs rate, log x (C-rate when 1C is known, else current; tick labels = the steps' own labels), mean ± sample sd (n − 1) per step as error bars, rate steps joined by increasing current, recovery = open diamond, post-rate = open square (never joined, never in retention), retention vs the lowest-current rate step on the right axis (dotted). Next to it a *Rate steps* table (step, current, C-rate, cycles, mean ± sd, retention). Analyze opens it with Direction, Current and Units. No ☆ yet (needs a dashboard kind: 12e). | `plot_style.build_rate_summary_figure`, `rate.rate_summary`, `ui/experiment_view.py` |
+
+### 16.2 Verified (this session)
+
+- Synthetic, known answers: `tests/test_rate_12b.py` (C/n formatting incl. 2 µA / 0.289 mA = C/145, 1C precedence and the file value
+  ignored, labels and roles, no-capacity flag, selection / cycles per step / union chips, summary mean ± sd and retention, capacity lines,
+  PlotSpec round trip and old specs, figure markers / notes / ticks); `tests/test_rate_steps.py` updated (post-rate, descending protocol).
+- Your files (`tests/test_rate_bcd_golden.py`, `tests/test_rate_views.py`): with `LFP = 170` in the dictionary the labels equal
+  `format_current(programmed) · format_c_rate(programmed / (170 mAh/g × 1.7 mg))` for the five `.mps` currents (`2 µA · C/145` …
+  `1 µA · C/289`); the last step is post-rate, there is no recovery; the 20 µA step is flagged; the `c_rate` column of cycle 1 equals
+  2 µA / 1C; summary retention = 100 % for 2 µA and none for the post-rate step; Experiment chips, chip selection (5 µA + post-rate, last
+  cycle → cycles 13 and 31 in profile and capacity), colour by current (5 legend lines), the saved capacity panel of 10 µA (cycles 14–19),
+  and Compare chips.
+- Visual: `tests/test_visual_rate_12b.py` → `test-artifacts/rate_current_section.png`, `rate_profile_by_current.png`,
+  `rate_summary_card.png`, `rate_summary_row.png`, `rate_current_analyze.png`; `tests/test_visual_rate_capacity.py` updated (last label
+  *post-rate*, the 20 µA note).
+- Golden 9d.1 snapshots (T02, XCL08, ZQ6, Compare) were rewritten: the only differences were C-rate values / labels (`C/20`, `C/40` →
+  `—`): those C-rates came from the battery capacity in the files, which is no longer used. Old snapshots kept outside the repository.
+
+### 16.3 Not done in 12b / open questions
+
+a. **1 µA label**: your example says `C/290`; 1 µA / 0.289 mA = 1/289, so Kabal writes `C/289` (n rounded to the integer). Round n to
+   2 significant figures instead (`C/290`, `C/140` for 2 µA)?
+b. **No-capacity threshold**: 2 % of the largest step's median half-cycle charge (your 20 µA step: about 0.2 %; 10 µA: about 6 %, not
+   flagged). Is 2 % right, or should it also require "the half-cycle ended at a voltage limit within N points"?
+c. **Colour by: Current** uses a sequential palette by current; 1 µA and 2 µA get neighbouring dark colours (see
+   `rate_profile_by_current.png`). Keep sequential, or use the categorical Okabe-Ito colours per step?
+d. **Compare matching** is by role + current (±5 %). Cells with different masses at the same C-rate run different currents, so they do
+   not share a chip; should Compare match by C-rate when every selected cell has 1C?
+e. **Descending protocols** (highest current first): no recovery / post-rate is assigned. OK?
+f. Composite mass (`5p00mg-Composite`, answer d) and standalone CA (answer f) are not built yet (they need schema v14 / hold-step
+   detection); the Rate capability card has no ☆ yet (12e).
 
 ---
 

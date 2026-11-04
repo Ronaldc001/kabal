@@ -29,6 +29,7 @@ import panel as pn
 
 from kabal.core import plotspec as ps
 from kabal.core.analysis.efficiency import compute_cycle_summary_cached
+from kabal.core.analysis.rate import parse_capacity_lines
 from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
 from kabal.core.reference_electrode import SCALE_LABELS, SCALE_LI, SCALE_REFERENCE
@@ -1969,19 +1970,39 @@ class KabalApp:
             "symbols; this list adds abbreviations such as LFP or LPSCl. A composition you confirm or type teaches the parts it does not know yet.</div>",
             margin=(0, 0, 8, 0),
         )
+        # Phase 12b: theoretical capacity per composition (1C = this capacity × active mass; the formula helper comes in Phase 12d)
+        caps = self.catalog.composition_capacities()
+        self.composition_capacities_input = pn.widgets.TextAreaInput(
+            name="Theoretical capacities (composition = mAh/g, one per line)",
+            value="\n".join(f"{v['display']} = {v['mAh_g']:g}" for v in caps.values()), placeholder="LFP = 170", height=120, width=360,
+            css_classes=["kabal-composition-capacities"],
+        )  # fmt: skip
+        cap_note = pn.pane.HTML(
+            "<div style='font-size:12px; color:#5b5e64; max-width:360px;'>1C of an experiment = the theoretical capacity of its composition × its "
+            "active mass, unless the experiment has its own value. The battery capacity stored in an EC-Lab file is never used.</div>",
+            margin=(0, 0, 8, 0),
+        )
         save_btn = pn.widgets.Button(name="Save", button_type="primary", width=90, css_classes=["kabal-composition-terms-save"])
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90)
 
         def _save(_e: Any) -> None:
+            entries, bad = parse_capacity_lines(self.composition_capacities_input.value)
+            if bad:
+                self.notify_error("Not saved. Write one 'composition = mAh/g' per line; these lines are not: " + "; ".join(bad))
+                return
             stored = self.catalog.set_composition_terms(self.composition_terms_input.value.splitlines())
+            stored_caps = self.catalog.set_composition_capacities(entries)
             self._close_action_modal()
-            self.notify_success(f"Composition dictionary saved ({len(stored)} terms).")
+            self.notify_success(f"Composition dictionary saved ({len(stored)} terms, {len(stored_caps)} capacities).")
+            if self.experiment_view.active_experiment_id:
+                run_busy(lambda: self.experiment_view.refresh(), label="Updating C-rates…")
 
         save_btn.on_click(_save)
         cancel_btn.on_click(lambda _e: self._close_action_modal())
         self._action_modal.clear()
         self._action_modal.extend([
             pn.pane.HTML("<h3 style='margin:0 0 8px 0;'>Composition dictionary</h3>", margin=0), note, self.composition_terms_input,
+            cap_note, self.composition_capacities_input,
             pn.Row(cancel_btn, save_btn, margin=(8, 0, 0, 0), styles={"gap": "8px", "justify-content": "flex-end"}),
         ])  # fmt: skip
         self._open_action_modal()

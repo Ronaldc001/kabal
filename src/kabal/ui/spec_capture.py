@@ -73,6 +73,29 @@ def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return ps.default_analysis(kind), ps.default_display(kind)
 
 
+def _rate_analysis(view: Any) -> dict[str, Any]:
+    """The Current section of a view as the spec's ``analysis.rate`` group (Phase 12b)."""
+    return {
+        "steps": [str(k) for k in getattr(view, "rate_selected_keys", [])],
+        "cycles_per_step": str(getattr(view, "rate_cycles_per_step", "all")),
+        "pick": str(getattr(view, "rate_pick", "")),
+    }
+
+
+def _apply_rate(view: Any, spec: PlotSpec) -> None:
+    """Load ``analysis.rate`` (and Colour by Current) into a view's Current state; a spec saved before 12b has the defaults."""
+    rate = spec.analysis.get("rate") or {}
+    view.rate_selected_keys = [str(k) for k in rate.get("steps") or []]
+    view.rate_cycles_per_step = str(rate.get("cycles_per_step") or "all")
+    view.rate_pick = str(rate.get("pick") or "")
+    if spec.kind in ("profile", "dqdv") and spec.display.get("color_by") in ("cycle", "current"):
+        view.rate_color_by = str(spec.display["color_by"])
+    for name in ("_current_bar",):
+        bar = getattr(view, name, None)
+        if bar is not None:
+            bar.sync_from_host()
+
+
 # --------------------------------------------------------------------------------------------------------- Experiment view
 
 
@@ -107,8 +130,10 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
+    analysis["rate"] = _rate_analysis(view)
     if kind in ("profile", "dqdv"):
-        display["color_by"] = "cycle"  # the Experiment cards colour one experiment by cycle, with a colour bar
+        # the Experiment cards colour one experiment by cycle (colour bar) or, for a rate series, by current (Phase 12b)
+        display["color_by"] = "current" if (getattr(view, "rate_color_by", "cycle") == "current" and len(getattr(view, "_rate_steps", [])) >= 2) else "cycle"
     spec = PlotSpec(
         kind=kind,
         experiments=(ps.ExperimentRef(eid, format_base_experiment_label(exp, eid)),),
@@ -220,7 +245,7 @@ def experiment_edit_problem(spec: PlotSpec) -> str | None:
     if len(spec.experiments) != 1:
         return "it compares several experiments"
     d = spec.display
-    if spec.kind in ("profile", "dqdv") and d.get("color_by") != "cycle":
+    if spec.kind in ("profile", "dqdv") and d.get("color_by") not in ("cycle", "current"):
         return "it colours by experiment, the Experiment view colours by cycle"
     return None
 
@@ -258,6 +283,7 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
+    _apply_rate(view, spec)
     if hasattr(view, "_cycling"):
         view._cycling.sync_from_host()  # every control of the side panel shows the loaded state (nothing is reported)
 
@@ -330,6 +356,7 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
         analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
+    analysis["rate"] = _rate_analysis(view)
     spec = PlotSpec(
         kind=kind,
         experiments=tuple(refs),
@@ -382,6 +409,12 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
+    if spec.display.get("color_by") == "current":
+        notes.append("This plot was coloured by current; Compare colours by experiment.")
+    _apply_rate(view, spec)
+    view.rate_color_by = "cycle"
+    if hasattr(view, "_cycling"):
+        view._cycling.current.sync_from_host()
 
     units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
     for name, value in (

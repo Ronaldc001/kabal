@@ -1,7 +1,7 @@
 """Visual (Phase 12a): the Capacity & efficiency card of the user's real rate-capability cell (``tests/data/rate_bcd/``, git-ignored).
 
 The five BCD files and the final PEIS are imported into one experiment; the card must show the rate steps detected from the current:
-a dotted separator between consecutive steps and one label per step above the plot, the last step named *recovery*. The figure layout
+a dotted separator between consecutive steps and one label per step above the plot, the last step named *post-rate* (12b). The figure layout
 is read from the browser (annotations and shapes of the Plotly figure) and the card is saved as
 ``test-artifacts/rate_capacity_card.png``. Skipped when the real files are absent."""
 
@@ -66,8 +66,9 @@ def test_visual_capacity_card_shows_the_rate_steps(page: Page, server: str) -> N
         page.wait_for_timeout(100)
     visual_wait.idle(page)
     info = plot.evaluate(
-        """gd => ({
-            labels: (gd.layout.annotations || []).filter(a => (a.name || '').startsWith('rate-step-')).map(a => a.text),
+        r"""gd => ({
+            labels: (gd.layout.annotations || []).filter(a => /^rate-step-\d+$/.test(a.name || '')).map(a => a.text),
+            notes: (gd.layout.annotations || []).filter(a => /^rate-step-\d+-note$/.test(a.name || '')).map(a => a.name),
             separators: (gd.layout.shapes || []).filter(s => s.type === 'line' && s.line && s.line.dash === 'dot').map(s => s.x0),
             top: gd._fullLayout.margin.t,
         })"""
@@ -85,7 +86,9 @@ def test_visual_capacity_card_shows_the_rate_steps(page: Page, server: str) -> N
         "scroll_vs_client": head.evaluate("el => [el.scrollWidth, el.clientWidth]"),
     }
     (ARTIFACTS / "rate_capacity_card.txt").write_text(repr(info) + "\n" + repr(header), encoding="utf-8")
-    assert info["labels"] == ["2 µA", "5 µA", "10 µA", "20 µA", "1 µA<br><i>recovery</i>"], info
+    # Phase 12b: 1 µA after 2 … 20 µA does not return to the first current: post-rate (no recovery); 20 µA has no usable capacity
+    assert info["labels"] == ["2 µA", "5 µA", "10 µA", "20 µA", "1 µA<br><i>post-rate</i>"], info
+    assert info["notes"] == ["rate-step-4-note"], info
     # separators between steps 1|2 ... 4|5: at the half-cycle before the first cycle of each next step
     assert len(info["separators"]) == 4, info
     assert info["separators"] == sorted(info["separators"]), info

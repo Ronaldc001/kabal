@@ -128,6 +128,8 @@ def _check(page: Page, stage: str, width: int) -> dict:
     assert not lay["clipped"], f"{stage}: the experiment title is clipped: {lay['h1']}"
     assert lay["cards"], f"{stage}: no plot card"
     for c in lay["cards"]:
+        if ("kabal-rate-card" in c["cls"] or "kabal-rate-steps-card" in c["cls"]) and c["w"] == 0 and c["h"] == 0:
+            continue  # Phase 12b: the Rate capability row exists only for an experiment with two or more rate steps (hidden here)
         assert c["display"] != "none" and c["w"] > 0 and c["h"] > 0, f"{stage}: card hidden or empty: {c}"
     return lay
 

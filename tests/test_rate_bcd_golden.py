@@ -15,7 +15,17 @@ from pathlib import Path
 
 import pytest
 
-from kabal.core.analysis.rate import ROLE_RECOVERY, detect_rate_steps, steps_to_blocks
+from kabal.core.analysis.efficiency import compute_cycle_summary_cached
+from kabal.core.analysis.rate import (
+    ROLE_POST_RATE,
+    ROLE_RATE,
+    detect_rate_steps,
+    format_c_rate,
+    format_current,
+    rate_summary,
+    step_display_label,
+    steps_to_blocks,
+)
 from kabal.core.parsers.biologic_mps import parse_biologic_mps, programmed_current_A, programmed_step
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
@@ -92,8 +102,50 @@ def test_continuous_cycles_and_five_steps_matching_the_protocol(imported, protoc
         assert s.programmed_A == pytest.approx(prog)
         assert s.current_A == pytest.approx(prog, rel=0.05), s  # measured within 5 % of the programmed current
         assert not s.warnings
-    assert steps[-1].role == ROLE_RECOVERY
-    assert all(s.role == "rate" for s in steps[:-1])
+    # review answer 2: 1 µA after 2 … 20 µA does not return to the FIRST current (2 µA): post-rate, and there is no recovery step
+    assert [s.role for s in steps] == [ROLE_RATE] * 4 + [ROLE_POST_RATE]
     # consecutive cycle ranges: the step separators of the Capacity card
     blocks = steps_to_blocks(steps)
     assert all(b.start_cycle == a.end_cycle + 1 for a, b in pairwise(blocks))
+
+
+LFP_MAH_G = 170.0  # the user's value for LFP (review answer 5, 2026-11-04)
+
+
+def test_c_rates_from_the_composition_dictionary_and_the_summary(imported, protocol) -> None:
+    """Phase 12b: 1C = LFP 170 mAh/g (composition dictionary) × 1.7 mg; labels "current · C/n"; the 20 µA step has no usable capacity;
+    the summary's retention is against the lowest-current rate step and the post-rate step has none."""
+    catalog, res = imported
+    exp_id = res.imported_experiment_ids[0]
+    catalog.set_composition_capacities({"LFP": LFP_MAH_G})
+    try:
+        exp = catalog.get_experiment(exp_id)
+        basis = catalog.one_c_basis(exp)
+        assert basis.source == "composition"
+        assert basis.capacity_Ah == pytest.approx(LFP_MAH_G * 1.7e-3 * 1e-3)
+        ts = catalog.get_experiment_timeseries(exp_id)
+        steps = detect_rate_steps(ts, one_c_Ah=basis.capacity_Ah, programmed=catalog.experiment_programmed_segments(exp_id))
+        expected = [
+            f"{format_current(programmed_current_A(programmed_step(protocol, n)))} · "
+            f"{format_c_rate(programmed_current_A(programmed_step(protocol, n)) / basis.capacity_Ah)}"
+            for n in BCD_STEPS
+        ]
+        assert [s.label for s in steps] == expected
+        assert steps[0].label == "2 µA · C/145"  # the user's example (2 µA / 0.289 mA)
+        assert step_display_label(steps[-1]) == expected[-1].join(["post-rate · ", ""])
+        # the c_rate column follows the same basis (never the file's battery capacity)
+        first = ts[(ts["cycle"] == 1) & (ts["current_A"].abs() > 1e-9)]["c_rate"].dropna()
+        assert float(first.median()) == pytest.approx(2e-6 / basis.capacity_Ah, rel=0.05)
+        # 20 µA (technique 07): every half-cycle hits a voltage limit within a few points -> no usable capacity
+        assert [s.no_capacity for s in steps] == [False, False, False, True, False]
+        _df, rows = compute_cycle_summary_cached(
+            ts, first_half_cycle=exp.get("first_half_cycle") or "discharge", mode="specific", active_mass_g=exp.get("active_mass_g"),
+            area_cm2=exp.get("area_cm2"),
+        )
+        summary = rate_summary(steps, rows)
+        assert [r.n for r in summary] == [s.n_cycles for s in steps]
+        assert summary[0].retention_pct == pytest.approx(100.0)  # 2 µA is the lowest-current RATE step
+        assert all(r.retention_pct is not None for r in summary[:4])
+        assert summary[-1].retention_pct is None  # post-rate: shown, never used for retention
+    finally:
+        catalog.set_composition_capacities({})

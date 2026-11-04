@@ -107,7 +107,10 @@ XRD_COMPARE_NORMS = ("scan", "max", "area", "none")
 COLOR_BY = (
     "experiment",
     "cycle",
-)  # profile / dqdv: one colour per experiment (Compare) or per cycle with a colour bar (Experiment)
+    "current",
+)  # profile / dqdv: one colour per experiment (Compare), per cycle with a colour bar (Experiment), or per rate step (Phase 12b)
+#: The Current section (Phase 12b): "Cycles per step"
+RATE_CYCLES_PER_STEP = ("all", "first", "last", "pick")
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
 VIEW_ENUMS: dict[str, dict[str, str]] = {
@@ -263,22 +266,33 @@ _XRD_VIEW = {
 }
 
 _GRID = {"show_grid": _f("bool", False)}
+#: The Current section of the cycling kinds (Phase 12b): the chosen rate steps (``core.analysis.rate.step_key``: ``role:current``;
+#: empty = all steps), which cycles of each step, and the positions for ``pick``. A spec saved before 12b gets these defaults (= no
+#: restriction), so it renders as before.
+RATE_SELECTION_FIELDS: dict[str, Field] = {
+    "steps": _f("strlist", []),
+    "cycles_per_step": _f("enum", "all", choices=RATE_CYCLES_PER_STEP),
+    "pick": _f("str", ""),
+}
+_RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS)}
 _LEGEND = {"legend_position": _f("enum", "auto", choices=LEGEND_POSITIONS)}
 _KK = {"kk": _f("group", fields=KK_FIELDS)}
 _DRT = {"drt": _f("group", fields=DRT_FIELDS)}
 _TAU = {"tau_min": _f("float", None, lo=0.0, nullable=True), "tau_max": _f("float", None, lo=0.0, nullable=True)}
 
 ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
-    "profile": {},
+    "profile": dict(_RATE),
     "dqdv": {
+        **_RATE,
         "delta_v_mV": _f("float", DEFAULT_DELTA_V_MV, lo=DELTA_V_RANGE_MV[0], hi=DELTA_V_RANGE_MV[1]),
         "smoothing_window_mV": _f("float", DEFAULT_SMOOTHING_WINDOW_MV, lo=0.0),
         "savgol_order": _f("int", DEFAULT_SAVGOL_ORDER, lo=SAVGOL_ORDER_RANGE[0], hi=SAVGOL_ORDER_RANGE[1]),
         "peak_prominence": _f("float", 0.05, lo=0.0),
         "max_peaks": _f("int", 3, lo=0, hi=50),
     },
-    "capacity_ce": {},
+    "capacity_ce": dict(_RATE),
     "retention": {
+        **_RATE,
         "reference_cycle": _f("int", 1, lo=0),
         "retention_basis": _f("enum", "discharge", choices=RETENTION_BASES),
     },

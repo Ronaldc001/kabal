@@ -121,6 +121,43 @@ def get_cycle_color(cycle: int, min_cycle: int = 1, max_cycle: int = 100) -> str
     return VIRIDIS_TRUNCATED[idx]
 
 
+def rate_step_colors(steps: Sequence[Any]) -> dict[int, str]:
+    """Phase 12b "Colour by: Current": one colour per distinct current (truncated viridis by increasing current), keyed by step index.
+    Two steps at the same current (a rate step and its recovery) share the colour; the legend names them apart."""
+    from kabal.core.analysis.rate import cluster_currents
+
+    if not steps:
+        return {}
+    clusters = cluster_currents([float(st.nominal_A) for st in steps])
+    n = max(clusters) + 1
+    palette = get_cycle_palette(n) if n > 1 else [VIRIDIS_TRUNCATED[len(VIRIDIS_TRUNCATED) // 2]]
+    return {st.index: palette[c] for st, c in zip(steps, clusters, strict=True)}
+
+
+def cycle_colors_by_step(steps: Sequence[Any]) -> dict[int, tuple[str, str]]:
+    """``{cycle: (legend label of its step, colour)}`` for profile / dQ/dV coloured by current."""
+    from kabal.core.analysis.rate import step_display_label
+
+    colors = rate_step_colors(steps)
+    return {c: (step_display_label(st), colors[st.index]) for st in steps for c in st.cycles}
+
+
+def _add_step_legend(fig: go.Figure, traces: Sequence[Any], step_colors: dict[int, tuple[str, str]], width: float) -> None:
+    """One legend line per rate step that has a plotted trace (order of the cycles)."""
+    seen: list[tuple[str, str]] = []
+    for t in sorted(traces, key=lambda tr: tr.cycle):
+        entry = step_colors.get(t.cycle)
+        if entry and len(getattr(t, "voltage_V", [])) > 0 and entry not in seen:
+            seen.append(entry)
+    for label, color in seen:
+        fig.add_trace(
+            go.Scatter(
+                x=[None], y=[None], mode="lines", line={"color": color, "width": width}, name=label, legendgroup=f"__step_{label}",
+                showlegend=True, hoverinfo="none",
+            )
+        )  # fmt: skip
+
+
 def create_cycle_colorbar(
     min_cycle: int = 1,
     max_cycle: int = 100,
@@ -583,8 +620,12 @@ def build_profile_figure(
     is_dashboard: bool = False,
     legend_position: str = "auto",
     experiment_references: dict[str, str] | None = None,
+    step_colors: dict[int, tuple[str, str]] | None = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for charge/discharge profiles.
+
+    ``step_colors`` (Phase 12b, one experiment): ``{cycle: (step label, colour)}`` colours each cycle by its rate step with one legend
+    line per step instead of the cycle colour bar.
 
     Per Phase 8e Requirements:
     1. Color integrity: single experiment = Viridis colormap by cycle; comparison = Okabe-Ito palette.
@@ -708,7 +749,7 @@ def build_profile_figure(
         max_c = max(cycles) if cycles else 1
 
         for t in traces:
-            color = get_cycle_color(t.cycle, min_c, max_c)
+            color = step_colors[t.cycle][1] if step_colors and t.cycle in step_colors else get_cycle_color(t.cycle, min_c, max_c)
             dash_style = "solid" if t.direction == "charge" else "dash"
             custom_data = (
                 np.column_stack(
@@ -740,6 +781,9 @@ def build_profile_figure(
                 )
             )
 
+        if step_colors:  # coloured by rate step: a legend line per step, no cycle colour bar
+            _add_step_legend(fig, traces, step_colors, 2.5)
+            max_c = min_c
         # Add continuous ColorBar for cycle progression (if more than 1 cycle)
         if max_c > min_c:
             fig.add_trace(
@@ -985,8 +1029,11 @@ def build_dqdv_figure(
     is_dashboard: bool = False,
     legend_position: str = "auto",
     experiment_references: dict[str, str] | None = None,
+    step_colors: dict[int, tuple[str, str]] | None = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for differential capacity (dQ/dV).
+
+    ``step_colors``: as in :func:`build_profile_figure` (Phase 12b, colour by rate step).
 
     Per Phase 6 Requirements:
     1. Axes: x = Voltage (V), including negative voltages (e.g. -0.6 to 2.4 V vs Li-In); never clipped at 0.
@@ -1151,7 +1198,7 @@ def build_dqdv_figure(
         for t in traces:
             if len(t.voltage_V) == 0:
                 continue
-            color = get_cycle_color(t.cycle, min_c, max_c)
+            color = step_colors[t.cycle][1] if step_colors and t.cycle in step_colors else get_cycle_color(t.cycle, min_c, max_c)
             dash_style = "solid" if t.direction == "charge" else "dash"
             custom_data = np.column_stack(
                 [
@@ -1210,6 +1257,9 @@ def build_dqdv_figure(
                     )
                 )
 
+        if step_colors:  # coloured by rate step: a legend line per step, no cycle colour bar
+            _add_step_legend(fig, traces, step_colors, 2.5)
+            max_c = min_c
         # Continuous ColorBar for single experiment
         if max_c > min_c:
             fig.add_trace(
@@ -1545,6 +1595,22 @@ def build_efficiency_figure(
 
     min_cyc = min(all_cycles) if all_cycles else 1
     max_cyc = max(all_cycles) if all_cycles else 1
+    # Phase 12b: cycles of a step with no usable capacity are drawn as measured, with hollow markers
+    hollow_cycles: set[int] = {
+        c for _e, _n, _r, blocks in datasets_summary for b in blocks if getattr(b, "no_capacity", False)
+        for c in range(b.start_cycle, b.end_cycle + 1)
+    }  # fmt: skip
+
+    def _symbols(xs: Sequence[int], base: str) -> Any:
+        if not hollow_cycles:
+            return base
+        return [f"{base}-open" if (x in hollow_cycles and not base.endswith("-open")) else base for x in xs]
+
+    def _marker(xs: Sequence[int], base: str, color: str) -> dict[str, Any]:
+        """The marker of a capacity / retention trace: unchanged unless a no-capacity step makes some points hollow."""
+        if not hollow_cycles:
+            return {"symbol": base, "size": 7, "color": color}
+        return {"symbol": _symbols(xs, base), "size": 7, "color": color, "line": {"width": 1.5, "color": color}}
     x_range = [max(0.5, min_cyc - 0.5), max_cyc + 0.5] if all_cycles else [0.5, 10.5]
 
     rate_labels_drawn = False
@@ -1561,10 +1627,18 @@ def build_efficiency_figure(
                     fig.add_vline(x=x0, line_width=1, line_dash="dot", line_color="#64748b", layer="below")
                 role = getattr(b, "role", "rate")
                 label = html.escape(b.c_rate_label)
-                if role == "recovery":
-                    label = f"{label}<br><i>recovery</i>"
-                elif role == "formation":
-                    label = f"{label}<br><i>formation</i>"
+                if role in ("recovery", "formation"):
+                    label = f"{label}<br><i>{role}</i>"
+                elif role == "post_rate":
+                    label = f"{label}<br><i>post-rate</i>"
+                if getattr(b, "no_capacity", False):
+                    from kabal.core.analysis.rate import NO_CAPACITY_NOTE
+
+                    fig.add_annotation(
+                        x=(x0 + x1) / 2.0, y=0.02, yref="paper", yanchor="bottom",
+                        text="<i>" + html.escape(NO_CAPACITY_NOTE).replace(" (", "<br>(") + "</i>", showarrow=False,
+                        font={"family": PLOT_FONT_FAMILY, "size": 9, "color": "#64748b"}, align="center", name=f"rate-step-{idx + 1}-note",
+                    )  # fmt: skip
                 fig.add_annotation(
                     x=(x0 + x1) / 2.0,
                     y=1.0,
@@ -1638,7 +1712,7 @@ def build_efficiency_figure(
                         y=ys,
                         mode="lines+markers",
                         name=format_plot_legend_name(exp_name),
-                        marker={"symbol": "circle", "size": 7, "color": col},
+                        marker=_marker(xs, "circle", col),
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
                         showlegend=not is_dashboard,
@@ -1891,7 +1965,8 @@ def build_efficiency_figure(
 
         # Discharge trace (filled circle)
         if cap_dir_clean in ("Discharge", "Both"):
-            dis_rows = [r for r in complete_rows if r.q_discharge_Ah > 1e-9]
+            # a no-capacity step is plotted as measured (its near-zero capacities are kept)
+            dis_rows = [r for r in complete_rows if r.q_discharge_Ah > 1e-9 or (r.cycle in hollow_cycles and r.q_discharge_Ah >= 0)]
             if dis_rows:
                 show_leg = first_trace_of_exp and not is_dashboard
                 if show_leg:
@@ -1905,7 +1980,7 @@ def build_efficiency_figure(
                         y=ys_dis,
                         mode="lines+markers",
                         name=format_plot_legend_name(exp_name),
-                        marker={"symbol": "circle", "size": 7, "color": col},
+                        marker=_marker(xs_dis, "circle", col),
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
                         showlegend=show_leg,
@@ -1919,7 +1994,7 @@ def build_efficiency_figure(
 
         # Charge trace (open circle, same color)
         if cap_dir_clean in ("Charge", "Both"):
-            ch_rows = [r for r in complete_rows if r.q_charge_Ah > 1e-9]
+            ch_rows = [r for r in complete_rows if r.q_charge_Ah > 1e-9 or (r.cycle in hollow_cycles and r.q_charge_Ah >= 0)]
             if ch_rows:
                 show_leg = first_trace_of_exp and not is_dashboard
                 if show_leg:
@@ -2238,6 +2313,163 @@ def build_efficiency_figure(
 
 # Alias for backward compatibility
 format_freq_label = format_measured_freq
+
+
+def build_rate_summary_figure(
+    summaries: Sequence[tuple[str, str, Sequence[Any]]],
+    mode: str = "nominal",
+    direction: str = "discharge",
+    show_grid: bool = False,
+    show_retention: bool = True,
+    uirevision: Any = None,
+    is_dashboard: bool = False,
+) -> go.Figure:
+    """Capacity vs rate (Phase 12b): one point per rate step, mean ± sample sd of its capacity (error bar; none for n = 1), log x.
+
+    ``summaries``: ``(experiment id, name, [RateSummaryRow])`` (``core.analysis.rate.rate_summary``). The x axis is the C-rate when every
+    step shown has one (1C known), else the current; tick labels are the steps' own labels (``C/145``, ``2 µA``). Rate steps are joined
+    in order of increasing current; the **recovery** step is a separate open diamond and the **post-rate** steps open squares, never
+    joined to the line and never used for retention. Retention vs the lowest-current rate step is drawn on the right axis (dotted).
+    A step with no usable capacity keeps its point, hollow, with the note ``NO_CAPACITY_NOTE``.
+    """
+    from kabal.core.analysis.rate import (
+        NO_CAPACITY_NOTE,
+        ROLE_POST_RATE,
+        ROLE_RATE,
+        ROLE_RECOVERY,
+        format_c_rate,
+        format_current,
+        step_display_label,
+    )
+    from kabal.core.formatting import format_sig_figs
+
+    fig = go.Figure()
+    all_rows = [r for _e, _n, rows in summaries for r in rows]
+    use_c_rate = bool(all_rows) and all(r.step.c_rate for r in all_rows)
+
+    def x_of(r: Any) -> float:
+        return float(r.step.c_rate) if use_c_rate else float(r.step.nominal_A)
+
+    def tick_of(r: Any) -> str:
+        return format_c_rate(r.step.c_rate) if use_c_rate else format_current(r.step.nominal_A)
+
+    unit = {"nominal": "mAh", "specific": "mAh·g⁻¹", "areal": "mAh·cm⁻²"}.get(mode, "mAh")
+    y_title = f"{'Charge' if direction == 'charge' else 'Discharge'} capacity ({unit})"
+    annotations: list[dict[str, Any]] = []
+    ticks: dict[float, str] = {}
+    has_retention = False
+    style_entries = [("Rate step (mean ± sd)", "circle", True)]
+
+    for exp_idx, (exp_id, exp_name, rows) in enumerate(summaries):
+        col = get_dataset_color(exp_idx)
+        rate_rows = sorted([r for r in rows if r.step.role == ROLE_RATE and r.mean is not None], key=x_of)
+        for r in rows:
+            if r.mean is not None:
+                ticks.setdefault(x_of(r), tick_of(r))
+
+        def _hover(r: Any, exp_name: str = exp_name) -> str:
+            sd = f" ± {format_sig_figs(r.sd, 3)}" if r.sd is not None else ""
+            ret = f"<br>Retention vs lowest rate: {r.retention_pct:.1f} %" if r.retention_pct is not None else ""
+            note = f"<br><i>{NO_CAPACITY_NOTE}</i>" if r.step.no_capacity else ""
+            return (
+                f"<b>{html.escape(exp_name)}</b><br>{html.escape(step_display_label(r.step))}<br>"
+                f"cycles {r.step.start_cycle}–{r.step.end_cycle} (n = {r.n})<br>"
+                f"{format_sig_figs(r.mean, 4)}{sd} {unit}{ret}{note}<extra></extra>"
+            )
+
+        if rate_rows:
+            fig.add_trace(
+                go.Scatter(
+                    x=[x_of(r) for r in rate_rows], y=[r.mean for r in rate_rows],
+                    error_y={"type": "data", "array": [r.sd or 0.0 for r in rate_rows], "visible": True, "color": col, "thickness": 1.2, "width": 4},
+                    mode="lines+markers", name=format_plot_legend_name(exp_name),
+                    marker={"symbol": ["circle-open" if r.step.no_capacity else "circle" for r in rate_rows], "size": 9, "color": col,
+                            "line": {"width": 1.5, "color": col}},
+                    line={"color": col, "width": SCREEN_LINE_WIDTH}, legendgroup=f"exp_{exp_id}", showlegend=len(summaries) > 1 and not is_dashboard,
+                    hovertemplate=[_hover(r) for r in rate_rows],
+                )
+            )  # fmt: skip
+        for role, symbol, name in ((ROLE_RECOVERY, "diamond-open", "Recovery"), (ROLE_POST_RATE, "square-open", "Post-rate (not in retention)")):
+            pts = [r for r in rows if r.step.role == role and r.mean is not None]
+            if not pts:
+                continue
+            if (name, symbol, False) not in style_entries:
+                style_entries.append((name, symbol, False))
+            fig.add_trace(
+                go.Scatter(
+                    x=[x_of(r) for r in pts], y=[r.mean for r in pts],
+                    error_y={"type": "data", "array": [r.sd or 0.0 for r in pts], "visible": True, "color": col, "thickness": 1.0, "width": 4},
+                    mode="markers", name=name, marker={"symbol": symbol, "size": 11, "color": col, "line": {"width": 2, "color": col}},
+                    legendgroup=f"exp_{exp_id}", showlegend=False, hovertemplate=[_hover(r) for r in pts],
+                )
+            )  # fmt: skip
+        top_x = max((x_of(r) for r in rows if r.mean is not None), default=None)
+        for r in rows:
+            if r.step.no_capacity and r.mean is not None:
+                at_right = top_x is not None and x_of(r) >= top_x  # the right-most point: the note goes to its left, inside the plot
+                annotations.append({
+                    "x": math.log10(x_of(r)), "y": r.mean, "xref": "x", "yref": "y", "text": "<i>" + NO_CAPACITY_NOTE.replace(" (", "<br>(") + "</i>",
+                    "showarrow": True, "arrowhead": 0, "arrowwidth": 1, "arrowcolor": "#94a3b8", "ax": -24 if at_right else 0, "ay": -46,
+                    "xanchor": "right" if at_right else "center", "align": "right" if at_right else "center",
+                    "font": {"family": PLOT_FONT_FAMILY, "size": 10, "color": "#64748b"}, "name": f"no-capacity-{r.step.index}",
+                })  # fmt: skip
+        if show_retention:
+            ret_rows = [r for r in rate_rows if r.retention_pct is not None]
+            if ret_rows:
+                has_retention = True
+                fig.add_trace(
+                    go.Scatter(
+                        x=[x_of(r) for r in ret_rows], y=[r.retention_pct for r in ret_rows], yaxis="y2", mode="lines+markers",
+                        name="Retention", marker={"symbol": "triangle-up-open", "size": 8, "color": col, "line": {"width": 1.2, "color": col}},
+                        line={"color": col, "width": 1.2, "dash": "dot"}, legendgroup=f"exp_{exp_id}", showlegend=False,
+                        hovertemplate=[f"<b>{html.escape(exp_name)}</b><br>{html.escape(tick_of(r))}: {r.retention_pct:.1f} %<extra></extra>" for r in ret_rows],
+                    )
+                )  # fmt: skip
+
+    if has_retention:
+        style_entries.append(("Retention vs lowest rate (right axis)", "triangle-up-open", False))
+    for name, symbol, _filled in style_entries:
+        fig.add_trace(
+            go.Scatter(
+                x=[None], y=[None], mode="markers", name=name, marker={"symbol": symbol, "size": 9, "color": "#475569", "line": {"width": 1.5, "color": "#475569"}},
+                legendgroup=f"__style_{name}", showlegend=True, hoverinfo="none",
+            )
+        )  # fmt: skip
+
+    xs = sorted(ticks)
+    axis_font = {"family": PLOT_FONT_FAMILY, "size": SCREEN_AXIS_FONT_PX, "color": "#000000"}
+    tick_font = {"family": PLOT_FONT_FAMILY, "size": SCREEN_TICK_FONT_PX, "color": "#000000"}
+    common = {
+        "mirror": True, "ticks": "inside", "ticklen": SCREEN_TICK_LEN, "tickwidth": SCREEN_TICK_WIDTH, "showline": True,
+        "linecolor": "#000000", "tickcolor": "#000000", "tickfont": tick_font, "showgrid": show_grid,
+        "gridcolor": "#cbd5e1" if show_grid else None, "griddash": "dash",
+    }  # fmt: skip
+    if xs:
+        lo, hi = math.log10(xs[0]), math.log10(xs[-1])
+        pad = max(0.15, 0.08 * (hi - lo))
+        x_range = [lo - pad, hi + pad]
+    else:
+        x_range = [-1.0, 1.0]
+    fig.update_layout(
+        template="simple_white", plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", font={"family": PLOT_FONT_FAMILY, "color": "#000000"},
+        margin={"l": 75, "r": 75 if has_retention else 25, "t": 15, "b": 60}, autosize=True, annotations=annotations,
+        showlegend=True,
+        legend={"x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top", "bgcolor": "rgba(255,255,255,0.85)", "font": {"size": SCREEN_LEGEND_FONT_PX}},
+        uirevision=uirevision,
+    )  # fmt: skip
+    fig.update_xaxes(
+        type="log", title={"text": "C-rate" if use_c_rate else "Current", "font": axis_font}, range=x_range,
+        tickvals=xs, ticktext=[ticks[x] for x in xs], **common,
+    )  # fmt: skip
+    fig.update_yaxes(title={"text": y_title, "font": axis_font}, rangemode="tozero", **common)
+    if has_retention:
+        fig.update_layout(
+            yaxis2={
+                "title": {"text": "Retention (%)", "font": axis_font}, "overlaying": "y", "side": "right", "rangemode": "tozero",
+                "ticks": "inside", "ticklen": SCREEN_TICK_LEN, "tickfont": tick_font, "showgrid": False, "showline": True, "linecolor": "#000000",
+            }
+        )  # fmt: skip
+    return fig
 
 
 def _eis_marker(color: str, flag_mask: Any = None, size: int = 4) -> dict[str, Any]:

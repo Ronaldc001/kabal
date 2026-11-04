@@ -23,10 +23,13 @@ import panel as pn
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.dqdv_settings import DqdvFields
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.rate_controls import CurrentControls
 from kabal.ui.section_card import SectionCard, section_card
 
 #: Label of the "pick cycles" mode (the state value in both views).
 PICK = "Pick..."
+#: the Experiment view's Rate capability card (Phase 12b; not a dashboard kind yet)
+RATE_SUMMARY_KIND = "rate_summary"
 CYCLE_MODES = ["All", "One", PICK]
 DIRECTIONS = ["Charge", "Discharge", "Both"]
 UNITS = ["mAh", "mAh/g", "mAh/cm²"]
@@ -196,6 +199,11 @@ class CyclingHost(Protocol):
     delta_v_mv: float
     smoothing_window_mv: float
     savgol_order: int
+    # Phase 12b, the Current section (ui/rate_controls.py)
+    rate_selected_keys: list[str]
+    rate_cycles_per_step: str
+    rate_pick: str
+    rate_color_by: str
 
     @property
     def min_available_cycle(self) -> int: ...
@@ -336,6 +344,12 @@ class CyclingControls:
             "Cycles", self.cycle_mode_btn, self.stepper_box, self.pick_input, css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
         )  # fmt: skip
         self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
+        # Phase 12b: Current (rate steps), shown only when there are two or more steps
+        self.current = CurrentControls(host, lambda: self._on_change("rate"))
+        self.current_section = section_card(
+            "Current", self.current.box, css="kabal-sec-current", summary=self.current.summary,
+        )  # fmt: skip
+        self.current_section.visible = False
         self.units_section = section_card("Units", self.unit_btn, css="kabal-sec-units")
         self.options_section = section_card(
             "Plot Options",
@@ -344,7 +358,7 @@ class CyclingControls:
             summary=lambda: "Grid on" if self.grid_chk.value else "Grid off",
         )
         self.box = pn.Column(
-            self.cycles_section, self.direction_section, self.units_section, self.options_section,
+            self.cycles_section, self.direction_section, self.current_section, self.units_section, self.options_section,
             self.dqdv_box, self.peaks_box, self.ce_box, self.ret_box,
             sizing_mode="stretch_width", styles=FLEX_COLUMN, margin=0, css_classes=["kabal-cycling-controls"],
         )  # fmt: skip
@@ -504,6 +518,7 @@ class CyclingControls:
                 if widget.value != value:
                     widget.value = value
             self.dqdv_fields.set_values(h.delta_v_mv, h.smoothing_window_mv, h.savgol_order)
+            self.current.sync_from_host()
         finally:
             self._syncing = False
         self.sync_cycle_visibility()
@@ -513,7 +528,8 @@ class CyclingControls:
     def set_kind(self, kind: str) -> None:
         """Show the boxes of the plot ``kind`` (a cycling kind, or an EIS one: only the Cycles box then)."""
         self.kind = kind
-        cycling = kind in CYCLING_KINDS
+        rate_card = kind == RATE_SUMMARY_KIND
+        cycling = kind in CYCLING_KINDS or rate_card
         self.direction_section.visible = cycling
         self.units_section.visible = cycling
         self.options_section.visible = cycling
@@ -521,7 +537,19 @@ class CyclingControls:
         self.peaks_box.visible = kind == "dqdv"
         self.ce_box.visible = kind == "capacity_ce"
         self.ret_box.visible = kind == "retention"
+        self.sync_current_visibility()
         self.sync_peaks_visibility()
+
+    def set_rate_options(self, options: list[tuple[str, str]]) -> None:
+        """The steps the Current chips offer ((label, key)); the section shows only with two or more."""
+        self.current.set_options(options)
+        self.sync_current_visibility()
+
+    def sync_current_visibility(self) -> None:
+        cycling = self.kind in CYCLING_KINDS or self.kind == RATE_SUMMARY_KIND
+        self.current_section.visible = cycling and self.current.available
+        self.current.show_color(self.kind in ("profile", "dqdv"))
+        self.current_section.refresh_summary()
 
     def headers(self) -> list[str]:
         """The headers of the boxes currently shown, in order (what a test compares between the views)."""

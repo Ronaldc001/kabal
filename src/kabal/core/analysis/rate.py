@@ -1,4 +1,4 @@
-"""Rate steps of a cycling experiment, detected from the measured current (Phase 12a, ``docs/phase_12_rate_capability_design.md``).
+"""Rate steps of a cycling experiment, detected from the measured current (Phase 12a/12b, ``docs/phase_12_rate_capability_design.md``).
 
 The technique name is never used: every half-cycle gets its median |I| over the points under current; half-cycles of one direction are
 clustered on a log scale (two currents are the same rate when they agree within ``tolerance``, default ±5 %); a **rate step** is a
@@ -7,21 +7,29 @@ run of consecutive cycles with the same (charge cluster, discharge cluster). Whe
 e.g. Modulo Bat in ``C / N`` mode, never split a run), the step is labelled with the programmed current, and a measured current that
 differs from it by more than ``PROGRAMMED_TOLERANCE`` (5 %) is reported on the step.
 
-Roles are suggestions (amber until the user confirms, Phase 12b+):
+Roles are suggestions (amber until the user confirms; review answers of 2026-11-04, section 15.6 of the design):
 
-* ``recovery``: a step after the highest-current step whose current is at or below the lowest current used before it;
-* ``formation``: the first step, when the next step repeats its current (the only case in which a leading low-rate block is not simply
-  the first rate of the series);
-* ``rate`` otherwise.
+* ``formation``: the first step, when the next step repeats its current;
+* ``recovery``: the first step after the highest-current step that **returns to the first step's current** (±5 %);
+* ``post_rate``: any other step after the highest-current step (e.g. the start of long-term cycling at a lower current). It is shown
+  separately and is never used for recovery or rate retention;
+* ``rate`` otherwise. A protocol that starts at its highest current (descending rates) has no recovery and no post-rate step.
 
-The C-rate uses the same basis as the specific capacity (theoretical capacity × active mass; answer 1 of the design review); without
-it a step is labelled by its current. Pure module: numpy / pandas only.
+A step whose half-cycles pass almost no charge (median below ``NO_CAPACITY_SHARE`` of the largest step's, e.g. the 20 µA step of the
+BCD series that hits the voltage limit within 3 points) is flagged ``no_capacity``: it is plotted as measured with hollow markers and
+the note ``NO_CAPACITY_NOTE``.
+
+1C is the theoretical capacity × active mass (:func:`resolve_one_c`): the experiment's own value typed by the user, else the
+composition's capacity from the project's composition dictionary. The battery capacity stored in an EC-Lab file is never used
+(it is an EC-Lab default the user never set). C-rates are written ``C/n`` below 1C and ``nC`` at or above it. Pure module.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -31,10 +39,21 @@ from kabal.core.model import CURRENT_COL, CYCLE_COL, HALF_CYCLE_COL, TIME_COL
 DEFAULT_TOLERANCE = 0.05
 PROGRAMMED_TOLERANCE = 0.05
 REST_THRESHOLD_A = 1e-9
+#: a step passes "no usable capacity" when its median half-cycle charge is below this share of the largest step's
+NO_CAPACITY_SHARE = 0.02
+NO_CAPACITY_NOTE = "no usable capacity (voltage limit reached)"
 
 ROLE_RATE = "rate"
 ROLE_RECOVERY = "recovery"
 ROLE_FORMATION = "formation"
+ROLE_POST_RATE = "post_rate"
+#: how a role is written next to a step's label (``rate`` has no word)
+ROLE_TEXT = {ROLE_RATE: "", ROLE_RECOVERY: "recovery", ROLE_FORMATION: "formation", ROLE_POST_RATE: "post-rate"}
+
+#: "Cycles per step" of the Current selection
+CYCLES_PER_STEP = ("all", "first", "last", "pick")
+#: "Colour by" of the profile / dQ/dV plots
+RATE_COLOR_BY = ("cycle", "current")
 
 
 @dataclass(frozen=True)
@@ -65,10 +84,39 @@ class RateStep:
     c_rate: float | None = None
     label: str = ""
     warnings: list[str] = field(default_factory=list)
+    #: median charge passed per half-cycle (discharge when there is one), Ah; and the "no usable capacity" flag
+    capacity_Ah: float | None = None
+    no_capacity: bool = False
 
     @property
     def n_cycles(self) -> int:
         return self.end_cycle - self.start_cycle + 1
+
+    @property
+    def nominal_A(self) -> float:
+        """The step's current for labels and matching: the programmed one when known, else the measured median."""
+        return self.programmed_A or self.current_A
+
+    @property
+    def cycles(self) -> list[int]:
+        return list(range(self.start_cycle, self.end_cycle + 1))
+
+
+@dataclass(frozen=True)
+class OneC:
+    """The 1C basis of an experiment: ``capacity_Ah`` = ``theoretical_mAh_g`` × ``mass_g`` and where the capacity came from."""
+
+    capacity_Ah: float | None
+    theoretical_mAh_g: float | None
+    mass_g: float | None
+    source: str  # "user" (the experiment's own value) | "composition" (the dictionary) | "none"
+
+    @property
+    def known(self) -> bool:
+        return self.capacity_Ah is not None and self.capacity_Ah > 0
+
+
+# ------------------------------------------------------------------------------------------------------------------ formatting
 
 
 def format_current(current_A: float | None) -> str:
@@ -87,25 +135,59 @@ def format_current(current_A: float | None) -> str:
     return f"{text} {unit}"
 
 
+def format_c_rate(c_rate: float | None) -> str:
+    """``C/n`` below 1C (n = 1 / rate rounded half up: 0.006920 -> ``C/145``), ``nC`` at or above it (3 significant figures: ``1C``,
+    ``2C``, ``1.5C``); ``—`` when unknown. Never snapped to a "standard" fraction: the label states the rate the cell ran at."""
+    if c_rate is None or not math.isfinite(c_rate) or c_rate <= 0:
+        return "—"
+    if c_rate < 1.0:
+        n = math.floor(1.0 / c_rate + 0.5)
+        return "1C" if n <= 1 else f"C/{n}"
+    text = f"{c_rate:.0f}" if c_rate >= 100 else f"{c_rate:.3g}"
+    return f"{text}C"
+
+
+def step_label(step: RateStep) -> str:
+    """``2 µA · C/145`` when the C-rate is known, else ``2 µA`` (the programmed current when known, else the measured one)."""
+    current = format_current(step.nominal_A)
+    if step.c_rate is not None and math.isfinite(step.c_rate) and step.c_rate > 0:
+        return f"{current} · {format_c_rate(step.c_rate)}"
+    return current
+
+
+def step_display_label(step: RateStep) -> str:
+    """The label with its role: ``post-rate · 1 µA · C/289``, ``2 µA · C/145 · recovery``, ``2 µA · formation``, or the label."""
+    label = step.label or step_label(step)
+    if step.role == ROLE_POST_RATE:
+        return f"post-rate · {label}"
+    word = ROLE_TEXT.get(step.role, "")
+    return f"{label} · {word}" if word else label
+
+
+# ------------------------------------------------------------------------------------------------------------------- detection
+
+
 def half_cycle_currents(df: pd.DataFrame) -> pd.DataFrame:
     """One row per half-cycle under current: ``half_cycle``, ``cycle``, ``direction`` (``charge`` / ``discharge``), ``current_A`` (median
-    |I| of its points under current), ``n_points``, ``t_start_s``, ``t_end_s``. Rest points (|I| <= 1 nA) are ignored."""
-    cols = ["half_cycle", "cycle", "direction", "current_A", "n_points", "t_start_s", "t_end_s"]
+    |I| of its points under current), ``n_points``, ``t_start_s``, ``t_end_s``, ``q_Ah`` (charge passed, trapezoid on |I| over time).
+    Rest points (|I| <= 1 nA) are ignored."""
+    cols = ["half_cycle", "cycle", "direction", "current_A", "n_points", "t_start_s", "t_end_s", "q_Ah"]
     if df is None or df.empty or HALF_CYCLE_COL not in df.columns or CYCLE_COL not in df.columns:
         return pd.DataFrame(columns=cols)
     i = df[CURRENT_COL].to_numpy(dtype=float)
     active = (np.abs(i) > REST_THRESHOLD_A) & (df[HALF_CYCLE_COL].to_numpy() > 0)
     if not active.any():
         return pd.DataFrame(columns=cols)
-    sub = pd.DataFrame(
-        {
-            "half_cycle": df[HALF_CYCLE_COL].to_numpy()[active],
-            "cycle": df[CYCLE_COL].to_numpy()[active],
-            "i": i[active],
-            "t": df[TIME_COL].to_numpy(dtype=float)[active],
-        }
-    )
-    sub["abs_i"] = sub["i"].abs()
+    hcs = df[HALF_CYCLE_COL].to_numpy()[active]
+    t = df[TIME_COL].to_numpy(dtype=float)[active]
+    abs_i = np.abs(i[active])
+    # trapezoid between consecutive points of the same half-cycle
+    seg_q = np.zeros(len(t))
+    if len(t) > 1:
+        same = hcs[1:] == hcs[:-1]
+        dq = 0.5 * (abs_i[1:] + abs_i[:-1]) * np.clip(np.diff(t), 0.0, None) / 3600.0
+        seg_q[1:] = np.where(same, dq, 0.0)
+    sub = pd.DataFrame({"half_cycle": hcs, "cycle": df[CYCLE_COL].to_numpy()[active], "i": i[active], "abs_i": abs_i, "t": t, "q": seg_q})
     g = sub.groupby("half_cycle", sort=True)
     out = pd.DataFrame(
         {
@@ -115,6 +197,7 @@ def half_cycle_currents(df: pd.DataFrame) -> pd.DataFrame:
             "n_points": g.size(),
             "t_start_s": g["t"].min(),
             "t_end_s": g["t"].max(),
+            "q_Ah": g["q"].sum(),
         }
     ).reset_index()
     out = out[out["cycle"] > 0]
@@ -169,11 +252,9 @@ def detect_rate_steps(
     if hc.empty:
         return []
     segments = sorted(programmed or [], key=lambda s: s.t_start_s)
-    labels: dict[str, list[int]] = {}
     for direction in ("charge", "discharge"):
         mask = hc["direction"] == direction
-        labels[direction] = cluster_currents(hc.loc[mask, "current_A"].tolist(), tolerance)
-        hc.loc[mask, "cluster"] = labels[direction]
+        hc.loc[mask, "cluster"] = cluster_currents(hc.loc[mask, "current_A"].tolist(), tolerance)
 
     # one key per cycle: (segment, charge cluster, discharge cluster); a missing half is None and matches its neighbours
     per_cycle: list[tuple[int, int | None, int | None, int | None, float, float | None, float | None]] = []
@@ -222,6 +303,10 @@ def detect_rate_steps(
             charge_A=float(np.median(ch_vals)) if ch_vals else None,
             discharge_A=float(np.median(dis_vals)) if dis_vals else None,
         )
+        in_step = hc[(hc["cycle"] >= step.start_cycle) & (hc["cycle"] <= step.end_cycle)]
+        q_dis = in_step.loc[in_step["direction"] == "discharge", "q_Ah"]
+        q_any = q_dis if len(q_dis) else in_step["q_Ah"]
+        step.capacity_Ah = float(q_any.median()) if len(q_any) else None
         seg_idx = run[0][1]
         if seg_idx is not None:
             seg = segments[seg_idx]
@@ -238,50 +323,42 @@ def detect_rate_steps(
         steps.append(step)
 
     _assign_roles(steps, tolerance)
+    _flag_no_capacity(steps)
     for s in steps:
-        basis = s.programmed_A if s.programmed_A else s.current_A
         if one_c_Ah and one_c_Ah > 0:
-            s.c_rate = basis / one_c_Ah  # A / Ah = 1/h
+            s.c_rate = s.nominal_A / one_c_Ah  # A / Ah = 1/h
         s.label = step_label(s)
     return steps
 
 
 def _assign_roles(steps: list[RateStep], tolerance: float) -> None:
+    """Formation, recovery and post-rate suggestions (module docstring)."""
     if len(steps) < 2:
         return
-    cur = [s.programmed_A or s.current_A for s in steps]
-    k_max = int(np.argmax(cur))
-    for k in range(k_max + 1, len(steps)):
-        if cur[k] <= min(cur[:k_max + 1]) * (1.0 + tolerance):
-            steps[k].role = ROLE_RECOVERY
-    if abs(math.log(cur[1] / cur[0])) <= math.log(1.0 + tolerance):
+    cur = [s.nominal_A for s in steps]
+    gap = math.log(1.0 + tolerance)
+    if abs(math.log(cur[1] / cur[0])) <= gap:
         steps[0].role = ROLE_FORMATION
+    k_max = int(np.argmax(cur))
+    if k_max == 0:
+        return  # descending protocol: no step "after the highest current" to classify
+    recovered = False
+    for k in range(k_max + 1, len(steps)):
+        if not recovered and abs(math.log(cur[k] / cur[0])) <= gap:
+            steps[k].role = ROLE_RECOVERY
+            recovered = True
+        else:
+            steps[k].role = ROLE_POST_RATE
 
 
-def step_label(step: RateStep) -> str:
-    """``C/20 · 2 µA`` when the C-rate is known, else ``2 µA`` (the programmed current when known, else the measured one)."""
-    from kabal.core.analysis.efficiency import format_c_rate_label
-
-    current = format_current(step.programmed_A or step.current_A)
-    if step.c_rate is not None and math.isfinite(step.c_rate) and step.c_rate > 0:
-        return f"{format_c_rate_label(step.c_rate)} · {current}"
-    return current
-
-
-__all__ = [
-    "DEFAULT_TOLERANCE",
-    "PROGRAMMED_TOLERANCE",
-    "ROLE_FORMATION",
-    "ROLE_RATE",
-    "ROLE_RECOVERY",
-    "ProgrammedSegment",
-    "RateStep",
-    "cluster_currents",
-    "detect_rate_steps",
-    "format_current",
-    "half_cycle_currents",
-    "step_label",
-]
+def _flag_no_capacity(steps: list[RateStep]) -> None:
+    """``no_capacity`` when a step's median half-cycle charge is below ``NO_CAPACITY_SHARE`` of the largest step's (only with 2+ steps)."""
+    caps = [s.capacity_Ah for s in steps if s.capacity_Ah is not None and math.isfinite(s.capacity_Ah)]
+    if len(steps) < 2 or not caps or max(caps) <= 0:
+        return
+    limit = NO_CAPACITY_SHARE * max(caps)
+    for s in steps:
+        s.no_capacity = s.capacity_Ah is not None and s.capacity_Ah < limit
 
 
 def steps_to_blocks(steps: list[RateStep]) -> list:
@@ -297,26 +374,241 @@ def steps_to_blocks(steps: list[RateStep]) -> list:
             role=s.role,
             current_A=s.current_A,
             programmed_A=s.programmed_A,
+            no_capacity=s.no_capacity,
         )
         for s in steps
     ]
 
 
-def one_c_capacity_Ah(exp: dict | None) -> float | None:
-    """1C capacity of an experiment in Ah: theoretical capacity (mAh/g) × active mass (g), the basis of the specific capacity; else None."""
+def cycle_step_map(steps: Iterable[RateStep]) -> dict[int, RateStep]:
+    """Global cycle number -> its step."""
+    return {c: s for s in steps for c in s.cycles}
+
+
+# ------------------------------------------------------------------------------------------------------------------------ 1C
+
+
+def resolve_one_c(exp: Mapping[str, Any] | None, composition_capacities: Mapping[str, float] | None = None) -> OneC:
+    """1C of an experiment = theoretical capacity × active mass (the basis of the specific capacity).
+
+    Precedence (review answers 1, 2 and 5): the experiment's own theoretical capacity when the user typed it (any source except ``file``)
+    > the composition's capacity in the project dictionary (``composition_capacities`` keyed by ``composition_key``) > unknown. A value
+    with source ``file`` (EC-Lab battery capacity ÷ mass) is never used: it is an EC-Lab default."""
+    from kabal.core.filename_tokens import composition_key
+
     if not exp:
-        return None
-    theo = exp.get("theoretical_capacity_mAh_g")
-    mass = exp.get("active_mass_g")
+        return OneC(None, None, None, "none")
+    mass = _positive(exp.get("active_mass_g"))
+    theo = _positive(exp.get("theoretical_capacity_mAh_g"))
+    source = str(exp.get("theoretical_capacity_source") or "none")
+    if theo is not None and source != "file":
+        return OneC(theo * mass * 1e-3 if mass else None, theo, mass, "user")
+    comp = exp.get("composition")
+    if comp and composition_capacities:
+        q = _positive(composition_capacities.get(composition_key(str(comp))))
+        if q is not None:
+            return OneC(q * mass * 1e-3 if mass else None, q, mass, "composition")
+    return OneC(None, None, mass, "none")
+
+
+def _positive(value: Any) -> float | None:
     try:
-        if theo and mass and float(theo) > 0 and float(mass) > 0:
-            return float(theo) * float(mass) * 1e-3
+        v = float(value)
     except (TypeError, ValueError):
         return None
-    return None
+    return v if math.isfinite(v) and v > 0 else None
 
 
-__all__ += ["one_c_capacity_Ah", "steps_to_blocks"]
+def parse_capacity_lines(text: str) -> tuple[dict[str, float], list[str]]:
+    """The composition dictionary's capacity field: ``LFP = 170`` per line (``=`` or ``:``; ``mAh/g`` after the number is allowed;
+    decimal comma accepted). Returns ({composition: mAh/g}, lines that could not be read). Empty lines are skipped."""
+    entries: dict[str, float] = {}
+    bad: list[str] = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        sep = "=" if "=" in line else (":" if ":" in line else None)
+        if sep is None:
+            bad.append(line)
+            continue
+        name, _, value = line.rpartition(sep)
+        value = value.strip().lower().removesuffix("mah/g").strip().replace(",", ".")
+        try:
+            q = float(value)
+        except ValueError:
+            bad.append(line)
+            continue
+        if not name.strip() or not math.isfinite(q) or q <= 0:
+            bad.append(line)
+            continue
+        entries[name.strip()] = q
+    return entries, bad
+
+
+def one_c_capacity_Ah(exp: Mapping[str, Any] | None, composition_capacities: Mapping[str, float] | None = None) -> float | None:
+    """1C capacity of an experiment in Ah (:func:`resolve_one_c`), or None."""
+    return resolve_one_c(exp, composition_capacities).capacity_Ah
+
+
+# -------------------------------------------------------------------------------------------------------------- the selection
+
+
+@dataclass(frozen=True)
+class RateSelection:
+    """The Current section: which steps (``keys``, empty = all), which cycles of each step, and the colour of profile / dQ/dV."""
+
+    keys: tuple[str, ...] = ()
+    cycles_per_step: str = "all"  # CYCLES_PER_STEP
+    pick: str = ""  # positions inside each step ("1, 3-4", "last"), for cycles_per_step == "pick"
+    color_by: str = "cycle"  # RATE_COLOR_BY
+
+    @property
+    def is_default(self) -> bool:
+        return not self.keys and self.cycles_per_step == "all"
+
+
+def _sig3(value: float) -> str:
+    return repr(float(f"{value:.3g}"))
+
+
+def step_key(step: RateStep) -> str:
+    """Stable key of a step for the selection and saved panels: ``role:current`` (current in A, 3 significant figures), e.g.
+    ``rate:2e-06``, ``post_rate:1e-06``. It survives re-detection and matches the same current in another experiment."""
+    return f"{step.role}:{_sig3(step.nominal_A)}"
+
+
+def parse_step_key(key: str) -> tuple[str, float] | None:
+    role, _, cur = str(key).partition(":")
+    try:
+        value = float(cur)
+    except ValueError:
+        return None
+    return (role, value) if value > 0 else None
+
+
+def step_matches(step: RateStep, key: str, tolerance: float = DEFAULT_TOLERANCE) -> bool:
+    """Same role and the same current within ``tolerance``."""
+    parsed = parse_step_key(key)
+    if parsed is None:
+        return False
+    role, cur = parsed
+    return role == step.role and abs(math.log(step.nominal_A / cur)) <= math.log(1.0 + tolerance)
+
+
+def selected_steps(steps: Sequence[RateStep], keys: Sequence[str], tolerance: float = DEFAULT_TOLERANCE) -> list[RateStep]:
+    """The steps a selection keeps (all of them for an empty selection)."""
+    if not keys:
+        return list(steps)
+    return [s for s in steps if any(step_matches(s, k, tolerance) for k in keys)]
+
+
+def _positions(pick: str, n: int) -> list[int]:
+    from kabal.core.analysis.profiles import parse_cycle_spec
+
+    try:
+        return parse_cycle_spec(pick, list(range(1, n + 1))) if pick.strip() else list(range(1, n + 1))
+    except (ValueError, TypeError):
+        return list(range(1, n + 1))
+
+
+def selection_cycles(steps: Sequence[RateStep], sel: RateSelection, tolerance: float = DEFAULT_TOLERANCE) -> list[int] | None:
+    """The cycles the Current selection keeps, or None (no restriction: fewer than two steps, or All steps with all their cycles)."""
+    if len(steps) < 2 or sel.is_default:
+        return None
+    out: list[int] = []
+    for s in selected_steps(steps, sel.keys, tolerance):
+        cyc = s.cycles
+        if sel.cycles_per_step == "first":
+            cyc = cyc[:1]
+        elif sel.cycles_per_step == "last":
+            cyc = cyc[-1:]
+        elif sel.cycles_per_step == "pick":
+            cyc = [cyc[p - 1] for p in _positions(sel.pick, len(cyc)) if 1 <= p <= len(cyc)]
+        out.extend(cyc)
+    return out
+
+
+def combine_cycle_filters(a: Sequence[int] | None, b: Sequence[int] | None) -> list[int] | None:
+    """Intersection of two cycle filters (None = every cycle)."""
+    if a is None:
+        return None if b is None else list(b)
+    if b is None:
+        return list(a)
+    keep = set(b)
+    return [c for c in a if c in keep]
+
+
+def step_options(steps_per_experiment: Sequence[Sequence[RateStep]], tolerance: float = DEFAULT_TOLERANCE) -> list[tuple[str, str]]:
+    """The chips of the Current section: (label, key), one per distinct (role, current ±tolerance) over the experiments, in order of
+    first appearance. With several experiments the C-rate is written only when every experiment that has the step agrees on it."""
+    found: list[tuple[str, list[RateStep]]] = []
+    for steps in steps_per_experiment:
+        for s in steps:
+            for key, group in found:
+                if step_matches(s, key, tolerance):
+                    group.append(s)
+                    break
+            else:
+                found.append((step_key(s), [s]))
+    out: list[tuple[str, str]] = []
+    for key, group in found:
+        labels = {g.label for g in group}
+        first = group[0]
+        if len(labels) == 1:
+            label = step_display_label(first)
+        else:
+            plain = RateStep(**{**first.__dict__, "c_rate": None, "label": ""})
+            plain.label = step_label(plain)
+            label = step_display_label(plain)
+        out.append((label, key))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------------------- summary
+
+
+@dataclass
+class RateSummaryRow:
+    """One point of the capacity-vs-rate summary: mean ± sample sd (n − 1; None for n = 1) of the step's capacity in display units."""
+
+    step: RateStep
+    values: list[float]
+    mean: float | None
+    sd: float | None
+    retention_pct: float | None = None
+
+    @property
+    def n(self) -> int:
+        return len(self.values)
+
+
+def rate_summary(steps: Sequence[RateStep], rows: Sequence[Any], *, direction: str = "discharge") -> list[RateSummaryRow]:
+    """Mean ± sd of the capacity per step from the cycle summary ``rows`` (``CycleSummaryRow``: ``cycle``, ``is_complete``,
+    ``q_discharge_disp``, ``q_charge_disp``), complete cycles only; ``direction`` ``discharge`` or ``charge``.
+
+    Retention is the step mean over the mean of the **lowest-current rate step** (roles ``rate``; a no-capacity step is never the
+    reference); the recovery step gets its retention against the same reference; post-rate and formation steps get none."""
+    attr = "q_charge_disp" if direction == "charge" else "q_discharge_disp"
+    by_cycle = {r.cycle: r for r in rows if getattr(r, "is_complete", True)}
+    out: list[RateSummaryRow] = []
+    for s in steps:
+        vals = []
+        for c in s.cycles:
+            r = by_cycle.get(c)
+            v = getattr(r, attr, None) if r is not None else None
+            if v is not None and math.isfinite(float(v)):
+                vals.append(float(v))
+        mean = float(np.mean(vals)) if vals else None
+        sd = float(np.std(vals, ddof=1)) if len(vals) >= 2 else None
+        out.append(RateSummaryRow(s, vals, mean, sd))
+    refs = [r for r in out if r.step.role == ROLE_RATE and not r.step.no_capacity and r.mean and r.mean > 0]
+    if refs:
+        ref = min(refs, key=lambda r: r.step.nominal_A)
+        for r in out:
+            if r.step.role in (ROLE_RATE, ROLE_RECOVERY) and r.mean is not None:
+                r.retention_pct = r.mean / ref.mean * 100.0
+    return out
 
 
 def dominant_current_A(df: pd.DataFrame | None) -> float | None:
@@ -334,4 +626,43 @@ def is_rate_series(currents: list[float | None], tolerance: float = DEFAULT_TOLE
     return len(vals) >= 2 and len(set(cluster_currents(vals, tolerance))) >= 2
 
 
-__all__ += ["dominant_current_A", "is_rate_series"]
+__all__ = [
+    "CYCLES_PER_STEP",
+    "DEFAULT_TOLERANCE",
+    "NO_CAPACITY_NOTE",
+    "NO_CAPACITY_SHARE",
+    "PROGRAMMED_TOLERANCE",
+    "RATE_COLOR_BY",
+    "ROLE_FORMATION",
+    "ROLE_POST_RATE",
+    "ROLE_RATE",
+    "ROLE_RECOVERY",
+    "ROLE_TEXT",
+    "OneC",
+    "ProgrammedSegment",
+    "RateSelection",
+    "RateStep",
+    "RateSummaryRow",
+    "cluster_currents",
+    "combine_cycle_filters",
+    "cycle_step_map",
+    "detect_rate_steps",
+    "dominant_current_A",
+    "format_c_rate",
+    "format_current",
+    "half_cycle_currents",
+    "is_rate_series",
+    "one_c_capacity_Ah",
+    "parse_capacity_lines",
+    "parse_step_key",
+    "rate_summary",
+    "resolve_one_c",
+    "selected_steps",
+    "selection_cycles",
+    "step_display_label",
+    "step_key",
+    "step_label",
+    "step_matches",
+    "step_options",
+    "steps_to_blocks",
+]

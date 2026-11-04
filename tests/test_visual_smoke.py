@@ -1386,7 +1386,7 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(page: Page, a
         expect(summary_card.locator("button:has-text('View cycle table')").first).to_be_visible()
         expect(summary_card.locator("button:has-text('Add to comparison')").first).to_be_visible()
 
-        plot_cards = page.locator(".kabal-plot-card")
+        plot_cards = page.locator(".kabal-plot-card:not(.kabal-rate-card):not(.kabal-rate-steps-card)")  # Phase 12b: rate row only for rate series
         card_count = plot_cards.count()
         assert card_count == 4, f"Expected 4 plot cards, got {card_count}"
 

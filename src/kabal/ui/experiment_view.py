@@ -55,6 +55,16 @@ from kabal.core.analysis.profiles import (
     parse_cycle_spec,
     prepare_profile_series,
 )
+from kabal.core.analysis.rate import (
+    NO_CAPACITY_NOTE,
+    RateSelection,
+    format_current,
+    rate_summary,
+    resolve_one_c,
+    selection_cycles,
+    step_options,
+    steps_to_blocks,
+)
 from kabal.core.formatting import format_sig_figs
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
@@ -68,7 +78,7 @@ from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
-from kabal.ui.cycling_render import rate_blocks_for
+from kabal.ui.cycling_render import apply_rate_selection, rate_steps_for
 from kabal.ui.dqdv_settings import DqdvFields, DqdvSettings
 from kabal.ui.drt_card import DRTCard
 from kabal.ui.eis_analysis_plots import build_kk_figure
@@ -85,8 +95,11 @@ from kabal.ui.plot_style import (
     build_efficiency_figure,
     build_nyquist_figure,
     build_profile_figure,
+    build_rate_summary_figure,
+    cycle_colors_by_step,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.rate_controls import CurrentControls, view_state_defaults
 from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, LINK_BUTTON_CSS
 from kabal.ui.visibility import hide_with_visible
 from kabal.ui.xrd_experiment import XrdSection
@@ -366,6 +379,7 @@ _CARD_TITLES = {
     "dqdv": "dQ/dV",
     "efficiency": "Capacity & efficiency",
     "retention": "Retention vs cycle 1",
+    "rate": "Rate capability",
 }
 
 
@@ -474,6 +488,9 @@ class ExperimentView:
         self.max_available_cycle: int = 1
         self.available_cycles: list[int] = []
         self.expanded_plot_key: str | None = None  # None = 3-plot grid, "profiles", "dqdv", "efficiency", "eis"
+        # Phase 12b: the Current section (ui/rate_controls.py) and the rate steps of the open experiment
+        view_state_defaults(self)
+        self._rate_steps: list[Any] = []
 
         # EIS State
         self.eis_spectra: list[EISSpectrum] = []
@@ -536,6 +553,7 @@ class ExperimentView:
         self._efficiency_missing_mass = self._create_missing_mass_placeholder()
         self._retention_missing_mass = self._create_missing_mass_placeholder()
         self._expanded_missing_mass = self._create_missing_mass_placeholder()
+        self._rate_missing_mass = self._create_missing_mass_placeholder()
 
         # Plot panes (Stretch both to fill 4:3 card wrapper without max-width restriction)
         # margin=0 on every plot pane: Panel sizes a figure from its element (clientWidth/Height) but the plot container is
@@ -565,6 +583,13 @@ class ExperimentView:
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
+        self._rate_pane = pn.pane.Plotly(
+            sizing_mode="stretch_both",
+            margin=0,
+            styles={"width": "100%", "height": "100%", "margin": "0 auto"},
+            config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
+        )
+        self._rate_table = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-rate-steps-table"])
         self._eis_pane = pn.pane.Plotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
@@ -577,6 +602,7 @@ class ExperimentView:
         self._dqdv_loading = create_plot_skeleton("Computing dQ/dV…")
         self._efficiency_loading = create_plot_skeleton("Computing cycle summary & CE…")
         self._retention_loading = create_plot_skeleton("Computing retention…")
+        self._rate_loading = create_plot_skeleton("Computing rate summary…")
         self._eis_loading = create_plot_skeleton("Computing EIS spectra…")
         self._eis_placeholder = False  # the skeleton stands in for the Nyquist plot: its probe sizes are not the plot's
         self._eis_defer_token = 0  # identifies the open whose EIS card is still to be rendered after the cycling plots
@@ -660,6 +686,28 @@ class ExperimentView:
             missing_mass_pane=self._retention_missing_mass,
             loading_pane=self._retention_loading,
         )
+        # Phase 12b: capacity vs rate (mean ± sd, retention vs the lowest rate, recovery / post-rate marked) and the step table
+        rate_card = self._build_plot_card(
+            title="Rate capability",
+            plot_key="rate",
+            plot_pane=self._rate_pane,
+            missing_mass_pane=self._rate_missing_mass,
+            loading_pane=self._rate_loading,
+        )
+        rate_card.css_classes = [*rate_card.css_classes, "kabal-rate-card"]
+        self._rate_steps_card = pn.Column(
+            pn.pane.HTML(
+                "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f;'>Rate steps</h2>", margin=(0, 0, 8, 0),
+            ),
+            self._rate_table,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-plot-card", "kabal-rate-steps-card"],
+            styles={
+                "flex": "1 1 0", "width": "calc(50% - 7px)", "min-width": "0", "background": "#ffffff", "border": "1px solid #e3e1dc",
+                "border-radius": "12px", "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "auto",
+                "height": f"{CARD_HEIGHT_PX}px",
+            },
+        )  # fmt: skip
         self._eis_card = self._build_eis_card()
         self._drt_card = DRTCard(self)
         self._eis_ws = EISWorkspace(self)
@@ -706,6 +754,24 @@ class ExperimentView:
             },
             margin=0,
         )
+        self._grid_row_rate = pn.Row(
+            rate_card,
+            self._rate_steps_card,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-exp-grid-row", "kabal-exp-grid-row-rate"],
+            stylesheets=[EXP_GRID_ROW_CSS],
+            styles={
+                "flex-direction": "row",
+                "gap": "14px",
+                "width": "100%",
+                "box-sizing": "border-box",
+                "flex": "0 0 auto",
+                "flex-shrink": "0",
+                "overflow": "visible",
+            },
+            margin=0,
+            visible=False,
+        )
         self._grid_row_eis = pn.Row(
             self._eis_card,
             sizing_mode="stretch_width",
@@ -745,6 +811,7 @@ class ExperimentView:
         for _toggled in (
             self._grid_row_top,
             self._grid_row_bottom,
+            self._grid_row_rate,
             self._grid_row_eis,
             self._grid_row_xrd,
             self._eis_card,
@@ -766,6 +833,7 @@ class ExperimentView:
         self._grid_flex = pn.Column(
             self._grid_row_top,
             self._grid_row_bottom,
+            self._grid_row_rate,
             self._grid_row_eis,
             self._grid_row_xrd,
             self._no_data_note,
@@ -1103,6 +1171,9 @@ class ExperimentView:
 
         # 3. Compute first discharge capacity dynamically
         first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
+        steps = rate_steps_for(self.catalog, self.active_experiment_id, exp, df) if df is not None else []
+        if len(steps) >= 2:  # a rate series has no single C-rate: the header names the steps (Phase 12b)
+            computed_c_rate = f"{len(steps)} rate steps"
 
         # 4. Render Summary Card
         has_cycling_data = df is not None and not df.empty and "voltage_V" in df.columns
@@ -1313,8 +1384,20 @@ class ExperimentView:
         else:
             area_html = "<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #5b5e64;\">—</span>"
 
-        theo_cap = exp.get("theoretical_capacity_mAh_g")
-        theo_conf = bool(exp.get("theoretical_capacity_confirmed"))
+        # Phase 12b: the theoretical capacity is the 1C basis (typed for this experiment, else the composition's from the dictionary);
+        # the battery capacity of an EC-Lab file is shown as file information only and never used
+        basis = self.catalog.one_c_basis(exp) if self.catalog else resolve_one_c(exp)
+        theo_cap = basis.theoretical_mAh_g if basis else None
+        theo_conf = bool(basis and (basis.source == "composition" or exp.get("theoretical_capacity_confirmed")))
+        theo_note = ""
+        if basis and basis.source == "composition":
+            theo_note = f"<span style='font-size: 12px; color: #5b5e64;'>{html.escape(str(exp.get('composition') or ''))} · dictionary</span>"
+        nom_file = exp.get("nominal_capacity_mAh") if exp.get("nominal_capacity_source") == "file" else None
+        if nom_file:
+            theo_note += (
+                f"<span class='kabal-file-capacity-info' style='font-size: 12px; color: #5b5e64;' title='EC-Lab battery capacity in the file; "
+                f"not used for C-rates'>file: {format_sig_figs(float(nom_file), 3)} mAh (not used)</span>"
+            )
         if theo_cap is not None and theo_cap > 0:
             if not theo_conf:
                 theo_html = f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 15px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 2px 6px; border-radius: 4px; display: inline-block;' title='Read from file header (unconfirmed)'>{theo_cap:.1f} mAh/g</span>"
@@ -1490,7 +1573,7 @@ class ExperimentView:
             f"<div style='display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; min-width: 480px;'>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Active mass</span>{mass_html}</div>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Area</span>{area_html}</div>"
-            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Theor. capacity</span>{theo_html}</div>"
+            f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>Theor. capacity</span>{theo_html}{theo_note}</div>"
             f"<div style='display: flex; flex-direction: column; gap: 4px;'><span style='font-size: 13px; color: #5b5e64;'>1st Disch. Q:</span><span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{first_q_str}</span></div>"
             f"</div>"
             f"{derived_html}"
@@ -1775,12 +1858,73 @@ class ExperimentView:
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
+        # 4. Current (Phase 12b): rate-step chips, Colour by, Cycles per step; shown only with two or more rate steps
+        self._current_bar = CurrentControls(self, self._on_current_bar_change, compact=True, css="kabal-current-bar")
         self._control_bar_pane.extend(
             [
                 cycles_group,
                 direction_group,
                 units_group,
+                self._current_bar.box,
             ]
+        )
+
+    def _on_current_bar_change(self) -> None:
+        """A Current control of the bar changed (the host state is set): mirror it in the side panel and redraw."""
+        if self._updating_view_controls:
+            return
+        if hasattr(self, "_cycling"):
+            self._cycling.current.sync_from_host()
+            self._cycling.sync_current_visibility()
+        run_busy(lambda: self._rerender_active_plots(), label="Updating currents…")
+
+    def _sync_current_options(self, steps: list[Any]) -> None:
+        """Offer the open experiment's steps in both Current sections (hidden with fewer than two steps)."""
+        options = step_options([steps]) if len(steps) >= 2 else []
+        self._current_bar.set_options(options)
+        if hasattr(self, "_cycling"):
+            self._cycling.set_rate_options(options)
+
+    @staticmethod
+    def _rate_table_html(rows: list[Any], unit: str) -> str:
+        """The step table of the Rate capability card: step, role, current, C-rate, cycles, mean ± sd, retention."""
+        if not rows:
+            return ""
+        from kabal.core.analysis.rate import format_c_rate
+        from kabal.core.formatting import format_sig_figs
+
+        head = "".join(
+            f"<th style='text-align:left; padding:4px 8px; font-weight:600; color:#5b5e64; border-bottom:1px solid #e3e1dc; white-space:nowrap;'>{h}</th>"
+            for h in ("Step", "Current", "C-rate", "Cycles", f"Mean ± sd ({unit})", "Retention")
+        )
+        body = []
+        for r in rows:
+            st = r.step
+            role = {"recovery": "recovery", "post_rate": "post-rate", "formation": "formation"}.get(st.role, "")
+            note = f"<div style='color:#64748b; font-style:italic;'>{html.escape(NO_CAPACITY_NOTE)}</div>" if st.no_capacity else ""
+            mean = format_sig_figs(r.mean, 4) if r.mean is not None else "—"
+            sd = f" ± {format_sig_figs(r.sd, 3)}" if r.sd is not None else ""
+            ret = f"{r.retention_pct:.1f} %" if r.retention_pct is not None else ("not used" if st.role == "post_rate" else "—")
+            warn = f" <span title='{html.escape(' '.join(st.warnings))}' style='color:#b45309;'>⚠</span>" if st.warnings else ""
+            body.append(
+                f"<tr class='kabal-rate-step-row' data-role='{st.role}'>"
+                f"<td style='padding:4px 8px;'>{st.index}{(' · <i>' + role + '</i>') if role else ''}{warn}</td>"
+                f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(format_current(st.nominal_A))}</td>"
+                f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(format_c_rate(st.c_rate)) if st.c_rate else '—'}</td>"
+                f"<td style='padding:4px 8px;'>{st.start_cycle}–{st.end_cycle} ({st.n_cycles})</td>"
+                f"<td style='padding:4px 8px; font-family:monospace;'>{mean}{sd}{note}</td>"
+                f"<td style='padding:4px 8px; font-family:monospace;'>{ret}</td></tr>"
+            )
+        one_c = "" if any(r.step.c_rate for r in rows) else (
+            "<div style='margin-top:8px; font-size:12px; color:#854d0e;'>1C unknown: set the theoretical capacity of the composition "
+            "(Project ▾ Composition dictionary) or of this experiment to show C-rates.</div>"
+        )  # fmt: skip
+        return (
+            "<table style='border-collapse:collapse; font-size:13px; width:100%;'>"
+            f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+            "<div style='margin-top:6px; font-size:12px; color:#5b5e64;'>Retention: step mean ÷ mean of the lowest-current rate step. "
+            "Post-rate steps are shown separately and never used for recovery or retention.</div>"
+            f"{one_c}"
         )
 
     def restore_view_settings(self, settings: dict[str, Any]) -> None:
@@ -2095,6 +2239,7 @@ class ExperimentView:
         "dqdv": "dqdv",
         "efficiency": "capacity_ce",
         "retention": "retention",
+        "rate": "rate_summary",
     }
 
     @property
@@ -2130,6 +2275,8 @@ class ExperimentView:
             self._mirror("_direction_mode_btn", self.direction_mode)
         elif key == "units":
             self._mirror("_unit_mode_btn", units_of(self.capacity_mode))
+        elif key == "rate":
+            self._current_bar.sync_from_host()
         elif key in ("peaks_toggle", "prominence", "max_peaks"):
             self._mirror("_card_dqdv_peaks_toggle", self.show_dqdv_peaks)
             self._mirror("_card_dqdv_prom_slider", self.dqdv_peak_prominence)
@@ -2143,7 +2290,7 @@ class ExperimentView:
         labels = {
             "cycle_mode": "Updating cycles…", "cycle_step": "Updating cycle…", "pick": "Updating cycles…", "direction": "Updating direction…",
             "grid": "Updating grid…", "peaks_toggle": "Updating peaks…", "prominence": "Updating prominence…", "max_peaks": "Updating max peaks…",
-            "ce": "Updating Capacity & CE…", "retention": "Updating retention…",
+            "ce": "Updating Capacity & CE…", "retention": "Updating retention…", "rate": "Updating currents…",
         }  # fmt: skip
         if key == "units":
             run_busy(lambda: self.refresh(), label="Computing capacity…")
@@ -2201,6 +2348,8 @@ class ExperimentView:
                     fig = self._dqdv_pane.object
                 elif plot_key == "retention":
                     fig = self._retention_pane.object
+                elif plot_key == "rate":
+                    fig = self._rate_pane.object
                 else:
                     fig = self._efficiency_pane.object
 
@@ -3116,6 +3265,18 @@ class ExperimentView:
             df = self._get_timeseries(self.active_experiment_id)
 
         selected_cycles = self._resolve_selected_cycles()
+        # Phase 12b: rate steps and the Current selection (it narrows every cycling card like Direction does)
+        steps = rate_steps_for(self.catalog, self.active_experiment_id, exp, df) if df is not None else []
+        self._rate_steps = steps
+        has_rates = len(steps) >= 2
+        rate_sel = RateSelection(tuple(self.rate_selected_keys), self.rate_cycles_per_step, self.rate_pick, self.rate_color_by)
+        selected_cycles, shown_steps = apply_rate_selection(steps, rate_sel, selected_cycles)
+        rate_cycles = selection_cycles(steps, rate_sel) if has_rates else None  # capacity / retention / CE: the Current selection only
+        step_colors = cycle_colors_by_step(steps) if (has_rates and self.rate_color_by == "current") else None
+        rate_key = (
+            tuple(self.rate_selected_keys), self.rate_cycles_per_step, self.rate_pick, self.rate_color_by if has_rates else "cycle",
+            tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity) for st in steps),
+        )  # fmt: skip
         ref_electrode = exp.get("effective_reference_electrode") or ""
         cell_role = exp.get("cell_role", "active")
         active_ref_mass = exp.get("active_mass_g") if cell_role == "control" else None
@@ -3160,7 +3321,7 @@ class ExperimentView:
         # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
         base_key = (
             data_fp, meta_fp, cap_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
-            active_ref_mass, self.show_grid, uirevision, ref_electrode,
+            active_ref_mass, self.show_grid, uirevision, ref_electrode, rate_key,
         )  # fmt: skip
 
         # 1. Profiles plot
@@ -3186,6 +3347,7 @@ class ExperimentView:
                         show_grid=self.show_grid,
                         is_export=False,
                         uirevision=uirevision,
+                        step_colors=step_colors,
                     )
 
             try:
@@ -3230,6 +3392,7 @@ class ExperimentView:
                         show_peaks=self.show_dqdv_peaks,
                         is_export=False,
                         uirevision=uirevision,
+                        step_colors=step_colors,
                     )
                 return figure, series  # the series also fill the expanded peaks table
 
@@ -3263,6 +3426,8 @@ class ExperimentView:
         )
         fig_eff = None
         fig_ret = None
+        fig_rate = None
+        rate_rows: list[Any] = []
         if not (eff_check.status == "BLOCKED" or df is None or df.empty):
             first_hc = exp.get("first_half_cycle") or "discharge"
 
@@ -3275,8 +3440,20 @@ class ExperimentView:
                     area_cm2=exp.get("area_cm2"),
                     reference_mass_g=active_ref_mass,
                 )
-                # Phase 12a: rate steps detected from the current (labelled from the .mps protocol when imported)
-                step_blocks = rate_blocks_for(self.catalog, exp_id, exp, df)
+                # Phase 12a/12b: rate steps detected from the current (labelled from the .mps protocol when imported), narrowed by
+                # the Current selection; the summary uses every cycle of the chosen steps
+                all_rows = eff_rows
+                if rate_cycles is not None:
+                    keep = set(rate_cycles)
+                    eff_rows = [r for r in eff_rows if r.cycle in keep]
+                step_blocks = steps_to_blocks(shown_steps) if has_rates else []
+                summary_fig, summary_rows = None, []
+                if has_rates:
+                    summary_rows = rate_summary(shown_steps, all_rows, direction="charge" if self.direction_mode == "Charge" else "discharge")
+                    summary_fig = build_rate_summary_figure(
+                        [(exp_id, dname, summary_rows)], mode=cap_mode,
+                        direction="charge" if self.direction_mode == "Charge" else "discharge", show_grid=self.show_grid, uirevision=uirevision,
+                    )  # fmt: skip
                 capacity_ce = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
                     view_type="capacity_ce",
@@ -3302,10 +3479,10 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
-                return capacity_ce, retention
+                return capacity_ce, retention, summary_fig, summary_rows
 
             try:
-                fig_eff, fig_ret = figure_cache.cached(
+                fig_eff, fig_ret, fig_rate, rate_rows = figure_cache.cached(
                     "efficiency",
                     (
                         *base_key,
@@ -3324,10 +3501,17 @@ class ExperimentView:
             except ValueError:
                 fig_eff = None
                 fig_ret = None
+                fig_rate = None
 
         # Safely assign objects on the event loop
+        rate_unit = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}.get(cap_mode, "mAh")
+
         def _apply_panes() -> None:
             self._update_card_active_lines(cap_mode)
+            self._sync_current_options(steps)
+            self._grid_row_rate.visible = bool(has_rates and fig_rate is not None and not self.expanded_plot_key)
+            self._rate_pane.object = fig_rate
+            self._rate_table.object = self._rate_table_html(rate_rows, rate_unit)
             # the hint "Add active mass to show mAh/g" sits under each plot while the mass is missing; the plots are never hidden for it
             for hint in (
                 self._profiles_missing_mass, self._dqdv_missing_mass, self._efficiency_missing_mass,
@@ -3354,6 +3538,8 @@ class ExperimentView:
                     fig_exp = fig_dq
                 elif self.expanded_plot_key == "retention":
                     fig_exp = fig_ret
+                elif self.expanded_plot_key == "rate":
+                    fig_exp = fig_rate
                 elif self.expanded_plot_key == "eis":
                     fig_exp = None  # the EIS workspace has its own plot area
                 else:

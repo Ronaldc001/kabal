@@ -63,6 +63,7 @@ from kabal.core.analysis.profiles import (
     ProfileTraceData,
     parse_cycle_spec,
 )
+from kabal.core.analysis.rate import step_options
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
 from kabal.core.plotspec import POTENTIAL_KINDS, XRD_KINDS, PlotSpec
@@ -102,6 +103,7 @@ from kabal.ui.plot_style import (
     build_nyquist_figure,
 )
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+from kabal.ui.rate_controls import view_state_defaults
 from kabal.ui.section_card import section_card
 from kabal.ui.xrd_compare import XRD_PLOT_TYPES, XrdCompare
 
@@ -538,6 +540,7 @@ class CompareView:
             SpectrumFilter()
         )  # the EIS spectra filter (every compared experiment), then Cycles selects
         self.direction_mode: str = "Discharge"  # "Discharge", "Charge", "Both"
+        view_state_defaults(self)  # Phase 12b: the Current section (rate steps; union over the selected experiments)
         self.current_single_cycle: int = 1
         self.max_available_cycle: int = 1
         self.min_available_cycle: int = 1
@@ -1107,6 +1110,7 @@ class CompareView:
             False  # the peak tracking table lists the peaks of ONE experiment (its rows carry no experiment)
         )
         self._cycling = c
+        c.current.color_allowed = False  # Compare colours by experiment; Colour by Current is an Experiment-view option
         o = EisOptions(
             self,
             lambda _attr, label: run_busy(lambda: self._render_one_plot(), label=label),
@@ -1292,6 +1296,7 @@ class CompareView:
             "cycle_mode": "Updating cycles…", "cycle_step": "Updating cycle…", "pick": "Updating cycles…", "direction": "Updating direction…",
             "units": "Computing capacity…", "grid": "Updating grid…", "peaks_toggle": "Updating peaks…", "prominence": "Updating prominence…",
             "max_peaks": "Updating max peaks…", "ce": "Updating Capacity & CE…", "retention": "Updating retention…",
+            "rate": "Updating currents…",
         }  # fmt: skip
         run_busy(lambda: self.refresh(), label=labels.get(key, "Updating plot…"))
 
@@ -1742,6 +1747,10 @@ class CompareView:
         self._label_map = data.label_map
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
+        # Phase 12b: the Current chips list the union of the rate steps of the selected experiments (those with two or more steps)
+        series = [st for st in data.rate_steps.values() if len(st) >= 2]
+        options = step_options(series) if series else []
+        _safe_execute(lambda: self._cycling.set_rate_options(options))
         return data.comparison_info, data.profile_traces, data.dqdv_traces, data.datasets_summary, data.excluded_names
 
     def _cycling_inputs(self) -> CyclingInputs:
@@ -1759,6 +1768,9 @@ class CompareView:
             max_peaks=self.dqdv_max_peaks,
             reference_cycle=self.retention_ref_cycle,
             retention_basis=self.retention_basis,
+            rate_keys=tuple(self.rate_selected_keys),
+            rate_cycles_per_step=self.rate_cycles_per_step,
+            rate_pick=self.rate_pick,
         )
 
     def _cycling_display(self) -> CyclingDisplay:
