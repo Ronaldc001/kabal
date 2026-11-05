@@ -152,44 +152,57 @@ class CatalogManager:
     COMPOSITION_CAPACITIES_KEY = "composition_capacities"
 
     def composition_capacities(self) -> dict[str, dict[str, Any]]:
-        """The composition dictionary's theoretical capacities: ``{composition_key: {"display": text, "mAh_g": value}}`` (project
-        metadata, no schema change; the compositions table with the formula helper is Phase 12d)."""
+        """The composition dictionary's theoretical capacities: ``{composition_key: {"display", "mAh_g", "basis", "source"}}`` (project
+        metadata, no schema change). ``basis`` says what one gram is (default ``CAM``: the active mixture without electrolyte or
+        additives = Kabal's active mass); ``source`` where the value comes from (e.g. "group spreadsheet")."""
+        cached = getattr(self, "_capacities_cache", None)
+        if cached is not None:
+            return {k: dict(v) for k, v in cached.items()}
         raw = self.get_meta(self.COMPOSITION_CAPACITIES_KEY)
-        if not raw:
-            return {}
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            logger.warning("The composition capacities of this project are unreadable; none are used")
-            return {}
         out: dict[str, dict[str, Any]] = {}
-        if isinstance(data, dict):
-            for key, entry in data.items():
-                if isinstance(entry, dict) and isinstance(entry.get("mAh_g"), (int, float)) and entry["mAh_g"] > 0:
-                    out[str(key)] = {"display": str(entry.get("display") or key), "mAh_g": float(entry["mAh_g"])}
-        return out
+        if raw:
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                logger.warning("The composition capacities of this project are unreadable; none are used")
+                data = {}
+            if isinstance(data, dict):
+                for key, entry in data.items():
+                    if isinstance(entry, dict) and isinstance(entry.get("mAh_g"), (int, float)) and entry["mAh_g"] > 0:
+                        out[str(key)] = {
+                            "display": str(entry.get("display") or key), "mAh_g": float(entry["mAh_g"]),
+                            "basis": str(entry.get("basis") or "CAM"), "source": str(entry.get("source") or ""),
+                        }  # fmt: skip
+        self._capacities_cache = out
+        return {k: dict(v) for k, v in out.items()}
 
-    def composition_capacity_values(self) -> dict[str, float]:
-        """``{composition_key: mAh/g}`` (what ``core.analysis.rate.resolve_one_c`` reads)."""
-        return {k: v["mAh_g"] for k, v in self.composition_capacities().items()}
+    def composition_capacity_values(self) -> dict[str, dict[str, Any]]:
+        """``{composition_key: entry}`` (what ``core.analysis.rate.resolve_one_c`` reads)."""
+        return self.composition_capacities()
 
-    def set_composition_capacities(self, entries: dict[str, float]) -> dict[str, dict[str, Any]]:
-        """Replace the capacities: ``{composition as typed: mAh/g}`` (values <= 0 are dropped). Every cached time series is recomputed
-        on the next read (its C-rate column depends on 1C)."""
+    def set_composition_capacities(self, entries: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Replace the capacities: ``{composition as typed: mAh/g | {"mAh_g", "basis", "source"}}`` (values <= 0 are dropped). Every
+        cached time series is recomputed on the next read (its C-rate column depends on 1C)."""
         from kabal.core.filename_tokens import composition_key
 
         data: dict[str, dict[str, Any]] = {}
         for display, value in entries.items():
+            entry = value if isinstance(value, dict) else {"mAh_g": value}
             key = composition_key(display)
-            if key and value is not None and float(value) > 0:
-                data[key] = {"display": " ".join(str(display).split()), "mAh_g": float(value)}
+            q = entry.get("mAh_g")
+            if key and q is not None and float(q) > 0:
+                data[key] = {
+                    "display": " ".join(str(display).split()), "mAh_g": float(q), "basis": str(entry.get("basis") or "CAM"),
+                    "source": str(entry.get("source") or ""),
+                }  # fmt: skip
         self.set_meta(self.COMPOSITION_CAPACITIES_KEY, json.dumps(data, ensure_ascii=False))
+        self._capacities_cache = None
         self.clear_timeseries_cache()
         return data
 
     def one_c_basis(self, exp: dict[str, Any] | None) -> Any:
         """1C of an experiment (``core.analysis.rate.OneC``): its own typed theoretical capacity, else its composition's, × active mass.
-        The file's battery capacity is never used (review answer 1, 2026-11-04)."""
+        The file's battery capacity is never used (review answer 1, 2026-11-04). The one resolver of the project."""
         from kabal.core.analysis.rate import resolve_one_c
 
         return resolve_one_c(exp, self.composition_capacity_values())
@@ -813,6 +826,16 @@ class CatalogManager:
         inherited = "" if own else self.batch_reference_electrode(exp.get("batch"))
         exp["effective_reference_electrode"] = own or inherited
         exp["reference_electrode_inherited"] = bool(inherited)
+        # one source of truth for the theoretical capacity (utilization, C-rates, warnings, the editor): typed value > dictionary
+        try:
+            basis = self.one_c_basis(exp)
+        except Exception:  # an unreadable dictionary never hides an experiment; the cause is logged
+            logger.exception("Could not resolve 1C of %s", experiment_id)
+            basis = None
+        exp["effective_theoretical_capacity_mAh_g"] = basis.theoretical_mAh_g if basis else None
+        exp["effective_theoretical_capacity_source"] = basis.source if basis else "none"
+        exp["effective_theoretical_capacity_basis"] = basis.basis if basis else ""
+        exp["effective_theoretical_capacity_detail"] = basis.detail if basis else ""
         return exp
 
     def get_experiment_for_dataset(self, dataset_id: str) -> dict[str, Any] | None:

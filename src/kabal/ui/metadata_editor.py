@@ -1291,7 +1291,13 @@ class MetadataEditor(param.Parameterized):
                 self.on_change_callback()
 
         comp_mass_input.param.watch(on_comp_mass_change, "value")
-        comp_subtext = pn.pane.HTML("<div class='kabal-field-subtext'>Optional total composite electrode mass</div>")
+        comp_src = exp.get("composite_mass_source") or "none"
+        comp_note = (
+            "Read from the file name, unconfirmed: CAM + solid electrolyte + additives (never used as active mass)"
+            if comp_mass_g is not None and comp_src == "filename" and not exp.get("composite_mass_confirmed")
+            else "Optional: CAM + solid electrolyte + additives. Never used as active mass (active mass = CAM)"
+        )
+        comp_subtext = pn.pane.HTML(f"<div class='kabal-field-subtext'>{comp_note}</div>")
         comp_container = pn.Column(
             comp_mass_input,
             comp_subtext,
@@ -1385,14 +1391,22 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
-        # 2.5 Theoretical Capacity (mAh/g)
-        theo_val = exp.get("theoretical_capacity_mAh_g")
+        # 2.5 Theoretical Capacity (mAh/g). One source of truth (Phase 12, 2026-11-05): the field holds only a value typed for this
+        # experiment; empty, the composition dictionary's value applies (its value is the placeholder). A value read from an EC-Lab file
+        # (battery capacity ÷ mass) is shown in the note, never in the field, and cannot be confirmed into a typed value.
+        theo_src = exp.get("theoretical_capacity_source") or "none"
+        theo_val = exp.get("theoretical_capacity_mAh_g") if theo_src not in ("file", "none") else None
         theo_status, theo_desc = get_field_status("theoretical_capacity_mAh_g", exp, self.active_plot_type)
+        eff_theo = exp.get("effective_theoretical_capacity_mAh_g")
+        theo_placeholder = "Optional"
+        if exp.get("effective_theoretical_capacity_source") == "composition" and eff_theo:
+            detail = exp.get("effective_theoretical_capacity_detail") or "dictionary"
+            theo_placeholder = f"{eff_theo:g} ({exp.get('composition')} · {detail}, per g {exp.get('effective_theoretical_capacity_basis') or 'CAM'})"
 
         theo_input = pn.widgets.FloatInput(
             name="Theoretical Capacity (mAh/g)",
             value=theo_val,
-            placeholder="Optional",
+            placeholder=theo_placeholder,
             step=1.0,
             sizing_mode="stretch_width",
         )

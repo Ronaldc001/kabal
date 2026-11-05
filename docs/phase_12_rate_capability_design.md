@@ -175,6 +175,36 @@ rounded to 2 s.f.), so a value like 5.01 µA can appear only in the tooltip.
 
 ---
 
+## 18. One theoretical capacity (2026-11-05)
+
+### 18.1 Your rule
+
+1C = **750.63 mAh/g × CAM mass** for the V2S3-based cells (your group's spreadsheet), CAM = V2S3 + Li2S (the active mixture without solid
+electrolyte or additives) = Kabal's active mass; a composite mass (CAM + SE + additives) goes in the composite-mass field, never in active
+mass. Checks (tested, `tests/test_one_c_source.py`): 2 mg V2S3 → 1.501 mAh; 1:1 molar V2S3-Li2S, 2 mg + 0.464 mg Li2S (from the atomic
+weights) → 1.849 mAh. Precedence: experiment typed value > composition dictionary; nothing else.
+
+### 18.2 Where B11's 82.4 % came from (read in your projects, read-only)
+
+`BAT5.batdb` EXP-0001 and `bat2.batdb` EXP-0004 (B11 · RC02): `theoretical_capacity_mAh_g = 811.75`, source **`file`** = the EC-Lab
+battery capacity in the `.mpr` (3.247 mAh) ÷ active mass (4.000 mg): EC-Lab was set up with the V2S3 capacity for 6 electrons
+(6 F / (3.6 · 198.06 g/mol) ≈ 812 mAh/g). The header's utilization before Phase 12b divided by that stored value: 2.6743 mAh / 4 mg /
+811.75 = 82.4 % (recomputed from the data). In `bat2` the value was also marked *confirmed* (the header's bulk Confirm sets the flag and
+keeps source `file`); the editor's ✓ Confirm would have turned it into a typed (`user`) value.
+
+### 18.3 Built
+
+| Item | Where |
+|---|---|
+| **One resolver** `resolve_one_c`; the catalog puts its result on every experiment (`effective_theoretical_capacity_mAh_g` / `_source` / `_basis` / `_detail`). The utilization (header), the C-rate column and step labels, the "exceeds the theoretical capacity" warning, the field status and the editor read it. A `file` value is never used, confirmed or not. | `core/analysis/rate.py`, `storage/catalog.get_experiment`, `core/requirements.effective_theoretical_capacity`, `ui/experiment_view.py`, `ui/metadata_editor.py` |
+| Dictionary entries carry **basis** (default `CAM`) and **source**: `V2S3 only = 750.63 \| CAM \| group spreadsheet`; the header shows "V2S3 only · dictionary · group spreadsheet · per g CAM". | `rate.parse_capacity_table`, `format_capacity_table`, `catalog.composition_capacities`, `ui/app.py` |
+| Editor: the theoretical-capacity field holds only a typed value; empty, the dictionary value is its placeholder; a file value is shown as information ("not used") and cannot be confirmed into a typed value. The header's bulk Confirm no longer touches the theoretical capacity. | `ui/metadata_editor.py`, `core/requirements.get_field_status`, `ui/experiment_view.py` |
+| **Composite mass**: `5p00mg-Composite` in a file name fills the existing composite-mass field (amber), never the active mass; the editor and the header say "not the active mass". | `core/filename_tokens.parse_composite_mass_token`, `core/linking.py`, `ui/metadata_editor.py` |
+| Your projects: `BAT5.batdb` and `bat2.batdb` got the entries `V2S3 only`, `1-1M V2S3-Li2S`, `1-3M V2S3-Li2S`, `1-8M V2S3-Li2S` = 750.63 mAh/g, CAM, group spreadsheet (other spellings such as `V2S3-LI2S-1-3M` share the key). Backups next to them: `*.pre-v2s3-dictionary_20261105.bak.batdb`. `capcity`, `LFP`, `TIS2` have no V2S3 cell and were not changed. | — |
+| **Molar-ratio helper**: not built yet (12d). The rule is recorded: it will show reference values only and never write a dictionary value. | — |
+
+---
+
 ## 0. Read first: what was and was not verified
 
 | Item | Status |

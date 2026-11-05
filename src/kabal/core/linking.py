@@ -30,6 +30,7 @@ import pandas as pd
 from kabal.core.filename_tokens import (
     date_span,
     parse_c_rate,
+    parse_composite_mass_token,
     parse_filename_date,
     parse_mass_token,
     parse_material,
@@ -370,6 +371,7 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
     rate = parse_c_rate(user_stem)
     material = parse_material(user_stem)
     mass = parse_mass_token(user_stem)
+    composite = parse_composite_mass_token(user_stem)
     filename_date = parse_filename_date(user_stem)
 
     # Phase 12a: a name without batch and cell ID (``26062026_PROJA-3_..._2p0mgLFP``) keeps its free text as the description: the
@@ -384,6 +386,7 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
         "composition": material.composition or (mass.material if mass else None),
         "material_note": material.description,  # free words in front of the composition (CTRL for): stored as the notes
         "active_mass_g": mass.mass_g if mass else None,
+        "composite_mass_g": composite[0] if composite else None,  # 5p00mg-Composite: its own field, never the active mass
         "active_material": mass.material if mass else None,
         "filename_date": filename_date,
         "c_rate": rate[0] if rate else None,
@@ -1045,6 +1048,11 @@ def group_datasets_into_experiments(
         comp_mass, comp_src, comp_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "composite_mass_g", None), "Composite mass"
         )
+        if comp_mass is None:
+            # a composite mass written in the file name (5p00mg-Composite) is the suggestion (amber); it never becomes the active mass
+            fn_comp = {round(v, 12) for v in (_fn(m).get("composite_mass_g") for m in members) if v}
+            if len(fn_comp) == 1:
+                comp_mass, comp_src, comp_conf = next(iter(fn_comp)), "filename", False
         act_frac, _frac_src, _frac_conf = _aggregate_member_field(
             members,
             conflict_warnings,

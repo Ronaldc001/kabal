@@ -29,7 +29,7 @@ import panel as pn
 
 from kabal.core import plotspec as ps
 from kabal.core.analysis.efficiency import compute_cycle_summary_cached
-from kabal.core.analysis.rate import parse_capacity_lines
+from kabal.core.analysis.rate import format_capacity_table, parse_capacity_table
 from kabal.core.formatting import format_sig_figs
 from kabal.core.model import DatasetMetadata
 from kabal.core.reference_electrode import SCALE_LABELS, SCALE_LI, SCALE_REFERENCE
@@ -1973,22 +1973,24 @@ class KabalApp:
         # Phase 12b: theoretical capacity per composition (1C = this capacity × active mass; the formula helper comes in Phase 12d)
         caps = self.catalog.composition_capacities()
         self.composition_capacities_input = pn.widgets.TextAreaInput(
-            name="Theoretical capacities (composition = mAh/g, one per line)",
-            value="\n".join(f"{v['display']} = {v['mAh_g']:g}" for v in caps.values()), placeholder="LFP = 170", height=120, width=360,
+            name="Theoretical capacities (composition = mAh/g | per gram of | source, one per line)",
+            value=format_capacity_table(caps), placeholder="V2S3 only = 750.63 | CAM | group spreadsheet", height=140, width=360,
             css_classes=["kabal-composition-capacities"],
         )  # fmt: skip
         cap_note = pn.pane.HTML(
             "<div style='font-size:12px; color:#5b5e64; max-width:360px;'>1C of an experiment = the theoretical capacity of its composition × its "
-            "active mass, unless the experiment has its own value. The battery capacity stored in an EC-Lab file is never used.</div>",
+            "active mass (per gram of CAM: the active mixture without solid electrolyte or additives), unless the experiment has its own "
+            "value. C-rates and utilization read the same value. The battery capacity stored in an EC-Lab file is never used, and a formula "
+            "helper only shows reference values: it never changes these lines.</div>",
             margin=(0, 0, 8, 0),
         )
         save_btn = pn.widgets.Button(name="Save", button_type="primary", width=90, css_classes=["kabal-composition-terms-save"])
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90)
 
         def _save(_e: Any) -> None:
-            entries, bad = parse_capacity_lines(self.composition_capacities_input.value)
+            entries, bad = parse_capacity_table(self.composition_capacities_input.value)
             if bad:
-                self.notify_error("Not saved. Write one 'composition = mAh/g' per line; these lines are not: " + "; ".join(bad))
+                self.notify_error("Not saved. Write one 'composition = mAh/g | CAM | source' per line; these lines are not: " + "; ".join(bad))
                 return
             stored = self.catalog.set_composition_terms(self.composition_terms_input.value.splitlines())
             stored_caps = self.catalog.set_composition_capacities(entries)

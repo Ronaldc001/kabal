@@ -1400,7 +1400,16 @@ class ExperimentView:
         theo_conf = bool(basis and (basis.source == "composition" or exp.get("theoretical_capacity_confirmed")))
         theo_note = ""
         if basis and basis.source == "composition":
-            theo_note = f"<span style='font-size: 12px; color: #5b5e64;'>{html.escape(str(exp.get('composition') or ''))} · dictionary</span>"
+            detail = f" · {basis.detail}" if basis.detail else ""
+            theo_note = (
+                f"<span class='kabal-theo-source' style='font-size: 12px; color: #5b5e64;'>{html.escape(str(exp.get('composition') or ''))} · "
+                f"dictionary{html.escape(detail)} · per g {html.escape(basis.basis or 'CAM')}</span>"
+            )
+        if exp.get("composite_mass_g"):
+            theo_note += (
+                f"<span class='kabal-composite-mass' style='font-size: 12px; color: #5b5e64;'>composite {exp['composite_mass_g'] * 1000.0:.3f} mg "
+                "(not the active mass)</span>"
+            )
         nom_file = exp.get("nominal_capacity_mAh") if exp.get("nominal_capacity_source") == "file" else None
         if nom_file:
             theo_note += (
@@ -1600,7 +1609,9 @@ class ExperimentView:
             unconfirmed_updates["active_mass_confirmed"] = True
         if xrd_scans is None and area_cm2 is not None and area_cm2 > 0 and not area_conf:
             unconfirmed_updates["area_confirmed"] = True
-        if xrd_scans is None and theo_cap is not None and theo_cap > 0 and not theo_conf:
+        # the theoretical capacity joins the bulk Confirm only when it is this experiment's own stored value waiting for confirmation: a
+        # dictionary value is not a suggestion, and an EC-Lab file value is not used (Phase 12, one source of truth)
+        if xrd_scans is None and basis is not None and basis.source == "user" and not bool(exp.get("theoretical_capacity_confirmed")):
             unconfirmed_updates["theoretical_capacity_confirmed"] = True
         nom_cap = exp.get("nominal_capacity_mAh")
         if (

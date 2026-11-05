@@ -127,9 +127,10 @@ def test_rule_3_reference_mass_options_only_user_entered(tmp_path: Path):
     # Active mass must NEVER be 5.76 mg from comment
     assert exp["active_mass_g"] != pytest.approx(0.00576)
     assert meta.active_mass_g != pytest.approx(0.00576)
-    # composite_mass_g starts None until user enters it
-    assert exp.get("composite_mass_g") is None
-    assert meta.composite_mass_g is None
+    # Phase 12 (the user's request): "5p00mg-Composite" in the file name is the composite mass (amber suggestion), never the active mass
+    assert exp.get("composite_mass_g") == pytest.approx(0.00576)
+    assert exp.get("composite_mass_source") == "filename" and not exp.get("composite_mass_confirmed")
+    assert meta.composite_mass_g == pytest.approx(0.00576)  # the dataset view carries the experiment's composite mass
     # Single source of truth: datasets table does not have active_mass_g
     assert "active_mass_g" not in ds
 

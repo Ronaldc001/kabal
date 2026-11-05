@@ -117,6 +117,24 @@ class MassToken:
     token: str
 
 
+#: ``5p00mg-Composite``: the mass of the whole composite electrode (CAM + solid electrolyte + additives); never the active mass
+_COMPOSITE_MASS = re.compile(r"(?<![A-Za-z0-9])(?P<whole>\d+)(?:[p.](?P<frac>\d+))?mg[-_]?composite(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def parse_composite_mass_token(name: str) -> tuple[float, str] | None:
+    """(mass in g, token) of a ``<number>mg-Composite`` token (``5p00mg-Composite`` -> 5.76 mg), within 0.01-5000 mg, else ``None``.
+
+    The user's explicit request (Phase 12 answer d, repeated 2026-11-05): the composite mass goes in its own field, amber until
+    confirmed, and never into the active mass (active mass = CAM)."""
+    m = _COMPOSITE_MASS.search(_stem(name))
+    if not m:
+        return None
+    value = float(f"{m.group('whole')}.{m.group('frac')}") if m.group("frac") else float(m.group("whole"))
+    if not (MASS_MG_RANGE[0] <= value <= MASS_MG_RANGE[1]):
+        return None
+    return round(value * 1e-3, 12), m.group()
+
+
 def parse_mass_token(name: str) -> MassToken | None:
     """The first ``<number>mg<material>`` token of a file name (``2p0mgLFP`` -> 1.7 mg of LFP), within 0.01-5000 mg, else ``None``.
 
@@ -490,6 +508,7 @@ __all__ = [
     "match_composition",
     "normalise_composition",
     "parse_c_rate",
+    "parse_composite_mass_token",
     "parse_composition",
     "parse_cycle",
     "parse_filename_date",

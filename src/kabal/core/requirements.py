@@ -51,6 +51,15 @@ def _get_meta_val(obj: Any, key: str, default: Any = None) -> Any:
     return getattr(obj, key, default)
 
 
+def effective_theoretical_capacity(meta: Any) -> float | None:
+    """The theoretical capacity every calculation uses (``core.analysis.rate.resolve_one_c``): the catalog's
+    ``effective_theoretical_capacity_mAh_g`` when present, else the stored value unless it came from a file."""
+    if isinstance(meta, dict) and "effective_theoretical_capacity_mAh_g" in meta:
+        return meta.get("effective_theoretical_capacity_mAh_g")
+    source = _get_meta_val(meta, "theoretical_capacity_source", "none")
+    return None if source == "file" else _get_meta_val(meta, "theoretical_capacity_mAh_g")
+
+
 def evaluate_dataset_for_plot(
     plot_type: str,
     df: pd.DataFrame,
@@ -201,7 +210,7 @@ def evaluate_dataset_for_plot(
                 )
 
     # 4. Warnings and Info checks
-    theo_cap = _get_meta_val(meta, "theoretical_capacity_mAh_g")
+    theo_cap = effective_theoretical_capacity(meta)
     if (
         plot_type in ["specific_profile", "dq_dv_specific", "efficiency_specific", "retention_specific"]
         and active_mass
@@ -399,18 +408,22 @@ def get_field_status(
         return "NORMAL", "Optional"
 
     elif field_name == "theoretical_capacity_mAh_g":
+        # Phase 12 (2026-11-05): one source of truth, the experiment's typed value > the composition dictionary. A value read from an
+        # EC-Lab file (battery capacity ÷ mass) is never a suggestion to confirm: it is not used.
         val = d.get("theoretical_capacity_mAh_g")
-        confirmed = bool(d.get("theoretical_capacity_confirmed", False))
         source = d.get("theoretical_capacity_source", "none")
-
-        if confirmed or source == "user":
-            return "NORMAL", "Confirmed by user"
+        eff_src = d.get("effective_theoretical_capacity_source")
+        eff = d.get("effective_theoretical_capacity_mAh_g")
         if source == "conflict":
             val_str = f" ({val} mAh/g)" if val is not None else ""
             return "AMBER", f"Conflict among member files{val_str}, unconfirmed"
-        if val is not None and val > 0 and (source == "file" or not confirmed):
-            return "AMBER", f"From file ({val} mAh/g), unconfirmed"
-        if val is None and active_plot_type == "c_rate_theoretical":
+        if eff_src == "composition" and eff:
+            return "NORMAL", f"From the composition dictionary ({eff:g} mAh/g); type a value to override it for this experiment"
+        if val is not None and val > 0 and source not in ("file", "none"):
+            return "NORMAL", "Typed for this experiment"
+        if val is not None and val > 0 and source == "file":
+            return "NORMAL", f"The EC-Lab file says {val:.2f} mAh/g (battery capacity ÷ mass): not used. Set the composition's capacity"
+        if active_plot_type == "c_rate_theoretical":
             return "RED", "Required for theoretical C-rate basis"
         return "NORMAL", "Optional"
 

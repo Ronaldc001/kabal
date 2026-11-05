@@ -121,6 +121,10 @@ class OneC:
     theoretical_mAh_g: float | None
     mass_g: float | None
     source: str  # "user" (the experiment's own value) | "composition" (the dictionary) | "none"
+    #: what one gram refers to (the dictionary entry's basis, e.g. "CAM" = V2S3 + Li2S without electrolyte or additives) and where
+    #: the value comes from (e.g. "group spreadsheet"; "experiment" for a typed value)
+    basis: str = ""
+    detail: str = ""
 
     @property
     def known(self) -> bool:
@@ -470,12 +474,26 @@ def cycle_step_map(steps: Iterable[RateStep]) -> dict[int, RateStep]:
 # ------------------------------------------------------------------------------------------------------------------------ 1C
 
 
-def resolve_one_c(exp: Mapping[str, Any] | None, composition_capacities: Mapping[str, float] | None = None) -> OneC:
-    """1C of an experiment = theoretical capacity × active mass (the basis of the specific capacity).
+#: the default basis of a dictionary capacity: per gram of the mass Kabal calls active mass (= CAM for a composite cathode)
+DEFAULT_CAPACITY_BASIS = "CAM"
 
-    Precedence (review answers 1, 2 and 5): the experiment's own theoretical capacity when the user typed it (any source except ``file``)
-    > the composition's capacity in the project dictionary (``composition_capacities`` keyed by ``composition_key``) > unknown. A value
-    with source ``file`` (EC-Lab battery capacity ÷ mass) is never used: it is an EC-Lab default."""
+
+def _entry(value: Any) -> tuple[float | None, str, str]:
+    """(mAh/g, basis, source) of a dictionary entry: a number, or ``{"mAh_g", "basis", "source"}``."""
+    if isinstance(value, Mapping):
+        return _positive(value.get("mAh_g")), str(value.get("basis") or DEFAULT_CAPACITY_BASIS), str(value.get("source") or "")
+    return _positive(value), DEFAULT_CAPACITY_BASIS, ""
+
+
+def resolve_one_c(exp: Mapping[str, Any] | None, composition_capacities: Mapping[str, Any] | None = None) -> OneC:
+    """1C of an experiment = theoretical capacity × active mass (the basis of the specific capacity and of the utilization). **The one
+    resolver**: the C-rates, the utilization, the step labels, the field status and the editor all read its result (the catalog puts it
+    on every experiment as ``effective_theoretical_capacity_*``).
+
+    Precedence (review answers 1, 2 and 5; confirmed 2026-11-05): the experiment's own theoretical capacity when the user typed it (any
+    source except ``file``) > the composition's capacity in the project dictionary (``composition_capacities`` keyed by
+    ``composition_key``; a number or ``{"mAh_g", "basis", "source"}``) > unknown. A value with source ``file`` (EC-Lab battery capacity ÷
+    mass, e.g. 811.75 mAh/g for B11 · RC02) is never used, even when it was confirmed: it is an EC-Lab setting, not a capacity."""
     from kabal.core.filename_tokens import composition_key
 
     if not exp:
@@ -484,12 +502,12 @@ def resolve_one_c(exp: Mapping[str, Any] | None, composition_capacities: Mapping
     theo = _positive(exp.get("theoretical_capacity_mAh_g"))
     source = str(exp.get("theoretical_capacity_source") or "none")
     if theo is not None and source != "file":
-        return OneC(theo * mass * 1e-3 if mass else None, theo, mass, "user")
+        return OneC(theo * mass * 1e-3 if mass else None, theo, mass, "user", DEFAULT_CAPACITY_BASIS, "experiment")
     comp = exp.get("composition")
     if comp and composition_capacities:
-        q = _positive(composition_capacities.get(composition_key(str(comp))))
+        q, basis, detail = _entry(composition_capacities.get(composition_key(str(comp))))
         if q is not None:
-            return OneC(q * mass * 1e-3 if mass else None, q, mass, "composition")
+            return OneC(q * mass * 1e-3 if mass else None, q, mass, "composition", basis, detail)
     return OneC(None, None, mass, "none")
 
 
@@ -501,20 +519,22 @@ def _positive(value: Any) -> float | None:
     return v if math.isfinite(v) and v > 0 else None
 
 
-def parse_capacity_lines(text: str) -> tuple[dict[str, float], list[str]]:
-    """The composition dictionary's capacity field: ``LFP = 170`` per line (``=`` or ``:``; ``mAh/g`` after the number is allowed;
-    decimal comma accepted). Returns ({composition: mAh/g}, lines that could not be read). Empty lines are skipped."""
-    entries: dict[str, float] = {}
+def parse_capacity_table(text: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """The composition dictionary's capacity field, one entry per line: ``composition = mAh/g [| basis] [| source]``, e.g.
+    ``V2S3 only = 750.63 | CAM | group spreadsheet`` (``=`` or ``:``; ``mAh/g`` after the number allowed; decimal comma accepted; basis
+    default ``CAM``). Returns ({composition: {"mAh_g", "basis", "source"}}, lines that could not be read). Empty lines are skipped."""
+    entries: dict[str, dict[str, Any]] = {}
     bad: list[str] = []
     for raw in str(text or "").splitlines():
         line = raw.strip()
         if not line:
             continue
-        sep = "=" if "=" in line else (":" if ":" in line else None)
+        head, *extra = [part.strip() for part in line.split("|")]
+        sep = "=" if "=" in head else (":" if ":" in head else None)
         if sep is None:
             bad.append(line)
             continue
-        name, _, value = line.rpartition(sep)
+        name, _, value = head.rpartition(sep)
         value = value.strip().lower().removesuffix("mah/g").strip().replace(",", ".")
         try:
             q = float(value)
@@ -524,8 +544,26 @@ def parse_capacity_lines(text: str) -> tuple[dict[str, float], list[str]]:
         if not name.strip() or not math.isfinite(q) or q <= 0:
             bad.append(line)
             continue
-        entries[name.strip()] = q
+        basis = extra[0].removeprefix("per gram of").strip() if extra and extra[0] else DEFAULT_CAPACITY_BASIS
+        entries[name.strip()] = {"mAh_g": q, "basis": basis or DEFAULT_CAPACITY_BASIS, "source": extra[1] if len(extra) > 1 else ""}
     return entries, bad
+
+
+def parse_capacity_lines(text: str) -> tuple[dict[str, float], list[str]]:
+    """:func:`parse_capacity_table` with the values only ({composition: mAh/g}, bad lines)."""
+    entries, bad = parse_capacity_table(text)
+    return {k: v["mAh_g"] for k, v in entries.items()}, bad
+
+
+def format_capacity_table(entries: Mapping[str, Mapping[str, Any]]) -> str:
+    """The text of the dictionary field for stored entries ({key: {"display", "mAh_g", "basis", "source"}}), one line each."""
+    lines = []
+    for v in entries.values():
+        tail = [str(v.get("basis") or DEFAULT_CAPACITY_BASIS)]
+        if v.get("source"):
+            tail.append(str(v["source"]))
+        lines.append(f"{v.get('display')} = {float(v['mAh_g']):g} | " + " | ".join(tail))
+    return "\n".join(lines)
 
 
 def one_c_capacity_Ah(exp: Mapping[str, Any] | None, composition_capacities: Mapping[str, float] | None = None) -> float | None:
@@ -756,6 +794,7 @@ def is_rate_series(currents: list[float | None], tolerance: float = DEFAULT_TOLE
 
 __all__ = [
     "CYCLE_MODES",
+    "DEFAULT_CAPACITY_BASIS",
     "DEFAULT_TOLERANCE",
     "LOW_CAPACITY_NOTE",
     "MATCH_BY",
@@ -781,6 +820,7 @@ __all__ = [
     "dominant_current_A",
     "format_c_rate",
     "format_c_rate_exact",
+    "format_capacity_table",
     "format_current",
     "half_cycle_currents",
     "is_rate_series",
@@ -788,6 +828,7 @@ __all__ = [
     "match_basis",
     "one_c_capacity_Ah",
     "parse_capacity_lines",
+    "parse_capacity_table",
     "parse_step_key",
     "rate_summary",
     "resolve_one_c",
