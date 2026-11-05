@@ -18,6 +18,7 @@ import logging
 import re
 import threading
 import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -503,6 +504,36 @@ class CatalogManager:
             self.create_batch(batch, batch_id=batch)
         self.update_batch(batch, reference_electrode=value)
 
+    # ----------------------------------------------------------------------------------- electrode formulation (Phase 12, v14)
+
+    def batch_formulation(self, batch: str | None):  # -> kabal.core.formulation.Formulation
+        """The default formulation of a batch (empty when none)."""
+        from kabal.core import formulation as fm
+
+        if not batch:
+            return fm.Formulation()
+        row = self.con.execute("SELECT formulation_json FROM batches WHERE batch_id = ?", [batch]).fetchone()
+        return fm.from_json(row[0] if row else "")
+
+    def set_batch_formulation(self, batch: str, formulation: Any) -> None:
+        """Make ``formulation`` (a ``Formulation``; an empty one clears it) the default of every experiment of ``batch`` without its own."""
+        if self.get_batch(batch) is None:
+            self.create_batch(batch, batch_id=batch)
+        self.update_batch(batch, formulation_json=formulation.to_json())
+
+    def set_experiment_formulation(self, experiment_id: str, formulation: Any) -> None:
+        """Override the batch formulation for one experiment (an empty ``Formulation`` returns it to the batch default)."""
+        self.update_experiment(experiment_id, formulation_json=formulation.to_json())
+
+    def formulation_labels(self) -> dict[str, str]:
+        """``{experiment_id: formulation label}`` for every experiment (own, else its batch's; ``""`` when none): Library group / filter."""
+        from kabal.core import formulation as fm
+
+        rows = self.con.execute(
+            "SELECT e.experiment_id, e.formulation_json, b.formulation_json FROM experiments e LEFT JOIN batches b ON b.batch_id = e.batch"
+        ).fetchall()
+        return {str(eid): fm.effective(own, inh)[0].group_key() for eid, own, inh in rows}
+
     def batch_names(self) -> list[str]:
         """Every batch name in use: batch records, experiments and XRD scans (for the batch autocomplete)."""
         rows = self.con.execute(
@@ -518,12 +549,12 @@ class CatalogManager:
         ).fetchall()
         return sorted({str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()}, key=str.casefold)
 
-    def reread_experiment_name_tokens(self, experiment_ids: list[str]) -> int:
+    def reread_experiment_name_tokens(self, experiment_ids: list[str], composition_only: bool = False) -> int:
         """Read the composition (and the C-rate) from the source file names of the members of the experiments (Phase 11g).
 
         Only experiments whose composition is empty or still an unconfirmed file-name suggestion are touched: a typed or confirmed value is
         never overwritten. The result is stored as an amber suggestion and reuses an existing spelling of the same composition.
-        Returns how many experiments changed."""
+        ``composition_only`` leaves the file-name C-rate as it is. Returns how many experiments changed."""
         from kabal.core.filename_tokens import match_composition, parse_c_rate, parse_composition
 
         known = self.composition_names()
@@ -543,7 +574,7 @@ class CatalogManager:
                 if comp != (exp.get("composition") or ""):
                     fields.update(composition=comp, composition_source="filename", composition_confirmed=False)
                     known.append(comp)
-            if rate is not None and rate != exp.get("filename_c_rate"):
+            if not composition_only and rate is not None and rate != exp.get("filename_c_rate"):
                 fields["filename_c_rate"] = rate
             if fields:
                 self.update_experiment(eid, **fields)
@@ -836,7 +867,22 @@ class CatalogManager:
         exp["effective_theoretical_capacity_source"] = basis.source if basis else "none"
         exp["effective_theoretical_capacity_basis"] = basis.basis if basis else ""
         exp["effective_theoretical_capacity_detail"] = basis.detail if basis else ""
+        # the electrode formulation (own, else the batch default) and the masses it implies (display only, never stored)
+        from kabal.core import formulation as fm
+
+        form, inherited = fm.effective(exp.get("formulation_json"), self._batch_formulation_json(exp.get("batch")))
+        check = fm.check_masses(exp.get("active_mass_g"), exp.get("composite_mass_g"), form)
+        exp["effective_formulation"] = asdict(form)  # plain values: experiment dicts are copied and serialised elsewhere
+        exp["formulation_inherited"] = inherited
+        exp["formulation_label"] = form.label()
+        exp["formulation_mass_check"] = asdict(check)
         return exp
+
+    def _batch_formulation_json(self, batch: str | None) -> str:
+        if not batch:
+            return ""
+        row = self.con.execute("SELECT formulation_json FROM batches WHERE batch_id = ?", [batch]).fetchone()
+        return str(row[0] or "") if row else ""
 
     def get_experiment_for_dataset(self, dataset_id: str) -> dict[str, Any] | None:
         """Fetch the parent experiment for a dataset (whether a member or merged dataset)."""

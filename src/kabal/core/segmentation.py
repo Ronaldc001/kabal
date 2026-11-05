@@ -30,6 +30,84 @@ from kabal.core.model import (
     VOLTAGE_COL,
 )
 
+#: Hold detection (Phase 12, design 3.4): the potentiostatic part of a CC-CV step, or a CA step inside a cycling series. A hold keeps
+#: the voltage within ``HOLD_V_TOL`` of its median while the current falls below ``(1 - HOLD_I_TOL)`` of the CC current and decays by at
+#: least ``HOLD_DECAY`` (first / last current); a CC step on a flat plateau keeps its current and is never a hold.
+HOLD_V_TOL = 0.005
+HOLD_I_TOL = 0.05
+HOLD_DECAY = 1.5
+#: a hold step that follows a CC step of the same direction continues its half-cycle when it starts within this voltage of the CC end
+HOLD_JOIN_V = 0.02
+HOLD_MIN_POINTS = 3
+
+
+def _decays(abs_i: np.ndarray) -> bool:
+    """The current falls by at least HOLD_DECAY from the start to the end (medians of the first / last few points)."""
+    k = max(1, min(5, len(abs_i) // 4))
+    start, end = float(np.median(abs_i[:k])), float(np.median(abs_i[-k:]))
+    return end > 0 and start / end >= HOLD_DECAY
+
+
+def is_hold_segment(voltage_V: np.ndarray, current_A: np.ndarray) -> bool:
+    """True when a step under current is potentiostatic: flat voltage (within +/- HOLD_V_TOL of its median) and a decaying current."""
+    if len(voltage_V) < HOLD_MIN_POINTS:
+        return False
+    v = np.asarray(voltage_V, dtype=float)
+    if not np.all(np.isfinite(v)) or np.max(np.abs(v - np.median(v))) > HOLD_V_TOL:
+        return False
+    return _decays(np.abs(np.asarray(current_A, dtype=float)))
+
+
+def detect_holds(
+    voltage_V: np.ndarray,
+    current_A: np.ndarray,
+    half_cycles: np.ndarray,
+    rest_threshold_A: float = 1e-9,
+) -> np.ndarray:
+    """Boolean mask of the hold points (the CV part of a CC-CV half-cycle, or a CA hold joined to it).
+
+    Per half-cycle: the CC current is the median |I| of the points within HOLD_I_TOL of the 95th percentile; hold candidates are the
+    later points below ``(1 - HOLD_I_TOL)`` of it whose voltage stays within HOLD_V_TOL of the candidates' median and whose current decays.
+    """
+    n = len(current_A)
+    mask = np.zeros(n, dtype=bool)
+    if n == 0 or voltage_V is None or len(voltage_V) != n:
+        return mask
+    v_all = np.asarray(voltage_V, dtype=float)
+    i_all = np.asarray(current_A, dtype=float)
+    hcs = np.asarray(half_cycles)
+    sel = np.flatnonzero((np.abs(i_all) > rest_threshold_A) & (hcs > 0))
+    if len(sel) == 0:
+        return mask
+    sel = sel[np.argsort(hcs[sel], kind="stable")]  # points of each half-cycle together, in time order
+    cuts = np.flatnonzero(np.diff(hcs[sel])) + 1
+    for idx in np.split(sel, cuts):
+        if len(idx) < HOLD_MIN_POINTS + 1:
+            continue
+        abs_i = np.abs(i_all[idx])
+        p95 = float(np.percentile(abs_i, 95))
+        i_cc = float(np.median(abs_i[abs_i >= (1.0 - HOLD_I_TOL) * p95]))
+        below = abs_i < (1.0 - HOLD_I_TOL) * i_cc
+        if not below.any():
+            continue
+        first_cc = int(np.argmax(~below))  # holds come after the CC part
+        cand = below & (np.arange(len(idx)) > first_cc)
+        if cand.sum() < HOLD_MIN_POINTS:
+            continue
+        v = v_all[idx]
+        v_hold = float(np.median(v[cand]))
+        hold = cand & (np.abs(v - v_hold) <= HOLD_V_TOL)
+        if hold.sum() < HOLD_MIN_POINTS or not _decays(abs_i[hold]):
+            continue
+        # the start of the hold, while its current is still within HOLD_I_TOL of the CC current: the points just before it at the
+        # hold voltage (the potentiostat holds from the moment the limit is reached)
+        k = int(np.argmax(hold))
+        while k > 0 and not hold[k - 1] and abs(v[k - 1] - v_hold) <= HOLD_V_TOL:
+            k -= 1
+            hold[k] = True
+        mask[idx[hold]] = True
+    return mask
+
 
 def compute_half_cycles(
     time_s: np.ndarray,
@@ -37,8 +115,12 @@ def compute_half_cycles(
     step_indices: np.ndarray | None = None,
     rest_threshold_A: float = 1e-9,
     time_gap_factor: float = 10.0,
+    voltage_V: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, str]:
     """Segment cycling time-series into half-cycles.
+
+    With ``voltage_V``, a potentiostatic hold step (CV / CA) that follows a CC step of the same direction at the same voltage stays in
+    that half-cycle instead of starting a new one (Phase 12: CA counts as cycling only as a hold step inside a series).
 
     Returns:
         half_cycles: 1D int array of half-cycle indices (0 for pre-test rest, 1..N for half-cycles)
@@ -59,6 +141,26 @@ def compute_half_cycles(
     positive_dt = dt[dt > 0]
     median_dt = np.median(positive_dt) if len(positive_dt) > 0 else 1.0
     time_gap_threshold = time_gap_factor * median_dt
+
+    # first point of each run of one step index that is a hold continuing the previous CC half-cycle (not a new half-cycle)
+    hold_starts: set[int] = set()
+    if voltage_V is not None and step_indices is not None and len(voltage_V) == n and n > 1:
+        v_arr = np.asarray(voltage_V, dtype=float)
+        steps_arr = np.asarray(step_indices)
+        bounds = np.flatnonzero(steps_arr[1:] != steps_arr[:-1]) + 1
+        starts = np.concatenate(([0], bounds))
+        ends = np.concatenate((bounds, [n]))
+        for a, b in zip(starts, ends, strict=True):
+            if a == 0:
+                continue
+            act = np.flatnonzero(states[a:b] != 0) + a
+            prev_act = np.flatnonzero(states[:a] != 0)
+            if len(act) == 0 or len(prev_act) == 0 or states[prev_act[-1]] != states[act[0]]:
+                continue
+            if abs(v_arr[act[0]] - v_arr[prev_act[-1]]) > HOLD_JOIN_V:
+                continue
+            if is_hold_segment(v_arr[act], current_A[act]):
+                hold_starts.add(int(a))
 
     half_cycles = np.zeros(n, dtype=int)
     current_hc = 0
@@ -87,12 +189,8 @@ def compute_half_cycles(
         else:
             # Same direction as previous active segment.
             # Check primary signal: step_index (Ns) change
-            if (
-                step_indices is not None
-                and i > 0
-                and step_indices[i] != step_indices[i - 1]
-                or dt[i] > time_gap_threshold
-            ):
+            step_change = step_indices is not None and i > 0 and step_indices[i] != step_indices[i - 1]
+            if (step_change and not _in_hold_run(i, hold_starts, step_indices)) or dt[i] > time_gap_threshold:
                 is_new_hc = True
 
         if is_new_hc:
@@ -109,6 +207,16 @@ def compute_half_cycles(
         first_direction = "charge"
 
     return half_cycles, np.array(directions_list, dtype=object), first_direction
+
+
+def _in_hold_run(i: int, hold_starts: set[int], step_indices: np.ndarray | None) -> bool:
+    """True when point ``i`` belongs to a step run that starts at one of ``hold_starts``."""
+    if not hold_starts or step_indices is None:
+        return False
+    j = i
+    while j > 0 and step_indices[j - 1] == step_indices[i]:
+        j -= 1
+    return j in hold_starts
 
 
 def assign_cycles(
@@ -220,8 +328,11 @@ def classify_step_types(
     voltage_V: np.ndarray,
     current_A: np.ndarray,
     rest_threshold_A: float = 1e-9,
+    half_cycles: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Classify each point into canonical step types: cc_charge, cc_discharge, cv_charge, cv_discharge, rest, other."""
+    """Classify each point into canonical step types: cc_charge, cc_discharge, cv_charge, cv_discharge, rest, other.
+
+    With ``half_cycles`` the hold points (:func:`detect_holds`) are ``cv_charge`` / ``cv_discharge``."""
     n = len(voltage_V)
     step_types = np.array(["other"] * n, dtype=object)
 
@@ -233,7 +344,10 @@ def classify_step_types(
     step_types[charge_mask] = "cc_charge"
     step_types[discharge_mask] = "cc_discharge"
 
-    # TODO: Refine CV classification when CV steps with constant voltage are encountered
+    if half_cycles is not None and len(half_cycles) == n:
+        hold = detect_holds(voltage_V, current_A, half_cycles, rest_threshold_A)
+        step_types[hold & charge_mask] = "cv_charge"
+        step_types[hold & discharge_mask] = "cv_discharge"
     return step_types
 
 
@@ -290,6 +404,7 @@ def segment_timeseries(
         step_indices=step_indices,
         rest_threshold_A=rest_threshold_A,
         time_gap_factor=time_gap_factor,
+        voltage_V=voltage_V,
     )
 
     first_dir = first_half_cycle if first_half_cycle in ("charge", "discharge") else detected_first_dir
@@ -314,6 +429,7 @@ def segment_timeseries(
         voltage_V=voltage_V,
         current_A=current_A,
         rest_threshold_A=rest_threshold_A,
+        half_cycles=half_cycles,
     )
 
     # 5. Compute C-rates

@@ -61,7 +61,7 @@ def test_migration_v12_to_v13_adds_the_columns_and_keeps_the_data(tmp_path: Path
     db = ProjectDatabase.open(path)
     try:
         assert db.migration_message and f"migrated to schema v{CURRENT_SCHEMA_VERSION}" in db.migration_message
-        assert CURRENT_SCHEMA_VERSION == 13
+        assert CURRENT_SCHEMA_VERSION == 14  # v14 = electrode formulation (Phase 12)
         assert len(list(tmp_path.glob("old.v12*.bak.batdb"))) == 1
         exp = CatalogManager(db).get_experiment("EXP-1")
         assert exp["batch"] == "B21" and exp["composition"] == "" and exp["composition_confirmed"] is False

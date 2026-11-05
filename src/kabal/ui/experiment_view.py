@@ -67,6 +67,7 @@ from kabal.core.analysis.rate import (
     steps_to_blocks,
 )
 from kabal.core.formatting import format_sig_figs
+from kabal.core.formulation import MASS_MISMATCH_TOL
 from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import EISSpectrum
 from kabal.core.plotspec import EIS_KINDS, POTENTIAL_KINDS, XRD_KINDS, PlotSpec
@@ -105,6 +106,11 @@ from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, LINK_BUT
 from kabal.ui.visibility import hide_with_visible
 from kabal.ui.xrd_experiment import XrdSection
 from kabal.ui.xrd_view import XrdContext
+
+#: shown next to a utilization above 100 % (informative, not an error)
+UTIL_ABOVE_NOTE = (
+    "Above theoretical: possible extra capacity from electrolyte decomposition (SE + carbon), or check the mass basis"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1405,10 +1411,38 @@ class ExperimentView:
                 f"<span class='kabal-theo-source' style='font-size: 12px; color: #5b5e64;'>{html.escape(str(exp.get('composition') or ''))} · "
                 f"dictionary{html.escape(detail)} · per g {html.escape(basis.basis or 'CAM')}</span>"
             )
+        form_label = str(exp.get("formulation_label") or "")
+        if form_label:
+            src = " (batch)" if exp.get("formulation_inherited") else ""
+            theo_note += (
+                f"<span class='kabal-formulation-line' style='font-size: 12px; color: #5b5e64;' title='Electrode formulation, wt% of the "
+                f"composite'>{html.escape(form_label)}{src}</span>"
+            )
         if exp.get("composite_mass_g"):
             theo_note += (
                 f"<span class='kabal-composite-mass' style='font-size: 12px; color: #5b5e64;'>composite {exp['composite_mass_g'] * 1000.0:.3f} mg "
                 "(not the active mass)</span>"
+            )
+        check = exp.get("formulation_mass_check") or {}
+        if check.get("derived_composite_g") and not exp.get("composite_mass_g"):
+            theo_note += (
+                f"<span class='kabal-composite-derived' style='font-size: 12px; color: #5b5e64;' title='Active mass / CAM fraction of the "
+                f"formulation; not stored'>composite {check['derived_composite_g'] * 1000.0:.2f} mg (from formulation)</span>"
+            )
+        if check.get("derived_active_g") and not exp.get("active_mass_g"):
+            theo_note += (
+                f"<span class='kabal-active-derived' style='font-size: 12px; color: #5b5e64;' title='Composite mass × CAM fraction; not "
+                f"stored and not used until typed as the active mass'>CAM {check['derived_active_g'] * 1000.0:.3f} mg (from formulation, not used)</span>"
+            )
+        mismatch = check.get("mismatch")
+        if mismatch is not None and mismatch > MASS_MISMATCH_TOL and exp.get("active_mass_g") and exp.get("composite_mass_g"):
+            from kabal.core import formulation as fm
+
+            msg = fm.mismatch_message(exp["active_mass_g"], exp["composite_mass_g"], fm.Formulation(**exp["effective_formulation"]),
+                                      fm.MassCheck(**check))  # fmt: skip
+            theo_note += (
+                f"<span class='kabal-mass-mismatch kabal-status-badge kabal-badge-amber' style='font-size: 12px; background: #fef9c3; "
+                f"color: #854d0e; padding: 1px 5px; border-radius: 4px;'>{html.escape(msg)}</span>"
             )
         nom_file = exp.get("nominal_capacity_mAh") if exp.get("nominal_capacity_source") == "file" else None
         if nom_file:
@@ -1577,6 +1611,11 @@ class ExperimentView:
                 derived_parts.append(
                     f"<span>Utilization <span class='{badge_class}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 14px; font-weight: 500; {badge_style}'>{util_val:.1f}%</span></span>"
                 )
+                if util_val > 100.0:  # informative, not an error (Phase 12): sulfide electrolytes add redox capacity
+                    derived_parts.append(
+                        f"<span class='kabal-util-above-note' style='font-size: 12px; color: #1d4ed8; background: #eff6ff; padding: 1px 6px; "
+                        f"border-radius: 4px;' title='{html.escape(UTIL_ABOVE_NOTE)}'>ⓘ {html.escape(UTIL_ABOVE_NOTE)}</span>"
+                    )
 
         derived_html = (
             f"<div class='kabal-derived-capacities-row' style='display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: #5b5e64; margin-top: 8px;'>"

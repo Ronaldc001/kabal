@@ -205,6 +205,77 @@ keeps source `file`); the editor's ✓ Confirm would have turned it into a typed
 
 ---
 
+## 19. bat2 compositions, formulation (schema v14), 12c/12d (2026-11-05)
+
+### 19.1 bat2: composition re-read (composition only, amber)
+
+Backup first: `bat2.pre-reread-composition_20261105.bak.batdb` (byte-identical before the run). `reread_experiment_name_tokens(…,
+composition_only=True)` on every bat2 experiment: 5 changed, all `composition_source = filename`, unconfirmed; the file-name C-rate
+token was left as it was. Values computed from the data before and after the run (first discharge ÷ active mass ÷ 750.63 mAh/g; C-rate =
+mean |I| of the first half-cycle ÷ 1C):
+
+| Cell | Composition (new) | Active mass | Utilization old → new | C-rate old → new |
+|---|---|---|---|---|
+| B11 · RC02 | `V2S3 only` | 4.000 mg | — → 89.1 % | — → C/20 (1C 3.0025 mAh) |
+| B21 · T01 | `1-1M V2S3-Li2S` | 2.460 mg (as you expected) | — → **118.7 %** (above-theoretical note) | — → C/20 (1C 1.8465 mAh) |
+| B22 · ZQ6 | `V2S3-LI2S-1-3M` | 3.390 mg | — → 90.7 % | — → C/20 (1C 2.5446 mAh) |
+| B23 · ZQ5 | `1-8M V2S3-Li2S` | none | — → — (no mass) | — → — |
+| B21 (EXP-0006, the `_03_MB_C10_1.txt` export, no cell) | `1-1M V2S3-Li2S` | none | — | — |
+| B22 · MP1 | `V2S3-LI2S-1-3M` (typed earlier, unchanged) | none | — | — |
+
+"Old" is the state after commit 7e171e0 (no composition → no theoretical capacity). Before Phase 12b these cells showed 82.4 % / 118.5 % /
+90.7 % with the EC-Lab file values (section 18). ZQ6 got the spelling `V2S3-LI2S-1-3M`: the re-read reuses the spelling already in the
+project (MP1's confirmed one); it is the same dictionary key as `1-3M V2S3-Li2S`.
+
+### 19.2 Built
+
+| Item | Where |
+|---|---|
+| **Utilization > 100 %**: an information note next to the value, not an error: "Above theoretical: possible extra capacity from electrolyte decomposition (SE + carbon), or check the mass basis". | `ui/experiment_view.UTIL_ABOVE_NOTE` |
+| **Electrode formulation (schema v14)**: wt% of CAM, conductive additive (+ name), solid electrolyte (+ name). Batch default (`batches.formulation_json`), per-experiment override (`experiments.formulation_json`, empty = inherit). Editor: *Electrode formulation (wt%)* under *Composite mass*, with *Use for the whole batch* and *Back to the batch default*; a warning when the parts do not add to 100 %. | `core/formulation.py`, `storage/schema.migrate_v13_to_v14`, `catalog.batch_formulation` / `set_batch_formulation` / `set_experiment_formulation`, `ui/metadata_editor._build_formulation_section` |
+| **Masses from the formulation**: composite = CAM / CAM fraction, or CAM = composite × CAM fraction, shown in the header and editor as *derived, not stored* (a derived CAM mass is not used in calculations until typed). Both stored and > 2 % apart → amber flag in the header. | `formulation.check_masses`, `catalog.get_experiment` (`formulation_mass_check`), header |
+| **Header**: the formulation line (`CAM 30 % · CNF 10 % · LPSCl 60 % (batch)`). **Library**: *Group by → Formulation* and a *Formulation* filter (own or batch formulation; "No formulation"). | `ui/experiment_view.py`, `ui/catalog_sidebar.py`, `catalog.formulation_labels` |
+| **Molar-ratio helper (12d, reference only)**: in Project ▾ Composition dictionary…: composition (`1-1M V2S3-Li2S`, `V2S3-LI2S-1-3M`, `V2S3 only`) + electrons per formula unit → molar masses, wt% of CAM, q = nF/(3.6 M) per component, mixture mAh/g per g CAM, and the dictionary value in use beside it. It has no write path; a test checks the dictionary is unchanged. | `core/composition_capacity.py`, `ui/molar_helper.py`, `ui/app.py` |
+| **Hold detection (12c, design 3.4)**: a potentiostatic hold (CV part of CC-CV, or a CA step inside a series) = voltage within ±5 mV, current below 95 % of the CC current and decaying ≥ 1.5×. A hold step that follows a CC step of the same direction at the same voltage (± 20 mV) stays in that half-cycle (no extra cycle). Hold points are `cv_charge` / `cv_discharge` on import; older imports are detected on read. The step current is the CC current; each step has `hold_share_charge` / `_discharge`, and > 20 % adds the note "x % of the charge capacity comes from the CV hold" (⚠ in the step table). | `core/segmentation.detect_holds`, `is_hold_segment`, `compute_half_cycles(voltage_V=…)`, `classify_step_types(half_cycles=…)`, `core/analysis/rate.hold_mask`, `half_cycle_currents` (`q_hold_Ah`) |
+
+On your five projects (read-only copies) no cycling experiment has a hold, except LFP EXP-0003: a `…_02_PEIS.mpr` stored as
+`cycling` whose 95 points are potential-held (EIS DC part). Its one half-cycle is now labelled a hold on read; nothing shown changes.
+
+### 19.3 Your numbers checked
+
+- B21 · T01 active mass stored = 2.460 mg (the value you expected, not changed).
+- 2.46 mg / 0.30 = **8.20 mg**, not 8.21 mg; 8.21 mg composite would correspond to 2.463 mg CAM (0.1 % apart, well inside 2 %).
+
+### 19.4 Verified
+
+Unit tests `tests/test_formulation_v14.py` (migration v13 → v14, batch / override, labels, derived masses, 2 % flag, Library group and
+filter, composition-only re-read, header note / formulation / mismatch) and `tests/test_molar_helper_and_holds.py` (molar masses and
+q from the atomic weights, the 0.464 mg Li2S check, ratio parsing of your spellings, the helper never writes, synthetic CC-CV with the
+hold in the same step and as a separate step, a flat-plateau CC step and a lower CC step that are not holds).
+
+### 19.5 Open questions
+
+a. A derived CAM mass (composite × CAM %) is shown but not used. Should it become an amber suggestion that calculations use, like a mass
+   read from a file?
+b. `active_fraction` (an older per-experiment field, "mass fraction of active material") now overlaps with CAM %. Remove it, or fill it
+   from the formulation?
+c. Schema: v14 is now the formulation. The rate settings of 12e (overrides, formation confirmation) need another migration: v15, moving
+   Phase 8d to v16?
+
+### 19.6 What remains for 12e
+
+1. Formation confirmation UI and per-experiment rate overrides (tolerance, role, merge / split steps, excluded cycles): `rate_settings_json`
+   (schema, see c).
+2. Retention modes (reference step) and "exclude the first cycle of each step" in the summary.
+3. Asymmetric protocols: labels with both directions (`C/10 ch · 1C dis`) and the varying-direction switch.
+4. Standalone CA: its own technique tag and an I–t plot (CA is still stored as cycling; inside a series it is now a hold).
+5. Hold capacity as a column of the step table; dQ/dV of older imports ignoring holds detected on read (new imports already label them).
+6. Section 9 warnings: step currents spread > (1+tol)², file-name C-rate vs computed, assembled-series order not from timestamps.
+7. Rate capability card ☆ / Dashboard, the PlotSpec v3 version bump, Library split of an assembled series.
+8. (12f) Maccor multi-step with a real file.
+
+---
+
 ## 0. Read first: what was and was not verified
 
 | Item | Status |

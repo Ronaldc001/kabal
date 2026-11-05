@@ -1970,7 +1970,7 @@ class KabalApp:
             "symbols; this list adds abbreviations such as LFP or LPSCl. A composition you confirm or type teaches the parts it does not know yet.</div>",
             margin=(0, 0, 8, 0),
         )
-        # Phase 12b: theoretical capacity per composition (1C = this capacity × active mass; the formula helper comes in Phase 12d)
+        # Phase 12b: theoretical capacity per composition (1C = this capacity × active mass); 12d: the molar-ratio helper (reference only)
         caps = self.catalog.composition_capacities()
         self.composition_capacities_input = pn.widgets.TextAreaInput(
             name="Theoretical capacities (composition = mAh/g | per gram of | source, one per line)",
@@ -1984,6 +1984,9 @@ class KabalApp:
             "helper only shows reference values: it never changes these lines.</div>",
             margin=(0, 0, 8, 0),
         )
+        from kabal.ui.molar_helper import MolarHelper
+
+        self._molar_helper = MolarHelper(self.catalog.composition_capacities)  # reference values only: it never writes the dictionary
         save_btn = pn.widgets.Button(name="Save", button_type="primary", width=90, css_classes=["kabal-composition-terms-save"])
         cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=90)
 
@@ -2004,7 +2007,7 @@ class KabalApp:
         self._action_modal.clear()
         self._action_modal.extend([
             pn.pane.HTML("<h3 style='margin:0 0 8px 0;'>Composition dictionary</h3>", margin=0), note, self.composition_terms_input,
-            cap_note, self.composition_capacities_input,
+            cap_note, self.composition_capacities_input, self._molar_helper.panel(),
             pn.Row(cancel_btn, save_btn, margin=(8, 0, 0, 0), styles={"gap": "8px", "justify-content": "flex-end"}),
         ])  # fmt: skip
         self._open_action_modal()

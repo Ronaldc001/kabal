@@ -34,7 +34,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from kabal.core.model import CURRENT_COL, CYCLE_COL, HALF_CYCLE_COL, TIME_COL, VOLTAGE_COL
+from kabal.core.model import CURRENT_COL, CYCLE_COL, HALF_CYCLE_COL, STEP_TYPE_COL, TIME_COL, VOLTAGE_COL
+from kabal.core.segmentation import detect_holds
 
 DEFAULT_TOLERANCE = 0.05
 PROGRAMMED_TOLERANCE = 0.05
@@ -98,6 +99,9 @@ class RateStep:
     low_capacity: bool = False
     #: share of its half-cycles that end at a voltage limit within NO_CAPACITY_MAX_POINTS points (0..1)
     limit_share: float = 0.0
+    #: share of the charge passed in potentiostatic holds (CV part of CC-CV, or a CA hold), per direction (0..1; 0 without holds)
+    hold_share_charge: float = 0.0
+    hold_share_discharge: float = 0.0
 
     @property
     def n_cycles(self) -> int:
@@ -230,11 +234,32 @@ def step_tooltip(step: RateStep) -> str:
 # ------------------------------------------------------------------------------------------------------------------- detection
 
 
+def hold_mask(df: pd.DataFrame) -> np.ndarray:
+    """Hold points of a segmented frame: the stored ``cv_*`` step types, or (older imports without them) :func:`detect_holds` on read."""
+    n = len(df)
+    if n == 0 or HALF_CYCLE_COL not in df.columns:
+        return np.zeros(n, dtype=bool)
+    if STEP_TYPE_COL in df.columns:
+        stored = df[STEP_TYPE_COL].astype(str).str.startswith("cv_").to_numpy()
+        if stored.any():
+            return stored
+    if VOLTAGE_COL not in df.columns:
+        return np.zeros(n, dtype=bool)
+    return detect_holds(
+        df[VOLTAGE_COL].to_numpy(dtype=float), df[CURRENT_COL].to_numpy(dtype=float), df[HALF_CYCLE_COL].to_numpy()
+    )
+
+
+#: a step whose holds carry more than this share of its charge gets an information note (design section 9)
+HOLD_NOTE_SHARE = 0.20
+
+
 def half_cycle_currents(df: pd.DataFrame) -> pd.DataFrame:
     """One row per half-cycle under current: ``half_cycle``, ``cycle``, ``direction`` (``charge`` / ``discharge``), ``current_A`` (median
-    |I| of its points under current), ``n_points``, ``t_start_s``, ``t_end_s``, ``q_Ah`` (charge passed, trapezoid on |I| over time).
-    ``v_end`` is the voltage of its last point under current (NaN without a voltage column). Rest points (|I| <= 1 nA) are ignored."""
-    cols = ["half_cycle", "cycle", "direction", "current_A", "n_points", "t_start_s", "t_end_s", "q_Ah", "v_end"]
+    |I| of its constant-current points: hold points are left out), ``n_points``, ``t_start_s``, ``t_end_s``, ``q_Ah`` (charge passed,
+    trapezoid on |I| over time, holds included) and ``q_hold_Ah`` (the part passed in holds). ``v_end`` is the voltage of its last point
+    under current (NaN without a voltage column). Rest points (|I| <= 1 nA) are ignored."""
+    cols = ["half_cycle", "cycle", "direction", "current_A", "n_points", "t_start_s", "t_end_s", "q_Ah", "v_end", "q_hold_Ah"]
     if df is None or df.empty or HALF_CYCLE_COL not in df.columns or CYCLE_COL not in df.columns:
         return pd.DataFrame(columns=cols)
     i = df[CURRENT_COL].to_numpy(dtype=float)
@@ -251,20 +276,24 @@ def half_cycle_currents(df: pd.DataFrame) -> pd.DataFrame:
         dq = 0.5 * (abs_i[1:] + abs_i[:-1]) * np.clip(np.diff(t), 0.0, None) / 3600.0
         seg_q[1:] = np.where(same, dq, 0.0)
     v = df[VOLTAGE_COL].to_numpy(dtype=float)[active] if VOLTAGE_COL in df.columns else np.full(len(t), np.nan)
+    hold = hold_mask(df)[active]
     sub = pd.DataFrame(
-        {"half_cycle": hcs, "cycle": df[CYCLE_COL].to_numpy()[active], "i": i[active], "abs_i": abs_i, "t": t, "q": seg_q, "v": v}
-    )
+        {"half_cycle": hcs, "cycle": df[CYCLE_COL].to_numpy()[active], "i": i[active], "abs_i": abs_i, "t": t, "q": seg_q, "v": v,
+         "q_hold": np.where(hold, seg_q, 0.0), "abs_i_cc": np.where(hold, np.nan, abs_i)}
+    )  # fmt: skip
     g = sub.groupby("half_cycle", sort=True)
+    cc_median = g["abs_i_cc"].median()
     out = pd.DataFrame(
         {
             "cycle": g["cycle"].first(),
             "direction": np.where(g["i"].median() > 0, "charge", "discharge"),
-            "current_A": g["abs_i"].median(),
+            "current_A": cc_median.fillna(g["abs_i"].median()),
             "n_points": g.size(),
             "t_start_s": g["t"].min(),
             "t_end_s": g["t"].max(),
             "q_Ah": g["q"].sum(),
             "v_end": g["v"].last(),
+            "q_hold_Ah": g["q_hold"].sum(),
         }
     ).reset_index()
     out = out[out["cycle"] > 0]
@@ -375,6 +404,13 @@ def detect_rate_steps(
         q_any = q_dis if len(q_dis) else in_step["q_Ah"]
         step.capacity_Ah = float(q_any.median()) if len(q_any) else None
         step.limit_share = _limit_share(in_step, hc)
+        for direction in ("charge", "discharge"):
+            part = in_step[in_step["direction"] == direction]
+            total = float(part["q_Ah"].sum()) if len(part) else 0.0
+            share = float(part["q_hold_Ah"].sum()) / total if total > 0 else 0.0
+            setattr(step, f"hold_share_{direction}", share)
+            if share > HOLD_NOTE_SHARE:
+                step.warnings.append(f"{share * 100:.0f} % of the {direction} capacity comes from the CV hold.")
         seg_idx = run[0][1]
         if seg_idx is not None:
             seg = segments[seg_idx]

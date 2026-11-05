@@ -3,7 +3,7 @@
 Per PRD Section 11.1 and UX redesign:
 - DATA (left): collapsible, resizable (min ~280 px, default ~360 px).
 - Search box: searches notebook ID, batch, cell, start date.
-- 'Group by' selector: Batch (default), Cell, Composition, Date, None.
+- 'Group by' selector: Batch (default), Cell, Composition, Formulation, Date, None.
 - Collapsible groups: Experiments without batch grouped under "No batch".
 - ONE ROW PER EXPERIMENT (not per file):
   - Checkbox (add to comparison)
@@ -30,6 +30,9 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
 from kabal.ui.library_actions import LibraryActionBar
+
+#: the Formulation group / filter entry of experiments without a formulation (own or batch)
+NO_FORMULATION = "No formulation"
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +192,8 @@ class CatalogSidebar(param.Parameterized):
     cell_role_filter = param.String(default="All")
     #: compositions ticked in Filters (spellings that differ only in case, "-" and "_" count as one); empty = all
     composition_filter = param.List(default=[])
+    #: electrode formulations ticked in Filters (labels such as "CAM 30 % · CNF 10 % · LPSCl 60 %"; "No formulation"); empty = all
+    formulation_filter = param.List(default=[])
     is_collapsed = param.Boolean(default=False)
     checkboxes_visible = param.Boolean(default=False)
 
@@ -229,6 +234,7 @@ class CatalogSidebar(param.Parameterized):
         self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | none (amber marker of a scan row)
         self._updating_technique_options = False
         self._updating_composition_options = False
+        self._formulations: dict[str, str] = {}
         self.build_ui()
 
     def set_catalog(self, catalog: CatalogManager | None) -> None:
@@ -349,7 +355,7 @@ class CatalogSidebar(param.Parameterized):
         # 2. Group By Selector
         self.group_by_select = pn.widgets.Select(
             name="Group by",
-            options=["Batch", "Cell", "Composition", "Date", "None"],
+            options=["Batch", "Cell", "Composition", "Formulation", "Date", "None"],
             value=self.group_by,
             width=130,
             margin=(0, 6, 10, 0),
@@ -432,6 +438,24 @@ class CatalogSidebar(param.Parameterized):
 
         self.composition_select.param.watch(on_composition_filter, "value")
 
+        self.formulation_select = pn.widgets.MultiChoice(
+            name="Formulation",
+            options=[],
+            value=[],
+            placeholder="All",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-formulation-filter"],
+        )
+        self._updating_formulation_options = False
+
+        def on_formulation_filter(event: Any) -> None:
+            if get_busy_controller().is_busy or self._updating_formulation_options:
+                return
+            self.formulation_filter = list(event.new)
+            self.rebuild_tree()
+
+        self.formulation_select.param.watch(on_formulation_filter, "value")
+
         self.dup_switch = pn.widgets.Switch(
             name="Show Duplicates",
             value=self.show_duplicates,
@@ -449,6 +473,7 @@ class CatalogSidebar(param.Parameterized):
         filters_card = pn.Card(
             self.role_filter_select,
             self.composition_select,
+            self.formulation_select,
             pn.Row(
                 pn.pane.HTML(
                     "<small style='color: #64748b; font-size: 0.8rem;'>Include duplicate files</small>",
@@ -547,6 +572,25 @@ class CatalogSidebar(param.Parameterized):
         for c in sorted(c.strip() for c in compositions if c and c.strip()):
             seen.setdefault(composition_key(c), c)
         return seen
+
+    def refresh_formulation_options(self, labels: list[str]) -> None:
+        """The Formulation filter offers every formulation in use (own or inherited from the batch) and "No formulation"."""
+        options = sorted({lbl or NO_FORMULATION for lbl in labels}, key=lambda x: (x == NO_FORMULATION, x.casefold()))
+        if options == list(self.formulation_select.options):
+            return
+        keep = [v for v in self.formulation_select.value if v in options]
+        self._updating_formulation_options = True
+        try:
+            self.formulation_select.options = options
+            self.formulation_select.value = keep
+        finally:
+            self._updating_formulation_options = False
+        self.formulation_filter = keep
+
+    def _passes_formulation(self, experiment_id: str) -> bool:
+        if not self.formulation_filter:
+            return True
+        return (self._formulations.get(experiment_id) or NO_FORMULATION) in self.formulation_filter
 
     def _passes_composition(self, composition: str | None) -> bool:
         if not self.composition_filter:
@@ -707,6 +751,13 @@ class CatalogSidebar(param.Parameterized):
         except Exception:
             logger.exception("Could not list the compositions")
 
+        try:
+            self._formulations = self.catalog.formulation_labels()
+            self.refresh_formulation_options(list(self._formulations.values()))
+        except Exception:
+            logger.exception("Could not list the formulations")
+            self._formulations = {}
+
         # Apply technique and cell role filters (technique keys come from each experiment's data, one query for the project)
         try:
             self._technique_keys = self.catalog.experiment_technique_keys()
@@ -718,7 +769,12 @@ class CatalogSidebar(param.Parameterized):
             role = (exp.get("cell_role") or "active").lower()
             role_ok = (self.cell_role_filter == "All") or (role == self.cell_role_filter.lower())
             keys = self._technique_keys.get(exp["experiment_id"], [])
-            if role_ok and passes_filter(keys, self.technique_filter) and self._passes_composition(exp.get("composition")):
+            if (
+                role_ok
+                and passes_filter(keys, self.technique_filter)
+                and self._passes_composition(exp.get("composition"))
+                and self._passes_formulation(exp["experiment_id"])
+            ):
                 filtered_experiments.append(exp)
 
         scans = self._visible_xrd_scans()
@@ -787,6 +843,16 @@ class CatalogSidebar(param.Parameterized):
             for key in sorted(comp_groups, key=lambda k: (k == "", comp_groups[k][0].casefold())):
                 label, exps, group_scans = comp_groups[key]
                 self.tree_container.append(self._render_group_section(f"Composition: {label}", exps, group_scans))
+
+        elif self.group_by == "Formulation":
+            # one group per electrode formulation (the experiment's own, else its batch's); XRD scans have none
+            form_groups: dict[str, list[dict[str, Any]]] = {}
+            for exp in filtered_experiments:
+                form_groups.setdefault(self._formulations.get(exp["experiment_id"]) or NO_FORMULATION, []).append(exp)
+            for label in sorted(form_groups, key=lambda x: (x == NO_FORMULATION, x.casefold())):
+                self.tree_container.append(self._render_group_section(f"Formulation: {label}", form_groups[label]))
+            if scans:
+                self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
 
         elif self.group_by == "Date":
             groups: dict[str, list[dict[str, Any]]] = {}

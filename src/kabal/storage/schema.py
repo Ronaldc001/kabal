@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 13
+CURRENT_SCHEMA_VERSION = 14
 
 
 class DatabaseVersionError(Exception):
@@ -211,7 +211,8 @@ SCHEMA_TABLE_STATEMENTS = [
         description VARCHAR,
         created_at VARCHAR NOT NULL,
         updated_at VARCHAR NOT NULL,
-        reference_electrode VARCHAR DEFAULT ''
+        reference_electrode VARCHAR DEFAULT '',
+        formulation_json VARCHAR DEFAULT ''
     );
     """,
     # 4. Samples
@@ -246,6 +247,7 @@ SCHEMA_TABLE_STATEMENTS = [
         composition_source VARCHAR DEFAULT 'none',
         composition_confirmed BOOLEAN DEFAULT FALSE,
         filename_c_rate DOUBLE,
+        formulation_json VARCHAR DEFAULT '',
         description VARCHAR DEFAULT '',
         channel VARCHAR,
         start_date VARCHAR,
@@ -1096,6 +1098,15 @@ def migrate_v12_to_v13(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS composition_confirmed BOOLEAN DEFAULT FALSE")
     con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS filename_c_rate DOUBLE")
     con.execute("ALTER TABLE xrd_scans ADD COLUMN IF NOT EXISTS composition VARCHAR")
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=13)
+def migrate_v13_to_v14(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v13 to v14 (Phase 12): the electrode formulation in wt% (CAM, conductive additive, solid electrolyte) as a
+    batch default (``batches.formulation_json``) and a per-experiment override (``experiments.formulation_json``, empty = inherit)."""
+    con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS formulation_json VARCHAR DEFAULT ''")
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS formulation_json VARCHAR DEFAULT ''")
     con.execute("CHECKPOINT;")
 
 
