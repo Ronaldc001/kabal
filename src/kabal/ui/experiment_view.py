@@ -1414,10 +1414,23 @@ class ExperimentView:
         form_label = str(exp.get("formulation_label") or "")
         if form_label:
             src = " (batch)" if exp.get("formulation_inherited") else ""
+            tmpl = str(exp.get("formulation_template") or "")
+            tip = "Electrode formulation, wt% of the composite" + (f"; template: {tmpl}" if tmpl else "")
+            if exp.get("formulation_confirmed", True):
+                style, cls = "color: #5b5e64;", ""
+            else:
+                style, cls = "background: #fef9c3; color: #854d0e; padding: 1px 5px; border-radius: 4px;", " kabal-formulation-unconfirmed"
+                tip += "; suggestion, not confirmed (Edit → Electrode formulation → Confirm)"
             theo_note += (
-                f"<span class='kabal-formulation-line' style='font-size: 12px; color: #5b5e64;' title='Electrode formulation, wt% of the "
-                f"composite'>{html.escape(form_label)}{src}</span>"
+                f"<span class='kabal-formulation-line{cls}' style='font-size: 12px; {style}' title='{html.escape(tip, quote=True)}'>"
+                f"{html.escape(form_label)}{src}</span>"
             )
+            probs = exp.get("formulation_problems") or []
+            if probs:
+                theo_note += (
+                    "<span class='kabal-formulation-problem' style='font-size: 12px; background: #fef9c3; color: #854d0e; padding: 1px 5px; "
+                    f"border-radius: 4px;'>Formulation: {html.escape('; '.join(probs))}</span>"
+                )
         if exp.get("composite_mass_g"):
             theo_note += (
                 f"<span class='kabal-composite-mass' style='font-size: 12px; color: #5b5e64;'>composite {exp['composite_mass_g'] * 1000.0:.3f} mg "
@@ -1438,7 +1451,7 @@ class ExperimentView:
         if mismatch is not None and mismatch > MASS_MISMATCH_TOL and exp.get("active_mass_g") and exp.get("composite_mass_g"):
             from kabal.core import formulation as fm
 
-            msg = fm.mismatch_message(exp["active_mass_g"], exp["composite_mass_g"], fm.Formulation(**exp["effective_formulation"]),
+            msg = fm.mismatch_message(exp["active_mass_g"], exp["composite_mass_g"], fm.from_dict(exp["effective_formulation"]),
                                       fm.MassCheck(**check))  # fmt: skip
             theo_note += (
                 f"<span class='kabal-mass-mismatch kabal-status-badge kabal-badge-amber' style='font-size: 12px; background: #fef9c3; "

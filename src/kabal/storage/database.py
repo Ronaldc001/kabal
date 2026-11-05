@@ -34,6 +34,7 @@ from kabal.storage.schema import (
     DatabaseVersionError,
     init_database_schema,
     migrate_database,
+    normalise_formulation_json,
 )
 
 logger = logging.getLogger(__name__)
@@ -294,6 +295,14 @@ class ProjectDatabase:
             if isinstance(e, DatabaseVersionError):
                 raise
             raise StorageError(f"Database migration failed: {e}") from e
+
+        if not read_only:
+            try:
+                n_form = normalise_formulation_json(con)
+                if n_form:
+                    logger.info("Rewrote %d formulation(s) of the first v14 build as component lists", n_form)
+            except duckdb.Error:
+                logger.exception("Could not normalise the stored electrode formulations")
 
         repair_msg: str | None = None
         repair_warn: str | None = None

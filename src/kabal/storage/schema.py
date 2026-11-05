@@ -1107,7 +1107,36 @@ def migrate_v13_to_v14(con: duckdb.DuckDBPyConnection) -> None:
     batch default (``batches.formulation_json``) and a per-experiment override (``experiments.formulation_json``, empty = inherit)."""
     con.execute("ALTER TABLE batches ADD COLUMN IF NOT EXISTS formulation_json VARCHAR DEFAULT ''")
     con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS formulation_json VARCHAR DEFAULT ''")
+    normalise_formulation_json(con)
     con.execute("CHECKPOINT;")
+
+
+def normalise_formulation_json(con: duckdb.DuckDBPyConnection) -> int:
+    """Within v14: rewrite formulations stored by the first v14 build (three fixed fields: ``cam_pct``, ``additive_*``,
+    ``electrolyte_*``) as the component list (name, role, wt%). Lossless and idempotent; run on every writable open. Returns the
+    number of rows rewritten."""
+    import json
+
+    from kabal.core import formulation as fm
+
+    n = 0
+    for table, key in (("batches", "batch_id"), ("experiments", "experiment_id")):
+        cols = {r[0] for r in con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = ?", [table]).fetchall()}  # fmt: skip
+        if "formulation_json" not in cols:
+            continue
+        rows = con.execute(f"SELECT {key}, formulation_json FROM {table} WHERE coalesce(formulation_json, '') LIKE '%cam_pct%' "
+                           "OR coalesce(formulation_json, '') LIKE '%additive_name%' OR coalesce(formulation_json, '') LIKE "
+                           "'%electrolyte_name%'").fetchall()  # fmt: skip
+        for row_id, text in rows:
+            try:
+                d = json.loads(text)
+            except (TypeError, ValueError):
+                continue
+            if fm.is_legacy(d):
+                con.execute(f"UPDATE {table} SET formulation_json = ? WHERE {key} = ?", [fm.from_dict(d).to_json(), row_id])
+                n += 1
+    return n
 
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:

@@ -525,6 +525,75 @@ class CatalogManager:
         """Override the batch formulation for one experiment (an empty ``Formulation`` returns it to the batch default)."""
         self.update_experiment(experiment_id, formulation_json=formulation.to_json())
 
+    def confirm_batch_formulation(self, batch: str) -> None:
+        """Confirm the (amber) default formulation of ``batch``."""
+        f = self.batch_formulation(batch)
+        if not f.is_empty and not f.confirmed:
+            self.update_batch(batch, formulation_json=f.with_confirmed().to_json())
+
+    def confirm_experiment_formulation(self, experiment_id: str) -> None:
+        """Confirm what this experiment uses: its own formulation, else its batch's (amber until confirmed)."""
+        from kabal.core import formulation as fm
+
+        exp = self.con.execute("SELECT formulation_json, batch FROM experiments WHERE experiment_id = ?", [experiment_id]).fetchone()
+        if not exp:
+            return
+        own = fm.from_json(exp[0])
+        if not own.is_empty:
+            if not own.confirmed:
+                self.update_experiment(experiment_id, formulation_json=own.with_confirmed().to_json())
+        elif exp[1]:
+            self.confirm_batch_formulation(str(exp[1]))
+
+    # project-level reusable formulation templates (app_meta, no schema change)
+    FORMULATION_TEMPLATES_KEY = "formulation_templates"
+
+    def formulation_templates(self) -> dict[str, Any]:  # -> {name: kabal.core.formulation.Formulation}
+        """``{template name: Formulation}`` (alphabetical)."""
+        from kabal.core import formulation as fm
+
+        found = fm.templates_from_json(self.get_meta(self.FORMULATION_TEMPLATES_KEY))
+        return dict(sorted(found.items(), key=lambda kv: kv[0].casefold()))
+
+    def save_formulation_template(self, name: str, formulation: Any) -> None:
+        """Add or replace a template (its components; confirmation and template name of ``formulation`` are not kept)."""
+        from kabal.core import formulation as fm
+
+        key = " ".join((name or "").split())
+        if not key:
+            raise ValueError("A formulation template needs a name")
+        if formulation.is_empty:
+            raise ValueError("A formulation template needs at least one component")
+        templates = self.formulation_templates()
+        templates[key] = fm.Formulation(formulation.components, template=key)
+        self.set_meta(self.FORMULATION_TEMPLATES_KEY, fm.templates_to_json(templates))
+
+    def delete_formulation_template(self, name: str) -> None:
+        """Remove a template (batches and experiments keep the components they were given)."""
+        from kabal.core import formulation as fm
+
+        templates = self.formulation_templates()
+        if templates.pop(name, None) is not None:
+            self.set_meta(self.FORMULATION_TEMPLATES_KEY, fm.templates_to_json(templates))
+
+    def apply_formulation_template(self, name: str, *, batch: str | None = None, experiment_id: str | None = None,
+                                   confirmed: bool = True, source: str = "") -> Any:  # fmt: skip
+        """Copy template ``name`` into a batch default or one experiment's override. ``confirmed=False`` stores it as an amber
+        suggestion (what Kabal applies for the user); applied by the user in the editor it is confirmed."""
+        from kabal.core import formulation as fm
+
+        templates = self.formulation_templates()
+        if name not in templates:
+            raise ValueError(f"No formulation template named {name!r}")
+        if (batch is None) == (experiment_id is None):
+            raise ValueError("Apply a template to a batch or to an experiment")
+        f = fm.apply_template(templates[name], name, confirmed=confirmed, source=source)
+        if batch is not None:
+            self.set_batch_formulation(batch, f)
+        else:
+            self.set_experiment_formulation(str(experiment_id), f)
+        return f
+
     def formulation_labels(self) -> dict[str, str]:
         """``{experiment_id: formulation label}`` for every experiment (own, else its batch's; ``""`` when none): Library group / filter."""
         from kabal.core import formulation as fm
@@ -872,9 +941,12 @@ class CatalogManager:
 
         form, inherited = fm.effective(exp.get("formulation_json"), self._batch_formulation_json(exp.get("batch")))
         check = fm.check_masses(exp.get("active_mass_g"), exp.get("composite_mass_g"), form)
-        exp["effective_formulation"] = asdict(form)  # plain values: experiment dicts are copied and serialised elsewhere
+        exp["effective_formulation"] = form.to_dict()  # plain values: experiment dicts are copied and serialised elsewhere
         exp["formulation_inherited"] = inherited
         exp["formulation_label"] = form.label()
+        exp["formulation_template"] = form.template
+        exp["formulation_confirmed"] = form.confirmed or form.is_empty
+        exp["formulation_problems"] = form.problems()
         exp["formulation_mass_check"] = asdict(check)
         return exp
 

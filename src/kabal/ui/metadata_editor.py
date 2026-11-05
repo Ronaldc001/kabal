@@ -1787,53 +1787,108 @@ class MetadataEditor(param.Parameterized):
             callback()
 
     def _build_formulation_section(self, exp: dict[str, Any], exp_id: str) -> pn.Column:
-        """Electrode formulation in wt% (Phase 12, v14): the batch default or this experiment's override, and the masses it implies.
+        """Electrode formulation in wt% (Phase 12, v14): any number of components (name, role, wt%), the batch default or this
+        experiment's override, project templates, the amber confirmation and the masses it implies.
 
         A derived mass (composite from CAM, or CAM from composite) is shown here and in the header; it is never stored by itself."""
         from kabal.core import formulation as fm
 
         batch_name = str(exp.get("batch") or "").strip()
-        own = fm.from_json(exp.get("formulation_json"))
-        batch_form = self.catalog.batch_formulation(batch_name)
-        shown = own if not own.is_empty else batch_form
-
-        def num(name: str, value: float | None, css: str) -> pn.widgets.FloatInput:
-            return pn.widgets.FloatInput(
-                name=name, value=value, placeholder="wt%", step=0.5, start=0.0, end=100.0, width=86, css_classes=[css]
-            )
-
-        cam_in = num("CAM %", shown.cam_pct, "kabal-form-cam")
-        add_name = pn.widgets.TextInput(name="Additive", value=shown.additive_name, placeholder="e.g. CNF", width=96,
-                                        css_classes=["kabal-form-additive-name"])  # fmt: skip
-        add_in = num("%", shown.additive_pct, "kabal-form-additive")
-        se_name = pn.widgets.TextInput(name="Solid electrolyte", value=shown.electrolyte_name, placeholder="e.g. LPSCl", width=120,
-                                       css_classes=["kabal-form-se-name"])  # fmt: skip
-        se_in = num("%", shown.electrolyte_pct, "kabal-form-se")
+        state: dict[str, Any] = {
+            "own": fm.from_json(exp.get("formulation_json")), "batch": self.catalog.batch_formulation(batch_name), "loading": False,
+        }  # fmt: skip
+        rows_box = pn.Column(sizing_mode="stretch_width", margin=0, css_classes=["kabal-formulation-rows"])
+        rows: list[tuple[pn.widgets.TextInput, pn.widgets.Select, pn.widgets.FloatInput, pn.Row]] = []
         hint = pn.pane.HTML("", css_classes=["kabal-formulation-hint"])
+        add_btn = pn.widgets.Button(name="+ Component", width=110, css_classes=["kabal-formulation-add"])
+        templates = self.catalog.formulation_templates()
+        tmpl_select = pn.widgets.Select(name="Template", options=["—", *templates], value="—", sizing_mode="stretch_width",
+                                        css_classes=["kabal-formulation-template"])  # fmt: skip
+        apply_exp_btn = pn.widgets.Button(name="Apply to this experiment", sizing_mode="stretch_width", css_classes=["kabal-formulation-apply-exp"])
+        apply_batch_btn = pn.widgets.Button(
+            name=f"Apply to batch “{batch_name}”" if batch_name else "Apply to batch", sizing_mode="stretch_width", visible=bool(batch_name),
+            css_classes=["kabal-formulation-apply-batch"],
+        )  # fmt: skip
+        tmpl_name = pn.widgets.TextInput(placeholder="Template name, e.g. LFP liquid 90/5/5", sizing_mode="stretch_width", min_width=90,
+                                         css_classes=["kabal-formulation-template-name"])  # fmt: skip
+        save_tmpl_btn = pn.widgets.Button(name="Save as template", width=128, css_classes=["kabal-formulation-save-template"])
+        confirm_btn = pn.widgets.Button(name="Confirm formulation", button_type="warning", sizing_mode="stretch_width",
+                                        css_classes=["kabal-formulation-confirm"])  # fmt: skip
         batch_btn = pn.widgets.Button(
             name=f"Use for the whole batch “{batch_name}”" if batch_name else "Use for the whole batch",
             visible=bool(batch_name), sizing_mode="stretch_width", css_classes=["kabal-formulation-batch"],
         )  # fmt: skip
-        clear_btn = pn.widgets.Button(
-            name="Back to the batch default", sizing_mode="stretch_width", css_classes=["kabal-formulation-clear"]
-        )
-        state = {"own": own, "batch": batch_form, "loading": False}
+        clear_btn = pn.widgets.Button(name="Back to the batch default", sizing_mode="stretch_width",
+                                      css_classes=["kabal-formulation-clear"])  # fmt: skip
+
+        def shown() -> fm.Formulation:
+            o = state["own"]
+            return o if not o.is_empty else state["batch"]
 
         def current() -> fm.Formulation:
-            return fm.Formulation(
-                cam_pct=cam_in.value, additive_name=(add_name.value or "").strip(), additive_pct=add_in.value,
-                electrolyte_name=(se_name.value or "").strip(), electrolyte_pct=se_in.value,
-            )  # fmt: skip
+            return fm.Formulation.of([((n.value or "").strip(), r.value, p.value) for n, r, p, _row in rows])
+
+        def notify(message: str = "Saved ✓") -> None:
+            self._show_toast(message)
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        def on_field(_e: Any) -> None:
+            if state["loading"]:
+                return
+            f = current()
+            self.catalog.set_experiment_formulation(exp_id, f)  # typed by the user: confirmed
+            state["own"] = f
+            render_hint()
+            notify()
+
+        def add_row(c: fm.Component | None = None) -> None:
+            c = c or fm.Component(role=fm.OTHER)
+            name = pn.widgets.TextInput(value=c.name, placeholder="name, e.g. CNF", sizing_mode="stretch_width", min_width=60, css_classes=["kabal-form-comp-name"])
+            role = pn.widgets.Select(options=list(fm.ROLES), value=c.role, width=118, css_classes=["kabal-form-comp-role"])
+            pct = pn.widgets.FloatInput(value=c.pct, placeholder="wt%", step=0.5, start=0.0, end=100.0, width=64,
+                                        css_classes=["kabal-form-comp-pct"])  # fmt: skip
+            remove = pn.widgets.Button(name="×", width=28, css_classes=["kabal-form-comp-remove"])
+            row = pn.Row(name, role, pct, remove, margin=0, sizing_mode="stretch_width", css_classes=["kabal-form-comp"])
+            rows.append((name, role, pct, row))
+            for w in (name, role, pct):
+                w.param.watch(on_field, "value")
+
+            def on_remove(_e: Any) -> None:
+                rows_box.remove(row)
+                rows[:] = [r for r in rows if r[3] is not row]
+                on_field(None)
+
+            remove.on_click(on_remove)
+            rows_box.append(row)
+
+        def load_rows(f: fm.Formulation) -> None:
+            state["loading"] = True
+            try:
+                rows.clear()
+                rows_box.clear()
+                for c in f.components:
+                    add_row(c)
+                if not f.components:
+                    for c in (fm.Component(role=fm.CAM), fm.Component(role=fm.ADDITIVE)):
+                        add_row(c)
+            finally:
+                state["loading"] = False
 
         def render_hint() -> None:
             o, b = state["own"], state["batch"]
-            f = o if not o.is_empty else b
+            f = shown()
             if not o.is_empty:
                 line = f"<b>Override</b> for this experiment: {html.escape(o.label())}"
             elif not b.is_empty:
                 line = f"<b>Inherited</b> from batch “{html.escape(batch_name)}”: {html.escape(b.label())}"
             else:
-                line = "<b>Not stated.</b> wt% of the composite: CAM (= active mass), conductive additive, solid electrolyte."
+                line = "<b>Not stated.</b> wt% of the composite; the CAM-role components together are the active mass used for 1C."
+            if f.template:
+                line += f"<br>Template: {html.escape(f.template)}"
+            if not f.is_empty and not f.confirmed:
+                why = f" ({html.escape(f.source)})" if f.source else ""
+                line += f"<br><span style='color:#854d0e'>⚠ Suggestion{why}, not confirmed.</span>"
             probs = f.problems()
             if probs:
                 line += "<br><span style='color:#854d0e'>Check: " + html.escape("; ".join(probs)) + "</span>"
@@ -1848,17 +1903,7 @@ class MetadataEditor(param.Parameterized):
                 line += "<br><span style='color:#854d0e'>" + html.escape(fm.mismatch_message(a, c, f, chk)) + "</span>"
             hint.object = f"<div class='kabal-field-subtext'>{line}</div>"
             clear_btn.visible = not o.is_empty and not b.is_empty
-
-        def on_field(_e: Any) -> None:
-            if state["loading"]:
-                return
-            f = current()
-            self.catalog.set_experiment_formulation(exp_id, f)
-            state["own"] = f
-            render_hint()
-            self._show_toast()
-            if self.on_change_callback:
-                self.on_change_callback()
+            confirm_btn.visible = not f.is_empty and not f.confirmed
 
         def on_batch(_e: Any) -> None:
             f = current()
@@ -1866,38 +1911,74 @@ class MetadataEditor(param.Parameterized):
             self.catalog.set_experiment_formulation(exp_id, fm.Formulation())  # this experiment now follows its batch
             state["own"], state["batch"] = fm.Formulation(), f
             render_hint()
-            self._show_toast("Formulation set for the batch")
-            if self.on_change_callback:
-                self.on_change_callback()
+            notify("Formulation set for the batch")
 
         def on_clear(_e: Any) -> None:
             self.catalog.set_experiment_formulation(exp_id, fm.Formulation())
             state["own"] = fm.Formulation()
-            b = state["batch"]
-            state["loading"] = True
-            try:
-                cam_in.value, add_name.value, add_in.value = b.cam_pct, b.additive_name, b.additive_pct
-                se_name.value, se_in.value = b.electrolyte_name, b.electrolyte_pct
-            finally:
-                state["loading"] = False
+            load_rows(state["batch"])
             render_hint()
-            self._show_toast()
-            if self.on_change_callback:
-                self.on_change_callback()
+            notify()
 
-        for w in (cam_in, add_in, se_in, add_name, se_name):
-            w.param.watch(on_field, "value")
+        def on_apply(to_batch: bool) -> None:
+            name = tmpl_select.value
+            if not name or name == "—":
+                self._show_toast("Choose a template first")
+                return
+            if to_batch:
+                f = self.catalog.apply_formulation_template(name, batch=batch_name)
+                self.catalog.set_experiment_formulation(exp_id, fm.Formulation())
+                state["own"], state["batch"] = fm.Formulation(), f
+            else:
+                state["own"] = self.catalog.apply_formulation_template(name, experiment_id=exp_id)
+            load_rows(shown())
+            render_hint()
+            notify(f"Template “{name}” applied")
+
+        def on_save_template(_e: Any) -> None:
+            name = " ".join((tmpl_name.value or "").split())
+            try:
+                self.catalog.save_formulation_template(name, current())
+            except ValueError as err:
+                self._show_toast(str(err))
+                return
+            tmpl_select.options = ["—", *self.catalog.formulation_templates()]
+            tmpl_select.value = name
+            tmpl_name.value = ""
+            self._show_toast(f"Template “{name}” saved")
+
+        def on_confirm(_e: Any) -> None:
+            self.catalog.confirm_experiment_formulation(exp_id)
+            state["own"] = fm.from_json((self.catalog.get_experiment(exp_id) or {}).get("formulation_json"))
+            state["batch"] = self.catalog.batch_formulation(batch_name)
+            render_hint()
+            notify("Formulation confirmed ✓")
+
+        def on_add(_e: Any) -> None:
+            add_row()
+            on_field(None)
+
+        add_btn.on_click(on_add)
         batch_btn.on_click(on_batch)
         clear_btn.on_click(on_clear)
+        apply_exp_btn.on_click(lambda _e: on_apply(False))
+        apply_batch_btn.on_click(lambda _e: on_apply(True))
+        save_tmpl_btn.on_click(on_save_template)
+        confirm_btn.on_click(on_confirm)
+        load_rows(shown())
         render_hint()
         return pn.Column(
             pn.pane.HTML("<div class='kabal-field-label'>Electrode formulation (wt%)</div>", margin=(0, 0, 2, 0)),
-            pn.Row(cam_in, sizing_mode="stretch_width", css_classes=["kabal-formulation-row"]),
-            pn.Row(add_name, add_in, sizing_mode="stretch_width"),
-            pn.Row(se_name, se_in, sizing_mode="stretch_width"),
+            tmpl_select,
+            apply_exp_btn,
+            apply_batch_btn,
+            rows_box,
+            add_btn,
             hint,
+            confirm_btn,
             batch_btn,
             clear_btn,
+            pn.Row(tmpl_name, save_tmpl_btn, margin=0, sizing_mode="stretch_width"),
             css_classes=["kabal-field-container", "kabal-field-normal", "kabal-formulation"],
             sizing_mode="stretch_width",
         )

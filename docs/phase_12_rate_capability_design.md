@@ -274,6 +274,37 @@ c. Schema: v14 is now the formulation. The rate settings of 12e (overrides, form
 7. Rate capability card ☆ / Dashboard, the PlotSpec v3 version bump, Library split of an assembled series.
 8. (12f) Maccor multi-step with a real file.
 
+## 20. Universal formulation: components with roles, templates (still v14, 2026-11-05)
+
+The three fixed fields of section 19 (CAM %, one additive, one solid electrolyte) tied the formulation to a sulfide composite. It is
+now a **list of components**, each with a name, a role and a wt%:
+
+| Item | Where |
+|---|---|
+| Roles: `CAM`, `conductive additive`, `binder`, `solid electrolyte`, `other`. Any number of components and roles (liquid cell `CAM (LFP) 90 % · carbon black 5 % · PVDF 5 %`, two additives, two CAMs). | `core/formulation.py` (`Component`, `Formulation.of`, `ROLES`) |
+| The percentages must add up to 100 % (± 0.5): otherwise an amber warning in the editor and the header (`kabal-formulation-problem`). No CAM component, or a component without %, is also a warning. | `Formulation.problems` |
+| **CAM mass for 1C = the sum of every CAM-role component**: `cam_fraction = Σ CAM % / 100` derives composite ↔ CAM masses and the 2 % mismatch flag. The stored active mass stays the only mass used in calculations. | `Formulation.cam_fraction`, `check_masses` |
+| **Templates** (project-level, `app_meta.formulation_templates`, no schema change): save the current components under a name, apply to this experiment or to its batch. A batch or experiment remembers the template name (header tooltip, editor hint); deleting a template leaves what was applied. | `catalog.formulation_templates` / `save_formulation_template` / `delete_formulation_template` / `apply_formulation_template` |
+| **Amber until confirmed**: a formulation Kabal applies for you is stored `confirmed: false` (header line amber, `kabal-formulation-unconfirmed`; editor *Confirm formulation*). Typing or applying a template yourself is confirmed. | `catalog.confirm_batch_formulation` / `confirm_experiment_formulation` |
+| Editor: template selector (*Apply to this experiment* / *Apply to batch*), one row per component (name · role · wt% · ×), *+ Component*, *Save as template*. | `ui/metadata_editor._build_formulation_section` |
+| **Migration within v14**: the stored JSON is `{"components": [{"name", "role", "pct"}], "template", "confirmed"}`. Rows written by the first v14 build (`cam_pct`, `additive_*`, `electrolyte_*`) are read as components and rewritten on every writable open (lossless, idempotent; no backup since the schema version does not change). | `formulation.from_dict` / `is_legacy`, `storage/schema.normalise_formulation_json`, `ProjectDatabase.open` |
+
+**Your projects** (read through Kabal after writing; each backed up first as `*.pre-formulation-template_20261105.bak.batdb`; both
+were still v13, so opening them also migrated them to v14 with Kabal's own `*.v13_20261105_*.bak.batdb`): template
+`V2S3 composite 30/10/60` = `CAM (V2S3-based) 30 % · CNF 10 % · LPSCl 60 %` created in each, applied at batch level, unconfirmed.
+
+| Project | Batch | Experiment | Active mass (CAM) | Derived composite (not stored) |
+|---|---|---|---|---|
+| bat2 | B21 | EXP-0005 T01 | 2.46 mg | 8.20 mg |
+| bat2 | B21 | EXP-0006 (no cell) | — | — |
+| bat2 | B22 | EXP-0003 ZQ6 | 3.39 mg | 11.30 mg |
+| bat2 | B22 | EXP-0001 MP1 | — | — |
+| bat2 | B23 | EXP-0002 ZQ5 | — | — |
+| bat2 | B11 | EXP-0004 RC02 | 4.00 mg | 13.33 mg |
+| BAT5 | B11 | EXP-0001 RC02 | 4.00 mg | 13.33 mg |
+
+No composite mass is stored in either project, so no mismatch check applies yet. BAT5 EXP-0002…0007 have no batch and no formulation.
+
 ---
 
 ## 0. Read first: what was and was not verified
