@@ -2743,7 +2743,7 @@ class KabalApp:
                                 console.warn('Import currently running, cannot reload.');
                                 return;
                             }
-                            window.location.reload();
+                            if (window.kabalReload) { window.kabalReload(); } else { window.location.reload(); }
                         });
                     }
                 }

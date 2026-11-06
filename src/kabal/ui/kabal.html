@@ -25,6 +25,25 @@
   }
 </style>
 <script>
+  /* Closing the Kabal window (the X, Alt+F4, Ctrl+W) asks first: the browser's own generic "Leave site?" dialog (the text of a
+     beforeunload prompt cannot be customised; browsers only show it after the page has been clicked or typed into). A reload the app
+     asks for itself (the Reload button of the "Not connected" banner, the Reconnect button after an idle disconnect) must not ask:
+     those call window.kabalReload(), which lifts the prompt for that one reload. */
+  (function () {
+    window.kabalAllowUnload = false;
+    window.addEventListener('beforeunload', function (e) {
+      if (window.kabalAllowUnload) return undefined;
+      e.preventDefault();
+      e.returnValue = '';  /* Chrome / Edge need a non-undefined returnValue to show the dialog */
+      return '';
+    });
+    window.kabalReload = function () {
+      window.kabalAllowUnload = true;
+      window.location.reload();
+    };
+  })();
+</script>
+<script>
   /* A page whose websocket never opens used to show nothing at all (review round 4): every click went nowhere. This runs before
      Panel connects: it notes when a websocket opens and, if none has 5 s after load, shows "Not connected to Kabal: reload the page".
      A subclass, not a wrapper function, so WebSocket.OPEN and the other static constants Bokeh reads stay intact. */
@@ -54,7 +73,7 @@
         b.innerHTML = '<span><strong>Not connected to Kabal: reload the page.</strong> Your data is saved.</span>' +
                       '<button type="button" id="kabal-noconnect-reload">Reload</button>';
         document.body.appendChild(b);
-        document.getElementById('kabal-noconnect-reload').addEventListener('click', function () { window.location.reload(); });
+        document.getElementById('kabal-noconnect-reload').addEventListener('click', function () { window.kabalReload(); });
       }
       b.style.display = 'flex';
       if (window.console) console.warn('Kabal: no websocket connection 5 s after the page loaded');
@@ -111,6 +130,9 @@
     <div class="kabal-busy-content">
       <div class="kabal-busy-spinner"></div>
       <div id="kabal-busy-label" class="kabal-busy-label">Loading…</div>
+      <div id="kabal-busy-bar" class="kabal-busy-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+        <div id="kabal-busy-bar-fill" class="kabal-busy-bar-fill"></div>
+      </div>
       <button id="kabal-busy-cancel" class="kabal-busy-cancel" type="button">Cancel</button>
     </div>
   </div>
@@ -130,9 +152,6 @@
       {{ super() }}
       {% endblock %}
       {% for doc in docs %}
-      <div id="kabal-busy-bar" class="kabal-busy-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
-        <div id="kabal-busy-bar-fill" class="kabal-busy-bar-fill"></div>
-      </div>
       {% for root in doc.roots %}
       {% if "main" not in root.tags and "header" not in root.tags and "modal" not in root.tags %}
       {{ embed(root) }}
