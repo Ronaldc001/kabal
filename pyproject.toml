@@ -43,9 +43,10 @@ exclude = ["tests/scratch_*.py", "tests/verify_*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m \"not visual\""
+addopts = "-m \"not visual and not desktop\""
 timeout = 60
 timeout_method = "thread"
 markers = [
     "visual: Playwright browser-based UI smoke tests",
+    "desktop: real native windows and focus checks (Windows), run with -m desktop",
 ]

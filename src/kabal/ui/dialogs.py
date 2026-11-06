@@ -18,6 +18,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from kabal.win_focus import bring_to_foreground, dialog_owner, window_title
+
 logger = logging.getLogger(__name__)
 
 
@@ -32,7 +34,7 @@ import sys
 
 
 def bring_to_front(root, owner):
-    # Windows: make the (hidden) dialog root owned by the browser window that had the focus when the user clicked, topmost, and
+    # Windows: make the (hidden) dialog root owned by the Kabal window (found by its title, else the window that had the focus), topmost, and
     # take the foreground (AttachThreadInput lets a background process do that), so the dialog cannot open behind the Kabal window.
     if sys.platform != "win32":
         root.lift()
@@ -60,8 +62,23 @@ def bring_to_front(root, owner):
     root.focus_force()
 
 
+def restore_owner(owner):
+    # OK or Cancel: hand the foreground back to the Kabal window while this process still has it (before the hidden root goes);
+    # otherwise Windows activates whatever window was in front before the dialog and Kabal drops behind another program.
+    if not owner or sys.platform != "win32":
+        return None
+    try:
+        from kabal.win_focus import bring_to_foreground
+
+        return bool(bring_to_foreground(owner))
+    except Exception as exc:  # never fatal: the chosen path is still returned
+        sys.stderr.write(f"restore_owner failed: {exc}\\n")
+        return False
+
+
 def main():
     root = None
+    payload = None
     try:
         # Enforce UTF-8 for stdin/stdout on Windows
         if sys.platform == "win32":
@@ -97,9 +114,11 @@ def main():
         else:
             res = None
 
-        sys.stdout.write(json.dumps({"status": "ok", "result": res}))
+        restored = restore_owner(payload.get("owner"))
+        sys.stdout.write(json.dumps({"status": "ok", "result": res, "focus_restored": restored}))
         sys.stdout.flush()
     except Exception as exc:
+        restore_owner(payload.get("owner") if payload else None)
         sys.stderr.write(f"Dialog error: {exc}")
         sys.stderr.flush()
         sys.exit(1)
@@ -126,19 +145,6 @@ _DIALOG_LOCK = threading.Lock()
 def dialog_is_open() -> bool:
     """True while a native file dialog is open."""
     return _DIALOG_LOCK.locked()
-
-
-def _foreground_window() -> int | None:
-    """Handle of the window that has the focus now (the browser showing Kabal, when the user just clicked), Windows only."""
-    if sys.platform != "win32":
-        return None
-    try:
-        import ctypes
-
-        return int(ctypes.windll.user32.GetForegroundWindow()) or None
-    except Exception:
-        logger.debug("GetForegroundWindow failed", exc_info=True)
-        return None
 
 
 def is_codespaces() -> bool:
@@ -183,8 +189,10 @@ def _run_tkinter_dialog_subprocess(dialog_type: str, kwargs: dict) -> Any:
         logger.warning("Dialog '%s' refused: %s", dialog_type, msg)
         raise DialogBusyError(msg)
     try:
-        owner = _foreground_window()
-        logger.info("Dialog subprocess started for dialog_type='%s', kwargs=%s, owner=%s", dialog_type, kwargs, owner)
+        owner = dialog_owner()
+        logger.info(
+            "Dialog subprocess started for dialog_type='%s', kwargs=%s, owner=%s (%r)", dialog_type, kwargs, owner, window_title(owner)
+        )
         try:
             payload = json.dumps({"type": dialog_type, "kwargs": kwargs, "owner": owner})
             proc = subprocess.run(
@@ -228,8 +236,14 @@ def _run_tkinter_dialog_subprocess(dialog_type: str, kwargs: dict) -> Any:
     logger.info("Dialog JSON parsed: %r", decoded)
     if isinstance(decoded, dict):
         res = decoded.get("result")
+        restored = decoded.get("focus_restored")
     else:
         res = decoded
+        restored = None
+    if owner and restored is False:
+        # the dialog process could not hand the focus back: try once from here (Windows may refuse; logged, never fatal)
+        ok = bring_to_foreground(owner)
+        logger.warning("Dialog could not restore the Kabal window to the front; retry from the app process: %s", ok)
 
     # Handle user cancellation: empty string or empty list from tkinter means cancel
     if res is None or res == "" or res == []:
