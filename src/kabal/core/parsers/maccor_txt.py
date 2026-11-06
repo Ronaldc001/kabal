@@ -424,7 +424,6 @@ def parse_maccor_txt(
         file_hash=compute_file_sha256(path),
         mass_type="active",
         composite_mass_g=None,
-        active_fraction=1.0,
         active_mass_g=active_mass_g,
         mass_source=mass_source,
         mass_confirmed=mass_confirmed,

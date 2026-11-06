@@ -200,7 +200,6 @@ def parse_biologic_mpt(
     # Per Simplification Rule:
     # Active mass is taken ONLY from dedicated instrument fields. Comments/filenames are never interpreted.
     composite_mass_g = None
-    active_fraction = 1.0
     mass_type = "active"
 
     # User override takes precedence
@@ -360,7 +359,6 @@ def parse_biologic_mpt(
         file_hash=compute_file_sha256(path),
         mass_type=mass_type,
         composite_mass_g=composite_mass_g,
-        active_fraction=active_fraction,
         active_mass_g=active_mass_g,
         mass_source=mass_source,
         mass_confirmed=mass_confirmed,

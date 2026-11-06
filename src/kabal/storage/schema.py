@@ -11,12 +11,15 @@ Per PRD Section 8.1 and Section 8.2:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
 import duckdb
 
-CURRENT_SCHEMA_VERSION = 14
+logger = logging.getLogger(__name__)
+
+CURRENT_SCHEMA_VERSION = 15
 
 
 class DatabaseVersionError(Exception):
@@ -222,7 +225,6 @@ SCHEMA_TABLE_STATEMENTS = [
         name VARCHAR NOT NULL,
         cell_role VARCHAR DEFAULT 'active',
         composite_mass_g DOUBLE,
-        active_fraction DOUBLE DEFAULT 1.0,
         area_cm2 DOUBLE,
         tags VARCHAR,
         notes VARCHAR,
@@ -248,6 +250,7 @@ SCHEMA_TABLE_STATEMENTS = [
         composition_confirmed BOOLEAN DEFAULT FALSE,
         filename_c_rate DOUBLE,
         formulation_json VARCHAR DEFAULT '',
+        rate_settings_json VARCHAR DEFAULT '',
         description VARCHAR DEFAULT '',
         channel VARCHAR,
         start_date VARCHAR,
@@ -266,7 +269,6 @@ SCHEMA_TABLE_STATEMENTS = [
         composite_mass_g DOUBLE,
         composite_mass_source VARCHAR DEFAULT 'none',
         composite_mass_confirmed BOOLEAN DEFAULT FALSE,
-        active_fraction DOUBLE DEFAULT 1.0,
         area_cm2 DOUBLE,
         area_source VARCHAR DEFAULT 'none',
         area_confirmed BOOLEAN DEFAULT FALSE,
@@ -1137,6 +1139,75 @@ def normalise_formulation_json(con: duckdb.DuckDBPyConnection) -> int:
                 con.execute(f"UPDATE {table} SET formulation_json = ? WHERE {key} = ?", [fm.from_dict(d).to_json(), row_id])
                 n += 1
     return n
+
+
+#: app_meta key that keeps every old ``active_fraction`` value the v15 migration met (nothing is lost, even when not migrated)
+ACTIVE_FRACTION_ARCHIVE_KEY = "migrated_active_fraction_v15"
+
+
+@register_migration(from_version=14)
+def migrate_v14_to_v15(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v14 to v15 (Phase 12e).
+
+    1. The old per-experiment *Active fraction* (``experiments.active_fraction``, mass fraction of active material, default 1.0)
+       overlapped with the CAM share of the electrode formulation and is removed. A value other than 1.0 becomes the experiment's own
+       formulation ``CAM <f×100> % · rest (old active fraction) <100 − f×100> %``, unconfirmed (amber), unless the formulation the
+       experiment already uses (own or batch) has the same CAM share (± 0.05 points) or the experiment has its own formulation (kept;
+       never overwritten). ``samples.active_fraction`` (legacy, not shown) is dropped too. Every value other than 1.0 is archived in
+       ``app_meta[ACTIVE_FRACTION_ARCHIVE_KEY]`` with what was done to it.
+    2. ``experiments.rate_settings_json``: per-experiment rate-capability settings (formation confirmation, excluded cycles).
+    """
+    import json
+
+    from kabal.core import formulation as fm
+
+    def columns(table: str) -> set[str]:
+        return {r[0] for r in con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = ?", [table]).fetchall()}  # fmt: skip
+
+    archive: dict[str, dict[str, object]] = {}
+    if "active_fraction" in columns("experiments"):
+        batch_forms = {str(b): str(j or "") for b, j in con.execute("SELECT batch_id, formulation_json FROM batches").fetchall()}
+        rows = con.execute(
+            "SELECT experiment_id, active_fraction, coalesce(formulation_json, ''), batch FROM experiments "
+            "WHERE active_fraction IS NOT NULL AND abs(active_fraction - 1.0) > 1e-12"
+        ).fetchall()
+        for exp_id, frac, own_json, batch in rows:
+            frac = float(frac)
+            own = fm.from_json(own_json)
+            used, _inh = fm.effective(own_json, batch_forms.get(str(batch or ""), ""))
+            if not (0.0 < frac < 1.0):
+                action = "dropped: outside 0–1"
+            elif used.cam_fraction is not None and abs(used.cam_fraction - frac) <= 5e-4:
+                action = "dropped: the formulation already has this CAM share"
+            elif not own.is_empty:
+                action = "dropped: the experiment has its own formulation (kept unchanged)"
+            else:
+                cam = round(frac * 100.0, 6)
+                new = fm.Formulation.of(
+                    [("", fm.CAM, cam), ("rest (old active fraction)", fm.OTHER, round(100.0 - cam, 6))],
+                    confirmed=False,
+                    source="from the old Active fraction field",
+                )
+                con.execute("UPDATE experiments SET formulation_json = ? WHERE experiment_id = ?", [new.to_json(), exp_id])
+                action = "migrated: CAM component"
+            archive[str(exp_id)] = {"active_fraction": frac, "action": action}
+        con.execute("DROP INDEX IF EXISTS idx_experiments_notebook_id;")  # DuckDB cannot drop a column of an indexed table
+        con.execute("ALTER TABLE experiments DROP COLUMN active_fraction")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_experiments_notebook_id ON experiments(notebook_id);")
+    if "active_fraction" in columns("samples"):
+        for sid, frac in con.execute(
+            "SELECT sample_id, active_fraction FROM samples WHERE active_fraction IS NOT NULL AND abs(active_fraction - 1.0) > 1e-12"
+        ).fetchall():
+            archive[f"sample:{sid}"] = {"active_fraction": float(frac), "action": "dropped: legacy sample field"}
+        con.execute("ALTER TABLE samples DROP COLUMN active_fraction")
+    if archive:
+        con.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [ACTIVE_FRACTION_ARCHIVE_KEY, json.dumps(archive)]
+        )
+        logger.info("v15: old active fractions handled: %s", archive)
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS rate_settings_json VARCHAR DEFAULT ''")
+    con.execute("CHECKPOINT;")
 
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:

@@ -60,7 +60,7 @@ def test_maccor_sample_parsing_and_metadata():
     assert meta.nominal_capacity_mAh is None
     # Explicitly confirm comment "CAM 2mg" was stored verbatim and NOT interpreted as active mass
     assert "CAM 2mg" in meta.header_extra.get("comment", "")
-    assert meta.active_fraction == 1.0
+    assert not hasattr(meta, "active_fraction")
 
     # Verbatim header_extra
     assert meta.header_extra.get("comment") == "TiS2 only CAM 2mg"

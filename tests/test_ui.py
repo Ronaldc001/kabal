@@ -698,7 +698,7 @@ def test_all_metadata_fields_autosave_and_persist(tmp_path: Path):
     role_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Cell Role")
     mass_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Active Mass (mg)")
     comp_mass_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Composite Mass (mg)")
-    act_frac_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Active Fraction")
+    assert not any(getattr(w, "name", "") == "Active Fraction" for w in panel_widgets)  # removed in v15 (formulation CAM %)
     area_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Electrode Area (cm²)")
     theo_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Theoretical Capacity (mAh/g)")
     nom_w = next(w for w in panel_widgets if getattr(w, "name", "") == "Nominal Capacity (mAh)")
@@ -712,7 +712,6 @@ def test_all_metadata_fields_autosave_and_persist(tmp_path: Path):
     role_w.value = "control"
     mass_w.value = 5.250
     comp_mass_w.value = 6.000
-    act_frac_w.value = 0.875
     area_w.value = 1.15
     theo_w.value = 167.5
     nom_w.value = 2.5
@@ -733,7 +732,7 @@ def test_all_metadata_fields_autosave_and_persist(tmp_path: Path):
     assert exp["active_mass_g"] == pytest.approx(0.005250)
     assert exp["active_mass_confirmed"] is True
     assert exp["composite_mass_g"] == pytest.approx(0.006000)
-    assert exp["active_fraction"] == pytest.approx(0.875)
+    assert "active_fraction" not in exp
     assert exp["area_cm2"] == pytest.approx(1.15)
     assert exp["theoretical_capacity_mAh_g"] == pytest.approx(167.5)
     assert exp["nominal_capacity_mAh"] == pytest.approx(2.5)
@@ -776,7 +775,7 @@ def test_metadata_tab_is_first_tab_and_contains_required_fields(tmp_path: Path):
     assert "Cell Role" in widget_names
     assert "Active Mass (mg)" in widget_names
     assert "Composite Mass (mg)" in widget_names
-    assert "Active Fraction" in widget_names
+    assert "Active Fraction" not in widget_names  # removed in v15: the CAM share is in the formulation
     assert "Electrode Area (cm²)" in widget_names
     assert "Theoretical Capacity (mAh/g)" in widget_names
     assert "Nominal Capacity (mAh)" in widget_names

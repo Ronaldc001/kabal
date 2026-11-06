@@ -45,7 +45,7 @@ def test_biologic_mpt_03_metadata_and_parsing():
     assert meta.mass_type == "active"
     assert pytest.approx(0.004928, rel=1e-5) == meta.active_mass_g
     assert meta.composite_mass_g is None
-    assert meta.active_fraction == 1.0
+    assert not hasattr(meta, "active_fraction")  # removed in v15: the CAM share lives in the formulation
     assert "COMPOSITE MASS 5,76mg" in meta.header_extra.get("comment", "")
     assert meta.header_extra.get("filename") == fpath.name
     assert pytest.approx(3.699, rel=1e-5) == meta.nominal_capacity_mAh
@@ -175,7 +175,6 @@ def test_generate_validation_reports(tmp_path: Path):
             f"- **Composite Mass:** {meta.composite_mass_g * 1e3:.3f} mg"
             if meta.composite_mass_g
             else "- **Composite Mass:** N/A",
-            f"- **Active Fraction:** {meta.active_fraction * 100:.2f} %",
             f"- **Nominal Battery Capacity (Header):** {meta.nominal_capacity_mAh:.3f} mAh"
             if meta.nominal_capacity_mAh
             else "- **Nominal Capacity:** N/A",

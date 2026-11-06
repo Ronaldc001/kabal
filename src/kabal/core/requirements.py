@@ -385,6 +385,8 @@ def get_field_status(
         if source == "conflict":
             val_str = f" ({val * 1000.0:.3f} mg)" if val is not None else ""
             return "AMBER", f"Conflict among member files{val_str}, unconfirmed"
+        if source == "formulation" and val is not None and val > 0:
+            return "AMBER", f"Derived from composite mass × CAM % of the formulation ({val * 1000.0:.3f} mg), unconfirmed"
         if (source == "file" or not confirmed) and val is not None and val > 0:
             return "AMBER", f"From file header ({val * 1000.0:.3f} mg), unconfirmed"
         if val is None or val <= 0:

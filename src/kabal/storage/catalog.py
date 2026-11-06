@@ -347,7 +347,6 @@ class CatalogManager:
         name: str,
         cell_role: str = "active",
         composite_mass_g: float | None = None,
-        active_fraction: float = 1.0,
         area_cm2: float | None = None,
         tags: list[str] | None = None,
         notes: str = "",
@@ -361,16 +360,15 @@ class CatalogManager:
         self.con.execute(
             """
             INSERT INTO samples (
-                sample_id, name, cell_role, composite_mass_g, active_fraction,
+                sample_id, name, cell_role, composite_mass_g,
                 area_cm2, tags, notes, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 sid,
                 name,
                 cell_role,
                 composite_mass_g,
-                active_fraction,
                 area_cm2,
                 tags_json,
                 notes,
@@ -520,6 +518,8 @@ class CatalogManager:
         if self.get_batch(batch) is None:
             self.create_batch(batch, batch_id=batch)
         self.update_batch(batch, formulation_json=formulation.to_json())
+        for (eid,) in self.con.execute("SELECT experiment_id FROM experiments WHERE batch = ?", [batch]).fetchall():
+            self.recompute_experiment_c_rates(eid)  # a CAM mass derived from the batch formulation changes 1C
 
     def set_experiment_formulation(self, experiment_id: str, formulation: Any) -> None:
         """Override the batch formulation for one experiment (an empty ``Formulation`` returns it to the batch default)."""
@@ -796,7 +796,6 @@ class CatalogManager:
         composite_mass_g: float | None = None,
         composite_mass_source: str = "none",
         composite_mass_confirmed: bool = False,
-        active_fraction: float = 1.0,
         area_cm2: float | None = None,
         area_source: str = "none",
         area_confirmed: bool = False,
@@ -843,7 +842,7 @@ class CatalogManager:
                 active_mass_g, active_mass_source, active_mass_confirmed,
                 characteristic_mass_g, characteristic_mass_source, characteristic_mass_confirmed,
                 composite_mass_g, composite_mass_source, composite_mass_confirmed,
-                active_fraction, area_cm2, area_source, area_confirmed,
+                area_cm2, area_source, area_confirmed,
                 theoretical_capacity_mAh_g, theoretical_capacity_source, theoretical_capacity_confirmed,
                 nominal_capacity_mAh, nominal_capacity_source, nominal_capacity_confirmed,
                 cell_role, cell_role_confirmed,
@@ -851,7 +850,7 @@ class CatalogManager:
                 conflict_warnings_json,
                 created_at, updated_at,
                 composition, composition_source, composition_confirmed, filename_c_rate
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 exp_id,
@@ -882,7 +881,6 @@ class CatalogManager:
                 composite_mass_g,
                 composite_mass_source,
                 composite_mass_confirmed,
-                active_fraction,
                 area_cm2,
                 area_source,
                 area_confirmed,
@@ -926,6 +924,8 @@ class CatalogManager:
         inherited = "" if own else self.batch_reference_electrode(exp.get("batch"))
         exp["effective_reference_electrode"] = own or inherited
         exp["reference_electrode_inherited"] = bool(inherited)
+        # the formulation first: a CAM mass derived from it is the amber active mass that 1C and the specific values then use
+        self._apply_formulation(exp)
         # one source of truth for the theoretical capacity (utilization, C-rates, warnings, the editor): typed value > dictionary
         try:
             basis = self.one_c_basis(exp)
@@ -936,11 +936,27 @@ class CatalogManager:
         exp["effective_theoretical_capacity_source"] = basis.source if basis else "none"
         exp["effective_theoretical_capacity_basis"] = basis.basis if basis else ""
         exp["effective_theoretical_capacity_detail"] = basis.detail if basis else ""
-        # the electrode formulation (own, else the batch default) and the masses it implies (display only, never stored)
+        return exp
+
+    #: ``active_mass_source`` of a CAM mass derived from the composite mass × the formulation's CAM fraction (never stored)
+    DERIVED_MASS_SOURCE = "formulation"
+
+    def _apply_formulation(self, exp: dict[str, Any], batch_json: str | None = None) -> dict[str, Any]:
+        """Add the electrode formulation (own, else the batch default) and the masses it implies to an experiment dict, in place.
+
+        A stored active mass always wins. Without one, the CAM mass derived from the stored composite mass × the CAM fraction becomes
+        the experiment's active mass as an amber value (``active_mass_source = "formulation"``, unconfirmed), used by 1C and every
+        specific value like a mass read from a file, until the user types or confirms one. It is never written to the database
+        (``active_mass_stored_g`` keeps what is stored)."""
         from kabal.core import formulation as fm
 
-        form, inherited = fm.effective(exp.get("formulation_json"), self._batch_formulation_json(exp.get("batch")))
+        if "active_mass_stored_g" in exp:  # applied already (list → get)
+            return exp
+        if batch_json is None:
+            batch_json = self._batch_formulation_json(exp.get("batch"))
+        form, inherited = fm.effective(exp.get("formulation_json"), batch_json)
         check = fm.check_masses(exp.get("active_mass_g"), exp.get("composite_mass_g"), form)
+        exp["active_mass_stored_g"] = exp.get("active_mass_g")
         exp["effective_formulation"] = form.to_dict()  # plain values: experiment dicts are copied and serialised elsewhere
         exp["formulation_inherited"] = inherited
         exp["formulation_label"] = form.label()
@@ -948,7 +964,15 @@ class CatalogManager:
         exp["formulation_confirmed"] = form.confirmed or form.is_empty
         exp["formulation_problems"] = form.problems()
         exp["formulation_mass_check"] = asdict(check)
+        if check.derived_active_g is not None and not exp.get("active_mass_g"):
+            exp["active_mass_g"] = check.derived_active_g
+            exp["active_mass_source"] = self.DERIVED_MASS_SOURCE
+            exp["active_mass_confirmed"] = False
         return exp
+
+    def _batch_formulation_map(self) -> dict[str, str]:
+        """``{batch_id: formulation_json}`` of every batch (one query for a list of experiments)."""
+        return {str(b): str(j or "") for b, j in self.con.execute("SELECT batch_id, formulation_json FROM batches").fetchall()}
 
     def _batch_formulation_json(self, batch: str | None) -> str:
         if not batch:
@@ -991,6 +1015,7 @@ class CatalogManager:
             params.append(notebook_id)
         query += " ORDER BY experiment_id ASC"
 
+        batch_forms = self._batch_formulation_map()  # before the main query: a second query on the connection resets its cursor
         cursor = self.con.execute(query, params)
         cols = [c[0] for c in cursor.description]
         results = []
@@ -1001,6 +1026,7 @@ class CatalogManager:
             else:
                 exp["conflict_warnings"] = []
             exp["members"] = self.get_experiment_members(exp["experiment_id"])
+            self._apply_formulation(exp, batch_forms.get(exp.get("batch") or "", ""))
             results.append(exp)
         return results
 
@@ -1046,8 +1072,9 @@ class CatalogManager:
         # Requirement 4: Recompute stored c_rate values when active mass or capacities change
         if any(
             k in kwargs
-            for k in ["active_mass_g", "theoretical_capacity_mAh_g", "theoretical_capacity_source", "nominal_capacity_mAh", "composition"]
-        ):  # 1C = theoretical capacity (typed, else the composition's) × mass (Phase 12b)
+            for k in ["active_mass_g", "theoretical_capacity_mAh_g", "theoretical_capacity_source", "nominal_capacity_mAh", "composition",
+                      "composite_mass_g", "formulation_json"]
+        ):  # 1C = theoretical capacity (typed, else the composition's) × mass (Phase 12b; the mass may come from the formulation)
             self.recompute_experiment_c_rates(experiment_id)
 
         exp = self.get_experiment(experiment_id)
@@ -1477,6 +1504,7 @@ class CatalogManager:
         if exp_row:
             cols = [c[0] for c in self.con.description]
             exp = dict(zip(cols, exp_row, strict=False))
+            self._apply_formulation(exp)  # the derived (amber) CAM mass, as in get_experiment
 
         return DatasetMetadata(
             dataset_id=row["dataset_id"],
@@ -1490,7 +1518,6 @@ class CatalogManager:
             import_date=row.get("created_at") or "",
             mass_type="active",
             composite_mass_g=exp.get("composite_mass_g"),
-            active_fraction=exp.get("active_fraction") if exp.get("active_fraction") is not None else 1.0,
             active_mass_g=exp.get("active_mass_g"),
             mass_source=exp.get("active_mass_source") or "none",
             mass_confirmed=bool(exp.get("active_mass_confirmed")),
@@ -1617,7 +1644,6 @@ class CatalogManager:
             "composite_mass_g": "composite_mass_g",
             "composite_mass_confirmed": "composite_mass_confirmed",
             "composite_mass_source": "composite_mass_source",
-            "active_fraction": "active_fraction",
             "area_cm2": "area_cm2",
             "area_confirmed": "area_confirmed",
             "area_source": "area_source",
@@ -2189,12 +2215,14 @@ class CatalogManager:
             params.extend([q_like] * 9)
 
         sql += " ORDER BY experiment_id ASC"
+        batch_forms = self._batch_formulation_map()  # before the main query: a second query on the connection resets its cursor
         cursor = self.con.execute(sql, params)
         cols = [c[0] for c in cursor.description]
         results = []
         for row in cursor.fetchall():
             exp = dict(zip(cols, row, strict=False))
             exp["members"] = self.get_experiment_members(exp["experiment_id"])
+            self._apply_formulation(exp, batch_forms.get(exp.get("batch") or "", ""))
             results.append(exp)
         return results
 

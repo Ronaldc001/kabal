@@ -93,7 +93,7 @@ def test_migration_v13_to_v14_adds_the_columns(tmp_path: Path) -> None:
     con.close()
     db = ProjectDatabase.open(path)
     try:
-        assert CURRENT_SCHEMA_VERSION == 14 and f"migrated to schema v{CURRENT_SCHEMA_VERSION}" in (db.migration_message or "")
+        assert f"migrated to schema v{CURRENT_SCHEMA_VERSION}" in (db.migration_message or "")
         assert len(list(tmp_path.glob("old.v13*.bak.batdb"))) == 1
         exp = CatalogManager(db).get_experiment("EXP-1")
         assert exp["formulation_json"] == "" and exp["formulation_label"] == "" and exp["batch"] == "B21"

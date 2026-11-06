@@ -1305,36 +1305,6 @@ class MetadataEditor(param.Parameterized):
             sizing_mode="stretch_width",
         )
 
-        # 2.3 Active Fraction
-        act_frac_val = exp.get("active_fraction") if exp.get("active_fraction") is not None else 1.0
-        act_frac_input = pn.widgets.FloatInput(
-            name="Active Fraction",
-            value=act_frac_val,
-            placeholder="1.0",
-            step=0.01,
-            start=0.0,
-            end=1.0,
-            sizing_mode="stretch_width",
-        )
-
-        def on_act_frac_change(event: Any) -> None:
-            new_val = float(event.new) if event.new is not None else 1.0
-            self.catalog.update_experiment(exp_id, active_fraction=new_val)
-            self._show_toast()
-            if self.on_change_callback:
-                self.on_change_callback()
-
-        act_frac_input.param.watch(on_act_frac_change, "value")
-        frac_subtext = pn.pane.HTML(
-            "<div class='kabal-field-subtext'>Mass fraction of active material (0.0 to 1.0)</div>"
-        )
-        act_frac_container = pn.Column(
-            act_frac_input,
-            frac_subtext,
-            css_classes=["kabal-field-container", "kabal-field-normal"],
-            sizing_mode="stretch_width",
-        )
-
         # 2.4 Electrode Area (cm²)
         area_val = exp.get("area_cm2")
         area_status, area_desc = get_field_status("area_cm2", exp, self.active_plot_type)
@@ -1522,7 +1492,6 @@ class MetadataEditor(param.Parameterized):
             mass_container,
             comp_container,
             formulation_container,
-            act_frac_container,
             area_container,
             theo_container,
             nom_container,
@@ -1893,12 +1862,12 @@ class MetadataEditor(param.Parameterized):
             if probs:
                 line += "<br><span style='color:#854d0e'>Check: " + html.escape("; ".join(probs)) + "</span>"
             fresh = self.catalog.get_experiment(exp_id) or exp
-            a, c = fresh.get("active_mass_g"), fresh.get("composite_mass_g")
+            a, c = fresh.get("active_mass_stored_g", fresh.get("active_mass_g")), fresh.get("composite_mass_g")
             chk = fm.check_masses(a, c, f)
             if chk.derived_composite_g:
                 line += f"<br>Composite from CAM: {a * 1e3:.3f} mg / {fm._pct(f.cam_pct)} % = <b>{chk.derived_composite_g * 1e3:.2f} mg</b> (derived, not stored)"
             elif chk.derived_active_g:
-                line += f"<br>CAM from composite: {c * 1e3:.3f} mg × {fm._pct(f.cam_pct)} % = <b>{chk.derived_active_g * 1e3:.3f} mg</b> (derived, not stored: type it as the active mass to use it)"
+                line += f"<br>CAM from composite: {c * 1e3:.3f} mg × {fm._pct(f.cam_pct)} % = <b>{chk.derived_active_g * 1e3:.3f} mg</b> (derived, not stored: used as the amber active mass until you type or confirm one)"
             elif chk.disagrees:
                 line += "<br><span style='color:#854d0e'>" + html.escape(fm.mismatch_message(a, c, f, chk)) + "</span>"
             hint.object = f"<div class='kabal-field-subtext'>{line}</div>"

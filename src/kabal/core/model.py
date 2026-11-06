@@ -88,7 +88,6 @@ class DatasetMetadata:
     # Mass & composite properties
     mass_type: str = "active"  # "active" or "composite"
     composite_mass_g: float | None = None
-    active_fraction: float = 1.0  # Fraction of active material in composite (0-1)
     active_mass_g: float | None = None
     mass_source: str = "none"  # file, user, inherited_from_sample, none
     mass_confirmed: bool = False

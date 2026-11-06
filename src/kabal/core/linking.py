@@ -297,7 +297,6 @@ class ExperimentGroup:
     composite_mass_g: float | None = None
     composite_mass_source: str = "none"
     composite_mass_confirmed: bool = False
-    active_fraction: float = 1.0
     area_cm2: float | None = None
     area_source: str = "none"
     area_confirmed: bool = False
@@ -1053,13 +1052,6 @@ def group_datasets_into_experiments(
             fn_comp = {round(v, 12) for v in (_fn(m).get("composite_mass_g") for m in members) if v}
             if len(fn_comp) == 1:
                 comp_mass, comp_src, comp_conf = next(iter(fn_comp)), "filename", False
-        act_frac, _frac_src, _frac_conf = _aggregate_member_field(
-            members,
-            conflict_warnings,
-            lambda md: getattr(md, "active_fraction", None),
-            "Active fraction",
-            default_val=1.0,
-        )
         area, area_src, area_conf = _aggregate_member_field(
             members, conflict_warnings, lambda md: getattr(md, "area_cm2", None), "Electrode area"
         )
@@ -1104,7 +1096,6 @@ def group_datasets_into_experiments(
             composite_mass_g=comp_mass,
             composite_mass_source=comp_src,
             composite_mass_confirmed=comp_conf,
-            active_fraction=act_frac,
             area_cm2=area,
             area_source=area_src,
             area_confirmed=area_conf,

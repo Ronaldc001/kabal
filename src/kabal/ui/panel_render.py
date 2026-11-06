@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 #: Experiment fields whose edit changes computed numbers (the "metadata changed" badge); names and notes do not.
 META_STAMP_FIELDS = (
-    "active_mass_g", "composite_mass_g", "active_fraction", "characteristic_mass_g", "area_cm2",
+    "active_mass_g", "composite_mass_g", "characteristic_mass_g", "area_cm2",
     "theoretical_capacity_mAh_g", "nominal_capacity_mAh", "cell_role", "first_half_cycle", "reference_electrode",
 )  # fmt: skip
 

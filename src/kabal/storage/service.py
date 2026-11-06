@@ -826,7 +826,6 @@ class ImportService:
                                 composite_mass_g=grp.composite_mass_g,
                                 composite_mass_source=grp.composite_mass_source,
                                 composite_mass_confirmed=grp.composite_mass_confirmed,
-                                active_fraction=grp.active_fraction,
                                 area_cm2=grp.area_cm2,
                                 area_source=grp.area_source,
                                 area_confirmed=grp.area_confirmed,

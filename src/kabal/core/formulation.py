@@ -4,8 +4,10 @@ Roles: CAM, conductive additive, binder, solid electrolyte, other. Examples: a s
 LPSCl 60 %``; a liquid-cell cathode ``CAM (LFP) 90 % · carbon black 5 % · PVDF 5 %`` (no solid electrolyte); two additives; two CAMs.
 
 A batch has a default formulation; an experiment may override it. The CAM fraction (the sum of every CAM-role component) links the
-active mass (= the CAM mass used for 1C) to the composite mass: ``composite = CAM / cam_fraction``. A derived mass is shown, never
-stored or used in a calculation by itself; when both masses are stored and disagree by more than 2 % the experiment is flagged.
+active mass (= the CAM mass used for 1C) to the composite mass: ``composite = CAM / cam_fraction``. A derived mass is never stored;
+a CAM mass derived from a stored composite mass is used as the amber active mass until one is typed or confirmed (a stored active
+mass always wins; ``storage.catalog._apply_formulation``). When both masses are stored and disagree by more than 2 % the experiment
+is flagged.
 
 Reusable templates (project-level) hold a name and the components; applying one copies its components into a batch or an experiment
 (and remembers the template name). A formulation that Kabal applied for the user (not typed or applied by them) is an amber
@@ -266,7 +268,7 @@ def apply_template(template: Formulation, name: str, confirmed: bool = True, sou
 
 @dataclass(frozen=True)
 class MassCheck:
-    """Masses implied by a formulation. Derived values are for display only."""
+    """Masses implied by a formulation. Derived values are never stored (a derived CAM mass is the amber active mass)."""
 
     derived_composite_g: float | None = None  # CAM mass / CAM fraction (only when the composite mass is not stored)
     derived_active_g: float | None = None  # composite × CAM fraction (only when the active mass is not stored)

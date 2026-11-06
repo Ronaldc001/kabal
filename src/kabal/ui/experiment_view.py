@@ -1381,9 +1381,17 @@ class ExperimentView:
 
         mass_g = exp.get("active_mass_g")
         mass_conf = bool(exp.get("active_mass_confirmed"))
+        mass_derived = exp.get("active_mass_source") == "formulation"
         if mass_g is not None and mass_g > 0:
             if not mass_conf:
-                mass_html = f"<span class='kabal-status-badge kabal-badge-amber' style='font-family: \"IBM Plex Mono\", monospace; font-size: 15px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 2px 6px; border-radius: 4px; display: inline-block;' title='Read from file header (unconfirmed)'>{mass_g * 1000.0:.3f} mg</span>"
+                mass_tip = (
+                    "CAM mass derived from the composite mass × CAM % of the formulation (not stored); used for 1C and specific "
+                    "values until you type or confirm one"
+                    if mass_derived
+                    else "Read from file header (unconfirmed)"
+                )
+                mass_cls = " kabal-mass-derived" if mass_derived else ""
+                mass_html = f"<span class='kabal-status-badge kabal-badge-amber{mass_cls}' style='font-family: \"IBM Plex Mono\", monospace; font-size: 15px; font-weight: 600; background: #fef9c3; color: #854d0e; padding: 2px 6px; border-radius: 4px; display: inline-block;' title='{html.escape(mass_tip, quote=True)}'>{mass_g * 1000.0:.3f} mg{' (from formulation)' if mass_derived else ''}</span>"
             else:
                 mass_html = f"<span style=\"font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 500; color: #1c1d1f;\">{mass_g * 1000.0:.3f} mg</span>"
         else:
@@ -1441,11 +1449,6 @@ class ExperimentView:
             theo_note += (
                 f"<span class='kabal-composite-derived' style='font-size: 12px; color: #5b5e64;' title='Active mass / CAM fraction of the "
                 f"formulation; not stored'>composite {check['derived_composite_g'] * 1000.0:.2f} mg (from formulation)</span>"
-            )
-        if check.get("derived_active_g") and not exp.get("active_mass_g"):
-            theo_note += (
-                f"<span class='kabal-active-derived' style='font-size: 12px; color: #5b5e64;' title='Composite mass × CAM fraction; not "
-                f"stored and not used until typed as the active mass'>CAM {check['derived_active_g'] * 1000.0:.3f} mg (from formulation, not used)</span>"
             )
         mismatch = check.get("mismatch")
         if mismatch is not None and mismatch > MASS_MISMATCH_TOL and exp.get("active_mass_g") and exp.get("composite_mass_g"):
