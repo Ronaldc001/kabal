@@ -58,6 +58,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.analysis.rate import (
     NO_CAPACITY_NOTE,
     RateSelection,
+    excluded_summary_cycles,
     format_current,
     longest_step,
     rate_summary,
@@ -498,6 +499,8 @@ class ExperimentView:
         # Phase 12b: the Current section (ui/rate_controls.py) and the rate steps of the open experiment
         view_state_defaults(self)
         self._rate_steps: list[Any] = []
+        #: Phase 12e: retention on the Rate capability card (``core.analysis.rate.RETENTION_MODES``)
+        self.rate_retention_mode: str = "first_step"
         #: a rate series: the Cycles control (First / Last / One / Pick…) works within each step, the stepper counts cycles in a step
         self.cycles_within_steps: bool = False
 
@@ -704,10 +707,12 @@ class ExperimentView:
             loading_pane=self._rate_loading,
         )
         rate_card.css_classes = [*rate_card.css_classes, "kabal-rate-card"]
+        self._rate_controls = self._build_rate_controls()
         self._rate_steps_card = pn.Column(
             pn.pane.HTML(
                 "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f;'>Rate steps</h2>", margin=(0, 0, 8, 0),
             ),
+            self._rate_controls,
             self._rate_table,
             sizing_mode="stretch_width",
             css_classes=["kabal-plot-card", "kabal-rate-steps-card"],
@@ -1952,9 +1957,157 @@ class ExperimentView:
         if hasattr(self, "_cycling"):
             self._cycling.set_rate_options(options)
 
+    # ------------------------------------------------------------------------------------ Rate capability settings (Phase 12e)
+
+    def _read_rate_settings(self) -> Any:
+        """The open experiment's rate settings (defaults without a project or when they cannot be read; logged)."""
+        from kabal.core.analysis.rate import RateSettings
+
+        if not (self.catalog and self.active_experiment_id):
+            return RateSettings()
+        try:
+            return self.catalog.rate_settings(self.active_experiment_id)
+        except Exception:
+            logger.exception("Could not read the rate settings of %s", self.active_experiment_id)
+            return RateSettings()
+
+    def _build_rate_controls(self) -> pn.Column:
+        """Formation suggestion (Confirm / Not formation / Undo), cycles excluded from the step means, and the Retention choice."""
+        self._rate_formation_note = pn.pane.HTML("", margin=0, css_classes=["kabal-rate-formation-note"], styles={"font-size": "12px"})
+        self._rate_formation_confirm = pn.widgets.Button(
+            name="Confirm formation", button_type="warning", height=28, margin=(0, 4, 0, 0), css_classes=["kabal-rate-formation-confirm"],
+            description="Step 1 repeats the current of step 2: keep it as a formation step (left out of the retention reference)",
+        )  # fmt: skip
+        self._rate_formation_reject = pn.widgets.Button(
+            name="Not formation", button_type="default", height=28, margin=(0, 4, 0, 0), css_classes=["kabal-rate-formation-reject"],
+            description="Treat step 1 as an ordinary rate step",
+        )  # fmt: skip
+        self._rate_formation_undo = pn.widgets.Button(
+            name="Undo", button_type="light", height=28, margin=0, css_classes=["kabal-rate-formation-undo"],
+            description="Back to Kabal's suggestion (amber)",
+        )  # fmt: skip
+        self._rate_formation_confirm.on_click(lambda _e: self._set_formation("confirmed"))
+        self._rate_formation_reject.on_click(lambda _e: self._set_formation("rejected"))
+        self._rate_formation_undo.on_click(lambda _e: self._set_formation("suggested"))
+        self._rate_formation_row = pn.Row(
+            self._rate_formation_note, self._rate_formation_confirm, self._rate_formation_reject, self._rate_formation_undo,
+            visible=False, margin=(0, 0, 6, 0), styles={"align-items": "center", "gap": "6px", "flex-wrap": "wrap"},
+            css_classes=["kabal-rate-formation-row"],
+        )  # fmt: skip
+        self._rate_exclude_input = pn.widgets.TextInput(
+            name="", placeholder="e.g. 7, 13-14", width=140, height=31, margin=0, css_classes=["kabal-rate-exclude-input"],
+            description="Cycles left out of the per-step mean ± sd and of the retention (stored with the experiment)",
+        )  # fmt: skip
+        self._rate_exclude_first = pn.widgets.Checkbox(
+            name="first cycle of each step", value=False, margin=(6, 0, 0, 0), css_classes=["kabal-rate-exclude-first"],
+        )
+        self._rate_exclude_msg = pn.pane.HTML("", margin=0, styles={"font-size": "12px", "color": "#b91c1c"})
+        self._rate_exclude_input.param.watch(self._on_rate_exclude, "value")
+        self._rate_exclude_first.param.watch(self._on_rate_exclude, "value")
+        self._rate_retention_btn = pn.widgets.RadioButtonGroup(
+            name="", options=list(self.RATE_RETENTION_LABELS.values()), value=self.RATE_RETENTION_LABELS[self.rate_retention_mode],
+            button_type="default", button_style="outline", height=31, margin=0, css_classes=["kabal-segmented", "kabal-rate-retention-btn"],
+        )  # fmt: skip
+        self._rate_retention_btn.param.watch(self._on_rate_retention, "value")
+        label = "<span style='font-size:12px; font-weight:600; color:#5b5e64; line-height:31px; white-space:nowrap;'>{}</span>"
+        return pn.Column(
+            self._rate_formation_row,
+            pn.Row(
+                pn.pane.HTML(label.format("Exclude"), margin=0), self._rate_exclude_input, self._rate_exclude_first, self._rate_exclude_msg,
+                margin=(0, 0, 6, 0), styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+            ),
+            pn.Row(
+                pn.pane.HTML(label.format("Retention"), margin=0), self._rate_retention_btn,
+                margin=(0, 0, 8, 0), styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+            ),
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-rate-controls"],
+        )  # fmt: skip
+
+    def _sync_rate_controls(self, steps: list[Any]) -> None:
+        """Show the open experiment's formation decision and exclusions (silently: the handlers do not react)."""
+        from kabal.core.analysis.rate import ROLE_FORMATION, format_cycle_list
+
+        settings = self._read_rate_settings()
+        first = steps[0] if len(steps) >= 2 else None
+        suggested = first is not None and first.role == ROLE_FORMATION and not first.role_confirmed
+        confirmed = first is not None and first.role == ROLE_FORMATION and first.role_confirmed
+        rejected = first is not None and settings.formation == "rejected" and first.role_confirmed
+        self._rate_formation_row.visible = bool(suggested or confirmed or rejected)
+        if suggested:
+            text = ("<span style='background:#fef9c3; color:#854d0e; padding:2px 6px; border-radius:4px;'>Step 1 looks like formation "
+                    "(step 2 repeats its current): suggestion</span>")  # fmt: skip
+        elif confirmed:
+            text = "<span style='color:#5b5e64;'>Step 1: formation (confirmed)</span>"
+        else:
+            text = "<span style='color:#5b5e64;'>Step 1: rate step (not formation)</span>"
+        self._rate_formation_note.object = text
+        self._rate_formation_confirm.visible = suggested
+        self._rate_formation_reject.visible = suggested
+        self._rate_formation_undo.visible = bool(confirmed or rejected)
+        self._syncing_rate_controls = True
+        try:
+            typed = format_cycle_list(settings.excluded_cycles)
+            if self._rate_exclude_input.value != typed and not self._rate_exclude_msg.object:
+                self._rate_exclude_input.value = typed
+            if self._rate_exclude_first.value != settings.exclude_first_per_step:
+                self._rate_exclude_first.value = settings.exclude_first_per_step
+            label = self.RATE_RETENTION_LABELS.get(self.rate_retention_mode, self.RATE_RETENTION_LABELS["first_step"])
+            if self._rate_retention_btn.value != label:
+                self._rate_retention_btn.value = label
+        finally:
+            self._syncing_rate_controls = False
+
+    def _save_rate_settings(self, settings: Any) -> None:
+        if not (self.catalog and self.active_experiment_id):
+            return
+        try:
+            self.catalog.set_rate_settings(self.active_experiment_id, settings)
+        except Exception as exc:
+            logger.exception("Could not save the rate settings of %s", self.active_experiment_id)
+            self._rate_exclude_msg.object = html.escape(f"Not saved: {exc}")
+            return
+        self.refresh_stars()
+        self._rerender_active_plots()
+
+    def _set_formation(self, state: str) -> None:
+        """Confirm / reject Kabal's formation suggestion for step 1, or go back to the suggestion."""
+        from dataclasses import replace
+
+        self._save_rate_settings(replace(self._read_rate_settings(), formation=state))
+
+    def _on_rate_exclude(self, _event: Any) -> None:
+        """The typed cycles (``7, 13-14``) and the first-cycle box: stored with the experiment; a typo is shown, nothing saved."""
+        from dataclasses import replace
+
+        from kabal.core.analysis.rate import parse_cycle_list
+
+        if getattr(self, "_syncing_rate_controls", False) or self._updating_view_controls:
+            return
+        try:
+            cycles = parse_cycle_list(self._rate_exclude_input.value or "")
+        except ValueError as exc:
+            self._rate_exclude_msg.object = html.escape(str(exc))
+            return
+        self._rate_exclude_msg.object = ""
+        settings = replace(self._read_rate_settings(), excluded_cycles=cycles, exclude_first_per_step=bool(self._rate_exclude_first.value))
+        self._save_rate_settings(settings)
+
+    def _on_rate_retention(self, event: Any) -> None:
+        """Retention vs the first step, or within each step (a view choice: the ☆ stores it in the panel)."""
+        if getattr(self, "_syncing_rate_controls", False) or self._updating_view_controls:
+            return
+        mode = next((k for k, v in self.RATE_RETENTION_LABELS.items() if v == event.new), "first_step")
+        if mode == self.rate_retention_mode:
+            return
+        self.rate_retention_mode = mode
+        if self.on_view_settings_changed:
+            self.on_view_settings_changed()
+        self.refresh_stars()
+        self._rerender_active_plots()
+
     @staticmethod
-    def _rate_table_html(rows: list[Any], unit: str) -> str:
-        """The step table of the Rate capability card: step, role, current, C-rate, cycles, mean ± sd, retention."""
+    def _rate_table_html(rows: list[Any], unit: str, retention_mode: str = "first_step") -> str:
+        """The step table of the Rate capability card: step, role, current, C-rate, cycles (and those excluded), mean ± sd, retention."""
         if not rows:
             return ""
         from kabal.core.analysis.rate import LOW_CAPACITY_NOTE, format_c_rate, format_c_rate_exact, step_current_text
@@ -1970,23 +2123,35 @@ class ExperimentView:
         for r in rows:
             st = r.step
             role = {"recovery": "recovery", "post_rate": "post-rate", "formation": "formation"}.get(st.role, "")
+            if st.role == "formation" and not st.role_confirmed:  # a suggestion until confirmed (Phase 12e)
+                role = "<span class='kabal-formation-suggested' style='background:#fef9c3; color:#854d0e; padding:0 4px; border-radius:3px;'>formation?</span>"
+            excl = muted.format("excluded " + html.escape(", ".join(str(c) for c in r.excluded))) if r.excluded else ""
             word = NO_CAPACITY_NOTE if st.no_capacity else (LOW_CAPACITY_NOTE if st.low_capacity else "")
             note = f"<div style='color:#64748b; font-style:italic;'>{html.escape(word)}</div>" if word else ""
             measured = muted.format("measured " + html.escape(format_current(st.current_A)))
             exact = muted.format(html.escape(format_c_rate_exact(st.c_rate))) if st.c_rate else ""
             mean = format_sig_figs(r.mean, 4) if r.mean is not None else "—"
             sd = f" ± {format_sig_figs(r.sd, 3)}" if r.sd is not None else ""
-            ret = f"{r.retention_pct:.1f} %" if r.retention_pct is not None else ("not used" if st.role == "post_rate" else "—")
+            ret = (
+                f"{r.retention_pct:.1f} %" if r.retention_pct is not None
+                else ("not used" if (st.role == "post_rate" and retention_mode == "first_step") else "—")
+            )  # fmt: skip
             warn = f" <span title='{html.escape(' '.join(st.warnings))}' style='color:#b45309;'>⚠</span>" if st.warnings else ""
             body.append(
                 f"<tr class='kabal-rate-step-row' data-role='{st.role}'>"
                 f"<td style='padding:4px 8px;'>{st.index}{(' · <i>' + role + '</i>') if role else ''}{warn}</td>"
                 f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(step_current_text(st))}{measured}</td>"
                 f"<td style='padding:4px 8px; font-family:monospace;'>{html.escape(format_c_rate(st.c_rate)) if st.c_rate else '—'}{exact}</td>"
-                f"<td style='padding:4px 8px;'>{st.start_cycle}–{st.end_cycle} ({st.n_cycles})</td>"
+                f"<td style='padding:4px 8px;'>{st.start_cycle}–{st.end_cycle} ({st.n_cycles}){excl}</td>"
                 f"<td style='padding:4px 8px; font-family:monospace;'>{mean}{sd}{note}</td>"
                 f"<td style='padding:4px 8px; font-family:monospace;'>{ret}</td></tr>"
             )
+        retention_note = (
+            "Retention: last ÷ first included cycle of each step (the fade at each rate). Mean ± sd without the excluded cycles."
+            if retention_mode == "step_first_cycle"
+            else "Retention: step mean ÷ mean of the first rate step. Post-rate steps are shown separately and never used for recovery "
+            "or retention. Mean ± sd without the excluded cycles."
+        )
         one_c = "" if any(r.step.c_rate for r in rows) else (
             "<div style='margin-top:8px; font-size:12px; color:#854d0e;'>1C unknown: set the theoretical capacity of the composition "
             "(Project ▾ Composition dictionary) or of this experiment to show C-rates.</div>"
@@ -1994,8 +2159,7 @@ class ExperimentView:
         return (
             "<table style='border-collapse:collapse; font-size:13px; width:100%;'>"
             f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
-            "<div style='margin-top:6px; font-size:12px; color:#5b5e64;'>Retention: step mean ÷ mean of the lowest-current rate step. "
-            "Post-rate steps are shown separately and never used for recovery or retention.</div>"
+            f"<div style='margin-top:6px; font-size:12px; color:#5b5e64;'>{retention_note}</div>"
             f"{one_c}"
         )
 
@@ -2305,6 +2469,9 @@ class ExperimentView:
 
     # ------------------------------------------------------------------------------ shared side panel (ui/expanded_panel.py)
 
+    #: Phase 12e: the Retention choice of the Rate capability card <-> ``core.analysis.rate.RETENTION_MODES``
+    RATE_RETENTION_LABELS: ClassVar[dict[str, str]] = {"first_step": "vs first step", "step_first_cycle": "vs each step's first cycle"}
+
     #: expanded_plot_key -> the plot kind the shared side panel shows the options of
     _EXPANDED_KIND: ClassVar[dict[str, str]] = {
         "profiles": "profile",
@@ -2556,9 +2723,9 @@ class ExperimentView:
         )
         expand_btn.on_click(lambda _e, k=plot_key, t=title: self._expand_plot(k, t))
 
-        spec_kind = {"profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention"}.get(
-            plot_key
-        )
+        spec_kind = {
+            "profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention", "rate": "rate_summary",
+        }.get(plot_key)  # fmt: skip
         star = None
         if spec_kind is not None:
             star = StarButton(
@@ -3514,6 +3681,7 @@ class ExperimentView:
         rate_rows: list[Any] = []
         if not (eff_check.status == "BLOCKED" or df is None or df.empty):
             first_hc = exp.get("first_half_cycle") or "discharge"
+            rate_settings = self._read_rate_settings()
 
             def _build_efficiency() -> Any:
                 _sum_df, eff_rows = compute_cycle_summary_cached(
@@ -3533,10 +3701,14 @@ class ExperimentView:
                 step_blocks = steps_to_blocks(shown_steps) if has_rates else []
                 summary_fig, summary_rows = None, []
                 if has_rates:
-                    summary_rows = rate_summary(shown_steps, all_rows, direction="charge" if self.direction_mode == "Charge" else "discharge")
+                    summary_rows = rate_summary(
+                        shown_steps, all_rows, direction="charge" if self.direction_mode == "Charge" else "discharge",
+                        exclude=excluded_summary_cycles(steps, rate_settings), retention_mode=self.rate_retention_mode,
+                    )  # fmt: skip
                     summary_fig = build_rate_summary_figure(
                         [(exp_id, dname, summary_rows)], mode=cap_mode,
                         direction="charge" if self.direction_mode == "Charge" else "discharge", show_grid=self.show_grid, uirevision=uirevision,
+                        retention_mode=self.rate_retention_mode,
                     )  # fmt: skip
                 capacity_ce = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
@@ -3579,6 +3751,8 @@ class ExperimentView:
                         self.show_incomplete_cycles,
                         self.retention_ref_cycle,
                         self.retention_basis,
+                        self.rate_retention_mode,
+                        rate_settings,
                     ),
                     _build_efficiency,
                 )
@@ -3595,7 +3769,8 @@ class ExperimentView:
             self._sync_current_options(steps)
             self._grid_row_rate.visible = bool(has_rates and fig_rate is not None and not self.expanded_plot_key)
             self._rate_pane.object = fig_rate
-            self._rate_table.object = self._rate_table_html(rate_rows, rate_unit)
+            self._rate_table.object = self._rate_table_html(rate_rows, rate_unit, self.rate_retention_mode)
+            self._sync_rate_controls(steps)
             # the hint "Add active mass to show mAh/g" sits under each plot while the mass is missing; the plots are never hidden for it
             for hint in (
                 self._profiles_missing_mass, self._dqdv_missing_mass, self._efficiency_missing_mass,

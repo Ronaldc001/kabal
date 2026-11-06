@@ -33,8 +33,10 @@ from kabal.ui.cycling_render import (
     common_reference_electrode,
     compare_uirevision,
     experiment_references,
+    experiment_timeseries,
     max_cycle_of,
     prepare_cycling_data,
+    rate_summary_rows,
     resolve_cycle_filter,
 )
 
@@ -52,6 +54,7 @@ KIND_LABELS = {
     "dqdv": "dQ/dV",
     "capacity_ce": "Capacity & CE",
     "retention": "Retention",
+    "rate_summary": "Rate capability",
     "nyquist": "Nyquist",
     "bode": "Bode",
     "kk": "Lin-KK residuals",
@@ -161,7 +164,15 @@ def auto_subtitle(spec: PlotSpec) -> str:
         )
         return f"{flt}{sel}"
     units = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}[spec.capacity_mode]
+    if spec.kind == "rate_summary":
+        direction = "charge" if spec.direction == "charge" else "discharge"
+        ret = RATE_RETENTION_TEXT.get(str(spec.analysis.get("retention_mode") or "first_step"), "")
+        return f"{direction} · {units} · {ret}" if spec.display.get("show_retention", True) else f"{direction} · {units}"
     return f"{cycles} · {spec.direction} · {units}"
+
+
+#: how the subtitle and the recipe name the retention of a Rate capability panel
+RATE_RETENTION_TEXT = {"first_step": "retention vs first rate step", "step_first_cycle": "retention within each step"}
 
 
 def _plain(v: Any) -> str:
@@ -258,6 +269,10 @@ def experiment_stamps(catalog: CatalogManager, experiment_ids: list[str]) -> dic
         if merged_id:
             parts.append(f"merged:{merged_id}:{_stored_data_fingerprint(catalog, str(merged_id))}")
         meta = [f"{k}={exp.get(k)!r}" for k in META_STAMP_FIELDS]
+        # stamps saved before schema v15 listed the old active fraction (1.0 unless migrated into the formulation): keep them matching
+        meta.insert(2, "active_fraction=1.0")
+        if exp.get("rate_settings_json"):  # Phase 12e: excluded cycles / formation decision change the rate numbers
+            meta.append(f"rate_settings_json={exp.get('rate_settings_json')!r}")
         out[eid] = (ps.stamp(parts), ps.stamp(meta))
     return out
 
@@ -325,6 +340,8 @@ def _render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool 
 
         if spec.kind in ps.CYCLING_KINDS:
             _render_cycling(spec, catalog, present, is_dashboard, result)
+        elif spec.kind == "rate_summary":
+            _render_rate_summary(spec, catalog, present, is_dashboard, result)
         elif spec.kind in ("nyquist", "bode", "kk"):
             from kabal.ui.eis_render import (
                 render_eis_spec,  # imported here: it needs panel_render's titles
@@ -436,3 +453,58 @@ def _render_cycling(
         reference_electrode=ref_el, cycle_label=cycle_label, uirevision=uirevision, is_dashboard=is_dashboard,
         cache_kind=f"panel-{spec.kind}", cache_ctx=ctx, experiment_references=ex_refs,
     )  # fmt: skip
+
+
+def _render_rate_summary(
+    spec: PlotSpec, catalog: CatalogManager, ids: list[str], is_dashboard: bool, result: RenderResult
+) -> None:
+    """Capacity vs rate (Phase 12e): every step of each experiment's rate series, mean ± sd without the cycles the user excluded,
+    retention as the spec says. An experiment that is not a rate series or cannot give the units is left out with a note."""
+    from kabal.core.analysis.rate import format_cycle_list
+    from kabal.core.linking import format_base_experiment_label
+    from kabal.ui.plot_style import build_rate_summary_figure
+
+    direction = "charge" if spec.direction == "charge" else "discharge"
+    retention_mode = str(spec.analysis.get("retention_mode") or "first_step")
+    summaries = []
+    for eid in ids:
+        exp = catalog.get_experiment(eid)
+        if not exp:
+            continue
+        name = format_base_experiment_label(exp, eid)
+        df = experiment_timeseries(catalog, eid)
+        if df is None or df.empty:
+            result.notes.append(f"{name}: no cycling data")
+            continue
+        if spec.capacity_mode == "specific" and not exp.get("active_mass_g"):
+            result.excluded.append(f"{name} (missing active mass)")
+            result.notes.append(f"Excluded from specific display: {name} (missing active mass)")
+            continue
+        if spec.capacity_mode == "areal" and not exp.get("area_cm2"):
+            result.excluded.append(f"{name} (missing area)")
+            result.notes.append(f"Excluded from areal display: {name} (missing area)")
+            continue
+        steps, rows = rate_summary_rows(
+            catalog, eid, exp, df, capacity_mode=spec.capacity_mode, direction=direction, retention_mode=retention_mode
+        )
+        if len(steps) < 2:
+            result.notes.append(f"{name}: not a rate series (one current)")
+            continue
+        left_out = sorted({c for r in rows for c in r.excluded})
+        if left_out:
+            word = "cycle" if len(left_out) == 1 else "cycles"
+            result.notes.append(f"{name}: {word} {format_cycle_list(left_out)} excluded from the step means")
+        summaries.append((eid, name, rows))
+    if not summaries:
+        result.message = "No rate series to summarise for this selection."
+        return
+    result.figure = build_rate_summary_figure(
+        summaries,
+        mode=spec.capacity_mode,
+        direction=direction,
+        show_grid=bool(spec.display.get("show_grid", False)),
+        show_retention=bool(spec.display.get("show_retention", True)),
+        uirevision=f"panel-rate-{'-'.join(ids)}",
+        is_dashboard=is_dashboard,
+        retention_mode=retention_mode,
+    )

@@ -2341,13 +2341,15 @@ def build_rate_summary_figure(
     show_retention: bool = True,
     uirevision: Any = None,
     is_dashboard: bool = False,
+    retention_mode: str = "first_step",
 ) -> go.Figure:
     """Capacity vs rate (Phase 12b): one point per rate step, mean ± sample sd of its capacity (error bar; none for n = 1), log x.
 
     ``summaries``: ``(experiment id, name, [RateSummaryRow])`` (``core.analysis.rate.rate_summary``). The x axis is the C-rate when every
     step shown has one (1C known), else the current; tick labels are the steps' own labels (``C/145``, ``2 µA``). Rate steps are joined
     in order of increasing current; the **recovery** step is a separate open diamond and the **post-rate** steps open squares, never
-    joined to the line and never used for retention. Retention vs the lowest-current rate step is drawn on the right axis (dotted).
+    joined to the line and never used for retention. Retention is drawn on the right axis (Phase 12e ``retention_mode``): vs the first
+    rate step (dotted line through the rate steps), or within each step, last / first included cycle (open triangles, not joined).
     A step with no usable capacity keeps its point, hollow, with the note ``NO_CAPACITY_NOTE``.
     """
     from kabal.core.analysis.rate import (
@@ -2364,6 +2366,8 @@ def build_rate_summary_figure(
     from kabal.core.formatting import format_sig_figs
 
     fig = go.Figure()
+    within_step = retention_mode == "step_first_cycle"
+    ret_text = "Retention within the step (last / first cycle)" if within_step else "Retention vs first rate step"
     all_rows = [r for _e, _n, rows in summaries for r in rows]
     use_c_rate = bool(all_rows) and all(r.step.c_rate for r in all_rows)
 
@@ -2389,7 +2393,9 @@ def build_rate_summary_figure(
 
         def _hover(r: Any, exp_name: str = exp_name) -> str:
             sd = f" ± {format_sig_figs(r.sd, 3)}" if r.sd is not None else ""
-            ret = f"<br>Retention vs lowest rate: {r.retention_pct:.1f} %" if r.retention_pct is not None else ""
+            ret = f"<br>{ret_text}: {r.retention_pct:.1f} %" if r.retention_pct is not None else ""
+            if getattr(r, "excluded", None):
+                ret += f"<br>excluded cycles: {', '.join(str(c) for c in r.excluded)}"
             note = f"<br><i>{NO_CAPACITY_NOTE}</i>" if r.step.no_capacity else (f"<br><i>{LOW_CAPACITY_NOTE}</i>" if r.step.low_capacity else "")
             return (
                 f"<b>{html.escape(exp_name)}</b><br>{html.escape(step_display_label(r.step))}<br>{html.escape(step_tooltip(r.step))}<br>"
@@ -2434,12 +2440,16 @@ def build_rate_summary_figure(
                     "font": {"family": PLOT_FONT_FAMILY, "size": 10, "color": "#64748b"}, "name": f"no-capacity-{r.step.index}",
                 })  # fmt: skip
         if show_retention:
-            ret_rows = [r for r in rate_rows if r.retention_pct is not None]
+            if within_step:
+                ret_rows = sorted([r for r in rows if r.retention_pct is not None and r.mean is not None], key=x_of)
+            else:
+                ret_rows = [r for r in rate_rows if r.retention_pct is not None]
             if ret_rows:
                 has_retention = True
                 fig.add_trace(
                     go.Scatter(
-                        x=[x_of(r) for r in ret_rows], y=[r.retention_pct for r in ret_rows], yaxis="y2", mode="lines+markers",
+                        x=[x_of(r) for r in ret_rows], y=[r.retention_pct for r in ret_rows], yaxis="y2",
+                        mode="markers" if within_step else "lines+markers",
                         name="Retention", marker={"symbol": "triangle-up-open", "size": 8, "color": col, "line": {"width": 1.2, "color": col}},
                         line={"color": col, "width": 1.2, "dash": "dot"}, legendgroup=f"exp_{exp_id}", showlegend=False,
                         hovertemplate=[f"<b>{html.escape(exp_name)}</b><br>{html.escape(tick_of(r))}: {r.retention_pct:.1f} %<extra></extra>" for r in ret_rows],
@@ -2447,7 +2457,7 @@ def build_rate_summary_figure(
                 )  # fmt: skip
 
     if has_retention:
-        style_entries.append(("Retention vs lowest rate (right axis)", "triangle-up-open", False))
+        style_entries.append((f"{ret_text} (right axis)", "triangle-up-open", False))
     for name, symbol, _filled in style_entries:
         fig.add_trace(
             go.Scatter(
@@ -2472,9 +2482,10 @@ def build_rate_summary_figure(
         x_range = [-1.0, 1.0]
     fig.update_layout(
         template="simple_white", plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", font={"family": PLOT_FONT_FAMILY, "color": "#000000"},
-        margin={"l": 75, "r": 75 if has_retention else 25, "t": 15, "b": 60}, autosize=True, annotations=annotations,
+        margin={"l": 75, "r": 75 if has_retention else 25, "t": 15, "b": 105}, autosize=True, annotations=annotations,
         showlegend=True,
-        legend={"x": 0.99, "y": 0.99, "xanchor": "right", "yanchor": "top", "bgcolor": "rgba(255,255,255,0.85)", "font": {"size": SCREEN_LEGEND_FONT_PX}},
+        # below the plot: inside, it hid retention points near 100 % (Phase 12e, within-step retention)
+        legend={"orientation": "h", "x": 0.0, "y": -0.2, "xanchor": "left", "yanchor": "top", "font": {"size": SCREEN_LEGEND_FONT_PX}},
         uirevision=uirevision,
     )  # fmt: skip
     fig.update_xaxes(

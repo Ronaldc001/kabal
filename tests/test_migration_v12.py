@@ -27,7 +27,7 @@ def _make_v11(path: Path) -> None:
 def test_new_database_has_the_v12_columns_and_the_table(tmp_path: Path) -> None:
     db = ProjectDatabase.create_new(tmp_path / "new.batdb")
     try:
-        assert CURRENT_SCHEMA_VERSION == 14  # v13 = composition (Phase 11g), v14 = formulation (Phase 12); the v12 columns are still there
+        assert CURRENT_SCHEMA_VERSION == 15  # v13 = composition, v14 = formulation, v15 = rate settings (Phase 12e); the v12 columns are still there
         cols = {r[0] for r in db.connection.execute("DESCRIBE batches").fetchall()}
         assert "reference_electrode" in cols
         assert db.connection.execute("SELECT count(*) FROM reference_offsets").fetchone()[0] == 0

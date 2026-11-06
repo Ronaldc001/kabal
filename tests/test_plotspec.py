@@ -89,6 +89,14 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 1, "retention_basis": "discharge"},
         "display": {"show_incomplete_cycles": False, "show_grid": False, "legend_position": "auto"},
     },
+    "rate_summary": {  # Phase 12e (spec v3): the Rate capability card
+        "experiments": [{"id": "EXP-0001", "name": "PROJA-3"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "discharge",
+        "units": {"capacity_mode": "specific"},
+        "analysis": {"retention_mode": "step_first_cycle"},
+        "display": {"show_retention": True, "show_grid": False},
+    },
     "nyquist": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],
         "cycles": {"mode": "all", "one": 1, "pick": ""},
@@ -774,11 +782,11 @@ def test_color_by_cycle_needs_exactly_one_experiment() -> None:
 
 
 def test_spec_v2_stores_the_potential_scale_and_a_v1_spec_defaults_to_the_reference() -> None:
-    assert ps.SPEC_VERSION == 2
+    assert ps.SPEC_VERSION == 3  # v3 = rate_summary (Phase 12e)
     old = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A"}]})
     assert old.ok and old.spec is not None
-    assert old.spec.spec_version == 2 and old.spec.potential_scale == "reference"
-    assert [i.code for i in old.issues if i.code == "migrated"] == ["migrated"]
+    assert old.spec.spec_version == ps.SPEC_VERSION and old.spec.potential_scale == "reference"
+    assert [i.code for i in old.issues if i.code == "migrated"] == ["migrated"] * (ps.SPEC_VERSION - 1)  # v1 -> v2 -> v3
     new = ps.parse({"spec_version": 2, "kind": "xrd_soc", "experiments": [{"id": "S1"}], "potential_scale": "li"})
     assert new.spec is not None and new.spec.potential_scale == "li"
     assert ps.parse(ps.to_json(new.spec)).spec == new.spec  # round trip keeps it

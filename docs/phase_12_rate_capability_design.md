@@ -1,6 +1,6 @@
 # Phase 12 — Rate capability
 
-Status: design written and reviewed 2026-11-04; **steps 12a and 12b implemented** (sections 15 and 16). Numbers in this document were either computed in
+Status: design written and reviewed 2026-11-04; **steps 12a and 12b implemented** (sections 15 and 16); 12e and schema v15 in section 21. Numbers in this document were either computed in
 this session from the sample files (marked *measured*) or are written "to be computed" (GEMINI.md rule 14). Sections 0–14 are the
 original design; where the review or the real data changed it, section 15 says so and wins.
 
@@ -304,6 +304,61 @@ were still v13, so opening them also migrated them to v14 with Kabal's own `*.v1
 | BAT5 | B11 | EXP-0001 RC02 | 4.00 mg | 13.33 mg |
 
 No composite mass is stored in either project, so no mismatch check applies yet. BAT5 EXP-0002…0007 have no batch and no formulation.
+
+---
+
+## 21. Dialog focus, formulation closed (v15), flaky layout tests, 12e (2026-11-06)
+
+### 21.1 File dialogs give the focus back to Kabal
+
+The dialog subprocess is owned by the Kabal window (found by its title `Kabal — Straight to the insight`, else the foreground window)
+and, on OK or Cancel, hands the foreground back to it **while it still has the foreground** (AttachThreadInput + AllowSetForegroundWindow
++ SetForegroundWindow), before its hidden root window is destroyed; the app process retries once when the dialog process reports it
+could not. Round-4 protections kept: topmost dialog in front, one dialog at a time. `kabal/win_focus.py`, `ui/dialogs.py`.
+
+Tests: `tests/test_dialog_focus.py`. Unit (default run): title match, owner sent to the dialog process, retry, one-dialog lock.
+`desktop` marker (new, excluded by default, `uv run pytest -m desktop`): real tk dialogs for Open / New / Save Copy / Import files /
+Import folder over a stand-in "Kabal" window and a second "other program" window, cancelled by a message. With the desktop free: 5/5
+passed; with the fix disabled the "other program" came to the front (bug reproduced). With the screen locked they skip; with a
+program holding the focus (a full-screen game) they fail and are not meaningful.
+
+### 21.2 Formulation closed
+
+| Answer | Built |
+|---|---|
+| (a) derived CAM mass is used, amber; a stored mass wins | `catalog._apply_formulation`: without a stored active mass, composite × CAM share is the experiment's active mass (`active_mass_source = "formulation"`, unconfirmed, never written). 1C, specific values and the lists use it. Header: amber `x mg (from formulation)`; editor field amber, ✓ Confirm stores it. |
+| (b) remove Active fraction | Schema **v15**: `experiments.active_fraction` and `samples.active_fraction` dropped. A value ≠ 1.0 becomes the experiment's own formulation `CAM x % · rest (old active fraction) (100−x) %`, unconfirmed — unless the formulation in use already has that CAM share, or the experiment has its own (kept). Every old value and what was done with it: `app_meta.migrated_active_fraction_v15`. Editor field removed. Dashboard metadata stamps saved before v15 still match. |
+| (c) 12e = v15, 8d = v16 | v15 also adds `experiments.rate_settings_json`. GEMINI.md and PRD 8.2 updated. |
+
+### 21.3 The experiment-layout tests
+
+`tests/test_visual_experiment_layout.py` five times in a row: 40/40 passed (2:12–2:18 per run). Run again while a non-visual chunk ran
+in parallel: once 8/8, once **2 failed** with `Page.goto: Timeout 10000ms exceeded` (one `clicked`, one `restored` case): the first
+page of a fresh server builds the whole app and took more than 10 s on the loaded machine. The earlier "4 failed once" output was not
+available in this session, so it cannot be confirmed to be the same failure; it fits (load from a parallel run, one or more fresh servers).
+Fixes, test side only: first navigation 30 s (`test_visual_xrd._open_app`, shared), the server is waited for until it accepts
+connections instead of a fixed 1 s, and the `restored` start now waits for the app to be idle before measuring (it never did). After the
+fixes, under the same parallel load: 8/8.
+
+### 21.4 12e
+
+| Item | Where |
+|---|---|
+| **☆ on the Rate capability card**; Dashboard panel kind `rate_summary` (PlotSpec **v3**; v2 specs migrate unchanged). Stored: direction, units, `analysis.retention_mode`, `display.show_retention/show_grid`. The panel draws every step; excluded cycles and the formation decision belong to the experiment (a change shows the "metadata changed" badge). Edit opens the card's Analyze view. | `core/plotspec.py`, `ui/spec_capture._rate_summary_spec`, `ui/panel_render._render_rate_summary`, `ui/app.py` |
+| **Exclude cycles from the per-step mean**: typed list (`7, 13-14`) and *first cycle of each step*, stored per experiment; the table shows "excluded n" under the cycles; the panel footer names them. A typo is shown and nothing is saved. | `rate.RateSettings`, `parse_cycle_list`, `excluded_summary_cycles`, `catalog.rate_settings`, `ui/experiment_view._build_rate_controls` |
+| **Formation**: an amber `formation?` in the table and *Confirm formation* / *Not formation* (then *Undo*). Rejected: step 1 is a rate step and becomes the retention reference. On your BCD series no formation is suggested (step 2 does not repeat step 1's current), so the buttons stay hidden there; tested on synthetic data. | `rate.apply_rate_settings`, `cycling_render.rate_steps_for` |
+| **Retention**: *vs first step* (step mean ÷ mean of the first rate step in time order; for an ascending series the same step as before) and *vs each step's first cycle* (last ÷ first included cycle of each step; every step with usable capacity, post-rate too). Legend moved below the plot: inside, it hid retention points near 100 %. | `rate.rate_summary(retention_mode=…)`, `plot_style.build_rate_summary_figure` |
+
+Screenshots (`test-artifacts/`): `rate_12e_card.png`, `rate_12e_card_within.png`, `rate_12e_dashboard_panel.png`; values read in the
+browser: `rate_12e_values.txt`.
+
+### 21.5 Open questions
+
+a. *vs each step's first cycle* is computed as last ÷ first included cycle per step (one value per step). Did you mean the Retention
+   card vs cycle (every cycle ÷ its step's first cycle) instead, or as well?
+b. *vs first step* uses the first rate step in time order; for a descending protocol that is the highest current (before: lowest
+   current). OK?
+c. Rejecting formation changes step 1's key (`formation:…` → `rate:…`): a panel saved with the formation chip selected loses that step.
 
 ---
 

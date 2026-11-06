@@ -39,7 +39,7 @@ from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
 from kabal.core.reference_electrode import SCALES
 
-SPEC_VERSION = 2
+SPEC_VERSION = 3  # v3 (Phase 12e): the rate_summary kind (Rate capability card)
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
@@ -54,7 +54,9 @@ XRD_KINDS = (
     "xrd_diff",
     "xrd_phase_evol",
 )
-KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS
+#: Phase 12e: capacity vs rate of a rate series (the Experiment view's Rate capability card)
+RATE_KINDS = ("rate_summary",)
+KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS + RATE_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 #: the kinds with a potential axis: only these depend on the potential scale
 POTENTIAL_KINDS = ("profile", "dqdv", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_phase_evol")
@@ -114,6 +116,8 @@ COLOR_BY = (
 RATE_CYCLES_PER_STEP = ("all", "first", "last", "pick")
 #: How Compare matches rate steps across cells (C-rate when every cell has 1C, else current)
 RATE_MATCH_BY = ("c_rate", "current")
+#: Retention of the Rate capability card (``core.analysis.rate.RETENTION_MODES``, the same values; tested)
+RATE_RETENTION_MODES = ("first_step", "step_first_cycle")
 
 #: Display strings of the views <-> spec enumerations (the views convert through these tables only).
 VIEW_ENUMS: dict[str, dict[str, str]] = {
@@ -295,6 +299,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
         "max_peaks": _f("int", 3, lo=0, hi=50),
     },
     "capacity_ce": dict(_RATE),
+    "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES)},
     "retention": {
         **_RATE,
         "reference_cycle": _f("int", 1, lo=0),
@@ -339,6 +344,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_LEGEND,
     },
     "retention": {"show_incomplete_cycles": _f("bool", False), **_GRID, **_LEGEND},
+    "rate_summary": {"show_retention": _f("bool", True), **_GRID},
     "nyquist": {
         "normalize_area": _f("bool", False),
         "equal_axes": _f("bool", True),
@@ -719,7 +725,12 @@ def _migrate_v1_to_v2(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 #: ``SPEC_MIGRATIONS[n]`` turns a spec dict of version n into version n + 1 (pure function on a copy).
-SPEC_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_v1_to_v2}
+def _migrate_v2_to_v3(raw: dict[str, Any]) -> dict[str, Any]:
+    """Spec v3 adds the ``rate_summary`` kind; a v2 spec of any other kind means the same thing in v3 (nothing to change)."""
+    return raw
+
+
+SPEC_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
 
 
 def migrate(raw: dict[str, Any]) -> tuple[dict[str, Any], list[Issue]]:

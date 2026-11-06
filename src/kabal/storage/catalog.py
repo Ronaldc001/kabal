@@ -970,6 +970,20 @@ class CatalogManager:
             exp["active_mass_confirmed"] = False
         return exp
 
+    # ----------------------------------------------------------------------------------- rate settings (Phase 12e, schema v15)
+
+    def rate_settings(self, experiment_id: str):  # -> kabal.core.analysis.rate.RateSettings
+        """The user's rate-series decisions for one experiment (formation confirmation, excluded cycles); defaults when none."""
+        from kabal.core.analysis.rate import RateSettings
+
+        row = self.con.execute("SELECT rate_settings_json FROM experiments WHERE experiment_id = ?", [experiment_id]).fetchone()
+        return RateSettings.from_json(row[0] if row else "")
+
+    def set_rate_settings(self, experiment_id: str, settings: Any) -> None:
+        """Store ``settings`` (a ``RateSettings``; the defaults clear the column). Logged; the plots read it on the next render."""
+        self.update_experiment(experiment_id, rate_settings_json=settings.to_json())
+        logger.info("Rate settings of %s: %s", experiment_id, settings.to_json() or "defaults")
+
     def _batch_formulation_map(self) -> dict[str, str]:
         """``{batch_id: formulation_json}`` of every batch (one query for a list of experiments)."""
         return {str(b): str(j or "") for b, j in self.con.execute("SELECT batch_id, formulation_json FROM batches").fetchall()}

@@ -104,10 +104,12 @@ def _apply_rate(view: Any, spec: PlotSpec) -> None:
 
 
 def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec:
-    """The spec of one of the Experiment view's cycling cards (``kind``: profile, dqdv, capacity_ce, retention).
+    """The spec of one of the Experiment view's cycling cards (``kind``: profile, dqdv, capacity_ce, retention, rate_summary).
 
     ``with_provenance`` False skips the data / metadata stamps (a cheap capture for the ★ lookup: they do not take part in it).
     """
+    if kind == "rate_summary":
+        return _rate_summary_spec(view, with_provenance)
     if kind not in ps.CYCLING_KINDS:
         raise SpecCaptureError(f"The {kind} plot cannot be added to a dashboard from here yet.")
     catalog: CatalogManager | None = view.catalog
@@ -150,6 +152,31 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         display=display,
         provenance=panel_render.current_provenance(catalog, [eid]) if with_provenance else {},
         potential_scale=_scale_of(view, kind),
+    )
+    return _finish(spec)
+
+
+def _rate_summary_spec(view: Any, with_provenance: bool) -> PlotSpec:
+    """The Rate capability card (Phase 12e): every step of the series, the card's Direction (Both = discharge, as the card draws it),
+    units and retention mode. The excluded cycles and the formation decision belong to the experiment, not to the panel."""
+    catalog: CatalogManager | None = view.catalog
+    eid = view.active_experiment_id
+    exp = catalog.get_experiment(eid) if (catalog and eid) else None
+    if not exp:
+        raise SpecCaptureError("Open an experiment first.")
+    if len(getattr(view, "_rate_steps", [])) < 2:
+        raise SpecCaptureError("This experiment is not a rate series (it runs at one current).")
+    analysis, display = _defaults_for("rate_summary")
+    analysis["retention_mode"] = str(getattr(view, "rate_retention_mode", "first_step"))
+    display["show_grid"] = bool(view.show_grid)
+    spec = PlotSpec(
+        kind="rate_summary",
+        experiments=(ps.ExperimentRef(eid, format_base_experiment_label(exp, eid)),),
+        direction="charge" if view.direction_mode == "Charge" else "discharge",
+        capacity_mode=view.capacity_mode,
+        analysis=analysis,
+        display=display,
+        provenance=panel_render.current_provenance(catalog, [eid]) if with_provenance else {},
     )
     return _finish(spec)
 
@@ -244,7 +271,7 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
 
 def experiment_edit_problem(spec: PlotSpec) -> str | None:
     """Why the Experiment view cannot reproduce ``spec`` exactly (None when it can)."""
-    if spec.kind not in ps.CYCLING_KINDS:
+    if spec.kind not in ps.CYCLING_KINDS and spec.kind not in ps.RATE_KINDS:
         return f"the {spec.kind} plot is not an Experiment card"
     if len(spec.experiments) != 1:
         return "it compares several experiments"
@@ -265,6 +292,10 @@ def apply_experiment(view: Any, spec: PlotSpec) -> None:
 
 
 def _apply_experiment(view: Any, spec: PlotSpec) -> None:
+    if spec.kind == "rate_summary":
+        view.rate_retention_mode = str(spec.analysis.get("retention_mode") or "first_step")
+        if hasattr(view, "_rate_retention_btn"):
+            _silent(view._rate_retention_btn, view.RATE_RETENTION_LABELS[view.rate_retention_mode])
     view.capacity_mode = spec.capacity_mode
     view.cycle_mode = to_view_enum("cycle_mode", spec.cycles.mode)
     view.current_single_cycle = int(spec.cycles.one)

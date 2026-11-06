@@ -102,6 +102,8 @@ class RateStep:
     #: share of the charge passed in potentiostatic holds (CV part of CC-CV, or a CA hold), per direction (0..1; 0 without holds)
     hold_share_charge: float = 0.0
     hold_share_discharge: float = 0.0
+    #: the role was confirmed (or set) by the user through the experiment's rate settings (Phase 12e); a suggestion otherwise
+    role_confirmed: bool = False
 
     @property
     def n_cycles(self) -> int:
@@ -767,6 +769,132 @@ def step_options(
     return out
 
 
+# ---------------------------------------------------------------------------------------------- per-experiment settings (12e)
+
+#: the formation suggestion of step 1: an amber ``suggested`` until the user ``confirmed`` or ``rejected`` it (then step 1 is a rate step)
+FORMATION_STATES = ("suggested", "confirmed", "rejected")
+#: Retention on the Rate capability card: the step mean over the mean of the **first rate step** (``first_step``), or within each step,
+#: its last over its first included cycle (``step_first_cycle``: the fade at each rate)
+RETENTION_MODES = ("first_step", "step_first_cycle")
+
+
+@dataclass(frozen=True)
+class RateSettings:
+    """What the user decided for one experiment's rate series (stored in ``experiments.rate_settings_json``, schema v15).
+
+    ``formation``: ``FORMATION_STATES``. ``excluded_cycles``: cycles left out of the per-step mean ± sd (and of the step retention);
+    ``exclude_first_per_step``: also leave out the first cycle of every step (it often differs after a current change)."""
+
+    formation: str = "suggested"
+    excluded_cycles: tuple[int, ...] = ()
+    exclude_first_per_step: bool = False
+
+    @property
+    def is_default(self) -> bool:
+        return self == RateSettings()
+
+    def to_json(self) -> str:
+        import json
+
+        if self.is_default:
+            return ""
+        return json.dumps(
+            {
+                "formation": self.formation,
+                "excluded_cycles": list(self.excluded_cycles),
+                "exclude_first_per_step": self.exclude_first_per_step,
+            },
+            separators=(",", ":"),
+        )
+
+    @classmethod
+    def from_json(cls, text: str | None) -> RateSettings:
+        """The stored JSON (``''`` / unreadable / wrong types → the defaults for that field)."""
+        import json
+
+        if not text:
+            return cls()
+        try:
+            d = json.loads(text)
+        except (TypeError, ValueError):
+            return cls()
+        if not isinstance(d, dict):
+            return cls()
+        formation = d.get("formation") if d.get("formation") in FORMATION_STATES else "suggested"
+        raw = d.get("excluded_cycles")
+        cycles: tuple[int, ...] = ()
+        if isinstance(raw, list):
+            ok = {int(c) for c in raw if isinstance(c, (int, float)) and not isinstance(c, bool) and int(c) >= 0}
+            cycles = tuple(sorted(ok))
+        return cls(formation=str(formation), excluded_cycles=cycles, exclude_first_per_step=d.get("exclude_first_per_step") is True)
+
+
+def parse_cycle_list(text: str) -> tuple[int, ...]:
+    """``"3, 7-9"`` → ``(3, 7, 8, 9)`` (sorted, unique). Raises ``ValueError`` with a message for the user on anything else."""
+    out: set[int] = set()
+    for raw_part in (text or "").replace(";", ",").split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, _sep, b = part.partition("-")
+            try:
+                lo, hi = int(a.strip()), int(b.strip())
+            except ValueError:
+                raise ValueError(f"'{part}' is not a cycle range such as 7-9") from None
+            if lo > hi:
+                raise ValueError(f"'{part}': the range goes backwards")
+            out.update(range(lo, hi + 1))
+        else:
+            try:
+                n = int(part)
+            except ValueError:
+                raise ValueError(f"'{part}' is not a cycle number") from None
+            out.add(n)
+    return tuple(sorted(out))
+
+
+def format_cycle_list(cycles: Iterable[int]) -> str:
+    """``(3, 7, 8, 9)`` → ``"3, 7-9"``."""
+    cyc = sorted({int(c) for c in cycles})
+    parts: list[str] = []
+    i = 0
+    while i < len(cyc):
+        j = i
+        while j + 1 < len(cyc) and cyc[j + 1] == cyc[j] + 1:
+            j += 1
+        parts.append(str(cyc[i]) if i == j else f"{cyc[i]}-{cyc[j]}")
+        i = j + 1
+    return ", ".join(parts)
+
+
+def apply_rate_settings(steps: list[RateStep], settings: RateSettings | None) -> list[RateStep]:
+    """The detected steps with the user's decisions (in place; returns ``steps``): a confirmed formation suggestion is marked
+    ``role_confirmed``; a rejected one makes step 1 a rate step (confirmed). A decision about a suggestion that is no longer made
+    (e.g. after re-detection) is ignored."""
+    if not settings or not steps:
+        return steps
+    first = steps[0]
+    if first.role == ROLE_FORMATION:
+        if settings.formation == "confirmed":
+            first.role_confirmed = True
+        elif settings.formation == "rejected":
+            first.role = ROLE_RATE
+            first.role_confirmed = True
+            first.label = step_label(first)
+    return steps
+
+
+def excluded_summary_cycles(steps: Sequence[RateStep], settings: RateSettings | None) -> set[int]:
+    """The cycles left out of the per-step means: the typed ones plus, when asked, the first cycle of every step."""
+    if not settings:
+        return set()
+    out = set(settings.excluded_cycles)
+    if settings.exclude_first_per_step:
+        out.update(s.start_cycle for s in steps)
+    return out
+
+
 # ------------------------------------------------------------------------------------------------------------------- summary
 
 
@@ -779,34 +907,62 @@ class RateSummaryRow:
     mean: float | None
     sd: float | None
     retention_pct: float | None = None
+    #: the cycles of this step left out of the mean (Phase 12e rate settings)
+    excluded: list[int] = field(default_factory=list)
 
     @property
     def n(self) -> int:
         return len(self.values)
 
 
-def rate_summary(steps: Sequence[RateStep], rows: Sequence[Any], *, direction: str = "discharge") -> list[RateSummaryRow]:
+def rate_summary(
+    steps: Sequence[RateStep],
+    rows: Sequence[Any],
+    *,
+    direction: str = "discharge",
+    exclude: Iterable[int] = (),
+    retention_mode: str = "first_step",
+) -> list[RateSummaryRow]:
     """Mean ± sd of the capacity per step from the cycle summary ``rows`` (``CycleSummaryRow``: ``cycle``, ``is_complete``,
-    ``q_discharge_disp``, ``q_charge_disp``), complete cycles only; ``direction`` ``discharge`` or ``charge``.
+    ``q_discharge_disp``, ``q_charge_disp``), complete cycles only, without the cycles in ``exclude``; ``direction`` ``discharge`` or
+    ``charge``.
 
-    Retention is the step mean over the mean of the **lowest-current rate step** (roles ``rate``; a no-capacity step is never the
-    reference); the recovery step gets its retention against the same reference; post-rate and formation steps get none."""
+    ``retention_mode`` (``RETENTION_MODES``):
+
+    * ``first_step``: the step mean over the mean of the **first rate step** in time order (role ``rate``; a no-capacity step is never
+      the reference). For an ascending protocol this is the lowest-current rate step. Rate and recovery steps get a value; post-rate and
+      formation steps none.
+    * ``step_first_cycle``: within each step, its last included cycle over its first included cycle (needs two included cycles); every
+      step with a usable capacity gets a value.
+    """
+    if retention_mode not in RETENTION_MODES:
+        raise ValueError(f"Unknown retention mode {retention_mode!r}")
     attr = "q_charge_disp" if direction == "charge" else "q_discharge_disp"
     by_cycle = {r.cycle: r for r in rows if getattr(r, "is_complete", True)}
+    skip = set(exclude)
     out: list[RateSummaryRow] = []
     for s in steps:
         vals = []
+        excluded = []
         for c in s.cycles:
+            if c in skip:
+                excluded.append(c)
+                continue
             r = by_cycle.get(c)
             v = getattr(r, attr, None) if r is not None else None
             if v is not None and math.isfinite(float(v)):
                 vals.append(float(v))
         mean = float(np.mean(vals)) if vals else None
         sd = float(np.std(vals, ddof=1)) if len(vals) >= 2 else None
-        out.append(RateSummaryRow(s, vals, mean, sd))
+        out.append(RateSummaryRow(s, vals, mean, sd, excluded=excluded))
+    if retention_mode == "step_first_cycle":
+        for r in out:
+            if len(r.values) >= 2 and r.values[0] > 0 and not r.step.no_capacity:
+                r.retention_pct = r.values[-1] / r.values[0] * 100.0
+        return out
     refs = [r for r in out if r.step.role == ROLE_RATE and not r.step.no_capacity and r.mean and r.mean > 0]
     if refs:
-        ref = min(refs, key=lambda r: r.step.nominal_A)
+        ref = min(refs, key=lambda r: r.step.start_cycle)
         for r in out:
             if r.step.role in (ROLE_RATE, ROLE_RECOVERY) and r.mean is not None:
                 r.retention_pct = r.mean / ref.mean * 100.0

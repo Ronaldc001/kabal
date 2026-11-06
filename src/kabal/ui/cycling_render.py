@@ -29,8 +29,12 @@ from kabal.core.analysis.profiles import ProfileTraceData, parse_cycle_spec, pre
 from kabal.core.analysis.rate import (
     RateSelection,
     RateStep,
+    RateSummaryRow,
+    apply_rate_settings,
     cycles_in,
     detect_rate_steps,
+    excluded_summary_cycles,
+    rate_summary,
     selected_steps,
     selection_cycles,
     step_cycles,
@@ -161,21 +165,63 @@ def rate_steps_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, A
         one_c = None
     key = (frame_fingerprint(df, list(df.columns)), one_c, tuple(segments))
     hit = _STEPS.peek(key)
-    if hit is not None:
-        return _copy_steps(hit)
+    if hit is None:
+        try:
+            hit = detect_rate_steps(df, one_c_Ah=one_c, programmed=segments)
+        except (ValueError, KeyError, TypeError) as e:
+            logger.warning("Rate step detection failed for %s: %s", exp_id, e)
+            return []
+        _STEPS.put(key, hit)
+    steps = _copy_steps(hit)
+    # Phase 12e: the user's decisions (formation confirmed / rejected) on top of the detected suggestions; never cached with them
     try:
-        steps = detect_rate_steps(df, one_c_Ah=one_c, programmed=segments)
-    except (ValueError, KeyError, TypeError) as e:
-        logger.warning("Rate step detection failed for %s: %s", exp_id, e)
-        return []
-    _STEPS.put(key, steps)
-    return _copy_steps(steps)
+        settings = catalog.rate_settings(exp_id) if catalog else None
+    except Exception:  # an unreadable setting never hides the steps; the cause is logged
+        logger.exception("Could not read the rate settings of %s", exp_id)
+        settings = None
+    return apply_rate_settings(steps, settings)
 
 
 def rate_blocks_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, Any] | None, df: pd.DataFrame | None) -> list[CRateBlock]:
     """The rate steps of an experiment as Capacity & CE blocks. Empty when the experiment has fewer than two steps (no bands then)."""
     steps = rate_steps_for(catalog, exp_id, exp, df)
     return steps_to_blocks(steps) if len(steps) >= 2 else []
+
+
+def rate_summary_rows(
+    catalog: CatalogManager | None,
+    exp_id: str,
+    exp: dict[str, Any],
+    df: pd.DataFrame,
+    *,
+    capacity_mode: str = "nominal",
+    direction: str = "discharge",
+    retention_mode: str = "first_step",
+    steps: list[RateStep] | None = None,
+) -> tuple[list[RateStep], list[RateSummaryRow]]:
+    """(every rate step, the summary rows of ``steps`` or of every step) of one experiment (Phase 12e): the capacity per step in
+    ``capacity_mode`` units without the cycles the user excluded (``catalog.rate_settings``), retention by ``retention_mode``. The
+    Experiment card passes the steps its Current selection shows; a dashboard panel shows every step."""
+    all_steps = rate_steps_for(catalog, exp_id, exp, df)
+    ref_m = exp.get("active_mass_g") if exp.get("cell_role", "active") == "control" else None
+    _sum_df, rows = compute_cycle_summary_cached(
+        df=df,
+        first_half_cycle=exp.get("first_half_cycle") or "discharge",
+        mode=capacity_mode,
+        active_mass_g=exp.get("active_mass_g"),
+        area_cm2=exp.get("area_cm2"),
+        reference_mass_g=ref_m,
+    )
+    try:
+        settings = catalog.rate_settings(exp_id) if catalog else None
+    except Exception:  # never let a stored setting break the plot; the cause is logged
+        logger.exception("Could not read the rate settings of %s", exp_id)
+        settings = None
+    shown = all_steps if steps is None else steps
+    out = rate_summary(
+        shown, rows, direction=direction, exclude=excluded_summary_cycles(all_steps, settings), retention_mode=retention_mode
+    )
+    return all_steps, out
 
 
 def apply_rate_selection(

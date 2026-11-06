@@ -65,10 +65,14 @@ def _stars(view: Any) -> list[Any]:
 
 def test_experiment_cards_have_a_star_each_and_it_is_enabled_with_an_open_experiment(app: KabalApp) -> None:
     view = app.experiment_view
-    assert len(_stars(view)) == 4 and app.experiment_view.active_experiment_id == "EXP-A"
+    # four cycling cards + the Rate capability card (Phase 12e)
+    assert len(_stars(view)) == 5 and app.experiment_view.active_experiment_id == "EXP-A"
     view.refresh()
-    assert [s.widget.name for s in _stars(view)] == [STAR_LABEL_ADD] * 4
-    assert all(not s.widget.disabled and s.widget.description == "Add to dashboard" for s in _stars(view))
+    cycling, rate = _stars(view)[:4], _stars(view)[4]
+    assert [s.widget.name for s in cycling] == [STAR_LABEL_ADD] * 4
+    assert all(not s.widget.disabled and s.widget.description == "Add to dashboard" for s in cycling)
+    # EXP-A runs at one current: its Rate capability card is hidden and the star says why it cannot be used
+    assert rate.widget.disabled and "not a rate series" in rate.widget.description
 
 
 def test_star_is_disabled_with_a_reason_when_nothing_can_be_captured(app: KabalApp) -> None:
@@ -154,7 +158,7 @@ def test_the_star_turns_into_a_filled_star_and_lists_the_dashboard(app: KabalApp
     dialog.add_btn.clicks += 1
     stars = _stars(app.experiment_view)
     assert stars[0].widget.name == STAR_LABEL_IN and "Board" in stars[0].widget.description
-    assert [s.widget.name for s in stars[1:]] == [STAR_LABEL_ADD] * 3  # only the profile card's recipe is in a dashboard
+    assert [s.widget.name for s in stars[1:]] == [STAR_LABEL_ADD] * 4  # only the profile card's recipe is in a dashboard
     # a different option of the same plot is a different recipe
     app.experiment_view.show_grid = True
     app.experiment_view.refresh_stars()

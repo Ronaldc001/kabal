@@ -117,7 +117,7 @@ MAIN_ROW_CSS = """
 
 
 #: The Experiment card (plot key) that shows each cycling kind.
-_CARD_OF_KIND = {"profile": "profiles", "dqdv": "dqdv", "capacity_ce": "efficiency", "retention": "retention"}
+_CARD_OF_KIND = {"profile": "profiles", "dqdv": "dqdv", "capacity_ce": "efficiency", "retention": "retention", "rate_summary": "rate"}
 
 
 @dataclass
@@ -917,8 +917,11 @@ class KabalApp:
         if spec.kind in ps.XRD_KINDS:
             self._begin_edit_xrd_panel(record, spec, store)
             return
-        if spec.kind not in ps.CYCLING_KINDS:
+        if spec.kind not in ps.CYCLING_KINDS and spec.kind not in ps.RATE_KINDS:
             self.notify_info("Editing is available for the cycling plots; the other kinds follow in a later step.")
+            return
+        if spec.kind in ps.RATE_KINDS and len(spec.experiments) != 1:
+            self.notify_info("A Rate capability panel of several experiments cannot be edited yet (there is no Compare view of it).")
             return
         present = [e.id for e in spec.experiments if self.catalog.get_experiment(e.id)]
         if not present:
