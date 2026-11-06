@@ -130,6 +130,9 @@
       {{ super() }}
       {% endblock %}
       {% for doc in docs %}
+      <div id="kabal-busy-bar" class="kabal-busy-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+        <div id="kabal-busy-bar-fill" class="kabal-busy-bar-fill"></div>
+      </div>
       {% for root in doc.roots %}
       {% if "main" not in root.tags and "header" not in root.tags and "modal" not in root.tags %}
       {{ embed(root) }}

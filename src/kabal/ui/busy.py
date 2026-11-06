@@ -13,6 +13,8 @@ Per specifications:
   after the cycling plots) runs right AFTER the busy task ends, so the overlay is gone and the user sees the main result
   sooner. It runs as a second, overlay-free (``DEFERRED_OVERLAY_DELAY_MS``) task; ``body.kabal-working`` stays on from the
   registration until nothing more is going to run, so tests and scripts can wait for the complete result.
+- Determinate progress: ``report_progress(label, fraction)`` also moves a bar under the label (imports: "Importing k/N · file").
+  Without a fraction the overlay shows the spinner only.
 - Cancellable tasks (``run_busy(..., cancellable=True)``): the overlay shows a Cancel button; the task polls
   ``cancel_requested`` between its units of work and stops after the current one.
 - Latest wins: if a trigger arrives while busy, the latest request is queued and executed once the current task ends.
@@ -112,6 +114,7 @@ class BusyBridge(pn.reactive.ReactiveHTML):
     cancellable = param.Boolean(default=False)
     cancel_clicks = param.Integer(default=0)
     working = param.Boolean(default=False)  # deferred follow-up work pending or running (no overlay)
+    progress = param.Number(default=-1.0)  # 0..1 = progress bar under the label; negative = no bar
 
     _template = """<div id="kabal-busy-bridge" style="display:none;"></div>"""
 
@@ -145,6 +148,14 @@ class BusyBridge(pn.reactive.ReactiveHTML):
         """,
         "working": """
             document.body.classList.toggle('kabal-working', !!data.working);
+        """,
+        "progress": """
+            const bar = document.getElementById('kabal-busy-bar');
+            const fill = document.getElementById('kabal-busy-bar-fill');
+            const on = data.progress >= 0;
+            document.body.classList.toggle('kabal-busy-progress', on);
+            if (fill) fill.style.width = on ? (Math.min(1, data.progress) * 100).toFixed(1) + '%' : '0%';
+            if (bar) bar.setAttribute('aria-valuenow', on ? String(Math.round(Math.min(1, data.progress) * 100)) : '');
         """,
         "cancellable": """
             document.body.classList.toggle('kabal-busy-cancellable', !!data.cancellable);
@@ -203,6 +214,7 @@ class BusyController:
         self._async_running: bool = False
         self._after_busy: list[tuple[Callable[[], Any], str]] = []
         self._pending_cancellable: bool = False
+        self._progress: float = -1.0  # last reported fraction of the running task; negative = none
         self._cancel_event = threading.Event()
         self.bridge = BusyBridge()
         self.bridge.param.watch(lambda _e: self.request_cancel(), "cancel_clicks")
@@ -249,10 +261,12 @@ class BusyController:
         logger.info("run_busy CANCEL requested")
         _safe_execute(lambda: setattr(self.bridge, "label", label))
 
-    def report_progress(self, label: str) -> None:
+    def report_progress(self, label: str, fraction: float | None = None) -> None:
         """Show ``label`` on the overlay and restart the watchdog: a task that keeps reporting progress is not aborted.
 
-        Call from the worker thread of a ``run_busy`` task (e.g. after each finished spectrum). Ignored when not busy.
+        ``fraction`` (0..1) also moves the progress bar under the label; without it the bar is left as it is (hidden unless an earlier
+        call gave a fraction). Call from the worker thread of a ``run_busy`` task (e.g. after each finished spectrum, or when each file of
+        an import starts). Ignored when not busy.
         """
         with self._lock:
             if not self._is_busy:
@@ -260,16 +274,25 @@ class BusyController:
             if self._cancel_event.is_set():
                 label = f"{label} — cancelling after the current step…"
             self._current_label = label
+            if fraction is not None:
+                self._progress = min(1.0, max(0.0, float(fraction)))
+            progress = self._progress
             self._start_watchdog()
-        _safe_execute(lambda: setattr(self.bridge, "label", label))
+
+        def _apply() -> None:
+            self.bridge.param.update(label=label, progress=progress)
+
+        _safe_execute(_apply)
 
     def show_overlay(self, label: str) -> None:
         """Display the busy overlay with label via the client-side bridge."""
         with self._lock:
             self._current_label = label
             cancellable = self._cancellable
+            progress = self._progress
         self.bridge.label = label
         self.bridge.cancellable = cancellable
+        self.bridge.progress = progress
         self.bridge.busy = True
 
     def hide_overlay(self) -> None:
@@ -277,8 +300,10 @@ class BusyController:
         self.bridge.busy = False
         self.bridge.label = ""
         self.bridge.cancellable = False
+        self.bridge.progress = -1.0
         with self._lock:
             self._current_label = ""
+            self._progress = -1.0
 
     def _start_watchdog(self) -> None:
         """(Re)start the watchdog timer (``WATCHDOG_S``) that recovers from hung tasks."""
@@ -398,6 +423,7 @@ class BusyController:
 
             self._cancellable = cancellable
             self._cancel_event.clear()
+            self._progress = -1.0
             self._is_busy = True
             self._busy_since = now
             self._current_label = label
@@ -473,7 +499,8 @@ class BusyController:
             with self._lock:
                 if not self._is_busy:
                     return
-            _safe_execute(lambda: self.show_overlay(label), doc=doc, loop=loop)
+                shown = self._current_label or label
+            _safe_execute(lambda: self.show_overlay(shown), doc=doc, loop=loop)
 
         if delay_ms > 0:
             self._timer = threading.Timer(delay_ms / 1000.0, _delayed_show)

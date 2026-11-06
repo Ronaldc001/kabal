@@ -653,6 +653,34 @@ body.kabal-busy #kabal-busy {
   user-select: none;
 }
 
+/* Determinate progress bar of the overlay (imports: Importing k/N): only shown while a task reports a fraction */
+.kabal-busy-label {
+  max-width: min(70vw, 640px);
+  overflow-wrap: anywhere;
+}
+
+.kabal-busy-bar {
+  display: none;
+  width: min(60vw, 420px);
+  height: 8px;
+  margin-top: 14px;
+  border-radius: 4px;
+  background: rgba(31, 58, 95, 0.18);
+  overflow: hidden;
+}
+
+body.kabal-busy-progress .kabal-busy-bar {
+  display: block;
+}
+
+.kabal-busy-bar-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 4px;
+  background: #1f3a5f;
+  transition: width 0.25s ease-out;
+}
+
 /* Cancel button of cancellable busy tasks (e.g. DRT): only shown when the task allows it */
 .kabal-busy-cancel {
   display: none;

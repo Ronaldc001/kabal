@@ -687,10 +687,8 @@ class KabalApp:
             self._action_modal.visible = False
             self.import_dialog.modal.visible = True
             self._modal_container.objects = [self._modal_helper, self.import_dialog.modal]
+            # reading the files runs under the busy indicator; the dialog opens itself when it is ready (ImportDialog._show_review)
             self.import_dialog.open_for_files(files)
-            if self.template is not None and hasattr(self.template, "open_modal"):
-                self.template.open_modal()
-            logger.info("Review dialog opened successfully")
 
         pn.state.execute(_show)
 

@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -433,6 +434,7 @@ class ImportService:
         skip_format_duplicates: bool = False,
         gap_threshold_hours: float = 48.0,
         split_series: set[str] | None = None,
+        progress: Callable[[str, int, int, str], None] | None = None,
     ) -> ImportResult:
         """Import a batch of files into the project database transactionally.
 
@@ -447,7 +449,19 @@ class ImportService:
 
         Returns:
             ImportResult containing statistics and IDs of imported entities.
+
+        ``progress(stage, k, n, file name)`` is called when the work on each file starts: stage ``"read"`` (k of n files read and parsed)
+        and then ``"store"`` (k of n datasets written). It runs in the importing thread; an exception in it is logged and ignored.
         """
+
+        def report(stage: str, k: int, n: int, name: str) -> None:
+            if progress is None:
+                return
+            try:
+                progress(stage, k, n, name)
+            except Exception:  # a broken progress display must never fail an import
+                logger.exception("Import progress callback failed")
+
         # 0. Clean up any existing orphan raw files before import
         self.cleanup_orphan_raw_files()
 
@@ -466,8 +480,9 @@ class ImportService:
             except (ValueError, OSError) as e:
                 result.warnings.append(f"Could not read the EC-Lab settings file {sib.name}: {e}")
         # 1. Read files, verify hash, buffer raw metadata, parse into canonical model
-        for f_path in file_paths:
+        for k_file, f_path in enumerate(file_paths, start=1):
             path = Path(f_path).resolve()
+            report("read", k_file, len(file_paths), path.name)
             if not path.is_file():
                 warn = f"File not found: {path}"
                 result.warnings.append(warn)
@@ -708,6 +723,8 @@ class ImportService:
                         raw_files_info.pop(mem.metadata.file_hash, None)
 
         # 3. Transactional database commit: each file is one isolated transaction
+        n_to_store = sum(len(g.members) for g in groups)
+        n_stored = 0
         for grp in groups:
             exp_id = self.catalog.get_next_experiment_id()
             exp_created = False
@@ -844,6 +861,8 @@ class ImportService:
                                 result.imported_experiment_ids.append(exp_id)
 
                         # 3. Create dataset
+                        n_stored += 1
+                        report("store", n_stored, n_to_store, mem.metadata.source_filename or "")
                         if mem.metadata.notes is None:
                             mem.metadata.notes = ""
                         self.catalog.create_dataset(mem.metadata, is_merged=False, batch_id=batch_id)

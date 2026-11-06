@@ -15,6 +15,7 @@ from __future__ import annotations
 import html
 import logging
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -123,8 +124,24 @@ class ImportDialog(param.Parameterized):
             logger.warning("ImportDialog: 0 existing files in candidate_paths")
             return
 
+        # Reading the files can take many seconds (a rate series, a folder): it runs off the event loop under the busy indicator
+        # ("Reading k/N · file", with a bar), and the dialog is drawn and opened once it is done (no sleeping page, no empty dialog).
+        controller = get_busy_controller()
+        n = len(self.candidate_paths)
+
+        def _read() -> Any:
+            def progress(k: int, total: int, name: str) -> None:
+                controller.report_progress(f"Reading {k}/{total} · {name}", (k - 1) / max(total, 1) * 0.9)
+
+            self._parse_and_group_candidates(progress=progress)
+            controller.report_progress("Preparing the review…", 0.95)
+            return self._show_review
+
+        run_busy(_read, label=f"Reading 1/{n} · {self.candidate_paths[0].name}", delay_ms=0)
+
+    def _show_review(self) -> None:
+        """Draw the review dialog from what ``_parse_and_group_candidates`` found and open it (on the event loop)."""
         self._modal_content.visible = True
-        self._parse_and_group_candidates()
         self._render_dialog_contents()
         self.is_open = True
         if self.template is not None and hasattr(self.template, "open_modal"):
@@ -199,8 +216,10 @@ class ImportDialog(param.Parameterized):
 
         self._modal_content.extend([header, desc, file_input, pn.Row(upload_btn, cancel_btn, margin=(15, 0, 0, 0))])
 
-    def _parse_and_group_candidates(self) -> None:
-        """Sniff and parse files, then run experiment grouping & duplicate detection."""
+    def _parse_and_group_candidates(self, progress: Callable[[int, int, str], None] | None = None) -> None:
+        """Sniff and parse files, then run experiment grouping & duplicate detection.
+
+        ``progress(k, n, file name)`` is called when each candidate file starts (it may run in a worker thread)."""
         self._parsed_items = []
         self._loop_items = []
         self._failed_items = []
@@ -215,7 +234,9 @@ class ImportDialog(param.Parameterized):
         datasets_for_linking: list[tuple[Any, DatasetMetadata]] = []
         self.xrd.reset()
 
-        for p in self.candidate_paths:
+        for k_file, p in enumerate(self.candidate_paths, start=1):
+            if progress is not None:
+                progress(k_file, len(self.candidate_paths), p.name)
             # XRD files are recognised by content before the electrochemistry detectors look at the file
             if detect_xrd_format(p) is not None:
                 self.xrd.add(p)
@@ -1076,7 +1097,9 @@ class ImportDialog(param.Parameterized):
         if hasattr(self, "_footer_row") and hasattr(self, "_footer_progress"):
             self._footer_row.objects = [self._footer_progress]
 
-        run_busy(self._ingest_worker, label="Importing battery data…")
+        n = len(self.candidate_paths)
+        first = self.candidate_paths[0].name if self.candidate_paths else ""
+        run_busy(self._ingest_worker, label=f"Importing 1/{n} · {first}" if first else "Importing…", delay_ms=0)
 
     def _ingest_worker(self) -> None:
         """Worker thread executing import via ImportService."""
@@ -1084,7 +1107,7 @@ class ImportDialog(param.Parameterized):
             if not self.import_service:
                 return
 
-            self._update_progress(20, "Processing candidate files and duplicate actions...")
+            self._report("Checking duplicates…", 0.03)
 
             paths_to_import: list[Path] = []
             upgraded_count = 0
@@ -1130,6 +1153,7 @@ class ImportDialog(param.Parameterized):
                     skip_hash_duplicates=True,
                     skip_format_duplicates=True,
                     split_series=set(self._split_series),
+                    progress=self._import_progress,
                 )
             else:
                 from kabal.storage.service import ImportResult
@@ -1139,15 +1163,16 @@ class ImportDialog(param.Parameterized):
             self.last_xrd_scan_ids = []
             xrd_notes: list[str] = []
             if self.xrd.items:
-                self._update_progress(70, "Storing XRD scans...")
+                self._report("Storing XRD scans…", 0.88)
                 x_ids, x_errors, xrd_notes = self.xrd.ingest()
                 self.last_xrd_scan_ids = x_ids
                 res.failed_files.extend(("XRD", e) for e in x_errors)
                 res.warnings.extend(xrd_notes)
 
-            self._update_progress(80, "Building derived merged cycling cache...")
             if self.catalog:
-                for exp_id in res.imported_experiment_ids:
+                n_exp = len(res.imported_experiment_ids)
+                for i_exp, exp_id in enumerate(res.imported_experiment_ids, start=1):
+                    self._report(f"Building the experiment view {i_exp}/{n_exp}…", 0.90 + 0.09 * (i_exp - 1) / max(n_exp, 1))
                     self.catalog.rebuild_experiment_merged_dataset(exp_id)
 
             n_imported = len(res.imported_files)
@@ -1213,6 +1238,21 @@ class ImportDialog(param.Parameterized):
                 self._finish_modal()
 
             pn.state.execute(_error_ui)
+
+    def _import_progress(self, stage: str, k: int, n: int, name: str) -> None:
+        """Per file: the overlay says "Importing k/N · file" (then "Saving k/N · file") and its bar moves; the dialog's own bar follows.
+        Reading is the first half of the bar, saving the second (the later steps, XRD and the merged cache, finish it)."""
+        total = max(n, 1)
+        if stage == "read":
+            text, fraction = f"Importing {k}/{n} · {name}", 0.05 + 0.45 * (k - 1) / total
+        else:
+            text, fraction = f"Saving {k}/{n} · {name}", 0.50 + 0.35 * (k - 1) / total
+        self._report(text, fraction)
+
+    def _report(self, text: str, fraction: float) -> None:
+        """Show ``text`` and ``fraction`` (0..1) on the busy overlay and in the dialog's own bar and status line."""
+        get_busy_controller().report_progress(text, fraction)
+        self._update_progress(int(fraction * 100), text)
 
     def _update_progress(self, val: int, text: str) -> None:
         """Safely schedule UI progress updates on Panel main thread."""
