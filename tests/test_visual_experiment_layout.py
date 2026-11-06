@@ -71,12 +71,26 @@ def server(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.M
         port = _free_port()
         srv = pn.serve(lambda: KabalApp().template, port=port, show=False, threaded=True,
                        allow_websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"])  # fmt: skip
-        time.sleep(1.0)
+        _wait_port(port)
         url = f"http://127.0.0.1:{port}"
     try:
         yield url
     finally:
         _stop(srv)
+
+
+def _wait_port(port: int, timeout_s: float = 20.0) -> None:
+    """Wait until the server accepts connections (a fixed 1 s sleep is not enough on a loaded machine)."""
+    import socket
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        with socket.socket() as sock:
+            sock.settimeout(0.5)
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                return
+        time.sleep(0.1)
+    raise AssertionError(f"the Panel server on port {port} did not start in {timeout_s:.0f} s")
 
 
 def _layout(page: Page) -> dict:
@@ -163,10 +177,12 @@ def test_visual_experiment_layout_at_load_and_after_the_drawer(
     if start.startswith("clicked"):
         page.locator(".kabal-exp-row").first.locator("button").first.click()
         visual_wait.idle(page)
-    for _ in range(50):  # the cards render after the experiment loads
+    for _ in range(200):  # the cards render after the experiment loads (up to 20 s on a loaded machine)
         if page.locator(CARDS).count() and page.locator("h1").count():
             break
         page.wait_for_timeout(100)
+    # the restored start never clicks, so nothing above waited for the load to finish: measure only once the app is idle
+    visual_wait.idle(page)
     at_load = _check(page, f"{start}_load", size[0])
     page.locator(".kabal-edit-exp-btn .bk-btn, .kabal-edit-exp-btn button").first.click()
     page.locator(".kabal-drawer-sheet-edit-experiment").first.wait_for(state="visible", timeout=10000)

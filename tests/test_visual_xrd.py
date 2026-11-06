@@ -74,7 +74,13 @@ def _serve(db_file: Path) -> tuple[Any, str]:
         port=port, show=False, threaded=True,
         allow_websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"],
     )  # fmt: skip
-    time.sleep(1.0)
+    deadline = time.monotonic() + 20.0  # wait until it accepts connections: a fixed 1 s is not enough on a loaded machine
+    while time.monotonic() < deadline:
+        with socket.socket() as sock:
+            sock.settimeout(0.5)
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                break
+        time.sleep(0.1)
     return server, f"http://127.0.0.1:{port}"
 
 
@@ -194,8 +200,9 @@ def server_dashboard(tmp_path: Path) -> Generator[str, None, None]:
 
 def _open_app(page: Page, url: str, size: tuple[int, int] = (1903, 960)) -> None:
     page.set_viewport_size({"width": size[0], "height": size[1]})
-    page.goto(url, wait_until="domcontentloaded", timeout=10000)
-    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    # the first page of a fresh server builds the whole app: on a loaded machine (other test runs) it took > 10 s (2026-11-06)
+    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_selector(".kabal-exp-row", timeout=30000)
     visual_wait.idle(page, start_timeout_ms=1000)
     visual_wait.assert_viewport(page, *size)
 

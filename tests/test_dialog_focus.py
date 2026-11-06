@@ -3,7 +3,8 @@
 Unit tests (every platform) check the title match, the owner passed to the dialog process and the fallback from the app process.
 The ``desktop`` tests (Windows only, excluded by default: ``uv run pytest -m desktop``) open real windows: a stand-in "Kabal" window
 with the real title and another program's window, then a real tkinter file dialog that is cancelled by a message; they check that the
-dialog is in front while open and that Kabal, not the other window, is in front after it closes.
+dialog is in front while open and that Kabal, not the other window, is in front after it closes. They need an idle, unlocked desktop:
+a program that keeps taking the focus (a full-screen game, a remote session) makes them fail or skip.
 """
 
 from __future__ import annotations
@@ -175,5 +176,9 @@ def test_kabal_window_is_in_front_after_cancel(ask, dialog_title):
         fg = win_focus.foreground_window()
         assert fg == kabal, f"in front after the dialog: {win_focus.window_title(fg)!r}"
     finally:
+        # never leave a real dialog open on the desktop (it would also block the next dialog: one at a time)
+        leftover = _find_window(dialog_title, timeout=0.5)
+        if leftover:
+            _cancel(leftover)
         helper.kill()
         helper.wait(5)
