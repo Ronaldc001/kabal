@@ -58,6 +58,7 @@ from kabal.core.analysis.profiles import (
 from kabal.core.analysis.rate import (
     NO_CAPACITY_NOTE,
     RateSelection,
+    current_note,
     excluded_summary_cycles,
     format_current,
     longest_step,
@@ -482,6 +483,9 @@ class ExperimentView:
         self._xrd_service: Any = None
         self._star_buttons: list[StarButton] = []
         self._card_active_lines: dict[str, pn.pane.HTML] = {}  # plot key -> the muted "Active: ..." line under the card's plot
+        #: plot key -> the muted "Current: 2 µA · C/150" line under the card's plot (profiles, dQ/dV, capacity, retention; never in the plot)
+        self._card_current_lines: dict[str, pn.pane.HTML] = {}
+        self._current_note_text: str = ""
         #: per card kind ("profile", "dqdv"): the potential scale this card overrides the project default with (its chip)
         self.plot_scales: dict[str, str] = {}
         self._scale_chips: dict[str, pn.widgets.Button] = {}
@@ -629,6 +633,9 @@ class ExperimentView:
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._expanded_title_pane = pn.pane.HTML("<h3>Expanded Plot</h3>")
+        self._expanded_current_note = pn.pane.HTML(
+            "", margin=(2, 0, 0, 0), visible=False, css_classes=["kabal-expanded-current-line"], styles={"flex": "0 0 auto"}
+        )
 
         # Container elements
         self._summary_card_pane = pn.Column(
@@ -2341,6 +2348,7 @@ class ExperimentView:
         # Plot wrapper and area
         self._expanded_plot_wrapper = pn.Column(
             self._expanded_plot_pane,
+            self._expanded_current_note,
             self._expanded_missing_mass,
             css_classes=["kabal-expanded-plot-wrapper"],
             stylesheets=[EXPANDED_PLOT_WRAPPER_CSS],
@@ -2468,6 +2476,9 @@ class ExperimentView:
         )
 
     # ------------------------------------------------------------------------------ shared side panel (ui/expanded_panel.py)
+
+    #: the cards (and their Analyze views) that name the current in a muted footer note
+    _CURRENT_NOTE_KEYS: ClassVar[tuple[str, ...]] = ("profiles", "dqdv", "efficiency", "retention")
 
     #: Phase 12e: the Retention choice of the Rate capability card <-> ``core.analysis.rate.RETENTION_MODES``
     RATE_RETENTION_LABELS: ClassVar[dict[str, str]] = {"first_step": "vs first step", "step_first_cycle": "vs each step's first cycle"}
@@ -2883,7 +2894,14 @@ class ExperimentView:
         # footer: the muted summary of what the card shows, and (while the mass is missing) the hint with its link button
         active_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-card-active-line"], styles={"flex": "0 0 auto"})
         self._card_active_lines[plot_key] = active_line
-        elements.append(pn.Column(active_line, missing_mass_pane, margin=0, styles={"flex": "0 0 auto", "gap": "2px", "min-height": "40px"}, css_classes=["kabal-card-footer"]))
+        footer_lines: list[Any] = [active_line]
+        if plot_key in self._CURRENT_NOTE_KEYS:
+            current_line = pn.pane.HTML(
+                "", margin=(0, 0, 0, 0), css_classes=["kabal-card-current-line"], styles={"flex": "0 0 auto", "min-height": "17px"}
+            )  # a fixed line box: the plot does not change size when the note appears
+            self._card_current_lines[plot_key] = current_line
+            footer_lines.append(current_line)
+        elements.append(pn.Column(*footer_lines, missing_mass_pane, margin=0, styles={"flex": "0 0 auto", "gap": "2px", "min-height": "40px"}, css_classes=["kabal-card-footer"]))
 
         card_styles = {
             "flex": "1 1 0",
@@ -3473,6 +3491,16 @@ class ExperimentView:
         for key, line in self._card_active_lines.items():
             if key in texts:
                 line.object = f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(texts[key])}</div>"
+        note = (
+            f"<div class='kabal-current-note' style='font-size:12px; color:#5b5e64;'>{html.escape(self._current_note_text)}</div>"
+            if self._current_note_text
+            else ""
+        )
+        for line in self._card_current_lines.values():
+            line.object = note
+        # the Analyze view of the same four plots: under the plot, inside its 4:3 box (the box keeps its size, like the missing-mass hint)
+        self._expanded_current_note.object = note
+        self._expanded_current_note.visible = bool(note) and self.expanded_plot_key in self._CURRENT_NOTE_KEYS
 
     def _rate_selection(self) -> RateSelection:
         """The Current chips and the Cycles control as a ``RateSelection`` (spec enumerations)."""
@@ -3524,6 +3552,7 @@ class ExperimentView:
             steps, rate_sel, None if has_rates else self._resolve_selected_cycles(), self.available_cycles
         )
         step_colors = cycle_colors_by_step(steps) if (has_rates and self.rate_color_by == "current") else None
+        self._current_note_text = current_note(shown_steps)  # the steps the Current chips select; programmed current when known
         rate_key = (
             tuple(self.rate_selected_keys), self.rate_color_by if has_rates else "cycle",
             tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in steps),

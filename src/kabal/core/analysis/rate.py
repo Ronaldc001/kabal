@@ -208,6 +208,35 @@ def step_label(step: RateStep) -> str:
     return current
 
 
+def current_note(steps: Sequence[RateStep]) -> str:
+    """The muted footer note of the cycling plots: the current the plotted steps ran at (never drawn inside a plot).
+
+    One current: ``Current: 2 µA · C/150`` (the C-rate only when 1C is known). Several steps: ``Currents: 2, 5, 10, 20 µA (C/150–C/14)``
+    (the currents in step order, each once, written with one unit when they share it; the C-rate range from the slowest to the fastest
+    step). Each current is the programmed one when known, else the measured median to 2 significant figures (:func:`step_current_text`).
+    Empty when there is no step with a current."""
+    texts: list[str] = []
+    for st in steps:
+        t = step_current_text(st)
+        if t != "—" and t not in texts:
+            texts.append(t)
+    if not texts:
+        return ""
+    rates = [st.c_rate for st in steps if st.c_rate is not None and math.isfinite(st.c_rate) and st.c_rate > 0]
+    if len(texts) == 1:
+        first_rate = next((st.c_rate for st in steps if st.c_rate and step_current_text(st) == texts[0]), None)
+        return f"Current: {texts[0]} · {format_c_rate(first_rate)}" if first_rate else f"Current: {texts[0]}"
+    parts = [t.rsplit(" ", 1) for t in texts]
+    if all(len(pt) == 2 for pt in parts) and len({pt[1] for pt in parts}) == 1:
+        listed = ", ".join(pt[0] for pt in parts) + f" {parts[0][1]}"
+    else:
+        listed = ", ".join(texts)
+    if rates:
+        lo, hi = format_c_rate(min(rates)), format_c_rate(max(rates))
+        listed += f" ({lo})" if lo == hi else f" ({lo}–{hi})"
+    return f"Currents: {listed}"
+
+
 def step_display_label(step: RateStep) -> str:
     """The label with its role: ``post-rate · 1 µA · C/290``, ``2 µA · C/150 · recovery``, ``2 µA · formation``, or the label."""
     label = step.label or step_label(step)

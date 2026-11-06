@@ -32,6 +32,7 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     common_reference_electrode,
     compare_uirevision,
+    current_note_lines,
     experiment_references,
     experiment_timeseries,
     max_cycle_of,
@@ -104,6 +105,8 @@ class RenderResult:
     figure: go.Figure | None = None
     message: str | None = None
     notes: list[str] = field(default_factory=list)
+    #: muted lines under the figure that say what it shows, not what is wrong: the current(s) of the plotted cells (never in the plot)
+    footnotes: list[str] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     badges: list[Badge] = field(default_factory=list)
@@ -446,6 +449,7 @@ def _render_cycling(
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
         return
+    result.footnotes = current_note_lines(data)
     ex_refs = experiment_references(catalog, ids)
     ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display, pscale.get_scale(), tuple(sorted(ex_refs.items())))
     result.figure = build_cycling_figure(

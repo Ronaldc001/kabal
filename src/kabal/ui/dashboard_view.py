@@ -108,6 +108,13 @@ def _badge_html(badges: list[ps.Badge]) -> str:
     )
 
 
+def _footnotes_html(lines: list[str]) -> str:
+    """The muted lines under a panel's figure (what it shows: the current(s) of the plotted cells), after the warnings."""
+    return "".join(
+        f"<div class='kabal-dash-footnote' style='font-size:12px; color:#5b5e64;'>{html.escape(n)}</div>" for n in lines
+    )
+
+
 class PanelCard:
     """One panel of the grid: header (title, size), selection line, plot or message, footer (badges, notes)."""
 
@@ -269,7 +276,7 @@ class PanelCard:
             f"<div class='kabal-dash-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>"
             for n in result.notes
         )
-        self.footer.object = _badge_html(result.badges) + notes
+        self.footer.object = _badge_html(result.badges) + notes + _footnotes_html(result.footnotes)
         self.compute_request = result.compute
         self.compute_btn.visible = result.compute is not None
         if result.compute is not None:
@@ -597,7 +604,7 @@ class DashboardView:
             result = panel_render.render_record(rec.spec_json, catalog, title=rec.title, is_dashboard=False)
             title = rec.title or result.title or panel_render.KIND_LABELS.get(result.kind, result.kind)
             notes = "".join(f"<div style='font-size:12px; color:#92400e;'>{html.escape(n)}</div>" for n in result.notes)
-            footer = _badge_html(result.badges) + notes
+            footer = _badge_html(result.badges) + notes + _footnotes_html(result.footnotes)
             if result.compute is not None:
                 footer += "<div style='font-size:12px; color:#475569;'>Not computed yet: close this view and press Compute on the panel.</div>"
             _safe_execute(

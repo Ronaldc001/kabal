@@ -38,6 +38,7 @@ Per Phase 8c specifications:
 
 from __future__ import annotations
 
+import html
 import io
 import logging
 import re
@@ -79,6 +80,7 @@ from kabal.ui.cycling_render import (
     CyclingDisplay,
     CyclingInputs,
     build_cycling_figure,
+    current_note_lines,
     experiment_references,
     prepare_cycling_data,
     rate_steps_for,
@@ -617,6 +619,12 @@ class CompareView:
             sizing_mode="stretch_width",
             visible=False,
             margin=(0, 0, 8, 0),
+        )
+        # the muted "Current: 2 µA · C/150" lines under the One plot (one per cell; never inside the plot)
+        self._current_note_lines: list[str] = []
+        self._current_note_pane = pn.pane.HTML(
+            "", margin=(4, 0, 0, 0), visible=False, css_classes=["kabal-card-current-line", "kabal-compare-current-note"],
+            styles={"flex": "0 0 auto"},
         )
         # the small "updating…" indicator of the XRD plot types (a number was typed; the plot follows ~400 ms after the last change)
         self._updating = debounce.UpdatingBadge()
@@ -1511,6 +1519,7 @@ class CompareView:
         self._expanded_chrome.action_row.append(self._scale_chip)  # in the existing Close / ☆ row: no extra row above the plot
         self._one_plot_card = pn.Column(
             self._one_plot_wrapper,
+            self._current_note_pane,
             sizing_mode="stretch_width",
             css_classes=["kabal-plot-card", "kabal-one-plot-card"],
             stylesheets=[ONE_PLOT_CARD_CSS],
@@ -1747,6 +1756,7 @@ class CompareView:
             self.catalog, self.selected_experiment_ids, self._cycling_inputs(), get_timeseries=self._get_timeseries
         )
         self._label_map = data.label_map
+        self._current_note_lines = current_note_lines(data)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
         # Phase 12b: the Current chips list the union of the rate steps of the selected experiments (those with two or more steps),
@@ -1842,6 +1852,14 @@ class CompareView:
             for e in self.selected_experiment_ids
             if need not in keys.get(e, [])
         ]
+
+    def _update_current_note(self) -> None:
+        """The current(s) of the plotted cells as muted lines under the One plot: the cycling plots only, one line per cell."""
+        lines = self._current_note_lines if self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT else []
+        self._current_note_pane.object = "".join(
+            f"<div class='kabal-current-note' style='font-size:12px; color:#5b5e64;'>{html.escape(line)}</div>" for line in lines
+        )
+        self._current_note_pane.visible = bool(lines)
 
     def _update_exclusion_banner(self, excluded_names: list[str], no_data: list[str] | None = None) -> None:
         """Update exclusion banner warning when experiments are skipped (no mass for the display, or no data for the plot)."""
@@ -2081,6 +2099,7 @@ class CompareView:
         if self.active_one_plot_type in XRD_PLOT_TYPES:
             self._exclusion_banner.visible = False
             self._unconfirmed_mass_summary.visible = False
+            self._current_note_pane.visible = False
             out = self._xrd.figure()
             _safe_execute(lambda: setattr(self._one_plot_pane, "object", out.figure))
             return
@@ -2094,6 +2113,7 @@ class CompareView:
 
         self._update_exclusion_banner(excluded, self._without_data())
         self._update_unconfirmed_mass_summary()
+        self._update_current_note()
         ref_el = self._get_common_reference_electrode()
 
         exp_key = ",".join(sorted(self.selected_experiment_ids))

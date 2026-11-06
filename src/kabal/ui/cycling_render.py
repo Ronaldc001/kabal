@@ -31,6 +31,7 @@ from kabal.core.analysis.rate import (
     RateStep,
     RateSummaryRow,
     apply_rate_settings,
+    current_note,
     cycles_in,
     detect_rate_steps,
     excluded_summary_cycles,
@@ -118,6 +119,8 @@ class CyclingData:
     label_map: dict[str, str] = field(default_factory=dict)
     #: Phase 12b: the detected rate steps of each experiment (every step, before the selection)
     rate_steps: dict[str, list[RateStep]] = field(default_factory=dict)
+    #: the steps of each plotted experiment after the Current selection (what the "Current: ..." footer note names)
+    shown_steps: dict[str, list[RateStep]] = field(default_factory=dict)
 
 
 def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.DataFrame | None:
@@ -222,6 +225,16 @@ def rate_summary_rows(
         shown, rows, direction=direction, exclude=excluded_summary_cycles(all_steps, settings), retention_mode=retention_mode
     )
     return all_steps, out
+
+
+def current_note_lines(data: CyclingData) -> list[str]:
+    """The footer note(s) of the cycling plots: the current each plotted cell ran at (``core.analysis.rate.current_note``), one line per
+    cell when several are compared (``<cell> — Currents: ...``), a single bare line for one cell. Empty without steps."""
+    pairs = [(eid, current_note(steps)) for eid, steps in data.shown_steps.items()]
+    pairs = [(eid, text) for eid, text in pairs if text]
+    if len(pairs) == 1 and len(data.shown_steps) == 1:
+        return [pairs[0][1]]
+    return [f"{data.label_map.get(eid, eid)} — {text}" for eid, text in pairs]
 
 
 def apply_rate_selection(
@@ -370,6 +383,7 @@ def prepare_cycling_data(
         cyc_col = df[CYCLE_COL].dropna() if CYCLE_COL in df.columns else None
         own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
+        out.shown_steps[exp_id] = shown_steps
 
         # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A change that adds or removes
         # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
