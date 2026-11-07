@@ -26,5 +26,7 @@ def test_closing_the_window_asks_and_the_apps_own_reloads_do_not() -> None:
     assert "window.kabalReload = function" in preamble and "window.kabalAllowUnload = true" in preamble
     assert "addEventListener('click', function () { window.kabalReload(); })" in preamble  # the banner's button
     assert "window.location.reload();" in preamble.split("window.kabalReload = function")[1].split("};")[0]  # the only raw reload
+    # the idle-disconnect Reconnect button lives in the template (a script inside an HTML pane of the app never runs)
+    assert "getElementById('kabal-reconnect-btn').addEventListener('click', function () { window.kabalReload(); })" in preamble
     app_text = (Path(kabal.ui.__file__).parent / "app.py").read_text(encoding="utf-8")
-    assert "window.kabalReload) { window.kabalReload(); }" in app_text  # the idle-disconnect Reconnect button
+    assert "kabal-reconnect-btn" not in app_text
