@@ -30,6 +30,8 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 21. In PowerShell never pass code containing > or < inline (python -c, uv run python -c); write a scratch file instead.
 22. Never edit source/test files with PowerShell Set-Content/Out-File (it breaks UTF-8); use the editor tools.
 
+23. Line endings are LF (`.gitattributes`: `* text=auto eol=lf`; `tests/data/` is byte-exact). When writing files from Python on Windows, pass `newline="\n"` (`Path.write_text` and `open(..., "w")` otherwise write CRLF, which once turned `kabal.html` into a 337-line diff).
+
 ## Commands
 - Run app: `uv run kabal`
 - Tests: `uv run pytest` (runs fast unit and non-visual UI tests; browser tests excluded by default)

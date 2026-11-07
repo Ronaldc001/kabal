@@ -1,0 +1,25 @@
+# Text files are stored and checked out with LF on every platform (a Windows checkout used to turn them into CRLF).
+* text=auto eol=lf
+
+# Binaries: never converted
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.tif binary
+*.tiff binary
+*.xlsx binary
+*.parquet binary
+*.batdb binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+
+# Instrument sample files are test inputs: byte-exact (hashes, CRLF text formats)
+tests/data/** -text
+*.mpr -text
+*.mps -text
+*.mpt -text
+*.gz -text
