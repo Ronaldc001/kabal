@@ -1,6 +1,6 @@
 # Phase 8d — Publication figures: design (no code)
 
-Status: **design for review, 2026-11-07. No application code was written.** Phase 8d takes **schema v16** (Phase 12 took v14 and v15).
+Status: **design for review, 2026-11-07; engine (Plotly + kaleido) and built-in presets decided the same day (sections 4.4, 8). No application code was written.** Phase 8d takes **schema v16** (Phase 12 took v14 and v15).
 It replaces the "Figure Studio" sketch of PRD 11.6 (see section 13 for what changes in the PRD once this is accepted).
 
 Sources read for this document: `PRD.md` (11.2, 11.5, 11.6, 12, the phase table), `DESIGN_BACKLOG.md`,
@@ -29,8 +29,8 @@ for figure builders and export code. Statements about third-party tools that I d
 6. Kabal runs **locally on Windows** (the browser is on the same machine as the Python process). That matters for fonts, the clipboard
    and file dialogs: the server can read the Windows font list and can write the Windows clipboard.
 7. Dashboards store `columns`, and per panel `position`, `w`, `h` (cells), `title`, `kind`, `spec_json`. Free placement is not available (Phase 10, Q2).
-8. PRD 11.6.3 says "No journal-specific claims anywhere in the UI or codebase", and the mockup carries the disclaimer "styles
-   approximate each publisher's author guidelines". Your request for RSC / ACS / Elsevier / Wiley presets touches that rule: see Q1.
+8. PRD 11.6.3 says "No journal-specific claims anywhere in the UI or codebase". **Decision 2026-11-07: no journal names.** The built-in
+   presets are generic (section 4.4) and users create their own; the mockup's "approximate each publisher's author guidelines" text is not used.
 
 ---
 
@@ -42,9 +42,9 @@ for figure builders and export code. Statements about third-party tools that I d
   default, (b) the preview, (c) the export.
 * A **Figure** (section 5) = a layout of panels; each panel is a **copy of a PlotSpec recipe** (taken from a ☆ dashboard panel) + an
   optional per-figure style override. Plots are rendered one by one at their exact physical size and assembled; letters (a), (b) are added by the composer.
-* **Engine (section 8): keep Plotly as the only figure description; export through a headless Chromium driven by `kaleido`** (needs your
-  approval as a new dependency, rule 2), with the existing browser-side export kept as the no-dependency fallback. A matplotlib path is rejected.
-  The recommendation depends on a one-day measurement spike (F0) that runs before any feature is built.
+* **Engine (section 8): Plotly as the only figure description; export through `kaleido`** (headless Chrome / Edge). **Approved 2026-11-07**
+  as a new pinned dependency; the existing browser-side export stays as the fallback. A matplotlib path is rejected.
+  The F0 spike verifies kaleido on the Windows PC (Chrome / Edge requirement, offline behaviour) and measures export time and file size before any feature is built.
 * Export (section 7): SVG with text as text, PDF (vector), PNG/TIFF at 600 dpi, Copy to clipboard, source-data CSV per panel, and the recipe embedded in every file.
 * Schema v16 (section 10): `figure_templates`, `figures`; the project default template id in `app_meta`. User-wide templates are JSON files in the user's app-data folder, not in the project.
 
@@ -121,14 +121,19 @@ tritanopia, a fixed 3×3 matrix) so you can check a user-defined palette. Charge
 
 ### 4.4 Presets (built in, read-only; "Duplicate" makes an editable copy)
 
-`Kabal default` (today's look), `Origin-like`, `RSC`, `ACS`, `Elsevier`, `Wiley`, `Slide 16:9`.
+Decision 2026-11-07: **no journal names**; exactly four built-ins, and users create their own (Duplicate or New).
 
-* `Origin-like`: full box, inward ticks on all four sides, minor ticks, Arial, Origin colour order, 1.8 pt lines (the values of PRD 11.6.1).
-* `Slide 16:9`: large fonts, thick lines, 16:9 export, light grid optional, size in PowerPoint's own page size.
-* **Journal presets (RSC, ACS, Elsevier, Wiley):** I will **not** type widths, font sizes or line widths from memory (rule 15: I did not read
-  those author guidelines). Each preset is created empty-but-valid (Kabal default values) with the name and a "values to be set from the current author guide"
-  badge, and **you give me the numbers** (or edit them in the UI) before the preset is called finished. The UI text keeps the PRD's honest wording:
-  "approximates, check the author guide". See Q1.
+| preset | look | default size |
+|---|---|---|
+| `Single column (8.5 cm)` | today's Kabal look (Okabe-Ito, Arial / Helvetica, 12 / 10 / 9 pt, full box, inward ticks; PRD 11.5) | 8.5 cm wide, 4:3 |
+| `Double column (17.5 cm)` | the same look | 17.5 cm wide, 4:3 |
+| `Slide 16:9` | larger fonts and thicker lines for projection, light grid optional (values to be set in F1 and shown to you) | 16:9, size of a PowerPoint widescreen slide area (Q8) |
+| `Origin-like` | full box, inward ticks on all four sides, minor ticks, Arial, Origin colour order, 1.8 pt lines (the values of PRD 11.6.1) | 8.5 cm wide, 4:3 |
+
+* Sizes are real sizes: a 10 pt label is 10 pt in both the 8.5 cm and the 17.5 cm preset (section 4.1).
+* `Single column (8.5 cm)` reproduces today's figures exactly and is the fallback default (resolution order in 4.5); the golden-equality test of section 11 pins it.
+  (Earlier drafts called this look "Kabal default".)
+* The preset names describe a size or a look, never a publisher; no UI text or code refers to a journal.
 
 ### 4.5 Scope, storage, sharing
 
@@ -140,7 +145,7 @@ tritanopia, a fixed 3×3 matrix) so you can check a user-defined palette. Charge
 
 * **Create / duplicate / rename / delete**, and **Move to project / Copy to user-wide**. Deleting a template used by a saved figure is refused with the list of figures (they keep a snapshot, see 5.4).
 * **Export / Import `.json`** (one template or a pack of several: `{"kabal_figure_templates": 1, "templates": [...]}`), for sharing with your group. Import asks on id clashes (replace / keep both) and validates before storing.
-* **Default template.** Resolution order for any plot: *figure override* > *project default* > *user-wide default* > *Kabal default*. "Use as default for all plots" is a button on the template; the project default is a row in `app_meta`, the user-wide one a key in the user's settings file.
+* **Default template.** Resolution order for any plot: *figure override* > *project default* > *user-wide default* > *`Single column (8.5 cm)`* (built in). "Use as default for all plots" is a button on the template; the project default is a row in `app_meta`, the user-wide one a key in the user's settings file.
 
 ### 4.6 The default template drives the live plots of the app
 
@@ -148,7 +153,7 @@ This is the central engineering change: `plot_style.py` stops using module const
 (built from the active template, pt → px conversion done once). A single function `apply_template(fig, tokens, context)` sets fonts, frame, ticks, grid, legend and
 palette-dependent colours on a figure that a builder returned. Rules:
 
-* Builders keep producing the traces (data, hover, structure); **styling moves to the one function**. The existing look is reproduced exactly by the `Kabal default` template (a golden-equality test pins this: section 11).
+* Builders keep producing the traces (data, hover, structure); **styling moves to the one function**. The existing look is reproduced exactly by the `Single column (8.5 cm)` template (a golden-equality test pins this: section 11).
 * The figure cache key (`figure_cache.py`) gains the template's content hash, so changing the default re-renders and nothing stale is shown.
 * On-screen plots are drawn at screen size, so a 10 pt font is shown as 10 pt-at-96-dpi; "Real size" preview (already in the EIS workspace) is the check for print size.
 * Per-plot override: the ☆ panel and the composer carry `style_id` (the field already reserved in PlotSpec, no PlotSpec version bump needed).
@@ -265,10 +270,15 @@ frame with offset. A label is a normal text object (SVG `<text>`), so it can be 
 | Exact physical size (cm → px) | yes via width/height/scale | yes | **best** (inches natively) |
 | Windows risk | none | Chrome discovery / download on first use (the app has no network access at runtime, PRD 12): **the spike must test a machine without internet** | none |
 
-**Recommendation: B for the composer and all file exports, A kept as a fallback for single plots when kaleido/Chromium is unavailable.** Reasons: one renderer, one style function, testable on the server.
-The decisive unknowns are exactly the ones I cannot read from the code, so step **F0 is a measurement spike** (a throw-away script run as a normal pytest-marked test, never an inline browser script, rule 16): kaleido install and offline behaviour on this
-Windows PC, SVG/PDF/PNG output of the four sample plots, text-as-text check, first and repeated export time, and the PowerPoint 365 test of the generated SVG (done by you; I give the files).
-**If kaleido fails the offline or PowerPoint tests, fall back to A plus a Python SVG assembler (no new dependency) and drop server-side PDF** (PDF through the browser's print). I need your decision on adding `kaleido` (rule 2) only after the spike results.
+**Decision 2026-11-07: B approved — Plotly + `kaleido` for the composer and all file exports; `kaleido` is added as a dependency with a pinned version.
+A is kept as a fallback for single plots when kaleido or its browser is unavailable.**
+Added 2026-11-07: `kaleido==1.5.0` in `pyproject.toml` (uv also installed `choreographer 1.4.0`, `logistro 2.0.1`, `platformdirs 4.14.5`, `simplejson 4.2.0`;
+plotly 7.1.0's own `kaleido` extra asks for `>=1.3.0`). Chrome (`C:\Program Files\Google\Chrome\Application\chrome.exe`) and Edge
+(`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`) exist on this PC; whether kaleido drives them was not run yet (F0). Reasons: one renderer, one style function, testable on the server.
+Step **F0 is a measurement spike** (a pytest test with its own marker, never an inline browser script, rule 16): kaleido on this Windows PC with the
+installed Chrome / Edge (which browser it finds, behaviour without internet), SVG / PDF / PNG output of the sample plots, text-as-text check,
+**first and repeated export time and file size** per format, and the PowerPoint 365 test of the generated SVG (done by you; I give the files).
+If kaleido cannot find or drive a browser offline on your PC, F0 reports it and stops; the fallback A plus a Python SVG assembler stays available.
 C is rejected unless the spike shows that plotly.js cannot meet the PowerPoint requirement.
 
 ---
@@ -282,13 +292,13 @@ C is rejected unless the spike shows that plotly.js cannot meet the PowerPoint r
 │ Templates                         │ Editor: Origin-like  (project) · default for all plots ✔     [Reset]│
 │ ┌───────────────────────────────┐ │ ┌──────────────┬──────────────┬─────────────┬────────────────────┐ │
 │ │ BUILT IN                      │ │ │ Palette      │ Fonts        │ Lines/frame │ Legend/Export      │ │
-│ │  Kabal default                │ │ ├──────────────┴──────────────┴─────────────┴────────────────────┤ │
-│ │  ▶ Origin-like       ★ default│ │ │ Categorical  ■■■■■■■■   [Okabe-Ito ▾]  [ + colour ] [ paste hex…]│ │
-│ │  RSC   (set values)           │ │ │ Sequential   ░▒▓█ viridis  truncate [0.0]–[0.9]  [reverse]      │ │
-│ │  ACS   (set values)           │ │ │ Colour vision: [off ▾]                                          │ │
-│ │  Elsevier (set values)        │ │ │ Font [Arial        ▾] fallback [Helvetica, sans-serif]          │ │
-│ │  Wiley (set values)           │ │ │ Sizes pt: axis [12] tick [10] legend [9] label [12]             │ │
-│ │  Slide 16:9                   │ │ │ Line [1.5] marker [6]  Frame [box ▾] ticks [in ▾] minor [✔]    │ │
+│ │  Single column (8.5 cm)       │ │ ├──────────────┴──────────────┴─────────────┴────────────────────┤ │
+│ │  Double column (17.5 cm)      │ │ │ Categorical  ■■■■■■■■   [Okabe-Ito ▾]  [ + colour ] [ paste hex…]│ │
+│ │  Slide 16:9                   │ │ │ Sequential   ░▒▓█ viridis  truncate [0.0]–[0.9]  [reverse]      │ │
+│ │  ▶ Origin-like       ★ default│ │ │ Colour vision: [off ▾]                                          │ │
+│ │                               │ │ │ Font [Arial        ▾] fallback [Helvetica, sans-serif]          │ │
+│ │                               │ │ │ Sizes pt: axis [12] tick [10] legend [9] label [12]             │ │
+│ │                               │ │ │ Line [1.5] marker [6]  Frame [box ▾] ticks [in ▾] minor [✔]    │ │
 │ │ PROJECT                       │ │ │ Grid [ ]  Legend [auto ▾] [frame ☐]   Export [8.5 cm ▾][4:3 ▾] │ │
 │ │  my-group-style               │ │ └─────────────────────────────────────────────────────────────────┘ │
 │ │ USER-WIDE                     │ │ Preview (real size 100 %)                  [Fit] [Use my data ☐]     │
@@ -305,7 +315,7 @@ C is rejected unless the spike shows that plotly.js cannot meet the PowerPoint r
 ```
 ┌─ Figures · Composer ──────────────────────────────────────────────────────────────────────────────────────┐
 │ Figure: [ Fig 3 – rate series ▾ ] [+New][Duplicate][Rename][Delete]    Template: [Origin-like ▾]          │
-│ Size: [2 columns 17.5 cm ▾] [custom __ cm] Layout: [2×2 ▾]  Gutter [3 mm]  Labels: [(a) ▾ bold] [outside ▾]│
+│ Size: [Double column 17.5 cm ▾] [custom __ cm] Layout: [2×2 ▾]  Gutter [3 mm]  Labels: [(a) ▾ bold] [outside ▾]│
 ├──────────────────────────────┬────────────────────────────────────────────────────────────────────────────┤
 │ Panels                       │ Canvas (real proportions)                                                  │
 │ ① (a) Voltage profile  [⋯]  │ ┌────────────────────────────┬────────────────────────────┐                │
@@ -351,7 +361,7 @@ CREATE TABLE IF NOT EXISTS figures (
 
 * `app_meta`: key `figure_default_template` (project default template id).
 * Panels are inside `layout_json`, not a table of their own: a figure is always read and written as a unit, and its panels are PlotSpec copies that already carry their own version; migrating them reuses `core/plotspec.py` migrations.
-* Migration `migrate_v15_to_v16`: creates both tables, nothing else changes; backup before migrating and Compact-safety follow the Phase 10 pattern (the dashboard migration is the model; tables must be added to the compact list). Old projects open with no templates (built-ins only) and the `Kabal default` look, identical to today.
+* Migration `migrate_v15_to_v16`: creates both tables, nothing else changes; backup before migrating and Compact-safety follow the Phase 10 pattern (the dashboard migration is the model; tables must be added to the compact list). Old projects open with no templates (built-ins only) and the `Single column (8.5 cm)` look, identical to today.
 * PlotSpec: **no version bump** (`style_id` already exists). The PRD paragraph that says `figure_styles` is replaced by `figure_templates` / `figures`.
 * User-wide templates and the user default are files, not schema.
 
@@ -363,8 +373,8 @@ CREATE TABLE IF NOT EXISTS figures (
 |---|---|
 | unit, `core` (no Panel/DuckDB) | template model: validation, defaults, unknown-key handling, JSON round-trip, hex-list parsing, palette resolution; unit conversions (pt → px, cm → px at 96 dpi, pixels at 600 dpi: **exact** integer sizes); `typeset()` table of inputs → outputs; resolution order (override > project > user > built-in) |
 | unit, storage | `migrate_v15_to_v16` (empty project, project with dashboards, backup created); `figure_templates` / `figures` CRUD; delete refusal when a figure uses a template; Compact keeps both tables |
-| golden equality | **`Kabal default` template reproduces today's figures**: the 4 cycling kinds, Nyquist, XRD, rate summary compared (layout fonts, colours, axes, ticks as dicts) with a pre-change snapshot, so applying templates changes nothing for existing users |
-| golden SVG | the four sample plots × (Kabal default, Origin-like) rendered to SVG with synthetic data; the SVG is **normalised** (ids and random clip names replaced, numbers rounded to 2 decimals, attribute order sorted) and compared to files in `tests/golden/figures/`; the update procedure is a documented one-command regeneration reviewed by diff |
+| golden equality | **`Single column (8.5 cm)` template reproduces today's figures**: the 4 cycling kinds, Nyquist, XRD, rate summary compared (layout fonts, colours, axes, ticks as dicts) with a pre-change snapshot, so applying templates changes nothing for existing users |
+| golden SVG | the four sample plots × (Single column, Origin-like) rendered to SVG with synthetic data; the SVG is **normalised** (ids and random clip names replaced, numbers rounded to 2 decimals, attribute order sorted) and compared to files in `tests/golden/figures/`; the update procedure is a documented one-command regeneration reviewed by diff |
 | SVG structure | no `<path>` with a text role; every axis title / tick label / legend entry / panel letter is a `<text>`; font-family equals the template's; no `<image>` (no WebGL raster) in an export; recipe `<metadata>` present and JSON-parseable; PowerPoint-safe post-processor idempotent |
 | pixel checks | PNG at 600 dpi has exactly the expected width/height and dpi tag; white background (corner pixels); a known sample has a coloured pixel on the expected palette colour at a known data point; tick label height in px within tolerance of the pt size; TIFF round-trip with Pillow |
 | PDF | page size = figure size in points (parse the media box); text extractable (contains the axis title) |
@@ -378,34 +388,35 @@ CREATE TABLE IF NOT EXISTS figures (
 
 ## 12. Implementation steps (each ends with `pytest` + `ruff`, a report, and a stop for review)
 
-* **F0 — Spike (measurements only, nothing user-facing).** kaleido on this PC (online and offline), the four sample plots to SVG/PDF/PNG, SVG text check, PowerPoint test files for you, export times. Output: a short report with the engine decision.
-* **F1 — Template model + `apply_template` + schema v16 (`figure_templates` only) + built-in presets**; `Kabal default` equality tests; figure cache keyed by template hash; the default template restyles the app's plots.
+* **F0 — Spike (measurements only, nothing user-facing).** `kaleido` added with a pinned version; on this PC: which browser it uses (Chrome / Edge), online and offline, the sample plots to SVG / PDF / PNG, SVG text check, PowerPoint test files for you, export times (first / repeated) and file sizes. Output: a short report.
+* **F1 — Template model + `apply_template` + schema v16 (`figure_templates` only) + the four built-in presets**; `Single column (8.5 cm)` equality tests; figure cache keyed by template hash; the default template restyles the app's plots.
 * **F2 — Styles area**: list, editor, palettes, fonts, preview on sample plots, user-wide and project storage, import / export `.json`, default switch.
 * **F3 — Typography + single-plot export** (SVG / PDF / PNG / TIFF, source CSV, recipe embedding, "Open recipe"), PowerPoint-safe SVG post-processor, exports from the plot cards and the Analyze views.
 * **F4 — Composer** (`figures` table): grid, spans, labels, shared axes, export of the composite, save / reload figures.
-* **F5 — Clipboard, polish, docs, PRD update**; journal preset values once you supply them.
+* **F5 — Clipboard, polish, docs, PRD update.**
 
 ---
 
 ## 13. PRD changes once accepted
 
 * 11.6.1 "Figure styles" and 11.6.2 `figure_styles` table → "Style templates" and `figure_templates` / `figures` (v16).
-* 11.6.3 "Figure Studio" → "Figures view" (Styles + Composer). The "no journal-specific claims" sentence is kept in the wording of the UI ("approximates, check the author guide") if you accept Q1; otherwise it is removed on your instruction.
+* 11.6.3 "Figure Studio" → "Figures view" (Styles + Composer). The "no journal-specific claims" sentence is kept as it is (decision 2026-11-07).
+* Already done on 2026-11-07: the four built-in presets in 11.6.1 and the kaleido engine in section 4 and 11.6.3.
 * 11.2 export line (PNG 300 dpi) → 600 dpi default, as 11.5 already says. Phase table row 8d updated.
 
 ---
 
 ## 14. Open questions (each with my recommendation)
 
-1. **Journal presets (RSC, ACS, Elsevier, Wiley).** PRD 11.6.3 forbids journal-specific claims; you now ask for these presets. I propose to keep them as *named starting points whose numbers you supply* (I will not write widths or sizes from memory), with the "check the author guide" note. Can you give me the values you want, or should the presets stay empty for now?
-2. **New dependency `kaleido`** (and the Chromium it drives): approve **after** the F0 spike results? Alternative: browser-side export only, no server-side PDF/TIFF/tests.
+1. ~~Journal presets~~ **Decided 2026-11-07:** no journal names; built-ins `Single column (8.5 cm)`, `Double column (17.5 cm)`, `Slide 16:9`, `Origin-like`; users create their own (section 4.4).
+2. ~~New dependency `kaleido`~~ **Decided 2026-11-07:** approved, pinned; F0 verifies it on the Windows PC and measures time and size (section 8).
 3. **Is a vector clipboard worth chasing?** Recommendation: ship "Copy as picture (PNG)" first; try the vector format in F0 and add it only if PowerPoint 365 accepts it on your PC.
 4. **Template storage name/location** for user-wide files (`%APPDATA%\Kabal\figure_templates\`) acceptable? Should the user default also be a file there?
 5. **Copy or link for composer panels?** Recommendation: copy of the PlotSpec (a published figure never changes silently) with an explicit "Refresh from dashboard".
 6. **Shared axes**: only same quantity + unit, off by default, suggestion shown. OK, or do you want automatic sharing for all panels of one row of the same kind?
 7. **Panel label style default**: `(a)` bold, outside top-left. Preference?
 8. **Slide 16:9 size**: PowerPoint's default widescreen page, or do you paste figures into a smaller area (a slide with title and text)? Do you want presets like "half slide"?
-9. **Fonts**: your slides use which font (Arial / Calibri / other)? The default `Kabal default` stays Arial/Helvetica (PRD 11.5).
+9. **Fonts**: your slides use which font (Arial / Calibri / other)? The default `Single column (8.5 cm)` stays Arial/Helvetica (PRD 11.5).
 10. **Italic symbols and automatic formula subscripts** (Li2S → Li₂S): default on or off? Recommendation: formula subscripts on, italics off.
 11. **Source-data CSV**: one CSV per panel (with all traces in long format) and a folder/zip for a composite figure: is long format fine for Origin, or do you prefer wide (one x column per trace)?
 12. **Figures for the Dashboard's other panel kinds** (DRT heatmap, XRD heatmap, colour bars): all kinds allowed in the composer from the start, or only the ones you actually publish (cycling, Nyquist, rate, XRD patterns)? Recommendation: all kinds go through the same pipeline, but heatmaps are only checked in F4.

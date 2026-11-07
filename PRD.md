@@ -71,6 +71,7 @@ CV and OCV files **must still import** into the catalog (labeled by technique), 
 | Environment and dependencies | `uv` (`pyproject.toml` + `uv.lock`) |
 | UI | Panel (HoloViz), served locally and opened in the browser |
 | Plotting | Plotly, using `Scattergl` for large series |
+| Figure export (Phase 8d) | `kaleido` (pinned version; drives an installed Chrome / Edge headless), approved 2026-11-07; browser-side `Plotly.downloadImage` kept as fallback |
 | Numerics | numpy, scipy, pandas |
 | BioLogic `.mpr` reading | galvani |
 | Storage | DuckDB (single project file) |
@@ -542,8 +543,12 @@ Philosophy: neutral, minimalist, light mode. Plots on screen look exactly like p
 ### 11.6 Figure Styles & Figure Studio (Phase 8d)
 
 #### 11.6.1 Figure Styles (Color and Look Themes)
+> **Decision 2026-11-07 (see `docs/phase_8d_figures_design.md`, section 4.4):** no journal names. The built-in presets are exactly
+> **`Single column (8.5 cm)`** (today's look, the default), **`Double column (17.5 cm)`** (same look), **`Slide 16:9`** and **`Origin-like`**
+> (the "Origin classic" values below); users create their own. The list below is the earlier sketch, kept for its values.
+
 Figure styles define the visual look applied to all plots across the app:
-1. **Origin classic**:
+1. **Origin classic** (now the `Origin-like` preset):
    - Palette: Standard Origin ordered colors (`#000000` black, `#FF0000` red, `#0000FF` blue, `#008000` green, `#FF00FF` magenta, `#808000` dark yellow/olive, `#00FFFF` cyan, `#800080` purple).
    - Typography: Arial.
    - Frame style: Full enclosing box (mirrored axes).
@@ -581,9 +586,9 @@ Each style configuration defines:
 
 #### 11.6.3 Generic Export Dimensions & Studio Layout
 - Based on `design/mockup_3_create_figure.html` (with "1 · Figure style"):
-  - **Sizes**: `1 column` (8.5 cm), `2 columns` (17.5 cm), `Custom` (user-specified width in cm).
+  - **Sizes**: `Single column (8.5 cm)`, `Double column (17.5 cm)`, `Slide 16:9`, `Custom` (user-specified width in cm).
   - **Shapes**: `4:3` (default), `3:2`, `1:1`, `16:9`.
-  - **Export engine**: Browser-side export via `Plotly.downloadImage` for SVG and 600 DPI PNG (zero additional server dependencies).
+  - **Export engine** (decision 2026-11-07): Plotly figures exported server-side through `kaleido` (pinned; headless Chrome / Edge) for SVG, PDF and 600 DPI PNG; browser-side `Plotly.downloadImage` kept as fallback. Verified on Windows in step F0.
   - **Readout**: Real-time display of physical and pixel dimensions at 600 DPI (e.g. `8.5 × 6.4 cm · 2008 × 1512 px`).
   - No journal-specific claims anywhere in the UI or codebase.
 
