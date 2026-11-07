@@ -20,6 +20,12 @@
     padding: 0 24px; align-items: center; justify-content: space-between; background: #ffffff;
     border-bottom: 1px solid #dcdad5; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); font-size: 14px; color: #1c1d1f;
   }
+  #kabal-disconnect-banner {
+    display: none; position: fixed; top: 0; left: 0; right: 0; height: 48px; z-index: 9999999; box-sizing: border-box;
+    padding: 0 24px; align-items: center; justify-content: space-between; background: #ffffff;
+    border-bottom: 1px solid #dcdad5; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); font-size: 14px; color: #1c1d1f;
+  }
+  #kabal-disconnect-banner button,
   #kabal-noconnect-banner button {
     background: #1f3a5f; color: #ffffff; border: none; border-radius: 6px; padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
   }
@@ -54,8 +60,27 @@
     class KabalWS extends Orig {
       constructor(...args) {
         super(...args);
+        (window.kabalSockets = window.kabalSockets || []).push(this);
         this.addEventListener('open', function () { window.kabalWsOpened = true; hideNoConnect(); });
+        /* A socket that had been open and closes (the server dropped an idle session): offer Reconnect. Not while the page is being
+           reloaded or closed on purpose. */
+        this.addEventListener('close', function () { if (window.kabalWsOpened && !window.kabalAllowUnload) showDisconnect(); });
       }
+    }
+    /* The banner is part of this template, so its button works: a script inside an HTML pane of the app is never run by Panel. */
+    function showDisconnect() {
+      if (!document.body) return;
+      var b = document.getElementById('kabal-disconnect-banner');
+      if (!b) {
+        b = document.createElement('div');
+        b.id = 'kabal-disconnect-banner';
+        b.setAttribute('role', 'alert');
+        b.innerHTML = '<span><strong>Kabal disconnected after inactivity.</strong> Your data is saved.</span>' +
+                      '<button type="button" id="kabal-reconnect-btn">Reconnect</button>';
+        document.body.appendChild(b);
+        document.getElementById('kabal-reconnect-btn').addEventListener('click', function () { window.kabalReload(); });
+      }
+      b.style.display = 'flex';
     }
     KabalWS._kabalConnectWatch = true;
     window.WebSocket = KabalWS;

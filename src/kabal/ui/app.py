@@ -2719,13 +2719,6 @@ class KabalApp:
         # Modal container holding import dialog modal, action modal, and disconnect banner
         modal_helper = pn.pane.HTML(
             """
-            <div id="kabal-disconnect-banner" class="kabal-disconnect-banner" style="display: none; position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #ffffff; border-bottom: 1px solid #dcdad5; z-index: 9999999; box-shadow: 0 2px 8px rgba(0,0,0,0.06); padding: 0 24px; align-items: center; justify-content: space-between; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; box-sizing: border-box;">
-              <div style="display: flex; align-items: center; gap: 10px; font-size: 14px; color: #1c1d1f;">
-                <span style="font-size: 16px;">ℹ️</span>
-                <span><strong>Kabal disconnected after inactivity.</strong> Your data is saved.</span>
-              </div>
-              <button id="kabal-reconnect-btn" class="kabal-reconnect-btn" style="background: #1f3a5f; color: #ffffff; border: none; border-radius: 6px; padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s ease;">Reconnect</button>
-            </div>
             <script>
             (function() {
                 function showDisconnectBanner() {
@@ -2734,22 +2727,6 @@ class KabalApp:
                         banner.style.display = 'flex';
                     }
                 }
-                function wireReconnect() {
-                    const btn = document.getElementById('kabal-reconnect-btn');
-                    if (btn && !btn._kabal_wired) {
-                        btn._kabal_wired = true;
-                        btn.addEventListener('click', function() {
-                            if (window.kabalImportRunning) {
-                                console.warn('Import currently running, cannot reload.');
-                                return;
-                            }
-                            if (window.kabalReload) { window.kabalReload(); } else { window.location.reload(); }
-                        });
-                    }
-                }
-                wireReconnect();
-                setTimeout(wireReconnect, 500);
-
                 const origWS = window.WebSocket;
                 if (origWS && !origWS._kabal_hooked) {
                     window.WebSocket = function(...args) {

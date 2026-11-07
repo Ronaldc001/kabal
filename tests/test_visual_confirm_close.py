@@ -157,3 +157,19 @@ def test_visual_the_reload_button_of_the_not_connected_banner_does_not_ask(page:
     dialogs.accept = True
     page.close(run_before_unload=True)
     assert _wait(page, page.is_closed)
+
+
+def test_visual_the_reconnect_button_after_an_idle_disconnect_reloads_without_asking(page: Page, server: str) -> None:
+    dialogs = Dialogs(page)
+    _open_app(page, server, (1400, 900))
+    page.locator(".kabal-exp-row").first.locator("button").first.click()  # activation, like a user at the keyboard
+    visual_wait.idle(page)
+    assert page.locator("#kabal-disconnect-banner").count() == 0 or not page.locator("#kabal-disconnect-banner").is_visible()
+    page.evaluate("() => { window.__before_reconnect = true; window.kabalSockets.forEach(s => s.close()); }")  # the server dropped the session
+    page.wait_for_selector("#kabal-disconnect-banner", state="visible", timeout=10000)
+    assert "disconnected" in page.locator("#kabal-disconnect-banner").inner_text()
+    with page.expect_navigation(wait_until="domcontentloaded", timeout=30000):
+        page.locator("#kabal-reconnect-btn").click()
+    assert dialogs.seen == [], f"Reconnect asked before reloading: {dialogs.seen}"
+    assert page.evaluate("() => window.__before_reconnect === undefined"), "the page did not reload"
+    page.wait_for_selector(".kabal-exp-row", timeout=30000)  # a working session again
