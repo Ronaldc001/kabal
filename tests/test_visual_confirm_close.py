@@ -13,14 +13,17 @@ import time
 from collections.abc import Generator
 from pathlib import Path
 
+import panel as pn
 import pytest
 from playwright.sync_api import Dialog, Page
 from playwright.sync_api import Error as PlaywrightError
 
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
+from kabal.ui.app import KabalApp
 from tests import visual_wait
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
+    _free_port,
     _open_app,
     _serve,
     _stop,
@@ -52,6 +55,40 @@ def server(tmp_path: Path) -> Generator[str, None, None]:
     srv, url = _serve(db_file)
     try:
         yield url
+    finally:
+        _stop(srv)
+
+
+@pytest.fixture
+def expiring_server(tmp_path: Path) -> Generator[str, None, None]:
+    """A server that destroys a session nobody connected to after 300 ms (the default is 15 s, checked every 17 s).
+
+    The "Not connected" test loads pages whose websocket never opens, so their sessions are never used. Left to the default, those
+    sessions outlive the test and are cleaned up later, while a following test of another file is running: in a run of
+    ``test_visual_confirm_close`` + ``test_visual_experiment_layout`` the layout case right after lost the Escape key of its drawer
+    (reproduced 4 times in 4; found 2026-11-07). Expiring them here, with their server still running, leaves nothing behind."""
+    if not XCL08.is_file():
+        pytest.skip("sample .mpr file not present")
+    db_file = tmp_path / "close.batdb"
+    db = ProjectDatabase.create_new(db_file)
+    try:
+        assert not ImportService(db).import_files([XCL08]).failed_files
+    finally:
+        db.close()
+    port = _free_port()
+    srv = pn.serve(
+        lambda: KabalApp(initial_db_path=db_file).template,
+        port=port,
+        show=False,
+        threaded=True,
+        allow_websocket_origin=[f"127.0.0.1:{port}", f"localhost:{port}"],
+        check_unused_sessions_milliseconds=200,
+        unused_session_lifetime_milliseconds=300,
+    )
+    time.sleep(1.0)
+    try:
+        yield f"http://127.0.0.1:{port}"
+        time.sleep(1.5)  # the unused sessions of the test expire and are destroyed while the server still runs
     finally:
         _stop(srv)
 
@@ -99,10 +136,10 @@ def test_visual_closing_the_window_asks_first(page: Page, server: str) -> None:
     assert [t for t, _m in dialogs.seen].count("beforeunload") == 2
 
 
-def test_visual_the_reload_button_of_the_not_connected_banner_does_not_ask(page: Page, server: str) -> None:
+def test_visual_the_reload_button_of_the_not_connected_banner_does_not_ask(page: Page, expiring_server: str) -> None:
     dialogs = Dialogs(page)
     page.add_init_script(NEVER_OPENS)
-    page.goto(server, wait_until="domcontentloaded", timeout=30000)
+    page.goto(expiring_server, wait_until="domcontentloaded", timeout=30000)
     page.wait_for_selector("#kabal-noconnect-banner", state="visible", timeout=10000)
     page.evaluate("() => { window.__before_reload = true; }")  # gone after a real reload
     page.mouse.click(300, 400)  # activation, like a user clicking the page before pressing Reload
