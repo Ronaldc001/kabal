@@ -37,6 +37,7 @@ from kabal.ui import debounce
 from kabal.ui import xrd_plots as xp
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.style import (
     GRID,
     ICON_BUTTON_CSS,
@@ -84,7 +85,7 @@ class XrdContext:
 
 
 def plot_pane(height: int = PLOT_HEIGHT) -> pn.pane.Plotly:
-    return pn.pane.Plotly(
+    return StyledPlotly(
         None, sizing_mode="stretch_width", height=height, margin=0, config={"responsive": True, "displaylogo": False, "scrollZoom": False},
         css_classes=["kabal-xrd-plot"],
     )  # fmt: skip

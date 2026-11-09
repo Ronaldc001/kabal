@@ -22,6 +22,7 @@ from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdScan
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.expanded_panel import ExpandedChrome
 from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX
 from kabal.ui.xrd_view import XrdContext, XrdScanView
@@ -87,7 +88,7 @@ class XrdSection:
             "", margin=(4, 0, 0, 0), css_classes=["kabal-xrd-card-info", "kabal-card-footer"], sizing_mode="stretch_width",
             styles={"flex": "0 0 auto", "min-height": "40px"},
         )
-        self.card_plot = pn.pane.Plotly(
+        self.card_plot = StyledPlotly(
             None, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-card-plot"],
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip

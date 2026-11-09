@@ -77,6 +77,7 @@ from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
+from kabal.ui.style_controller import StyleController
 from kabal.ui.template import KabalTemplate
 
 pn.extension("plotly", "tabulator", notifications=True)
@@ -189,6 +190,8 @@ class KabalApp:
             catalog=None, on_dashboard_changed=self._on_dashboards_changed, on_edit_panel=self._begin_edit_panel
         )
         self.figures_view = FiguresView()  # Phase 8d: style templates (the fourth top-level view)
+        self.style = StyleController()  # Phase 8d F2: the active look of every plot; the Style panels talk to it
+        self.figures_view.on_style_changed = self.style.reload
         self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
@@ -649,6 +652,7 @@ class KabalApp:
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
         self.dashboard_view.set_catalog(self.catalog)
         self.figures_view.set_catalog(self.catalog)
+        self.style.set_catalog(self.catalog)
         self._on_dashboards_changed()
 
         # Update header project title matching mockup 1 & 2

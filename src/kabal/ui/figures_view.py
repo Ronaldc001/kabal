@@ -15,7 +15,7 @@ import html
 import io
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -132,6 +132,8 @@ class FiguresView:
         self.current: FigureTemplate | None = None
         self._loading = False
         self._delete_armed = False
+        #: called after a stored change (save, default, delete, import) so the app restyles its own plots (Phase 8d F2)
+        self.on_style_changed: Callable[[], None] | None = None
         self._fields: list[tuple[_Field, Any]] = []
         self._build()
 
@@ -329,6 +331,13 @@ class FiguresView:
         else:
             self._clear_notice()
 
+    def _style_changed(self) -> None:
+        if self.on_style_changed is not None:
+            try:
+                self.on_style_changed()
+            except Exception:
+                logger.exception("The app could not restyle its plots")
+
     # ---------------------------------------------------------------------------------------------------------- notices
 
     def _notice(self, text: str, kind: str = "info") -> None:
@@ -396,6 +405,7 @@ class FiguresView:
             return
         try:
             action(self.store)
+            self._style_changed()
         except TemplateError as exc:
             self._notice(str(exc), "error")
         except Exception as exc:
@@ -539,6 +549,7 @@ class FiguresView:
         self.current = saved
         self.templates = [saved if t.id == saved.id else t for t in self.templates]
         self._clear_notice()
+        self._style_changed()
         self._update_derived(saved)
         self._render_preview()
 
@@ -695,7 +706,17 @@ class FiguresView:
         h_cm = ft.height_cm(w_cm, tpl.figure.aspect)
         px_w = ft.export_pixels(w_cm, tpl.export.dpi)
         px_h = ft.export_pixels(h_cm, tpl.export.dpi)
-        self.readout.object = f"<div class='kabal-figures-readout' style='font-size:13px'>{w_cm:.2f} × {h_cm:.2f} cm · {px_w} × {px_h} px at {tpl.export.dpi} dpi</div>"
+        mp = px_w * px_h / 1e6
+        warn = ""
+        if mp > ft.PNG_WARN_MEGAPIXELS:
+            suggestion = f" Use {ft.PNG_SUGGESTED_DPI} dpi." if tpl.export.dpi > ft.PNG_SUGGESTED_DPI else ""
+            warn = (
+                f"<div class='kabal-figures-size-warning' style='font-size:12px;color:#9a3412;margin-top:2px'>"
+                f"A PNG export would be {mp:.0f} megapixels (over {ft.PNG_WARN_MEGAPIXELS:.0f}): slow and very large.{suggestion}</div>"
+            )
+        self.readout.object = (
+            f"<div class='kabal-figures-readout' style='font-size:13px'>{w_cm:.2f} × {h_cm:.2f} cm · {px_w} × {px_h} px at {tpl.export.dpi} dpi</div>{warn}"
+        )
 
     # ---------------------------------------------------------------------------------------------------------- preview
 

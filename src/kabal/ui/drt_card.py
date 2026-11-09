@@ -22,6 +22,7 @@ from kabal.core.analysis.drt_tracking import BOTH, EvoGroup, Track, TrackName
 from kabal.core.analysis.eis import format_measured_freq
 from kabal.storage.eis_analysis import DRTEntry, DRTOptions
 from kabal.storage.eis_export import build_export, export_filename, safe_name
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
 from kabal.ui.drt_progress import cancelled_message, compute_drt_task
@@ -219,7 +220,7 @@ class DRTCard:
             name="view residuals (KK tab)", button_type="light", sizing_mode="stretch_width", margin=0
         )
 
-        self.pane = pn.pane.Plotly(
+        self.pane = StyledPlotly(
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -232,7 +233,7 @@ class DRTCard:
 
         # side-panel details: criterion curve of one spectrum and all its parameters
         self.exp_spectrum_sel = pn.widgets.Select(name="Details of", options=[], sizing_mode="stretch_width", margin=0)
-        self.exp_criterion_pane = pn.pane.Plotly(
+        self.exp_criterion_pane = StyledPlotly(
             height=260, sizing_mode="stretch_width",
             config={"responsive": True, "scrollZoom": False, "displayModeBar": False},
         )  # fmt: skip

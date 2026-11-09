@@ -97,6 +97,16 @@ def export_pixels(cm: float, dpi: int) -> int:
     return round(cm / 2.54 * dpi)
 
 
+#: a raster export above this many megapixels is slow, large and rarely needed: the editor suggests 300 dpi
+PNG_WARN_MEGAPIXELS = 20.0
+PNG_SUGGESTED_DPI = 300
+
+
+def export_megapixels(width_cm: float, height_cm_: float, dpi: int) -> float:
+    """Pixels of a ``width_cm`` x ``height_cm_`` figure at ``dpi``, in millions."""
+    return export_pixels(width_cm, dpi) * export_pixels(height_cm_, dpi) / 1e6
+
+
 # ---------------------------------------------------------------------------------------------------------- colours
 
 _HEX_RE = re.compile(r"#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
@@ -484,7 +494,16 @@ def _builtin(slug: str, name: str, **groups: Any) -> FigureTemplate:
     return FigureTemplate(id=f"builtin:{slug}", name=name, origin=ORIGIN_BUILTIN, **groups)
 
 
-_KABAL_SCREEN = _builtin("kabal-screen", "Kabal (screen)")  # every group at the dataclass defaults = the look of PRD 11.5
+#: The look the app's plots have on screen today (``plot_style.SCREEN_*``: lines 2 px, axis titles 16 px, tick labels 14 px, legend 13 px, ticks 8 px long
+#: and 1.2 px wide, frame 1 px, inward ticks, no minor ticks), written in points (px x 0.75). It is the **baseline** of the live restyle
+#: (``ui/app_style.py``): a template changes the app's plots by the ratio of its values to these, so this one changes nothing.
+_KABAL_SCREEN = _builtin(
+    "kabal-screen", "Kabal (screen)",
+    sizes=Sizes(axis_title=12.0, tick=10.5, legend=9.75, panel_label=12.0, annotation=9.0, title=12.0),
+    lines=Lines(width_pt=1.5, marker_size_pt=6.0, marker_edge_pt=0.75),
+    frame=Frame(line_pt=0.75),
+    ticks=Ticks(direction="in", major_len_pt=6.0, minor=False, minor_len_pt=2.0, line_pt=0.9),
+)  # fmt: skip
 
 _SINGLE_COLUMN = _builtin(
     "single-column", "Single column (8.5 cm)",
@@ -527,6 +546,9 @@ _ORIGIN_LIKE = _builtin(
 
 #: the five read-only presets, in list order
 BUILTIN_TEMPLATES: tuple[FigureTemplate, ...] = (_KABAL_SCREEN, _SINGLE_COLUMN, _DOUBLE_COLUMN, _SLIDE, _ORIGIN_LIKE)
+
+#: the template whose values are what the app's plots look like today (see ``_KABAL_SCREEN``)
+SCREEN_BASELINE: FigureTemplate = _KABAL_SCREEN
 
 
 def builtin_by_id(template_id: str) -> FigureTemplate | None:

@@ -72,6 +72,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.ui import debounce, figure_cache, spec_capture
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
@@ -703,7 +704,7 @@ class CompareView:
         # margin=0: Panel sizes the figure from the element (el.clientWidth/Height) but the plot container is `calc(100% - margin)`;
         # with Panel's default margin a late resize left the figure 20 x 10 px larger than its container (it depended on the order
         # of the app's resize and Panel's own resize_layout)
-        self._one_plot_pane = pn.pane.Plotly(
+        self._one_plot_pane = StyledPlotly(
             css_classes=["kabal-one-plot"],
             sizing_mode="stretch_both",
             margin=0,

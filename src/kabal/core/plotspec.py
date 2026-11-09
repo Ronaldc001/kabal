@@ -37,6 +37,7 @@ from kabal.core.analysis.dqdv import (
 from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADES, MAX_GAP
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
+from kabal.core.curve_colors import clean_overrides
 from kabal.core.reference_electrode import SCALES
 
 SPEC_VERSION = 3  # v3 (Phase 12e): the rate_summary kind (Rate capability card)
@@ -434,7 +435,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
-    "style_id", "provenance", "potential_scale",
+    "style_id", "provenance", "potential_scale", "curve_colors",
 )  # fmt: skip
 
 
@@ -500,6 +501,8 @@ class PlotSpec:
     analysis: dict[str, Any] = field(default_factory=dict)
     display: dict[str, Any] = field(default_factory=dict)
     style_id: str | None = None
+    #: manual colours of single curves, ``{curve key (legend group or name): "#RRGGBB"}``; part of the look, not of the recipe (Phase 8d F2)
+    curve_colors: dict[str, str] = field(default_factory=dict)
     #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
     potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
@@ -687,6 +690,8 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         "potential_scale": spec.potential_scale,
         "provenance": copy.deepcopy(spec.provenance),
     }
+    if spec.curve_colors:  # only when used: a spec without overrides serialises exactly as before
+        d["curve_colors"] = dict(sorted(spec.curve_colors.items()))
     if include_title:
         d["title"] = spec.title
     for key, value in spec.extra.items():
@@ -705,7 +710,7 @@ def recipe_key(spec: PlotSpec) -> str:
     """Canonical text of what a spec *plots*: provenance stamps, title, experiment display names and unknown fields are left
     out, so two captures of the same view give the same key (used for the "already in a dashboard" star)."""
     d = to_dict(spec)
-    for key in ("provenance", "title", "style_id"):
+    for key in ("provenance", "title", "style_id", "curve_colors"):
         d.pop(key, None)
     if spec.kind not in POTENTIAL_KINDS:
         d.pop("potential_scale", None)  # a plot without a potential axis does not depend on it
@@ -839,6 +844,9 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
     if style_id is not None and not isinstance(style_id, str):
         issues.append(Issue("error", "invalid_value", "style_id", "style_id must be text or null"))
         style_id = None
+    curve_colors = clean_overrides(raw.get("curve_colors"))
+    if raw.get("curve_colors") is not None and (not isinstance(raw.get("curve_colors"), dict) or len(curve_colors) != len(raw["curve_colors"])):
+        issues.append(Issue("warning", "invalid_value", "curve_colors", "some curve colours were not valid colours (ignored)"))
     provenance = raw.get("provenance")
     if provenance is None:
         provenance = {}
@@ -862,6 +870,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         analysis=analysis,
         display=display,
         style_id=style_id,
+        curve_colors=curve_colors,
         potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,

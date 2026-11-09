@@ -49,6 +49,11 @@ def _fresh(value: Any) -> Any:
     return value
 
 
+def fresh_copy(fig: go.Figure) -> go.Figure:
+    """An independent copy of a figure that keeps what the cache keeps (numpy arrays, explicit empty layout sections)."""
+    return _fresh(fig)
+
+
 def cached(kind: str, key_parts: tuple[Any, ...], build: Callable[[], Any]) -> Any:
     """The figure (or tuple of figures / series) stored for ``kind`` + ``key_parts``, building it on the first request.
 

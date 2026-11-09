@@ -29,6 +29,7 @@ from kabal.core.analysis.profiles import (
 )
 from kabal.core.model import DatasetMetadata
 from kabal.storage.catalog import CatalogManager
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.plot_style import build_dqdv_figure
 
@@ -83,7 +84,7 @@ class DQDVView:
             styles={"padding": "40px 20px", "text-align": "center", "color": "#64748b"},
         )
 
-        self._plot_pane = pn.pane.Plotly(
+        self._plot_pane = StyledPlotly(
             None,
             sizing_mode="fixed",
             width=round(520 * (4.0 / 3.0)),

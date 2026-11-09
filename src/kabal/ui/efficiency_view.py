@@ -27,6 +27,7 @@ from kabal.core.analysis.efficiency import (
 from kabal.core.model import DatasetMetadata
 from kabal.core.requirements import evaluate_dataset_for_plot
 from kabal.storage.catalog import CatalogManager
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.cycling_render import rate_blocks_for
 from kabal.ui.plot_style import build_efficiency_figure
@@ -79,7 +80,7 @@ class EfficiencyView:
             styles={"padding": "40px 20px", "text-align": "center", "color": "#64748b"},
         )
 
-        self._plot_pane = pn.pane.Plotly(
+        self._plot_pane = StyledPlotly(
             None,
             sizing_mode="fixed",
             width=round(520 * (4.0 / 3.0)),

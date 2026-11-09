@@ -16,6 +16,7 @@ import panel as pn
 from kabal.core.analysis.drt import CRITERION_TOOLTIP
 from kabal.core.analysis.drt_tracking import EvoGroup, TrackName
 from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
 from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
@@ -73,7 +74,7 @@ class CompareDRTCard:
         self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=False, margin=(4, 0, 0, 0))
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
 
-        self.pane = pn.pane.Plotly(
+        self.pane = StyledPlotly(
             sizing_mode="stretch_both", visible=False, margin=0,  # margin=0: see CompareView._one_plot_pane
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},

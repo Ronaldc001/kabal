@@ -31,6 +31,7 @@ from kabal.storage.dashboards import (
     PanelRecord,
 )
 from kabal.ui import eis_render, panel_render
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.dashboard_present import PanelOverlay, PresentBridge
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
@@ -178,7 +179,7 @@ class PanelCard:
         )
         self.skeleton = create_plot_skeleton("Rendering…")
         self.skeleton.visible = True
-        self.plot = pn.pane.Plotly(
+        self.plot = StyledPlotly(
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},

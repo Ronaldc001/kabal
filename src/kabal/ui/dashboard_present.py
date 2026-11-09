@@ -16,6 +16,8 @@ from typing import Any, ClassVar
 import panel as pn
 import param
 
+from kabal.ui.app_style import StyledPlotly
+
 
 class PresentBridge(pn.reactive.ReactiveHTML):
     """The *Present* button and the key / full-screen events of the overlay (``key_event`` is ``"<key>:<n>"``)."""
@@ -102,7 +104,7 @@ class PanelOverlay:
             self.title, self.prev_btn, self.counter, self.next_btn, self.close_btn,
             sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px", "flex": "0 0 auto"},
         )  # fmt: skip
-        self.plot = pn.pane.Plotly(
+        self.plot = StyledPlotly(
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%"}, config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )  # fmt: skip

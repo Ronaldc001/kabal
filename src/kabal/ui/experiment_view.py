@@ -79,6 +79,7 @@ from kabal.storage.eis_analysis import EISAnalysisService
 from kabal.ui import figure_cache, spec_capture
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.banners import RequirementsBanner
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
@@ -575,38 +576,38 @@ class ExperimentView:
         # margin=0 on every plot pane: Panel sizes a figure from its element (clientWidth/Height) but the plot container is
         # `calc(100% - margin)`; with the default margin a resize Panel ran after the app's refit left the figure 20 x 10 px larger
         # than its container (see the Compare pane)
-        self._profiles_pane = pn.pane.Plotly(
+        self._profiles_pane = StyledPlotly(
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._dqdv_pane = pn.pane.Plotly(
+        self._dqdv_pane = StyledPlotly(
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._efficiency_pane = pn.pane.Plotly(
+        self._efficiency_pane = StyledPlotly(
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._retention_pane = pn.pane.Plotly(
+        self._retention_pane = StyledPlotly(
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
-        self._rate_pane = pn.pane.Plotly(
+        self._rate_pane = StyledPlotly(
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._rate_table = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-rate-steps-table"])
-        self._eis_pane = pn.pane.Plotly(
+        self._eis_pane = StyledPlotly(
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -626,7 +627,7 @@ class ExperimentView:
         self._init_eis_widgets()
 
         # Expanded view pane and title
-        self._expanded_plot_pane = pn.pane.Plotly(
+        self._expanded_plot_pane = StyledPlotly(
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%"},

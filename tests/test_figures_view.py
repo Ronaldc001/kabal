@@ -283,6 +283,18 @@ def test_size_choice_sets_width_and_shape_and_the_readout_follows(view: FiguresV
     assert "at 300 dpi" in view.readout.object and "1417 ×" in view.readout.object
 
 
+def test_a_png_over_20_megapixels_warns_and_suggests_300_dpi(view: FiguresView) -> None:
+    view._on_new()
+    view.size_select.value = "Full slide"
+    _widget(view, "export", "dpi").value = 600
+    assert "kabal-figures-size-warning" in view.readout.object and "Use 300 dpi" in view.readout.object
+    _widget(view, "export", "dpi").value = 300
+    assert "kabal-figures-size-warning" not in view.readout.object
+    view.size_select.value = "Single column"
+    _widget(view, "export", "dpi").value = 600
+    assert "kabal-figures-size-warning" not in view.readout.object
+
+
 def test_width_outside_the_allowed_range_is_refused(view: FiguresView) -> None:
     view._on_new()
     _widget(view, "figure", "width_cm").value = 0.5

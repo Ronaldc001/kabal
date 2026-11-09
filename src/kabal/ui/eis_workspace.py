@@ -14,6 +14,7 @@ import panel as pn
 
 from kabal.core.analysis.eis_select import filter_spectra
 from kabal.ui.add_to_dashboard import StarButton
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.expanded_panel import (
     FLEX_COLUMN,
@@ -202,7 +203,7 @@ class EISWorkspace:
         self.real_size_toggle.param.watch(lambda _e: self._apply_size(), "value")
 
         # plot panes: Nyquist / Bode / KK share ``pane``; the DRT tab uses the DRT controller's pane and hint
-        self.pane = pn.pane.Plotly(
+        self.pane = StyledPlotly(
             sizing_mode="stretch_both", styles={"width": "100%", "height": "100%"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"}, margin=0,
         )  # fmt: skip
