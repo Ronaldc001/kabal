@@ -19,7 +19,7 @@ import duckdb
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 15
+CURRENT_SCHEMA_VERSION = 16
 
 
 class DatabaseVersionError(Exception):
@@ -113,6 +113,34 @@ DASHBOARD_PANELS_DDL = """
 DASHBOARD_PANELS_INDEX = (
     "CREATE INDEX IF NOT EXISTS idx_dashboard_panels_dashboard_id ON dashboard_panels(dashboard_id);"
 )
+
+#: Publication figures (Phase 8d, schema v16; ``docs/phase_8d_figures_design.md`` section 10). ``figure_templates`` holds the project's
+#: style templates (``core/figure_template.py``; the five built-ins are code, not rows); ``figures`` is created now for the composer
+#: (step F4) so that v16 is one migration, and stays empty until then. No foreign keys: a figure keeps a snapshot of its template.
+FIGURE_TEMPLATES_DDL = """
+    CREATE TABLE IF NOT EXISTS figure_templates (
+        template_id VARCHAR PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        template_version INTEGER NOT NULL,
+        template_json VARCHAR NOT NULL,
+        created_at VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL
+    );
+"""
+
+FIGURES_DDL = """
+    CREATE TABLE IF NOT EXISTS figures (
+        figure_id VARCHAR PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        template_id VARCHAR,
+        template_snapshot_json VARCHAR NOT NULL,
+        layout_json VARCHAR NOT NULL,
+        figure_version INTEGER NOT NULL,
+        created_at VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL
+    );
+"""
 
 
 #: XRD (Phase 11, schema v11). A scan belongs to a batch / sample and needs no electrochemistry; the link to an experiment, the
@@ -395,6 +423,9 @@ SCHEMA_TABLE_STATEMENTS = [
     XRD_REFERENCES_DDL,
     # 16. Offsets of user-defined reference electrodes
     REFERENCE_OFFSETS_DDL,
+    # 17. Publication figures: style templates and (from step F4) composed figures (Phase 8d)
+    FIGURE_TEMPLATES_DDL,
+    FIGURES_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -1207,6 +1238,15 @@ def migrate_v14_to_v15(con: duckdb.DuckDBPyConnection) -> None:
         )
         logger.info("v15: old active fractions handled: %s", archive)
     con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS rate_settings_json VARCHAR DEFAULT ''")
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=15)
+def migrate_v15_to_v16(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v15 to v16 (Phase 8d): the ``figure_templates`` and ``figures`` tables. Nothing else changes; an old project
+    opens with no templates of its own (the built-in presets are always available)."""
+    con.execute(FIGURE_TEMPLATES_DDL)
+    con.execute(FIGURES_DDL)
     con.execute("CHECKPOINT;")
 
 

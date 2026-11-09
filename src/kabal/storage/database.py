@@ -58,6 +58,8 @@ CANONICAL_PRIMARY_KEYS: dict[str, list[str]] = {
     "xrd_scans": ["scan_id"],
     "xrd_points": ["scan_id", "point_index"],
     "xrd_references": ["ref_id"],
+    "figure_templates": ["template_id"],
+    "figures": ["figure_id"],
 }
 
 

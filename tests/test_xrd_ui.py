@@ -104,7 +104,7 @@ def _by_name(app: KabalApp, name: str) -> str:
 
 
 def test_there_is_no_xrd_mode_and_the_library_shows_technique_tags(app: KabalApp) -> None:
-    assert list(app.mode_switch.options) == ["Experiment", "Compare", "Dashboard"]
+    assert list(app.mode_switch.options) == ["Experiment", "Compare", "Dashboard", "Figures"]
     assert not hasattr(app, "xrd_workspace")
     keys = app.catalog.experiment_technique_keys()
     assert keys["EXP-0001"] == ["cycling", "eis", "xrd"] and keys["EXP-0002"] == ["cycling"]
