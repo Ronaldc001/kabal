@@ -540,7 +540,7 @@ Philosophy: neutral, minimalist, light mode. Plots on screen look exactly like p
    - Multiple datasets: Okabe-Ito colorblind-safe palette (`#0072B2`, `#D55E00`, `#009E73`, `#E69F00`, `#56B4E9`, `#CC79A7`, `#F0E442`, `#000000`).
    - Export: SVG and PNG at 600 DPI, always white background.
 
-### 11.6 Figure Styles & Figure Studio (Phase 8d)
+### 11.6 Figure Styles & Figure Composer (Phase 8d)
 
 #### 11.6.1 Figure Styles (Color and Look Themes)
 > **Decision 2026-11-07 (see `docs/phase_8d_figures_design.md`, section 4.4):** no journal names. The built-in presets are exactly
@@ -581,8 +581,9 @@ Each style configuration defines:
 
 #### 11.6.2 Style Storage and Active Style
 - Styles (now "style templates") are stored in the project database (`.batdb`) in the `figure_templates` table (schema v16); built-in presets are code. Templates move between projects as `.json` files (export / import). There is no per-user template folder (decision 2026-11-09).
-- One template is the project default (starred in the list; `Kabal (screen)` until another is chosen). Built 2026-11-09 (step F1): the default is stored and used by the Figures view; making it restyle the Experiment, Compare and Dashboard plots is step F2.
+- One template is the project default (starred in the list; `Kabal (screen)` until another is chosen). It restyles the Experiment, Compare and Dashboard plots (step F2).
 - Style Editor allows modifying colors (hex text + color picker), line width, marker size, font, frame style, and saving as a new named custom style.
+- **Where the editor lives (review 2026-11-10):** there is no `Figures` top-level view. The template editor (template list, editor, preview with "Use my data" and the colour-vision preview) opens from the **Style** panel ("Edit templates…") as a large overlay over the current view; ✕ or Esc closes it and returns to the same view. The figure composer (step F4) will open from the Dashboard ("Compose figure").
 
 #### 11.6.3 Generic Export Dimensions & Studio Layout
 - Based on `design/mockup_3_create_figure.html` (with "1 · Figure style"):

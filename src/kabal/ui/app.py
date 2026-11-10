@@ -27,6 +27,7 @@ from typing import Any
 import pandas as pd
 import panel as pn
 
+from kabal.core import figure_template as ft
 from kabal.core import plotspec as ps
 from kabal.core.analysis.efficiency import compute_cycle_summary_cached
 from kabal.core.analysis.rate import format_capacity_table, parse_capacity_table
@@ -90,6 +91,9 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 _UNSET: Any = object()  # "no request" marker (None is a real request: clear the Data tab)
+
+#: width of the style-template editor overlay (at most 90 % of the window, ``ui/drawer.py``)
+TEMPLATES_OVERLAY_PX = 1180
 
 CANVAS_CONTAINER_CSS = """
 :host, :host(.kabal-canvas-container), .kabal-canvas-container {
@@ -193,12 +197,14 @@ class KabalApp:
         self.dashboard_view = DashboardView(
             catalog=None, on_dashboard_changed=self._on_dashboards_changed, on_edit_panel=self._begin_edit_panel
         )
-        self.figures_view = FiguresView()  # Phase 8d: style templates (the fourth top-level view)
+        # Phase 8d: the style-template editor; since the review of 2026-11-10 a large overlay opened from the Style panel ("Edit
+        # templates…"), no longer a top-level view (the figure composer, F4, will open from the Dashboard)
+        self.figures_view = FiguresView()
         self.style = StyleController()  # Phase 8d F2: the active look of every plot; the Style panels talk to it
         self.figures_view.on_style_changed = self.style.reload
         self.style_panel = StylePanel(
             self.style, dashboard_plots=self._dashboard_style_plots,
-            set_dashboard_look=self.dashboard_view.set_panel_look, on_edit_template=self._edit_template_in_figures,
+            set_dashboard_look=self.dashboard_view.set_panel_look, on_edit_template=self.open_template_editor,
         )  # fmt: skip
         self._dashboard_hooks = DashboardHooks(
             add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe, export=self._open_export
@@ -815,15 +821,29 @@ class KabalApp:
             if card.plot.object is not None
         ]
 
-    def _edit_template_in_figures(self, template_id: str) -> None:
-        """The Style panel's "Edit template in Figures": the Figures view opens on that template."""
-        self.figures_view.show_template(template_id)
-        self.mode_switch.value = "Figures"
+    def open_template_editor(self, template_id: str | None = None) -> None:
+        """The Style panel's "Edit templates…": the template editor opens as a large overlay over the current view, on ``template_id``
+        (the project default when None). ✕ or Esc closes it and the view under it is as it was (the Style panel opens again)."""
+        if self.catalog is None:
+            self.notify_warning("Open or create a project to edit style templates.")
+            return
+        self._style_panel_was_open = self.style_panel.drawer.is_open
+        default_id = self.style.store.default_id() if self.style.store is not None else ft.DEFAULT_TEMPLATE_ID
+        self.figures_view.show_template(template_id or default_id)
+        self.figures_view.refresh()
+        self.templates_overlay.open()
+
+    def _template_editor_closed(self) -> None:
+        """Back from the template editor: the Style panel (if it was open) shows the stored templates again."""
+        self.style.reload()
+        if getattr(self, "_style_panel_was_open", False) and self.style_panel.group is not None:
+            self.style_panel.open()
 
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
-        self.style_panel.set_group(new_mode.lower() if new_mode != "Figures" else None)
+        self.style_panel.set_group(new_mode.lower())
+        self.templates_overlay.close()
         self._leave_dashboard_mode(new_mode)
         if new_mode == "Compare" and self.compare_view._xrd.is_active():
             self.compare_view._xrd.on_type_changed()
@@ -854,16 +874,6 @@ class KabalApp:
             self._end_edit_session()  # leaving for the Dashboard by the mode switch ends an edit
             self._show_in_canvas(self.dashboard_view.panel())
             self.dashboard_view.refresh()
-        elif new_mode == "Figures":
-            # like the Dashboard: no comparison checkboxes, no Properties panel, and the library gives its width to the view
-            self.sidebar.set_checkboxes_visible(False)
-            self.properties_sidebar.panel().visible = False
-            if not self.sidebar.is_collapsed:
-                self._library_collapsed_for_dashboard = True
-                _safe_execute(lambda: self.sidebar.set_collapsed(True))
-            self._end_edit_session()
-            self._show_in_canvas(self.figures_view.panel())
-            self.figures_view.refresh()
         if self.style_panel.drawer.is_open:
             self.style_panel.refresh_plots()  # the view has drawn its plots now: the curve-colour list follows them
         self._save_current_session()
@@ -1165,7 +1175,7 @@ class KabalApp:
 
     def _leave_dashboard_mode(self, new_mode: str) -> None:
         """Give the library back its width when the Dashboard collapsed it."""
-        if new_mode not in ("Dashboard", "Figures") and getattr(self, "_library_collapsed_for_dashboard", False):
+        if new_mode != "Dashboard" and getattr(self, "_library_collapsed_for_dashboard", False):
             self._library_collapsed_for_dashboard = False
             if self.sidebar.is_collapsed:
                 _safe_execute(lambda: self.sidebar.set_collapsed(False))
@@ -1284,7 +1294,6 @@ class KabalApp:
             mode = state.get("mode", "experiment")
             is_compare_mode = str(mode).lower() == "compare"
             is_dashboard_mode = str(mode).lower() == "dashboard"
-            is_figures_mode = str(mode).lower() == "figures"
 
             if is_compare_mode:
                 comp_ids = state.get("compared_experiment_ids", [])
@@ -1309,10 +1318,6 @@ class KabalApp:
                 self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
                 self.mode_switch.value = "Dashboard"
-            elif is_figures_mode:
-                self.sidebar.clear_comparison()
-                self.sidebar.set_checkboxes_visible(False)
-                self.mode_switch.value = "Figures"
             else:
                 self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
@@ -2675,13 +2680,13 @@ class KabalApp:
 
     def _build_template(self) -> None:
         """Construct the FastListTemplate layout."""
-        # Mode switch: segmented control (Experiment / Compare / Dashboard / Figures)
+        # Mode switch: segmented control (Experiment / Compare / Dashboard); the style templates open from the Style panel
         self.mode_switch = pn.widgets.RadioButtonGroup(
             name="Mode",
-            options=["Experiment", "Compare", "Dashboard", "Figures"],
+            options=["Experiment", "Compare", "Dashboard"],
             value="Experiment",
             button_type="default",
-            width=540,
+            width=405,
             css_classes=["kabal-mode-switcher"],
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
         )
@@ -2785,7 +2790,12 @@ class KabalApp:
         # Edit Experiment Info: an overlay drawer (a root of its own, position: fixed), so opening it never resizes a plot
         self._side_sheet = Drawer("Edit Experiment Info", self.editor.panel(), key="edit-experiment")
         self._side_sheet.sheet.css_classes = [*self._side_sheet.sheet.css_classes, "kabal-edit-side-sheet"]
-        link_drawers(self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer)
+        # the style-template editor (Phase 8d review 2026-11-10): a large modal overlay over the current view
+        self.templates_overlay = Drawer(
+            "Style templates", self.figures_view.panel(), key="templates", on_close=self._template_editor_closed, width_px=TEMPLATES_OVERLAY_PX
+        )
+        self.templates_overlay.set_subtitle("Palette, fonts, sizes, lines and export size of the plots. ✕ or Esc returns to the view.")
+        link_drawers(self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer, self.templates_overlay)
 
         # Main area: Left Library panel + Center Canvas + Right Properties panel (the editor drawers float over it)
         self.main_layout = pn.Row(
@@ -3163,7 +3173,7 @@ class KabalApp:
             header=[header_row, self._status_alert],
             main=[
                 self.main_layout, self._side_sheet.layer, self.sidebar.action_bar.drawer.layer,
-                self.style_panel.drawer.layer, self.style_panel.tab,
+                self.style_panel.drawer.layer, self.style_panel.tab, self.templates_overlay.layer,
             ],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],

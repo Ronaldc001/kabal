@@ -52,6 +52,10 @@ for figure builders and export code. Statements about third-party tools that I d
 
 ## 3. The Figures view
 
+> **Superseded (review 2026-11-10, see section 17):** there is no `Figures` top-level view. The Styles area below is the template editor
+> overlay opened from the Style panel ("Edit templates…"); the Composer will open from the Dashboard ("Compose figure"). The sketches of
+> sections 3, 9.1 and 9.2 are kept for their content.
+
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Kabal · project.batdb         [ Experiment | Compare | Dashboard | ▣ Figures ]                 │

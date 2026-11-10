@@ -1,4 +1,4 @@
-"""Phase 8d step F1 visual tests: the Figures view (Styles area) in a real browser at 1280 px.
+"""Phase 8d step F1 visual tests: the style-template editor (an overlay since 2026-11-10) in a real browser at 1280 px.
 
 Every claim is read from the DOM / the drawn SVG; screenshots go to ``test-artifacts/`` (figures_styles_kabal_screen_1280.png,
 figures_styles_new_text_1280.png, figures_styles_lines_1280.png, figures_styles_size_1280.png, figures_styles_slide_1280.png).
@@ -86,7 +86,9 @@ def _open_figures(page: Page, url: str) -> None:
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     visual_wait.idle(page, start_timeout_ms=1000)
     visual_wait.assert_viewport(page, *SIZE)
-    page.locator(".kabal-mode-switcher button:has-text('Figures')").first.click()
+    page.locator(".kabal-style-tab-btn .bk-btn").first.click()  # the STYLE tab, then "Edit templates…" (review 2026-11-10)
+    visual_wait.idle(page)
+    page.locator(".kabal-style-edit-templates .bk-btn").first.click()
     page.wait_for_selector(".kabal-figures-view", timeout=10000)
     page.wait_for_selector(".kabal-figures-sample .js-plotly-plot", timeout=10000)
     visual_wait.idle(page)
@@ -143,7 +145,9 @@ def _box(page: Page, selector: str) -> dict[str, float]:
 def test_styles_area_opens_with_the_five_builtins_and_four_previews(page: Page, server: str) -> None:
     _open_figures(page, server)
     labels = page.locator(".kabal-mode-switcher button").all_text_contents()
-    assert [x.strip() for x in labels] == ["Experiment", "Compare", "Dashboard", "Figures"], labels
+    assert [x.strip() for x in labels] == ["Experiment", "Compare", "Dashboard"], labels  # the editor is an overlay, not a mode
+    sheet = page.locator(".kabal-drawer-sheet-templates").first.bounding_box()
+    assert sheet is not None and sheet["width"] >= 0.85 * SIZE[0], sheet  # a large overlay over the view
     assert _list_labels(page) == [
         "★ Kabal (screen)  · built in", "Single column (8.5 cm)  · built in", "Double column (17.5 cm)  · built in",
         "Slide 16:9  · built in", "Origin-like  · built in",

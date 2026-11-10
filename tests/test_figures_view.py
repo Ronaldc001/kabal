@@ -1,4 +1,4 @@
-"""Phase 8d step F1: the Figures view (fourth mode) without a browser: list, editor, validation, preview, default, import / export, session."""
+"""Phase 8d step F1: the style-template editor (an overlay since the review of 2026-11-10) without a browser: list, editor, validation, preview, default, import / export, session."""
 
 from __future__ import annotations
 
@@ -393,38 +393,41 @@ def app(tmp_path: Path):
     figure_cache.clear()
 
 
-def test_figures_is_the_fourth_mode_and_shows_the_view(app: KabalApp) -> None:
-    assert list(app.mode_switch.options) == ["Experiment", "Compare", "Dashboard", "Figures"]
-    app.mode_switch.value = "Figures"
-    assert app._canvas_container.objects == [app._edit_banner, app.figures_view.panel()]
+def test_there_is_no_figures_mode_the_editor_is_an_overlay_over_the_view(app: KabalApp) -> None:
+    """Review 2026-11-10: the template editor opens from the Style panel as a large overlay; the view under it does not change."""
+    assert list(app.mode_switch.options) == ["Experiment", "Compare", "Dashboard"]
+    overlay = app.templates_overlay
+    assert not overlay.is_open and overlay.modal and overlay.key == "templates"
+    canvas_before = list(app._canvas_container.objects)
+    app.style_panel.open()
+    app.style_panel.edit_btn.clicks += 1
+    assert overlay.is_open and not app.style_panel.drawer.is_open  # one drawer at a time
     assert app.figures_view.body.visible and app.figures_view.current is not None
     assert app.figures_view.current.name == "Kabal (screen)"
-    app.mode_switch.value = "Experiment"
-    assert app._canvas_container.objects == [app._edit_banner, app.experiment_view.panel()]
+    assert app.mode_switch.value == "Experiment" and app._canvas_container.objects == canvas_before
+    assert not app.sidebar.is_collapsed  # the library is not touched
+    overlay.close()  # ✕ / Esc
+    assert not overlay.is_open and app.style_panel.drawer.is_open  # back where the user was: the Style panel
+    assert app.mode_switch.value == "Experiment" and app._canvas_container.objects == canvas_before
 
 
-def test_figures_mode_collapses_the_library_and_gives_it_back(app: KabalApp) -> None:
-    assert not app.sidebar.is_collapsed
-    app.mode_switch.value = "Figures"
-    assert app.sidebar.is_collapsed and app.properties_sidebar.panel().visible is False
-    app.mode_switch.value = "Compare"
-    assert not app.sidebar.is_collapsed
-    app.mode_switch.value = "Figures"
-    app.mode_switch.value = "Dashboard"  # figures -> dashboard keeps it collapsed, leaving the dashboard restores it
-    assert app.sidebar.is_collapsed
-    app.mode_switch.value = "Experiment"
-    assert not app.sidebar.is_collapsed
+def test_the_editor_opens_on_the_template_previewed_in_the_style_panel(app: KabalApp) -> None:
+    app.style.preview_template("builtin:origin-like")
+    app.style_panel.edit_btn.clicks += 1
+    assert app.figures_view.current is not None and app.figures_view.current.id == "builtin:origin-like"
+    app.templates_overlay.close()
+    app.style.reset_working_changes()
 
 
-def test_a_collapsed_library_stays_collapsed_after_figures(app: KabalApp) -> None:
-    app.sidebar.set_collapsed(True)
-    app.mode_switch.value = "Figures"
-    app.mode_switch.value = "Experiment"
-    assert app.sidebar.is_collapsed
+def test_switching_the_view_closes_the_editor(app: KabalApp) -> None:
+    app.open_template_editor()
+    assert app.templates_overlay.is_open
+    app.mode_switch.value = "Dashboard"
+    assert not app.templates_overlay.is_open
 
 
 def test_the_project_default_and_templates_belong_to_the_project(app: KabalApp, tmp_path: Path) -> None:
-    app.mode_switch.value = "Figures"
+    app.open_template_editor()
     v = app.figures_view
     v._on_new()
     v.name_input.value = "Lab style"
@@ -442,7 +445,7 @@ def test_the_project_default_and_templates_belong_to_the_project(app: KabalApp, 
     app.db = ProjectDatabase.open(path)  # so the fixture can close it
 
 
-def test_session_restore_reopens_the_figures_mode(app: KabalApp, tmp_path: Path) -> None:
-    app.mode_switch.value = "Figures"
-    state = json.loads(Path(os.environ["KABAL_SESSION_FILE"]).read_text(encoding="utf-8"))
-    assert state["mode"] == "figures"
+def test_an_old_session_saved_in_the_figures_mode_opens_experiment(app: KabalApp, tmp_path: Path) -> None:
+    app.mode_switch.value = "Compare"
+    app._restore_session_state({"mode": "figures", "last_project_path": str(app.active_project_path)})
+    assert app.mode_switch.value == "Experiment"

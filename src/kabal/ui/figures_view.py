@@ -1,9 +1,10 @@
-"""Figures view: the fourth top-level view ``[Experiment | Compare | Dashboard | Figures]`` (Phase 8d, step F1).
+"""The style-template editor (Phase 8d, step F1; an overlay since the review of 2026-11-10).
 
-F1 holds the **Styles** area: the list of style templates (the five built-ins, read-only, and the project's own), an editor for the
+It was the fourth top-level view ``Figures``; it now opens as a large overlay from the Style panel ("Edit templates…", ``ui/app.py``),
+over the view the user is in, and ✕ / Esc return to it. The figure composer (F4) will open from the Dashboard. It holds the list of style templates (the five built-ins, read-only, and the project's own), an editor for the
 selected template (palette, text, lines and frame, legend and export size), a live preview of four sample plots drawn with it, and
 the project default. Every edit of a project template is validated (``core/figure_template.check_value``) and saved at once; an
-invalid value is refused with a message and the editor goes back to the stored one. The composer comes in a later step.
+invalid value is refused with a message and the editor goes back to the stored one.
 
 The preview draws synthetic sample plots (``ui/figure_samples.py``) through ``figure_style.apply_template`` at the template's real
 physical size ("Real size") or scaled to fit the preview column ("Fit"; the caption says the percentage).
@@ -152,10 +153,10 @@ class FiguresView:
         self.no_project = pn.pane.HTML(
             "<div style='padding:24px;color:#5b5e64'>Open or create a project to manage figure style templates.</div>", margin=0
         )
+        # the overlay's own header names it ("Style templates"): one line of help here
         self.header = pn.pane.HTML(
-            "<div style='font-size:20px;font-weight:600;color:#1f3a5f'>Figures · Styles</div>"
-            "<div style='font-size:13px;color:#5b5e64;margin-top:2px'>Style templates for publication figures: palette, fonts, sizes, "
-            "lines, frame and export size. The figure composer comes in a later step.</div>",
+            "<div style='font-size:13px;color:#5b5e64'>A template is the look of every plot and of the exports. Built-in templates are "
+            "read-only: Duplicate one to edit it. The project default (★) styles the app's plots.</div>",
             margin=(0, 0, 10, 0), sizing_mode="stretch_width",
         )  # fmt: skip
 
@@ -235,8 +236,7 @@ class FiguresView:
         self.body = pn.Row(left, middle, right, sizing_mode="stretch_width", margin=0, css_classes=["kabal-figures-body"])
         self._root = pn.Column(
             self.header, self.notice, self.no_project, self.body,
-            sizing_mode="stretch_both", css_classes=["kabal-figures-view"],
-            styles={"padding": "12px 16px", "overflow-y": "auto", "min-width": "0", "flex": "1 1 auto"}, margin=0,
+            sizing_mode="stretch_width", css_classes=["kabal-figures-view"], styles={"min-width": "0"}, margin=0,
         )  # fmt: skip
         self.body.visible = False
 
@@ -354,7 +354,7 @@ class FiguresView:
             self._clear_notice()
 
     def show_template(self, template_id: str) -> None:
-        """Select ``template_id`` the next time the view is shown (the Style panel's "Edit template in Figures")."""
+        """Select ``template_id`` the next time the editor is shown (the Style panel's "Edit templates…")."""
         self._show_next = template_id
 
     def _style_changed(self) -> None:

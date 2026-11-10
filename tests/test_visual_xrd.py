@@ -271,7 +271,7 @@ def test_visual_library_tags_technique_dropdown_card_and_workspace(
 ) -> None:
     _open_app(page, server, size)
     labels = [t.replace("✓", "").strip() for t in page.locator(".kabal-mode-switcher button").all_inner_texts()]
-    assert labels == ["Experiment", "Compare", "Dashboard", "Figures"], labels  # no XRD mode
+    assert labels == ["Experiment", "Compare", "Dashboard"], labels  # no XRD mode
     # Library: technique tags on the entries, and the Technique dropdown on the row of Group by
     assert page.locator(".kabal-technique-tags").count() >= 2
     lib = _deep_text(page, ".kabal-data-panel")

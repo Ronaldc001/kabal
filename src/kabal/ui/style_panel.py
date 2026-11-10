@@ -12,8 +12,8 @@ three views show the same state:
   the cycles shown are spread evenly along it) with **Customise individual curves…** to override single curves on top of it; for any
   other plot one colour per curve. In Experiment and Compare this look is kept for the session and travels with the plot into a
   dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
-* **Edit template in Figures**, **Save as new template** (the working changes become a project template and the default),
-  **Discard changes**.
+* **Edit templates…** (the template editor as a large overlay over the view; ✕ / Esc return), **Save as new template** (the working
+  changes become a project template and the default), **Discard changes**.
 """
 
 from __future__ import annotations
@@ -161,8 +161,11 @@ class StylePanel:
             visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curves"],
         )  # fmt: skip
 
-        self.edit_btn = pn.widgets.Button(name="Edit template in Figures", sizing_mode="stretch_width", margin=(4, 0, 4, 0))
-        self.edit_btn.on_click(lambda _e: self._edit_in_figures())
+        self.edit_btn = pn.widgets.Button(
+            name="Edit templates…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-edit-templates"]
+        )
+        self.edit_btn.description = "Open the template editor (palette, fonts, sizes, lines, export size) over this view"
+        self.edit_btn.on_click(lambda _e: self._edit_templates())
         self.save_name = pn.widgets.TextInput(name="", placeholder="Name of the new template", sizing_mode="stretch_width", margin=(2, 0, 4, 0))
         self.save_btn = pn.widgets.Button(name="Save as new template", button_type="primary", sizing_mode="stretch_width", margin=(0, 0, 4, 0))
         self.save_btn.on_click(lambda _e: self._guard(self._save_as_new))
@@ -308,11 +311,12 @@ class StylePanel:
         self.save_name.value = ""
         self._say(f"Saved as '{tpl.name}', now the project default.", "ok")
 
-    def _edit_in_figures(self) -> None:
+    def _edit_templates(self) -> None:
+        """Open the template editor on the template shown in the picker (the previewed one, else the project default)."""
         if self._on_edit_template is None or self.controller.store is None:
             return
-        self.drawer.close()
-        self._on_edit_template(self.controller.store.default_id())
+        shown = self.controller.preview.id if self.controller.preview is not None else self.controller.store.default_id()
+        self._on_edit_template(shown)
 
     # ------------------------------------------------------------------------------------------------------ curve colours
 

@@ -51,7 +51,7 @@ def _go_dashboard(app: KabalApp) -> DashboardView:
 
 
 def test_mode_switch_has_three_modes_and_shows_the_dashboard(app: KabalApp) -> None:
-    assert list(app.mode_switch.options) == ["Experiment", "Compare", "Dashboard", "Figures"]
+    assert list(app.mode_switch.options) == ["Experiment", "Compare", "Dashboard"]
     view = _go_dashboard(app)
     assert app._canvas_container.objects == [app._edit_banner, view.panel()]
     app.mode_switch.value = "Experiment"

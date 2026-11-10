@@ -221,12 +221,14 @@ def test_save_as_new_template_stores_the_working_look_as_the_default(app: KabalA
     assert "My talk" in sp.status.object and any("My talk" in label for label in sp.template_select.options)
 
 
-def test_edit_template_in_figures_opens_the_figures_view_on_the_default(app: KabalApp) -> None:
+def test_edit_templates_opens_the_editor_overlay_on_the_default(app: KabalApp) -> None:
     sp = app.style_panel
+    assert sp.edit_btn.name == "Edit templates…"
     sp.edit_btn.clicks += 1
-    assert app.mode_switch.value == "Figures"
+    assert app.templates_overlay.is_open and app.mode_switch.value == "Experiment"
     assert app.figures_view.current is not None and app.figures_view.current.id == ft.DEFAULT_TEMPLATE_ID
-    assert sp.group is None and not sp.tab.visible and not sp.drawer.is_open  # no Style panel in the Figures view
+    assert sp.group == "experiment" and sp.tab.visible  # the view (and its STYLE tab) stays under the overlay
+    app.templates_overlay.close()
 
 
 def test_the_tab_toggles_a_narrow_non_modal_drawer(app: KabalApp) -> None:

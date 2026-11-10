@@ -300,7 +300,9 @@ def test_visual_compare_colour_and_template_preview(page: Page, server: str) -> 
 
 def test_visual_figures_view_my_data_and_colour_vision(page: Page, server: str) -> None:
     _open_app(page, server, SIZE)
-    page.locator(".kabal-mode-switcher button:has-text('Figures')").first.click()
+    page.locator(".kabal-style-tab-btn .bk-btn").first.click()  # the STYLE tab, then "Edit templates…" (review 2026-11-10)
+    visual_wait.idle(page)
+    page.locator(".kabal-style-edit-templates .bk-btn").first.click()
     visual_wait.idle(page)
     page.locator(".kabal-figures-my-data input").first.wait_for(state="attached", timeout=15000)
     page.locator(".kabal-figures-my-data input").first.check()
