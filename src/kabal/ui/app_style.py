@@ -36,6 +36,7 @@ import plotly.graph_objects as go
 from kabal.core import curve_colors as cc
 from kabal.core import figure_template as ft
 from kabal.core import plot_look as pl
+from kabal.core import typeset as ts
 from kabal.core.figure_template import FigureTemplate
 from kabal.ui.figure_cache import fresh_copy
 from kabal.ui.figure_style import categorical_color, sequential_color
@@ -708,9 +709,49 @@ def apply_line_styles(fig: go.Figure, template: FigureTemplate, styles: Mapping[
             trace.marker.size = round(ft.pt_to_px(float(style["marker_pt"])), 3)
 
 
+# ---------------------------------------------------------------------------------------------------------- typesetting
+
+
+def _typeset_font_paths(fig: go.Figure) -> list[tuple[Any, str]]:
+    """``(object, attribute)`` of every text of ``fig`` that is typeset: axis and colour-bar titles, trace and legend-group names,
+    the figure title, annotations."""
+    out: list[tuple[Any, str]] = []
+    for axis in list(fig.select_xaxes()) + list(fig.select_yaxes()):
+        if axis.title is not None:
+            out.append((axis.title, "text"))
+    if fig.layout.title is not None:
+        out.append((fig.layout.title, "text"))
+    for ann in fig.layout.annotations:
+        out.append((ann, "text"))
+    for trace in fig.data:
+        out.append((trace, "name"))
+        lgt = getattr(trace, "legendgrouptitle", None)
+        if lgt is not None:
+            out.append((lgt, "text"))
+        marker = getattr(trace, "marker", None)
+        cbar = getattr(marker, "colorbar", None) if marker is not None else None
+        if cbar is not None and cbar.title is not None:
+            out.append((cbar.title, "text"))
+    return out
+
+
+def needs_typesetting(fig: go.Figure) -> bool:
+    """True when a text of ``fig`` would change with :func:`kabal.core.typeset.typeset` (cheap; no copy)."""
+    return any(ts.needs_typesetting(getattr(obj, attr, None)) for obj, attr in _typeset_font_paths(fig))
+
+
+def apply_typesetting(fig: go.Figure) -> None:
+    """Typeset (in place) the texts of ``fig``: chemical formulas, unit exponents and ion charges (``core.typeset``)."""
+    for obj, attr in _typeset_font_paths(fig):
+        value = getattr(obj, attr, None)
+        if ts.needs_typesetting(value):
+            setattr(obj, attr, ts.typeset(value))
+
+
 def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None) -> go.Figure:
     """Restyle ``fig`` **in place** with ``style`` and a plot's ``look`` (see the module docstring) and return it. Call it on a copy."""
     overrides = overrides or {}
+    apply_typesetting(fig)
     if look is not None:
         if look.gradient:
             apply_gradient(fig, look.gradient)
@@ -755,7 +796,7 @@ def styled_copy(
     """A restyled copy of ``fig`` (``fig`` itself when neither the style nor the look changes anything)."""
     style = style or _active
     colours = {**(look.colors if look is not None else {}), **(overrides or {})}
-    if (look is None or not look.changes_drawing()) and style.is_identity(colours):
+    if (look is None or not look.changes_drawing()) and style.is_identity(colours) and not needs_typesetting(fig):
         return fig
     return restyle(fresh_copy(fig), style, overrides, look)
 

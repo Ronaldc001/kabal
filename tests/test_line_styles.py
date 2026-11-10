@@ -1,4 +1,4 @@
-"""Phase 8d review 2026-11-10: line and marker styles (template defaults and per-curve overrides)."""
+"""Phase 8d review 2026-11-10: line and marker styles (template defaults and per-curve overrides) and typesetting in the restyle."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from kabal.core import figure_template as ft
 from kabal.core import plot_look as pl
 from kabal.core import plotspec as ps
+from kabal.core.typeset import MINUS
 from kabal.ui import app_style
 from kabal.ui.app_style import AppStyle, PlotLook
 
@@ -116,6 +117,24 @@ def test_a_group_style_covers_the_experiment_x_current_curves_of_its_experiment(
     # a colour for the whole experiment, and one (experiment, current) colour by hand
     out = app_style.styled_copy(fig, AppStyle(), {"B": "#111111", "A@5 µA": "#222222"})
     assert [t.line.color for t in out.data] == ["#0072B2", "#222222", "#111111", "#111111"]
+
+
+def test_typesetting_is_applied_to_titles_names_and_legend_groups() -> None:
+    fig = go.Figure(go.Scatter(x=[1], y=[1], name="1 M LiPF6", legendgrouptitle_text="B22 · Li2S"))
+    fig.update_layout(xaxis_title_text="Capacity (mAh g-1)", yaxis_title_text="Potential (V vs Li+/Li)")
+    assert app_style.needs_typesetting(fig)
+    out = app_style.styled_copy(fig, AppStyle())
+    assert out is not fig and not app_style.needs_typesetting(out)
+    assert out.layout.xaxis.title.text == f"Capacity (mAh g<sup>{MINUS}1</sup>)"
+    assert out.layout.yaxis.title.text == "Potential (V vs Li<sup>+</sup>/Li)"
+    assert out.data[0].name == "1 M LiPF<sub>6</sub>" and out.data[0].legendgrouptitle.text == "B22 · Li<sub>2</sub>S"
+    assert fig.data[0].name == "1 M LiPF6"  # the figure held by the view stays as built
+
+
+def test_a_figure_with_nothing_to_typeset_is_not_copied() -> None:
+    fig = go.Figure(go.Scatter(x=[1], y=[1], name="B21 · T01"))
+    fig.update_layout(xaxis_title_text="Capacity (mAh·g⁻¹)")
+    assert app_style.styled_copy(fig, AppStyle()) is fig
 
 
 def test_curve_entries_name_curves_by_display_name_and_keep_the_id_as_key() -> None:
