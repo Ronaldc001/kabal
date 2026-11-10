@@ -132,7 +132,7 @@ def _check(page: Page, stage: str, width: int) -> dict:
     lay = _layout(page)
     page.screenshot(path=str(ARTIFACTS / f"exp_layout_{width}_{stage}.png"))
     # the drawers are outside <main>, position: fixed, and not displayed while closed; <main> holds only the main row
-    assert len(lay["drawers"]) == 2, lay["drawers"]
+    assert len(lay["drawers"]) == 3, lay["drawers"]  # Edit Experiment Info, the Library bulk actions, Style (Phase 8d F2)
     for d in lay["drawers"]:
         assert not d["in_main"] and d["position"] == "fixed" and d["display"] == "none", f"{stage}: {d}"
     assert lay["main_children"] == 1, f"{stage}: <main> has {lay['main_children']} children"

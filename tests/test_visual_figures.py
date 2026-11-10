@@ -191,7 +191,7 @@ def test_a_new_template_is_edited_and_the_preview_follows(page: Page, server: st
     _commit(page, "Tick labels (pt)", "500")
     notice = page.locator(".kabal-figures-notice").first.inner_text()
     assert "Tick labels (pt)" in notice and "not changed" in notice, notice
-    assert float(_number(page, "Tick labels (pt)").input_value()) == 10.0
+    assert float(_number(page, "Tick labels (pt)").input_value()) == 10.5  # Kabal (screen) tick size since F2 (today's on-screen 14 px)
     _tab(page, "Lines & frame")
     _shot(page, "figures_styles_lines_1280.png")
     _tab(page, "Legend & size")
