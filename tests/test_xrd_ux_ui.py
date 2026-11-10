@@ -90,7 +90,10 @@ def test_only_scans_tagged_background_are_offered_as_holder_background(app: Kaba
 def test_one_star_at_the_top_right_of_the_title_captures_the_visible_tab(app: KabalApp) -> None:  # noqa: F811
     """The per-plot titles and stars are gone (the tab names the plot): the one star next to the scan title captures whatever tab is open."""
     _sec, sv = _open(app, "pristine")
-    assert sv.title_row.objects[-1].objects[-1] is sv.star.widget and sv.star.widget.name == "☆ Add to dashboard"  # rightmost, after ⬇
+    # ⬇ (CSV) ☆ ⤓ on the right of the title: the star, then its Export button (Phase 8d F3, the same order as the plot cards)
+    actions = sv.title_row.objects[-1].objects
+    assert actions[-2] is sv.star.widget and sv.star.widget.name == "☆ Add to dashboard"
+    assert actions[-1] is sv.star.export.widget
     assert not sv._plot_stars
     for name, tab in (("Pattern", 0), ("Peaks", 2), ("Phases", 3)):
         sv.tabs.active = tab
