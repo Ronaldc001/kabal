@@ -1,6 +1,7 @@
 # Phase 8d — Publication figures: design (no code)
 
-Status: **F0 and F1 built 2026-11-09 (see section 15 and `docs/phase_8d_f0_f1_report.md`); F2-F5 not started.** Engine (Plotly + kaleido) and built-in presets decided 2026-11-07, the 13 open questions answered 2026-11-09 (section 14). Phase 8d takes **schema v16** (Phase 12 took v14 and v15).
+Status: **F0 and F1 built 2026-11-09 (section 15), F2 and F3 built 2026-11-10 (section 16), the review of 2026-11-10 built 2026-11-11
+(section 17: no Figures view, the template editor is an overlay of the Style panel); F4 and F5 not started.** Engine (Plotly + kaleido) and built-in presets decided 2026-11-07, the 13 open questions answered 2026-11-09 (section 14). Phase 8d takes **schema v16** (Phase 12 took v14 and v15).
 It replaces the "Figure Studio" sketch of PRD 11.6 (see section 13 for what changes in the PRD once this is accepted).
 
 Sources read for this document: `PRD.md` (11.2, 11.5, 11.6, 12, the phase table), `DESIGN_BACKLOG.md`,
@@ -474,8 +475,48 @@ with ☆ and comes back on Edit); a dashboard panel keeps its own. Everything is
   "Colour vision" (deuteranopia, protanopia, tritanopia: Machado et al. 2009 severity-1 matrices; greyscale), with a note listing the series colours that look alike (CIE76 ΔE < 12).
 
 **F3 — single-plot export** (`ui/plot_export.py`, `ui/export_dialog.py`, `core/figure_recipe.py`): a ⤓ next to every ☆ and on every dashboard panel. Template = the plots'
-current look (or any project template), size preset, 300 / 600 dpi. SVG, PDF, PNG (pHYs dpi), TIFF (LZW, dpi; through Pillow, which comes with Bokeh), "Copy as picture
+current look (or any project template), size preset, 300 / 600 dpi. SVG, PDF, PNG (pHYs dpi), TIFF (LZW, dpi; through Pillow, a declared dependency since 2026-11-11), "Copy as picture
 (PNG)" (browser clipboard; the click passes a promise that the server fulfils; at most 4000 px wide), source-data CSV (wide default / long) and the recipe alone (`.kabal.json`).
 Recipe embedding as section 7.3; the PDF one is an incremental update adding an information dictionary with `/KabalRecipe` (hex). Measured (`test-artifacts/f3_values.txt`,
 `Kabal (screen)` at Single column / 600 dpi): PNG and TIFF 2008 × 1507 px, SVG 321 px wide, PDF page 240.96 × 180.96 pt. Not in F3 yet: `typeset()`, the PowerPoint-safe SVG
 post-processor and "Open recipe…" (reading a recipe back into the app).
+
+
+---
+
+## 17. As built: review of 2026-11-10 (built 2026-11-11)
+
+**Answers applied first:** Pillow is a declared dependency (`pillow>=12.0`); the Compare "Download SVG / PNG / CSV" bar under the plot is removed
+(the ⤓ next to the ☆ is the export); when the plot is already in a dashboard (★), the ☆ dialog offers **Update existing panel** (default; the
+panel keeps its place, size and title and takes the plot as it is now, look included) or **Add as new panel**.
+
+1. **No Figures view.** The mode switch is `Experiment | Compare | Dashboard`. The template editor (list, editor, preview, "Use my data",
+   colour vision) opens from the Style panel (**Edit templates…**, on the template shown in its picker) as a large modal overlay (1180 px,
+   at most 90 % of the window) over the current view. ✕ or Esc closes it and the Style panel opens again over the same view; switching
+   the view closes it. A drawer consumes the Esc it uses, so an expanded plot under it stays open. A session saved in the old Figures mode
+   opens Experiment. The figure composer (F4) will open from the Dashboard ("Compose figure").
+2. **Style everywhere a plot is shown.** The drawer slot of `kabal.html` stacks at 10000 after `<main>` (like the fullscreen expanded plot,
+   the EIS / XRD workspaces and the Dashboard's full-screen panel view), so the STYLE tab, the Style panel and the template editor show
+   over them; dialogs (10001) and the busy overlay (10002) stay above. The full-screen panel view follows a Style change of its panel.
+3. **Display names.** The curve list labels every colour with the name the user knows (the experiment's display name, a current, a
+   cycle); the id / curve key is only in the tooltip (`app_style.curve_entries`).
+4. **Compare colour by.** "Colour by: Experiment | Current | Exp. × current" is in each plot's own **Plot Options** (the shared side
+   panel) and is kept per plot kind (`display.color_by` of that plot's PlotSpec). Each recoloured curve is an **(experiment, current)**
+   curve with its own key (`meta.kabal_key = "<legend group>@<current>"`, `kabal_group`, `kabal_label`, `kabal_group_label`), so the curve
+   list is grouped by experiment, then by current (`B21 · ZQ6 → 500 µA ■ 1 mA ■ 2 mA ■`), with an "all" colour per experiment (its
+   currents are shades of it) and one colour per current. The cycle gradient of plots coloured by cycle is unchanged. Fixed on the way:
+   Capacity / Retention legend entries used the bare id as legend group (the curves use `exp_<id>`).
+5. **Line and marker styles.** Template (Lines & frame tab): draw curves as *as built / line / markers / line + markers*, charge line
+   and discharge line dash (solid, dash, dot, dash-dot; default solid / dash), marker symbol (circle, square, triangle up / down, diamond,
+   cross, x, star). Templates stored before read the three new settings silently as their defaults. Per plot (Style panel, **Lines &
+   markers**): mode, dash, discharge dash, marker symbol, marker size and line width in pt, for the *whole plot*, an *experiment* (Compare
+   group) or *one curve*; the most specific wins per field (`core.plot_look.resolve_line_style`). Stored in the PlotSpec as
+   `curve_styles` (part of the look, not of the recipe); applied by the restyle, so dashboard panels and exports draw them. A builder's
+   own non-standard dash (a post-rate step) is kept unless a style sets one.
+6. **Typesetting** (`core/typeset.py`, section 6): chemical formulas with at least two elements (`Li2S` → Li<sub>2</sub>S; `ZQ6`, `XCL08`,
+   `B21`, `C04` stay as typed), unit exponents (`g-1`, `cm-2`, `g^-1`, `cm^2` → `<sup>` with a real minus), ion charges (`Li+`, `Mg2+`);
+   a formula in backquotes is kept as typed. Applied by the restyle to axis and colour-bar titles, trace names, legend-group titles, the
+   title and annotations of every plot (app and exports: SVG text stays `<text>`); the source CSV keeps plain names.
+
+Also fixed: the figure listeners (`app_style.add_figure_listener`) are held weakly. Before, every Style panel and axis-range control kept its
+whole app alive, and each redraw of any plot made every old panel rebuild its curve list; a long test run grew slower until a 60 s timeout.
