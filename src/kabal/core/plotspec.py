@@ -38,6 +38,7 @@ from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADE
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
 from kabal.core.curve_colors import clean_overrides
+from kabal.core.plot_look import clean_gradient, clean_ranges
 from kabal.core.reference_electrode import SCALES
 
 SPEC_VERSION = 3  # v3 (Phase 12e): the rate_summary kind (Rate capability card)
@@ -435,8 +436,10 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
-    "style_id", "provenance", "potential_scale", "curve_colors",
+    "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges",
 )  # fmt: skip
+#: what only changes how a plot looks (not what it plots): left out of :func:`recipe_key`
+LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges")
 
 
 # ----------------------------------------------------------------------------------------------------------- dataclasses
@@ -503,6 +506,10 @@ class PlotSpec:
     style_id: str | None = None
     #: manual colours of single curves, ``{curve key (legend group or name): "#RRGGBB"}``; part of the look, not of the recipe (Phase 8d F2)
     curve_colors: dict[str, str] = field(default_factory=dict)
+    #: the cycle gradient of a plot coloured by cycle (``core.plot_look``: ``{"map": ...}`` or ``{"start", "end"}``); part of the look
+    curve_gradient: dict[str, str] = field(default_factory=dict)
+    #: fixed axis ranges ``{"x": [lo, hi], "y": [lo, hi]}`` (``None`` = that end automatic); part of the look
+    axis_ranges: dict[str, list[float | None]] = field(default_factory=dict)
     #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
     potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
@@ -692,6 +699,10 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
     }
     if spec.curve_colors:  # only when used: a spec without overrides serialises exactly as before
         d["curve_colors"] = dict(sorted(spec.curve_colors.items()))
+    if spec.curve_gradient:
+        d["curve_gradient"] = dict(spec.curve_gradient)
+    if spec.axis_ranges:
+        d["axis_ranges"] = {k: list(v) for k, v in sorted(spec.axis_ranges.items())}
     if include_title:
         d["title"] = spec.title
     for key, value in spec.extra.items():
@@ -710,7 +721,7 @@ def recipe_key(spec: PlotSpec) -> str:
     """Canonical text of what a spec *plots*: provenance stamps, title, experiment display names and unknown fields are left
     out, so two captures of the same view give the same key (used for the "already in a dashboard" star)."""
     d = to_dict(spec)
-    for key in ("provenance", "title", "style_id", "curve_colors"):
+    for key in ("provenance", "title", "style_id", *LOOK_KEYS):
         d.pop(key, None)
     if spec.kind not in POTENTIAL_KINDS:
         d.pop("potential_scale", None)  # a plot without a potential axis does not depend on it
@@ -847,6 +858,12 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
     curve_colors = clean_overrides(raw.get("curve_colors"))
     if raw.get("curve_colors") is not None and (not isinstance(raw.get("curve_colors"), dict) or len(curve_colors) != len(raw["curve_colors"])):
         issues.append(Issue("warning", "invalid_value", "curve_colors", "some curve colours were not valid colours (ignored)"))
+    curve_gradient = clean_gradient(raw.get("curve_gradient"))
+    if raw.get("curve_gradient") not in (None, {}) and not curve_gradient:
+        issues.append(Issue("warning", "invalid_value", "curve_gradient", "the colour gradient was not valid (ignored)"))
+    axis_ranges = clean_ranges(raw.get("axis_ranges"))
+    if raw.get("axis_ranges") not in (None, {}) and not axis_ranges:
+        issues.append(Issue("warning", "invalid_value", "axis_ranges", "the axis ranges were not valid (ignored)"))
     provenance = raw.get("provenance")
     if provenance is None:
         provenance = {}
@@ -871,6 +888,8 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         display=display,
         style_id=style_id,
         curve_colors=curve_colors,
+        curve_gradient=curve_gradient,
+        axis_ranges=axis_ranges,
         potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,

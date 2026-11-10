@@ -20,7 +20,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -134,7 +134,7 @@ class _EditSession:
     kind: str
     target: str  # "Experiment" or "Compare"
     #: the manual curve colours the target view had for this kind before the panel's were loaded (given back when the edit ends)
-    colors_before: dict[str, str] = field(default_factory=dict)
+    look_before: Any = None  #: the view's look of this plot kind before the edit (app_style.PlotLook), given back when it ends
 
 
 class KabalApp:
@@ -197,7 +197,7 @@ class KabalApp:
         self.figures_view.on_style_changed = self.style.reload
         self.style_panel = StylePanel(
             self.style, dashboard_plots=self._dashboard_style_plots,
-            set_dashboard_colors=self.dashboard_view.set_panel_curve_colors, on_edit_template=self._edit_template_in_figures,
+            set_dashboard_look=self.dashboard_view.set_panel_look, on_edit_template=self._edit_template_in_figures,
         )  # fmt: skip
         self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
@@ -980,7 +980,7 @@ class KabalApp:
 
         def _do_edit() -> None:
             self._edit_session = session
-            session.colors_before = app_style.view_curve_colors(session.target.lower(), session.kind)
+            session.look_before = app_style.view_look(session.target.lower(), session.kind)
             notes: list[str] = []
             self.dqdv_settings.begin_session()  # the panel's step / window / order show in the views but never replace the project's
             if spec.kind == "dqdv":
@@ -1038,7 +1038,7 @@ class KabalApp:
 
         def _do_edit() -> None:
             self._edit_session = session
-            session.colors_before = app_style.view_curve_colors(session.target.lower(), session.kind)
+            session.look_before = app_style.view_look(session.target.lower(), session.kind)
             notes: list[str] = []
             if target == "Experiment":
                 scan = xs.require_scan(present[0].id)
@@ -1096,7 +1096,7 @@ class KabalApp:
         ended = self._edit_session
         self._edit_session = None
         if ended is not None:  # the view shows its own manual colours again (Update panel already stored the panel's)
-            app_style.set_view_curve_colors(ended.target.lower(), ended.kind, ended.colors_before)
+            app_style.set_view_look(ended.target.lower(), ended.kind, ended.look_before or app_style.PlotLook())
         self._edit_banner.visible = False
         if was_editing:
             self.dqdv_settings.end_session()  # the project's dQ/dV values come back

@@ -70,22 +70,33 @@ def _finish(spec: PlotSpec) -> PlotSpec:
 
 
 def with_view_colors(spec: PlotSpec, group: str) -> PlotSpec:
-    """``spec`` carrying the manual curve colours the view ``group`` ("experiment" / "compare") shows for its kind (Phase 8d F2).
+    """``spec`` carrying the look the view ``group`` ("experiment" / "compare") shows for its kind: manual curve colours, cycle
+    gradient and axis ranges (Phase 8d F2 and its review round).
 
-    Every capture (the ☆, Update panel) goes through the views' ``to_plot_spec``, which calls this: the colours travel with the plot into
-    its dashboard panel. They are part of the look, not of the recipe (``recipe_key`` ignores them, so the ★ lookup is unchanged)."""
+    Every capture (the ☆, Update panel) goes through the views' ``to_plot_spec``, which calls this: the look travels with the plot into
+    its dashboard panel. It is not part of the recipe (``recipe_key`` ignores it, so the ★ lookup is unchanged)."""
     from dataclasses import replace
 
     from kabal.ui import app_style
 
-    return replace(spec, curve_colors=app_style.view_curve_colors(group, spec.kind))
+    look = app_style.view_look(group, spec.kind)
+    return replace(
+        spec, curve_colors=dict(look.colors), curve_gradient=dict(look.gradient), axis_ranges={k: list(v) for k, v in look.ranges.items()}
+    )
 
 
 def load_view_colors(spec: PlotSpec, group: str) -> None:
-    """The reverse of :func:`with_view_colors` (a panel opened for Edit): the view shows the panel's colours for its kind."""
+    """The reverse of :func:`with_view_colors` (a panel opened for Edit): the view shows the panel's look for its kind."""
     from kabal.ui import app_style
 
-    app_style.set_view_curve_colors(group, spec.kind, spec.curve_colors)
+    app_style.set_view_look(group, spec.kind, look_of_spec(spec))
+
+
+def look_of_spec(spec: PlotSpec) -> Any:
+    """The :class:`~kabal.ui.app_style.PlotLook` stored in a spec."""
+    from kabal.ui.app_style import PlotLook
+
+    return PlotLook.of(spec.curve_colors, spec.curve_gradient, spec.axis_ranges)
 
 
 def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:

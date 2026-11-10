@@ -20,7 +20,13 @@ from kabal.storage.figure_templates import FigureTemplateStore
 from kabal.ui import app_style, figure_cache
 from kabal.ui.app import KabalApp
 from kabal.ui.app_style import AppStyle
-from kabal.ui.style_panel import STYLE_DRAWER_WIDTH_PX, TEMPLATE_OWN_PALETTE
+from kabal.ui.style_panel import (
+    DEFAULT_GRADIENT_START,
+    GRADIENT_AS_BUILT,
+    GRADIENT_CUSTOM,
+    STYLE_DRAWER_WIDTH_PX,
+    TEMPLATE_OWN_PALETTE,
+)
 
 
 def _cycling(cat: CatalogManager, exp_id: str, ds: str) -> None:
@@ -144,6 +150,8 @@ def test_a_dashboard_panel_draws_with_its_stored_colours_and_the_style_panel_cha
     sp.open()
     sp._toggle_curves()
     assert [p.key for p in sp._plots] == [pid]
+    assert sp.gradient_box.visible and sp.curve_rows.objects == []  # coloured by cycle: the gradient first, single curves on demand
+    sp._toggle_customise()
     assert "Cycle 1 ✎" in [r.name for r in sp.curve_rows.objects]  # a stored colour is marked
     sp._curve_changed("Cycle 2", "#abcdef")
     stored = DashboardStore(app.catalog).get_panel(pid).load_spec().spec.curve_colors
@@ -164,6 +172,7 @@ def test_the_style_panel_lists_the_experiment_plots_and_recolours_a_curve(app: K
     kinds = [p.key for p in sp._plots]
     assert "profile" in kinds and "capacity_ce" in kinds
     sp.plot_select.value = "profile"
+    sp._toggle_customise()
     keys = [r.curve_key for r in sp.curve_rows.objects]
     assert keys[:2] == ["Cycle 1", "Cycle 2"]
     sp._curve_changed("Cycle 2", "#FF00FF")
@@ -224,3 +233,43 @@ def test_the_tab_toggles_a_narrow_non_modal_drawer(app: KabalApp) -> None:
     sp.tab_btn.clicks += 1
     assert not sp.drawer.is_open
     assert any(f"width: {STYLE_DRAWER_WIDTH_PX}px" in css for css in sp.drawer.sheet.stylesheets)
+
+
+# ---------------------------------------------------------------------------------------------------------- cycle gradient (review round)
+
+
+def test_a_cycle_coloured_plot_offers_a_gradient_that_travels_with_the_star(app: KabalApp) -> None:
+    _open_experiment(app)
+    sp = app.style_panel
+    sp.open()
+    sp._toggle_curves()
+    sp.plot_select.value = "profile"
+    assert sp.gradient_box.visible and sp.gradient_select.value == GRADIENT_AS_BUILT
+    sp.gradient_select.value = "Plasma"
+    assert app_style.view_look("experiment", "profile").gradient == {"map": "plasma"}
+    sp.gradient_select.value = GRADIENT_CUSTOM
+    assert sp.gradient_ends.visible
+    sp.gradient_end.value = "#00ff00"
+    assert app_style.view_look("experiment", "profile").gradient == {"start": DEFAULT_GRADIENT_START, "end": "#00FF00"}
+    pane = app.experiment_view._profiles_pane
+    shown = pane._to_figure(pane.object)
+    assert {t.line.color for t in shown.data if app_style.trace_key(t) == "Cycle 2"} == {"#00FF00"}  # the last of two cycles
+    spec = app.experiment_view.to_plot_spec("profile")
+    assert spec.curve_gradient == {"start": DEFAULT_GRADIENT_START, "end": "#00FF00"}
+    sp.plot_select.value = "capacity_ce"
+    assert not sp.gradient_box.visible  # not coloured by cycle: one colour per curve
+    sp.plot_select.value = "profile"
+    sp.curves_reset.clicks += 1
+    assert app_style.view_look("experiment", "profile").is_empty()
+
+
+def test_a_dashboard_panels_gradient_is_stored_in_its_spec(app: KabalApp) -> None:
+    _dash, pid = _profile_panel(app)
+    app.mode_switch.value = "Dashboard"
+    sp = app.style_panel
+    sp.open()
+    sp._toggle_curves()
+    sp.gradient_select.value = "Cividis"
+    stored = DashboardStore(app.catalog).get_panel(pid).load_spec().spec
+    assert stored.curve_gradient == {"map": "cividis"}
+    assert app.dashboard_view.cards[pid].plot.curve_gradient == {"map": "cividis"}

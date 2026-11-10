@@ -8,8 +8,10 @@ three views show the same state:
 * **Palette**: a named categorical palette instead of the template's own (a working change).
 * **Font size  − / +**: every text size of every plot, in 0.5 pt steps (a working change).
 * **Same colour for an experiment in every plot** (stored in the project).
-* **Curve colours…**: one colour per curve of a plot of the current view. In Experiment and Compare they are kept for the session and
-  travel with the plot into a dashboard panel (its PlotSpec); on the Dashboard they are stored in the panel's PlotSpec at once.
+* **Curve colours…**: for a plot coloured by cycle (voltage profile, dQ/dV, ...) a **gradient** (a preset map or start -> end colour;
+  the cycles shown are spread evenly along it) with **Customise individual curves…** to override single curves on top of it; for any
+  other plot one colour per curve. In Experiment and Compare this look is kept for the session and travels with the plot into a
+  dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
 * **Edit template in Figures**, **Save as new template** (the working changes become a project template and the default),
   **Discard changes**.
 """
@@ -26,9 +28,10 @@ import panel as pn
 import plotly.graph_objects as go
 
 from kabal.core import figure_template as ft
+from kabal.core import plot_look as pl
 from kabal.core.figure_template import TemplateError
 from kabal.ui import app_style
-from kabal.ui.app_style import StyledPlotly
+from kabal.ui.app_style import PlotLook, StyledPlotly
 from kabal.ui.drawer import DRAWER_TAG, Drawer
 from kabal.ui.style_controller import StyleController
 
@@ -58,6 +61,12 @@ TAB_BUTTON_CSS = """
           background: #ffffff !important; color: #1f3a5f !important; box-shadow: -2px 0 8px rgba(15, 23, 42, 0.12) !important; }
 .bk-btn:hover { background: #eef2f7 !important; }
 """
+#: the gradient choices: "as built" (no gradient: the app's own cycle colours), the preset maps, a start -> end gradient
+GRADIENT_AS_BUILT = "As built (viridis by cycle number)"
+GRADIENT_CUSTOM = "Start → end colour"
+GRADIENT_CHOICES = {GRADIENT_AS_BUILT: "", **{m.capitalize(): m for m in pl.GRADIENT_MAPS}, GRADIENT_CUSTOM: "custom"}
+DEFAULT_GRADIENT_START, DEFAULT_GRADIENT_END = "#1F3A93", "#E8A33D"
+
 SECTION_CSS = """
 :host { border-top: 1px solid #e3e1dc; padding-top: 8px !important; margin-top: 4px !important; }
 """
@@ -83,12 +92,12 @@ class StylePanel:
         self,
         controller: StyleController,
         dashboard_plots: Callable[[], list[PlotEntry]] | None = None,
-        set_dashboard_colors: Callable[[str, dict[str, str]], None] | None = None,
+        set_dashboard_look: Callable[[str, PlotLook], None] | None = None,
         on_edit_template: Callable[[str], None] | None = None,
     ) -> None:
         self.controller = controller
         self._dashboard_plots = dashboard_plots
-        self._set_dashboard_colors = set_dashboard_colors
+        self._set_dashboard_look = set_dashboard_look
         self._on_edit_template = on_edit_template
         self.group: str | None = "experiment"
         self._syncing = False
@@ -115,12 +124,33 @@ class StylePanel:
         self.curves_btn.on_click(lambda _e: self._toggle_curves())
         self.plot_select = pn.widgets.Select(name="", options={}, sizing_mode="stretch_width", margin=(2, 0, 4, 0))
         self.plot_select.param.watch(lambda _e: None if self._syncing else self._build_curve_rows(), "value")
+        # the gradient of a plot coloured by cycle
+        self.gradient_select = pn.widgets.Select(
+            name="", options=list(GRADIENT_CHOICES), value=GRADIENT_AS_BUILT, sizing_mode="stretch_width", margin=(2, 0, 4, 0),
+            css_classes=["kabal-style-gradient-select"],
+        )  # fmt: skip
+        self.gradient_select.param.watch(self._gradient_chosen, "value")
+        self.gradient_start = pn.widgets.ColorPicker(name="Start (first cycle)", value=DEFAULT_GRADIENT_START, margin=(0, 4, 4, 0), width=130)
+        self.gradient_end = pn.widgets.ColorPicker(name="End (last cycle)", value=DEFAULT_GRADIENT_END, margin=(0, 0, 4, 0), width=130)
+        for w in (self.gradient_start, self.gradient_end):
+            w.param.watch(lambda _e: None if self._syncing else self._guard(self._custom_gradient_changed), "value")
+        self.gradient_ends = pn.Row(self.gradient_start, self.gradient_end, margin=0, visible=False, css_classes=["kabal-style-gradient-ends"])
+        self.gradient_bar = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-style-gradient-bar"])
+        self.customise_btn = pn.widgets.Button(
+            name="Customise individual curves…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-customise-btn"],
+        )  # fmt: skip
+        self.customise_btn.on_click(lambda _e: self._toggle_customise())
+        self._customise_open = False
+        self.gradient_box = pn.Column(
+            _label("Gradient"), self.gradient_select, self.gradient_ends, self.gradient_bar, self.customise_btn,
+            margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-style-gradient"],
+        )  # fmt: skip
         self.curve_rows = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curve-rows"])
         self.curves_reset = pn.widgets.Button(name="Reset colours of this plot", sizing_mode="stretch_width", margin=(4, 0, 0, 0))
-        self.curves_reset.on_click(lambda _e: self._guard(lambda: self._write_colors({})))
+        self.curves_reset.on_click(lambda _e: self._guard(self._reset_colours))
         self.curves_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
         self.curves_section = pn.Column(
-            _label("Plot"), self.plot_select, self.curve_rows, self.curves_reset, self.curves_note,
+            _label("Plot"), self.plot_select, self.gradient_box, self.curve_rows, self.curves_reset, self.curves_note,
             visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curves"],
         )  # fmt: skip
 
@@ -309,19 +339,50 @@ class StylePanel:
     def _current_overrides(self, entry: PlotEntry) -> dict[str, str]:
         return entry.pane.overrides()
 
+    def _figure(self, entry: PlotEntry) -> go.Figure:
+        return entry.pane.object if isinstance(entry.pane.object, go.Figure) else go.Figure(entry.pane.object)
+
+    def _show_gradient(self, look: PlotLook) -> None:
+        g = dict(look.gradient)
+        self._syncing = True
+        try:
+            if g.get("map"):
+                self.gradient_select.value = g["map"].capitalize()
+            elif g.get("start"):
+                self.gradient_select.value = GRADIENT_CUSTOM
+                self.gradient_start.value, self.gradient_end.value = g["start"], g["end"]
+            else:
+                self.gradient_select.value = GRADIENT_AS_BUILT
+        finally:
+            self._syncing = False
+        self.gradient_ends.visible = self.gradient_select.value == GRADIENT_CUSTOM
+        shown = g or {"map": "viridis"}
+        stops = ", ".join(app_style.gradient_color(shown, k / 10) for k in range(11))
+        self.gradient_bar.object = (
+            "<div title='First cycle on the left, last cycle on the right' style='height:12px; border-radius:3px; "
+            f"border:1px solid #cbd5e1; background:linear-gradient(to right, {stops});'></div>"
+        )
+
     def _build_curve_rows(self) -> None:
         entry = self._entry()
         if entry is None or entry.pane.object is None:
             self.curve_rows.objects = []
+            self.gradient_box.visible = False
             self.curves_reset.disabled = True
             self.curves_note.object = "<div style='font-size:12px; color:#64748b;'>No plot with curves is shown in this view.</div>"
             return
-        fig = entry.pane.object if isinstance(entry.pane.object, go.Figure) else go.Figure(entry.pane.object)
-        overrides = self._current_overrides(entry)
-        shown = app_style.curve_colors_shown(app_style.styled_copy(fig, app_style.active_style(), overrides))
+        fig = self._figure(entry)
+        look = entry.pane.look()
+        overrides = dict(look.colors)
+        by_cycle = app_style.is_cycle_colored(fig)
+        self.gradient_box.visible = by_cycle
+        if by_cycle:
+            self._show_gradient(look)
+            self.customise_btn.name = ("▾ " if self._customise_open else "▸ ") + "Customise individual curves…"
+        shown = app_style.curve_colors_shown(app_style.styled_copy(fig, app_style.active_style(), None, look))
         keys = app_style.curve_keys(fig)
         rows: list[Any] = []
-        for key in keys[:40]:
+        for key in keys[:40] if (not by_cycle or self._customise_open) else []:
             # the picker's label is the curve key; a manually set colour is marked with a pencil
             picker = pn.widgets.ColorPicker(
                 name=f"{key} ✎" if key in overrides else key, value=overrides.get(key) or shown.get(key) or "#000000",
@@ -331,12 +392,36 @@ class StylePanel:
             picker.param.watch(lambda e, k=key: self._curve_changed(k, e.new), "value")
             rows.append(picker)
         self.curve_rows.objects = rows
-        self.curves_reset.disabled = not overrides
+        self.curves_reset.disabled = not (overrides or look.gradient)
         where = "kept for this session and saved with the plot when you ☆ it" if self.group != "dashboard" else "saved in this panel"
-        more = f" Only the first 40 of {len(keys)} curves are listed." if len(keys) > 40 else ""
+        more = f" Only the first 40 of {len(keys)} curves are listed." if len(keys) > 40 and rows else ""
+        spread = " The cycles shown are spread evenly along the gradient; a single curve set below wins." if by_cycle else ""
         self.curves_note.object = (
-            f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not keys else f'Colours are {where}.'}{more}</div>"
+            f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not keys else f'Colours are {where}.'}{spread}{more}</div>"
         )
+
+    def _toggle_customise(self) -> None:
+        self._customise_open = not self._customise_open
+        self._build_curve_rows()
+
+    def _gradient_chosen(self, event: Any) -> None:
+        if self._syncing:
+            return
+        choice = GRADIENT_CHOICES.get(str(event.new), "")
+        self.gradient_ends.visible = choice == "custom"
+        if choice == "custom":
+            gradient = {"start": self.gradient_start.value, "end": self.gradient_end.value}
+        else:
+            gradient = {"map": choice} if choice else {}
+        self._guard(lambda: self._write_look(gradient=gradient))
+
+    def _custom_gradient_changed(self) -> None:
+        if self.gradient_select.value != GRADIENT_CUSTOM:
+            return
+        self._write_look(gradient={"start": self.gradient_start.value, "end": self.gradient_end.value})
+
+    def _reset_colours(self) -> None:
+        self._write_look(colors={}, gradient={})
 
     def _curve_changed(self, key: str, colour: str) -> None:
         entry = self._entry()
@@ -350,15 +435,20 @@ class StylePanel:
         self._guard(lambda: self._write_colors(colors, rebuild=False))
 
     def _write_colors(self, colors: dict[str, str], rebuild: bool = True) -> None:
+        self._write_look(rebuild=rebuild, colors=colors)
+
+    def _write_look(self, rebuild: bool = True, **changes: Any) -> None:
+        """Change part of the selected plot's look (``colors`` / ``gradient``) and store it where that plot keeps it."""
         entry = self._entry()
         if entry is None:
             return
+        look = entry.pane.look().replace(**changes)
         if self.group == "dashboard":
-            if self._set_dashboard_colors is None:
+            if self._set_dashboard_look is None:
                 return
-            self._set_dashboard_colors(entry.key, colors)
+            self._set_dashboard_look(entry.key, look)
         elif self.group is not None:
-            app_style.set_view_curve_colors(self.group, entry.key, colors)
+            app_style.set_view_look(self.group, entry.key, look)
         if rebuild:
             self._build_curve_rows()
-        self.curves_reset.disabled = not colors
+        self.curves_reset.disabled = not (look.colors or look.gradient)

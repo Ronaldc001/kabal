@@ -34,7 +34,7 @@ from kabal.storage.dashboards import (
     PanelRecord,
 )
 from kabal.ui import eis_render, panel_render
-from kabal.ui.app_style import StyledPlotly
+from kabal.ui.app_style import PlotLook, StyledPlotly
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.dashboard_present import PanelOverlay, PresentBridge
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
@@ -119,13 +119,20 @@ def _footnotes_html(lines: list[str]) -> str:
     )
 
 
-def record_curve_colors(record: PanelRecord) -> dict[str, str]:
-    """The manual curve colours stored in a panel's PlotSpec (``{}`` when none or unreadable; Phase 8d F2)."""
+def record_look(record: PanelRecord) -> PlotLook:
+    """The look stored in a panel's PlotSpec: manual curve colours, cycle gradient, axis ranges (empty when none or unreadable)."""
     try:
         raw = json.loads(record.spec_json or "{}")
     except ValueError:
-        return {}
-    return clean_overrides(raw.get("curve_colors")) if isinstance(raw, dict) else {}
+        return PlotLook()
+    if not isinstance(raw, dict):
+        return PlotLook()
+    return PlotLook.of(raw.get("curve_colors"), raw.get("curve_gradient"), raw.get("axis_ranges"))
+
+
+def record_curve_colors(record: PanelRecord) -> dict[str, str]:
+    """The manual curve colours stored in a panel's PlotSpec (``{}`` when none or unreadable; Phase 8d F2)."""
+    return dict(record_look(record).colors)
 
 
 class PanelCard:
@@ -192,7 +199,8 @@ class PanelCard:
         self.skeleton = create_plot_skeleton("Rendering…")
         self.skeleton.visible = True
         self.plot = StyledPlotly(
-            style_group="dashboard", style_kind=record.panel_id, style_label=record.title or "", curve_colors=record_curve_colors(record),
+            style_group="dashboard", style_kind=record.panel_id, style_label=record.title or "", curve_colors=dict(record_look(record).colors),
+            curve_gradient=dict(record_look(record).gradient), axis_ranges={k: list(v) for k, v in record_look(record).ranges.items()},
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -623,7 +631,7 @@ class DashboardView:
             if result.compute is not None:
                 footer += "<div style='font-size:12px; color:#475569;'>Not computed yet: close this view and press Compute on the panel.</div>"
             def _show() -> None:
-                self.overlay.plot.curve_colors = record_curve_colors(rec)  # the panel's manual colours (Phase 8d F2)
+                self.overlay.plot.set_look(record_look(rec))  # the panel's colours, gradient and ranges (Phase 8d F2)
                 self.overlay.show(title, result.subtitle, result.figure, result.message, position, total, footer)
 
             _safe_execute(_show)
@@ -733,6 +741,17 @@ class DashboardView:
 
     def set_panel_curve_colors(self, panel_id: str, colors: dict[str, str]) -> None:
         """Store manual curve colours in a panel's PlotSpec (Phase 8d F2) and redraw it; raises ``DashboardError`` with a user message."""
+        self.set_panel_look(panel_id, self.panel_look(panel_id).replace(colors=clean_overrides(colors)))
+
+    def panel_look(self, panel_id: str) -> PlotLook:
+        card = self.cards.get(panel_id)
+        if card is not None:
+            return record_look(card.record)
+        record = DashboardStore(self.catalog).get_panel(panel_id) if self.catalog is not None else None
+        return record_look(record) if record is not None else PlotLook()
+
+    def set_panel_look(self, panel_id: str, look: PlotLook) -> None:
+        """Store a panel's look (colours, cycle gradient, axis ranges) in its PlotSpec and redraw it; ``DashboardError`` with a user message."""
         if self.catalog is None:
             raise DashboardError("Open a project first.")
         store = DashboardStore(self.catalog)
@@ -741,14 +760,17 @@ class DashboardView:
             raise DashboardError("This panel no longer exists.")
         parsed = record.load_spec()
         if parsed.spec is None:
-            raise DashboardError("The recipe of this panel cannot be read, so its colours cannot be saved.")
-        clean = clean_overrides(colors)
-        updated = store.update_panel(panel_id, spec=dataclasses.replace(parsed.spec, curve_colors=clean))
+            raise DashboardError("The recipe of this panel cannot be read, so its look cannot be saved.")
+        look = PlotLook.of(look.colors, look.gradient, look.ranges)
+        spec = dataclasses.replace(
+            parsed.spec, curve_colors=dict(look.colors), curve_gradient=dict(look.gradient), axis_ranges={k: list(v) for k, v in look.ranges.items()}
+        )
+        updated = store.update_panel(panel_id, spec=spec)
         card = self.cards.get(panel_id)
         if card is not None:
             card.record = updated
-            card.plot.curve_colors = clean
-        logger.info("Panel %s: %d manual curve colours", panel_id, len(clean))
+            card.plot.set_look(look)
+        logger.info("Panel %s: %d curve colours, gradient %s, ranges %s", panel_id, len(look.colors), dict(look.gradient) or "none", dict(look.ranges) or "auto")
 
     def _resize_panel(self, panel_id: str, w: int, h: int) -> None:
         if self.store is None:

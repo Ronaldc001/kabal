@@ -9,6 +9,9 @@ the built figure and the active style (so nothing in a builder or in the figure 
 * **Colours**: when the template's palette differs from the baseline's, every colour a builder took from the Okabe-Ito list or from truncated
   viridis is swapped for the template's categorical / sequential colour at the same position.
 * **Per-experiment colours** (optional) and **per-curve overrides** (a dict stored in the panel's PlotSpec) are applied last.
+* A plot's **look** (:class:`PlotLook`, stored in its PlotSpec): its curve overrides, a **cycle gradient** (the curves a builder coloured
+  from the cycle palette are spread evenly along a preset map or a start -> end gradient, and the cycle colour bar follows) and fixed
+  **axis ranges** (either end may stay automatic).
 * Font family, frame mode (box / open), tick direction, minor ticks and grid follow the template where it differs from the baseline.
 
 :class:`StyledPlotly` is the Plotly pane every plot of the app uses: it restyles a *copy* of its figure when Panel turns it into JSON, so the
@@ -18,17 +21,21 @@ figure objects held by views, the cache and the export code stay as built. With 
 from __future__ import annotations
 
 import logging
+import math
+import re
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 import panel as pn
 import param
+import plotly.colors as pc
 import plotly.graph_objects as go
 
 from kabal.core import curve_colors as cc
 from kabal.core import figure_template as ft
+from kabal.core import plot_look as pl
 from kabal.core.figure_template import FigureTemplate
 from kabal.ui.figure_cache import fresh_copy
 from kabal.ui.figure_style import categorical_color, sequential_color
@@ -101,35 +108,76 @@ def set_active_style(style: AppStyle, *, refresh: bool = True) -> None:
         refresh_panes()
 
 
-# Manual colours of the plots of the Experiment and Compare views, kept for the session: ``{(group, kind): {curve key: colour}}``.
-# They travel with the plot into a dashboard when it is starred (spec_capture), where they live in the panel's PlotSpec.
-_view_colors: dict[tuple[str, str], dict[str, str]] = {}
+@dataclass(frozen=True)
+class PlotLook:
+    """How one plot looks apart from the template: manual curve colours, a cycle gradient and fixed axis ranges (all optional)."""
+
+    colors: Mapping[str, str] = field(default_factory=dict)
+    gradient: Mapping[str, str] = field(default_factory=dict)
+    ranges: Mapping[str, Sequence[float | None]] = field(default_factory=dict)
+
+    @staticmethod
+    def of(colors: Any = None, gradient: Any = None, ranges: Any = None) -> PlotLook:
+        """A look from raw values (cleaned: invalid parts are dropped)."""
+        return PlotLook(cc.clean_overrides(colors or {}), pl.clean_gradient(gradient or {}), pl.clean_ranges(ranges or {}))
+
+    def is_empty(self) -> bool:
+        return not (self.colors or self.gradient or self.ranges)
+
+    def replace(self, **changes: Any) -> PlotLook:
+        d = {"colors": self.colors, "gradient": self.gradient, "ranges": self.ranges, **changes}
+        return PlotLook.of(d["colors"], d["gradient"], d["ranges"])
 
 
-def view_curve_colors(group: str, kind: str) -> dict[str, str]:
-    """The manual colours of the plot ``kind`` of the view ``group`` ("experiment" / "compare"); a copy."""
-    return dict(_view_colors.get((group, kind), {}))
+# The looks of the plots of the Experiment and Compare views, kept for the session: ``{(group, kind): PlotLook}``. They travel with the
+# plot into a dashboard when it is starred (spec_capture), where they live in the panel's PlotSpec.
+_view_looks: dict[tuple[str, str], PlotLook] = {}
 
-
-#: the view groups whose panes read their manual colours from the session store above (a dashboard pane keeps its own, from its PlotSpec)
+#: the view groups whose panes read their look from the session store above (a dashboard pane keeps its own, from its PlotSpec)
 VIEW_GROUPS = ("experiment", "compare")
 
 
-def set_view_curve_colors(group: str, kind: str, colors: Mapping[str, str]) -> None:
-    """Remember the manual colours of a view's plot and redraw the live panes that show it."""
-    clean = cc.clean_overrides(colors)
-    if clean:
-        _view_colors[(group, kind)] = clean
+def view_look(group: str, kind: str) -> PlotLook:
+    """The look of the plot ``kind`` of the view ``group`` ("experiment" / "compare")."""
+    return _view_looks.get((group, kind), PlotLook())
+
+
+def set_view_look(group: str, kind: str, look: PlotLook) -> None:
+    """Remember the look of a view's plot and redraw the live panes that show it."""
+    look = PlotLook.of(look.colors, look.gradient, look.ranges)
+    if look.is_empty():
+        _view_looks.pop((group, kind), None)
     else:
-        _view_colors.pop((group, kind), None)
+        _view_looks[(group, kind)] = look
     _redraw(lambda p: (p.style_group, p.effective_kind) == (group, kind))
 
 
-def clear_view_curve_colors() -> None:
-    """Forget every view's manual colours (a project was closed or opened)."""
-    keys = set(_view_colors)
-    _view_colors.clear()
+def view_curve_colors(group: str, kind: str) -> dict[str, str]:
+    """The manual colours of the plot ``kind`` of the view ``group``; a copy."""
+    return dict(view_look(group, kind).colors)
+
+
+def set_view_curve_colors(group: str, kind: str, colors: Mapping[str, str]) -> None:
+    """Remember the manual colours of a view's plot (its gradient and ranges are kept) and redraw the panes that show it."""
+    set_view_look(group, kind, view_look(group, kind).replace(colors=dict(colors)))
+
+
+def set_view_gradient(group: str, kind: str, gradient: Mapping[str, str]) -> None:
+    set_view_look(group, kind, view_look(group, kind).replace(gradient=dict(gradient)))
+
+
+def set_view_ranges(group: str, kind: str, ranges: Mapping[str, Sequence[float | None]]) -> None:
+    set_view_look(group, kind, view_look(group, kind).replace(ranges=dict(ranges)))
+
+
+def clear_view_looks() -> None:
+    """Forget every view's looks (a project was closed or opened)."""
+    keys = set(_view_looks)
+    _view_looks.clear()
     _redraw(lambda p: (p.style_group, p.effective_kind) in keys)
+
+
+clear_view_curve_colors = clear_view_looks  # the F2 name
 
 
 def live_panes(group: str) -> list[StyledPlotly]:
@@ -347,6 +395,13 @@ def _style_traces(fig: go.Figure, style: AppStyle, r: dict[str, float], override
             eid = cc.experiment_of_group(key, exp_ids)
             if eid is not None:
                 target = palette[style.experiment_colors[eid] % len(palette)]
+        meta = getattr(trace, "meta", None)
+        shade = meta.get("kabal_shade") if isinstance(meta, dict) else None
+        if shade and isinstance(meta.get("kabal_base"), str):  # Compare's experiment x current: a shade of the experiment's hue
+            base = target or mapping.get(meta["kabal_base"].lower(), meta["kabal_base"])
+            if base.lower() != meta["kabal_base"].lower():
+                k, n = int(shade[0]), int(shade[1])
+                target = pl.shades(base, n)[k]
         if key and key in overrides:
             target = overrides[key]
         if target:
@@ -360,9 +415,143 @@ def _style_traces(fig: go.Figure, style: AppStyle, r: dict[str, float], override
             m.size = _scaled(m.size, r["marker"])
 
 
-def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None = None) -> go.Figure:
-    """Restyle ``fig`` **in place** with ``style`` (see the module docstring) and return it. Call it on a copy."""
+# ---------------------------------------------------------------------------------------------------------- gradient and ranges
+
+
+def _viridis_index() -> dict[str, int]:
+    from kabal.ui.plot_style import VIRIDIS_TRUNCATED
+
+    return {c.lower(): i for i, c in enumerate(VIRIDIS_TRUNCATED)}
+
+
+def gradient_color(gradient: Mapping[str, str], t: float) -> str:
+    """The colour at ``t`` (0..1) of a gradient (``core.plot_look``)."""
+    t = min(1.0, max(0.0, float(t)))
+    name = gradient.get("map")
+    if name:
+        rgb = pc.sample_colorscale(name.capitalize(), [pl.MAP_LO + t * (pl.MAP_HI - pl.MAP_LO)])[0]
+        return ft.parse_color(rgb) or "#000000"
+    return pl.mix(gradient.get("start", "#000000"), gradient.get("end", "#000000"), t)
+
+
+def gradient_colorscale(gradient: Mapping[str, str], n: int = 11) -> list[list[Any]]:
+    """A Plotly colour scale of the gradient (for a colour bar)."""
+    return [[k / (n - 1), gradient_color(gradient, k / (n - 1))] for k in range(n)]
+
+
+def _first_color(trace: Any) -> str | None:
+    for path in (("line", "color"), ("marker", "color")):
+        obj: Any = trace
+        for part in path[:-1]:
+            obj = getattr(obj, part, None)
+        col = getattr(obj, path[-1], None) if obj is not None else None
+        if isinstance(col, str):
+            return col
+    return None
+
+
+def cycle_colored_positions(fig: go.Figure) -> dict[int, list[Any]]:
+    """``{position on the app's cycle palette: [traces]}`` of the curves a builder coloured by cycle (empty: not coloured by cycle)."""
+    index = _viridis_index()
+    out: dict[int, list[Any]] = {}
+    for trace in fig.data:
+        col = _first_color(trace)
+        pos = index.get(col.lower()) if col else None
+        if pos is not None and getattr(trace, "x", None) is not None:
+            out.setdefault(pos, []).append(trace)
+    return out
+
+
+def is_cycle_colored(fig: Any) -> bool:
+    """True when ``fig`` has curves coloured by cycle (the Style panel then offers the gradient control)."""
+    if fig is None:
+        return False
+    f = fig if isinstance(fig, go.Figure) else go.Figure(fig)
+    return bool(cycle_colored_positions(f))
+
+
+_CYCLE_RE = re.compile(r"^Cycle (-?\d+)$")
+
+
+def _is_cycle_colorbar(trace: Any, index: Mapping[str, int]) -> bool:
+    marker = getattr(trace, "marker", None)
+    if marker is None or not getattr(marker, "showscale", False):
+        return False
+    scale = marker.colorscale
+    return bool(scale) and isinstance(scale[0][1], str) and scale[0][1].lower() in index
+
+
+def apply_gradient(fig: go.Figure, gradient: Mapping[str, str]) -> None:
+    """Recolour the cycle-coloured curves of ``fig`` (in place): the distinct cycles shown are spread evenly along ``gradient`` in the
+    order of their original palette positions (= cycle order); the cycle colour bar shows the same colours, labelled with the cycles."""
+    groups = cycle_colored_positions(fig)
+    if not groups:
+        return
+    index = _viridis_index()
+    positions = sorted(groups)
+    colour_of = {pos: gradient_color(gradient, t) for pos, t in zip(positions, pl.spread(len(positions)), strict=True)}
+    labels: dict[int, str] = {}
+    for pos in positions:
+        for trace in groups[pos]:
+            for path in _trace_color_paths(trace):
+                obj: Any = trace
+                for part in path[:-1]:
+                    obj = getattr(obj, part)
+                old = getattr(obj, path[-1])
+                if isinstance(old, str) and old.lower() in index:
+                    setattr(obj, path[-1], colour_of[pos])
+            m = _CYCLE_RE.match(trace_key(trace))
+            if m and pos not in labels:
+                labels[pos] = m.group(1)
+    n = len(positions)
+    for trace in fig.data:
+        if not _is_cycle_colorbar(trace, index):
+            continue
+        lo, hi = trace.marker.cmin, trace.marker.cmax
+        text = [
+            labels.get(pos) or (f"{lo + (hi - lo) * pos / max(1, len(index) - 1):.0f}" if lo is not None and hi is not None else "")
+            for pos in positions
+        ]
+        step = max(1, math.ceil(n / 8))
+        ticks = list(range(0, n, step))
+        if ticks[-1] != n - 1:
+            ticks.append(n - 1)
+        trace.marker.update(colorscale=gradient_colorscale(gradient), cmin=0, cmax=max(1, n - 1))
+        trace.marker.colorbar.update(tickmode="array", tickvals=ticks, ticktext=[text[i] for i in ticks])
+
+
+def apply_ranges(fig: go.Figure, ranges: Mapping[str, Sequence[float | None]]) -> None:
+    """Fix the ranges of the main x / y axes of ``fig`` (in place); an end given as None stays automatic. A log axis takes the values
+    in data units. The figure's ``uirevision`` changes with the ranges, so a zoom the browser keeps does not hide them."""
+    for name, pair in ranges.items():
+        axis = fig.layout.xaxis if name == "x" else fig.layout.yaxis
+        lo, hi = (list(pair) + [None, None])[:2]
+        if axis.type == "log":
+            lo = math.log10(lo) if lo is not None and lo > 0 else None
+            hi = math.log10(hi) if hi is not None and hi > 0 else None
+        if lo is None and hi is None:
+            continue
+        rev = isinstance(axis.autorange, str) and "reversed" in axis.autorange
+        if lo is not None and hi is not None:
+            axis.update(range=[hi, lo] if rev else [lo, hi], autorange=False)
+        elif lo is not None:
+            axis.update(range=[None, lo] if rev else [lo, None], autorange="max reversed" if rev else "max")
+        else:
+            axis.update(range=[hi, None] if rev else [None, hi], autorange="min reversed" if rev else "min")
+    if ranges:
+        before = fig.layout.uirevision if fig.layout.uirevision is not None else ""
+        fig.layout.uirevision = f"{before}|ranges:{sorted((k, tuple(v)) for k, v in ranges.items())}"
+
+
+def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None) -> go.Figure:
+    """Restyle ``fig`` **in place** with ``style`` and a plot's ``look`` (see the module docstring) and return it. Call it on a copy."""
     overrides = overrides or {}
+    if look is not None:
+        if look.gradient:
+            apply_gradient(fig, look.gradient)
+        if look.ranges:
+            apply_ranges(fig, look.ranges)
+        overrides = {**look.colors, **overrides}
     if style.is_identity(overrides):
         return fig
     r = _ratios(style)
@@ -388,12 +577,15 @@ def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None
     return fig
 
 
-def styled_copy(fig: go.Figure, style: AppStyle | None = None, overrides: Mapping[str, str] | None = None) -> go.Figure:
-    """A restyled copy of ``fig`` (``fig`` itself when the style changes nothing)."""
+def styled_copy(
+    fig: go.Figure, style: AppStyle | None = None, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None
+) -> go.Figure:
+    """A restyled copy of ``fig`` (``fig`` itself when neither the style nor the look changes anything)."""
     style = style or _active
-    if style.is_identity(overrides):
+    colours = {**(look.colors if look is not None else {}), **(overrides or {})}
+    if (look is None or not (look.gradient or look.ranges)) and style.is_identity(colours):
         return fig
-    return restyle(fresh_copy(fig), style, overrides)
+    return restyle(fresh_copy(fig), style, overrides, look)
 
 
 # ---------------------------------------------------------------------------------------------------------- the pane
@@ -403,13 +595,18 @@ class StyledPlotly(pn.pane.Plotly):
     """The Plotly pane of the app: shows a restyled copy of its figure (see the module docstring)."""
 
     curve_colors = param.Dict(default={}, doc="{curve key: '#RRGGBB'} manual colours of a dashboard plot (stored in its PlotSpec)")
+    curve_gradient = param.Dict(default={}, doc="the cycle gradient of a dashboard plot (core.plot_look; stored in its PlotSpec)")
+    axis_ranges = param.Dict(default={}, doc="the fixed axis ranges of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
     style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
     style_label = param.String(default="", doc="how the Style panel names this plot")
 
     # Python-side only: Panel would otherwise sync these params to the Bokeh PlotlyPlot model, which has no such properties
     # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
-    _rename: ClassVar[dict[str, str | None]] = {**pn.pane.Plotly._rename, "curve_colors": None, "style_group": None, "style_kind": None, "style_label": None}
+    _rename: ClassVar[dict[str, str | None]] = {
+        **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None,
+        "style_group": None, "style_kind": None, "style_label": None,
+    }  # fmt: skip
 
     _counter = 0
 
@@ -431,12 +628,26 @@ class StyledPlotly(pn.pane.Plotly):
                 return ""
         return self.style_kind
 
-    def overrides(self) -> dict[str, str]:
-        """The manual colours this pane draws with: the view's session store (Experiment / Compare) or its own (a dashboard panel)."""
+    def look(self) -> PlotLook:
+        """The look this pane draws with: the view's session store (Experiment / Compare) or its own (a dashboard panel)."""
         if self.style_group in VIEW_GROUPS:
             kind = self.effective_kind
-            return view_curve_colors(self.style_group, kind) if kind else {}
-        return dict(self.curve_colors)
+            return view_look(self.style_group, kind) if kind else PlotLook()
+        return PlotLook(dict(self.curve_colors), dict(self.curve_gradient), dict(self.axis_ranges))
+
+    def set_look(self, look: PlotLook) -> None:
+        """A dashboard pane's own look (one redraw)."""
+        ranges = {k: list(v) for k, v in look.ranges.items()}
+        if (self.curve_colors, self.curve_gradient, self.axis_ranges) == (dict(look.colors), dict(look.gradient), ranges):
+            return
+        with param.parameterized.discard_events(self):
+            self.param.update(curve_colors=dict(look.colors), curve_gradient=dict(look.gradient), axis_ranges=ranges)
+        if self.object is not None:
+            self.param.trigger("object")
+
+    def overrides(self) -> dict[str, str]:
+        """The manual colours this pane draws with."""
+        return dict(self.look().colors)
 
     @param.depends("object", watch=True)
     def _figure_changed(self) -> None:
@@ -448,7 +659,7 @@ class StyledPlotly(pn.pane.Plotly):
             except Exception:
                 logger.exception("A Style panel could not follow a new plot")
 
-    @param.depends("curve_colors", watch=True)
+    @param.depends("curve_colors", "curve_gradient", "axis_ranges", watch=True)
     def _curve_colors_changed(self) -> None:
         if self.object is not None:
             self.param.trigger("object")
@@ -456,7 +667,7 @@ class StyledPlotly(pn.pane.Plotly):
     def _to_figure(self, obj: Any) -> Any:
         fig = super()._to_figure(obj)
         try:
-            return styled_copy(fig, _active, self.overrides())
+            return styled_copy(fig, _active, None, self.look())
         except Exception:
             logger.exception("Restyling a plot failed; showing it as built")
             return fig
