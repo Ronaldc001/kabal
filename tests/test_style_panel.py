@@ -195,8 +195,12 @@ def test_font_palette_template_and_consistent_colours_drive_the_controller(app: 
     sp.discard_btn.clicks += 1
     assert c.font_delta_pt == 0.0 and c.palette_name is None and sp.palette_select.value == TEMPLATE_OWN_PALETTE
     single = next(t.id for t in ft.BUILTIN_TEMPLATES if t.name.startswith("Single column"))
-    sp.template_select.value = single
+    sp.template_select.value = single  # a preview: the plots use it, the project default stays
+    assert app_style.active_style().template.id == single and FigureTemplateStore(app.catalog).default_id() == ft.DEFAULT_TEMPLATE_ID
+    assert sp.default_btn.visible and "Previewing" in sp.status.object
+    sp.default_btn.clicks += 1
     assert FigureTemplateStore(app.catalog).default_id() == single and app_style.active_style().template.id == single
+    assert not sp.default_btn.visible and sp.template_select.value == single
     sp.consistent.value = True
     assert c.consistent_colors and app.catalog.get_meta("figure_consistent_colors") == "1"
     assert set(app_style.active_style().experiment_colors) == {"EXP-0001", "EXP-0002"}

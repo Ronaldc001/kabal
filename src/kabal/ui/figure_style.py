@@ -146,3 +146,97 @@ def apply_template(fig: go.Figure, template: FigureTemplate, scale: float = 1.0)
     if fig.layout.title.text:
         fig.update_layout(title_font={"family": template.font_stack, "size": px(template.sizes.title), "color": "#000000"})
     return fig
+
+
+# ---------------------------------------------------------------------------------------------------------- the app's own figures
+
+
+def scale_template(template: FigureTemplate, scale: float) -> FigureTemplate:
+    """``template`` with every length (text sizes, line and marker sizes, frame, ticks, grid) multiplied by ``scale`` (a preview that
+    draws a real-size figure smaller keeps its proportions)."""
+    from dataclasses import replace
+
+    if abs(scale - 1.0) < 1e-9:
+        return template
+    s, ln, fr, tk, gr = template.sizes, template.lines, template.frame, template.ticks, template.grid
+    return replace(
+        template,
+        sizes=replace(s, **{f: round(getattr(s, f) * scale, 3) for f in ("axis_title", "tick", "legend", "panel_label", "annotation", "title")}),
+        lines=replace(ln, width_pt=round(ln.width_pt * scale, 3), marker_size_pt=round(ln.marker_size_pt * scale, 3),
+                      marker_edge_pt=round(ln.marker_edge_pt * scale, 3)),
+        frame=replace(fr, line_pt=round(fr.line_pt * scale, 3)),
+        ticks=replace(tk, major_len_pt=round(tk.major_len_pt * scale, 3), minor_len_pt=round(tk.minor_len_pt * scale, 3),
+                      line_pt=round(tk.line_pt * scale, 3)),
+        grid=replace(gr, line_pt=round(gr.line_pt * scale, 3)),
+    )  # fmt: skip
+
+
+def style_app_figure(fig: go.Figure, template: FigureTemplate, scale: float = 1.0, look: Any = None) -> go.Figure:
+    """A copy of an app figure (built by ``plot_style``) at the template's physical size and look, for a preview or an export.
+
+    The app's restyle (``app_style.restyle``) keeps what the builder decided (cycle colours, dashes, legend entries, colour bars) and only
+    changes sizes, fonts, palette, frame and ticks as the template says, plus the plot's ``look`` (``app_style.PlotLook``: curve
+    colours, cycle gradient, axis ranges). The figure is then given the template's width and aspect (``scale`` 1 = real size)."""
+    from kabal.ui.app_style import AppStyle, restyle
+    from kabal.ui.figure_cache import fresh_copy
+
+    tpl = scale_template(template, scale)
+    out = restyle(fresh_copy(fig), AppStyle(template=tpl), None, look)
+    w, h = figure_size_px(template, scale)
+    pad = max(2, round(ft.pt_to_px(6.0) * scale))
+    out.update_layout(
+        autosize=False, width=w, height=h, margin={"l": pad, "r": pad, "t": pad, "b": pad},
+        paper_bgcolor=template.figure.background, plot_bgcolor=template.figure.background,
+    )  # fmt: skip
+    out.update_xaxes(automargin=True)
+    out.update_yaxes(automargin=True)
+    return out
+
+
+_COLOUR_PATHS = (("line", "color"), ("marker", "color"), ("marker", "line", "color"), ("fillcolor",), ("textfont", "color"))
+
+
+def _map_value(value: Any, fn: Any) -> Any:
+    if isinstance(value, str):
+        return fn(value)
+    if isinstance(value, (list, tuple)) and value and all(isinstance(v, str) for v in value):
+        return [fn(v) for v in value]
+    return value
+
+
+def map_figure_colours(fig: go.Figure, fn: Any) -> go.Figure:
+    """Apply ``fn`` (colour text -> colour text) to every trace colour, colour scale and the backgrounds of ``fig`` (in place)."""
+    for trace in fig.data:
+        for path in _COLOUR_PATHS:
+            obj: Any = trace
+            for part in path[:-1]:
+                obj = getattr(obj, part, None)
+                if obj is None:
+                    break
+            if obj is None or not hasattr(obj, path[-1]):
+                continue
+            value = getattr(obj, path[-1], None)
+            new = _map_value(value, fn)
+            if new is not value:
+                setattr(obj, path[-1], new)
+        marker = getattr(trace, "marker", None)
+        scale = getattr(marker, "colorscale", None) if marker is not None else None
+        if scale and isinstance(scale, tuple) and all(isinstance(s, tuple) and len(s) == 2 for s in scale):
+            marker.colorscale = [[pos, fn(col)] for pos, col in scale]
+        cs = getattr(trace, "colorscale", None)
+        if cs and isinstance(cs, tuple) and all(isinstance(s, tuple) and len(s) == 2 for s in cs):
+            trace.colorscale = [[pos, fn(col)] for pos, col in cs]
+    for attr in ("paper_bgcolor", "plot_bgcolor"):
+        v = getattr(fig.layout, attr, None)
+        if isinstance(v, str):
+            setattr(fig.layout, attr, fn(v))
+    return fig
+
+
+def simulate_colour_vision(fig: go.Figure, mode: str) -> go.Figure:
+    """``fig`` (in place) as seen with a colour-vision deficiency (``core.color_vision.MODES``); ``none`` changes nothing."""
+    from kabal.core import color_vision as cv
+
+    if mode == "none":
+        return fig
+    return map_figure_colours(fig, lambda c: cv.simulate(c, mode) if ft.parse_color(c) else c)

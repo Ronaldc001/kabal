@@ -34,6 +34,8 @@ class StyleController:
         self.catalog: CatalogManager | None = None
         self.store: FigureTemplateStore | None = None
         self.template: FigureTemplate = ft.SCREEN_BASELINE  # the project default
+        #: a template picked in the Style panel to try on the plots (a working change; "Set as project default" stores it); None = the default
+        self.preview: FigureTemplate | None = None
         self.palette_name: str | None = None  # a named categorical palette chosen in the panel (None = the template's own)
         self.font_delta_pt: float = 0.0
         self.consistent_colors: bool = False
@@ -56,6 +58,7 @@ class StyleController:
         """Attach the project (None = no project: the plots go back to today's look)."""
         self.catalog = catalog
         self.store = FigureTemplateStore(catalog) if catalog else None
+        self.preview = None
         self.palette_name = None
         self.font_delta_pt = 0.0
         app_style.clear_view_curve_colors()  # the session's manual colours belonged to the other project's plots
@@ -64,6 +67,9 @@ class StyleController:
     def reload(self) -> None:
         """Re-read the project default and the colour settings, and restyle the plots."""
         self.template = self.store.default_template() if self.store is not None else ft.SCREEN_BASELINE
+        if self.preview is not None:  # the previewed template may have been edited or deleted meanwhile (Figures view)
+            fresh = self.store.get(self.preview.id) if self.store is not None else None
+            self.preview = fresh if fresh is not None and fresh.id != self.template.id else None
         self.consistent_colors = self._read_flag()
         self.experiment_colors = self._read_experiment_colors() if self.consistent_colors else {}
         self.apply()
@@ -109,9 +115,14 @@ class StyleController:
     # ------------------------------------------------------------------------------------------------------ the working template
 
     @property
+    def base_template(self) -> FigureTemplate:
+        """The template the plots are drawn with before the palette / font changes: the one being previewed, else the project default."""
+        return self.preview or self.template
+
+    @property
     def working_template(self) -> FigureTemplate:
-        """The project default with the panel's palette choice applied (the font step is kept apart, see :attr:`font_delta_pt`)."""
-        tpl = self.template
+        """The base template with the panel's palette choice applied (the font step is kept apart, see :attr:`font_delta_pt`)."""
+        tpl = self.base_template
         if self.palette_name and self.palette_name in ft.NAMED_PALETTES:
             tpl = replace(tpl, palette=replace(tpl.palette, categorical=ft.NAMED_PALETTES[self.palette_name]))
         return tpl
@@ -120,6 +131,11 @@ class StyleController:
     def is_modified(self) -> bool:
         """True when the panel's changes differ from the project default (the panel then offers "Save as new template")."""
         return self.working_template != self.template or abs(self.font_delta_pt) > 1e-9
+
+    @property
+    def is_previewing(self) -> bool:
+        """True while the panel shows another template than the project default (it then offers "Set as project default")."""
+        return self.preview is not None and self.preview.id != self.template.id
 
     def style(self) -> AppStyle:
         return AppStyle(
@@ -144,11 +160,26 @@ class StyleController:
             out[("★ " if t.id == default_id else "") + t.name] = t.id
         return out
 
+    def preview_template(self, template_id: str) -> None:
+        """Draw the plots with a template for now (nothing is stored; the palette / font changes are kept)."""
+        if self.store is None:
+            return
+        tpl = self.store.get(template_id)
+        self.preview = None if tpl is None or tpl.id == self.template.id else tpl
+        self.apply()
+
+    def set_preview_as_default(self) -> None:
+        """Store the template being previewed as the project default."""
+        if self.store is None or self.preview is None:
+            return
+        self.select_template(self.preview.id)
+
     def select_template(self, template_id: str) -> None:
         """Make a template the project default (stored) and drop the panel's working changes."""
         if self.store is None:
             return
         self.store.set_default(template_id)
+        self.preview = None
         self.palette_name = None
         self.font_delta_pt = 0.0
         self.reload()
@@ -162,6 +193,7 @@ class StyleController:
         self.apply()
 
     def reset_working_changes(self) -> None:
+        self.preview = None
         self.palette_name = None
         self.font_delta_pt = 0.0
         self.apply()
@@ -175,6 +207,7 @@ class StyleController:
         tpl = self.store.create(name.strip() or "My style", base=base)
         tpl = self.store.save(replace(tpl, sizes=sizes))
         self.store.set_default(tpl.id)
+        self.preview = None
         self.palette_name = None
         self.font_delta_pt = 0.0
         self.reload()

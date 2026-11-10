@@ -4,7 +4,7 @@ A non-modal overlay drawer (``ui/drawer.py``): it slides over the right edge of 
 fixed **STYLE** tab on the right edge opens and closes it. Everything it changes goes through the one :class:`StyleController`, so the
 three views show the same state:
 
-* **Template**: the project default (choosing one makes it the default; the plots restyle at once).
+* **Template**: a template to try on the plots (they restyle at once; nothing is stored) and **Set as project default** to keep it.
 * **Palette**: a named categorical palette instead of the template's own (a working change).
 * **Font size  − / +**: every text size of every plot, in 0.5 pt steps (a working change).
 * **Same colour for an experiment in every plot** (stored in the project).
@@ -45,7 +45,9 @@ GROUP_TITLES = {"experiment": "Experiment", "compare": "Compare", "dashboard": "
 KIND_LABELS = {
     "profile": "Voltage profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention",
     "rate_summary": "Rate capability", "nyquist": "Nyquist", "bode": "Bode", "kk": "KK residuals", "drt_overlay": "DRT",
-    "xrd_pattern": "XRD pattern",
+    "xrd_pattern": "XRD pattern", "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
+    "xrd_processing": "XRD processing", "xrd_peaks": "XRD peaks", "xrd_phases": "XRD phases", "xrd_compare": "XRD comparison",
+    "xrd_cascade": "XRD cascade", "xrd_diff": "XRD difference",
 }  # fmt: skip
 
 #: the fixed tab on the right edge (a root of its own, mounted in the drawer slot of kabal.html: out of the layout flow)
@@ -106,6 +108,11 @@ class StylePanel:
 
         self.template_select = pn.widgets.Select(name="", options={}, sizing_mode="stretch_width", margin=(2, 0, 6, 0))
         self.template_select.param.watch(self._template_chosen, "value")
+        self.default_btn = pn.widgets.Button(
+            name="★ Set as project default", button_type="primary", sizing_mode="stretch_width", margin=(0, 0, 6, 0), visible=False,
+            css_classes=["kabal-style-set-default"],
+        )  # fmt: skip
+        self.default_btn.on_click(lambda _e: self._guard(self._set_default))
         self.palette_select = pn.widgets.Select(
             name="", options=[TEMPLATE_OWN_PALETTE, *ft.NAMED_PALETTES], value=TEMPLATE_OWN_PALETTE, sizing_mode="stretch_width", margin=(2, 0, 6, 0)
         )
@@ -164,7 +171,7 @@ class StylePanel:
         self.status = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-style-status"])
 
         body = pn.Column(
-            _label("Template"), self.template_select,
+            _label("Template"), self.template_select, self.default_btn,
             _label("Palette"), self.palette_select,
             _label("Font size"), font_row,
             self.consistent,
@@ -228,7 +235,9 @@ class StylePanel:
             choices = c.template_choices()
             self.template_select.options = choices
             default_id = c.store.default_id() if c.store is not None else ft.DEFAULT_TEMPLATE_ID
-            self.template_select.value = default_id if default_id in choices.values() else next(iter(choices.values()))
+            shown = c.preview.id if c.preview is not None else default_id
+            self.template_select.value = shown if shown in choices.values() else next(iter(choices.values()))
+            self.default_btn.visible = c.is_previewing
             self.palette_select.value = c.palette_name or TEMPLATE_OWN_PALETTE
             self.font_value.object = (
                 f"<span style='font-size:13px; color:#1c1d1f; min-width:64px; display:inline-block; text-align:center;'>"
@@ -268,8 +277,16 @@ class StylePanel:
     def _template_chosen(self, event: Any) -> None:
         if self._syncing or not event.new:
             return
-        self._guard(lambda: self.controller.select_template(str(event.new)))
-        self._say("The plots use this template; it is now the project default.", "ok")
+        self._guard(lambda: self.controller.preview_template(str(event.new)))
+        if self.controller.is_previewing:
+            self._say("Previewing this template on the plots. Set it as the project default to keep it.", "info")
+        else:
+            self._say("")
+
+    def _set_default(self) -> None:
+        name = self.controller.preview.name if self.controller.preview is not None else ""
+        self.controller.set_preview_as_default()
+        self._say(f"'{name}' is now the project default.", "ok")
 
     def _palette_chosen(self, event: Any) -> None:
         if self._syncing:

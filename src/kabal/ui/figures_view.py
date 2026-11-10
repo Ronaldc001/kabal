@@ -21,12 +21,19 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core import color_vision as cv
 from kabal.core import figure_template as ft
 from kabal.core.figure_template import FigureTemplate, TemplateError
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.figure_templates import FigureTemplateStore
-from kabal.ui import figure_samples, installed_fonts
-from kabal.ui.figure_style import apply_template, figure_size_px, sequential_color
+from kabal.ui import figure_my_data, figure_samples, installed_fonts
+from kabal.ui.figure_style import (
+    apply_template,
+    figure_size_px,
+    sequential_color,
+    simulate_colour_vision,
+    style_app_figure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -171,8 +178,8 @@ class FiguresView:
             width=250, margin=(4, 0, 0, 0), css_classes=["kabal-figures-export-all"],
         )  # fmt: skip
         self.default_note = pn.pane.HTML(
-            "<div style='font-size:12px;color:#5b5e64'>The project default is stored with the project and is used by the figure composer and "
-            "the exports to come. Existing plots keep the Kabal look for now.</div>", width=250, margin=(6, 0, 0, 0),
+            "<div style='font-size:12px;color:#5b5e64'>The project default is stored with the project: the app's plots and the exports "
+            "use it.</div>", width=250, margin=(6, 0, 0, 0),
         )  # fmt: skip
         left = pn.Column(
             self.list_select, pn.Row(self.new_btn, self.dup_btn, self.delete_btn, margin=0), self.default_btn,
@@ -196,6 +203,16 @@ class FiguresView:
         # --- right: the preview
         self.zoom = pn.widgets.RadioButtonGroup(name="Preview size", options=ZOOM_OPTIONS, value="fit", button_type="default", width=260, margin=0)
         self.zoom.param.watch(lambda _e: self._render_preview(), "value")
+        # Phase 8d review round: the preview drawn from the project's own plots, and how it looks with a colour-vision deficiency
+        self.my_data = pn.widgets.Checkbox(name="Use my data", value=False, margin=(8, 12, 0, 0), css_classes=["kabal-figures-my-data"])
+        self.my_data.param.watch(lambda _e: self._my_data_toggled(), "value")
+        self.vision = pn.widgets.Select(
+            name="", options={label: key for key, label in cv.MODES.items()}, value="none", width=210, margin=(2, 0, 0, 0),
+            css_classes=["kabal-figures-vision"],
+        )  # fmt: skip
+        self.vision.param.watch(lambda _e: self._render_preview(), "value")
+        self.vision_note = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-figures-vision-note"])
+        self._my_figures: dict[str, figure_my_data.MyFigure] | None = None
         self.caption = pn.pane.HTML("", margin=(6, 0, 8, 0), sizing_mode="stretch_width")
         self.cards: list[tuple[pn.pane.HTML, pn.pane.Plotly]] = []
         self._card_cols: list[pn.Column] = []
@@ -209,7 +226,9 @@ class FiguresView:
             card_objs.append(col)
         self.preview_flex = pn.FlexBox(*card_objs, flex_wrap="wrap", justify_content="flex-start", align_items="flex-start", margin=0)
         right = pn.Column(
-            pn.Row(pn.pane.HTML("<b>Preview</b>", margin=(8, 12, 0, 0)), self.zoom, margin=0), self.caption, self.preview_flex,
+            pn.Row(pn.pane.HTML("<b>Preview</b>", margin=(8, 12, 0, 0)), self.zoom, margin=0),
+            pn.Row(self.my_data, pn.pane.HTML("<span style='font-size:12px;color:#5b5e64'>Colour vision</span>", margin=(10, 6, 0, 0)), self.vision, margin=0),
+            self.vision_note, self.caption, self.preview_flex,
             sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
@@ -315,6 +334,7 @@ class FiguresView:
         self.templates = []
         self.current = None
         self._delete_armed = False
+        self._my_figures = None  # another project: its own plots
 
     def refresh(self) -> None:
         """Re-read the templates of the project and redraw the list, the editor and the preview."""
@@ -734,9 +754,19 @@ class FiguresView:
         fit_px = FIT_WIDE_PX if base_w > WIDE_FIGURE_PX else FIT_WIDTH_PX
         scale = 1.0 if self.zoom.value == "real" else fit_px / base_w
         w, h = figure_size_px(tpl, scale)
-        for i, (_key, _title, builder) in enumerate(figure_samples.SAMPLES):
+        mine = self._my_figures if self.my_data.value else None
+        used: list[str] = []
+        kept: list[str] = []
+        for i, (key, title, builder) in enumerate(figure_samples.SAMPLES):
             try:
-                fig = apply_template(builder(), tpl, scale)
+                if mine is not None and key in mine:
+                    fig = style_app_figure(mine[key].figure, tpl, scale, mine[key].look)
+                    used.append(mine[key].source)
+                else:
+                    fig = apply_template(builder(), tpl, scale)
+                    if mine is not None:
+                        kept.append(title)
+                simulate_colour_vision(fig, self.vision.value)
             except Exception as exc:
                 logger.exception("Preview of a sample plot failed")
                 self._notice(f"The preview could not be drawn: {exc}", "error")
@@ -747,7 +777,41 @@ class FiguresView:
                 self.cards[i] = (head, pane)
                 self._card_cols[i].objects = [head, pane]
             pane.object = fig
+        sources = ""
+        if mine is not None:
+            sources = "<br>Your data: " + (html.escape("; ".join(used)) if used else "none found")
+            if kept:
+                sources += " · synthetic sample kept for: " + html.escape(", ".join(kept)) + " (no such plot in this project)"
         self.caption.object = (
             f"<div class='kabal-figures-caption' style='font-size:12px;color:#5b5e64'>{html.escape(tpl.name)} · "
-            f"{tpl.figure.width_cm:.2f} cm wide, {tpl.figure.aspect} · shown at {scale * 100:.0f} % of real size</div>"
+            f"{tpl.figure.width_cm:.2f} cm wide, {tpl.figure.aspect} · shown at {scale * 100:.0f} % of real size{sources}</div>"
         )
+        self._update_vision_note(tpl)
+
+    def _my_data_toggled(self) -> None:
+        if self.my_data.value and self._my_figures is None:
+            try:
+                self._my_figures = figure_my_data.my_figures(self.catalog)
+            except Exception as exc:
+                logger.exception("Use my data failed")
+                self._notice(f"Your plots could not be read: {exc}", "error")
+                self._my_figures = {}
+        self._render_preview()
+
+    def _update_vision_note(self, tpl: FigureTemplate) -> None:
+        """Under a simulation: which series colours of the template look alike (ΔE below the threshold), or that they stay distinct."""
+        mode = self.vision.value
+        if mode == "none":
+            self.vision_note.object = ""
+            return
+        pairs = cv.similar_pairs(tpl.palette.categorical, mode)
+        label = html.escape(cv.MODES[mode])
+        if not pairs:
+            text = f"{label}: the {len(tpl.palette.categorical)} series colours stay distinct (ΔE ≥ {cv.SIMILAR_DELTA_E:.0f})."
+            colour = "#166534"
+        else:
+            shown = ", ".join(f"{i + 1} and {j + 1} (ΔE {d:.0f})" for i, j, d in pairs[:4])
+            more = f" and {len(pairs) - 4} more" if len(pairs) > 4 else ""
+            text = f"{label}: series colours {shown}{more} look alike."
+            colour = "#92400e"
+        self.vision_note.object = f"<div class='kabal-figures-vision-text' style='font-size:12px;color:{colour}'>{text}</div>"
