@@ -138,8 +138,10 @@
   </main>
   <!-- The editor drawers (ui/drawer.py) are out of the layout flow: a zero-size fixed slot outside <main>, styled inline so the layout
        never depends on a stylesheet the browser may have cached from an older version (review round 6). Each drawer is itself
-       position: fixed and display: none while closed. -->
-  <div id="kabal-drawer-slot" style="position: fixed; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 950;">
+       position: fixed and display: none while closed. The slot stacks at 10000, like the fullscreen expanded / Analyze views, and comes
+       after <main>: the Style tab and its panel show over an expanded plot too (Phase 8d review 2026-11-10); dialogs (10001) and the
+       busy overlay (10002) stay above. -->
+  <div id="kabal-drawer-slot" style="position: fixed; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 10000;">
     {% for doc in docs %}
     {% for root in doc.roots %}
     {% if "main" in root.tags and "kabal-drawer" in root.tags %}

@@ -93,6 +93,10 @@ def test_the_page_template_mounts_drawers_outside_main_in_an_inline_styled_slot(
     assert f'"{DRAWER_TAG}" not in root.tags' in main_block
     slot = html.split('<div id="kabal-drawer-slot"')[1].split("</div>")[0]
     assert "position: fixed" in slot and "width: 0" in slot and "height: 0" in slot
+    # Phase 8d review 2026-11-10: the slot stacks with the fullscreen expanded / Analyze views (10000) and after <main>, so the STYLE
+    # tab and the drawers show over an expanded plot; dialogs (10001) and the busy overlay (10002) stay above
+    assert "z-index: 10000" in slot
+    assert html.index('<main id="kabal-main"') < html.index('<div id="kabal-drawer-slot"')
     assert f'"{DRAWER_TAG}" in root.tags' in slot
     css = (Path(kabal.ui.__file__).parent / "kabal.css").read_text(encoding="utf-8")
     assert "kabal-drawer" not in css  # the layout no longer depends on a rule in the external stylesheet

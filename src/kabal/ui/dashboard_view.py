@@ -795,6 +795,9 @@ class DashboardView:
         if card is not None:
             card.record = updated
             card.plot.set_look(look)
+        ids = getattr(self, "_overlay_ids", None) or []
+        if self.overlay.layout.visible and 0 <= getattr(self, "_overlay_index", -1) < len(ids) and ids[self._overlay_index] == panel_id:
+            self.overlay.plot.set_look(look)  # the full-screen view of this panel follows the Style panel (review 2026-11-10)
         logger.info("Panel %s: %d curve colours, gradient %s, ranges %s", panel_id, len(look.colors), dict(look.gradient) or "none", dict(look.ranges) or "auto")
 
     def _resize_panel(self, panel_id: str, w: int, h: int) -> None:
