@@ -447,3 +447,31 @@ CREATE TABLE IF NOT EXISTS figures (
 * "Fit" shows two plots per row at 270 px; a figure wider than 700 px at real size (a slide) is shown one per row at 560 px so that its text stays readable.
 * Not in F1: colour-vision simulation, "Use my data", font embedding, the composer, typography `typeset()`, exports (F3).
 
+
+---
+
+## 16. As built: F2 review round and step F3 (2026-11-10)
+
+**A plot's look** (`core/plot_look.py`, `ui/app_style.PlotLook`): manual curve colours, a **cycle gradient** and fixed **axis ranges**, all optional, stored in the PlotSpec
+(`curve_colors`, `curve_gradient`, `axis_ranges`; written only when set, left out of `recipe_key`). Experiment and Compare keep one look per plot kind for the session (it travels
+with ☆ and comes back on Edit); a dashboard panel keeps its own. Everything is applied after the build by the restyle, so nothing is recomputed.
+
+* **Gradient**: the Style panel's "Curve colours…" shows, for a plot coloured by cycle, *As built* / Viridis / Plasma / Cividis / Inferno / Magma / Turbo / *Start → end colour*;
+  single curves are set under "Customise individual curves…" and win over the gradient. "Coloured by cycle" = curves whose builder colour is on the app's cycle palette (truncated
+  viridis); they are ordered by that palette position (= cycle order) and spread evenly (by rank, not by cycle number); the colour bar shows the cycle numbers at those ranks.
+* **Compare colour modes** (`ui/compare_colors.py`, `display.color_by`: `experiment` / `current` / `experiment_current`, now also for Capacity & CE and Retention): by current = one
+  colour per current matched across the cells (C-rate or current, like the Current chips); experiment × current = the cell's hue, light (lowest current) to dark (highest); post-rate
+  dashed; Capacity / Retention traces are cut per run of cycles of one step; the legend is grouped by experiment (Plotly legend group titles).
+* **Axis ranges** (`ui/axis_range_controls.py`): X / Y from–to (empty = automatic; one end may stay automatic, Plotly `autorange` "min" / "max"), "Use current zoom" (the pane's
+  last viewport / relayout, log axes converted) and "Reset", in the Plot Options of the expanded cycling plots, the Nyquist options, the DRT card, Compare's DRT and XRD sections and
+  the XRD workspace. The figure's `uirevision` changes with the ranges.
+* **Template picker** of the Style panel = a preview; "★ Set as project default" stores it.
+* **Figures view**: "Use my data" (first ☆ panel of each slot's kind, else profile / Nyquist of the first experiment; a slot the project cannot fill keeps its sample) and
+  "Colour vision" (deuteranopia, protanopia, tritanopia: Machado et al. 2009 severity-1 matrices; greyscale), with a note listing the series colours that look alike (CIE76 ΔE < 12).
+
+**F3 — single-plot export** (`ui/plot_export.py`, `ui/export_dialog.py`, `core/figure_recipe.py`): a ⤓ next to every ☆ and on every dashboard panel. Template = the plots'
+current look (or any project template), size preset, 300 / 600 dpi. SVG, PDF, PNG (pHYs dpi), TIFF (LZW, dpi; through Pillow, which comes with Bokeh), "Copy as picture
+(PNG)" (browser clipboard; the click passes a promise that the server fulfils; at most 4000 px wide), source-data CSV (wide default / long) and the recipe alone (`.kabal.json`).
+Recipe embedding as section 7.3; the PDF one is an incremental update adding an information dictionary with `/KabalRecipe` (hex). Measured (`test-artifacts/f3_values.txt`,
+`Kabal (screen)` at Single column / 600 dpi): PNG and TIFF 2008 × 1507 px, SVG 321 px wide, PDF page 240.96 × 180.96 pt. Not in F3 yet: `typeset()`, the PowerPoint-safe SVG
+post-processor and "Open recipe…" (reading a recipe back into the app).
