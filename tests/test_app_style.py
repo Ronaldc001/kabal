@@ -253,3 +253,14 @@ def test_copy_of_a_figure_with_numpy_data_is_independent() -> None:
     fig = single_figure()
     clone = copy.deepcopy(styled_copy(fig, AppStyle(template=_template("slide-16x9"))))
     assert len(clone.data) == len(fig.data)
+
+
+def test_the_pane_renders_a_bokeh_model_with_its_custom_params_set() -> None:
+    """Regression (2026-11-10): the custom params must not be synced to the Bokeh PlotlyPlot model (``uv run kabal`` failed with
+    ``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist``)."""
+    pane = StyledPlotly(go.Figure(go.Scatter(x=[1, 2], y=[3, 4], name="a")), style_group="experiment", style_kind="profiles", style_label="P")
+    root = pane.get_root()
+    pane.curve_colors = {"a": "#123456"}  # a change after rendering must not reach the model either
+    assert type(root).__name__ == "PlotlyPlot"
+    for name in ("curve_colors", "style_group", "style_kind", "style_label"):
+        assert name not in root.properties()

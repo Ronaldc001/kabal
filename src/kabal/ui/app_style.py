@@ -21,7 +21,7 @@ import logging
 import weakref
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 import panel as pn
 import param
@@ -384,6 +384,10 @@ class StyledPlotly(pn.pane.Plotly):
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
     style_kind = param.String(default="", doc="the plot kind inside the view (the key of its manual colours)")
     style_label = param.String(default="", doc="how the Style panel names this plot")
+
+    # Python-side only: Panel would otherwise sync these params to the Bokeh PlotlyPlot model, which has no such properties
+    # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
+    _rename: ClassVar[dict[str, str | None]] = {**pn.pane.Plotly._rename, "curve_colors": None, "style_group": None, "style_kind": None, "style_label": None}
 
     _counter = 0
 
