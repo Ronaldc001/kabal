@@ -73,8 +73,8 @@ def test_kabal_screen_is_the_app_default_and_has_the_look_of_prd_11_5() -> None:
     t = ft.builtin_by_id(ft.DEFAULT_TEMPLATE_ID)
     assert t is not None and t.name == "Kabal (screen)"
     assert t.palette.categorical == ft.OKABE_ITO
-    assert (t.sizes.axis_title, t.sizes.tick, t.sizes.legend) == (12.0, 10.0, 9.0)
-    assert t.font.family == "Arial" and t.frame.mode == "box" and t.ticks.direction == "in" and t.ticks.minor
+    assert (t.sizes.axis_title, t.sizes.tick, t.sizes.legend) == (12.0, 10.5, 9.75)
+    assert t.font.family == "Arial" and t.frame.mode == "box" and t.ticks.direction == "in" and not t.ticks.minor
     assert t.grid.show is False and t.figure.background == "#FFFFFF"
     assert t.export.dpi == 600
 

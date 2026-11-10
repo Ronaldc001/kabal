@@ -55,9 +55,9 @@ def test_figure_size_follows_the_physical_width_and_aspect() -> None:
 
 def test_text_sizes_are_real_points_converted_to_px_and_scale_with_the_preview() -> None:
     fig = _styled(samples.xrd_pattern, SCREEN)
-    assert fig.layout.xaxis.tickfont.size == pytest.approx(ft.pt_to_px(10), abs=0.01)
+    assert fig.layout.xaxis.tickfont.size == pytest.approx(ft.pt_to_px(10.5), abs=0.01)  # 14 px
     assert fig.layout.xaxis.title.font.size == pytest.approx(16.0, abs=0.01)  # 12 pt
-    assert fig.layout.legend.font.size == pytest.approx(12.0, abs=0.01)  # 9 pt
+    assert fig.layout.legend.font.size == pytest.approx(13.0, abs=0.01)  # 9.75 pt
     small = _styled(samples.xrd_pattern, SCREEN, 0.5)
     assert small.layout.xaxis.tickfont.size == pytest.approx(fig.layout.xaxis.tickfont.size / 2, abs=0.01)
     assert fig.layout.font.family == "Arial, Helvetica, sans-serif"
@@ -80,8 +80,10 @@ def test_frame_box_mirrors_axes_and_left_bottom_does_not() -> None:
 
 def test_tick_direction_length_and_minor_ticks() -> None:
     fig = _styled(samples.xrd_pattern, SCREEN)
-    assert fig.layout.xaxis.ticks == "inside" and fig.layout.xaxis.ticklen == pytest.approx(ft.pt_to_px(4.0), abs=0.01)
-    assert fig.layout.xaxis.minor.ticks == "inside" and fig.layout.xaxis.minor.ticklen == pytest.approx(ft.pt_to_px(2.0), abs=0.01)
+    assert fig.layout.xaxis.ticks == "inside" and fig.layout.xaxis.ticklen == pytest.approx(ft.pt_to_px(6.0), abs=0.01)
+    assert not fig.layout.xaxis.minor.ticks  # the screen baseline has no minor ticks
+    minor = _styled(samples.xrd_pattern, replace(SCREEN, ticks=replace(SCREEN.ticks, minor=True)))
+    assert minor.layout.xaxis.minor.ticks == "inside" and minor.layout.xaxis.minor.ticklen == pytest.approx(ft.pt_to_px(2.0), abs=0.01)
     out = _styled(samples.xrd_pattern, replace(SCREEN, ticks=replace(SCREEN.ticks, direction="out", minor=False)))
     assert out.layout.xaxis.ticks == "outside" and not out.layout.xaxis.minor.ticks
 

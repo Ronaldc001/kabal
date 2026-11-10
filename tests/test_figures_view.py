@@ -107,7 +107,7 @@ def test_the_preview_draws_the_four_sample_plots_with_the_selected_template(view
     assert [h.object.count("Voltage profile") + h.object.count("Nyquist") + h.object.count("XRD") + h.object.count("Rate") for h, _p in view.cards] == [1, 1, 1, 1]
     scale = FIT_WIDTH_PX / ft.cm_to_px(8.5)
     fig = panes[0].object
-    assert fig.layout.xaxis.tickfont.size == pytest.approx(ft.pt_to_px(10) * scale, abs=0.01)
+    assert fig.layout.xaxis.tickfont.size == pytest.approx(ft.pt_to_px(10.5) * scale, abs=0.01)
     assert panes[0].width == fig.layout.width and panes[0].height == fig.layout.height
     assert "shown at 84 % of real size" in view.caption.object
 
@@ -116,7 +116,7 @@ def test_real_size_shows_the_figure_at_its_physical_size(view: FiguresView) -> N
     view.zoom.value = "real"
     fig = view.cards[0][1].object
     assert fig.layout.width == 321 and "100 % of real size" in view.caption.object
-    assert fig.layout.xaxis.tickfont.size == pytest.approx(ft.pt_to_px(10), abs=0.01)
+    assert fig.layout.xaxis.tickfont.size == pytest.approx(ft.pt_to_px(10.5), abs=0.01)
 
 
 def test_selecting_another_template_redraws_with_its_look(view: FiguresView) -> None:
@@ -170,11 +170,11 @@ def test_an_invalid_value_is_refused_with_a_message_and_the_editor_goes_back(vie
     tick = _widget(view, "sizes", "tick")
     tick.value = 500.0
     assert "Tick labels (pt)" in _notice_text(view) and "outside" in _notice_text(view) and "not changed" in _notice_text(view)
-    assert tick.value == 10.0 and view.current.sizes.tick == 10.0
+    assert tick.value == 10.5 and view.current.sizes.tick == 10.5
     stored = FigureTemplateStore(project[1]).get(view.current.id)
-    assert stored.sizes.tick == 10.0
+    assert stored.sizes.tick == 10.5
     tick.value = None  # a cleared box is ignored, not saved as 0
-    assert view.current.sizes.tick == 10.0
+    assert view.current.sizes.tick == 10.5
 
 
 def test_choice_bool_and_colour_widgets_edit_their_setting(view: FiguresView) -> None:
