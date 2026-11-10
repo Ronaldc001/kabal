@@ -23,8 +23,9 @@ from kabal.core.analysis.eis import format_measured_freq
 from kabal.storage.eis_analysis import DRTEntry, DRTOptions
 from kabal.storage.eis_export import build_export, export_filename, safe_name
 from kabal.ui.app_style import StyledPlotly
+from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.busy import _safe_execute, run_busy
-from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
+from kabal.ui.drt_evolution import KIND_OF_VIEW, EvolutionControls, build_series, group_meta
 from kabal.ui.drt_progress import cancelled_message, compute_drt_task
 from kabal.ui.eis_analysis_plots import (
     CRITERION_LABELS,
@@ -220,7 +221,9 @@ class DRTCard:
             name="view residuals (KK tab)", button_type="light", sizing_mode="stretch_width", margin=0
         )
 
+        # Phase 8d review round: listed in the Style panel (curve colours) and given axis ranges, under the kind of the view shown
         self.pane = StyledPlotly(
+            style_group="experiment", kind_fn=self._style_kind, style_label="DRT",
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -284,6 +287,8 @@ class DRTCard:
             self.readout,
             css="kabal-drt-main", open=True,
         )  # fmt: skip
+        self.ranges = AxisRangeControls(lambda: self.pane)
+        plot_options = section_card("Plot options", self.ranges.box, css="kabal-drt-plot-options", summary=self.ranges.summary)
         kk_input = section_card(
             "Lin-KK input",
             self.kk_used,
@@ -295,7 +300,7 @@ class DRTCard:
             "DRT details", self.exp_spectrum_sel, self.exp_criterion_pane, self.exp_params, css="kabal-drt-details"
         )
         return pn.Column(
-            main, kk_input, details,
+            main, plot_options, kk_input, details,
             self.exports.row,
             sizing_mode="stretch_width",
             css_classes=["kabal-drt-controls"],
@@ -373,6 +378,11 @@ class DRTCard:
             self.same_lambda_chk.value = True
         self.same_lambda_chk.disabled = need
         self.same_lambda_tip.disabled = need
+
+    def _style_kind(self) -> str:
+        """The PlotSpec kind of the DRT view shown (the key of its curve colours and axis ranges)."""
+        evo = getattr(self, "evo", None)
+        return KIND_OF_VIEW.get(evo.view_sel.value, "drt_overlay") if evo is not None else "drt_overlay"
 
     def _on_evo_change(self) -> None:
         """The view or one of its options changed."""

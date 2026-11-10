@@ -2484,6 +2484,10 @@ class ExperimentView:
     def _expanded_style_kind(self) -> str:
         return self._STYLE_KIND_OF_CARD.get(self.expanded_plot_key or "", "")
 
+    def range_pane(self) -> StyledPlotly:
+        """The pane of the expanded plot (its Plot Options set the axis ranges of that plot kind; Phase 8d review round)."""
+        return self._expanded_plot_pane
+
     def show_edit_box(self, text_html: str | None) -> None:
         """The Update panel / Cancel box of the expanded view (``None`` hides it); the app calls it while a panel is edited."""
 

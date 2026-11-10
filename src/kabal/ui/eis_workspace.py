@@ -182,8 +182,9 @@ class EISWorkspace:
 
         # shared: area (the EIS options of ui/expanded_panel.py, the same widgets as the Compare view's), real size
         self.eis_opts = EisOptions(
-            v, lambda _attr, label: run_busy(lambda: v._render_eis_plot(), label=label), v._on_save_markers
-        )
+            v, lambda _attr, label: run_busy(lambda: v._render_eis_plot(), label=label), v._on_save_markers,
+            range_pane=lambda: getattr(self, "pane", None),
+        )  # fmt: skip
         o = self.eis_opts
         self.area_chk, self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input = (
             o.area_chk,

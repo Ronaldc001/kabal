@@ -19,7 +19,7 @@ from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, run_busy
 from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
-from kabal.ui.drt_evolution import EvolutionControls, build_series, group_meta
+from kabal.ui.drt_evolution import KIND_OF_VIEW, EvolutionControls, build_series, group_meta
 from kabal.ui.drt_progress import cancelled_message, compute_drt_task
 from kabal.ui.eis_analysis_plots import build_drt_figure, lambda_readout
 
@@ -75,6 +75,7 @@ class CompareDRTCard:
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
 
         self.pane = StyledPlotly(
+            style_group="compare", kind_fn=lambda: KIND_OF_VIEW.get(self.evo.view_sel.value, "drt_overlay"), style_label="DRT",
             sizing_mode="stretch_both", visible=False, margin=0,  # margin=0: see CompareView._one_plot_pane
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},

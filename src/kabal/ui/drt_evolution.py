@@ -50,6 +50,8 @@ from kabal.ui.drt_evolution_plots import (
 logger = logging.getLogger(__name__)
 
 VIEWS = ["Overlay", "Cascade", "Heatmap", "Peak tracking"]
+#: the PlotSpec kind of each view (the key of a DRT plot's look: curve colours, axis ranges; Phase 8d review round)
+KIND_OF_VIEW = {"Overlay": "drt_overlay", "Cascade": "drt_cascade", "Heatmap": "drt_heatmap", "Peak tracking": "drt_tracking"}
 SAME_LAMBDA_REQUIRED_NOTE = (
     "The heatmap and the peak tracks need the same λ for every spectrum, otherwise differences between "
     "columns would mix sample changes with regularisation changes."

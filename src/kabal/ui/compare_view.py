@@ -73,6 +73,7 @@ from kabal.ui import compare_colors, debounce, figure_cache, spec_capture
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.app_style import StyledPlotly
+from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
@@ -830,7 +831,15 @@ class CompareView:
     def _one_plot_kind(self) -> str:
         """The PlotSpec kind of the One plot shown (the key of its manual curve colours, Phase 8d F2)."""
         label = self.active_one_plot_type
+        if label == "DRT":
+            from kabal.ui.drt_evolution import KIND_OF_VIEW
+
+            return KIND_OF_VIEW.get(self._drt_cmp.evo.view_sel.value, "drt_overlay") if hasattr(self, "_drt_cmp") else "drt_overlay"
         return spec_capture.KIND_OF_ONE_PLOT.get(label) or XRD_PLOT_TYPES.get(label) or label.lower().replace(" ", "_")
+
+    def range_pane(self) -> StyledPlotly:
+        """The One plot's pane (its options set the axis ranges of the plot type shown; Phase 8d review round)."""
+        return self._one_plot_pane
 
     @property
     def plot_scale(self) -> str | None:
@@ -1578,8 +1587,10 @@ class CompareView:
 
         # DRT overlay controls (shown when the plot type is DRT): a section of the side panel, like the DRT section of the
         # Experiment EIS workspace
+        self._one_drt_ranges = AxisRangeControls(lambda: self._one_plot_pane)  # Phase 8d review round
         self._one_drt_card = section_card(
-            "DRT", self._drt_cmp.one_controls_slot, self._drt_cmp.one_exports_slot, css="kabal-one-drt-card", classes=["kabal-eis-ws-drt"], open=True,
+            "DRT", self._drt_cmp.one_controls_slot, self._one_drt_ranges.box, self._drt_cmp.one_exports_slot, css="kabal-one-drt-card",
+            classes=["kabal-eis-ws-drt"], open=True,
             summary=lambda: f"{self._drt_cmp.method_sel.value} · λ {self._drt_cmp.lambda_sel.value}",
         )  # fmt: skip
         self._one_drt_card.visible = False

@@ -38,6 +38,7 @@ from kabal.ui import xrd_plots as xp
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
 from kabal.ui.app_style import StyledPlotly
+from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.style import (
     GRID,
     ICON_BUTTON_CSS,
@@ -84,9 +85,11 @@ class XrdContext:
     references_changed: Callable[[], None] = lambda: None
 
 
-def plot_pane(height: int = PLOT_HEIGHT) -> pn.pane.Plotly:
+def plot_pane(height: int = PLOT_HEIGHT, kind: str = "", label: str = "") -> pn.pane.Plotly:
+    """A plot of the XRD workspace; ``kind`` lists it in the Style panel (curve colours) and keys its axis ranges (Phase 8d review round)."""
     return StyledPlotly(
-        None, sizing_mode="stretch_width", height=height, margin=0, config={"responsive": True, "displaylogo": False, "scrollZoom": False},
+        None, style_group="experiment" if kind else "", style_kind=kind, style_label=label,
+        sizing_mode="stretch_width", height=height, margin=0, config={"responsive": True, "displaylogo": False, "scrollZoom": False},
         css_classes=["kabal-xrd-plot"],
     )  # fmt: skip
 
@@ -391,7 +394,13 @@ class XrdScanView:
             self.default_note, self.set_default_btn, title="Panel settings", collapsed=False, visible=False, margin=(0, 0, 6, 0),
             sizing_mode="stretch_width", css_classes=["kabal-xrd-proc-card", "kabal-xrd-options-card"],
         )  # fmt: skip
-        self.side_cards = [self.options_card, self.props_card]
+        # Phase 8d review round: the axis ranges of the plot of the active tab (kept with that plot's look, stored when it is starred)
+        self.ranges = AxisRangeControls(self._active_plot)
+        self.plot_options_card = pn.Card(
+            self.ranges.box, title="Plot options", collapsed=True, margin=(0, 0, 6, 0), sizing_mode="stretch_width",
+            css_classes=["kabal-xrd-plot-options-card"],
+        )  # fmt: skip
+        self.side_cards = [self.options_card, self.plot_options_card, self.props_card]
         side = pn.Column(*self.side_cards, width=350, margin=(0, 12, 0, 0))
         #: title and chips on the left, the dashboard star on the right; then the prominent tab bar, ONE grouped toolbar, the muted active line, the plot
         # the title and its metadata line take all the width left of the star (the chips need it to stay on one line)
@@ -546,7 +555,7 @@ class XrdScanView:
         )
         for wd in (self.pat_view, self.show_peaks):
             wd.param.watch(self._display_changed, "value")
-        self.pattern_plot = plot_pane()
+        self.pattern_plot = plot_pane(kind="xrd_pattern", label="XRD pattern")
         self.pattern_plot.param.watch(self._relayout, "relayout_data")
         self.pattern_notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"])
         self.pattern_tab = pn.Column(self.pattern_plot, self.pattern_notes, sizing_mode="stretch_width", margin=0)
@@ -572,7 +581,7 @@ class XrdScanView:
             css_classes=["kabal-xrd-use-suggested"],
         )
         self.use_suggested.on_click(lambda _e: self._use_baseline(self._candidates()["SNIP"]))
-        self.baseline_plot = plot_pane(PLOT_HEIGHT)
+        self.baseline_plot = plot_pane(PLOT_HEIGHT, kind="xrd_processing", label="XRD processing")
         self.baseline_notes = pn.pane.HTML("", margin=0)
         preview = section_card(
             "Baseline preview", self.baseline_plot, self.baseline_notes,
@@ -697,7 +706,7 @@ class XrdScanView:
                                                  width=170, margin=(18, 6, 0, 6), css_classes=["kabal-xrd-export-peaks"])  # fmt: skip
         for wd in (self.pk_prom, self.pk_dist, self.poisson_k, self.pk_window, self.pk_mode, self.pk_k, self.pk_inst):
             wd.param.watch(self._display_changed, "value")
-        self.peaks_plot = plot_pane(PLOT_HEIGHT - 80)
+        self.peaks_plot = plot_pane(PLOT_HEIGHT - 80, kind="xrd_peaks", label="XRD peaks")
         self.peaks_table = pn.pane.HTML(
             "", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-peaks-table"]
         )
@@ -752,7 +761,7 @@ class XrdScanView:
         for wd in (self.ph_refs, self.ph_mode, self.ph_tol, self.ph_strong):
             wd.param.watch(self._display_changed, "value")
         self.ph_info = pn.pane.HTML("", margin=(4, 6), css_classes=["kabal-xrd-ph-info"])
-        self.phases_plot = plot_pane(PLOT_HEIGHT - 40)
+        self.phases_plot = plot_pane(PLOT_HEIGHT - 40, kind="xrd_phases", label="XRD phases")
         self.ph_table = pn.pane.HTML(
             "", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-candidates"]
         )
@@ -1061,7 +1070,15 @@ class XrdScanView:
 
     # ------------------------------------------------------------------------------------------------------ callbacks
 
+    def _active_plot(self) -> Any:
+        """The plot pane of the active tab (None before the tabs exist)."""
+        panes = [getattr(self, n, None) for n in ("pattern_plot", "baseline_plot", "peaks_plot", "phases_plot")]
+        tabs = getattr(self, "tabs", None)
+        return panes[(tabs.active or 0) if tabs is not None else 0]
+
     def _tab_changed(self, _event: Any) -> None:
+        if getattr(self, "ranges", None) is not None:
+            self.ranges.sync()
         # the Data group (Raw | Processed | Both, Mark peaks) belongs to the Pattern tab; Peaks and Phases have their own Data selector
         on_pattern = (self.tabs.active or 0) == 0
         self.tb_data.visible = self.tb_data_div.visible = on_pattern

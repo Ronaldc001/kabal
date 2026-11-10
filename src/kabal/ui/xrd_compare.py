@@ -29,6 +29,7 @@ from kabal.storage.xrd import XrdStoreError
 from kabal.storage.xrd_service import MEASURED_PREFIX, XrdService
 from kabal.ui import debounce
 from kabal.ui import xrd_render as xr
+from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.search_combo import SearchCombo
@@ -277,7 +278,9 @@ class XrdCompare:
         self._sec_scans = section_card("Patterns", self._pattern_rows, css="kabal-xrd-cmp-sec-scans", open=True,
                                        note="One row per selected experiment: choose the pattern to use (the active processing, the counts as measured, or a processed "
                                             "pattern saved in its XRD workspace).")  # fmt: skip
-        self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, css="kabal-xrd-cmp-sec-axis",
+        # Phase 8d review round: fixed axis ranges of the plot shown (its look; stored with the ☆ panel)
+        self.ranges = AxisRangeControls(lambda: getattr(self.host, "_one_plot_pane", None))
+        self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, self.ranges.box, css="kabal-xrd-cmp-sec-axis",
                                       note="The window applies to all patterns at once.")  # fmt: skip
         self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, css="kabal-xrd-cmp-sec-display")
         self._sec_refs = section_card(

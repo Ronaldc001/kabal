@@ -21,6 +21,7 @@ from typing import Any, Protocol
 import panel as pn
 
 from kabal.ui.add_to_dashboard import StarButton
+from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.dqdv_settings import DqdvFields
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.rate_controls import CurrentControls
@@ -83,6 +84,12 @@ def divider() -> pn.pane.HTML:
 
 def title_html(text: str) -> str:
     return f"<h3 style='margin:4px 0 0 0; font-size:16px; font-weight:700; color:#1c1d1f; word-break:break-word;'>{text}</h3>"
+
+
+def _range_pane(host: Any) -> Any:
+    """The pane a host view shows its expanded / one plot in (``host.range_pane()``), for the axis-range controls; None without one."""
+    fn = getattr(host, "range_pane", None)
+    return fn() if callable(fn) else None
 
 
 def set_visible(box: Any, show: bool) -> None:
@@ -264,6 +271,8 @@ class CyclingControls:
 
         # Plot Options
         self.grid_chk = pn.widgets.Checkbox(name="Show grid", value=host.show_grid)
+        # axis ranges (Phase 8d review round): kept with the plot's look, by the pane the host shows the plot in
+        self.ranges = AxisRangeControls(lambda: _range_pane(host))
 
         # dQ/dV settings and Peak Detection
         self.dqdv_fields = DqdvFields(on_dqdv_edit, input_width=84, css="kabal-dqdv-expanded-fields")
@@ -356,8 +365,9 @@ class CyclingControls:
         self.options_section = section_card(
             "Plot Options",
             self.grid_chk,
+            self.ranges.box,
             css="kabal-sec-options",
-            summary=lambda: "Grid on" if self.grid_chk.value else "Grid off",
+            summary=lambda: ("Grid on" if self.grid_chk.value else "Grid off") + (f" · {self.ranges.summary()}" if self.ranges.ranges() else ""),
         )
         self.box = pn.Column(
             self.cycles_section, self.direction_section, self.current_section, self.units_section, self.options_section,
@@ -544,6 +554,7 @@ class CyclingControls:
         self.ret_box.visible = kind == "retention"
         self.sync_current_visibility()
         self.sync_peaks_visibility()
+        self.ranges.sync()
 
     def set_rate_options(self, options: list[tuple[str, ...]], basis: str | None = None) -> None:
         """The steps the Current chips offer ((label, key, tooltip)); the section shows only with two or more."""
@@ -600,8 +611,10 @@ class EisOptions:
         on_change: Callable[[str, str], None],
         on_save_markers: Callable[[Any], None],
         open_options: bool = True,
+        range_pane: Callable[[], Any] | None = None,
     ) -> None:
-        """``on_change(attr, label)``: the attribute was set on the host; ``label`` names the work for the busy overlay."""
+        """``on_change(attr, label)``: the attribute was set on the host; ``label`` names the work for the busy overlay. ``range_pane``:
+        the pane the Nyquist plot is shown in (default: the host's ``range_pane()``), for the axis ranges."""
         self.host = host
         self._on_change = on_change
         self._syncing = False
@@ -657,9 +670,11 @@ class EisOptions:
             lambda e: self._set("eis_freq_label_on", e.new, "Updating frequency markers…"), "value"
         )
 
+        self.ranges = AxisRangeControls(range_pane or (lambda: _range_pane(host)))  # Phase 8d review round (equal axes stay 1:1)
         self.nyquist_box = section_card(
             "Nyquist options", self.equal_axes_chk, self.exclude_neg_chk, self.max_z_input,
-            self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn, css="kabal-eis-ws-nyquist", open=open_options,
+            self.freq_mode_sel, self.custom_freq_input, self.freq_label_on_sel, self.save_markers_btn, self.ranges.box,
+            css="kabal-eis-ws-nyquist", open=open_options,
         )  # fmt: skip
         self.bode_box = section_card(
             "Bode options", pn.pane.HTML("<div style='font-size:12px; color:#5b5e64;'>No extra options for the Bode plot.</div>", margin=0),
