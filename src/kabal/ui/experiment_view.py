@@ -413,6 +413,7 @@ class ExpandBridge(pn.reactive.ReactiveHTML):
             }
             if (data.active) {
                 state.onKeyDown = function(e) {
+                    if (e.defaultPrevented) { return; }  // an Esc already used (it closed a drawer over this view)
                     if (e.key === 'Escape' || e.keyCode === 27) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -432,6 +433,7 @@ class ExpandBridge(pn.reactive.ReactiveHTML):
             }
             if (data.active) {
                 state.onKeyDown = function(e) {
+                    if (e.defaultPrevented) { return; }  // an Esc already used (it closed a drawer over this view)
                     if (e.key === 'Escape' || e.keyCode === 27) {
                         e.preventDefault();
                         e.stopPropagation();

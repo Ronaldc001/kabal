@@ -113,6 +113,16 @@ def _open_experiment(page: Page, url: str) -> None:
     page.wait_for_timeout(500)
 
 
+def open_plot_options(page: Page) -> None:
+    """Open the Plot Options section of the side panel (it remembers its state, so it is clicked only when closed)."""
+    toggle = page.locator(".kabal-sec-options .kabal-xrd-section-toggle button").first
+    toggle.wait_for(state="visible", timeout=10000)
+    if not page.locator(".kabal-compare-color-by .bk-btn").first.is_visible():
+        toggle.click()
+        visual_wait.idle(page)
+    page.locator(".kabal-compare-color-by .bk-btn").first.wait_for(state="visible", timeout=10000)
+
+
 def _first_plot(page: Page, container: str = ".kabal-canvas-container") -> dict:
     return page.locator(f"{container} .js-plotly-plot").first.evaluate(
         """gd => ({x: gd.layout.xaxis.range, y: gd.layout.yaxis.range, colours: gd.data.map(t => (t.line && t.line.color) || null),
@@ -270,7 +280,7 @@ def test_visual_compare_colour_and_template_preview(page: Page, server: str) -> 
     page.locator(".kabal-exp-row input[type='checkbox']").nth(1).check()
     visual_wait.idle(page)
     page.wait_for_selector(".kabal-one-plot .js-plotly-plot", timeout=20000)
-    visual_wait.open_plot_card(page)
+    open_plot_options(page)  # "Colour by" is in the plot's own Plot Options since the review of 2026-11-10
     page.locator(".kabal-compare-color-by .bk-btn", has_text="Exp. × current").first.click()
     for _ in range(80):
         groups = _first_plot(page, ".kabal-one-plot")["groups"]

@@ -71,7 +71,8 @@ def _with_width(css: str, width_px: int) -> str:
 
 class DrawerKeys(pn.reactive.ReactiveHTML):
     """Invisible; while ``open`` is true, Esc anywhere on the page and a click on the backdrop of the drawer ``key`` (inside its
-    layer, outside its sheet) add one to ``close_request``."""
+    layer, outside its sheet) add one to ``close_request``. The Esc is consumed (not passed on), so it closes the drawer only and
+    not the expanded view under it."""
 
     key = param.String(default="")
     open = param.Boolean(default=False)
@@ -85,7 +86,12 @@ class DrawerKeys(pn.reactive.ReactiveHTML):
             if (state.c) document.removeEventListener('click', state.c, true);
             state.k = (ev) => {
                 if (!data.open || ev.defaultPrevented) return;
-                if (ev.key === 'Escape' || ev.keyCode === 27) { data.close_request = data.close_request + 1; }
+                if (ev.key === 'Escape' || ev.keyCode === 27) {
+                    // the Esc closes this drawer only: the view under it (an expanded plot, a workspace) stays open
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    data.close_request = data.close_request + 1;
+                }
             };
             state.c = (ev) => {
                 if (!data.open) return;
