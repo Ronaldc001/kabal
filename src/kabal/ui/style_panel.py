@@ -8,10 +8,12 @@ three views show the same state:
 * **Palette**: a named categorical palette instead of the template's own (a working change).
 * **Font size  − / +**: every text size of every plot, in 0.5 pt steps (a working change).
 * **Same colour for an experiment in every plot** (stored in the project).
-* **Curve colours…**: for a plot coloured by cycle (voltage profile, dQ/dV, ...) a **gradient** (a preset map or start -> end colour;
-  the cycles shown are spread evenly along it) with **Customise individual curves…** to override single curves on top of it; for any
-  other plot one colour per curve. In Experiment and Compare this look is kept for the session and travels with the plot into a
-  dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
+* **Curve colours…**: for a plot coloured by cycle (voltage profile, dQ/dV, ...) a **gradient** (a preset map or start -> end
+  colour; the cycles shown are spread evenly along it) with **Customise individual curves…** to override single curves on top of it; for
+  any other plot one colour per curve. Curves are listed under their display names (``B21 · T01``; the id only in the tooltip) and, for
+  Compare's experiment × current colours, grouped by experiment then by current (``B21 · T01 → 2 µA ■ 5 µA ■``), so every (experiment,
+  current) colour can be set by hand. In Experiment and Compare this look is kept for
+  the session and travels with the plot into a dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
 * **Edit templates…** (the template editor as a large overlay over the view; ✕ / Esc return), **Save as new template** (the working
   changes become a project template and the default), **Discard changes**.
 """
@@ -68,6 +70,8 @@ GRADIENT_AS_BUILT = "As built (viridis by cycle number)"
 GRADIENT_CUSTOM = "Start → end colour"
 GRADIENT_CHOICES = {GRADIENT_AS_BUILT: "", **{m.capitalize(): m for m in pl.GRADIENT_MAPS}, GRADIENT_CUSTOM: "custom"}
 DEFAULT_GRADIENT_START, DEFAULT_GRADIENT_END = "#1F3A93", "#E8A33D"
+#: the most curves (or groups) listed with a colour picker
+MAX_CURVE_ROWS = 40
 
 SECTION_CSS = """
 :host { border-top: 1px solid #e3e1dc; padding-top: 8px !important; margin-top: 4px !important; }
@@ -127,7 +131,9 @@ class StylePanel:
         self.consistent = pn.widgets.Checkbox(name="Same colour for an experiment in every plot", margin=(4, 0, 6, 0))
         self.consistent.param.watch(self._consistent_changed, "value")
 
-        self.curves_btn = pn.widgets.Button(name="Curve colours…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-curves-btn"])
+        self.curves_btn = pn.widgets.Button(
+            name="Curve colours…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-curves-btn"]
+        )
         self.curves_btn.on_click(lambda _e: self._toggle_curves())
         self.plot_select = pn.widgets.Select(name="", options={}, sizing_mode="stretch_width", margin=(2, 0, 4, 0))
         self.plot_select.param.watch(lambda _e: None if self._syncing else self._build_curve_rows(), "value")
@@ -384,6 +390,17 @@ class StylePanel:
             f"border:1px solid #cbd5e1; background:linear-gradient(to right, {stops});'></div>"
         )
 
+    def _picker(self, key: str, label: str, colour: str, edited: bool, tooltip: str, width: int | None = None) -> pn.widgets.ColorPicker:
+        """One colour picker of the curve list: its label is the curve's display name (✎ = set by hand), the key is in the tooltip."""
+        size = {"width": width} if width else {"sizing_mode": "stretch_width"}
+        picker = pn.widgets.ColorPicker(
+            name=f"{label} ✎" if edited else label, value=colour, margin=(0, 6, 4, 0), css_classes=["kabal-style-curve"], **size,
+        )  # fmt: skip
+        picker.description = tooltip
+        picker.curve_key = key
+        picker.param.watch(lambda e, k=key: self._curve_changed(k, e.new), "value")
+        return picker
+
     def _build_curve_rows(self) -> None:
         entry = self._entry()
         if entry is None or entry.pane.object is None:
@@ -401,24 +418,46 @@ class StylePanel:
             self._show_gradient(look)
             self.customise_btn.name = ("▾ " if self._customise_open else "▸ ") + "Customise individual curves…"
         shown = app_style.curve_colors_shown(app_style.styled_copy(fig, app_style.active_style(), None, look))
-        keys = app_style.curve_keys(fig)
+        entries = app_style.curve_entries(fig)
         rows: list[Any] = []
-        for key in keys[:40] if (not by_cycle or self._customise_open) else []:
-            # the picker's label is the curve key; a manually set colour is marked with a pencil
-            picker = pn.widgets.ColorPicker(
-                name=f"{key} ✎" if key in overrides else key, value=overrides.get(key) or shown.get(key) or "#000000",
-                margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-style-curve"],
-            )  # fmt: skip
-            picker.curve_key = key
-            picker.param.watch(lambda e, k=key: self._curve_changed(k, e.new), "value")
-            rows.append(picker)
+        listed = 0
+        if not by_cycle or self._customise_open:
+            groups: dict[str, list[app_style.CurveEntry]] = {}
+            for e in entries:
+                groups.setdefault(e.group or "", []).append(e)
+            for e in groups.get("", []):  # curves of their own
+                if listed >= MAX_CURVE_ROWS:
+                    break
+                tip = f"{e.label} (key {e.key})" if e.label != e.key else e.key
+                rows.append(self._picker(e.key, e.label, overrides.get(e.key) or shown.get(e.key) or "#000000", e.key in overrides, tip))
+                listed += 1
+            for gkey, members in groups.items():
+                if not gkey or listed >= MAX_CURVE_ROWS:
+                    continue
+                head = members[0].group_label or gkey
+                # the experiment's own colour (its curves are shades of it), then one picker per current
+                base = overrides.get(gkey) or next((shown.get(m.key) for m in members if shown.get(m.key)), "#000000")
+                rows.append(pn.Row(
+                    pn.pane.HTML(
+                        f"<div class='kabal-style-curve-group' title='{html.escape(gkey, quote=True)}' style='font-size:12px; font-weight:600; "
+                        f"color:#1c1d1f; padding-top:4px;'>{html.escape(head)} →</div>", margin=0, sizing_mode="stretch_width",
+                    ),
+                    self._picker(gkey, "all", base, gkey in overrides, f"{head}: the colour its currents are shades of (key {gkey})", width=70),
+                    margin=(4, 0, 0, 0), sizing_mode="stretch_width", styles={"align-items": "flex-end"},
+                ))  # fmt: skip
+                pickers = [
+                    self._picker(m.key, m.label, overrides.get(m.key) or shown.get(m.key) or "#000000", m.key in overrides, f"{head} → {m.label} (key {m.key})", width=92)
+                    for m in members[: max(1, MAX_CURVE_ROWS - listed)]
+                ]
+                listed += len(pickers)
+                rows.append(pn.FlexBox(*pickers, flex_wrap="wrap", margin=(0, 0, 2, 10), sizing_mode="stretch_width", css_classes=["kabal-style-curve-currents"]))
         self.curve_rows.objects = rows
         self.curves_reset.disabled = not (overrides or look.gradient)
         where = "kept for this session and saved with the plot when you ☆ it" if self.group != "dashboard" else "saved in this panel"
-        more = f" Only the first 40 of {len(keys)} curves are listed." if len(keys) > 40 and rows else ""
+        more = f" Only the first {MAX_CURVE_ROWS} of {len(entries)} curves are listed." if len(entries) > MAX_CURVE_ROWS and rows else ""
         spread = " The cycles shown are spread evenly along the gradient; a single curve set below wins." if by_cycle else ""
         self.curves_note.object = (
-            f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not keys else f'Colours are {where}.'}{spread}{more}</div>"
+            f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not entries else f'Colours are {where}.'}{spread}{more}</div>"
         )
 
     def _toggle_customise(self) -> None:

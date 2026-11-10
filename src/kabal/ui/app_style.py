@@ -185,17 +185,29 @@ def live_panes(group: str) -> list[StyledPlotly]:
     return sorted((p for p in _panes if p.style_group == group and p.object is not None), key=lambda p: p.style_order)
 
 
-#: called with a pane each time it is given a new figure (the Style panel keeps its curve-colour list in step with the plots shown)
-_figure_listeners: list[Callable[[StyledPlotly], None]] = []
+#: called with a pane each time it is given a new figure (the Style panel keeps its curve-colour list in step with the plots shown).
+#: Held weakly: a bound method of a Style panel must not keep its whole app alive after the page (or a test) is gone; before, every
+#: app built in a long run stayed alive and rebuilt its curve list on each redraw of any plot.
+_figure_listeners: list[Any] = []
+
+
+def _ref(fn: Callable[[StyledPlotly], None]) -> Any:
+    return weakref.WeakMethod(fn) if hasattr(fn, "__self__") and hasattr(fn, "__func__") else (lambda: fn)
 
 
 def add_figure_listener(fn: Callable[[StyledPlotly], None]) -> None:
-    _figure_listeners.append(fn)
+    _figure_listeners.append(_ref(fn))
 
 
 def remove_figure_listener(fn: Callable[[StyledPlotly], None]) -> None:
-    if fn in _figure_listeners:
-        _figure_listeners.remove(fn)
+    _figure_listeners[:] = [r for r in _figure_listeners if r() is not None and r() != fn]
+
+
+def _live_listeners() -> list[Callable[[StyledPlotly], None]]:
+    live = [fn for r in _figure_listeners if (fn := r()) is not None]
+    if len(live) != len(_figure_listeners):
+        _figure_listeners[:] = [r for r in _figure_listeners if r() is not None]
+    return live
 
 
 def _redraw(match: Any) -> None:
@@ -330,9 +342,18 @@ def _set_color(trace: Any, path: tuple[str, ...], color: str) -> None:
     setattr(obj, path[-1], color)
 
 
+def _meta(trace: Any) -> dict[str, Any]:
+    meta = getattr(trace, "meta", None)
+    return meta if isinstance(meta, dict) else {}
+
+
 def trace_key(trace: Any) -> str:
-    """The key of the curve a trace draws, or ``""``: its legend group, else its name, else (a cycle-coloured profile or dQ/dV curve,
-    which has neither) ``Cycle <n>`` read from the hover data, so a charge and a discharge half of one cycle share a key and a colour."""
+    """The key of the curve a trace draws, or ``""``: Compare's (experiment, current) key (``meta.kabal_key``, ``compare_colors``),
+    else its legend group, else its name, else (a cycle-coloured profile or dQ/dV curve, which has neither) ``Cycle <n>`` read from the
+    hover data, so a charge and a discharge half of one cycle share a key and a colour."""
+    own = _meta(trace).get("kabal_key")
+    if isinstance(own, str) and own:
+        return own
     key = cc.curve_key(getattr(trace, "legendgroup", None), getattr(trace, "name", None))
     if key or str(getattr(trace, "legendgroup", None) or "").startswith("__"):
         return key
@@ -355,6 +376,65 @@ def curve_keys(fig: go.Figure) -> list[str]:
         if key and (getattr(trace, "x", None) is not None):
             seen.setdefault(key, None)
     return list(seen)
+
+
+def trace_group(trace: Any) -> str:
+    """The group a curve belongs to for line styles and the curve list: Compare's experiment of an experiment × current curve
+    (``meta.kabal_group``), else ``""`` (the curve is its own group)."""
+    meta = getattr(trace, "meta", None)
+    return str(meta.get("kabal_group") or "") if isinstance(meta, dict) else ""
+
+
+@dataclass(frozen=True)
+class CurveEntry:
+    """One curve of a plot as the Style panel lists it."""
+
+    key: str  #: the key of its colour and line style (``trace_key``)
+    label: str  #: what the user reads: the experiment's display name, a current, ``Cycle 3`` …; never only an id when a name exists
+    group: str = ""  #: the group key (Compare: the experiment of an experiment × current curve), "" = a curve of its own
+    group_label: str = ""  #: the group's display name
+
+
+def _display_label(trace: Any, key: str) -> str:
+    """The name of a curve as the user knows it: its legend name, else the display name of its hover data, else its key."""
+    name = str(getattr(trace, "name", "") or "").strip()
+    if name and not name.startswith("__"):
+        return name
+    data = getattr(trace, "customdata", None)
+    try:
+        if data is not None and len(data) and len(data[0]) >= 3 and str(data[0][0]).strip():
+            return f"{str(data[0][0]).strip()} · {key}" if key.startswith("Cycle ") else str(data[0][0]).strip()
+    except (TypeError, ValueError, IndexError):
+        pass
+    return key
+
+
+def curve_entries(fig: go.Figure) -> list[CurveEntry]:
+    """The curves of ``fig`` in drawing order with their display names, grouped (Compare's experiment × current curves: by
+    experiment, then by current). An experiment id (``EXP-0001``) is never the label when the figure names the experiment."""
+    seen: dict[str, CurveEntry] = {}
+    for trace in fig.data:
+        key = trace_key(trace)
+        if not key or getattr(trace, "x", None) is None:
+            continue
+        meta = _meta(trace)
+        if meta.get("kabal_key") == key:
+            entry = CurveEntry(key, str(meta.get("kabal_label") or key), str(meta.get("kabal_group") or ""), str(meta.get("kabal_group_label") or ""))
+        elif key.startswith("Cycle "):
+            entry = CurveEntry(key, key)
+        else:
+            entry = CurveEntry(key, _display_label(trace, key))
+        old = seen.get(key)
+        if old is None or (old.label == key and entry.label != key):
+            seen[key] = entry  # a later trace of the same curve may carry the name (a legend entry after the data)
+    entries = list(seen.values())
+    # group the experiment × current curves under their experiment, in the order the experiments first appear
+    order: list[str] = []
+    for e in entries:
+        g = e.group or e.key
+        if g not in order:
+            order.append(g)
+    return sorted(entries, key=lambda e: (order.index(e.group or e.key), 0 if not e.group else 1))
 
 
 def curve_colors_shown(fig: go.Figure) -> dict[str, str]:
@@ -390,15 +470,18 @@ def _style_traces(fig: go.Figure, style: AppStyle, r: dict[str, float], override
             if new != old:
                 setattr(obj, path[-1], new)
         key = trace_key(trace)
+        group = trace_group(trace)
         target: str | None = None
         if exp_ids and key:
-            eid = cc.experiment_of_group(key, exp_ids)
+            eid = cc.experiment_of_group(group or key, exp_ids)
             if eid is not None:
                 target = palette[style.experiment_colors[eid] % len(palette)]
-        meta = getattr(trace, "meta", None)
-        shade = meta.get("kabal_shade") if isinstance(meta, dict) else None
+        meta = _meta(trace)
+        shade = meta.get("kabal_shade")
+        if group and group in overrides and not shade:
+            target = overrides[group]  # a colour set for the whole experiment
         if shade and isinstance(meta.get("kabal_base"), str):  # Compare's experiment x current: a shade of the experiment's hue
-            base = target or mapping.get(meta["kabal_base"].lower(), meta["kabal_base"])
+            base = (overrides.get(group) if group else None) or target or mapping.get(meta["kabal_base"].lower(), meta["kabal_base"])
             if base.lower() != meta["kabal_base"].lower():
                 k, n = int(shade[0]), int(shade[1])
                 target = pl.shades(base, n)[k]
@@ -653,7 +736,7 @@ class StyledPlotly(pn.pane.Plotly):
     def _figure_changed(self) -> None:
         if not self.style_group or self.object is None:
             return
-        for fn in _figure_listeners:
+        for fn in _live_listeners():
             try:
                 fn(self)
             except Exception:

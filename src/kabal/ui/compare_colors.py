@@ -12,6 +12,11 @@ experiment (a group title per cell, an entry per current). Profile and dQ/dV cur
 the colour of its cycle's step; a Capacity / Retention trace runs over many cycles, so it is cut into one trace per run of cycles of
 the same step. A shaded trace carries ``meta = {"kabal_shade": [k, n], "kabal_base": colour}``, so the restyle (``app_style``) can
 shade an experiment's consistent colour instead of the builder's.
+
+Every recoloured curve is one **(experiment, current)** curve of its own (review 2026-11-10): its ``meta`` also holds ``kabal_key``
+(``<legend group>@<current>``, the key of its manual colour and line style), ``kabal_group`` (the experiment's legend group),
+``kabal_label`` (the current) and ``kabal_group_label`` (the experiment's display name), so the Style panel lists the curves grouped by
+experiment, then by current, under the names the user knows. The legend entries share the legend group of the experiment's curves.
 """
 
 from __future__ import annotations
@@ -136,16 +141,21 @@ class _Painter:
     def base(self, eid: str) -> str:
         return get_dataset_color(self.order.index(eid))
 
-    def colour(self, eid: str, cls: CurrentClass | None) -> tuple[str, dict[str, Any] | None]:
-        """The colour of a cell's current, and the ``meta`` of a shaded trace (None when not shaded)."""
+    def colour(self, eid: str, cls: CurrentClass | None) -> tuple[str, dict[str, Any]]:
+        """The colour of a cell's current, and the shade part of its ``meta`` (empty when not shaded)."""
         if cls is None:
-            return (self.base(eid) if self.mode == "experiment_current" else "#8a8f98"), None
+            return (self.base(eid) if self.mode == "experiment_current" else "#8a8f98"), {}
         if self.mode == "current":
-            return RATE_STEP_PALETTE[cls.index % len(RATE_STEP_PALETTE)], None
+            return RATE_STEP_PALETTE[cls.index % len(RATE_STEP_PALETTE)], {}
         own = self.per_exp.get(eid, [cls.index])
         k, n = own.index(cls.index), len(own)
         base = self.base(eid)
         return pl.shades(base, n)[k], {"kabal_shade": [k, n], "kabal_base": base}
+
+
+def curve_meta(group: str, group_label: str, label: str, shade: dict[str, Any]) -> dict[str, Any]:
+    """The ``meta`` of one (experiment, current) curve: its key, group and names (module docstring) plus its shade."""
+    return {**shade, "kabal_key": f"{group}@{label}", "kabal_group": group, "kabal_label": label, "kabal_group_label": group_label}
 
 
 def _paint(trace: Any, colour: str, meta: dict[str, Any] | None, dash: str | None) -> None:
@@ -181,6 +191,13 @@ def recolour(
     had_legend = any(t.showlegend and not str(t.legendgroup or "").startswith("__") for t in fig.data)
     data: list[Any] = []
     seen: dict[str, dict[tuple[int | None, bool], tuple[str, dict | None]]] = {}  # eid -> (class, post-rate) -> (colour, meta)
+    group_of: dict[str, str] = {}  # eid -> the legend group of its curves (``A`` or ``exp_A``, as the builder named it)
+    label_of = {cls.index: cls.label for cls, _post in classes.values()}
+
+    def meta_of(eid: str, cls: CurrentClass | None, post: bool, shade: dict[str, Any]) -> dict[str, Any]:
+        label = (label_of.get(cls.index, _UNKNOWN) if cls is not None else _UNKNOWN) + (" · post-rate" if post else "")
+        return curve_meta(group_of[eid], names.get(eid) or eid, label, shade)
+
     for trace in fig.data:
         eid = _experiment_of(trace, order)
         if eid is None:
@@ -193,12 +210,14 @@ def recolour(
             data.append(trace)
             continue
         trace.showlegend = False
+        group_of.setdefault(eid, str(trace.legendgroup))
         if not by_points:
             cycle = _cycle_of_profile_trace(trace)
             entry = classes.get((eid, cycle)) if cycle is not None else None
             cls, post = entry if entry else (None, False)
             direction = "charge" if trace.line is not None and trace.line.dash in (None, "solid") else "discharge"
-            colour, meta = painter.colour(eid, cls)
+            colour, shade = painter.colour(eid, cls)
+            meta = meta_of(eid, cls, post, shade)
             _paint(trace, colour, meta, _dash(direction, post) if post else None)
             seen.setdefault(eid, {}).setdefault((cls.index if cls else None, post), (colour, meta))
             data.append(trace)
@@ -218,14 +237,15 @@ def recolour(
         base_dash = trace.line.dash if trace.line is not None else None
         for cls, post, idx in runs:
             part = _filter(trace, idx) if len(runs) > 1 else trace
-            colour, meta = painter.colour(eid, cls)
+            colour, shade = painter.colour(eid, cls)
+            meta = meta_of(eid, cls, post, shade)
             direction = "charge" if base_dash == "dash" else "discharge"
             dash = ("dot" if direction == "charge" else "dash") if post else None
             _paint(part, colour, meta, dash)
             seen.setdefault(eid, {}).setdefault((cls.index if cls else None, post), (colour, meta))
             data.append(part)
     if had_legend:
-        data.extend(_legend(kind, order, names, seen, classes))
+        data.extend(_legend(kind, order, names, seen, classes, group_of))
     out = go.Figure(data=data, layout=fig.layout)
     if had_legend:
         out.update_layout(legend_tracegroupgap=6, legend_groupclick="togglegroup")
@@ -238,8 +258,10 @@ def _legend(
     names: Mapping[str, str],
     seen: Mapping[str, Mapping[tuple[int | None, bool], tuple[str, dict | None]]],
     classes: Mapping[tuple[str, int], tuple[CurrentClass, bool]],
+    group_of: Mapping[str, str] | None = None,
 ) -> list[Any]:
-    """The legend grouped by experiment: a title per cell, an entry per current it shows (lowest first)."""
+    """The legend grouped by experiment: a title per cell, an entry per current it shows (lowest first). An entry is in the legend
+    group of the cell's curves (``group_of``), so a click on it shows / hides them, and carries their key (Style panel)."""
     label_of = {cls.index: cls.label for cls, _post in classes.values()}
     entries: list[Any] = []
     for eid in order:
@@ -253,7 +275,8 @@ def _legend(
             entries.append(go.Scatter(
                 x=[None], y=[None], mode="lines+markers" if kind in ("capacity_ce", "retention") else "lines",
                 line={"color": colour, "width": 2.5, "dash": "dash" if post else "solid"}, marker={"color": colour, "size": 6},
-                name=label + (" · post-rate" if post else ""), legendgroup=eid, showlegend=True, hoverinfo="none", meta=meta,
+                name=label + (" · post-rate" if post else ""), legendgroup=(group_of or {}).get(eid, eid), showlegend=True, hoverinfo="none",
+                meta=meta,
                 legendgrouptitle_text=(names.get(eid) or eid) if first else None,
             ))  # fmt: skip
             first = False

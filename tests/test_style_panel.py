@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import panel as pn
 import pytest
 
 from kabal.core import figure_template as ft
@@ -299,5 +300,57 @@ def test_compare_colour_by_current_renders_is_captured_and_comes_back(app: Kabal
     cv._color_by_btn.value = "Experiment"
     cv.apply_plot_spec(spec)
     assert cv.compare_color_by == "experiment_current" and cv._color_by_btn.value == "Exp. × current"
+    # review 2026-11-10: each plot keeps its own colour mode, chosen in its own Plot Options
+    assert cv._color_by_box in cv._cycling.options_section.body.objects
+    assert cv._color_by_box not in cv._plot_card.body.objects
     cv.active_one_plot_type = "Retention"
-    assert cv.to_plot_spec("retention").display["color_by"] == "experiment_current"
+    cv._update_advanced_settings_visibility()
+    assert cv.compare_color_by == "experiment" and cv._color_by_btn.value == "Experiment"
+    assert cv.to_plot_spec("retention").display["color_by"] == "experiment"
+    cv.active_one_plot_type = "Profile"
+    cv._update_advanced_settings_visibility()
+    assert cv.compare_color_by == "experiment_current" and cv._color_by_btn.value == "Exp. × current"
+
+
+def test_compare_curve_list_is_grouped_by_experiment_then_current_with_display_names(app: KabalApp) -> None:
+    """Review 2026-11-10: "B21 · T01 → 2 µA ■ 5 µA ■": every (experiment, current) colour can be set by hand; ids only in tooltips."""
+    app.sidebar.set_comparison(["EXP-0001", "EXP-0002"])
+    app.mode_switch.value = "Compare"
+    cv = app.compare_view
+    cv._color_by_btn.value = "Exp. × current"
+    sp = app.style_panel
+    sp.open()
+    sp.curves_btn.clicks += 1
+    sp.plot_select.value = "profile"
+    pickers = [w for w in sp.curve_rows.select(pn.widgets.ColorPicker)]
+    names = [p.name for p in pickers]
+    assert pickers and not any("EXP-" in n for n in names), names
+    heads = [h.object for h in sp.curve_rows.select(pn.pane.HTML) if "kabal-style-curve-group" in str(h.object)]
+    entries = app_style.curve_entries(cv._one_plot_pane.object)
+    groups = {e.group_label for e in entries if e.group}
+    assert len(heads) == len(groups) >= 2 and all("EXP-" not in h.split(">", 1)[1] for h in heads)
+    assert all(e.group and "@" in e.key for e in entries)
+    # one (experiment, current) colour set by hand: only that curve changes
+    target = next(p for p in pickers if getattr(p, "curve_key", "").count("@"))
+    target.value = "#123456"
+    look = app_style.view_look("compare", "profile")
+    assert look.colors == {target.curve_key: "#123456"}
+    shown = app_style.curve_colors_shown(app_style.styled_copy(cv._one_plot_pane.object, app_style.active_style(), None, look))
+    assert shown[target.curve_key] == "#123456" and sum(1 for c in shown.values() if c == "#123456") == 1
+    app_style.clear_view_looks()
+
+
+def test_a_dropped_style_panel_releases_its_figure_listener() -> None:
+    """The global listener list must not keep a Style panel (and so its whole app) alive."""
+    import gc
+
+    from kabal.ui.style_controller import StyleController
+    from kabal.ui.style_panel import StylePanel
+
+    gc.collect()
+    before = len(app_style._live_listeners())
+    panel = StylePanel(StyleController())
+    assert len(app_style._live_listeners()) == before + 1
+    del panel
+    gc.collect()
+    assert len(app_style._live_listeners()) == before
