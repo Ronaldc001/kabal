@@ -415,8 +415,20 @@ def cycling_display_from_spec(spec: PlotSpec) -> CyclingDisplay:
         ce_autoscale=bool(d["ce_autoscale"]),
         ce_range=(float(d["ce_range"][0]), float(d["ce_range"][1])),
         color_by_cycle=spec.display.get("color_by") == "cycle" and len(spec.experiments) == 1,
-        color_by_current=spec.display.get("color_by") == "current" and len(spec.experiments) == 1,
+        color_by_current=spec.display.get("color_by") == "current" and len(spec.experiments) == 1 and spec.kind in ("profile", "dqdv"),
+        compare_color=_compare_color(spec),
     )
+
+
+def _compare_color(spec: PlotSpec) -> str:
+    """Compare's colour mode of a cycling spec (``experiment`` unless it says ``current`` / ``experiment_current``; a one-experiment
+    profile / dQ/dV coloured by current is the Experiment view's own colouring, not this)."""
+    mode = spec.display.get("color_by")
+    if mode not in ("current", "experiment_current"):
+        return "experiment"
+    if mode == "current" and len(spec.experiments) == 1 and spec.kind in ("profile", "dqdv"):
+        return "experiment"
+    return str(mode)
 
 
 def _render_cycling(

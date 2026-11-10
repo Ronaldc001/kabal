@@ -69,7 +69,7 @@ from kabal.core.linking import extract_filename_metadata
 from kabal.core.model import CYCLE_COL
 from kabal.core.plotspec import POTENTIAL_KINDS, XRD_KINDS, PlotSpec
 from kabal.storage.catalog import CatalogManager
-from kabal.ui import debounce, figure_cache, spec_capture
+from kabal.ui import compare_colors, debounce, figure_cache, spec_capture
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.app_style import StyledPlotly
@@ -551,6 +551,9 @@ class CompareView:
         self.pick_cycle_spec: str = ""
         self.figure_shape: str = "4:3"
         self.aspect_ratio: float = 4.0 / 3.0
+        #: Phase 8d review round: the colours of the cycling plots (ui/compare_colors.py): experiment | current | experiment_current
+        self.compare_color_by: str = "experiment"
+        self._last_rate_steps: dict[str, Any] = {}
 
         # Advanced settings state (Savitzky-Golay smoothing only)
         # the project's dQ/dV settings (PRD 9.2: step default 1 mV; one value per project, shared with Experiment and Properties)
@@ -1242,6 +1245,29 @@ class CompareView:
 
         self._shape_mode_btn.param.watch(on_sync_shape, "value")
 
+        # Colour by (the four cycling plots): one colour per experiment, per current, or a hue per experiment with a shade per current
+        self._color_by_btn = pn.widgets.RadioButtonGroup(
+            name="Colour by", options=list(compare_colors.MODE_LABELS.values()), value=compare_colors.MODE_LABELS[self.compare_color_by],
+            button_type="default", sizing_mode="stretch_width", stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-compare-color-by"],
+        )  # fmt: skip
+        self._color_by_btn.description = (
+            "Experiment: one colour per cell. Current: one colour per current (lowest first). Exp. × current: a hue per cell, "
+            "light (lowest current) to dark (highest). Post-rate steps stay dashed."
+        )
+
+        def on_color_by(event: Any) -> None:
+            if self._applying_spec:
+                return
+            mode = {v: k for k, v in compare_colors.MODE_LABELS.items()}.get(str(event.new), "experiment")
+            if mode != self.compare_color_by:
+                self.compare_color_by = mode
+                run_busy(self._render_one_plot, label="Recolouring…")
+
+        self._color_by_btn.param.watch(on_color_by, "value")
+        self._color_by_box = pn.Column(
+            heading("Colour by"), self._color_by_btn, margin=0, sizing_mode="stretch_width", css_classes=["kabal-compare-color-by-box"]
+        )
+
         # export icon and multi-panel button (hidden until Phase 8d)
         self._export_icon_btn = pn.widgets.Button(
             name="⤓", button_type="default", width=32, height=32, visible=False, css_classes=["kabal-export-icon-btn"],
@@ -1272,8 +1298,9 @@ class CompareView:
         )
         # the plot-type column and the shape are one card: "Plot: dQ/dV" when collapsed, and it collapses after a choice
         self._plot_card = section_card(
-            "Plot", self._plot_buttons, heading("Shape"), self._shape_mode_btn, css="kabal-compare-plot-card", open=True,
-            summary=lambda: f"Shape {self.figure_shape}",
+            "Plot", self._plot_buttons, heading("Shape"), self._shape_mode_btn, self._color_by_box, css="kabal-compare-plot-card", open=True,
+            summary=lambda: f"Shape {self.figure_shape}"
+            + (f" · colour by {compare_colors.MODE_LABELS[self.compare_color_by].lower()}" if self.compare_color_by != "experiment" else ""),
         )  # fmt: skip
         # clicking the plot button that is already selected changes no value: the browser reports it, and the card folds like after any choice
         self._plot_click = PlotClickBridge(margin=0, width=0, height=0)
@@ -1666,6 +1693,7 @@ class CompareView:
         self._cycling.box.visible = not xrd_on
         self._xrd._sync_boxes()
         if xrd_on:
+            self._color_by_box.visible = False
             self._eis_area_box.visible = False
             self._spectra_filter.box.visible = False
             self._eis_opts.nyquist_box.visible = False
@@ -1676,6 +1704,7 @@ class CompareView:
             return
         kind = self._KIND_OF_LABEL.get(label, "profile")
         self._cycling.set_kind(kind)
+        self._color_by_box.visible = kind in compare_colors.CYCLING_KINDS
         self._eis_area_box.visible = kind in ("nyquist", "bode")
         self._spectra_filter.box.visible = kind in EIS_KINDS
         if kind in EIS_KINDS:
@@ -1764,6 +1793,7 @@ class CompareView:
             self.catalog, self.selected_experiment_ids, self._cycling_inputs(), get_timeseries=self._get_timeseries
         )
         self._label_map = data.label_map
+        self._last_rate_steps = dict(data.rate_steps)
         self._current_note_lines = current_note_lines(data)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
@@ -1817,6 +1847,7 @@ class CompareView:
             show_incomplete_cycles=self.show_incomplete_cycles,
             ce_autoscale=self.ce_autoscale,
             ce_range=(self.ce_range_min, self.ce_range_max),
+            compare_color=self.compare_color_by,
         )
 
     def _cycling_figure(
@@ -1837,6 +1868,7 @@ class CompareView:
             profile_traces=profile_traces,
             dqdv_traces=dqdv_traces,
             datasets_summary=eff_summaries,
+            rate_steps=dict(self._last_rate_steps),
         )
         return build_cycling_figure(
             kind, data, self._cycling_inputs(), self._cycling_display(),

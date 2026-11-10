@@ -421,6 +421,7 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
         analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
+    display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)
     analysis["rate"] = _rate_analysis(view)
     spec = PlotSpec(
         kind=kind,
@@ -474,8 +475,15 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
-    if spec.display.get("color_by") == "current":
-        notes.append("This plot was coloured by current; Compare colours by experiment.")
+    mode = spec.display.get("color_by")
+    if spec.kind in ("profile", "dqdv") and len(spec.experiments) == 1 and mode == "current":
+        notes.append("This plot was coloured by current in the Experiment view; Compare shows it coloured by current too.")
+    view.compare_color_by = mode if mode in ("experiment", "current", "experiment_current") else "experiment"
+    btn = getattr(view, "_color_by_btn", None)
+    if btn is not None:
+        from kabal.ui.compare_colors import MODE_LABELS
+
+        _silent(btn, MODE_LABELS[view.compare_color_by])
     _apply_rate(view, spec)
     view.rate_color_by = "cycle"
     if hasattr(view, "_cycling"):

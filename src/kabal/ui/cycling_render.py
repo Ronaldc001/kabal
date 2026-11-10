@@ -103,6 +103,9 @@ class CyclingDisplay:
     color_by_cycle: bool = False
     #: Phase 12b: profile / dQ/dV of ONE experiment coloured by rate step (one colour per current, a legend entry per step)
     color_by_current: bool = False
+    #: Compare's colour mode (Phase 8d review round, ``ui/compare_colors.py``): ``experiment`` (the builders' own), ``current`` or
+    #: ``experiment_current``; only for a comparison (not with ``color_by_cycle`` / ``color_by_current``)
+    compare_color: str = "experiment"
 
 
 @dataclass
@@ -481,6 +484,22 @@ def prepare_cycling_data(
     return out
 
 
+def _experiment_order(data: CyclingData, kind: str = "profile") -> tuple[list[str], dict[str, str]]:
+    """The compared experiments in the order their builder gave them colours in (profile / dQ/dV: the comparison info; Capacity /
+    Retention: the summaries), and their display names."""
+    from_info = [(str(i.get("experiment_id", "")), str(i.get("display_name") or i.get("experiment_id", ""))) for i in data.comparison_info]
+    from_summary = [(str(eid), str(name)) for eid, name, *_rest in data.datasets_summary]
+    first, second = (from_summary, from_info) if kind in ("capacity_ce", "retention") else (from_info, from_summary)
+    order: list[str] = []
+    names: dict[str, str] = {}
+    for eid, name in (*first, *second):
+        if eid and eid not in order:
+            order.append(eid)
+        if eid:
+            names.setdefault(eid, name)
+    return order, names
+
+
 def build_cycling_figure(
     kind: str,
     data: CyclingData,
@@ -509,6 +528,13 @@ def build_cycling_figure(
         if inputs.rate_keys and len(data.rate_steps) > 1 and not (display.color_by_cycle or display.color_by_current):
             basis = "C-rate" if inputs.rate_match_by == "c_rate" else "current"
             fig.update_layout(legend_title_text=f"Steps matched by {basis}")
+        if display.compare_color != "experiment" and not (display.color_by_cycle or display.color_by_current) and data.rate_steps:
+            from kabal.ui import compare_colors
+
+            order, names = _experiment_order(data, kind)
+            fig = compare_colors.recolour(
+                fig, kind, display.compare_color, data.rate_steps, order=order, names=names, basis=inputs.rate_match_by
+            )
         return fig
 
     def _make() -> go.Figure:
@@ -601,4 +627,4 @@ def build_cycling_figure(
             is_dashboard=is_dashboard,
         )
 
-    return figure_cache.cached(cache_kind, cache_ctx, _build)
+    return figure_cache.cached(cache_kind, (*cache_ctx, display.compare_color), _build)

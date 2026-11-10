@@ -112,7 +112,11 @@ COLOR_BY = (
     "experiment",
     "cycle",
     "current",
-)  # profile / dqdv: one colour per experiment (Compare), per cycle with a colour bar (Experiment), or per rate step (Phase 12b)
+    "experiment_current",
+)  # profile / dqdv: one colour per experiment (Compare), per cycle with a colour bar (Experiment), or per rate step (Phase 12b);
+#: Compare (Phase 8d review round): ``current`` = one colour per current across the cells, ``experiment_current`` = a hue per cell and
+#: shades of it per current. Capacity & CE and Retention take experiment / current / experiment_current.
+COMPARE_COLOR_BY = ("experiment", "current", "experiment_current")
 #: Phase 12b (first round) "Cycles per step"; replaced by the Cycles control (``cycles.mode`` first / last / one / pick). Still read from
 #: specs saved in that round: a spec with ``cycles.mode == "all"`` and another value here is drawn with that cycle mode.
 RATE_CYCLES_PER_STEP = ("all", "first", "last", "pick")
@@ -342,10 +346,13 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "ce_range": _f("pair", [80.0, 102.0]),
         "show_incomplete_cycles": _f("bool", False),
         "show_rate_bands": _f("bool", True),
+        "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY),
         **_GRID,
         **_LEGEND,
     },
-    "retention": {"show_incomplete_cycles": _f("bool", False), **_GRID, **_LEGEND},
+    "retention": {
+        "show_incomplete_cycles": _f("bool", False), "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY), **_GRID, **_LEGEND,
+    },
     "rate_summary": {"show_retention": _f("bool", True), **_GRID},
     "nyquist": {
         "normalize_area": _f("bool", False),

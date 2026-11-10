@@ -273,3 +273,25 @@ def test_a_dashboard_panels_gradient_is_stored_in_its_spec(app: KabalApp) -> Non
     stored = DashboardStore(app.catalog).get_panel(pid).load_spec().spec
     assert stored.curve_gradient == {"map": "cividis"}
     assert app.dashboard_view.cards[pid].plot.curve_gradient == {"map": "cividis"}
+
+
+# ---------------------------------------------------------------------------------------------------------- Compare colour modes (review round)
+
+
+def test_compare_colour_by_current_renders_is_captured_and_comes_back(app: KabalApp) -> None:
+    app.sidebar.set_comparison(["EXP-0001", "EXP-0002"])
+    app.mode_switch.value = "Compare"
+    cv = app.compare_view
+    assert cv._color_by_box.visible and cv._color_by_btn.value == "Experiment"
+    cv._color_by_btn.value = "Exp. × current"
+    assert cv.compare_color_by == "experiment_current"
+    fig = cv._one_plot_pane.object
+    titles = [t.legendgrouptitle.text for t in fig.data if t.showlegend and t.legendgrouptitle.text]
+    assert len(titles) == 2  # the legend is grouped by experiment
+    spec = cv.to_plot_spec("profile")
+    assert spec.display["color_by"] == "experiment_current"
+    cv._color_by_btn.value = "Experiment"
+    cv.apply_plot_spec(spec)
+    assert cv.compare_color_by == "experiment_current" and cv._color_by_btn.value == "Exp. × current"
+    cv.active_one_plot_type = "Retention"
+    assert cv.to_plot_spec("retention").display["color_by"] == "experiment_current"

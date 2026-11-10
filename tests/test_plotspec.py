@@ -77,6 +77,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "ce_range": [80.0, 102.0],
             "show_incomplete_cycles": False,
             "show_rate_bands": True,
+            "color_by": "experiment",
             "show_grid": False,
             "legend_position": "auto",
         },
@@ -87,7 +88,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "direction": "discharge",
         "units": {"capacity_mode": "nominal"},
         "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 1, "retention_basis": "discharge"},
-        "display": {"show_incomplete_cycles": False, "show_grid": False, "legend_position": "auto"},
+        "display": {"show_incomplete_cycles": False, "color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "rate_summary": {  # Phase 12e (spec v3): the Rate capability card
         "experiments": [{"id": "EXP-0001", "name": "PROJA-3"}],
@@ -775,7 +776,7 @@ def test_color_by_cycle_needs_exactly_one_experiment() -> None:
     assert ok.ok and ok.spec is not None and ok.spec.display["color_by"] == "cycle"
     raw["display"]["color_by"] = "rainbow"
     assert "display.color_by" in ps.bad_paths(ps.parse(raw))
-    assert "color_by" not in ps.default_display("retention") and ps.default_display("dqdv")["color_by"] == "experiment"
+    assert ps.default_display("retention")["color_by"] == "experiment" and ps.default_display("dqdv")["color_by"] == "experiment"
 
 
 # --------------------------------------------------------------------------------------------------- potential scale (spec v2)
