@@ -288,13 +288,9 @@ def test_compare_view_advanced_settings_and_csv_export(tmp_path: Path):
     view._adv_ret_ref_input.value = 2
     assert view.retention_ref_cycle == 2
 
-    # CSV export
-    csv_stream = view._generate_csv_download_data()
-    content = csv_stream.getvalue().decode("utf-8")
-    assert "experiment" in content.lower()
-    assert "cycle" in content.lower()
-    assert "Cell A" in content
-    assert "Cell B" in content
+    # exports: the ⤓ next to the plot's ☆ (Phase 8d F3); the old SVG / PNG / CSV bar below the plot was removed (review 2026-11-10)
+    assert view._one_star.export is not None
+    assert not hasattr(view, "_generate_csv_download_data")
 
     db.close()
 

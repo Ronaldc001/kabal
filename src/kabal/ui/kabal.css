@@ -1038,24 +1038,6 @@ body.kabal-busy-cancellable .kabal-busy-cancel {
   box-sizing: border-box !important;
 }
 
-.kabal-one-plot-export-bar {
-  position: relative !important;
-  display: flex !important;
-  flex-direction: row !important;
-  flex-wrap: wrap !important;
-  align-items: center !important;
-  width: var(--kabal-one-plot-card-w, 100%) !important;
-  max-width: 100% !important;
-  margin: 14px auto 16px auto !important;
-  flex-shrink: 0 !important;
-  box-sizing: border-box !important;
-  background: #ffffff !important;
-  border: 1px solid #e3e1dc !important;
-  border-radius: 16px !important;
-  padding: 12px 20px !important;
-  gap: 12px !important;
-}
-
 .kabal-dashboard-plot-wrapper .bk-panel-models-plotly-Plotly,
 .kabal-dashboard-plot-wrapper .bk-panel-models-plotly-PlotlyPlot,
 .kabal-dashboard-plot-wrapper .js-plotly-plot,

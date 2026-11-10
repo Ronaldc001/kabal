@@ -4,7 +4,8 @@
 the card's view can capture right now. It shows ★ when a panel with the same recipe is already in a dashboard (the tooltip
 lists them). ``AddToDashboardDialog`` has ONE combobox for the dashboard (a dropdown of the existing ones that also accepts
 typing; the last entry makes a new dashboard, only when the panel is added), an optional title and a size, and reports what it did (with an
-*Open dashboard* shortcut).
+*Open dashboard* shortcut). When the plot is already in a dashboard (★), the dialog first offers **Update existing panel** (the panel
+keeps its place, size and title and takes the plot as it is now, look included) or **Add as new panel** (review 2026-11-10).
 """
 
 from __future__ import annotations
@@ -41,6 +42,9 @@ logger = logging.getLogger(__name__)
 SpecFactory = Callable[[bool], PlotSpec]
 
 _SIZE_OF_LABEL = {v: k for k, v in SIZE_LABELS.items()}
+#: the choice offered when the plot is already in a dashboard
+ADD_NEW = "Add as new panel"
+UPDATE_PREFIX = "Update existing panel"
 
 
 @dataclass
@@ -123,7 +127,7 @@ class StarButton:
         names = hooks.names_with(spec)
         self._show(
             bool(names),
-            ("In dashboard: " + ", ".join(names) + " — click to add it again") if names else "Add to dashboard",
+            ("In dashboard: " + ", ".join(names) + " — click to update that panel or add a new one") if names else "Add to dashboard",
         )
 
 
@@ -173,6 +177,12 @@ class AddToDashboardDialog:
             css_classes=["kabal-add-dash-size"],
             margin=(0, 0, 4, 0),
         )
+        # shown only when the plot is already in a dashboard: update that panel (one entry per panel) or add a new one
+        self.mode = pn.widgets.RadioBoxGroup(
+            name="", options=[ADD_NEW], value=ADD_NEW, visible=False, margin=(0, 0, 6, 0), css_classes=["kabal-add-dash-mode"]
+        )
+        self.mode.param.watch(lambda _e: self._sync_mode(), "value")
+        self._matches: dict[str, str] = {}  # option label -> panel id
         self.note = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-add-dash-note"])
         self.error = pn.pane.HTML("", margin=0, css_classes=["kabal-add-dash-error"])
         self.add_btn = pn.widgets.Button(
@@ -191,7 +201,7 @@ class AddToDashboardDialog:
         self.cancel_btn.on_click(lambda _e: self._on_close())
         self.close_btn.on_click(lambda _e: self._on_close())
         self.open_btn.on_click(lambda _e: self._open())
-        self.form = pn.Column(self.what, self.combo, self.note, self.panel_title, self.size, self.error, margin=0)
+        self.form = pn.Column(self.what, self.mode, self.combo, self.note, self.panel_title, self.size, self.error, margin=0)
         self.buttons = pn.Row(
             self.cancel_btn,
             self.add_btn,
@@ -235,13 +245,38 @@ class AddToDashboardDialog:
                 f"<div style='font-size:13px; color:#475569;'>Adding <b>{html.escape(title)}</b><br>"
                 f"<span style='font-size:12px;'>{html.escape(panel_render.auto_subtitle(spec))}</span></div>"
             )
+            self._offer_update(spec)
         except SpecCaptureError as exc:
             self.what.object = ""
             self.error.object = _error_html(str(exc))
             self.add_btn.disabled = True
+            self._offer_update(None)
         else:
             self.add_btn.disabled = False
         return self.content
+
+    def _offer_update(self, spec: PlotSpec | None) -> None:
+        """When dashboards already hold this plot (★): offer to update one of those panels (the default) or to add a new one."""
+        store = self._store()
+        matches = store.find_panels_with_recipe(spec) if (store is not None and spec is not None) else []
+        self._matches = {}
+        for dash, panel in matches[:8]:
+            label = f"{UPDATE_PREFIX} in {dash.name}" + (f" · {panel.title}" if panel.title else f" · panel {panel.position + 1}")
+            self._matches[label] = panel.panel_id
+        self.mode.options = [*self._matches, ADD_NEW]
+        self.mode.value = next(iter(self._matches), ADD_NEW)
+        self.mode.visible = bool(self._matches)
+        self._sync_mode()
+
+    @property
+    def updating(self) -> str | None:
+        """The panel id the dialog will update, or None when it adds a new panel."""
+        return self._matches.get(self.mode.value) if self.mode.visible else None
+
+    def _sync_mode(self) -> None:
+        upd = self.updating is not None
+        self.combo.visible = self.panel_title.visible = self.size.visible = self.note.visible = not upd
+        self.add_btn.name = "Update panel" if upd else "Add panel"
 
     def _store(self) -> DashboardStore | None:
         catalog = self._catalog_getter()
@@ -305,11 +340,47 @@ class AddToDashboardDialog:
 
     # ------------------------------------------------------------------------------------------------------------ actions
 
+    def _update(self, store: DashboardStore, panel_id: str) -> None:
+        """Write the plot as it is now into the panel ``panel_id`` (place, size and title kept)."""
+        try:
+            if self._factory is None:
+                return
+            spec = self._factory(True)
+            record = store.update_panel(panel_id, spec=spec)
+            info = store.get_dashboard(record.dashboard_id)
+            if info is None:
+                raise DashboardError("This dashboard no longer exists.")
+            store.set_last_dashboard_id(info.dashboard_id)
+        except (DashboardError, SpecCaptureError) as exc:
+            self.error.object = _error_html(str(exc))
+            return
+        except Exception as exc:
+            logger.exception("Could not update the dashboard panel")
+            self.error.object = _error_html(f"Could not update the panel: {exc}")
+            return
+        self._added_to = info.dashboard_id
+        self.title.object = "<h3 style='margin:0;'>Panel updated</h3>"
+        self.what.object = (
+            "<div class='kabal-add-dash-done' style='font-size:14px; color:#14532d;'>"
+            f"✓ Updated the panel in <b>{html.escape(info.name)}</b>.</div>"
+        )
+        self._show_done()
+
+    def _show_done(self) -> None:
+        self.mode.visible = False
+        self.combo.visible = self.panel_title.visible = self.size.visible = self.note.visible = False
+        self.add_btn.visible = self.cancel_btn.visible = False
+        self.open_btn.visible = self.close_btn.visible = True
+        self._on_added()
+
     def _add(self) -> None:
         store = self._store()
         if store is None or self._factory is None:
             return
         self.error.object = ""
+        if self.updating is not None:
+            self._update(store, self.updating)
+            return
         try:
             spec = self._factory(True)
             # what the combobox shows now (typed text counts, also when Enter was not pressed)
@@ -346,10 +417,7 @@ class AddToDashboardDialog:
             f"<div class='kabal-add-dash-done' style='font-size:14px; color:#14532d;'>✓ Added to <b>{html.escape(info.name)}</b> "
             f"({count} panel{'s' if count != 1 else ''}).</div>"
         )
-        self.combo.visible = self.panel_title.visible = self.size.visible = self.note.visible = False
-        self.add_btn.visible = self.cancel_btn.visible = False
-        self.open_btn.visible = self.close_btn.visible = True
-        self._on_added()
+        self._show_done()
 
     def _open(self) -> None:
         if self._added_to:
@@ -359,6 +427,7 @@ class AddToDashboardDialog:
         """Show the form widgets again (a dialog object is reused between openings)."""
         self.title.object = "<h3 style='margin:0;'>Add to dashboard</h3>"
         self.combo.visible = self.panel_title.visible = self.size.visible = self.note.visible = True
+        self.add_btn.name = "Add panel"
 
 
 def _error_html(message: str) -> str:

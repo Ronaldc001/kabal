@@ -121,8 +121,8 @@ def render(fig: go.Figure, fmt: str, settings: ExportSettings, *, look: Any = No
 
 
 def _tiff(png: bytes, dpi: int, recipe: dict[str, Any]) -> bytes:
-    """A TIFF (LZW) of a PNG with its dpi and the recipe in ``ImageDescription``. Uses Pillow (installed with Bokeh)."""
-    from PIL import Image  # Pillow comes with Bokeh (a dependency of Panel); it is not a direct dependency of Kabal
+    """A TIFF (LZW) of a PNG with its dpi and the recipe in ``ImageDescription``. Uses Pillow (a declared dependency)."""
+    from PIL import Image  # Pillow is a declared dependency (pyproject.toml), also brought by Bokeh
 
     with Image.open(io.BytesIO(png)) as im:
         rgb = im.convert("RGB")

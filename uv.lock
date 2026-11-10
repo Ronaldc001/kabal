@@ -455,6 +455,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "panel" },
+    { name = "pillow" },
     { name = "plotly" },
     { name = "scipy" },
 ]
@@ -483,6 +484,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26.0" },
     { name = "pandas", specifier = ">=2.2.0" },
     { name = "panel", specifier = ">=1.4.0" },
+    { name = "pillow", specifier = ">=12.0" },
     { name = "plotly", specifier = ">=5.20.0" },
     { name = "scipy", specifier = ">=1.12.0" },
 ]

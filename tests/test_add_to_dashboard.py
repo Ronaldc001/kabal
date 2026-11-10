@@ -13,6 +13,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.dashboards import DashboardStore
 from kabal.storage.database import ProjectDatabase
 from kabal.ui import figure_cache
+from kabal.ui.add_to_dashboard import ADD_NEW, UPDATE_PREFIX
 from kabal.ui.app import KabalApp
 from kabal.ui.style import STAR_LABEL_ADD, STAR_LABEL_IN
 from tests.evolution_fixtures import create_evolution_experiment
@@ -194,10 +195,44 @@ def test_the_same_plot_can_be_added_twice(app: KabalApp) -> None:
     d = store.create_dashboard("Board")
     for _ in range(2):
         dialog = _open_dialog_from_experiment_star(app, 0)
+        if dialog.mode.visible:  # the second time: the plot is in Board already, "Add as new panel" must be chosen
+            dialog.mode.value = ADD_NEW
         _enter(dialog, "Board")
         dialog.add_btn.clicks += 1
         app._close_action_modal()
     assert len(store.list_panels(d.dashboard_id)) == 2
+
+
+def test_a_plot_already_in_a_dashboard_offers_update_existing_panel_by_default(app: KabalApp) -> None:
+    store = _store(app)
+    d = store.create_dashboard("Board", columns=3)
+    dialog = _open_dialog_from_experiment_star(app, 0)
+    assert not dialog.mode.visible and dialog.add_btn.name == "Add panel"
+    _enter(dialog, "Board")
+    dialog.panel_title.value = "Mine"
+    dialog.size.value = "2×1"
+    dialog.add_btn.clicks += 1
+    app._close_action_modal()
+    (panel,) = store.list_panels(d.dashboard_id)
+    # the look changed (a curve colour), the recipe did not: ★ stays, and ☆ now offers to update that panel
+    from kabal.ui import app_style
+
+    app_style.set_view_curve_colors("experiment", "profile", {"Cycle 1": "#123456"})
+    dialog = _open_dialog_from_experiment_star(app, 0)
+    assert dialog.mode.visible and list(dialog.mode.options) == ["Update existing panel in Board · Mine", ADD_NEW]
+    assert dialog.mode.value.startswith(UPDATE_PREFIX) and dialog.add_btn.name == "Update panel"
+    assert not dialog.combo.visible and not dialog.size.visible and not dialog.panel_title.visible
+    dialog.add_btn.clicks += 1
+    (updated,) = store.list_panels(d.dashboard_id)
+    assert updated.panel_id == panel.panel_id and (updated.title, updated.w, updated.h) == ("Mine", 2, 1)
+    assert updated.load_spec().spec.curve_colors == {"Cycle 1": "#123456"}
+    assert "Updated the panel in" in dialog.what.object and dialog.open_btn.visible
+    app._close_action_modal()
+    # "Add as new panel" shows the dashboard, title and size again
+    dialog = _open_dialog_from_experiment_star(app, 0)
+    dialog.mode.value = ADD_NEW
+    assert dialog.combo.visible and dialog.size.visible and dialog.add_btn.name == "Add panel"
+    app_style.clear_view_looks()
 
 
 def test_open_dashboard_shortcut_switches_to_the_dashboard_view(app: KabalApp) -> None:

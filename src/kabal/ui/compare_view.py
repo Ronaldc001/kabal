@@ -39,7 +39,6 @@ Per Phase 8c specifications:
 from __future__ import annotations
 
 import html
-import io
 import logging
 import re
 from collections.abc import Callable
@@ -1585,8 +1584,6 @@ class CompareView:
             margin=0,
         )
 
-        export_card = self._build_export_card()
-
         # DRT overlay controls (shown when the plot type is DRT): a section of the side panel, like the DRT section of the
         # Experiment EIS workspace
         self._one_drt_ranges = AxisRangeControls(lambda: self._one_plot_pane)  # Phase 8d review round
@@ -1597,101 +1594,8 @@ class CompareView:
         )  # fmt: skip
         self._one_drt_card.visible = False
 
-        self._one_plot_container.extend(
-            [
-                self._one_plot_card,
-                export_card,
-            ]
-        )
-
-    def _build_export_card(self) -> pn.Row:
-        """The export bar below the plot (SVG / PNG / CSV downloads)."""
-        self._export_csv_download = pn.widgets.FileDownload(
-            label="⬇️ Download CSV",
-            button_type="default",
-            width=140,
-            filename="comparison_data.csv",
-            callback=self._generate_csv_download_data,
-        )
-
-        export_svg_btn = pn.widgets.Button(name="⬇️ Download SVG", button_type="default", width=140)
-        export_svg_btn.js_on_click(
-            code="""
-            function findVisiblePlotEl(root) {
-                if (!root) return null;
-                const plots = root.querySelectorAll ? Array.from(root.querySelectorAll('.kabal-one-plot .js-plotly-plot, .js-plotly-plot')) : [];
-                for (const p of plots) {
-                    const rect = p.getBoundingClientRect ? p.getBoundingClientRect() : { width: p.offsetWidth || 0 };
-                    if ((p.offsetWidth > 0 || rect.width > 0) && p.data) return p;
-                }
-                const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
-                for (const child of children) {
-                    if (child.shadowRoot) {
-                        const res = findVisiblePlotEl(child.shadowRoot);
-                        if (res) return res;
-                    }
-                }
-                return null;
-            }
-            var el = findVisiblePlotEl(document.body);
-            if (el && window.Plotly) {
-                window.Plotly.downloadImage(el, {format: 'svg', filename: 'kabal_compare_vector'});
-            }
-            """
-        )
-
-        export_png_btn = pn.widgets.Button(name="⬇️ Download PNG (600 DPI)", button_type="default", width=180)
-        export_png_btn.js_on_click(
-            code="""
-            function findVisiblePlotEl(root) {
-                if (!root) return null;
-                const plots = root.querySelectorAll ? Array.from(root.querySelectorAll('.kabal-one-plot .js-plotly-plot, .js-plotly-plot')) : [];
-                for (const p of plots) {
-                    const rect = p.getBoundingClientRect ? p.getBoundingClientRect() : { width: p.offsetWidth || 0 };
-                    if ((p.offsetWidth > 0 || rect.width > 0) && p.data) return p;
-                }
-                const children = root.querySelectorAll ? root.querySelectorAll('*') : [];
-                for (const child of children) {
-                    if (child.shadowRoot) {
-                        const res = findVisiblePlotEl(child.shadowRoot);
-                        if (res) return res;
-                    }
-                }
-                return null;
-            }
-            var el = findVisiblePlotEl(document.body);
-            if (el && window.Plotly) {
-                window.Plotly.downloadImage(el, {format: 'png', scale: 6.25, filename: 'kabal_compare_600dpi'});
-            }
-            """
-        )
-
-        export_card = pn.Row(
-            pn.pane.HTML(
-                "<span style='font-size: 14px; font-weight: 600; color: #1c1d1f; white-space: nowrap;'>Export</span>",
-                margin=(6, 4, 0, 0),
-            ),
-            export_svg_btn,
-            export_png_btn,
-            self._export_csv_download,
-            sizing_mode="stretch_width",
-            css_classes=["kabal-one-plot-export-bar"],
-            styles={
-                "background": "#ffffff",
-                "border": "1px solid #e3e1dc",
-                "border-radius": "16px",
-                "padding": "12px 20px",
-                "align-items": "center",
-                "flex-wrap": "wrap",
-                "gap": "12px",
-                "box-sizing": "border-box",
-                "width": "100%",
-                "position": "relative",
-            },
-            margin=(14, 0, 16, 0),
-        )
-
-        return export_card
+        # the plot's exports are the ⤓ next to its ☆ (Phase 8d F3): the old SVG / PNG / CSV bar below the plot is gone (review 2026-11-10)
+        self._one_plot_container.append(self._one_plot_card)
 
     #: plot-type label of the selector -> the plot kind the shared side panel shows the options of
     _KIND_OF_LABEL: ClassVar[dict[str, str]] = {
@@ -1727,30 +1631,6 @@ class CompareView:
         if hasattr(self, "_one_drt_card"):
             self._one_drt_card.visible = kind == "drt" and self.layout_mode == "One plot"
         self._expanded_chrome.set_title(f"{label} (Expanded)")
-
-    def _generate_csv_download_data(self) -> io.BytesIO:
-        """Produce CSV stream containing summary data of compared experiments."""
-        bio = io.BytesIO()
-        if not self._last_cycle_summaries:
-            bio.write(b"No data available for export.\n")
-            bio.seek(0)
-            return bio
-
-        dfs = []
-        for exp_name, df_sum in self._last_cycle_summaries:
-            if df_sum is not None and not df_sum.empty:
-                df_tagged = df_sum.copy()
-                df_tagged.insert(0, "experiment", exp_name)
-                dfs.append(df_tagged)
-
-        if dfs:
-            combined = pd.concat(dfs, ignore_index=True)
-            combined.to_csv(bio, index=False)
-        else:
-            bio.write(b"No cycle summary available.\n")
-
-        bio.seek(0)
-        return bio
 
     # =========================================================================
     # Data Processing & Rendering
