@@ -78,6 +78,7 @@ class XrdSection:
         )
         self.scan_select.param.watch(self._card_scan_changed, "value")
         self.card_star = StarButton(self._card_spec, ctx.get_hooks)
+        self.card_star.with_export(lambda: self.card_plot, "XRD pattern")
         self.expand_btn = pn.widgets.Button(
             name="⤢ Analyze", button_type="default", css_classes=["kabal-expand-btn", "kabal-xrd-expand"], stylesheets=[ANALYZE_CSS],
             description="Analyze: open the XRD workspace with all the settings",
@@ -98,7 +99,7 @@ class XrdSection:
             self.card_plot, sizing_mode="stretch_both", margin=0, styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "overflow": "hidden"}
         )
         header = pn.Row(
-            self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.card_star.widget, self.expand_btn,
+            self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.card_star.widget, self.card_star.export.widget, self.expand_btn,
             sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-plot-card-header"],
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap", "min-width": "0", "min-height": "36px", "flex": "0 0 auto"},
         )  # fmt: skip

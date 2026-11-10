@@ -121,8 +121,10 @@ class ExpandedChrome:
         if on_close is not None:
             self.close_btn.on_click(lambda _e: on_close())
         self.star = star
+        export = getattr(star, "export", None)  # the ⤓ of the plot (Phase 8d F3), when the view gave its star one
         self.action_row = pn.Row(
-            self.close_btn, star.widget, sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px"},
+            self.close_btn, star.widget, *([export.widget] if export is not None else []),
+            sizing_mode="stretch_width", margin=0, styles={"align-items": "center", "gap": "6px"},
             css_classes=["kabal-expanded-actions"],
         )  # fmt: skip
         self.edit_text = pn.pane.HTML(

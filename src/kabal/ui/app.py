@@ -72,6 +72,7 @@ from kabal.ui.drawer import Drawer
 from kabal.ui.drawer import link as link_drawers
 from kabal.ui.efficiency_view import EfficiencyView
 from kabal.ui.experiment_view import ExperimentView
+from kabal.ui.export_dialog import ExportDialog
 from kabal.ui.figures_view import FiguresView
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
@@ -199,7 +200,11 @@ class KabalApp:
             self.style, dashboard_plots=self._dashboard_style_plots,
             set_dashboard_look=self.dashboard_view.set_panel_look, on_edit_template=self._edit_template_in_figures,
         )  # fmt: skip
-        self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
+        self._dashboard_hooks = DashboardHooks(
+            add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe, export=self._open_export
+        )
+        self.dashboard_view.export_hook = self._open_export
+        self._export_dialog = ExportDialog(self._export_templates, self._export_active_template, self._close_action_modal)
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
         self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
@@ -915,6 +920,33 @@ class KabalApp:
         self._action_modal.clear()
         self._action_modal.extend([content])
         self._open_action_modal()
+
+    def _open_export(self, request: Any) -> None:
+        """The ⤓ of a plot: the Export dialog (SVG, PDF, PNG, TIFF, picture, source data) for the plot ``request`` names (Phase 8d F3)."""
+        if self.busy.is_busy:
+            return
+        content = self._export_dialog.open_for(request)
+        self._action_modal.clear()
+        self._action_modal.extend([content])
+        self._open_action_modal()
+
+    def _export_templates(self) -> dict[str, Any]:
+        """``{label: template}`` the Export dialog offers: the plots' current look first, then the project's templates."""
+        out: dict[str, Any] = {}
+        current = self._export_active_template()
+        out[f"Current look ({current.name})"] = current
+        store = self.style.store
+        if store is not None:
+            default_id = store.default_id()
+            for t in store.all_templates():
+                out[("★ " if t.id == default_id else "") + t.name] = t
+        return out
+
+    def _export_active_template(self) -> Any:
+        """The template the app's plots are drawn with now: the Style panel's template, palette and font step."""
+        from dataclasses import replace as _replace
+
+        return _replace(self.style.working_template, sizes=self.style.style().sizes)
 
     def _dashboards_with_recipe(self, spec: Any) -> list[str]:
         """Names of the dashboards that already hold a panel plotting what ``spec`` plots (for the ★)."""

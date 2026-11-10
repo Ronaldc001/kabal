@@ -49,6 +49,8 @@ class DashboardHooks:
 
     add: Callable[[SpecFactory], None]
     names_with: Callable[[PlotSpec], list[str]]
+    #: Phase 8d F3: open the Export dialog for an ``export_dialog.ExportRequest`` (None: no ⤓ action)
+    export: Callable[[Any], None] | None = None
 
 
 @dataclass
@@ -76,6 +78,14 @@ class StarButton:
             margin=0,
         )
         self.widget.on_click(self._clicked)
+        self.export: Any = None  #: the ⤓ button next to this star (``with_export``), None without one
+
+    def with_export(self, pane: Callable[[], Any], title: str | Callable[[], str] = "") -> pn.widgets.Button:
+        """Give this plot a ⤓ (Export) button next to its star and return its widget; ``pane()`` is the plot's pane (Phase 8d F3)."""
+        from kabal.ui.export_dialog import ExportButton
+
+        self.export = ExportButton(pane, self._hooks, self._factory, title)
+        return self.export.widget
 
     def _show(self, in_dashboard: bool, description: str) -> None:
         label = STAR_LABEL_IN if in_dashboard else STAR_LABEL_ADD

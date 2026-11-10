@@ -2315,6 +2315,7 @@ class ExperimentView:
             lambda with_prov: self.to_plot_spec(self._expanded_spec_kind(), with_prov), lambda: self.dashboard_hooks
         )
         self._star_buttons.append(self._expanded_star)
+        self._expanded_star.with_export(lambda: self._expanded_plot_pane, lambda: self._STYLE_LABEL_OF_CARD.get(self.expanded_plot_key or "", "Plot"))
         chrome = ExpandedChrome(
             on_close=self.collapse_expanded_plot, star=self._expanded_star, get_edit_hooks=lambda: self.edit_hooks
         )
@@ -2479,6 +2480,10 @@ class ExperimentView:
     #: the expanded card -> the PlotSpec kind whose manual curve colours it shows (Phase 8d F2)
     _STYLE_KIND_OF_CARD: ClassVar[dict[str, str]] = {
         "profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention", "rate": "rate_summary",
+    }  # fmt: skip
+
+    _STYLE_LABEL_OF_CARD: ClassVar[dict[str, str]] = {
+        "profiles": "Voltage profile", "dqdv": "dQdV", "efficiency": "Capacity and CE", "retention": "Retention", "rate": "Rate capability",
     }  # fmt: skip
 
     def _expanded_style_kind(self) -> str:
@@ -2766,6 +2771,7 @@ class ExperimentView:
                 lambda with_prov, k=spec_kind: self.to_plot_spec(k, with_prov), lambda: self.dashboard_hooks
             )
             self._star_buttons.append(star)
+            star.with_export(lambda p=plot_pane: p, title)  # ⤓ Export (Phase 8d F3)
 
         if plot_key == "dqdv":
             self._card_dqdv_peaks_toggle = pn.widgets.Switch(
@@ -2777,7 +2783,7 @@ class ExperimentView:
                 css_classes=["kabal-peaks-switch"],
             )
             right_controls = pn.Row(  # the Peaks switch (and every dQ/dV setting) lives in the expanded view only
-                *([star.widget] if star else []),
+                *([star.widget, star.export.widget] if star else []),
                 expand_btn,
                 styles={"align-items": "center", "gap": "8px", "flex": "0 0 auto"},
                 align="center",
@@ -2785,7 +2791,7 @@ class ExperimentView:
             )
         else:
             right_controls = pn.Row(
-                *([star.widget] if star else []),
+                *([star.widget, star.export.widget] if star else []),
                 expand_btn,
                 styles={"align-items": "center", "gap": "8px", "flex": "0 0 auto"},
                 align="center",
@@ -3212,11 +3218,13 @@ class ExperimentView:
             lambda with_prov: self.to_plot_spec("nyquist", with_prov, source="card"), lambda: self.dashboard_hooks
         )
         self._star_buttons.append(self._eis_star)
+        self._eis_star.with_export(lambda: self._eis_pane, "Nyquist")
 
         card_header = pn.Row(
             title_pane,
             pn.Spacer(sizing_mode="stretch_width", min_width=0),
             self._eis_star.widget,
+            self._eis_star.export.widget,
             expand_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap", "width": "100%", "min-height": "36px", "flex": "0 0 auto"},
             sizing_mode="stretch_width",

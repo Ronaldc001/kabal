@@ -146,6 +146,7 @@ class PanelCard:
         on_edit: Callable[[str], None] | None = None,
         on_expand: Callable[[str], None] | None = None,
         on_compute: Callable[[str], None] | None = None,
+        on_export: Callable[[str], None] | None = None,
     ) -> None:
         self.record = record
         self.columns = columns
@@ -188,8 +189,14 @@ class PanelCard:
             "", visible=False, margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-recipe-pane"]
         )
         self.info_btn.on_click(lambda _e: setattr(self.recipe_pane, "visible", not self.recipe_pane.visible))
+        # ⤓ Export (Phase 8d F3): SVG, PDF, PNG, TIFF, picture, source data of this panel's plot
+        self.export_btn = pn.widgets.Button(
+            name="⤓", button_type="default", width=36, margin=0, css_classes=["kabal-dash-export", "kabal-export-btn"],
+            description="Export: SVG, PDF, PNG, TIFF, copy as picture, source data", visible=on_export is not None,
+        )  # fmt: skip
+        self.export_btn.on_click(lambda _e: on_export(self.record.panel_id) if on_export else None)
         header = pn.Row(
-            self.title_pane, self.info_btn, self.expand_btn, self.edit_btn, self.size_sel,
+            self.title_pane, self.info_btn, self.export_btn, self.expand_btn, self.edit_btn, self.size_sel,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel-header"], margin=0,
             styles={"align-items": "center", "gap": "8px", "min-height": "32px"},
         )  # fmt: skip
@@ -325,6 +332,8 @@ class DashboardView:
         self.store: DashboardStore | None = DashboardStore(catalog) if catalog else None
         self.on_dashboard_changed = on_dashboard_changed
         self.on_edit_panel = on_edit_panel
+        #: Phase 8d F3: opens the Export dialog (``export_dialog.ExportRequest``); set by the app (None: panels show no ⤓)
+        self.export_hook: Callable[[Any], None] | None = None
         self.active_id: str | None = None
         self.cards: dict[str, PanelCard] = {}
         self._render_token = 0
@@ -471,6 +480,7 @@ class DashboardView:
                 self.on_edit_panel,
                 self._expand_panel,
                 self._compute_panel,
+                self._export_panel if self.export_hook is not None else None,
             )
             for p in panels
         ]
@@ -738,6 +748,21 @@ class DashboardView:
             self._set_error(str(exc))
             return
         self.refresh_in_busy()
+
+    def _export_panel(self, panel_id: str) -> None:
+        """⤓ of a panel: the app's Export dialog for the plot it shows, with the panel's spec as the recipe."""
+        card = self.cards.get(panel_id)
+        if card is None or self.export_hook is None:
+            return
+        from kabal.ui.export_dialog import ExportRequest
+
+        def factory(_with_prov: bool) -> Any:
+            spec = card.record.load_spec().spec
+            if spec is None:
+                raise DashboardError("The recipe of this panel cannot be read.")
+            return spec
+
+        self.export_hook(ExportRequest(lambda: card.plot, factory, card.record.title or card.plot.style_label or "panel"))
 
     def set_panel_curve_colors(self, panel_id: str, colors: dict[str, str]) -> None:
         """Store manual curve colours in a panel's PlotSpec (Phase 8d F2) and redraw it; raises ``DashboardError`` with a user message."""

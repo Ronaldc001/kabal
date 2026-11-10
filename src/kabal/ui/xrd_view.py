@@ -407,7 +407,8 @@ class XrdScanView:
         self.header_box.styles = {"flex": "1 1 auto", "min-width": "0"}
         #: the card header's actions, on one centre line: ⬇ (Export CSV) next to the ☆
         self.title_actions = pn.Row(
-            self.export_pattern, self.star.widget, margin=0, css_classes=["kabal-xrd-title-actions"],
+            self.export_pattern, self.star.widget, self.star.with_export(self._active_plot, "XRD pattern"), margin=0,
+            css_classes=["kabal-xrd-title-actions"],
             styles={"align-items": "center", "gap": f"{GRID}px", "flex-wrap": "nowrap", "flex": "0 0 auto"},
         )  # fmt: skip
         self.title_row = pn.Row(

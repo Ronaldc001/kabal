@@ -160,7 +160,7 @@ def test_visual_default_template_reproduces_todays_look_and_the_style_panel(page
     assert slide["tick"] > default_info["tick"]
     visual_wait.idle(page)
     page.screenshot(path=str(ARTIFACTS / "f2_slide_template.png"))
-    page.locator(".kabal-style-panel select").first.select_option(label="Kabal (screen)")  # back (the star moved to Slide 16:9)
+    page.locator(".kabal-style-panel select").first.select_option(label="★ Kabal (screen)")  # back to the project default (Slide was a preview)
     visual_wait.idle(page)
 
     page.locator(".kabal-mode-switcher .bk-btn", has_text="Dashboard").first.click()

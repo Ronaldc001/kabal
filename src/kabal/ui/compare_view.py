@@ -93,6 +93,7 @@ from kabal.ui.eis_prefs import load_marker_prefs, save_marker_prefs
 from kabal.ui.expanded_panel import (
     EIS_KINDS,
     FLEX_COLUMN,
+    NARROW_SEGMENTS_CSS,
     CyclingControls,
     EisOptions,
     ExpandedChrome,
@@ -1257,7 +1258,7 @@ class CompareView:
         # Colour by (the four cycling plots): one colour per experiment, per current, or a hue per experiment with a shade per current
         self._color_by_btn = pn.widgets.RadioButtonGroup(
             name="Colour by", options=list(compare_colors.MODE_LABELS.values()), value=compare_colors.MODE_LABELS[self.compare_color_by],
-            button_type="default", sizing_mode="stretch_width", stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-compare-color-by"],
+            button_type="default", sizing_mode="stretch_width", stylesheets=[TOGGLE_BUTTON_GROUP_CSS, NARROW_SEGMENTS_CSS], css_classes=["kabal-compare-color-by"],
         )  # fmt: skip
         self._color_by_btn.description = (
             "Experiment: one colour per cell. Current: one colour per current (lowest first). Exp. × current: a hue per cell, "
@@ -1298,6 +1299,7 @@ class CompareView:
             lambda: self.dashboard_hooks,
         )
         self._one_star.set_visible(False)
+        self._one_star.with_export(lambda: self._one_plot_pane, lambda: f"Compare {self.active_one_plot_type}")
         # Close is not offered (Compare is a mode, not an overlay); the star, the edit box and the title are the shared ones
         self._expanded_chrome = ExpandedChrome(
             on_close=None,

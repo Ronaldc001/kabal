@@ -123,6 +123,7 @@ class EISWorkspace:
             lambda: v.dashboard_hooks,
         )
         v._star_buttons.append(self.star)
+        self.star.with_export(lambda: v._drt_card.pane if self.tab == "DRT" else self.pane, lambda: f"EIS {self.tab}")
         # Close / ☆, Update panel box and title: the chrome shared with every other expanded view (ui/expanded_panel.py)
         self.chrome = ExpandedChrome(
             on_close=v.collapse_expanded_plot,
