@@ -1,0 +1,364 @@
+"""The right-side Style panel of Experiment, Compare and Dashboard (Phase 8d, F2).
+
+A non-modal overlay drawer (``ui/drawer.py``): it slides over the right edge of the page and never resizes a plot under it. A narrow
+fixed **STYLE** tab on the right edge opens and closes it. Everything it changes goes through the one :class:`StyleController`, so the
+three views show the same state:
+
+* **Template**: the project default (choosing one makes it the default; the plots restyle at once).
+* **Palette**: a named categorical palette instead of the template's own (a working change).
+* **Font size  − / +**: every text size of every plot, in 0.5 pt steps (a working change).
+* **Same colour for an experiment in every plot** (stored in the project).
+* **Curve colours…**: one colour per curve of a plot of the current view. In Experiment and Compare they are kept for the session and
+  travel with the plot into a dashboard panel (its PlotSpec); on the Dashboard they are stored in the panel's PlotSpec at once.
+* **Edit template in Figures**, **Save as new template** (the working changes become a project template and the default),
+  **Discard changes**.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import panel as pn
+import plotly.graph_objects as go
+
+from kabal.core import figure_template as ft
+from kabal.core.figure_template import TemplateError
+from kabal.ui import app_style
+from kabal.ui.app_style import StyledPlotly
+from kabal.ui.drawer import DRAWER_TAG, Drawer
+from kabal.ui.style_controller import StyleController
+
+logger = logging.getLogger(__name__)
+
+STYLE_DRAWER_WIDTH_PX = 320
+TEMPLATE_OWN_PALETTE = "Template's own"
+GROUP_TITLES = {"experiment": "Experiment", "compare": "Compare", "dashboard": "Dashboard"}
+
+#: the PlotSpec kinds of the Experiment / Compare plots -> how the curve list names them
+KIND_LABELS = {
+    "profile": "Voltage profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention",
+    "rate_summary": "Rate capability", "nyquist": "Nyquist", "bode": "Bode", "kk": "KK residuals", "drt_overlay": "DRT",
+    "xrd_pattern": "XRD pattern",
+}  # fmt: skip
+
+#: the fixed tab on the right edge (a root of its own, mounted in the drawer slot of kabal.html: out of the layout flow)
+TAB_CSS = """
+:host { position: fixed !important; right: 0 !important; top: 45% !important; left: auto !important; z-index: 940 !important;
+        width: 28px !important; height: 76px !important; max-height: 76px !important; bottom: auto !important; margin: 0 !important; }
+"""
+#: the button of the tab (its own shadow root: the Column's stylesheet does not reach it)
+TAB_BUTTON_CSS = """
+:host { width: 28px !important; height: 76px !important; }
+.bk-btn { height: 76px !important; writing-mode: vertical-rl !important; text-orientation: mixed !important; padding: 10px 4px !important; font-size: 11px !important;
+          font-weight: 700 !important; letter-spacing: 0.12em !important; border-radius: 6px 0 0 6px !important; border-right: none !important;
+          background: #ffffff !important; color: #1f3a5f !important; box-shadow: -2px 0 8px rgba(15, 23, 42, 0.12) !important; }
+.bk-btn:hover { background: #eef2f7 !important; }
+"""
+SECTION_CSS = """
+:host { border-top: 1px solid #e3e1dc; padding-top: 8px !important; margin-top: 4px !important; }
+"""
+
+
+@dataclass
+class PlotEntry:
+    """One plot the curve-colour editor can change."""
+
+    key: str  #: the PlotSpec kind (Experiment / Compare) or the panel id (Dashboard)
+    label: str
+    pane: StyledPlotly
+
+
+def _label(text: str) -> pn.pane.HTML:
+    return pn.pane.HTML(f"<div style='font-size:12px; font-weight:600; color:#334155;'>{html.escape(text)}</div>", margin=(4, 0, 0, 0))
+
+
+class StylePanel:
+    """The Style drawer and its STYLE tab (one per app page)."""
+
+    def __init__(
+        self,
+        controller: StyleController,
+        dashboard_plots: Callable[[], list[PlotEntry]] | None = None,
+        set_dashboard_colors: Callable[[str, dict[str, str]], None] | None = None,
+        on_edit_template: Callable[[str], None] | None = None,
+    ) -> None:
+        self.controller = controller
+        self._dashboard_plots = dashboard_plots
+        self._set_dashboard_colors = set_dashboard_colors
+        self._on_edit_template = on_edit_template
+        self.group: str | None = "experiment"
+        self._syncing = False
+        self._plots: list[PlotEntry] = []
+        self._listed: dict[int, Any] = {}  # id(pane) -> the figure it held when the list was built
+
+        self.template_select = pn.widgets.Select(name="", options={}, sizing_mode="stretch_width", margin=(2, 0, 6, 0))
+        self.template_select.param.watch(self._template_chosen, "value")
+        self.palette_select = pn.widgets.Select(
+            name="", options=[TEMPLATE_OWN_PALETTE, *ft.NAMED_PALETTES], value=TEMPLATE_OWN_PALETTE, sizing_mode="stretch_width", margin=(2, 0, 6, 0)
+        )
+        self.palette_select.param.watch(self._palette_chosen, "value")
+        self.font_minus = pn.widgets.Button(name="−", width=36, margin=0, css_classes=["kabal-style-font-minus"])
+        self.font_plus = pn.widgets.Button(name="+", width=36, margin=0, css_classes=["kabal-style-font-plus"])
+        self.font_minus.description, self.font_plus.description = "Smaller text in every plot", "Larger text in every plot"
+        self.font_minus.on_click(lambda _e: self._guard(lambda: self.controller.step_font(-1)))
+        self.font_plus.on_click(lambda _e: self._guard(lambda: self.controller.step_font(+1)))
+        self.font_value = pn.pane.HTML("", margin=(0, 8), css_classes=["kabal-style-font-value"])
+        font_row = pn.Row(self.font_minus, self.font_value, self.font_plus, margin=(2, 0, 6, 0), styles={"align-items": "center"})
+        self.consistent = pn.widgets.Checkbox(name="Same colour for an experiment in every plot", margin=(4, 0, 6, 0))
+        self.consistent.param.watch(self._consistent_changed, "value")
+
+        self.curves_btn = pn.widgets.Button(name="Curve colours…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-curves-btn"])
+        self.curves_btn.on_click(lambda _e: self._toggle_curves())
+        self.plot_select = pn.widgets.Select(name="", options={}, sizing_mode="stretch_width", margin=(2, 0, 4, 0))
+        self.plot_select.param.watch(lambda _e: None if self._syncing else self._build_curve_rows(), "value")
+        self.curve_rows = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curve-rows"])
+        self.curves_reset = pn.widgets.Button(name="Reset colours of this plot", sizing_mode="stretch_width", margin=(4, 0, 0, 0))
+        self.curves_reset.on_click(lambda _e: self._guard(lambda: self._write_colors({})))
+        self.curves_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
+        self.curves_section = pn.Column(
+            _label("Plot"), self.plot_select, self.curve_rows, self.curves_reset, self.curves_note,
+            visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curves"],
+        )  # fmt: skip
+
+        self.edit_btn = pn.widgets.Button(name="Edit template in Figures", sizing_mode="stretch_width", margin=(4, 0, 4, 0))
+        self.edit_btn.on_click(lambda _e: self._edit_in_figures())
+        self.save_name = pn.widgets.TextInput(name="", placeholder="Name of the new template", sizing_mode="stretch_width", margin=(2, 0, 4, 0))
+        self.save_btn = pn.widgets.Button(name="Save as new template", button_type="primary", sizing_mode="stretch_width", margin=(0, 0, 4, 0))
+        self.save_btn.on_click(lambda _e: self._guard(self._save_as_new))
+        self.discard_btn = pn.widgets.Button(name="Discard changes", sizing_mode="stretch_width", margin=(0, 0, 4, 0))
+        self.discard_btn.on_click(lambda _e: self._guard(self.controller.reset_working_changes))
+        self.status = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-style-status"])
+
+        body = pn.Column(
+            _label("Template"), self.template_select,
+            _label("Palette"), self.palette_select,
+            _label("Font size"), font_row,
+            self.consistent,
+            pn.Column(self.curves_btn, self.curves_section, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
+            pn.Column(self.edit_btn, self.save_name, self.save_btn, self.discard_btn, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
+            self.status,
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-panel"],
+        )  # fmt: skip
+        self.drawer = Drawer("Style", body, key="style", modal=False, width_px=STYLE_DRAWER_WIDTH_PX)
+        self.tab_btn = pn.widgets.Button(name="STYLE", margin=0, width=28, height=76, css_classes=["kabal-style-tab-btn"], stylesheets=[TAB_BUTTON_CSS])
+        self.tab_btn.description = "Style of the plots: template, palette, font size, curve colours"
+        self.tab_btn.on_click(lambda _e: self.toggle())
+        self.tab = pn.Column(self.tab_btn, margin=0, css_classes=["kabal-style-tab"], stylesheets=[TAB_CSS], tags=[DRAWER_TAG])
+        controller.add_listener(self.sync)
+        app_style.add_figure_listener(self._pane_got_figure)
+        self.set_group("experiment")  # the app opens on Experiment; the mode switch changes it
+        self.sync()
+
+    # ------------------------------------------------------------------------------------------------------ open / close
+
+    def set_group(self, group: str | None) -> None:
+        """The view the page shows: ``experiment``, ``compare``, ``dashboard``, or None (another view: tab hidden, drawer closed)."""
+        self.group = group if group in GROUP_TITLES else None
+        self.tab.visible = self.group is not None
+        self._say("")
+        if self.group is None:
+            self.drawer.close()
+            return
+        self.drawer.set_subtitle(f"Plots of {GROUP_TITLES[self.group]}")
+        if self.drawer.is_open:
+            self.refresh_plots()
+
+    def _pane_got_figure(self, pane: StyledPlotly) -> None:
+        """A plot of the current view was drawn: while the curve editor is open, its list follows (a dashboard draws its panels late)."""
+        if pane.style_group != self.group or not self.drawer.is_open or not self.curves_section.visible:
+            return
+        if self._listed.get(id(pane)) is pane.object:
+            return  # the same figure drawn again (a colour or template change): the list is still right
+        self.refresh_plots()
+
+    def toggle(self) -> None:
+        if self.drawer.is_open:
+            self.drawer.close()
+        else:
+            self.open()
+
+    def open(self) -> None:
+        if self.group is None:
+            return
+        self.sync()
+        self.refresh_plots()
+        self.drawer.open()
+
+    # ------------------------------------------------------------------------------------------------------ state -> widgets
+
+    def sync(self) -> None:
+        """Show the controller's state in the widgets (called after every change, from any view)."""
+        c = self.controller
+        self._syncing = True
+        try:
+            choices = c.template_choices()
+            self.template_select.options = choices
+            default_id = c.store.default_id() if c.store is not None else ft.DEFAULT_TEMPLATE_ID
+            self.template_select.value = default_id if default_id in choices.values() else next(iter(choices.values()))
+            self.palette_select.value = c.palette_name or TEMPLATE_OWN_PALETTE
+            self.font_value.object = (
+                f"<span style='font-size:13px; color:#1c1d1f; min-width:64px; display:inline-block; text-align:center;'>"
+                f"{'+' if c.font_delta_pt >= 0 else '−'}{abs(c.font_delta_pt):.1f} pt</span>"
+            )
+            self.font_minus.disabled = c.font_delta_pt <= app_style.FONT_DELTA_MIN + 1e-9
+            self.font_plus.disabled = c.font_delta_pt >= app_style.FONT_DELTA_MAX - 1e-9
+            self.consistent.value = c.consistent_colors
+            no_project = c.store is None
+            for w in (self.template_select, self.consistent, self.save_btn, self.save_name, self.edit_btn):
+                w.disabled = no_project
+            self.save_btn.disabled = no_project or not c.is_modified
+            self.discard_btn.disabled = not c.is_modified
+        finally:
+            self._syncing = False
+        if self.curves_section.visible:
+            self._build_curve_rows()
+
+    def _say(self, text: str, kind: str = "info") -> None:
+        colour = {"info": "#475569", "ok": "#166534", "error": "#b91c1c"}.get(kind, "#475569")
+        self.status.object = f"<div style='font-size:12px; color:{colour};'>{html.escape(text)}</div>" if text else ""
+        if kind == "error":
+            logger.warning("Style panel: %s", text)
+
+    def _guard(self, action: Callable[[], Any]) -> None:
+        """Run a panel action; a failure is shown in the panel and logged, never silent."""
+        try:
+            action()
+        except TemplateError as exc:
+            self._say(str(exc), "error")
+        except Exception as exc:
+            logger.exception("Style panel action failed")
+            self._say(f"That did not work: {exc}", "error")
+
+    # ------------------------------------------------------------------------------------------------------ widgets -> state
+
+    def _template_chosen(self, event: Any) -> None:
+        if self._syncing or not event.new:
+            return
+        self._guard(lambda: self.controller.select_template(str(event.new)))
+        self._say("The plots use this template; it is now the project default.", "ok")
+
+    def _palette_chosen(self, event: Any) -> None:
+        if self._syncing:
+            return
+        name = None if event.new == TEMPLATE_OWN_PALETTE else str(event.new)
+        self._guard(lambda: self.controller.set_palette(name))
+
+    def _consistent_changed(self, event: Any) -> None:
+        if self._syncing:
+            return
+        self._guard(lambda: self.controller.set_consistent_colors(bool(event.new)))
+
+    def _save_as_new(self) -> None:
+        name = (self.save_name.value or "").strip()
+        if not name:
+            self._say("Type a name for the new template first.", "error")
+            return
+        tpl = self.controller.save_as_new(name)
+        self.save_name.value = ""
+        self._say(f"Saved as '{tpl.name}', now the project default.", "ok")
+
+    def _edit_in_figures(self) -> None:
+        if self._on_edit_template is None or self.controller.store is None:
+            return
+        self.drawer.close()
+        self._on_edit_template(self.controller.store.default_id())
+
+    # ------------------------------------------------------------------------------------------------------ curve colours
+
+    def _toggle_curves(self) -> None:
+        self.curves_section.visible = not self.curves_section.visible
+        if self.curves_section.visible:
+            self.refresh_plots()
+
+    def plots(self) -> list[PlotEntry]:
+        """The plots of the current view that hold a figure (one entry per plot kind; on the Dashboard one per panel)."""
+        if self.group == "dashboard":
+            return list(self._dashboard_plots()) if self._dashboard_plots is not None else []
+        if self.group is None:
+            return []
+        seen: dict[str, PlotEntry] = {}
+        for pane in app_style.live_panes(self.group):
+            kind = pane.effective_kind
+            if kind and kind not in seen:
+                seen[kind] = PlotEntry(kind, KIND_LABELS.get(kind, pane.style_label or kind), pane)
+            elif kind:
+                seen[kind] = PlotEntry(kind, seen[kind].label, pane)  # the newest pane of a kind holds the newest figure
+        return list(seen.values())
+
+    def refresh_plots(self) -> None:
+        """Re-read which plots the current view shows (the list of the curve-colour editor)."""
+        self._plots = self.plots()
+        self._listed = {id(p.pane): p.pane.object for p in self._plots}
+        options = {p.label: p.key for p in self._plots}
+        self._syncing = True
+        try:
+            keep = self.plot_select.value
+            self.plot_select.options = options
+            self.plot_select.value = keep if keep in options.values() else (next(iter(options.values())) if options else None)
+        finally:
+            self._syncing = False
+        self._build_curve_rows()
+
+    def _entry(self) -> PlotEntry | None:
+        return next((p for p in self._plots if p.key == self.plot_select.value), None)
+
+    def _current_overrides(self, entry: PlotEntry) -> dict[str, str]:
+        return entry.pane.overrides()
+
+    def _build_curve_rows(self) -> None:
+        entry = self._entry()
+        if entry is None or entry.pane.object is None:
+            self.curve_rows.objects = []
+            self.curves_reset.disabled = True
+            self.curves_note.object = "<div style='font-size:12px; color:#64748b;'>No plot with curves is shown in this view.</div>"
+            return
+        fig = entry.pane.object if isinstance(entry.pane.object, go.Figure) else go.Figure(entry.pane.object)
+        overrides = self._current_overrides(entry)
+        shown = app_style.curve_colors_shown(app_style.styled_copy(fig, app_style.active_style(), overrides))
+        keys = app_style.curve_keys(fig)
+        rows: list[Any] = []
+        for key in keys[:40]:
+            # the picker's label is the curve key; a manually set colour is marked with a pencil
+            picker = pn.widgets.ColorPicker(
+                name=f"{key} ✎" if key in overrides else key, value=overrides.get(key) or shown.get(key) or "#000000",
+                margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-style-curve"],
+            )  # fmt: skip
+            picker.curve_key = key
+            picker.param.watch(lambda e, k=key: self._curve_changed(k, e.new), "value")
+            rows.append(picker)
+        self.curve_rows.objects = rows
+        self.curves_reset.disabled = not overrides
+        where = "kept for this session and saved with the plot when you ☆ it" if self.group != "dashboard" else "saved in this panel"
+        more = f" Only the first 40 of {len(keys)} curves are listed." if len(keys) > 40 else ""
+        self.curves_note.object = (
+            f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not keys else f'Colours are {where}.'}{more}</div>"
+        )
+
+    def _curve_changed(self, key: str, colour: str) -> None:
+        entry = self._entry()
+        if entry is None or self._syncing:
+            return
+        parsed = ft.parse_color(str(colour))
+        if not parsed:
+            self._say(f"'{colour}' is not a colour.", "error")
+            return
+        colors = {**self._current_overrides(entry), key: parsed}
+        self._guard(lambda: self._write_colors(colors, rebuild=False))
+
+    def _write_colors(self, colors: dict[str, str], rebuild: bool = True) -> None:
+        entry = self._entry()
+        if entry is None:
+            return
+        if self.group == "dashboard":
+            if self._set_dashboard_colors is None:
+                return
+            self._set_dashboard_colors(entry.key, colors)
+        elif self.group is not None:
+            app_style.set_view_curve_colors(self.group, entry.key, colors)
+        if rebuild:
+            self._build_curve_rows()
+        self.curves_reset.disabled = not colors

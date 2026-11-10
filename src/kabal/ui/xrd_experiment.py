@@ -89,7 +89,7 @@ class XrdSection:
             styles={"flex": "0 0 auto", "min-height": "40px"},
         )
         self.card_plot = StyledPlotly(
-            None, sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-card-plot"],
+            None, style_group="experiment", style_kind="xrd_pattern", style_label="XRD pattern", sizing_mode="stretch_both", margin=0, css_classes=["kabal-xrd-card-plot"],
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip
         #: the plot in one box with an explicit height (the card does not count stacked children by itself)

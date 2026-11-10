@@ -69,6 +69,25 @@ def _finish(spec: PlotSpec) -> PlotSpec:
     return PlotSpec(**{**result.spec.__dict__, "title": spec.title})
 
 
+def with_view_colors(spec: PlotSpec, group: str) -> PlotSpec:
+    """``spec`` carrying the manual curve colours the view ``group`` ("experiment" / "compare") shows for its kind (Phase 8d F2).
+
+    Every capture (the ☆, Update panel) goes through the views' ``to_plot_spec``, which calls this: the colours travel with the plot into
+    its dashboard panel. They are part of the look, not of the recipe (``recipe_key`` ignores them, so the ★ lookup is unchanged)."""
+    from dataclasses import replace
+
+    from kabal.ui import app_style
+
+    return replace(spec, curve_colors=app_style.view_curve_colors(group, spec.kind))
+
+
+def load_view_colors(spec: PlotSpec, group: str) -> None:
+    """The reverse of :func:`with_view_colors` (a panel opened for Edit): the view shows the panel's colours for its kind."""
+    from kabal.ui import app_style
+
+    app_style.set_view_curve_colors(group, spec.kind, spec.curve_colors)
+
+
 def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return ps.default_analysis(kind), ps.default_display(kind)
 

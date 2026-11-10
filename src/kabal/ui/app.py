@@ -20,7 +20,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,7 @@ from kabal.storage.dashboards import DashboardError, DashboardStore
 from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.storage.session import load_session_state, save_session_state
-from kabal.ui import panel_render, spec_capture
+from kabal.ui import app_style, panel_render, spec_capture
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks, EditHooks
 from kabal.ui.banners import RequirementsBanner
@@ -78,6 +78,7 @@ from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
 from kabal.ui.style_controller import StyleController
+from kabal.ui.style_panel import PlotEntry, StylePanel
 from kabal.ui.template import KabalTemplate
 
 pn.extension("plotly", "tabulator", notifications=True)
@@ -132,6 +133,8 @@ class _EditSession:
     title: str
     kind: str
     target: str  # "Experiment" or "Compare"
+    #: the manual curve colours the target view had for this kind before the panel's were loaded (given back when the edit ends)
+    colors_before: dict[str, str] = field(default_factory=dict)
 
 
 class KabalApp:
@@ -192,6 +195,10 @@ class KabalApp:
         self.figures_view = FiguresView()  # Phase 8d: style templates (the fourth top-level view)
         self.style = StyleController()  # Phase 8d F2: the active look of every plot; the Style panels talk to it
         self.figures_view.on_style_changed = self.style.reload
+        self.style_panel = StylePanel(
+            self.style, dashboard_plots=self._dashboard_style_plots,
+            set_dashboard_colors=self.dashboard_view.set_panel_curve_colors, on_edit_template=self._edit_template_in_figures,
+        )  # fmt: skip
         self._dashboard_hooks = DashboardHooks(add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe)
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
@@ -795,9 +802,23 @@ class KabalApp:
         self.compare_view.set_selected_scans(ids)
         self._save_current_session()
 
+    def _dashboard_style_plots(self) -> list[PlotEntry]:
+        """The panels of the dashboard shown that hold a figure (the Style panel's curve-colour list, Phase 8d F2)."""
+        return [
+            PlotEntry(pid, card.plot.style_label or pid, card.plot)
+            for pid, card in self.dashboard_view.cards.items()
+            if card.plot.object is not None
+        ]
+
+    def _edit_template_in_figures(self, template_id: str) -> None:
+        """The Style panel's "Edit template in Figures": the Figures view opens on that template."""
+        self.figures_view.show_template(template_id)
+        self.mode_switch.value = "Figures"
+
     def _on_mode_switched(self, new_mode: str) -> None:
         """Handle switching between Experiment and Compare modes."""
         logger.info("Switched to mode: %s", new_mode)
+        self.style_panel.set_group(new_mode.lower() if new_mode != "Figures" else None)
         self._leave_dashboard_mode(new_mode)
         if new_mode == "Compare" and self.compare_view._xrd.is_active():
             self.compare_view._xrd.on_type_changed()
@@ -838,6 +859,8 @@ class KabalApp:
             self._end_edit_session()
             self._show_in_canvas(self.figures_view.panel())
             self.figures_view.refresh()
+        if self.style_panel.drawer.is_open:
+            self.style_panel.refresh_plots()  # the view has drawn its plots now: the curve-colour list follows them
         self._save_current_session()
 
     def _project_menu_items(self) -> list[Any]:
@@ -957,6 +980,7 @@ class KabalApp:
 
         def _do_edit() -> None:
             self._edit_session = session
+            session.colors_before = app_style.view_curve_colors(session.target.lower(), session.kind)
             notes: list[str] = []
             self.dqdv_settings.begin_session()  # the panel's step / window / order show in the views but never replace the project's
             if spec.kind == "dqdv":
@@ -1014,6 +1038,7 @@ class KabalApp:
 
         def _do_edit() -> None:
             self._edit_session = session
+            session.colors_before = app_style.view_curve_colors(session.target.lower(), session.kind)
             notes: list[str] = []
             if target == "Experiment":
                 scan = xs.require_scan(present[0].id)
@@ -1068,7 +1093,10 @@ class KabalApp:
 
     def _end_edit_session(self) -> None:
         was_editing = self._edit_session is not None
+        ended = self._edit_session
         self._edit_session = None
+        if ended is not None:  # the view shows its own manual colours again (Update panel already stored the panel's)
+            app_style.set_view_curve_colors(ended.target.lower(), ended.kind, ended.colors_before)
         self._edit_banner.visible = False
         if was_editing:
             self.dqdv_settings.end_session()  # the project's dQ/dV values come back
@@ -2725,7 +2753,7 @@ class KabalApp:
         # Edit Experiment Info: an overlay drawer (a root of its own, position: fixed), so opening it never resizes a plot
         self._side_sheet = Drawer("Edit Experiment Info", self.editor.panel(), key="edit-experiment")
         self._side_sheet.sheet.css_classes = [*self._side_sheet.sheet.css_classes, "kabal-edit-side-sheet"]
-        link_drawers(self._side_sheet, self.sidebar.action_bar.drawer)
+        link_drawers(self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer)
 
         # Main area: Left Library panel + Center Canvas + Right Properties panel (the editor drawers float over it)
         self.main_layout = pn.Row(
@@ -3101,7 +3129,10 @@ class KabalApp:
         self.template = KabalTemplate(
             title="Kabal — Straight to the insight",
             header=[header_row, self._status_alert],
-            main=[self.main_layout, self._side_sheet.layer, self.sidebar.action_bar.drawer.layer],
+            main=[
+                self.main_layout, self._side_sheet.layer, self.sidebar.action_bar.drawer.layer,
+                self.style_panel.drawer.layer, self.style_panel.tab,
+            ],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
             sidebar=[self.busy.bridge],

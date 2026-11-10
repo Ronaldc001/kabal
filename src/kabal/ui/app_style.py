@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -111,6 +111,10 @@ def view_curve_colors(group: str, kind: str) -> dict[str, str]:
     return dict(_view_colors.get((group, kind), {}))
 
 
+#: the view groups whose panes read their manual colours from the session store above (a dashboard pane keeps its own, from its PlotSpec)
+VIEW_GROUPS = ("experiment", "compare")
+
+
 def set_view_curve_colors(group: str, kind: str, colors: Mapping[str, str]) -> None:
     """Remember the manual colours of a view's plot and redraw the live panes that show it."""
     clean = cc.clean_overrides(colors)
@@ -118,23 +122,41 @@ def set_view_curve_colors(group: str, kind: str, colors: Mapping[str, str]) -> N
         _view_colors[(group, kind)] = clean
     else:
         _view_colors.pop((group, kind), None)
-    for pane in list(_panes):
-        if (pane.style_group, pane.style_kind) == (group, kind):
-            pane.curve_colors = dict(clean)
+    _redraw(lambda p: (p.style_group, p.effective_kind) == (group, kind))
 
 
 def clear_view_curve_colors() -> None:
     """Forget every view's manual colours (a project was closed or opened)."""
-    keys = list(_view_colors)
+    keys = set(_view_colors)
     _view_colors.clear()
-    for pane in list(_panes):
-        if (pane.style_group, pane.style_kind) in keys:
-            pane.curve_colors = {}
+    _redraw(lambda p: (p.style_group, p.effective_kind) in keys)
 
 
 def live_panes(group: str) -> list[StyledPlotly]:
     """The panes of a view group that hold a figure, in creation order (the Style panel's "Curve colours" lists them)."""
     return sorted((p for p in _panes if p.style_group == group and p.object is not None), key=lambda p: p.style_order)
+
+
+#: called with a pane each time it is given a new figure (the Style panel keeps its curve-colour list in step with the plots shown)
+_figure_listeners: list[Callable[[StyledPlotly], None]] = []
+
+
+def add_figure_listener(fn: Callable[[StyledPlotly], None]) -> None:
+    _figure_listeners.append(fn)
+
+
+def remove_figure_listener(fn: Callable[[StyledPlotly], None]) -> None:
+    if fn in _figure_listeners:
+        _figure_listeners.remove(fn)
+
+
+def _redraw(match: Any) -> None:
+    for pane in list(_panes):
+        try:
+            if pane.object is not None and match(pane):
+                pane.param.trigger("object")
+        except Exception:
+            logger.exception("A plot could not be redrawn with its colours")
 
 
 def refresh_panes() -> None:
@@ -380,9 +402,9 @@ def styled_copy(fig: go.Figure, style: AppStyle | None = None, overrides: Mappin
 class StyledPlotly(pn.pane.Plotly):
     """The Plotly pane of the app: shows a restyled copy of its figure (see the module docstring)."""
 
-    curve_colors = param.Dict(default={}, doc="{curve key: '#RRGGBB'} manual colours of this plot (stored in its PlotSpec)")
+    curve_colors = param.Dict(default={}, doc="{curve key: '#RRGGBB'} manual colours of a dashboard plot (stored in its PlotSpec)")
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
-    style_kind = param.String(default="", doc="the plot kind inside the view (the key of its manual colours)")
+    style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
     style_label = param.String(default="", doc="how the Style panel names this plot")
 
     # Python-side only: Panel would otherwise sync these params to the Bokeh PlotlyPlot model, which has no such properties
@@ -391,13 +413,40 @@ class StyledPlotly(pn.pane.Plotly):
 
     _counter = 0
 
-    def __init__(self, object: Any = None, **params: Any) -> None:
+    def __init__(self, object: Any = None, kind_fn: Callable[[], str] | None = None, **params: Any) -> None:
         super().__init__(object, **params)
         StyledPlotly._counter += 1
         self.style_order = StyledPlotly._counter
-        if self.style_group and "curve_colors" not in params:
-            self.curve_colors = view_curve_colors(self.style_group, self.style_kind)
+        #: a pane whose plot kind changes (an expanded view, Compare's One plot) names its current kind through this callable
+        self.kind_fn = kind_fn
         _panes.add(self)
+
+    @property
+    def effective_kind(self) -> str:
+        if self.kind_fn is not None:
+            try:
+                return str(self.kind_fn() or "")
+            except Exception:
+                logger.exception("The kind of a plot could not be read")
+                return ""
+        return self.style_kind
+
+    def overrides(self) -> dict[str, str]:
+        """The manual colours this pane draws with: the view's session store (Experiment / Compare) or its own (a dashboard panel)."""
+        if self.style_group in VIEW_GROUPS:
+            kind = self.effective_kind
+            return view_curve_colors(self.style_group, kind) if kind else {}
+        return dict(self.curve_colors)
+
+    @param.depends("object", watch=True)
+    def _figure_changed(self) -> None:
+        if not self.style_group or self.object is None:
+            return
+        for fn in _figure_listeners:
+            try:
+                fn(self)
+            except Exception:
+                logger.exception("A Style panel could not follow a new plot")
 
     @param.depends("curve_colors", watch=True)
     def _curve_colors_changed(self) -> None:
@@ -407,7 +456,7 @@ class StyledPlotly(pn.pane.Plotly):
     def _to_figure(self, obj: Any) -> Any:
         fig = super()._to_figure(obj)
         try:
-            return styled_copy(fig, _active, self.curve_colors)
+            return styled_copy(fig, _active, self.overrides())
         except Exception:
             logger.exception("Restyling a plot failed; showing it as built")
             return fig

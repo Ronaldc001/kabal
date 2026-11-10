@@ -13,7 +13,9 @@ a token drops a render that a newer one replaced.
 
 from __future__ import annotations
 
+import dataclasses
 import html
+import json
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -21,6 +23,7 @@ from typing import Any
 import panel as pn
 
 from kabal.core import plotspec as ps
+from kabal.core.curve_colors import clean_overrides
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.dashboards import (
     COLUMN_CHOICES,
@@ -116,6 +119,15 @@ def _footnotes_html(lines: list[str]) -> str:
     )
 
 
+def record_curve_colors(record: PanelRecord) -> dict[str, str]:
+    """The manual curve colours stored in a panel's PlotSpec (``{}`` when none or unreadable; Phase 8d F2)."""
+    try:
+        raw = json.loads(record.spec_json or "{}")
+    except ValueError:
+        return {}
+    return clean_overrides(raw.get("curve_colors")) if isinstance(raw, dict) else {}
+
+
 class PanelCard:
     """One panel of the grid: header (title, size), selection line, plot or message, footer (badges, notes)."""
 
@@ -180,6 +192,7 @@ class PanelCard:
         self.skeleton = create_plot_skeleton("Rendering…")
         self.skeleton.visible = True
         self.plot = StyledPlotly(
+            style_group="dashboard", style_kind=record.panel_id, style_label=record.title or "", curve_colors=record_curve_colors(record),
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -259,6 +272,7 @@ class PanelCard:
             else ""
         )
         if result.figure is not None:
+            self.plot.style_label = self.record.title or result.title or panel_render.KIND_LABELS.get(result.kind, result.kind)
             self.plot.object = result.figure
             self.skeleton.visible, self.message.visible, self.plot.visible = False, False, True
         else:
@@ -608,11 +622,11 @@ class DashboardView:
             footer = _badge_html(result.badges) + notes + _footnotes_html(result.footnotes)
             if result.compute is not None:
                 footer += "<div style='font-size:12px; color:#475569;'>Not computed yet: close this view and press Compute on the panel.</div>"
-            _safe_execute(
-                lambda: self.overlay.show(
-                    title, result.subtitle, result.figure, result.message, position, total, footer
-                )
-            )
+            def _show() -> None:
+                self.overlay.plot.curve_colors = record_curve_colors(rec)  # the panel's manual colours (Phase 8d F2)
+                self.overlay.show(title, result.subtitle, result.figure, result.message, position, total, footer)
+
+            _safe_execute(_show)
 
         run_busy(_render, label="Opening the panel…")
 
@@ -716,6 +730,25 @@ class DashboardView:
             self._set_error(str(exc))
             return
         self.refresh_in_busy()
+
+    def set_panel_curve_colors(self, panel_id: str, colors: dict[str, str]) -> None:
+        """Store manual curve colours in a panel's PlotSpec (Phase 8d F2) and redraw it; raises ``DashboardError`` with a user message."""
+        if self.catalog is None:
+            raise DashboardError("Open a project first.")
+        store = DashboardStore(self.catalog)
+        record = store.get_panel(panel_id)
+        if record is None:
+            raise DashboardError("This panel no longer exists.")
+        parsed = record.load_spec()
+        if parsed.spec is None:
+            raise DashboardError("The recipe of this panel cannot be read, so its colours cannot be saved.")
+        clean = clean_overrides(colors)
+        updated = store.update_panel(panel_id, spec=dataclasses.replace(parsed.spec, curve_colors=clean))
+        card = self.cards.get(panel_id)
+        if card is not None:
+            card.record = updated
+            card.plot.curve_colors = clean
+        logger.info("Panel %s: %d manual curve colours", panel_id, len(clean))
 
     def _resize_panel(self, panel_id: str, w: int, h: int) -> None:
         if self.store is None:

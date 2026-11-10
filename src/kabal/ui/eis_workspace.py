@@ -204,6 +204,7 @@ class EISWorkspace:
 
         # plot panes: Nyquist / Bode / KK share ``pane``; the DRT tab uses the DRT controller's pane and hint
         self.pane = StyledPlotly(
+            style_group="experiment", kind_fn=lambda: _KIND_OF_TAB.get(self.tab, ""), style_label="EIS workspace",
             sizing_mode="stretch_both", styles={"width": "100%", "height": "100%"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"}, margin=0,
         )  # fmt: skip

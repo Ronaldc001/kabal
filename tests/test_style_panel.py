@@ -1,0 +1,226 @@
+"""Phase 8d F2 without a browser: curve colours through spec capture and the dashboard, the Style panel and its controller wiring."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Generator
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from kabal.core import figure_template as ft
+from kabal.core import plotspec as ps
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.dashboards import DashboardStore
+from kabal.storage.database import ProjectDatabase
+from kabal.storage.figure_templates import FigureTemplateStore
+from kabal.ui import app_style, figure_cache
+from kabal.ui.app import KabalApp
+from kabal.ui.app_style import AppStyle
+from kabal.ui.style_panel import STYLE_DRAWER_WIDTH_PX, TEMPLATE_OWN_PALETTE
+
+
+def _cycling(cat: CatalogManager, exp_id: str, ds: str) -> None:
+    cat.con.execute(
+        "INSERT INTO datasets (dataset_id, name, source_filename, technique, header_extra_json, tags, created_at, updated_at) "
+        "VALUES (?, ?, 'c.mpr', 'cycling', '{}', 'user', '2026-01-01', '2026-01-01')", [ds, ds],
+    )  # fmt: skip
+    cat.link_dataset_to_experiment(exp_id, ds, sequence_order=1)
+    t = np.arange(0, 7201, 60.0)
+    rows = []
+    for cycle in (1, 2):  # one charge and one discharge per cycle
+        for half, (step, sign) in enumerate((("cc_charge", 1.0), ("cc_discharge", -1.0)), start=1):
+            rows.append(pd.DataFrame({
+                "time_s": t + (cycle - 1) * 2 * 7260 + (half - 1) * 7260, "voltage_V": 3.0 + sign * t / 14400.0 + (0.0 if sign > 0 else 0.5),
+                "current_A": sign * 1e-3, "capacity_Ah": 1e-3 * t / 3600.0, "step_index": 2 * (cycle - 1) + half, "step_type": step,
+                "half_cycle": 2 * (cycle - 1) + half, "cycle": cycle, "temperature_C": 25.0,
+            }))  # fmt: skip
+    cat.store_timeseries(ds, pd.concat(rows, ignore_index=True))
+
+
+@pytest.fixture(autouse=True)
+def _clean_style() -> Generator[None, None, None]:
+    app_style.set_active_style(AppStyle(), refresh=False)
+    app_style.clear_view_curve_colors()
+    yield
+    app_style.set_active_style(AppStyle(), refresh=False)
+    app_style.clear_view_curve_colors()
+
+
+@pytest.fixture()
+def app(tmp_path: Path) -> Generator[KabalApp, None, None]:
+    figure_cache.clear()
+    os.environ["KABAL_SESSION_FILE"] = str(tmp_path / "session.json")
+    db_path = tmp_path / "style.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    cat = CatalogManager(db)
+    cat.create_experiment(experiment_id="EXP-0001", name="Cell A", batch="B21", cell_id="ZQ6")
+    cat.create_experiment(experiment_id="EXP-0002", name="Cell B", batch="B22", cell_id="XCL08")
+    _cycling(cat, "EXP-0001", "D1")
+    _cycling(cat, "EXP-0002", "D2")
+    db.close()
+    a = KabalApp(initial_db_path=db_path)
+    yield a
+    if a.db:
+        a.db.close()
+    os.environ.pop("KABAL_SESSION_FILE", None)
+    figure_cache.clear()
+
+
+def _open_experiment(app: KabalApp, eid: str = "EXP-0001") -> None:
+    app.mode_switch.value = "Experiment"
+    app.experiment_view.set_active_experiment(eid)
+    app.experiment_view.refresh()
+
+
+def _profile_panel(app: KabalApp, colors: dict[str, str] | None = None) -> tuple[str, str]:
+    _open_experiment(app)
+    spec = app.experiment_view.to_plot_spec("profile")
+    store = DashboardStore(app.catalog)
+    d = store.create_dashboard("Board")
+    panel = store.add_panel(d.dashboard_id, replace(spec, curve_colors=colors or {}), w=1, h=1)
+    return d.dashboard_id, panel.panel_id
+
+
+# ---------------------------------------------------------------------------------------------------------- capture and edit
+
+
+def test_a_captured_spec_carries_the_views_curve_colours_and_the_recipe_key_ignores_them(app: KabalApp) -> None:
+    _open_experiment(app)
+    plain = app.experiment_view.to_plot_spec("profile")
+    assert plain.curve_colors == {}
+    app_style.set_view_curve_colors("experiment", "profile", {"Cycle 1": "#ff0000"})
+    spec = app.experiment_view.to_plot_spec("profile")
+    assert spec.curve_colors == {"Cycle 1": "#FF0000"}
+    assert app.experiment_view.to_plot_spec("dqdv").curve_colors == {}  # colours belong to one plot kind
+    assert ps.recipe_key(spec) == ps.recipe_key(plain)  # the ★ lookup does not change
+    assert ps.parse(ps.to_json(spec)).spec.curve_colors == {"Cycle 1": "#FF0000"}  # stored with the panel
+
+
+def test_compare_capture_uses_the_colours_of_the_one_plot_type(app: KabalApp) -> None:
+    app.sidebar.set_comparison(["EXP-0001", "EXP-0002"])
+    app.mode_switch.value = "Compare"
+    cv = app.compare_view
+    assert cv._one_plot_pane.effective_kind == "profile"
+    app_style.set_view_curve_colors("compare", "profile", {"EXP-0002": "#00AA00"})
+    assert cv.to_plot_spec("profile").curve_colors == {"EXP-0002": "#00AA00"}
+    cv.active_one_plot_type = "Retention"
+    assert cv._one_plot_pane.effective_kind == "retention" and cv._one_plot_pane.overrides() == {}
+
+
+def test_editing_a_panel_shows_its_colours_and_gives_the_views_own_back(app: KabalApp) -> None:
+    _dash, pid = _profile_panel(app, {"Cycle 2": "#112233"})
+    app_style.set_view_curve_colors("experiment", "profile", {"Cycle 1": "#AABBCC"})  # the view's own, before the edit
+    app._begin_edit_panel(pid)
+    assert app._edit_session is not None and app.mode_switch.value == "Experiment"
+    assert app_style.view_curve_colors("experiment", "profile") == {"Cycle 2": "#112233"}
+    app_style.set_view_curve_colors("experiment", "profile", {"Cycle 2": "#445566"})  # changed while editing
+    app._update_edited_panel()
+    assert DashboardStore(app.catalog).get_panel(pid).load_spec().spec.curve_colors == {"Cycle 2": "#445566"}
+    assert app_style.view_curve_colors("experiment", "profile") == {"Cycle 1": "#AABBCC"}
+
+
+def test_a_new_project_forgets_the_session_colours(app: KabalApp) -> None:
+    app_style.set_view_curve_colors("experiment", "profile", {"Cycle 1": "#AABBCC"})
+    app.style.set_catalog(app.catalog)
+    assert app_style.view_curve_colors("experiment", "profile") == {}
+
+
+# ---------------------------------------------------------------------------------------------------------- the dashboard
+
+
+def test_a_dashboard_panel_draws_with_its_stored_colours_and_the_style_panel_changes_them(app: KabalApp) -> None:
+    _dash, pid = _profile_panel(app, {"Cycle 1": "#123456"})
+    app.mode_switch.value = "Dashboard"
+    card = app.dashboard_view.cards[pid]
+    assert card.plot.overrides() == {"Cycle 1": "#123456"}
+    shown = card.plot._to_figure(card.plot.object)
+    assert {t.line.color for t in shown.data if app_style.trace_key(t) == "Cycle 1"} == {"#123456"}
+    sp = app.style_panel
+    assert sp.group == "dashboard"
+    sp.open()
+    sp._toggle_curves()
+    assert [p.key for p in sp._plots] == [pid]
+    assert "Cycle 1 ✎" in [r.name for r in sp.curve_rows.objects]  # a stored colour is marked
+    sp._curve_changed("Cycle 2", "#abcdef")
+    stored = DashboardStore(app.catalog).get_panel(pid).load_spec().spec.curve_colors
+    assert stored == {"Cycle 1": "#123456", "Cycle 2": "#ABCDEF"}
+    assert card.plot.overrides() == stored
+    sp.curves_reset.clicks += 1
+    assert DashboardStore(app.catalog).get_panel(pid).load_spec().spec.curve_colors == {}
+
+
+# ---------------------------------------------------------------------------------------------------------- the Style panel
+
+
+def test_the_style_panel_lists_the_experiment_plots_and_recolours_a_curve(app: KabalApp) -> None:
+    _open_experiment(app)
+    sp = app.style_panel
+    sp.open()
+    sp._toggle_curves()
+    kinds = [p.key for p in sp._plots]
+    assert "profile" in kinds and "capacity_ce" in kinds
+    sp.plot_select.value = "profile"
+    keys = [r.curve_key for r in sp.curve_rows.objects]
+    assert keys[:2] == ["Cycle 1", "Cycle 2"]
+    sp._curve_changed("Cycle 2", "#FF00FF")
+    assert app_style.view_curve_colors("experiment", "profile") == {"Cycle 2": "#FF00FF"}
+    pane = app.experiment_view._profiles_pane
+    shown = pane._to_figure(pane.object)
+    assert {t.line.color for t in shown.data if app_style.trace_key(t) == "Cycle 2"} == {"#FF00FF"}
+
+
+def test_font_palette_template_and_consistent_colours_drive_the_controller(app: KabalApp) -> None:
+    sp, c = app.style_panel, app.style
+    assert sp.template_select.value == ft.DEFAULT_TEMPLATE_ID and sp.palette_select.value == TEMPLATE_OWN_PALETTE
+    assert sp.save_btn.disabled and sp.discard_btn.disabled  # nothing changed yet
+    sp.font_plus.clicks += 1
+    assert c.font_delta_pt == 0.5 and "+0.5 pt" in sp.font_value.object
+    assert app_style.active_style().font_delta_pt == 0.5
+    sp.palette_select.value = "Origin classic"
+    assert app_style.active_style().template.palette.categorical == ft.NAMED_PALETTES["Origin classic"]
+    assert not sp.save_btn.disabled and not sp.discard_btn.disabled
+    sp.discard_btn.clicks += 1
+    assert c.font_delta_pt == 0.0 and c.palette_name is None and sp.palette_select.value == TEMPLATE_OWN_PALETTE
+    single = next(t.id for t in ft.BUILTIN_TEMPLATES if t.name.startswith("Single column"))
+    sp.template_select.value = single
+    assert FigureTemplateStore(app.catalog).default_id() == single and app_style.active_style().template.id == single
+    sp.consistent.value = True
+    assert c.consistent_colors and app.catalog.get_meta("figure_consistent_colors") == "1"
+    assert set(app_style.active_style().experiment_colors) == {"EXP-0001", "EXP-0002"}
+
+
+def test_save_as_new_template_stores_the_working_look_as_the_default(app: KabalApp) -> None:
+    sp = app.style_panel
+    sp.font_plus.clicks += 1
+    sp.font_plus.clicks += 1
+    sp.save_btn.clicks += 1
+    assert "Type a name" in sp.status.object  # no name: nothing saved
+    sp.save_name.value = "My talk"
+    sp.save_btn.clicks += 1
+    store = FigureTemplateStore(app.catalog)
+    tpl = store.get(store.default_id())
+    assert tpl.name == "My talk" and tpl.sizes.tick == ft.SCREEN_BASELINE.sizes.tick + 1.0
+    assert app.style.font_delta_pt == 0.0  # the step is now part of the template
+    assert "My talk" in sp.status.object and any("My talk" in label for label in sp.template_select.options)
+
+
+def test_edit_template_in_figures_opens_the_figures_view_on_the_default(app: KabalApp) -> None:
+    sp = app.style_panel
+    sp.edit_btn.clicks += 1
+    assert app.mode_switch.value == "Figures"
+    assert app.figures_view.current is not None and app.figures_view.current.id == ft.DEFAULT_TEMPLATE_ID
+    assert sp.group is None and not sp.tab.visible and not sp.drawer.is_open  # no Style panel in the Figures view
+
+
+def test_the_tab_toggles_a_narrow_non_modal_drawer(app: KabalApp) -> None:
+    sp = app.style_panel
+    assert sp.tab.visible and not sp.drawer.is_open and not sp.drawer.modal
+    sp.tab_btn.clicks += 1
+    assert sp.drawer.is_open
+    sp.tab_btn.clicks += 1
+    assert not sp.drawer.is_open
+    assert any(f"width: {STYLE_DRAWER_WIDTH_PX}px" in css for css in sp.drawer.sheet.stylesheets)

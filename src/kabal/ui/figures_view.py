@@ -134,6 +134,7 @@ class FiguresView:
         self._delete_armed = False
         #: called after a stored change (save, default, delete, import) so the app restyles its own plots (Phase 8d F2)
         self.on_style_changed: Callable[[], None] | None = None
+        self._show_next: str | None = None  # a template to select on the next refresh
         self._fields: list[tuple[_Field, Any]] = []
         self._build()
 
@@ -324,12 +325,17 @@ class FiguresView:
             return
         self.no_project.visible = False
         self.body.visible = True
-        keep = self.current.id if self.current else None
+        keep = self._show_next or (self.current.id if self.current else None)
+        self._show_next = None
         self._reload_list(select=keep or self.store.default_id())
         if self.store.problems:
             self._notice("Some stored templates had problems: " + "; ".join(self.store.problems[:3]), "warn")
         else:
             self._clear_notice()
+
+    def show_template(self, template_id: str) -> None:
+        """Select ``template_id`` the next time the view is shown (the Style panel's "Edit template in Figures")."""
+        self._show_next = template_id
 
     def _style_changed(self) -> None:
         if self.on_style_changed is not None:

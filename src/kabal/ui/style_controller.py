@@ -58,6 +58,7 @@ class StyleController:
         self.store = FigureTemplateStore(catalog) if catalog else None
         self.palette_name = None
         self.font_delta_pt = 0.0
+        app_style.clear_view_curve_colors()  # the session's manual colours belonged to the other project's plots
         self.reload()
 
     def reload(self) -> None:

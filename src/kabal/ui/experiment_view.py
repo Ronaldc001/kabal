@@ -577,30 +577,35 @@ class ExperimentView:
         # `calc(100% - margin)`; with the default margin a resize Panel ran after the app's refit left the figure 20 x 10 px larger
         # than its container (see the Compare pane)
         self._profiles_pane = StyledPlotly(
+            style_group="experiment", style_kind="profile", style_label="Voltage profile",
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._dqdv_pane = StyledPlotly(
+            style_group="experiment", style_kind="dqdv", style_label="dQ/dV",
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._efficiency_pane = StyledPlotly(
+            style_group="experiment", style_kind="capacity_ce", style_label="Capacity & CE",
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._retention_pane = StyledPlotly(
+            style_group="experiment", style_kind="retention", style_label="Retention",
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
         self._rate_pane = StyledPlotly(
+            style_group="experiment", style_kind="rate_summary", style_label="Rate capability",
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
@@ -608,6 +613,7 @@ class ExperimentView:
         )
         self._rate_table = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-rate-steps-table"])
         self._eis_pane = StyledPlotly(
+            style_group="experiment", style_kind="nyquist", style_label="Nyquist",
             sizing_mode="stretch_both",
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -628,6 +634,7 @@ class ExperimentView:
 
         # Expanded view pane and title
         self._expanded_plot_pane = StyledPlotly(
+            style_group="experiment", kind_fn=self._expanded_style_kind, style_label="Expanded plot",
             sizing_mode="stretch_both",
             margin=0,
             styles={"width": "100%", "height": "100%"},
@@ -1003,13 +1010,15 @@ class ExperimentView:
         """The PlotSpec of one of the cycling cards, or of an EIS plot (``source``: ``"card"`` or ``"workspace"``; by default the
         workspace when it is open, else the compact card). Raises ``SpecCaptureError`` with a user message."""
         if kind in XRD_KINDS:
-            return self._xrd.scan_view._star_spec(with_provenance)
-        if kind in EIS_KINDS:
-            return spec_capture.experiment_eis_spec(
+            spec = self._xrd.scan_view._star_spec(with_provenance)
+        elif kind in EIS_KINDS:
+            spec = spec_capture.experiment_eis_spec(
                 self, kind, source or ("workspace" if self._ws_active() else "card"), with_provenance
             )
-        with pscale.override(self.scale_for(kind)):
-            return spec_capture.experiment_spec(self, kind, with_provenance)
+        else:
+            with pscale.override(self.scale_for(kind)):
+                spec = spec_capture.experiment_spec(self, kind, with_provenance)
+        return spec_capture.with_view_colors(spec, "experiment")
 
     def scale_for(self, kind: str) -> str | None:
         """The potential scale the card of ``kind`` overrides the project default with (``None`` = the default)."""
@@ -1018,6 +1027,7 @@ class ExperimentView:
     def apply_plot_spec(self, spec: PlotSpec) -> None:
         """Load a cycling spec into this view's state and controls (no rendering: call ``refresh`` afterwards)."""
         spec_capture.apply_experiment(self, spec)
+        spec_capture.load_view_colors(spec, "experiment")
         if spec.kind in POTENTIAL_KINDS:
             self.plot_scales[spec.kind] = spec.potential_scale  # the panel brings its own scale
 
@@ -2465,6 +2475,14 @@ class ExperimentView:
         if kind is None:
             raise spec_capture.SpecCaptureError("This plot cannot be added to a dashboard yet.")
         return kind
+
+    #: the expanded card -> the PlotSpec kind whose manual curve colours it shows (Phase 8d F2)
+    _STYLE_KIND_OF_CARD: ClassVar[dict[str, str]] = {
+        "profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention", "rate": "rate_summary",
+    }  # fmt: skip
+
+    def _expanded_style_kind(self) -> str:
+        return self._STYLE_KIND_OF_CARD.get(self.expanded_plot_key or "", "")
 
     def show_edit_box(self, text_html: str | None) -> None:
         """The Update panel / Cancel box of the expanded view (``None`` hides it); the app calls it while a panel is edited."""

@@ -705,6 +705,8 @@ class CompareView:
         # with Panel's default margin a late resize left the figure 20 x 10 px larger than its container (it depended on the order
         # of the app's resize and Panel's own resize_layout)
         self._one_plot_pane = StyledPlotly(
+            kind_fn=self._one_plot_kind,  # Phase 8d F2: its manual curve colours are those of the plot type shown
+            style_group="compare",
             css_classes=["kabal-one-plot"],
             sizing_mode="stretch_both",
             margin=0,
@@ -819,9 +821,13 @@ class CompareView:
     def to_plot_spec(self, kind: str, with_provenance: bool = True) -> PlotSpec:
         """The PlotSpec of one of the cycling plots (raises ``SpecCaptureError`` with a user message)."""
         with pscale.override(self.plot_scale):  # the spec states the scale this plot is drawn on
-            if kind in XRD_KINDS:
-                return self._xrd.to_spec(with_provenance)
-            return spec_capture.compare_spec(self, kind, with_provenance)
+            spec = self._xrd.to_spec(with_provenance) if kind in XRD_KINDS else spec_capture.compare_spec(self, kind, with_provenance)
+        return spec_capture.with_view_colors(spec, "compare")
+
+    def _one_plot_kind(self) -> str:
+        """The PlotSpec kind of the One plot shown (the key of its manual curve colours, Phase 8d F2)."""
+        label = self.active_one_plot_type
+        return spec_capture.KIND_OF_ONE_PLOT.get(label) or XRD_PLOT_TYPES.get(label) or label.lower().replace(" ", "_")
 
     @property
     def plot_scale(self) -> str | None:
@@ -845,6 +851,7 @@ class CompareView:
 
         Returns notes about what Compare cannot show of the spec.
         """
+        spec_capture.load_view_colors(spec, "compare")
         if spec.kind in XRD_KINDS:
             return self._apply_xrd_spec(spec)
         self.selected_experiment_ids = [

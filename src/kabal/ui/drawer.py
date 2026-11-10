@@ -64,6 +64,11 @@ CLOSE_CSS = """
 .bk-btn:hover { background: #f1f0ed !important; color: #1c1d1f !important; }
 """
 
+def _with_width(css: str, width_px: int) -> str:
+    """``css`` (the sheet or the non-modal layer) for a drawer ``width_px`` wide instead of :data:`DRAWER_WIDTH_PX`."""
+    return css.replace(f"width: {DRAWER_WIDTH_PX}px", f"width: {int(width_px)}px")
+
+
 class DrawerKeys(pn.reactive.ReactiveHTML):
     """Invisible; while ``open`` is true, Esc anywhere on the page and a click on the backdrop of the drawer ``key`` (inside its
     layer, outside its sheet) add one to ``close_request``."""
@@ -110,6 +115,7 @@ class Drawer:
         key: str,
         on_close: Callable[[], None] | None = None,
         modal: bool = True,
+        width_px: int = DRAWER_WIDTH_PX,
     ) -> None:
         self.key = key
         self.modal = modal
@@ -134,14 +140,15 @@ class Drawer:
             body, sizing_mode="stretch_width", margin=0, css_classes=["kabal-drawer-body"], styles={"flex": "0 0 auto", "max-height": "none"}
         )
         self.sheet = pn.Column(
-            header, self.body, margin=0, css_classes=["kabal-drawer-sheet", f"kabal-drawer-sheet-{key}"], stylesheets=[SHEET_CSS]
+            header, self.body, margin=0, css_classes=["kabal-drawer-sheet", f"kabal-drawer-sheet-{key}"],
+            stylesheets=[_with_width(SHEET_CSS, width_px)],
         )
         self.keys = DrawerKeys(key=key, margin=0, width=0, height=0)
         self.keys.param.watch(lambda _e: self.close(), "close_request")
         self.layer = pn.Column(
             self.sheet, self.keys,
             visible=False, margin=0, css_classes=["kabal-drawer", f"kabal-drawer-{key}", "kabal-drawer-modal" if modal else "kabal-drawer-nonmodal"],
-            stylesheets=[LAYER_CSS if modal else NONMODAL_LAYER_CSS],
+            stylesheets=[LAYER_CSS if modal else _with_width(NONMODAL_LAYER_CSS, width_px)],
             # the page template (kabal.html) mounts a root tagged DRAWER_TAG outside <main>, in a fixed zero-size slot
             tags=[DRAWER_TAG],
         )  # fmt: skip
