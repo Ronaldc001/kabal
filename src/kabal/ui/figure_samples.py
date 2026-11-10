@@ -32,7 +32,7 @@ def voltage_profile() -> go.Figure:
         t = i / 2.0
         charge = _profile_curve(q, qmax, 3.35, 3.95, 0.45)
         discharge = _profile_curve(q, qmax, 3.9, 3.3, 0.55)
-        fig.add_trace(go.Scatter(x=q, y=charge, mode="lines", name=f"Cycle {label}", meta={"seq": t}, legendgroup=label))
+        fig.add_trace(go.Scatter(x=q, y=charge, mode="lines", name=f"Cycle {label}", meta={"seq": t, "role": "charge"}, legendgroup=label))
         fig.add_trace(
             go.Scatter(x=q, y=discharge, mode="lines", name=f"Cycle {label} discharge", meta={"seq": t, "role": "discharge"},
                        legendgroup=label, showlegend=False)

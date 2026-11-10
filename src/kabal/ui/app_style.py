@@ -115,18 +115,39 @@ class PlotLook:
     colors: Mapping[str, str] = field(default_factory=dict)
     gradient: Mapping[str, str] = field(default_factory=dict)
     ranges: Mapping[str, Sequence[float | None]] = field(default_factory=dict)
+    #: line and marker styles ``{curve key, group key or "*": style}`` (``core.plot_look.clean_line_style``)
+    styles: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     @staticmethod
-    def of(colors: Any = None, gradient: Any = None, ranges: Any = None) -> PlotLook:
+    def of(colors: Any = None, gradient: Any = None, ranges: Any = None, styles: Any = None) -> PlotLook:
         """A look from raw values (cleaned: invalid parts are dropped)."""
-        return PlotLook(cc.clean_overrides(colors or {}), pl.clean_gradient(gradient or {}), pl.clean_ranges(ranges or {}))
+        return PlotLook(
+            cc.clean_overrides(colors or {}), pl.clean_gradient(gradient or {}), pl.clean_ranges(ranges or {}), pl.clean_line_styles(styles or {})
+        )
+
+    @staticmethod
+    def from_fields(obj: Any) -> PlotLook:
+        """The look held by a PlotSpec (or a dict with the same keys): ``curve_colors``, ``curve_gradient``, ``axis_ranges``, ``curve_styles``."""
+        get = obj.get if isinstance(obj, Mapping) else (lambda name: getattr(obj, name, None))
+        return PlotLook.of(get("curve_colors"), get("curve_gradient"), get("axis_ranges"), get("curve_styles"))
+
+    def spec_fields(self) -> dict[str, Any]:
+        """The PlotSpec fields of this look (for ``dataclasses.replace(spec, **look.spec_fields())``)."""
+        return {
+            "curve_colors": dict(self.colors), "curve_gradient": dict(self.gradient),
+            "axis_ranges": {k: list(v) for k, v in self.ranges.items()}, "curve_styles": {k: dict(v) for k, v in self.styles.items()},
+        }  # fmt: skip
 
     def is_empty(self) -> bool:
-        return not (self.colors or self.gradient or self.ranges)
+        return not (self.colors or self.gradient or self.ranges or self.styles)
+
+    def changes_drawing(self) -> bool:
+        """True when the look changes the figure beyond curve colours (a gradient, ranges or line styles)."""
+        return bool(self.gradient or self.ranges or self.styles)
 
     def replace(self, **changes: Any) -> PlotLook:
-        d = {"colors": self.colors, "gradient": self.gradient, "ranges": self.ranges, **changes}
-        return PlotLook.of(d["colors"], d["gradient"], d["ranges"])
+        d = {"colors": self.colors, "gradient": self.gradient, "ranges": self.ranges, "styles": self.styles, **changes}
+        return PlotLook.of(d["colors"], d["gradient"], d["ranges"], d["styles"])
 
 
 # The looks of the plots of the Experiment and Compare views, kept for the session: ``{(group, kind): PlotLook}``. They travel with the
@@ -144,7 +165,7 @@ def view_look(group: str, kind: str) -> PlotLook:
 
 def set_view_look(group: str, kind: str, look: PlotLook) -> None:
     """Remember the look of a view's plot and redraw the live panes that show it."""
-    look = PlotLook.of(look.colors, look.gradient, look.ranges)
+    look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles)
     if look.is_empty():
         _view_looks.pop((group, kind), None)
     else:
@@ -376,13 +397,6 @@ def curve_keys(fig: go.Figure) -> list[str]:
         if key and (getattr(trace, "x", None) is not None):
             seen.setdefault(key, None)
     return list(seen)
-
-
-def trace_group(trace: Any) -> str:
-    """The group a curve belongs to for line styles and the curve list: Compare's experiment of an experiment × current curve
-    (``meta.kabal_group``), else ``""`` (the curve is its own group)."""
-    meta = getattr(trace, "meta", None)
-    return str(meta.get("kabal_group") or "") if isinstance(meta, dict) else ""
 
 
 @dataclass(frozen=True)
@@ -626,6 +640,74 @@ def apply_ranges(fig: go.Figure, ranges: Mapping[str, Sequence[float | None]]) -
         fig.layout.uirevision = f"{before}|ranges:{sorted((k, tuple(v)) for k, v in ranges.items())}"
 
 
+def trace_direction(trace: Any) -> str:
+    """``charge`` / ``discharge`` of a half-cycle curve (read from its hover data, else from the builder's dash), ``""`` otherwise."""
+    data = getattr(trace, "customdata", None)
+    try:
+        if data is not None and len(data) and len(data[0]) >= 3:
+            word = str(data[0][2]).strip().lower()
+            if word in ("charge", "discharge"):
+                return word
+    except (TypeError, ValueError):
+        pass
+    return ""
+
+
+def trace_group(trace: Any) -> str:
+    """The group a curve belongs to for line styles and the curve list: Compare's experiment of an experiment × current curve
+    (``meta.kabal_group``), else ``""`` (the curve is its own group)."""
+    meta = getattr(trace, "meta", None)
+    return str(meta.get("kabal_group") or "") if isinstance(meta, dict) else ""
+
+
+_BUILDER_DASH = {"charge": (None, "solid"), "discharge": ("dash",)}
+
+
+def _template_lines_differ(template: FigureTemplate) -> bool:
+    t, b = template.lines, BASELINE.lines
+    return (t.dash_charge, t.dash_discharge, t.curve_mode, t.marker_symbol) != (b.dash_charge, b.dash_discharge, b.curve_mode, b.marker_symbol)
+
+
+def apply_line_styles(fig: go.Figure, template: FigureTemplate, styles: Mapping[str, Mapping[str, Any]]) -> None:
+    """Draw the curves of ``fig`` (in place) with the template's line defaults (charge / discharge dash, curve mode, marker symbol)
+    and the plot's own line styles (``core.plot_look``; whole plot ``*`` < group < curve). Traces that are not curves (guides, style
+    keys) are left as built; a builder's own dash that is not the plain charge / discharge one (a post-rate step) is kept unless a
+    style sets it."""
+    t = template.lines
+    template_on = _template_lines_differ(template)
+    for trace in fig.data:
+        if not isinstance(trace, (go.Scatter, go.Scattergl)):
+            continue
+        key = trace_key(trace)
+        if not key:
+            continue
+        style = pl.resolve_line_style(styles, key, trace_group(trace)) if styles else {}
+        if not style and not template_on:
+            continue
+        mode = style.get("mode") or (t.curve_mode if t.curve_mode != "as_built" else None)
+        if mode:
+            trace.mode = mode
+        direction = trace_direction(trace)
+        if direction == "discharge":
+            dash = style.get("dash_discharge") or style.get("dash")
+            if not dash and trace.line.dash in _BUILDER_DASH["discharge"] and t.dash_discharge != BASELINE.lines.dash_discharge:
+                dash = t.dash_discharge
+        else:
+            dash = style.get("dash")
+            if not dash and direction == "charge" and trace.line.dash in _BUILDER_DASH["charge"] and t.dash_charge != BASELINE.lines.dash_charge:
+                dash = t.dash_charge
+        if dash:
+            trace.line.dash = dash
+        if style.get("width_pt"):
+            trace.line.width = round(ft.pt_to_px(float(style["width_pt"])), 3)
+        symbol = style.get("symbol") or (t.marker_symbol if t.marker_symbol != "as_built" else None)
+        per_point = isinstance(trace.marker.symbol, (list, tuple))  # a builder's per-point symbols are kept unless the curve sets one
+        if symbol and "markers" in (mode or str(trace.mode or "")) and (not per_point or style.get("symbol")):
+            trace.marker.symbol = symbol
+        if style.get("marker_pt"):
+            trace.marker.size = round(ft.pt_to_px(float(style["marker_pt"])), 3)
+
+
 def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None) -> go.Figure:
     """Restyle ``fig`` **in place** with ``style`` and a plot's ``look`` (see the module docstring) and return it. Call it on a copy."""
     overrides = overrides or {}
@@ -635,8 +717,16 @@ def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None
         if look.ranges:
             apply_ranges(fig, look.ranges)
         overrides = {**look.colors, **overrides}
-    if style.is_identity(overrides):
-        return fig
+    styles = look.styles if look is not None else {}
+    if not style.is_identity(overrides):
+        _restyle_template(fig, style, overrides)
+    if styles or _template_lines_differ(style.template):  # last: a width set for one curve is not scaled by the template again
+        apply_line_styles(fig, style.template, styles)
+    return fig
+
+
+def _restyle_template(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str]) -> None:
+    """The template part of :func:`restyle`: sizes, fonts, frame, ticks, grid and colours."""
     r = _ratios(style)
     t = style.template
     family_changed = t.font != BASELINE.font
@@ -657,7 +747,6 @@ def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None
         if f:
             ann.update(font=f)
     _style_traces(fig, style, r, overrides)
-    return fig
 
 
 def styled_copy(
@@ -666,7 +755,7 @@ def styled_copy(
     """A restyled copy of ``fig`` (``fig`` itself when neither the style nor the look changes anything)."""
     style = style or _active
     colours = {**(look.colors if look is not None else {}), **(overrides or {})}
-    if (look is None or not (look.gradient or look.ranges)) and style.is_identity(colours):
+    if (look is None or not look.changes_drawing()) and style.is_identity(colours):
         return fig
     return restyle(fresh_copy(fig), style, overrides, look)
 
@@ -680,6 +769,7 @@ class StyledPlotly(pn.pane.Plotly):
     curve_colors = param.Dict(default={}, doc="{curve key: '#RRGGBB'} manual colours of a dashboard plot (stored in its PlotSpec)")
     curve_gradient = param.Dict(default={}, doc="the cycle gradient of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     axis_ranges = param.Dict(default={}, doc="the fixed axis ranges of a dashboard plot (core.plot_look; stored in its PlotSpec)")
+    curve_styles = param.Dict(default={}, doc="the line and marker styles of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
     style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
     style_label = param.String(default="", doc="how the Style panel names this plot")
@@ -687,7 +777,7 @@ class StyledPlotly(pn.pane.Plotly):
     # Python-side only: Panel would otherwise sync these params to the Bokeh PlotlyPlot model, which has no such properties
     # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
     _rename: ClassVar[dict[str, str | None]] = {
-        **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None,
+        **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None, "curve_styles": None,
         "style_group": None, "style_kind": None, "style_label": None,
     }  # fmt: skip
 
@@ -716,15 +806,17 @@ class StyledPlotly(pn.pane.Plotly):
         if self.style_group in VIEW_GROUPS:
             kind = self.effective_kind
             return view_look(self.style_group, kind) if kind else PlotLook()
-        return PlotLook(dict(self.curve_colors), dict(self.curve_gradient), dict(self.axis_ranges))
+        return PlotLook(dict(self.curve_colors), dict(self.curve_gradient), dict(self.axis_ranges), dict(self.curve_styles))
 
     def set_look(self, look: PlotLook) -> None:
         """A dashboard pane's own look (one redraw)."""
-        ranges = {k: list(v) for k, v in look.ranges.items()}
-        if (self.curve_colors, self.curve_gradient, self.axis_ranges) == (dict(look.colors), dict(look.gradient), ranges):
+        f = look.spec_fields()
+        if (self.curve_colors, self.curve_gradient, self.axis_ranges, self.curve_styles) == (
+            f["curve_colors"], f["curve_gradient"], f["axis_ranges"], f["curve_styles"],
+        ):  # fmt: skip
             return
         with param.parameterized.discard_events(self):
-            self.param.update(curve_colors=dict(look.colors), curve_gradient=dict(look.gradient), axis_ranges=ranges)
+            self.param.update(**f)
         if self.object is not None:
             self.param.trigger("object")
 
@@ -742,7 +834,7 @@ class StyledPlotly(pn.pane.Plotly):
             except Exception:
                 logger.exception("A Style panel could not follow a new plot")
 
-    @param.depends("curve_colors", "curve_gradient", "axis_ranges", watch=True)
+    @param.depends("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", watch=True)
     def _curve_colors_changed(self) -> None:
         if self.object is not None:
             self.param.trigger("object")

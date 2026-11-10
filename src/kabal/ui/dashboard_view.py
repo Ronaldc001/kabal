@@ -127,7 +127,7 @@ def record_look(record: PanelRecord) -> PlotLook:
         return PlotLook()
     if not isinstance(raw, dict):
         return PlotLook()
-    return PlotLook.of(raw.get("curve_colors"), raw.get("curve_gradient"), raw.get("axis_ranges"))
+    return PlotLook.from_fields(raw)
 
 
 def record_curve_colors(record: PanelRecord) -> dict[str, str]:
@@ -206,8 +206,7 @@ class PanelCard:
         self.skeleton = create_plot_skeleton("Rendering…")
         self.skeleton.visible = True
         self.plot = StyledPlotly(
-            style_group="dashboard", style_kind=record.panel_id, style_label=record.title or "", curve_colors=dict(record_look(record).colors),
-            curve_gradient=dict(record_look(record).gradient), axis_ranges={k: list(v) for k, v in record_look(record).ranges.items()},
+            style_group="dashboard", style_kind=record.panel_id, style_label=record.title or "", **record_look(record).spec_fields(),
             sizing_mode="stretch_both", visible=False, margin=0,
             styles={"width": "100%", "height": "100%", "margin": "0 auto"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
@@ -786,10 +785,8 @@ class DashboardView:
         parsed = record.load_spec()
         if parsed.spec is None:
             raise DashboardError("The recipe of this panel cannot be read, so its look cannot be saved.")
-        look = PlotLook.of(look.colors, look.gradient, look.ranges)
-        spec = dataclasses.replace(
-            parsed.spec, curve_colors=dict(look.colors), curve_gradient=dict(look.gradient), axis_ranges={k: list(v) for k, v in look.ranges.items()}
-        )
+        look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles)
+        spec = dataclasses.replace(parsed.spec, **look.spec_fields())
         updated = store.update_panel(panel_id, spec=spec)
         card = self.cards.get(panel_id)
         if card is not None:
@@ -798,7 +795,10 @@ class DashboardView:
         ids = getattr(self, "_overlay_ids", None) or []
         if self.overlay.layout.visible and 0 <= getattr(self, "_overlay_index", -1) < len(ids) and ids[self._overlay_index] == panel_id:
             self.overlay.plot.set_look(look)  # the full-screen view of this panel follows the Style panel (review 2026-11-10)
-        logger.info("Panel %s: %d curve colours, gradient %s, ranges %s", panel_id, len(look.colors), dict(look.gradient) or "none", dict(look.ranges) or "auto")
+        logger.info(
+            "Panel %s: %d curve colours, gradient %s, ranges %s, %d line styles",
+            panel_id, len(look.colors), dict(look.gradient) or "none", dict(look.ranges) or "auto", len(look.styles),
+        )  # fmt: skip
 
     def _resize_panel(self, panel_id: str, w: int, h: int) -> None:
         if self.store is None:

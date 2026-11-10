@@ -8,11 +8,12 @@ three views show the same state:
 * **Palette**: a named categorical palette instead of the template's own (a working change).
 * **Font size  − / +**: every text size of every plot, in 0.5 pt steps (a working change).
 * **Same colour for an experiment in every plot** (stored in the project).
-* **Curve colours…**: for a plot coloured by cycle (voltage profile, dQ/dV, ...) a **gradient** (a preset map or start -> end
+* **Curves: colours & lines…**: for a plot coloured by cycle (voltage profile, dQ/dV, ...) a **gradient** (a preset map or start -> end
   colour; the cycles shown are spread evenly along it) with **Customise individual curves…** to override single curves on top of it; for
   any other plot one colour per curve. Curves are listed under their display names (``B21 · T01``; the id only in the tooltip) and, for
   Compare's experiment × current colours, grouped by experiment then by current (``B21 · T01 → 2 µA ■ 5 µA ■``), so every (experiment,
-  current) colour can be set by hand. In Experiment and Compare this look is kept for
+  current) colour can be set by hand. **Lines & markers**: mode (line / markers / both), dash, discharge dash, marker symbol and size,
+  line width, for the whole plot, an experiment or one curve (the most specific wins). In Experiment and Compare this look is kept for
   the session and travels with the plot into a dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
 * **Edit templates…** (the template editor as a large overlay over the view; ✕ / Esc return), **Save as new template** (the working
   changes become a project template and the default), **Discard changes**.
@@ -70,6 +71,12 @@ GRADIENT_AS_BUILT = "As built (viridis by cycle number)"
 GRADIENT_CUSTOM = "Start → end colour"
 GRADIENT_CHOICES = {GRADIENT_AS_BUILT: "", **{m.capitalize(): m for m in pl.GRADIENT_MAPS}, GRADIENT_CUSTOM: "custom"}
 DEFAULT_GRADIENT_START, DEFAULT_GRADIENT_END = "#1F3A93", "#E8A33D"
+#: the line-style editor's choices ("" = as built / as the template says)
+AS_BUILT = "As built"
+MODE_CHOICES = {AS_BUILT: "", "Line": "lines", "Markers": "markers", "Line + markers": "lines+markers"}
+DASH_CHOICES = {AS_BUILT: "", "Solid": "solid", "Dash": "dash", "Dot": "dot", "Dash-dot": "dashdot"}
+SYMBOL_CHOICES = {AS_BUILT: "", **{sym.replace("-", " ").capitalize(): sym for sym in pl.MARKER_SYMBOLS}}
+WHOLE_PLOT = "Whole plot"
 #: the most curves (or groups) listed with a colour picker
 MAX_CURVE_ROWS = 40
 
@@ -132,7 +139,7 @@ class StylePanel:
         self.consistent.param.watch(self._consistent_changed, "value")
 
         self.curves_btn = pn.widgets.Button(
-            name="Curve colours…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-curves-btn"]
+            name="Curves: colours & lines…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-curves-btn"]
         )
         self.curves_btn.on_click(lambda _e: self._toggle_curves())
         self.plot_select = pn.widgets.Select(name="", options={}, sizing_mode="stretch_width", margin=(2, 0, 4, 0))
@@ -162,8 +169,9 @@ class StylePanel:
         self.curves_reset = pn.widgets.Button(name="Reset colours of this plot", sizing_mode="stretch_width", margin=(4, 0, 0, 0))
         self.curves_reset.on_click(lambda _e: self._guard(self._reset_colours))
         self.curves_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
+        self._build_line_editor()
         self.curves_section = pn.Column(
-            _label("Plot"), self.plot_select, self.gradient_box, self.curve_rows, self.curves_reset, self.curves_note,
+            _label("Plot"), self.plot_select, self.gradient_box, self.curve_rows, self.curves_reset, self.curves_note, self.lines_box,
             visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curves"],
         )  # fmt: skip
 
@@ -198,6 +206,29 @@ class StylePanel:
         app_style.add_figure_listener(self._pane_got_figure)
         self.set_group("experiment")  # the app opens on Experiment; the mode switch changes it
         self.sync()
+
+    def _build_line_editor(self) -> None:
+        """Lines & markers: the style of the whole plot, of an experiment or of one curve (stored in the plot's look)."""
+        self.line_target = pn.widgets.Select(name="", options={WHOLE_PLOT: pl.ALL_CURVES}, sizing_mode="stretch_width", margin=(2, 0, 4, 0), css_classes=["kabal-style-line-target"])
+        self.line_target.param.watch(lambda _e: None if self._syncing else self._show_line_style(), "value")
+        sel = {"sizing_mode": "stretch_width", "margin": (0, 4, 4, 0)}
+        self.line_mode = pn.widgets.Select(name="Draw as", options=list(MODE_CHOICES), value=AS_BUILT, css_classes=["kabal-style-line-mode"], **sel)
+        self.line_dash = pn.widgets.Select(name="Dash", options=list(DASH_CHOICES), value=AS_BUILT, css_classes=["kabal-style-line-dash"], **sel)
+        self.line_dash_dis = pn.widgets.Select(name="Discharge dash", options=list(DASH_CHOICES), value=AS_BUILT, css_classes=["kabal-style-line-dash-dis"], **sel)
+        self.line_symbol = pn.widgets.Select(name="Marker", options=list(SYMBOL_CHOICES), value=AS_BUILT, css_classes=["kabal-style-line-symbol"], **sel)
+        num = {"value": None, "step": 0.25, "placeholder": "as built", "sizing_mode": "stretch_width", "margin": (0, 4, 4, 0)}
+        self.line_width = pn.widgets.FloatInput(name="Line width (pt)", css_classes=["kabal-style-line-width"], **num)
+        self.line_marker = pn.widgets.FloatInput(name="Marker size (pt)", css_classes=["kabal-style-line-marker"], **num)
+        for w in (self.line_mode, self.line_dash, self.line_dash_dis, self.line_symbol, self.line_width, self.line_marker):
+            w.param.watch(lambda _e: None if self._syncing else self._guard(self._line_style_changed), "value")
+        self.line_summary = pn.pane.HTML("", margin=(0, 0, 2, 0), sizing_mode="stretch_width", css_classes=["kabal-style-line-summary"])
+        self.lines_reset = pn.widgets.Button(name="Reset lines of this plot", sizing_mode="stretch_width", margin=(4, 0, 0, 0))
+        self.lines_reset.on_click(lambda _e: self._guard(lambda: self._write_look(styles={})))
+        grid = pn.GridBox(self.line_mode, self.line_symbol, self.line_dash, self.line_dash_dis, self.line_width, self.line_marker, ncols=2, margin=0, sizing_mode="stretch_width")
+        self.lines_box = pn.Column(
+            _label("Lines & markers"), self.line_target, grid, self.line_summary, self.lines_reset,
+            margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-style-lines"], stylesheets=[SECTION_CSS],
+        )  # fmt: skip
 
     # ------------------------------------------------------------------------------------------------------ open / close
 
@@ -407,6 +438,7 @@ class StylePanel:
             self.curve_rows.objects = []
             self.gradient_box.visible = False
             self.curves_reset.disabled = True
+            self.lines_box.visible = False
             self.curves_note.object = "<div style='font-size:12px; color:#64748b;'>No plot with curves is shown in this view.</div>"
             return
         fig = self._figure(entry)
@@ -459,6 +491,74 @@ class StylePanel:
         self.curves_note.object = (
             f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not entries else f'Colours are {where}.'}{spread}{more}</div>"
         )
+        self._fill_line_targets(entries)
+
+    # ------------------------------------------------------------------------------------------------------ lines & markers
+
+    def _fill_line_targets(self, entries: list[app_style.CurveEntry]) -> None:
+        """The line-style editor's targets: the whole plot, each experiment group, each curve (by display name)."""
+        options: dict[str, str] = {WHOLE_PLOT: pl.ALL_CURVES}
+        for e in entries:
+            if e.group and f"{e.group_label or e.group} (all)" not in options:
+                options[f"{e.group_label or e.group} (all)"] = e.group
+            label = f"{e.group_label or e.group} → {e.label}" if e.group else e.label
+            while label in options:  # two curves with one name: keep both
+                label += " ·"
+            options[label] = e.key
+            if len(options) > MAX_CURVE_ROWS + 1:
+                break
+        self._syncing = True
+        try:
+            keep = self.line_target.value
+            self.line_target.options = options
+            self.line_target.value = keep if keep in options.values() else pl.ALL_CURVES
+        finally:
+            self._syncing = False
+        self.lines_box.visible = bool(entries)
+        self._show_line_style()
+
+    def _show_line_style(self) -> None:
+        entry = self._entry()
+        styles = dict(entry.pane.look().styles) if entry is not None else {}
+        own = styles.get(self.line_target.value, {})
+
+        def inv(choices: dict[str, str], v: Any) -> str:
+            return next((k for k, val in choices.items() if val == (v or "")), AS_BUILT)
+
+        self._syncing = True
+        try:
+            self.line_mode.value = inv(MODE_CHOICES, own.get("mode"))
+            self.line_dash.value = inv(DASH_CHOICES, own.get("dash"))
+            self.line_dash_dis.value = inv(DASH_CHOICES, own.get("dash_discharge"))
+            self.line_symbol.value = inv(SYMBOL_CHOICES, own.get("symbol"))
+            self.line_width.value = own.get("width_pt")
+            self.line_marker.value = own.get("marker_pt")
+        finally:
+            self._syncing = False
+        target = next((k for k, v in self.line_target.options.items() if v == self.line_target.value), WHOLE_PLOT)
+        self.line_summary.object = (
+            f"<div style='font-size:12px; color:#64748b;'>{html.escape(target)}: {html.escape(pl.line_style_text(own))}. "
+            "Empty = as built (charge solid, discharge dashed unless the template says otherwise).</div>"
+        )
+        self.lines_reset.disabled = not styles
+
+    def _line_style_changed(self) -> None:
+        entry = self._entry()
+        if entry is None:
+            return
+        raw = {
+            "mode": MODE_CHOICES.get(self.line_mode.value, ""), "dash": DASH_CHOICES.get(self.line_dash.value, ""),
+            "dash_discharge": DASH_CHOICES.get(self.line_dash_dis.value, ""), "symbol": SYMBOL_CHOICES.get(self.line_symbol.value, ""),
+            "width_pt": self.line_width.value, "marker_pt": self.line_marker.value,
+        }  # fmt: skip
+        style = pl.clean_line_style(raw)
+        styles = {k: dict(v) for k, v in entry.pane.look().styles.items()}
+        if style:
+            styles[self.line_target.value] = style
+        else:
+            styles.pop(self.line_target.value, None)
+        self._write_look(rebuild=False, styles=styles)
+        self._show_line_style()
 
     def _toggle_customise(self) -> None:
         self._customise_open = not self._customise_open

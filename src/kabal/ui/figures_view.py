@@ -47,7 +47,9 @@ ZOOM_OPTIONS = {"Fit": "fit", "Real size (100 %)": "real"}
 
 _FRAME_LABELS = {"Full box": "box", "Left and bottom": "left_bottom"}
 _TICK_LABELS = {"Inward": "in", "Outward": "out"}
-_DASH_LABELS = {"Dashed": "dash", "Solid": "solid", "Dotted": "dot"}
+_DASH_LABELS = {"Dashed": "dash", "Solid": "solid", "Dotted": "dot", "Dash-dot": "dashdot"}
+_CURVE_MODE_LABELS = {"As built": "as_built", "Line": "lines", "Markers": "markers", "Line + markers": "lines+markers"}
+_SYMBOL_LABELS = {"As built": "as_built", **{sym.replace("-", " ").capitalize(): sym for sym in ft.MARKER_SYMBOLS}}
 _LEGEND_LABELS = {
     "Automatic (top right)": "auto", "Inside, top right": "inside_top_right", "Inside, top left": "inside_top_left",
     "Inside, bottom right": "inside_bottom_right", "Inside, bottom left": "inside_bottom_left", "Outside, right": "outside_right",
@@ -88,7 +90,9 @@ _SIZE_FIELDS = (
 )  # fmt: skip
 _LINE_FIELDS = (
     _float("lines", "width_pt", "Line width (pt)", 0.25), _float("lines", "marker_size_pt", "Marker size (pt)"),
-    _float("lines", "marker_edge_pt", "Marker edge (pt)", 0.25), _choice("lines", "dash_discharge", "Discharge line", _DASH_LABELS),
+    _float("lines", "marker_edge_pt", "Marker edge (pt)", 0.25), _choice("lines", "curve_mode", "Draw curves as", _CURVE_MODE_LABELS),
+    _choice("lines", "dash_charge", "Charge line", _DASH_LABELS), _choice("lines", "dash_discharge", "Discharge line", _DASH_LABELS),
+    _choice("lines", "marker_symbol", "Marker symbol", _SYMBOL_LABELS),
 )  # fmt: skip
 _FRAME_FIELDS = (
     _choice("frame", "mode", "Frame", _FRAME_LABELS), _float("frame", "line_pt", "Frame line (pt)", 0.25),

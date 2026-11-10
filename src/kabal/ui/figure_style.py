@@ -113,15 +113,21 @@ def _style_traces(fig: go.Figure, tpl: FigureTemplate, px: Any) -> None:
             )  # fmt: skip
             continue
         color = _trace_color(tpl, meta, counter)
+        if tpl.lines.curve_mode != "as_built" and mode:  # the template draws every curve as lines, markers or both
+            mode = tpl.lines.curve_mode
+            trace.mode = mode
         if "lines" in mode:
             line: dict[str, Any] = {"color": color, "width": px(tpl.lines.width_pt)}
             if role == "discharge":
                 line["dash"] = tpl.lines.dash_discharge
+            elif role == "charge":
+                line["dash"] = tpl.lines.dash_charge
             trace.update(line=line)
         if "markers" in mode:
-            trace.update(
-                marker={"color": color, "size": px(tpl.lines.marker_size_pt), "line": {"color": color, "width": px(tpl.lines.marker_edge_pt)}}
-            )  # fmt: skip
+            marker: dict[str, Any] = {"color": color, "size": px(tpl.lines.marker_size_pt), "line": {"color": color, "width": px(tpl.lines.marker_edge_pt)}}
+            if tpl.lines.marker_symbol != "as_built":
+                marker["symbol"] = tpl.lines.marker_symbol
+            trace.update(marker=marker)
 
 
 def apply_template(fig: go.Figure, template: FigureTemplate, scale: float = 1.0) -> go.Figure:

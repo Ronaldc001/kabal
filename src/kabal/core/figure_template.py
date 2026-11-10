@@ -38,7 +38,11 @@ NAMED_PALETTES: dict[str, tuple[str, ...]] = {"Okabe-Ito": OKABE_ITO, "Origin cl
 SEQUENTIAL_CHOICES = ("viridis", "cividis", "plasma", "magma", "inferno")
 FRAME_MODES = ("box", "left_bottom")
 TICK_DIRECTIONS = ("in", "out")
-DASH_CHOICES = ("dash", "solid", "dot")
+DASH_CHOICES = ("dash", "solid", "dot", "dashdot")
+#: how the data curves are drawn: as the builder drew them, or forced to lines / markers / both (Phase 8d review)
+CURVE_MODES = ("as_built", "lines", "markers", "lines+markers")
+#: marker symbols offered by the editors (Plotly symbol names); "as_built" keeps the builder's
+MARKER_SYMBOLS = ("circle", "square", "triangle-up", "diamond", "triangle-down", "cross", "x", "star")
 LEGEND_POSITIONS = (
     "auto", "inside_top_right", "inside_top_left", "inside_bottom_right", "inside_bottom_left", "outside_right", "below",
 )  # fmt: skip
@@ -199,6 +203,10 @@ class Lines:
     marker_size_pt: float = _f(6.0, kind="float", min=1.0, max=30.0)
     marker_edge_pt: float = _f(0.75, kind="float", min=0.0, max=6.0)
     dash_discharge: str = _f("dash", kind="choice", choices=DASH_CHOICES)
+    # added in the Phase 8d review (2026-11-10): a template stored before has none of them and reads them silently as the defaults
+    dash_charge: str = _f("solid", kind="choice", choices=DASH_CHOICES, optional=True)
+    curve_mode: str = _f("as_built", kind="choice", choices=CURVE_MODES, optional=True)
+    marker_symbol: str = _f("as_built", kind="choice", choices=("as_built", *MARKER_SYMBOLS), optional=True)
 
 
 @dataclass(frozen=True)
@@ -408,7 +416,8 @@ def _build_group(cls: Any, data: Any, path: str, warnings: list[str]) -> Any:
     for f in fields(cls):
         default = f.default if f.default is not MISSING else f.default_factory()  # type: ignore[misc]
         if f.name not in data:
-            warnings.append(f"{path}.{f.name}: missing; default {default!r} used")
+            if not f.metadata.get("optional"):  # a setting added later: a template written before simply does not have it
+                warnings.append(f"{path}.{f.name}: missing; default {default!r} used")
             kwargs[f.name] = default
             continue
         value, problem = _coerce(data[f.name], f.metadata, default)

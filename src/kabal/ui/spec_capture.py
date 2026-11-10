@@ -79,10 +79,7 @@ def with_view_colors(spec: PlotSpec, group: str) -> PlotSpec:
 
     from kabal.ui import app_style
 
-    look = app_style.view_look(group, spec.kind)
-    return replace(
-        spec, curve_colors=dict(look.colors), curve_gradient=dict(look.gradient), axis_ranges={k: list(v) for k, v in look.ranges.items()}
-    )
+    return replace(spec, **app_style.view_look(group, spec.kind).spec_fields())
 
 
 def load_view_colors(spec: PlotSpec, group: str) -> None:
@@ -96,7 +93,7 @@ def look_of_spec(spec: PlotSpec) -> Any:
     """The :class:`~kabal.ui.app_style.PlotLook` stored in a spec."""
     from kabal.ui.app_style import PlotLook
 
-    return PlotLook.of(spec.curve_colors, spec.curve_gradient, spec.axis_ranges)
+    return PlotLook.from_fields(spec)
 
 
 def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:

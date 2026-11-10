@@ -1,4 +1,4 @@
-"""How one plot looks, apart from what it plots (Phase 8d review round): a cycle gradient and fixed axis ranges.
+"""How one plot looks, apart from what it plots (Phase 8d review rounds): a cycle gradient, fixed axis ranges and line styles.
 
 Pure logic (no Plotly, Panel or DuckDB). Both are stored in a plot's PlotSpec next to its manual curve colours
 (:mod:`kabal.core.curve_colors`) and are left out of the "already in a dashboard" key, like those colours.
@@ -7,6 +7,8 @@ Pure logic (no Plotly, Panel or DuckDB). Both are stored in a plot's PlotSpec ne
   ``{"start": "#RRGGBB", "end": "#RRGGBB"}``. The cycles shown are spread evenly along it (first cycle at the start, last at the end).
 * **Axis ranges**: ``{"x": [lo, hi], "y": [lo, hi]}``; either end may be ``None`` (that end stays automatic); an axis with both ends
   ``None`` is left out.
+* **Line styles**: ``{curve key: {"mode", "dash", "dash_discharge", "symbol", "width_pt", "marker_pt"}}`` (every field optional); the key ``"*"`` is the
+  whole plot and a group key (an experiment) covers its curves; the most specific style wins per field (:func:`resolve_line_style`).
 """
 
 from __future__ import annotations
@@ -103,6 +105,87 @@ def shades(base: str, n: int, light: float = 0.62, dark: float = 0.38) -> list[s
         else:
             out.append(mix(base, "#000000", dark * ((t - 0.5) / 0.5)))
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------- line and marker styles
+
+#: the key of a line style that applies to every curve of the plot (a curve's or a group's own style wins over it)
+ALL_CURVES = "*"
+LINE_MODES: tuple[str, ...] = ("lines", "markers", "lines+markers")
+LINE_DASHES: tuple[str, ...] = ft.DASH_CHOICES
+MARKER_SYMBOLS: tuple[str, ...] = ft.MARKER_SYMBOLS
+#: bounds of the sizes (points), as the template's
+WIDTH_PT = (0.25, 12.0)
+MARKER_PT = (1.0, 30.0)
+STYLE_FIELDS = ("mode", "dash", "dash_discharge", "symbol", "width_pt", "marker_pt")
+MAX_STYLES = 200
+
+
+def _choice(value: Any, choices: Sequence[str]) -> str | None:
+    return value if isinstance(value, str) and value in choices else None
+
+
+def _size(value: Any, bounds: tuple[float, float]) -> float | None:
+    v = _bound(value)
+    return round(min(bounds[1], max(bounds[0], v)), 3) if v is not None and v > 0 else None
+
+
+def clean_line_style(raw: Any) -> dict[str, Any]:
+    """One curve's line style read from JSON -> only its valid fields (``mode dash dash_discharge symbol width_pt marker_pt``; ``dash``
+    is the line of a curve or of its charge half, ``dash_discharge`` that of its discharge half); ``{}`` when none."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, Any] = {}
+    for name, value in (
+        ("mode", _choice(raw.get("mode"), LINE_MODES)), ("dash", _choice(raw.get("dash"), LINE_DASHES)),
+        ("dash_discharge", _choice(raw.get("dash_discharge"), LINE_DASHES)),
+        ("symbol", _choice(raw.get("symbol"), MARKER_SYMBOLS)), ("width_pt", _size(raw.get("width_pt"), WIDTH_PT)),
+        ("marker_pt", _size(raw.get("marker_pt"), MARKER_PT)),
+    ):  # fmt: skip
+        if value is not None:
+            out[name] = value
+    return out
+
+
+def clean_line_styles(raw: Any) -> dict[str, dict[str, Any]]:
+    """A plot's line styles read from JSON: ``{curve key or "*": style}`` (see :func:`clean_line_style`); empty styles are dropped."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, value in raw.items():
+        style = clean_line_style(value)
+        if isinstance(key, str) and key and style:
+            out[key] = style
+        if len(out) >= MAX_STYLES:
+            break
+    return out
+
+
+def resolve_line_style(styles: Mapping[str, Mapping[str, Any]], key: str, group: str = "") -> dict[str, Any]:
+    """The style a curve is drawn with: the whole plot's (``*``), then its group's, then its own (the most specific wins per field)."""
+    out: dict[str, Any] = {}
+    for k in (ALL_CURVES, group, key):
+        if k and k in styles:
+            out.update(styles[k])
+    return out
+
+
+def line_style_text(style: Mapping[str, Any]) -> str:
+    """``Markers · square · 6 pt`` (a style's summary line); ``As built`` when empty."""
+    parts: list[str] = []
+    if style.get("mode"):
+        parts.append({"lines": "Line", "markers": "Markers", "lines+markers": "Line + markers"}[style["mode"]])
+    if style.get("dash"):
+        parts.append(style["dash"])
+    if style.get("dash_discharge"):
+        parts.append(f"discharge {style['dash_discharge']}")
+    if style.get("width_pt"):
+        parts.append(f"line {style['width_pt']:g} pt")
+    if style.get("symbol"):
+        parts.append(style["symbol"])
+    if style.get("marker_pt"):
+        parts.append(f"marker {style['marker_pt']:g} pt")
+    return " · ".join(parts) if parts else "As built"
 
 
 def format_bound(value: float | None) -> str:

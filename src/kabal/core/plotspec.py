@@ -38,7 +38,7 @@ from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADE
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
 from kabal.core.curve_colors import clean_overrides
-from kabal.core.plot_look import clean_gradient, clean_ranges
+from kabal.core.plot_look import clean_gradient, clean_line_styles, clean_ranges
 from kabal.core.reference_electrode import SCALES
 
 SPEC_VERSION = 3  # v3 (Phase 12e): the rate_summary kind (Rate capability card)
@@ -443,10 +443,10 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
-    "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges",
+    "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges", "curve_styles",
 )  # fmt: skip
 #: what only changes how a plot looks (not what it plots): left out of :func:`recipe_key`
-LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges")
+LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles")
 
 
 # ----------------------------------------------------------------------------------------------------------- dataclasses
@@ -517,6 +517,8 @@ class PlotSpec:
     curve_gradient: dict[str, str] = field(default_factory=dict)
     #: fixed axis ranges ``{"x": [lo, hi], "y": [lo, hi]}`` (``None`` = that end automatic); part of the look
     axis_ranges: dict[str, list[float | None]] = field(default_factory=dict)
+    #: line and marker styles ``{curve key or "*": {"mode", "dash", "symbol", "width_pt", "marker_pt"}}`` (``core.plot_look``); part of the look
+    curve_styles: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
     potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
@@ -710,6 +712,8 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         d["curve_gradient"] = dict(spec.curve_gradient)
     if spec.axis_ranges:
         d["axis_ranges"] = {k: list(v) for k, v in sorted(spec.axis_ranges.items())}
+    if spec.curve_styles:
+        d["curve_styles"] = {k: dict(sorted(v.items())) for k, v in sorted(spec.curve_styles.items())}
     if include_title:
         d["title"] = spec.title
     for key, value in spec.extra.items():
@@ -871,6 +875,9 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
     axis_ranges = clean_ranges(raw.get("axis_ranges"))
     if raw.get("axis_ranges") not in (None, {}) and not axis_ranges:
         issues.append(Issue("warning", "invalid_value", "axis_ranges", "the axis ranges were not valid (ignored)"))
+    curve_styles = clean_line_styles(raw.get("curve_styles"))
+    if raw.get("curve_styles") not in (None, {}) and (not isinstance(raw.get("curve_styles"), dict) or len(curve_styles) != len(raw["curve_styles"])):
+        issues.append(Issue("warning", "invalid_value", "curve_styles", "some line styles were not valid (ignored)"))
     provenance = raw.get("provenance")
     if provenance is None:
         provenance = {}
@@ -897,6 +904,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         curve_colors=curve_colors,
         curve_gradient=curve_gradient,
         axis_ranges=axis_ranges,
+        curve_styles=curve_styles,
         potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,

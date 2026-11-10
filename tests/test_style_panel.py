@@ -340,6 +340,38 @@ def test_compare_curve_list_is_grouped_by_experiment_then_current_with_display_n
     app_style.clear_view_looks()
 
 
+def test_line_styles_for_the_whole_plot_and_one_curve(app: KabalApp) -> None:
+    _open_experiment(app)
+    sp = app.style_panel
+    sp.open()
+    sp.curves_btn.clicks += 1
+    sp.plot_select.value = "profile"
+    assert sp.lines_box.visible and sp.line_target.value == "*"
+    sp.line_mode.value = "Line + markers"
+    sp.line_symbol.value = "Square"
+    sp.line_marker.value = 8.0
+    look = app_style.view_look("experiment", "profile")
+    assert look.styles == {"*": {"mode": "lines+markers", "symbol": "square", "marker_pt": 8.0}}
+    fig = app_style.styled_copy(app.experiment_view._profiles_pane.object, app_style.active_style(), None, look)
+    curves = [t for t in fig.data if app_style.trace_key(t)]
+    assert curves and all(t.mode == "lines+markers" and t.marker.symbol == "square" for t in curves)
+    assert "Square" in sp.line_summary.object.replace("square", "Square")
+    # one curve: its own dash wins over the whole plot's
+    key = next(v for k, v in sp.line_target.options.items() if v != "*")
+    sp.line_target.value = key
+    sp.line_dash.value = "Dot"
+    look = app_style.view_look("experiment", "profile")
+    assert look.styles[key] == {"dash": "dot"} and look.styles["*"]["mode"] == "lines+markers"
+    fig = app_style.styled_copy(app.experiment_view._profiles_pane.object, app_style.active_style(), None, look)
+    own = [t for t in fig.data if app_style.trace_key(t) == key]
+    assert own and all(t.line.dash == "dot" for t in own)  # charge and discharge halves of that cycle
+    others = [t for t in fig.data if app_style.trace_key(t) not in ("", key)]
+    assert {t.line.dash for t in others if app_style.trace_direction(t) == "discharge"} == {"dash"}  # as built
+    sp.lines_reset.clicks += 1
+    assert app_style.view_look("experiment", "profile").styles == {}
+    app_style.clear_view_looks()
+
+
 def test_a_dropped_style_panel_releases_its_figure_listener() -> None:
     """The global listener list must not keep a Style panel (and so its whole app) alive."""
     import gc
