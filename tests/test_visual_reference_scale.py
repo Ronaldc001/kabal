@@ -71,7 +71,7 @@ def test_visual_the_potential_scale_toggle_converts_li_in_to_lithium_and_names_t
     visual_wait.idle(page)
     page.wait_for_timeout(500)
     after = _read(page)
-    assert after["xtitle"] == "Potential (V vs Li+/Li)", after
+    assert after["xtitle"] == "Potential (V vs Li<sup>+</sup>/Li)", after  # typeset (Phase 8d review 2026-11-10): Li⁺
     assert sorted(after["x"]) == pytest.approx([0.72, 1.52, 2.12]), after  # + 0.62 V
     page.screenshot(path=str(ARTIFACTS / "reference_scale_li.png"), full_page=True)
     page.locator(".kabal-scale-chip button", has_text="Li+/Li").click()  # and back
@@ -95,7 +95,7 @@ def test_visual_project_menu_holds_the_default_scale_and_the_chip_follows_it(pag
     page.get_by_text("Potential scale: vs Li+/Li").first.click()  # the project default
     visual_wait.idle(page)
     page.wait_for_timeout(500)
-    assert _read(page)["xtitle"] == "Potential (V vs Li+/Li)"
+    assert _read(page)["xtitle"] == "Potential (V vs Li<sup>+</sup>/Li)"
     chip = page.locator(".kabal-scale-chip button").first
     assert "Li+/Li" in chip.inner_text() and "⇄" in chip.inner_text()
     page.screenshot(path=str(ARTIFACTS / "reference_scale_project_default.png"), full_page=True)

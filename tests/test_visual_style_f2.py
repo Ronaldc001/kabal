@@ -119,8 +119,15 @@ def test_visual_default_template_reproduces_todays_look_and_the_style_panel(page
     lines.append(f"whole canvas: {_pixel_diff(ARTIFACTS / 'f2_experiment_default.png', ARTIFACTS / 'f2_experiment_bypassed.png')}")
     assert default_info == bypassed_info
     assert len(default_plots) >= 2 and all(same), "the default template changed the look of a plot"
+    (ARTIFACTS / "f2_values.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
+
+def test_visual_the_style_panel_recolours_previews_and_follows_the_dashboard(page: Page, server: str) -> None:
+    """The second half of the F2 check (split on 2026-11-11: one test opened the app three times and passed 60 s)."""
+    ARTIFACTS.mkdir(exist_ok=True)
+    lines: list[str] = []
     _open_experiment(page, server)
+    default_info = _profile_info(page)
     page.screenshot(path=str(ARTIFACTS / "f2_tab_closed.png"))
     tab = page.locator(".kabal-style-tab-btn .bk-btn").first.bounding_box()
     lines.append(f"STYLE tab box: {tab}")
@@ -130,8 +137,14 @@ def test_visual_default_template_reproduces_todays_look_and_the_style_panel(page
     visual_wait.idle(page)
     page.wait_for_timeout(400)
     page.screenshot(path=str(ARTIFACTS / "f2_style_panel.png"))
-    _button(page, "Curve colours").click()
+    _button(page, "Curves: colours & lines").click()  # renamed in the review of 2026-11-10
     visual_wait.idle(page)
+    page.locator(".kabal-style-curves select").first.select_option(label="Voltage profile")
+    visual_wait.idle(page)
+    # a plot coloured by cycle shows its gradient first; its single curves are under "Customise individual curves…"
+    if page.locator(".kabal-style-customise-btn .bk-btn").first.is_visible():
+        page.locator(".kabal-style-customise-btn .bk-btn").first.click()
+        visual_wait.idle(page)
     page.locator(".kabal-style-curve-rows input[type=color]").first.wait_for(state="attached", timeout=10000)
     page.wait_for_timeout(400)
     page.screenshot(path=str(ARTIFACTS / "f2_curve_colours.png"))
@@ -175,4 +188,5 @@ def test_visual_default_template_reproduces_todays_look_and_the_style_panel(page
     dash_text = _deep_text(page, ".kabal-drawer-sheet-style")
     lines.append(f"dashboard style drawer text: {' '.join(dash_text.split())}")
     assert "Plots of Dashboard" in dash_text and "No plot with curves" not in dash_text  # the panels are listed
-    (ARTIFACTS / "f2_values.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    with (ARTIFACTS / "f2_values.txt").open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")

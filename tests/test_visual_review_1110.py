@@ -138,7 +138,11 @@ def test_visual_grouped_curve_colours_and_the_line_editor(page: Page, server: st
     _open_style(page)
     page.locator(".kabal-style-curves-btn .bk-btn").first.click()
     visual_wait.idle(page)
-    page.locator(".kabal-style-curve-group").first.wait_for(state="attached", timeout=10000)
+    plot_select = page.locator(".kabal-style-curves select").first
+    plot_select.wait_for(state="visible", timeout=10000)
+    plot_select.select_option(label="Voltage profile")  # the curve list of the Compare profile (the first listed plot may differ)
+    visual_wait.idle(page)
+    page.locator(".kabal-style-curve-group").first.wait_for(state="attached", timeout=15000)
     page.locator(".kabal-style-curve-group").first.scroll_into_view_if_needed()
     page.mouse.move(SIZE[0] - 400, SIZE[1] - 5)
     page.wait_for_timeout(400)

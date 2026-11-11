@@ -272,21 +272,14 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(page: Page, ap
     # Verify Plotly graph is rendered on screen
     expect(page.locator(".kabal-one-plot .js-plotly-plot").first).to_be_visible(timeout=10000)
 
-    # Verify Download SVG button is visible in always-visible Export section
-    svg_btn = page.locator("button:has-text('Download SVG')").first
-    expect(svg_btn).to_be_visible(timeout=10000)
-
-    # Trigger SVG download in the browser and intercept via Playwright
-    with page.expect_download(timeout=10000) as download_info:
-        svg_btn.click()
-
-    download = download_info.value
-    download_path = download.path()
-    svg_content = Path(download_path).read_text(encoding="utf-8")
-
-    # Assert vector SVG structure: contains <path> elements and zero raster <image>
-    assert "<path" in svg_content, "Exported SVG must contain vector <path> elements"
-    assert "<image" not in svg_content, "Exported SVG must NOT contain raster <image> elements"
+    # Export: the ⤓ next to the plot's ☆ opens the Export dialog (the old Download SVG / PNG / CSV bar was removed on 2026-11-10;
+    # the kaleido SVG itself - text as text, no raster image - is checked in test_visual_export_f3)
+    export_btn = page.locator(".kabal-one-plot-card .kabal-export-btn .bk-btn, .kabal-export-btn .bk-btn").first
+    expect(export_btn).to_be_visible(timeout=10000)
+    export_btn.click()
+    page.locator(".kabal-export-dialog").first.wait_for(state="visible", timeout=10000)
+    expect(page.locator(".kabal-export-dialog").filter(has_text="SVG").first).to_be_visible(timeout=10000)
+    assert page.locator("button:has-text('Download SVG')").count() == 0
 
 
 def test_visual_smoke_quick_buttons_fit_and_toggles_styled(page: Page, app_server: str) -> None:
@@ -357,20 +350,14 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(page: Page, 
     )
     page.wait_for_timeout(500)
 
-    # Verify Download SVG button is visible in always-visible Export section
-    svg_btn = page.locator("button:has-text('Download SVG')").first
-    expect(svg_btn).to_be_visible(timeout=10000)
-    # Trigger SVG download in the browser and intercept via Playwright
-    with page.expect_download(timeout=10000) as download_info:
-        svg_btn.click()
-
-    download = download_info.value
-    download_path = download.path()
-    svg_content = Path(download_path).read_text(encoding="utf-8")
-
-    # Assert vector SVG structure: contains <path> elements and zero raster <image>
-    assert "<path" in svg_content, "Exported dQ/dV SVG must contain vector <path> elements"
-    assert "<image" not in svg_content, "Exported dQ/dV SVG must NOT contain raster <image> elements"
+    # Export: the ⤓ next to the plot's ☆ opens the Export dialog (the old Download SVG / PNG / CSV bar was removed on 2026-11-10;
+    # the kaleido SVG itself - text as text, no raster image - is checked in test_visual_export_f3)
+    export_btn = page.locator(".kabal-one-plot-card .kabal-export-btn .bk-btn, .kabal-export-btn .bk-btn").first
+    expect(export_btn).to_be_visible(timeout=10000)
+    export_btn.click()
+    page.locator(".kabal-export-dialog").first.wait_for(state="visible", timeout=10000)
+    expect(page.locator(".kabal-export-dialog").filter(has_text="SVG").first).to_be_visible(timeout=10000)
+    assert page.locator("button:has-text('Download SVG')").count() == 0
 
 
 def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(page: Page, app_server: str) -> None:
@@ -396,9 +383,14 @@ def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(page: Page, 
     # Verify Efficiency Plotly graph is rendered on screen
     expect(page.locator(".kabal-one-plot svg.main-svg").first).to_be_visible(timeout=10000)
 
-    # Verify Download CSV button is visible in always-visible Export section
-    csv_btn = page.locator("button:has-text('Download CSV'), a:has-text('Download CSV')").first
-    expect(csv_btn).to_be_visible(timeout=10000)
+    # Export: the ⤓ next to the plot's ☆ opens the Export dialog (the old Download SVG / PNG / CSV bar (its CSV is the dialog's source-data CSV) was removed on 2026-11-10;
+    # the kaleido SVG itself - text as text, no raster image - is checked in test_visual_export_f3)
+    export_btn = page.locator(".kabal-one-plot-card .kabal-export-btn .bk-btn, .kabal-export-btn .bk-btn").first
+    expect(export_btn).to_be_visible(timeout=10000)
+    export_btn.click()
+    page.locator(".kabal-export-dialog").first.wait_for(state="visible", timeout=10000)
+    expect(page.locator(".kabal-export-dialog").filter(has_text="SVG").first).to_be_visible(timeout=10000)
+    assert page.locator("button:has-text('Download SVG')").count() == 0
 
 
 def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(page: Page, app_server: str) -> None:
@@ -1887,15 +1879,8 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
         # Controls strip is visible
         expect(compare_controls).to_be_visible(timeout=5000)
 
-        # Verify export bar is placed below the plot card in normal flow
-        export_bar = page.locator(".kabal-one-plot-export-bar").first
-        one_card = page.locator(".kabal-one-plot-card").first
-        export_box = export_bar.bounding_box()
-        card_box = one_card.bounding_box()
-        assert export_box is not None and card_box is not None
-        assert export_box["y"] >= card_box["y"] + card_box["height"] - 5, (
-            f"Export bar y={export_box['y']} overlays plot card bottom={card_box['y'] + card_box['height']}"
-        )
+        # the old export bar below the plot card is gone (review 2026-11-10): nothing below the card to check
+        assert page.locator(".kabal-one-plot-export-bar").count() == 0
 
         # One plot x-axis tick labels fully visible and not covered by any element (elementFromPoint)
         ticks = page.locator(".kabal-one-plot g.xtick text, .kabal-one-plot .xtick text")

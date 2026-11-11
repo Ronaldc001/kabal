@@ -198,6 +198,8 @@ def _assert_same(
     until_header: str | None = None,
 ) -> None:
     a, b = experiment["items"], compare["items"]
+    # Compare-only: "Colour by" (experiment / current / exp. x current) heads Compare's Plot Options since the review of 2026-11-10
+    b = [it for i, it in enumerate(b) if it != ["header", "Colour by"] and not (i > 0 and b[i - 1] == ["header", "Colour by"])]
     if from_header is not None:
         a, b = _from(a, from_header), _from(b, from_header)
     if until_header is not None:  # the EIS option sections up to the next section
