@@ -1241,11 +1241,13 @@ class CatalogSidebar(param.Parameterized):
         if is_active:
             row_classes.append("kabal-exp-row-active")
 
+        # the rows are rebuilt when Delete mode changes: the red tick is only in the page in Delete mode, the trash only outside it
+        # (a hidden extra checkbox in every row would still be found by "the row's checkbox" selectors)
         row = pn.Row(
             chk,
-            del_chk,
+            *([del_chk] if self.delete_mode else []),
             content_col,
-            trash,
+            *([] if self.delete_mode else [trash]),
             sizing_mode="stretch_width",
             css_classes=row_classes,
             styles={
