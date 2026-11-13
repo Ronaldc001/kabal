@@ -280,6 +280,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "window": None,
             "log_y": True,
             "normalise": "max",
+            "references": ["REF-ab12cd34", "scan:XRD-0003"],
+            "measured_mode": "pattern",
             "show_grid": False,
             "legend_position": "auto",
         },

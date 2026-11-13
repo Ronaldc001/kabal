@@ -139,16 +139,21 @@ def build_pattern_figure(
     normalised: bool = False,
     max_points: int = DEFAULT_MAX_POINTS,
     wavelength: Wavelength | None = None,
+    bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
 ) -> go.Figure:
-    """Overlay of patterns on one axis; optional peak markers, fitted curves and a strip of reference sticks below.
+    """Overlay of patterns on one axis (one shared baseline); optional peak markers, fitted curves and reference lanes below.
 
     ``peaks`` are ``(2θ, height)`` pairs of the first trace; ``fits`` draw each fitted window (sum of pseudo-Voigts plus the
-    local linear background); ``sticks`` are ``(StickPattern, colour)`` pairs drawn in a strip under the pattern.
+    local linear background); ``sticks`` are ``(StickPattern, colour)`` pairs and ``bands`` ``(name, 2θ, intensity 0-1, wavelength,
+    colour)`` measured references drawn as their pattern: each gets its own lane in a strip UNDER the patterns (as in the cascade),
+    in the phase colour and named at the right edge of its lane.
     """
     wl0 = wavelength if wavelength is not None else (traces[0].wavelength if traces else None)
-    rows = 2 if sticks else 1
+    lanes = len(sticks or []) + len(bands or [])
+    rows = 2 if lanes else 1
+    strip = min(0.1 + 0.06 * lanes, 0.4)
     fig = make_subplots(
-        rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.84, 0.16] if sticks else [1.0]
+        rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[1.0 - strip, strip] if lanes else [1.0]
     )
     y_all: list[np.ndarray] = []
     rng = axis_range(window, axis, wl0)
@@ -197,20 +202,36 @@ def build_pattern_figure(
                        hoverinfo="skip"),
             row=1, col=1,
         )  # fmt: skip
-    if sticks:
-        for k, (st, color) in enumerate(sticks):
-            xs_ref = {"2theta": st.two_theta, "d": st.d, "Q": 2.0 * np.pi / st.d}[axis]
+    if lanes:
+        # one lane per reference, the first one right under the patterns; lane k spans [base, base + 100] of a 0 - 120·lanes axis
+        lane_h = 120.0
+        for k, (st, color) in enumerate(sticks or []):
+            base = (lanes - 1 - k) * lane_h
+            xs_ref = _stick_x(st, axis)
+            imax = float(np.max(st.intensity)) if len(st.intensity) else 1.0
+            imax = imax if imax > 0 else 1.0
             xx: list[float | None] = []
             yy: list[float | None] = []
             for xv, iv in zip(xs_ref, st.intensity, strict=True):
                 xx += [float(xv), float(xv), None]
-                yy += [0.0, float(iv), None]
+                yy += [base, base + 100.0 * float(iv) / imax, None]
             fig.add_trace(
-                go.Scatter(x=xx, y=yy, mode="lines", name=st.name, line={"color": color, "width": 2},
+                go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2},
                            hovertemplate="%{x:.4f}<extra>" + st.name + "</extra>"),
                 row=2, col=1,
             )  # fmt: skip
-        fig.update_yaxes(range=[0, 110], showticklabels=False, ticks="", title_text="ref.", row=2, col=1)
+            _lane_label(fig, st.name, color, base + 0.55 * lane_h)
+        for j, (name, btt, by, bwl, color) in enumerate(bands or []):
+            base = (lanes - 1 - len(sticks or []) - j) * lane_h
+            btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
+            xd, yd = decimate(_x(btt_v, axis, bwl), base + 100.0 * np.asarray(by_v, dtype=float), max_points)
+            fig.add_trace(
+                go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
+                           hovertemplate="%{x:.4f}<extra>" + name + "</extra>"),
+                row=2, col=1,
+            )  # fmt: skip
+            _lane_label(fig, name, color, base + 0.55 * lane_h)
+        fig.update_yaxes(range=[0, lanes * lane_h], showticklabels=False, ticks="", title_text="ref.", row=2, col=1)
     apply_plotly_publication_theme(fig, show_grid)
     yr = _y_range(y_all, log_y)
     fig.update_yaxes(title_text=_y_title(normalised), type="log" if log_y else "linear", row=1, col=1)
@@ -223,8 +244,16 @@ def build_pattern_figure(
     elif axis == "d":
         fig.update_xaxes(autorange="reversed")
     fig.update_layout(uirevision=f"{UIREVISION}-{axis}-{rng}", margin={"l": 70, "r": 30, "t": 30, "b": 55})
-    _legend(fig, legend_position, len(traces) + (len(sticks) if sticks else 0))
+    _legend(fig, legend_position, len(traces))
     return fig
+
+
+def _lane_label(fig: go.Figure, name: str, color: str, y: float) -> None:
+    """The name of a reference lane, inside the strip at its right edge (the legend lists only the patterns)."""
+    fig.add_annotation(
+        xref="x domain", yref="y2", x=0.995, y=y, text=_short(name), showarrow=False, xanchor="right", yanchor="middle",
+        font={"size": 11, "color": color}, bgcolor="rgba(255,255,255,0.75)",
+    )  # fmt: skip
 
 
 def build_baseline_figure(

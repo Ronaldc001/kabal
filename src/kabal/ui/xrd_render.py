@@ -440,17 +440,23 @@ def _compare_traces(
 
 def figure_compare(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
-    log_y: bool = False, show_grid: bool = False, legend_position: str = "auto",
+    log_y: bool = False, show_grid: bool = False, legend_position: str = "auto", references: list[str] | None = None,
+    measured_mode: str = "sticks",
 ) -> FigureOut:  # fmt: skip
+    """Overlay: every pattern on one shared baseline; the reference phases (``references``) in lanes under the patterns."""
+
     def _do() -> FigureOut:
-        traces, use_axis, notes, _ = _compare_traces(svc, scan_ids, processing, axis)
+        traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
         if not traces:
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if use_axis != axis:
-            notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
+            notes.append(_axis_note(use_axis, bool(references)))
+        sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
+        bands = reference_bands(svc, references or [], notes, measured_mode, processing)
         fig = xp.build_pattern_figure(
-            traces, use_axis, window, log_y, show_grid, None, None, None, legend_position, _is_normalised(processing)
-        )
+            traces, use_axis, window, log_y, show_grid, None, None, sticks or None, legend_position, _is_normalised(processing),
+            bands=bands or None,
+        )  # fmt: skip
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
     return _guard(_do)
@@ -526,6 +532,28 @@ def _scan_range(svc: XrdService, kept: list[XrdScan]) -> tuple[float, float]:
     return (min(float(s.two_theta_min or 0.0) for s in kept), max(float(s.two_theta_max or 180.0) for s in kept))
 
 
+def _axis_note(use_axis: str, with_refs: bool) -> str:
+    note = f"Drawn against {use_axis} because the scans use different (or no) wavelengths."
+    if with_refs and use_axis != "2theta":
+        note += " The reference reflections are placed by their d spacing, valid for every wavelength (2θ would differ per scan)."
+    return note
+
+
+def _ref_range(kept: list[XrdScan]) -> tuple[float, float]:
+    """The 2θ range, for the FIRST scan's wavelength, over which the reference reflections are calculated: the scans' own 2θ range
+    when they share one wavelength; with mixed wavelengths (drawn against d or Q) the 2θ that covers the d range of EVERY scan, so a
+    reflection seen only by a scan of another wavelength is not cut off."""
+    wls = {(s.wavelength.ka1 if s.has_wavelength else None) for s in kept}
+    lo, hi = (min(float(s.two_theta_min or 0.0) for s in kept), max(float(s.two_theta_max or 180.0) for s in kept))
+    if len(wls) <= 1 or None in wls:
+        return lo, hi
+    lam0 = float(kept[0].wavelength.ka1)
+    d_lo = min(s.wavelength.ka1 / (2.0 * np.sin(np.radians(float(s.two_theta_max or 180.0)) / 2.0)) for s in kept)
+    d_hi = max(s.wavelength.ka1 / (2.0 * np.sin(np.radians(max(float(s.two_theta_min or 0.0), 1e-3)) / 2.0)) for s in kept)
+    tt_hi = 180.0 if lam0 / (2.0 * d_lo) >= 1.0 else float(2.0 * np.degrees(np.arcsin(lam0 / (2.0 * d_lo))))
+    tt_lo = float(2.0 * np.degrees(np.arcsin(min(lam0 / (2.0 * d_hi), 1.0))))
+    return tt_lo, tt_hi
+
 
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
@@ -536,10 +564,8 @@ def figure_cascade(
         if not traces:
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if use_axis != axis:
-            notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
-        sticks = reference_sticks(
-            svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing
-        )
+            notes.append(_axis_note(use_axis, bool(references)))
+        sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
         fig = xp.build_cascade_figure(
             traces,
@@ -1415,7 +1441,10 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         if missing_refs:
             out.notes.append("reference phase(s) no longer in the library: " + ", ".join(missing_refs))
     elif spec.kind == "xrd_compare":
-        out = figure_compare(svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"])
+        out = figure_compare(
+            svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"], d.get("references") or [],
+            d.get("measured_mode", "sticks"),
+        )  # fmt: skip
     elif spec.kind == "xrd_cascade":
         out = figure_cascade(
             svc,

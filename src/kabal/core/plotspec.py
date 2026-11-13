@@ -403,7 +403,15 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_GRID,
         **_LEGEND,
     },
-    "xrd_compare": {**_XRD_VIEW, "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS), **_GRID, **_LEGEND},
+    "xrd_compare": {
+        **_XRD_VIEW,
+        "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
+        # Phase 10b: reference phases in lanes under the overlay (older panels: none)
+        "references": _f("strlist", []),
+        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        **_GRID,
+        **_LEGEND,
+    },
     "xrd_cascade": {
         **_XRD_VIEW,
         "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),

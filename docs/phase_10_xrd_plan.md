@@ -35,6 +35,20 @@ automatically. Until then the counting time is entered by hand.
   Compare mixes wavelengths, either offer an x-axis switch to Q (Å⁻¹) or d (Å), or show a clear
   warning and disable CIF bars in 2θ.
 
+### 10b as built (2026-11-13, awaiting review)
+
+- Compare ▸ XRD overlay offers the **Reference phases** section (as the cascade). Every pattern stays on one shared baseline; each
+  ticked phase gets its **own lane** in a strip under the patterns, in the phase colour, named at the right edge of its lane (the
+  legend lists the patterns only). Measured references drawn "as pattern" get a lane too. The strip grows with the number of
+  phases (at most 40 % of the plot height).
+- The same lanes replace the single shared strip of the one-scan pattern figure (Experiment workspace), so phases no longer
+  overlap there either.
+- Wavelength: with one wavelength the reflections are calculated for it (Cu or Mo). With mixed wavelengths the axis is switched
+  to d (existing rule; Q can be chosen) and the note says the reflections are placed by d spacing, valid for every wavelength;
+  their range covers the d range of **every** scan (a reflection seen only by the Mo scan is no longer cut off by the Cu 2θ
+  range). The same range rule applies to the cascade.
+- The ☆ overlay panel stores `references` and `measured_mode` (PlotSpec `xrd_compare` display; older panels default to none).
+
 ## C. Peak identification against selected CIF phases
 - Toggle (checkbox) "Identify phases", OFF by default, in Experiment and in Compare.
 - Only uses CIF phases currently checked/selected by the user.

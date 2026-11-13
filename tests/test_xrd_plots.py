@@ -79,7 +79,7 @@ def test_pattern_figure_with_peaks_fits_and_reference_sticks() -> None:
     stick_trace = next(t for t in fig.data if t.name == "Si")
     xs = [v for v in stick_trace.x if v is not None]
     assert sorted(set(xs)) == pytest.approx(sorted(stick.two_theta.tolist()))
-    assert fig.layout.yaxis2.range == (0, 110)  # the reference strip under the pattern
+    assert fig.layout.yaxis2.range == (0, 120)  # the reference strip under the pattern: one 120-unit lane per reference (10b)
     # sticks follow the axis: in d they sit at the reference d values
     fig_d = xp.build_pattern_figure([tr], axis="d", sticks=[(stick, "#b91c1c")])
     assert sorted({v for v in next(t for t in fig_d.data if t.name == "Si").x if v is not None}) == pytest.approx(

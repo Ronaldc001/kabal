@@ -390,7 +390,7 @@ class XrdCompare:
         self.axis.visible = patterns
         self.navigator.row.visible = not series_only
         self._sec_evol.visible = k == "xrd_phase_evol"
-        self._sec_refs.visible = k in ("xrd_cascade", "xrd_soc", "xrd_phase_evol")
+        self._sec_refs.visible = k in ("xrd_compare", "xrd_cascade", "xrd_soc", "xrd_phase_evol")
         label = LABEL_OF_KIND.get(k, "")
         short = next((s for s, full in VIEW_LABELS.items() if full == label), None)
         if short is not None and short in list(self.view.options):
@@ -858,7 +858,9 @@ class XrdCompare:
         sel, win, grid, axis = self.selection(), self.navigator.window, bool(self.grid.value), self.axis.value
         k = self.kind
         if k == "xrd_compare":
-            out = xr.figure_compare(svc, ids, sel, axis, win, bool(self.log_y.value), grid)
+            out = xr.figure_compare(
+                svc, ids, sel, axis, win, bool(self.log_y.value), grid, "auto", self.all_refs(), self.meas_mode.value
+            )
         elif k == "xrd_cascade":
             out = xr.figure_cascade(
                 svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value
@@ -939,7 +941,7 @@ class XrdCompare:
             "scan_processing": {i: xr.processing_to_dict(p) for i, p in self.selection(with_display_norm=False).items() if i not in self.raw_scans},
         }  # fmt: skip
         if k == "xrd_compare":
-            display["log_y"] = bool(self.log_y.value)
+            display.update(log_y=bool(self.log_y.value), references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_cascade":
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_soc":
