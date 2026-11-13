@@ -6,8 +6,8 @@ Verifies:
    - chip ✕ unchecks Library checkbox and vice versa.
    - Active experiment inspected in editor/library does NOT leak into CompareView chips if unchecked.
 3. Library checkboxes visible only in Compare mode.
-   - Leaving Compare to Experiment clears compare selection in state and visually.
-   - Returning to Compare leaves selection empty (no auto-fill).
+   - Leaving Compare to Experiment hides the ticks; since Phase 10e the selection is kept.
+   - Returning to Compare shows the same selection.
 4. "Add to comparison" from Experiment switches to Compare with exactly that experiment checked.
 5. "One plot | Dashboard" toggle fitting inside container width.
 """
@@ -142,24 +142,21 @@ def test_checkboxes_visible_only_in_compare_and_cleared_on_leave(tmp_path: Path)
     assert app.sidebar._checkbox_map[exp1].value is True
     assert app.sidebar._checkbox_map[exp2].value is True
 
-    # 4. Leaving Compare (switch to Experiment):
-    # clears compare selection in state AND visually (no checked boxes, no chips)
+    # 4. Leaving Compare (switch to Experiment): the ticks are hidden, the selection is KEPT (Phase 10e replaced the 8g.5 clearing)
     app.mode_switch.value = "Experiment"
     assert app.sidebar.checkboxes_visible is False
     for chk in app.sidebar._checkbox_map.values():
         assert chk.visible is False
-        assert chk.value is False
-    assert app.sidebar.compared_experiment_ids == []
-    assert app.compare_view.selected_experiment_ids == []
+    assert app.sidebar.compared_experiment_ids == [exp1, exp2]
 
-    # 5. Return to Compare: empty selection, no auto-fill
+    # 5. Return to Compare: the same selection, ticked and shown
     app.mode_switch.value = "Compare"
     assert app.sidebar.checkboxes_visible is True
     for chk in app.sidebar._checkbox_map.values():
         assert chk.visible is True
-        assert chk.value is False
-    assert app.sidebar.compared_experiment_ids == []
-    assert app.compare_view.selected_experiment_ids == []
+        assert chk.value is True
+    assert app.sidebar.compared_experiment_ids == [exp1, exp2]
+    assert app.compare_view.selected_experiment_ids == [exp1, exp2]
 
     app.db.close()
 

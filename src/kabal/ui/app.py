@@ -13,6 +13,7 @@ Per PRD Section 11.1 and Phase 4 specifications:
 from __future__ import annotations
 
 import html
+import json
 import logging
 import os
 import subprocess
@@ -89,6 +90,9 @@ pn.config.reconnect = False
 pn.config.respect_explicit_sizing = True
 setup_logging()
 logger = logging.getLogger(__name__)
+
+#: ``app_meta`` key of the Compare selection kept in the project (Phase 10e): JSON ``{"experiments": [...], "scans": [...]}``
+COMPARE_SELECTION_META_KEY = "compare_selection"
 
 _UNSET: Any = object()  # "no request" marker (None is a real request: clear the Data tab)
 
@@ -667,7 +671,8 @@ class KabalApp:
 
         self.compare_view.catalog = self.catalog
         self.compare_view.load_eis_preferences()
-        self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
+        self._compare_selection_from_project = self._load_compare_selection()
+        self._push_comparison_to_compare_view()
         self.dashboard_view.set_catalog(self.catalog)
         self.figures_view.set_catalog(self.catalog)
         self.style.set_catalog(self.catalog)
@@ -808,9 +813,57 @@ class KabalApp:
         """Handle library panel collapse/expand and let resize observer update plots."""
         logger.info("Library panel collapsed: %s", collapsed)
 
+    def _in_compare_mode(self) -> bool:
+        switch = getattr(self, "mode_switch", None)
+        return switch is not None and switch.value == "Compare"
+
+    def _push_comparison_to_compare_view(self) -> None:
+        """Compare follows the Library's Compare selection; while another mode is shown it is updated when Compare opens."""
+        if not self._in_compare_mode():
+            return
+        self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
+        self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
+
+    def _store_compare_selection(self) -> None:
+        """Keep the Compare selection in the project (``app_meta``), so it survives a restart and a project switch (Phase 10e)."""
+        if not self.catalog:
+            return
+        value = json.dumps(
+            {
+                "experiments": list(self.sidebar.compared_experiment_ids),
+                "scans": list(self.sidebar.compared_scan_ids),
+            }
+        )
+        if value == getattr(self, "_stored_compare_selection", None):
+            return
+        try:
+            self.catalog.set_meta(COMPARE_SELECTION_META_KEY, value)
+            self._stored_compare_selection = value
+        except Exception:
+            logger.exception("Could not store the Compare selection")
+
+    def _load_compare_selection(self) -> bool:
+        """Tick the project's stored Compare selection (deleted entries are dropped). False when the project has none stored."""
+        raw = self.catalog.get_meta(COMPARE_SELECTION_META_KEY) if self.catalog else None
+        self._stored_compare_selection = raw
+        if not raw:
+            self.sidebar.restore_comparison([], [])
+            return False
+        try:
+            data = json.loads(raw)
+            exps = [str(x) for x in data.get("experiments") or []]
+            scans = [str(x) for x in data.get("scans") or []]
+        except (ValueError, AttributeError, TypeError):
+            logger.warning("Stored Compare selection is not readable: %r", raw)
+            self.sidebar.restore_comparison([], [])
+            return False
+        self.sidebar.restore_comparison(exps, scans)
+        return True
+
     def _on_scan_comparison_changed(self, ids: list[str]) -> None:
         """A sample-only XRD entry was ticked / unticked in the Library: Compare follows and the session keeps the ticks."""
-        self.compare_view.set_selected_scans(ids)
+        if self._in_compare_mode():
+            self.compare_view.set_selected_scans(ids)
         self._save_current_session()
 
     def _dashboard_style_plots(self) -> list[PlotEntry]:
@@ -848,11 +901,8 @@ class KabalApp:
         if new_mode == "Compare" and self.compare_view._xrd.is_active():
             self.compare_view._xrd.on_type_changed()
         if new_mode == "Experiment":
+            # the Compare selection is kept (Phase 10e): only its ticks are hidden; Compare shows it again when it comes back
             self.sidebar.set_checkboxes_visible(False)
-            self.sidebar.clear_comparison()
-            self.compare_view.set_selected_experiments([])
-            self.compare_view.set_selected_scans([])  # clear_comparison also unticked the sample-only entries
-            self._update_comparison_bar()
             self.properties_sidebar.panel().visible = False
             self._show_in_canvas(self.experiment_view.panel())
             self.experiment_view.refresh()
@@ -1042,6 +1092,7 @@ class KabalApp:
                 self.experiment_view.set_active_experiment(eid, refresh=False)
                 self.experiment_view.apply_plot_spec(spec)
             else:
+                self._stash_compare_selection()
                 self.sidebar.set_comparison(present)
                 notes += self.compare_view.apply_plot_spec(spec)
             self._show_edit_banner(session, problem, notes)
@@ -1097,6 +1148,7 @@ class KabalApp:
             else:
                 scans = [xs.require_scan(e.id) for e in present]
                 exps = [s.experiment_id for s in scans if s.experiment_id]
+                self._stash_compare_selection()
                 self.sidebar.set_scan_comparison(
                     [s.scan_id for s in scans if not s.experiment_id]
                 )  # sample-only entries of the panel
@@ -1133,7 +1185,22 @@ class KabalApp:
         view = self.experiment_view if session.target == "Experiment" else self.compare_view
         view.show_edit_box(head + reason + notes_html)
 
+    def _stash_compare_selection(self) -> None:
+        """Editing a Compare panel ticks the panel's experiments: keep the user's own selection to give it back afterwards."""
+        if getattr(self, "_compare_selection_before_edit", None) is None:
+            self._compare_selection_before_edit = (
+                list(self.sidebar.compared_experiment_ids),
+                list(self.sidebar.compared_scan_ids),
+            )
+
     def _end_edit_session(self) -> None:
+        stashed = getattr(self, "_compare_selection_before_edit", None)
+        if stashed is not None:
+            self._compare_selection_before_edit = None
+            self.sidebar.restore_comparison(*stashed)
+            self._update_comparison_bar()
+            self._push_comparison_to_compare_view()
+            self._store_compare_selection()
         was_editing = self._edit_session is not None
         ended = self._edit_session
         self._edit_session = None
@@ -1264,6 +1331,7 @@ class KabalApp:
             save_session_state(state)
         except Exception as e:  # noqa: BLE001
             logger.debug("Could not save session state: %s", e)
+        self._store_compare_selection()
 
     def _restore_session_state(self, state: dict[str, Any]) -> None:
         """Restore UI session state from persisted state."""
@@ -1295,31 +1363,20 @@ class KabalApp:
             is_compare_mode = str(mode).lower() == "compare"
             is_dashboard_mode = str(mode).lower() == "dashboard"
 
+            # The Compare selection comes back in every mode (Phase 10e). The project's own stored selection wins; a project that
+            # has none yet (opened before 10e) takes the one of the last session. Deleted entries are dropped silently.
+            if not getattr(self, "_compare_selection_from_project", False):
+                self.sidebar.restore_comparison(
+                    [str(x) for x in state.get("compared_experiment_ids") or []],
+                    [str(x) for x in state.get("compared_scan_ids") or []],
+                )
             if is_compare_mode:
-                comp_ids = state.get("compared_experiment_ids", [])
-                if comp_ids and self.catalog:
-                    all_exps = self.catalog.search_experiments()
-                    valid_ids = {e["experiment_id"] for e in all_exps}
-                    filtered_comp = [cid for cid in comp_ids if cid in valid_ids]
-                    if filtered_comp:
-                        self.sidebar.set_comparison(filtered_comp)
-                scan_ids = state.get("compared_scan_ids") or []
-                if scan_ids and self.catalog:
-                    from kabal.storage.xrd import XrdStore
-
-                    store = XrdStore(self.catalog)
-                    ticked = [
-                        sid for sid in scan_ids if (sc := store.get_scan(sid)) is not None and not sc.experiment_id
-                    ]
-                    self.sidebar.set_scan_comparison(ticked)
                 self.sidebar.set_checkboxes_visible(True)
                 self.mode_switch.value = "Compare"
             elif is_dashboard_mode:
-                self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
                 self.mode_switch.value = "Dashboard"
             else:
-                self.sidebar.clear_comparison()
                 self.sidebar.set_checkboxes_visible(False)
                 self.mode_switch.value = "Experiment"
         except Exception as e:  # noqa: BLE001
@@ -1720,8 +1777,7 @@ class KabalApp:
             comp_eids = self.sidebar.selected_comparison_experiment_ids
             legacy_eids = comp_eids if comp_eids else ([self.editor.selected_id] if self.editor.selected_id else [])
             self._legacy_update(data_dataset_id=selected_ids[0] if selected_ids else None, compare_eids=legacy_eids)
-            self.compare_view.set_selected_experiments(comp_eids)
-            self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
+            self._push_comparison_to_compare_view()
             self._save_current_session()
         except Exception as e:
             logger.exception("Error updating dataset selection")

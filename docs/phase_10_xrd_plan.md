@@ -112,3 +112,19 @@ records removed but source files untouched.
 - The manual baseline propagates to Compare and the saved ☆ panels like any other baseline.
 - Tests: interpolation passes through all anchors, PCHIP has no overshoot on a synthetic case, persistence across reload,
   propagation to Compare.
+
+### 10e as built (2026-11-13, awaiting review)
+
+- The Compare selection (experiments and sample-only XRD entries) is no longer cleared when leaving Compare. In Experiment and
+  Dashboard mode its ticks are hidden and the Library action bar does not act on them; back in Compare the same entries are
+  ticked and shown, in the same order.
+- It is stored in the project (`app_meta` key `compare_selection`, JSON `{"experiments": [...], "scans": [...]}`), so it
+  survives an app restart and switching to another project and back. A project without that key (opened before 10e) takes the
+  selection of the last session (`session_state.json`), in any mode.
+- A deleted experiment (or an XRD entry that no longer exists or was linked to an experiment) leaves the selection silently,
+  each time the Library list is rebuilt and when a project is opened.
+- Imports keep the selection (the list is rebuilt from the kept ids).
+- Editing a Compare panel of a Dashboard ticks that panel's experiments for the edit; when the edit ends (Update panel, Cancel,
+  or leaving for the Dashboard) the user's own selection comes back.
+- Changed on purpose: test `test_checkboxes_visible_only_in_compare_and_cleared_on_leave` (Phase 8g.5 asserted the clearing).
+- Unchanged: "Add to comparison" from the Experiment view still replaces the selection by that one experiment (open question).

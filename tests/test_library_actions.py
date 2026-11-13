@@ -33,6 +33,7 @@ def project(tmp_path: Path):
 def test_the_bar_is_hidden_until_something_is_checked_and_counts_the_selection(project) -> None:
     cat, _store, _on, free1, _free2 = project
     sb = CatalogSidebar(catalog=cat)
+    sb.set_checkboxes_visible(True)  # Compare mode: the action bar acts on the ticks shown (Phase 10e)
     bar = sb.action_bar
     assert not bar.panel.visible
     sb.toggle_comparison("EXP-1", True)
@@ -81,6 +82,7 @@ def test_state_applies_to_the_checked_scans_and_the_scans_of_checked_experiments
 def test_apply_from_the_bar_regroups_and_reports(project) -> None:
     cat, store, _on, free1, _free2 = project
     sb = CatalogSidebar(catalog=cat)
+    sb.set_checkboxes_visible(True)
     messages: list[str] = []
     sb.on_library_edited = messages.append
     sb.toggle_scan_comparison(free1, True)
@@ -97,6 +99,7 @@ def test_the_bulk_drawer_is_non_modal_and_its_header_follows_the_selection_live(
     """Review round 6: no backdrop over the Library; ticking or unticking while it is open updates "Applies to N selected"."""
     cat, _store, _on, free1, free2 = project
     sb = CatalogSidebar(catalog=cat)
+    sb.set_checkboxes_visible(True)
     bar = sb.action_bar
     assert not bar.drawer.modal and "kabal-drawer-nonmodal" in bar.drawer.layer.css_classes
     sb.toggle_scan_comparison(free1, True)

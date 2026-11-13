@@ -494,7 +494,7 @@ class CatalogSidebar(param.Parameterized):
 
         self.action_bar = LibraryActionBar(
             lambda: self.catalog,
-            lambda: (list(self.compared_experiment_ids), list(self.compared_scan_ids)),
+            self._action_selection,
             self._library_edited,
         )
         controls = pn.Column(
@@ -652,10 +652,51 @@ class CatalogSidebar(param.Parameterized):
     def set_checkboxes_visible(self, visible: bool) -> None:
         """Show or hide comparison checkboxes in the library."""
         self.checkboxes_visible = visible
+        shown = self._compare_ticks_shown()
         for chk in self._checkbox_map.values():
-            chk.visible = visible
+            chk.visible = shown
         for chk in self._scan_checkbox_map.values():
-            chk.visible = visible
+            chk.visible = shown
+        self._refresh_action_bar()
+
+    def _compare_ticks_shown(self) -> bool:
+        """The Compare ticks are on screen (Compare mode)."""
+        return self.checkboxes_visible
+
+    def _action_selection(self) -> tuple[list[str], list[str]]:
+        """The ticks the action bar applies to: the Compare ticks while they are shown. The selection is kept in Experiment and
+        Dashboard mode (Phase 10e), but there it is not on screen, so the bar does not act on it."""
+        if not self._compare_ticks_shown():
+            return [], []
+        return list(self.compared_experiment_ids), list(self.compared_scan_ids)
+
+    def prune_missing(self) -> bool:
+        """Drop deleted experiments / scans from the Compare ticks, silently (no callback). True when any was dropped."""
+        if not self.catalog:
+            return False
+        exps = [e for e in self.compared_experiment_ids if self.catalog.get_experiment(e)]
+        scans = list(self.compared_scan_ids)
+        if scans:
+            try:
+                store = XrdStore(self.catalog)
+                scans = [s for s in scans if (sc := store.get_scan(s)) is not None and not sc.experiment_id]
+            except Exception:
+                logger.exception("Could not check the ticked XRD scans")
+        changed = exps != list(self.compared_experiment_ids) or scans != list(self.compared_scan_ids)
+        if changed:
+            self.compared_experiment_ids = exps
+            self.compared_scan_ids = scans
+            self._update_selected_dataset_ids(notify=False)
+        return changed
+
+    def restore_comparison(self, exp_ids: list[str], scan_ids: list[str]) -> None:
+        """Set the Compare ticks from a stored selection without calling back (startup / project open); missing ids are dropped."""
+        self.compared_experiment_ids = list(dict.fromkeys(exp_ids))
+        self.compared_scan_ids = list(dict.fromkeys(scan_ids))
+        self.prune_missing()
+        self._update_selected_dataset_ids(notify=False)
+        self.rebuild_tree()
+        self._refresh_action_bar()
 
     @property
     def selected_comparison_scan_ids(self) -> list[str]:
@@ -705,8 +746,8 @@ class CatalogSidebar(param.Parameterized):
         self._update_selected_dataset_ids()
         self._refresh_action_bar()
 
-    def _update_selected_dataset_ids(self) -> None:
-        """Derive selected_dataset_ids from compared_experiment_ids and notify listeners."""
+    def _update_selected_dataset_ids(self, notify: bool = True) -> None:
+        """Derive selected_dataset_ids from compared_experiment_ids and notify listeners (unless ``notify`` is False)."""
         if not self.catalog:
             self.selected_dataset_ids = []
             return
@@ -725,7 +766,7 @@ class CatalogSidebar(param.Parameterized):
                         ds_ids.append(m["dataset_id"])
 
         self.selected_dataset_ids = ds_ids
-        if self.on_selection_changed:
+        if notify and self.on_selection_changed:
             self.on_selection_changed(self.selected_dataset_ids)
 
     def rebuild_tree(self) -> None:
@@ -733,6 +774,7 @@ class CatalogSidebar(param.Parameterized):
         self.tree_container.clear()
         self._checkbox_map.clear()
         self._scan_checkbox_map.clear()
+        self.prune_missing()  # a deleted experiment leaves the Compare selection silently (Phase 10e)
         self.refresh_technique_options()
 
         if not self.catalog:
@@ -987,7 +1029,7 @@ class CatalogSidebar(param.Parameterized):
             value=is_compared,
             width=20,
             margin=(0, 8, 0, 0),
-            visible=self.checkboxes_visible,
+            visible=self._compare_ticks_shown(),
             css_classes=["kabal-exp-checkbox"],
         )
         self._checkbox_map[exp_id] = chk
@@ -1133,7 +1175,7 @@ class CatalogSidebar(param.Parameterized):
             label_btn, sub_btn, *amber, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"}
         )
         chk = pn.widgets.Checkbox(
-            value=scan.scan_id in self.compared_scan_ids, width=20, margin=(0, 8, 0, 0), visible=self.checkboxes_visible,
+            value=scan.scan_id in self.compared_scan_ids, width=20, margin=(0, 8, 0, 0), visible=self._compare_ticks_shown(),
             css_classes=["kabal-exp-checkbox", "kabal-xrd-checkbox"],
         )  # fmt: skip
         self._scan_checkbox_map[scan.scan_id] = chk
