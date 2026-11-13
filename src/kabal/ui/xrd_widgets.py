@@ -30,7 +30,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WINDOW_WIDTH = 10.0
 BASELINE_LABELS = {"None": "none", "Polynomial": "poly", "SNIP": "snip", "arPLS": "arpls"}
-NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen peak": "peak"}
+NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen peak": "peak", "Counts per second": "cps"}
+PROC_NORM_TIP = "Normalise the pattern (Counts per second divides by the scan's counting time)"
 AXIS_OPTIONS = {"2θ": "2theta", "d (Å)": "d", "Q (Å⁻¹)": "Q"}
 #: the Savitzky–Golay fields: the window takes odd values from 5 to 301 (its arrows step by 2), the order 1 to min(window − 2, 9)
 SMOOTH_WINDOW_MIN, SMOOTH_WINDOW_MAX = 5, 301
@@ -491,6 +492,11 @@ class ProcessingControls:
         finally:
             self._silent = False
         self._on_background_file(name, data)
+
+    def set_count_time(self, seconds: float | None) -> None:
+        """"Counts per second" is offered only when the scan has a counting time (the tooltip says why it is disabled)."""
+        self.normalise.disabled_options = [] if seconds else ["cps"]
+        self.normalise.description = PROC_NORM_TIP if seconds else f"{PROC_NORM_TIP} — set the counting time (s per point) in the scan's properties"
 
     def set_params(self, p: ProcessingParams) -> None:
         """Show ``p`` in the controls (no callback)."""

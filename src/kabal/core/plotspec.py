@@ -99,7 +99,7 @@ COLOR_SCALES = ("linear", "sqrt", "log")
 TRACK_MATCH = ("by_name", "per_experiment")
 XRD_AXES = ("2theta", "d", "Q")
 XRD_BASELINES = ("none", "poly", "snip", "arpls")
-XRD_NORMALISATIONS = ("none", "max", "area", "peak")
+XRD_NORMALISATIONS = ("none", "max", "area", "peak", "cps")
 XRD_TRACK_X = ("potential", "path", "time", "index")
 XRD_EVOL_NORMS = ("max", "first", "none")
 XRD_OPERANDO_Y = ("time", "index")
@@ -107,7 +107,7 @@ XRD_HEATMAP_NORMS = ("area", "max", "peak")  # required: a heatmap of relative i
 XRD_PROFILE_DIRECTIONS = ("charge", "discharge")
 XRD_DATA = ("processed", "raw")  # which intensities a panel shows: the processed pattern, or the counts as measured
 #: How the patterns of a comparison are put on one scale: ``scan`` = as each scan's own processing says (the default of old specs)
-XRD_COMPARE_NORMS = ("scan", "max", "area", "none")
+XRD_COMPARE_NORMS = ("scan", "max", "area", "none", "cps")
 COLOR_BY = (
     "experiment",
     "cycle",

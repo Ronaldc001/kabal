@@ -1,0 +1,100 @@
+# Phase 10 — XRD follow-up plan
+
+One sub-letter per section (10a = Section A, 10b = Section B, …, 10h = Section H). Sections A–G as agreed (pasted by the user
+on 2026-11-13), followed by the decisions taken while building them.
+
+## A. Bug: XRD normalization in Compare has no effect
+- Normalization option in XRD Compare does not change the plotted curves. Verify whether it
+  works in Experiment.
+- Find root cause (e.g. plot reads raw intensity column, or normalization state not propagated
+  to Compare).
+- Normalization must apply identically in Experiment and all Compare XRD modes (overlay,
+  stacked/waterfall), except heatmap uses its own color scaling.
+- Add a test: normalized max == 1 (or chosen norm) for each trace in Compare.
+
+### 10a decisions (2026-11-13)
+
+1. Overlay / Cascade: re-test by the user with the fixes (a kept y zoom made on counts survived a change of normalisation:
+   the normalisation is now part of the figure's `uirevision`). The vs-state-of-charge view rescaled every pattern to the
+   same height (cancelling any normalisation): it now uses one scale for all patterns.
+2. None = raw counts, also in the difference view. New normalisation **"Counts per second"**: counts divided by the scan's
+   **Counting time** (seconds per point/step), an editable field per scan (scan properties, and "Set counting time…" for
+   the selected scans in the Library Actions menu). The option is disabled (tooltip says why) unless every scan shown has a
+   counting time. Compared scans with different counting times under None show a visible warning. Never rescale silently.
+3. Experiment card: the same "Normalise patterns to" selector as Compare, default Maximum; the ☆ panel stores and respects it.
+
+**UNVERIFIED STOE header field.** The float 480.0 at offset 2116 of the STOE `.raw` files is **not read**: it is identical
+in all 4 sample files, and their start / end header times are 480–540 s apart, so it may be the total scan time rather than
+a time per step. The user will check it in WinXPOW, or measure a scan with a different counting time, before anyone reads it
+automatically. Until then the counting time is entered by hand.
+
+## B. Compare: overlay mode with CIF reference bars
+- Add/fix an overlay mode where all patterns share the same y-baseline, and CIF reference sticks
+  are shown below the patterns as in the existing stacked view.
+- CIF reflection positions must be computed for each experiment's wavelength (Cu or Mo). If
+  Compare mixes wavelengths, either offer an x-axis switch to Q (Å⁻¹) or d (Å), or show a clear
+  warning and disable CIF bars in 2θ.
+
+## C. Peak identification against selected CIF phases
+- Toggle (checkbox) "Identify phases", OFF by default, in Experiment and in Compare.
+- Only uses CIF phases currently checked/selected by the user.
+- Peak detection on the (baseline-corrected) pattern; match detected peaks to CIF reflections
+  within a user-adjustable 2θ tolerance (default ±0.15°, also allow a global zero-shift).
+- Experiment view: a distinct marker symbol per phase (circle, triangle, square, diamond,
+  star…, colour consistent with that phase's CIF bars) at the apex of each matched peak; legend
+  lists phase → symbol. Unmatched peaks optionally marked with "?".
+- Compare view: instead of symbols, faint translucent vertical bands (alpha ~0.15, phase colour)
+  behind all traces centred on each reflection of each checked phase. Band width adjustable
+  (slider, °2θ, default 0.3°). Overlay and stacked modes; NOT heatmap.
+- Table of matched peaks (2θ obs, 2θ ref, Δ, hkl, phase, intensity) exportable to CSV.
+
+## D. Semi-quantitative phase tracking (no Rietveld)
+- Optional, toggle-based. User selects one reference peak/phase as internal standard (default
+  suggestion: an LPSCl reflection).
+- For each checked phase, integrate the area of its strongest matched non-overlapping
+  reflection(s) and report A_phase / A_reference.
+- In Compare, plot this ratio vs the experiment's associated potential (or sample order if none).
+- Label clearly as "semi-quantitative (relative to internal standard)"; never display wt%.
+- Rietveld is out of scope; GSAS-II-friendly export of pattern + selected CIFs as a future TODO.
+
+## E. Persist Compare selection
+- The Compare experiment selection must survive importing files, switching to
+  Experiment/Dashboard and back, and app restart (persist in local settings/DB).
+- If a selected experiment is deleted, remove it silently from the selection.
+
+## F. Library: delete individual experiments
+- Delete icon per experiment row inside a batch (Library list view), not only per batch.
+- Clear trash icon (Lucide/Tabler "trash-2"), neutral grey, red on hover, tooltip "Delete
+  experiment".
+- Confirmation modal for ANY delete (experiment, batch, multi): show what will be deleted
+  (names, count, techniques, number of files), state it cannot be undone, require typing "yes"
+  to enable Delete.
+- Deletion removes the experiment from the Kabal database; original raw files on disk are NOT
+  deleted (state this in the modal).
+
+## G. Library: multi-delete mode
+- "Delete mode" toggle in the Library controls, visually distinct from Compare selection (red
+  accent vs blue).
+- When ON: per-row delete checkboxes appear, Compare checkboxes are hidden/disabled, and a red
+  "Delete selected (N)" button appears, with the same typed-"yes" modal.
+- Turning Delete mode OFF clears the delete selection and restores Compare checkboxes unchanged.
+
+Tests (all sections): peak matching on synthetic pattern + CIF, band/marker rendering, selection
+persistence across view switches and restart, delete confirmation (disabled until "yes"), DB
+records removed but source files untouched.
+
+## 10h — Section H: manual XRD baseline in the Experiment view
+
+- New baseline method "Manual (anchor points)" alongside the existing automatic methods.
+- Click on the plot to add an anchor point; click on an existing point to remove it. No dragging in v1.
+- Editable table of anchor points (2θ, intensity) next to the plot; edits update the baseline live.
+- Option "Snap to local minimum" (window ±0.2° 2θ, adjustable).
+- Button "Start from auto baseline": seeds anchor points from the current automatic baseline so the user refines instead of
+  starting from scratch.
+- Interpolation: PCHIP (default) or linear. No cubic spline (overshoot).
+- Non-destructive: anchor points stored per scan in the DB; raw data untouched; switching back to an automatic method keeps
+  the saved points.
+- Show the baseline curve and the corrected pattern; warn if the corrected intensity goes significantly negative.
+- The manual baseline propagates to Compare and the saved ☆ panels like any other baseline.
+- Tests: interpolation passes through all anchors, PCHIP has no overshoot on a synthetic case, persistence across reload,
+  propagation to Compare.

@@ -396,6 +396,14 @@ class XrdStore:
                 datetime.fromisoformat(vals["acquired_at"])
             except ValueError as e:
                 raise XrdStoreError("The timestamp must look like 2026-10-05T15:49:00.") from e
+        if "time_per_step_s" in vals and vals["time_per_step_s"] is not None:
+            try:
+                t = float(vals["time_per_step_s"])
+            except (TypeError, ValueError) as e:
+                raise XrdStoreError("The counting time must be a number of seconds per point.") from e
+            if not np.isfinite(t) or t <= 0:
+                raise XrdStoreError("The counting time must be a positive number of seconds per point.")
+            vals["time_per_step_s"] = t
         if "composition" in vals:
             vals["composition"] = " ".join((vals["composition"] or "").split())
         for k in ("batch", "sample_name", "experiment_id", "reference_electrode", "notes", "acquired_at", "composition"):

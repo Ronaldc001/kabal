@@ -81,6 +81,8 @@ def recipe_lines(p: ProcessingParams, background_name: str | None = None) -> lis
         )
     elif p.normalise == "none":
         lines.append("Normalisation: none")
+    elif p.normalise == "cps":
+        lines.append("Normalisation: counts per second (counting time of the scan)")
     else:
         lines.append(f"Normalisation: to the {'maximum' if p.normalise == 'max' else 'area'}")
     return lines

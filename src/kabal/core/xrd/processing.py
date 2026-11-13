@@ -19,7 +19,8 @@ from scipy.sparse.linalg import spsolve
 from kabal.core.xrd.model import DEFAULT_KA2_KA1_RATIO, Wavelength, require_wavelength
 
 BASELINE_METHODS = ("none", "poly", "snip", "arpls")
-NORMALISATIONS = ("none", "max", "area", "peak")
+NORMALISATIONS = ("none", "max", "area", "peak", "cps")
+#: "cps" = counts per second: the counts divided by the scan's counting time (seconds per point / step, entered by the user)
 
 PROCESSING_VERSION = "1"
 
@@ -117,6 +118,8 @@ class ProcessingParams:
             out.append(f"smoothing: Savitzky-Golay window {self.smooth_window}, order {self.smooth_order}")
         if self.normalise == "peak":
             out.append(f"normalisation: peak at 2theta {self.norm_peak_two_theta:g}")
+        elif self.normalise == "cps":
+            out.append("normalisation: counts per second (counting time of the scan)")
         elif self.normalise != "none":
             out.append(f"normalisation: {self.normalise}")
         return out or ["none"]
@@ -248,11 +251,21 @@ def peak_height(two_theta: np.ndarray, y: np.ndarray, at: float, half_window: fl
 
 
 def normalise(
-    two_theta: np.ndarray, y: np.ndarray, how: str, peak_two_theta: float | None = None
+    two_theta: np.ndarray,
+    y: np.ndarray,
+    how: str,
+    peak_two_theta: float | None = None,
+    count_time_s: float | None = None,
 ) -> tuple[np.ndarray, float]:
-    """``(y / factor, factor)``; ``factor`` is 1 for "none". Raises ``ValueError`` when the reference is not positive."""
+    """``(y / factor, factor)``; ``factor`` is 1 for "none" and the counting time (s per point) for "cps".
+
+    Raises ``ValueError`` when the reference is not positive or "cps" has no counting time (never a silent rescale)."""
     if how == "none":
         return y, 1.0
+    if how == "cps":
+        if count_time_s is None or not np.isfinite(count_time_s) or count_time_s <= 0:
+            raise ValueError("Counts per second needs the scan's counting time (seconds per point); set it in the scan's properties.")
+        return y / float(count_time_s), float(count_time_s)
     if how == "max":
         f = float(np.max(y))
     elif how == "area":
@@ -294,8 +307,10 @@ def process(
     params: ProcessingParams,
     wavelength: Wavelength | None = None,
     background: tuple[np.ndarray, np.ndarray] | None = None,
+    count_time_s: float | None = None,
 ) -> ProcessedPattern:
-    """Apply ``params`` to a pattern. Needs λ(Kα1), λ(Kα2) only for Kα2 stripping (raises ``WavelengthRequired`` without)."""
+    """Apply ``params`` to a pattern. Needs λ(Kα1), λ(Kα2) only for Kα2 stripping (raises ``WavelengthRequired`` without) and
+    ``count_time_s`` (seconds per point) only for the "cps" normalisation."""
     params.validate()
     tt = np.asarray(two_theta, dtype=float)
     raw = np.asarray(intensity, dtype=float)
@@ -327,7 +342,7 @@ def process(
     base = compute_baseline(tt, y, params)
     corrected = y - base if base is not None else y
     smoothed = smooth_savgol(corrected, params.smooth_window, params.smooth_order) if params.smooth else corrected
-    final, factor = normalise(tt, smoothed, params.normalise, params.norm_peak_two_theta)
+    final, factor = normalise(tt, smoothed, params.normalise, params.norm_peak_two_theta, count_time_s)
     return ProcessedPattern(tt, raw, after_bg, after_ka2, base, corrected, smoothed, final, factor, params, notes)
 
 

@@ -82,6 +82,11 @@ class XrdService:
         """The scan processed with ``params`` (default: the scan's stored parameters). Cached; copies are not made, treat as read-only."""
         scan = self.store.require_scan(scan_id)
         prm = scan.processing if params is None else params
+        if prm.normalise == "cps" and not scan.time_per_step_s:
+            raise ValueError(
+                f"Counts per second needs the counting time of scan '{scan.name}' (s per point): set it in the scan's properties "
+                "or with Library ▸ Actions ▸ Set counting time…"
+            )
         bg_key: tuple = ()
         if prm.background_scan_id:
             bg = self.store.require_scan(prm.background_scan_id)
@@ -96,7 +101,7 @@ class XrdService:
         if prm.background_scan_id:
             btt, by, _ = self.store.get_points(prm.background_scan_id)
             background = (btt, by)
-        res = process(tt, y, prm, scan.wavelength, background)
+        res = process(tt, y, prm, scan.wavelength, background, scan.time_per_step_s)
         self._cache[key] = res
         while len(self._cache) > CACHE_SIZE:
             self._cache.popitem(last=False)

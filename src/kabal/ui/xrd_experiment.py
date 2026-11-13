@@ -24,13 +24,14 @@ from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.expanded_panel import ExpandedChrome
-from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX
+from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, COMPACT_CARD_MAX_PX
 from kabal.ui.xrd_view import XrdContext, XrdScanView
 from kabal.ui.xrd_widgets import active_processing_line
 
 logger = logging.getLogger(__name__)
 
 ALL_SCANS = "__all__"
+CARD_NORM_TIP = "Normalise patterns to (Maximum, Area, Counts per second, None = counts as measured, or each scan's own processing)"
 CARD_HEIGHT = 330
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
@@ -67,9 +68,17 @@ class XrdSection:
         self._loading = False
 
         # ---- card
+        # in a narrow card (two cards per row on a small screen) the title is "XRD" so the normalisation selector, ☆ and ⤢ keep their
+        # place; the full name stays in the tooltip
         self.title = pn.pane.HTML(
             "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
-            "title='X-ray diffraction (XRD)'>X-ray diffraction (XRD)</h2>",
+            "title='X-ray diffraction (XRD)'><span class='t-long'>X-ray diffraction (XRD)</span><span class='t-short'>XRD</span></h2>",
+            stylesheets=[
+                (
+                    f".t-short {{ display: none; }} @container {CARD_CONTAINER} (max-width: {COMPACT_CARD_MAX_PX}px) "
+                    "{ .t-long { display: none; } .t-short { display: inline; } }"
+                ),
+            ],
             align="center", margin=0, css_classes=["kabal-plot-card-title", "kabal-xrd-card-title"],
             styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )  # fmt: skip
@@ -77,6 +86,13 @@ class XrdSection:
             name="", options={}, width=250, margin=(0, 6, 0, 0), css_classes=["kabal-xrd-card-scan"], visible=False
         )
         self.scan_select.param.watch(self._card_scan_changed, "value")
+        #: the same choice as "Normalise patterns to" in Compare (default Maximum); the ☆ panel stores it
+        self.norm_select = pn.widgets.Select(
+            name="", options=xr.NORMALISE_CHOICES, value="max", width=150, margin=0, align="center",
+            description=CARD_NORM_TIP,
+            css_classes=["kabal-xrd-card-norm"],
+        )  # fmt: skip
+        self.norm_select.param.watch(self._card_norm_changed, "value")
         self.card_star = StarButton(self._card_spec, ctx.get_hooks)
         self.card_star.with_export(lambda: self.card_plot, "XRD pattern")
         self.expand_btn = pn.widgets.Button(
@@ -99,7 +115,7 @@ class XrdSection:
             self.card_plot, sizing_mode="stretch_both", margin=0, styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "overflow": "hidden"}
         )
         header = pn.Row(
-            self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.card_star.widget, self.card_star.export.widget, self.expand_btn,
+            self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.norm_select, self.card_star.widget, self.card_star.export.widget, self.expand_btn,
             sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-plot-card-header"],
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap", "min-width": "0", "min-height": "36px", "flex": "0 0 auto"},
         )  # fmt: skip
@@ -212,6 +228,16 @@ class XrdSection:
         self.render_card()
         self.card_star.refresh()
 
+    def _card_norm_changed(self, _event: Any) -> None:
+        if self._loading:
+            return
+        self.render_card()
+        self.card_star.refresh()
+
+    def _single_processing(self, scan_id: str) -> ProcessingParams:
+        """The processing of the one-scan card: the scan's own, with the card's normalisation unless "As processed"."""
+        return xr.scan_selection(self.svc, [scan_id], None, ProcessingParams(), None, self.norm_select.value, from_stored=True)[scan_id]
+
     def _scan_ids(self) -> list[str]:
         return [s.scan_id for s in self.scans] if self.current == ALL_SCANS else [self.current]
 
@@ -220,13 +246,13 @@ class XrdSection:
         if svc is None or not self.scans:
             return
         ids = self._scan_ids()
+        xr.set_cps_availability(self.norm_select, svc, ids, CARD_NORM_TIP)
         try:
             if len(ids) == 1:
-                scan = svc.store.require_scan(ids[0])
                 out = xr.figure_pattern(
                     svc,
                     ids[0],
-                    scan.processing,
+                    self._single_processing(ids[0]),
                     "2theta",
                     None,
                     False,
@@ -238,7 +264,7 @@ class XrdSection:
                     False,
                 )
             else:
-                out = xr.figure_cascade(svc, ids, ProcessingParams(normalise="max"), "2theta", None, None, False)
+                out = xr.figure_cascade(svc, ids, self._cascade_selection(ids), "2theta", None, None, False)
             out.figure.update_layout(height=None, autosize=True)
             if len(ids) > 1:
                 # the cascade keeps 190 px at the right for its trace labels; in the card they sit inside the plot at the right edge
@@ -271,7 +297,8 @@ class XrdSection:
                     + (" (filename, unconfirmed)" if s.potential_source == "filename" else "")
                 )
         else:
-            bits.append(f"{len(ids)} scans, normalised to the maximum")
+            label = next(k for k, v in xr.NORMALISE_CHOICES.items() if v == self.norm_select.value)
+            bits.append(f"{len(ids)} scans, normalised to: {label}")
         extra = "".join(f"<div style='color:#9a3412;'>{html.escape(n)}</div>" for n in notes[:1])
         body = " · ".join(b if b.startswith("<span") else html.escape(b) for b in bits)
         active = (
@@ -291,13 +318,21 @@ class XrdSection:
         ids = self._scan_ids()
         try:
             if len(ids) == 1:
-                scan = svc.store.require_scan(ids[0])
-                return xr.make_spec(svc, "xrd_pattern", ids, scan.processing, {}, with_provenance=with_provenance)
+                return xr.make_spec(
+                    svc, "xrd_pattern", ids, self._single_processing(ids[0]), {}, with_provenance=with_provenance
+                )
+            own = {i: xr.processing_to_dict(svc.store.require_scan(i).processing) for i in ids}
             return xr.make_spec(
-                svc, "xrd_cascade", ids, ProcessingParams(normalise="max"), {}, with_provenance=with_provenance
-            )
+                svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": self.norm_select.value}, {"scan_processing": own},
+                with_provenance=with_provenance,
+            )  # fmt: skip
         except ValueError as exc:
             raise SpecCaptureError(str(exc)) from exc
+
+    def _cascade_selection(self, ids: list[str]) -> dict[str, ProcessingParams]:
+        """The card's cascade: each scan with its OWN active processing, put on one scale by the card's "Normalise patterns to"
+        (the same rule as in Compare; "As processed in each scan" keeps each scan's own normalisation)."""
+        return xr.scan_selection(self.svc, ids, None, ProcessingParams(), None, self.norm_select.value, from_stored=True)
 
     # ------------------------------------------------------------------------------------------------------- workspace
 

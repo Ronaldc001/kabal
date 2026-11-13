@@ -2,7 +2,8 @@
 
 The bar sits above the Library list and is hidden while nothing is checked. Each action opens its editor in an overlay drawer on the
 right (an autocomplete for the batch, the reference dropdown, a segmented control for the state; :mod:`kabal.ui.drawer`), so the list
-and the plots keep their place, and applies it to every checked experiment and sample-only XRD entry. The state applies to XRD scans only: the checked scans plus the scans linked to the checked experiments.
+and the plots keep their place, and applies it to every checked experiment and sample-only XRD entry. The state and the counting time
+apply to XRD scans only: the checked scans plus the scans linked to the checked experiments.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ MENU_KEYS = {
     "Assign composition…": "composition",
     "Set reference electrode…": "reference",
     "Set state…": "state",
+    "Set counting time…": "count_time",
     "Confirm batches from file names": "confirm",
     "Re-read file names": "reread",
 }
@@ -107,6 +109,16 @@ def scans_for_state(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[
     return out
 
 
+def apply_count_time(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], seconds: float | None) -> int:
+    """Set the counting time (s per point) of the XRD scans of the selection (``None`` clears it); returns how many scans changed.
+    Validated by the store (a positive number of seconds)."""
+    store = XrdStore(catalog)
+    ids = scans_for_state(catalog, exp_ids, scan_ids)
+    for sid in ids:
+        store.update_scan(sid, time_per_step_s=seconds)
+    return len(ids)
+
+
 def apply_state(catalog: CatalogManager, exp_ids: list[str], scan_ids: list[str], state: str) -> int:
     """Set the electrochemical state of the scans of the selection; returns how many scans changed."""
     return XrdStore(catalog).set_scan_state(scans_for_state(catalog, exp_ids, scan_ids), state)
@@ -161,8 +173,18 @@ class LibraryActionBar:
         self.state_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
         self._state_editor = self._editor("Set scan state", pn.Column(self.state_group, self.state_note, margin=0), "state")
 
+        self.count_time_input = pn.widgets.FloatInput(
+            name="Counting time (s per point), blank = unknown", value=None, start=0.0, step=1.0,
+            sizing_mode="stretch_width", margin=0, css_classes=["kabal-lib-count-time"],
+        )  # fmt: skip
+        self.count_time_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
+        self._count_time_editor = self._editor(
+            "Set counting time", pn.Column(self.count_time_input, self.count_time_note, margin=0), "count_time"
+        )
+
         self._editors = {
             "batch": self._batch_editor, "composition": self._composition_editor, "reference": self._ref_editor, "state": self._state_editor,
+            "count_time": self._count_time_editor,
         }  # fmt: skip
         for ed in self._editors.values():
             ed.visible = False
@@ -211,6 +233,8 @@ class LibraryActionBar:
             self.ref_picker.catalog = self._get_catalog()
             self.ref_picker.reload()
             self.ref_picker.set("")
+        elif self._open == "count_time":
+            self.count_time_input.value = None
         for k, ed in self._editors.items():
             ed.visible = k == self._open
         if self._open:
@@ -224,12 +248,11 @@ class LibraryActionBar:
         """"Applies to N selected" in the drawer header (and the scan count of Set state), from the current Library ticks."""
         exp_ids, scan_ids = self._selection()
         self.drawer.set_subtitle(f"Applies to {len(exp_ids) + len(scan_ids)} selected")
-        if self._open == "state":
+        if self._open in ("state", "count_time"):
             cat = self._get_catalog()
             n = len(scans_for_state(cat, exp_ids, scan_ids)) if cat else 0
-            self.state_note.object = (
-                f"<div style='font-size:12px;color:#64748b;'>Applies to {n} XRD scan{'s' if n != 1 else ''} of the selection.</div>"
-            )
+            note = f"<div style='font-size:12px;color:#64748b;'>Applies to {n} XRD scan{'s' if n != 1 else ''} of the selection.</div>"
+            (self.state_note if self._open == "state" else self.count_time_note).object = note
 
     def refresh(self) -> None:
         """Show the bar while something is checked (and keep the count current); hide it and its editor otherwise."""
@@ -270,6 +293,14 @@ class LibraryActionBar:
         elif key == "confirm":
             n = apply_confirm_batches(cat, exp_ids, scan_ids)
             msg = f"{n} batch{'es' if n != 1 else ''} confirmed" if n else "No batch read from a file name to confirm in the selection"
+        elif key == "count_time":
+            try:
+                n = apply_count_time(cat, exp_ids, scan_ids, self.count_time_input.value or None)
+            except Exception as exc:  # noqa: BLE001 - shown to the user, the drawer stays open
+                logger.warning("Set counting time failed: %s", exc)
+                self.count_time_note.object = f"<div style='font-size:12px;color:#b91c1c;'>{exc}</div>"
+                return
+            msg = f"Counting time set on {n} XRD scan{'s' if n != 1 else ''}"
         else:
             n = apply_state(cat, exp_ids, scan_ids, STATE_BUTTONS[self.state_group.value])
             msg = f"State changed on {n} scan{'s' if n != 1 else ''}"

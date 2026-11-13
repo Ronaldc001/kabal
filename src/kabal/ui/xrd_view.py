@@ -442,6 +442,11 @@ class XrdScanView:
         self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
         self.p_time = pn.widgets.TextInput(name="Timestamp (YYYY-MM-DDTHH:MM:SS)", **w)
         self.p_geom = pn.widgets.Select(name="Geometry", options=list(GEOMETRIES), **w)
+        #: entered by hand (the STOE header field is not verified): needed by the "Counts per second" normalisation
+        self.p_count = pn.widgets.FloatInput(
+            name="Counting time (s per point), blank = unknown", value=None, start=0.0, step=1.0,
+            css_classes=["kabal-xrd-prop-count-time"], **w,
+        )  # fmt: skip
         self.p_rad = pn.widgets.Select(name="Radiation", options=RADIATION_OPTIONS, value="unknown", **w)
         self.p_ka1 = pn.widgets.FloatInput(name="λ Kα1 (Å)", value=None, step=0.0001, width=116, margin=(2, 6))
         self.p_ka2 = pn.widgets.FloatInput(name="λ Kα2 (Å)", value=None, step=0.0001, width=116, margin=(2, 6))
@@ -508,7 +513,7 @@ class XrdScanView:
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
             self.p_tokens, self.p_tokens_btn,
-            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom, self.p_count,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -843,6 +848,7 @@ class XrdScanView:
         # processing controls
         others = [s for s in svc.store.list_scans() if s.scan_id != scan.scan_id]
         self.proc.set_background_options(others, self.processing.background_scan_id)
+        self.proc.set_count_time(scan.time_per_step_s)
         self.proc.set_params(self.processing)
         self._update_active_line()
         self.proc.strip.disabled = not (has_wl and scan.wavelength_ka2_A)
@@ -865,6 +871,7 @@ class XrdScanView:
         self.p_ref.value = scan.reference_electrode or ""
         self.p_time.value = scan.acquired_at or ""
         self.p_geom.value = scan.geometry or "unknown"
+        self.p_count.value = scan.time_per_step_s
         self.p_notes.value = scan.notes or ""
         wl = scan.wavelength
         self.p_rad.value = (
@@ -1573,7 +1580,7 @@ class XrdScanView:
                 self.scan_id, name=self.p_name.value, batch=self.p_batch.value, sample_name=self.p_sample.value, composition=self.p_composition.value,
                 scan_type=self.p_type.value,
                 experiment_id=self.p_exp.value, potential_V=self.p_pot.value, reference_electrode=self.p_ref.value,
-                acquired_at=self.p_time.value, geometry=self.p_geom.value, notes=self.p_notes.value,
+                acquired_at=self.p_time.value, geometry=self.p_geom.value, time_per_step_s=self.p_count.value or None, notes=self.p_notes.value,
             )  # fmt: skip
             rad = self.p_rad.value
             ratio = self.p_ratio.value

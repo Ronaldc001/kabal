@@ -919,7 +919,8 @@ def build_soc_figure(
 
     Every pattern's baseline sits at its scan's potential ``E`` (``scans`` = ``(Trace, E)`` sorted here by E) and the profile carries
     a marker at the same ``E``, so a marker and its pattern are on one horizontal line. Patterns are scaled to a common height
-    (in volts) so they do not run into their neighbours; labels sit outside the plot area on the right.
+    (in volts) so they do not run into their neighbours; labels sit outside the plot area on the right. The scale is the SAME for every
+    pattern (the tallest visible pattern is that height): the relative intensities set by the chosen normalisation are kept.
     """
     ordered = sorted(scans, key=lambda t: t[1])
     pots = [e for _tr, e in ordered]
@@ -942,13 +943,21 @@ def build_soc_figure(
                                  line={"color": "#1f3a5f", "width": 1.6}, hovertemplate="%{x:.4g}<br>%{y:.4f} V<extra>" + profile.label + "</extra>"),
                       row=1, col=1)  # fmt: skip
     mx, my, mtext, mcolor, minside = [], [], [], [], []
-    for i, (tr, e) in enumerate(ordered):
-        color = tr.color or get_dataset_color(i)
+    # ONE scale for every pattern (the tallest visible one is ``h`` volts high), so the relative intensities set by the chosen
+    # normalisation survive; each pattern only gets its own floor (its baseline sits at its potential)
+    levels: list[tuple[np.ndarray, np.ndarray, float]] = []
+    spans: list[float] = []
+    for tr, _e in ordered:
         tt, y = _visible_slice(np.asarray(tr.two_theta), np.asarray(tr.y), window)
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
-        ref = float(np.percentile(y[vis], 99.5)) if vis.any() else float(np.max(y))
+        top = float(np.percentile(y[vis], 99.5)) if vis.any() else float(np.max(y))
         floor_level = float(np.percentile(y[vis], 5)) if vis.any() else 0.0
-        scale = h / (ref - floor_level) if ref > floor_level else 1.0
+        levels.append((tt, y, floor_level))
+        spans.append(top - floor_level)
+    tallest = max((s for s in spans if s > 0), default=0.0)
+    scale = h / tallest if tallest > 0 else 1.0
+    for i, ((tr, e), (tt, y, floor_level)) in enumerate(zip(ordered, levels, strict=True)):
+        color = tr.color or get_dataset_color(i)
         x = _x(tt, axis, tr.wavelength)
         yv = e + (y - floor_level) * scale
         xd, yd = decimate(x, yv, max_points)

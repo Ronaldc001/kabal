@@ -61,7 +61,8 @@ EVOL_NORMS = {"Relative to the largest area": "max", "Relative to the first scan
 RAW_CHOICE, ACTIVE_CHOICE = "raw", "active"
 VERSION_PREFIX = "v:"  # a saved processed pattern chosen by NAME (a name can exist on several scans of an experiment)
 LABEL_OF_KIND = {v: k for k, v in XRD_PLOT_TYPES.items()}
-NORMALISE_CHOICES = {"Maximum": "max", "Area": "area", "None": "none", "As processed in each scan": "scan"}
+NORMALISE_CHOICES = xr.NORMALISE_CHOICES
+COMPARE_NORM_TIP = "Put every pattern on one scale (None = counts as measured; As processed = each scan's own normalisation)"
 HEATMAP_NORM_CHOICES = {"Area over a common 2θ range": "area", "Maximum": "max", "Internal reference peak": "peak"}
 COLOR_SCALES = {"Square root": "sqrt", "Linear": "linear", "Logarithmic": "log"}
 TRACK_X = {"Potential (V)": "potential", "Reaction path": "path", "Time (h)": "time", "Scan index": "index"}
@@ -821,6 +822,7 @@ class XrdCompare:
         svc = self.svc
         assert svc is not None
         vmap, _notes = self.version_map()
+        xr.set_cps_availability(self.norm, svc, list(self.scans.value), COMPARE_NORM_TIP)
         return xr.scan_selection(
             svc, list(self.scans.value), None, ProcessingParams(), sorted(self.raw_scans),
             self.norm.value if with_display_norm and self.norm.visible else "scan", from_stored=True, versions=vmap,

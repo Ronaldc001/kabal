@@ -96,10 +96,94 @@ def pick(sel: ProcSel, scan_id: str) -> ProcessingParams:
     return sel.get(scan_id, ProcessingParams()) if isinstance(sel, dict) else sel
 
 
+#: "Normalise patterns to" of Compare and of the Experiment card (``scan`` = each scan's own active normalisation)
+NORMALISE_CHOICES = {
+    "Maximum": "max", "Area": "area", "Counts per second": "cps", "None": "none", "As processed in each scan": "scan",
+}  # fmt: skip
+CPS_DISABLED_TIP = (
+    "Counts per second needs the counting time (s per point) of every scan shown: set it in the scan's properties, "
+    "or with Library ▸ Actions ▸ Set counting time…"
+)
+
+
+def missing_counting_time(svc: XrdService, scan_ids: list[str]) -> list[str]:
+    """Names of the scans (of ``scan_ids``) that have no counting time."""
+    out = []
+    for sid in scan_ids:
+        s = svc.store.get_scan(sid)
+        if s is not None and not s.time_per_step_s:
+            out.append(s.name)
+    return out
+
+
+def set_cps_availability(widget: Any, svc: XrdService | None, scan_ids: list[str], description: str) -> None:
+    """Enable the "Counts per second" option of a normalisation ``Select`` only when every scan has a counting time; when it is
+    disabled the widget's tooltip says why. A selected "cps" stays selected (the figure then reports the missing time)."""
+    missing = missing_counting_time(svc, scan_ids) if svc is not None else []
+    widget.disabled_options = ["cps"] if missing else []
+    widget.description = (
+        description + " — " + CPS_DISABLED_TIP + f" (missing: {', '.join(missing[:4])}{'…' if len(missing) > 4 else ''})"
+        if missing
+        else description
+    )
+
+
+def counting_time_note(svc: XrdService, sel: ProcSel, scan_ids: list[str]) -> str | None:
+    """A visible warning when patterns shown as counts (normalisation None) were measured with different counting times."""
+    if len(scan_ids) < 2:
+        return None
+    norms = {v.normalise for v in sel.values()} if isinstance(sel, dict) else {sel.normalise}
+    if norms != {"none"}:
+        return None
+    times: dict[float, list[str]] = {}
+    for sid in scan_ids:
+        s = svc.store.get_scan(sid)
+        if s is not None and s.time_per_step_s:
+            times.setdefault(float(s.time_per_step_s), []).append(s.name)
+    if len(times) < 2:
+        return None
+    parts = "; ".join(f"{t:g} s: {', '.join(n)}" for t, n in sorted(times.items()))
+    return (
+        f"⚠ These scans were counted for different times per point ({parts}): as raw counts their intensities are not "
+        "comparable. Choose Counts per second."
+    )
+
+
 def _is_normalised(p: ProcSel) -> bool:
     if isinstance(p, dict):
         return bool(p) and all(v.normalise != "none" for v in p.values())
     return p.normalise != "none"
+
+
+def norm_revision(fig: Any, sel: ProcSel) -> Any:
+    """Append the normalisation of ``sel`` to the figure's ``uirevision``: a y zoom made on counts must not be kept once the patterns
+    are normalised (the curves would sit outside the kept range and the change would look like it had no effect)."""
+    vals = sorted({v.normalise for v in sel.values()}) if isinstance(sel, dict) else [sel.normalise]
+    fig.update_layout(uirevision=f"{fig.layout.uirevision or ''}-n:{'+'.join(vals)}")
+    return cps_axis_titles(fig, sel)
+
+
+def cps_axis_titles(fig: Any, sel: ProcSel) -> Any:
+    """When every pattern is in counts per second the y titles say so (not "a.u." / "Relative intensity")."""
+    vals = {v.normalise for v in sel.values()} if isinstance(sel, dict) else {sel.normalise}
+    if vals != {"cps"}:
+        return fig
+
+    def _retitle(ax: Any) -> None:
+        t = ax.title.text if ax.title is not None else None
+        if t:
+            for old in ("Intensity (a.u.)", "Relative intensity", "Intensity (counts)"):
+                t = t.replace(old, "Intensity (counts/s)")
+            ax.title.text = t
+
+    fig.for_each_yaxis(_retitle)
+    return fig
+
+
+def _count_noted(svc: XrdService, sel: ProcSel, scan_ids: list[str], notes: list[str]) -> list[str]:
+    """``notes`` with the different-counting-times warning first (when it applies)."""
+    note = counting_time_note(svc, sel, scan_ids)
+    return [note, *notes] if note else notes
 
 
 def without_normalisation(sel: ProcSel) -> ProcSel:
@@ -233,7 +317,7 @@ def _figure_pattern(
         traces, axis, window, log_y, show_grid, [(f.two_theta, f.height) for f in found] or None, None, sticks or None,
         legend_position, _is_normalised(processing),
     )  # fmt: skip
-    return FigureOut(fig, notes, axis, found, peak_counts=counts)
+    return FigureOut(cps_axis_titles(fig, processing), notes, axis, found, peak_counts=counts)
 
 
 # -------------------------------------------------------------------------------------------------------------- baseline
@@ -367,7 +451,7 @@ def figure_compare(
         fig = xp.build_pattern_figure(
             traces, use_axis, window, log_y, show_grid, None, None, None, legend_position, _is_normalised(processing)
         )
-        return FigureOut(fig, notes, use_axis)
+        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
     return _guard(_do)
 
@@ -442,6 +526,7 @@ def _scan_range(svc: XrdService, kept: list[XrdScan]) -> tuple[float, float]:
     return (min(float(s.two_theta_min or 0.0) for s in kept), max(float(s.two_theta_max or 180.0) for s in kept))
 
 
+
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
@@ -466,7 +551,7 @@ def figure_cascade(
             sticks=sticks or None,
             bands=bands or None,
         )
-        return FigureOut(fig, notes, use_axis)
+        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
     return _guard(_do)
 
@@ -568,7 +653,7 @@ def figure_soc(
         fig = xp.build_soc_figure(
             items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label
         )
-        return FigureOut(fig, notes, use_axis)
+        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
     return _guard(_do)
 
@@ -587,8 +672,8 @@ def figure_diff(
     """Every chosen scan against a reference scan (for example the pristine one), one stacked pair per scan: the scan and the reference
     overlaid on top, their difference (with a zero line, one common scale for all scans) below.
 
-    Both patterns are processed as chosen and are put on the same scale (when they are not both normalised the same way, each is divided
-    by its maximum); the reference is interpolated onto the 2θ points of each scan. ``align`` first shifts each scan in 2θ to the
+    Both patterns are processed as chosen and are put on the same scale (when they are not normalised the same way, each is divided
+    by its maximum; both un-normalised give a difference in counts); the reference is interpolated onto the 2θ points of each scan. ``align`` first shifts each scan in 2θ to the
     reference (cross-correlation, the shift is part of the label), ``smooth`` (points, 0 = off) smooths the difference. The scans must
     share one wavelength: a difference between different wavelengths has no meaning on a 2θ axis. ``offset`` is unused (kept so that
     panels made before the stacked layout still open).
@@ -618,7 +703,7 @@ def figure_diff(
         for i, s in enumerate(scans):
             pat = svc.pattern(s.scan_id, pick(processing, s.scan_id))
             ry, sy = np.asarray(rpat.final, dtype=float), np.asarray(pat.final, dtype=float)
-            if rpat.params.normalise == "none" or rpat.params.normalise != pat.params.normalise:
+            if rpat.params.normalise != pat.params.normalise:  # both "none": the difference is in counts, as chosen
                 same_norm = False
                 ry = ry / (float(np.nanmax(ry)) or 1.0)  # same scale: each pattern divided by its own maximum
                 sy = sy / (float(np.nanmax(sy)) or 1.0)
@@ -662,9 +747,10 @@ def figure_diff(
             use_axis,
             window,
             show_grid,
-            "Relative intensity" if _is_normalised(processing) or not same_norm else "Intensity",
+            "Relative intensity" if _is_normalised(processing) or not same_norm else "Intensity (counts)",
         )
-        return FigureOut(fig, notes, use_axis)
+        ids = [*scan_ids, *([reference_id] if reference_id and reference_id not in scan_ids else [])]
+        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, ids, notes), use_axis)
 
     return _guard(_do)
 
