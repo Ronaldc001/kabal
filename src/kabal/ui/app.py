@@ -240,6 +240,7 @@ class KabalApp:
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
+        self.sidebar.on_delete_experiments_requested = self._confirm_delete_experiments  # Delete mode (Phase 10g)
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
         self.sidebar.on_xrd_scan_selected = self._open_xrd_scan

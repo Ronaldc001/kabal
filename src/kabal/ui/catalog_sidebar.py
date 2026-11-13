@@ -48,6 +48,19 @@ LIBRARY_WIDTH_STYLES = {
     "flex": "0 0 auto",
 }
 
+#: the Delete mode toggle: red outline, filled red while on (the Compare ticks are blue)
+DELETE_MODE_TOGGLE_CSS = """
+.bk-btn { font-size: 12px !important; padding: 2px 8px !important; border-color: #fca5a5 !important; color: #b91c1c !important;
+          background: #ffffff !important; }
+.bk-btn:hover { background: #fef2f2 !important; }
+.bk-btn.bk-active { background: #dc2626 !important; border-color: #dc2626 !important; color: #ffffff !important; }
+"""
+
+#: the red delete tick of Delete mode
+DELETE_CHECKBOX_CSS = """
+input[type="checkbox"] { accent-color: #dc2626; outline: 1px solid #fca5a5; }
+"""
+
 EXP_ROW_LABEL_CSS = """
 :host, .bk-btn, .bk-btn-label {
     text-align: left !important;
@@ -197,6 +210,12 @@ class CatalogSidebar(param.Parameterized):
     formulation_filter = param.List(default=[])
     is_collapsed = param.Boolean(default=False)
     checkboxes_visible = param.Boolean(default=False)
+    #: Delete mode (Phase 10g): red delete ticks replace the Compare ticks, which are kept as they are and come back when it ends
+    delete_mode = param.Boolean(default=False)
+    #: experiments ticked for deletion in Delete mode (cleared when Delete mode ends)
+    delete_selected_ids = param.List(default=[])
+    #: called with the experiment ids of "Delete selected (N)" (the app shows the typed-"yes" confirmation)
+    on_delete_experiments_requested = param.Parameter(default=None)
 
     on_selection_changed = param.Parameter(default=None)
     on_inspector_changed = param.Parameter(default=None)
@@ -232,6 +251,7 @@ class CatalogSidebar(param.Parameterized):
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._row_trash: dict[str, pn.widgets.Button] = {}  # experiment id -> its trash button (Phase 10f)
         self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._delete_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
         self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | none (amber marker of a scan row)
         self._updating_technique_options = False
@@ -327,11 +347,25 @@ class CatalogSidebar(param.Parameterized):
         )
         collapse_btn.on_click(lambda _e: self.toggle_collapsed())
 
+        self.delete_mode_toggle = pn.widgets.Toggle(
+            name="Delete mode",
+            value=self.delete_mode,
+            button_type="danger",
+            button_style="outline",
+            width=110,
+            height=30,
+            margin=(0, 6, 0, 0),
+            css_classes=["kabal-delete-mode-toggle"],
+            stylesheets=[DELETE_MODE_TOGGLE_CSS],
+        )
+        self.delete_mode_toggle.param.watch(lambda e: self.set_delete_mode(bool(e.new)), "value")
+
         header_row = pn.Row(
             pn.pane.HTML(
                 "<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74;'>Library</div>"
             ),
             pn.Spacer(),
+            self.delete_mode_toggle,
             collapse_btn,
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
@@ -499,12 +533,45 @@ class CatalogSidebar(param.Parameterized):
             self._action_selection,
             self._library_edited,
         )
+        self.delete_selected_btn = pn.widgets.Button(
+            name="Delete selected (0)",
+            button_type="danger",
+            disabled=True,
+            height=30,
+            margin=(6, 0, 0, 0),
+            sizing_mode="stretch_width",
+            css_classes=["kabal-delete-selected-btn"],
+        )
+        self.delete_selected_btn.on_click(lambda _e: self._request_delete_selected())
+        # stacked (note, then a full-width button): side by side the button ran past a narrow Library
+        self.delete_bar = pn.Column(
+            pn.pane.HTML(
+                "<span style='font-size:12px; color:#991b1b;'>Delete mode: tick the experiments to delete.</span>",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            self.delete_selected_btn,
+            visible=self.delete_mode,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-delete-bar"],
+            styles={
+                "background": "#fef2f2",
+                "border": "1px solid #fca5a5",
+                "border-left": "3px solid #dc2626",
+                "border-radius": "6px",
+                "padding": "6px 8px",
+                "box-sizing": "border-box",
+            },
+        )
+        self._refresh_delete_bar()
         controls = pn.Column(
             header_row,
             self.search_input,
             pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
             filters_card,
             self.action_bar.panel,
+            self.delete_bar,
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["kabal-library-controls"],
@@ -662,8 +729,58 @@ class CatalogSidebar(param.Parameterized):
         self._refresh_action_bar()
 
     def _compare_ticks_shown(self) -> bool:
-        """The Compare ticks are on screen (Compare mode)."""
-        return self.checkboxes_visible
+        """The Compare ticks are on screen (Compare mode, not in Delete mode)."""
+        return self.checkboxes_visible and not self.delete_mode
+
+    # ------------------------------------------------------------------------------------------- Delete mode (10g)
+
+    def set_delete_mode(self, on: bool) -> None:
+        """Turn Delete mode on or off. Off clears the delete ticks; the Compare ticks were never touched and show again."""
+        on = bool(on)
+        toggle = getattr(self, "delete_mode_toggle", None)
+        if toggle is not None and toggle.value != on:
+            toggle.value = on  # its watcher calls back here
+            return
+        if on == self.delete_mode:
+            return
+        self.delete_mode = on
+        self.delete_selected_ids = []
+        bar = getattr(self, "action_bar", None)
+        if bar is not None and bar._open:
+            bar._toggle(None)
+        self.rebuild_tree()
+        self._refresh_delete_bar()
+        self._refresh_action_bar()
+
+    def toggle_delete_selection(self, exp_id: str, ticked: bool) -> None:
+        """Tick or untick an experiment for deletion (Delete mode)."""
+        curr = list(self.delete_selected_ids)
+        if ticked and exp_id not in curr:
+            curr.append(exp_id)
+        elif not ticked and exp_id in curr:
+            curr.remove(exp_id)
+        else:
+            return
+        self.delete_selected_ids = curr
+        chk = self._delete_checkbox_map.get(exp_id)
+        if chk is not None and chk.value != ticked:
+            chk.value = ticked
+        self._refresh_delete_bar()
+
+    def _refresh_delete_bar(self) -> None:
+        bar = getattr(self, "delete_bar", None)
+        if bar is None:
+            return
+        n = len(self.delete_selected_ids)
+        bar.visible = self.delete_mode
+        self.delete_selected_btn.name = f"Delete selected ({n})"
+        self.delete_selected_btn.disabled = n == 0
+
+    def _request_delete_selected(self) -> None:
+        if get_busy_controller().is_busy or not self.delete_selected_ids:
+            return
+        if self.on_delete_experiments_requested:
+            self.on_delete_experiments_requested(list(self.delete_selected_ids))
 
     def _action_selection(self) -> tuple[list[str], list[str]]:
         """The ticks the action bar applies to: the Compare ticks while they are shown. The selection is kept in Experiment and
@@ -684,11 +801,15 @@ class CatalogSidebar(param.Parameterized):
                 scans = [s for s in scans if (sc := store.get_scan(s)) is not None and not sc.experiment_id]
             except Exception:
                 logger.exception("Could not check the ticked XRD scans")
+        dels = [e for e in self.delete_selected_ids if self.catalog.get_experiment(e)]
         changed = exps != list(self.compared_experiment_ids) or scans != list(self.compared_scan_ids)
         if changed:
             self.compared_experiment_ids = exps
             self.compared_scan_ids = scans
             self._update_selected_dataset_ids(notify=False)
+        if dels != list(self.delete_selected_ids):
+            self.delete_selected_ids = dels
+            self._refresh_delete_bar()
         return changed
 
     def restore_comparison(self, exp_ids: list[str], scan_ids: list[str]) -> None:
@@ -776,6 +897,7 @@ class CatalogSidebar(param.Parameterized):
         self.tree_container.clear()
         self._checkbox_map.clear()
         self._scan_checkbox_map.clear()
+        self._delete_checkbox_map.clear()
         self.prune_missing()  # a deleted experiment leaves the Compare selection silently (Phase 10e)
         self._row_trash.clear()
         self.refresh_technique_options()
@@ -1026,7 +1148,19 @@ class CatalogSidebar(param.Parameterized):
         )
         self._checkbox_map[exp_id] = chk
 
+        del_chk = pn.widgets.Checkbox(
+            value=exp_id in self.delete_selected_ids,
+            width=20,
+            margin=(0, 8, 0, 0),
+            visible=self.delete_mode,
+            css_classes=["kabal-delete-checkbox"],
+            stylesheets=[DELETE_CHECKBOX_CSS],
+        )
+        self._delete_checkbox_map[exp_id] = del_chk
+        del_chk.param.watch(lambda e, eid=exp_id: self.toggle_delete_selection(eid, bool(e.new)), "value")
+
         trash = trash_button("Delete experiment", "kabal-delete-exp-btn")
+        trash.visible = not self.delete_mode  # Delete mode deletes through its ticks
 
         def _on_trash(_e: Any, eid=exp_id) -> None:
             if get_busy_controller().is_busy:
@@ -1109,6 +1243,7 @@ class CatalogSidebar(param.Parameterized):
 
         row = pn.Row(
             chk,
+            del_chk,
             content_col,
             trash,
             sizing_mode="stretch_width",

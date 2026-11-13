@@ -145,3 +145,21 @@ records removed but source files untouched.
 - Storage fix found on the way: deleting a batch left its XRD scans linked to the deleted experiments, and their DRT track
   names; it now unlinks them as deleting one experiment always did.
 - Not changed: deleting an XRD scan / version or reference phases (XRD view) and deleting a dashboard keep their own dialogs.
+
+### 10g as built (2026-11-13, awaiting review)
+
+- A "Delete mode" toggle next to the Library's collapse button: red outline and red text, filled red while on (the Compare
+  ticks and the active row are blue). It works in every mode where the Library is open.
+- On: each experiment row shows a red delete tick instead of the Compare tick (Compare ticks hidden, row trash buttons hidden,
+  Library action bar hidden), and a red-edged box appears under the controls: the note "Delete mode: tick the experiments to
+  delete." above a full-width red "Delete selected (N)" button (disabled at 0; stacked because side by side it ran past the
+  Library at 1280 px). The button opens the same typed-"yes" dialog (10f). The toggle has no tooltip (Panel's Toggle has none).
+- Off: the delete ticks are cleared; the Compare ticks come back exactly as they were (they are separate state and never
+  touched). Deleted experiments leave both selections silently. Collapsing / expanding the Library keeps the mode and its ticks.
+- Sample-only XRD entries get no delete tick (only their Compare tick is hidden); they are deleted with "Delete scan…" in their XRD properties, as before.
+- Visual test `test_visual_library_delete.py` (1280 x 720): trash grey (rgb 138,141,147) at rest and red (rgb 220,38,38)
+  on hover with the "Delete experiment" tooltip; the dialog's Delete disabled after "ye", enabled after "yes", the row gone
+  after Delete; Delete mode: 3 red ticks, no Compare tick or trash shown, toggle filled red, "Delete selected (2)" inside the
+  Library box, its dialog lists 2 experiments, Cancel deletes nothing, turning it off shows the trash buttons again.
+  Screenshots `test-artifacts/10f_trash_hover.png`, `10f_delete_modal.png`, `10g_delete_mode.png`,
+  `10g_delete_selected_modal.png`.
