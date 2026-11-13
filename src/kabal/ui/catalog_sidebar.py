@@ -29,6 +29,7 @@ from kabal.core.xrd.filename import batch_key
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
+from kabal.ui.delete_dialog import trash_button
 from kabal.ui.library_actions import LibraryActionBar
 
 #: the Formulation group / filter entry of experiments without a formulation (own or batch)
@@ -229,6 +230,7 @@ class CatalogSidebar(param.Parameterized):
             css_classes=["kabal-data-panel"],
         )
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._row_trash: dict[str, pn.widgets.Button] = {}  # experiment id -> its trash button (Phase 10f)
         self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
         self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | none (amber marker of a scan row)
@@ -775,6 +777,7 @@ class CatalogSidebar(param.Parameterized):
         self._checkbox_map.clear()
         self._scan_checkbox_map.clear()
         self.prune_missing()  # a deleted experiment leaves the Compare selection silently (Phase 10e)
+        self._row_trash.clear()
         self.refresh_technique_options()
 
         if not self.catalog:
@@ -957,19 +960,8 @@ class CatalogSidebar(param.Parameterized):
         if label.startswith("Batch: "):
             batch_name = label[len("Batch: ") :].strip()
             if batch_name != "No batch" and self.on_delete_batch_requested:
-                del_btn = pn.widgets.Button(
-                    name="🗑",
-                    width=32,
-                    button_type="default",
-                    styles={
-                        "background": "transparent",
-                        "border": "none",
-                        "cursor": "pointer",
-                        "padding": "0 6px",
-                        "font-size": "13px",
-                    },
-                    margin=(0, 4, 0, 0),
-                )
+                del_btn = trash_button("Delete batch", "kabal-delete-batch-btn")
+                del_btn.margin = (0, 6, 0, 0)
 
                 def _on_del_batch(_e: Any, b=batch_name) -> None:
                     if get_busy_controller().is_busy:
@@ -1033,6 +1025,17 @@ class CatalogSidebar(param.Parameterized):
             css_classes=["kabal-exp-checkbox"],
         )
         self._checkbox_map[exp_id] = chk
+
+        trash = trash_button("Delete experiment", "kabal-delete-exp-btn")
+
+        def _on_trash(_e: Any, eid=exp_id) -> None:
+            if get_busy_controller().is_busy:
+                return
+            if self.on_delete_experiment_requested:
+                self.on_delete_experiment_requested(eid)
+
+        trash.on_click(_on_trash)
+        self._row_trash[exp_id] = trash
 
         def on_chk_change(event: Any, eid=exp_id) -> None:
             val = event.new
@@ -1107,6 +1110,7 @@ class CatalogSidebar(param.Parameterized):
         row = pn.Row(
             chk,
             content_col,
+            trash,
             sizing_mode="stretch_width",
             css_classes=row_classes,
             styles={

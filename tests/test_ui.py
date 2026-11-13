@@ -839,10 +839,12 @@ def test_delete_actions_with_confirmation(tmp_path: Path):
     # 1. Trigger delete dataset
     app._confirm_delete_dataset(ds_id)
     assert app._action_modal.visible is True
-    assert "Confirm Deletion" in app._action_modal[0].object
+    assert "Delete dataset" in app._action_modal[0][0].object
 
-    # Click confirm delete
-    delete_btn = next(w for w in app._action_modal.select() if getattr(w, "name", "") == "Delete Dataset")
+    # Delete is enabled only once "yes" is typed (Phase 10f)
+    delete_btn = next(w for w in app._action_modal.select() if getattr(w, "name", "") == "Delete dataset")
+    assert delete_btn.disabled is True
+    app._delete_dialog.confirm_input.value_input = "yes"
     delete_btn.clicks += 1
 
     # Assert dataset removed
@@ -852,10 +854,11 @@ def test_delete_actions_with_confirmation(tmp_path: Path):
     # 2. Trigger delete experiment
     app._confirm_delete_experiment(exp_id)
     assert app._action_modal.visible is True
-    assert "Confirm Deletion" in app._action_modal[0].object
+    assert "Delete experiment" in app._action_modal[0][0].object
 
-    # Click confirm delete
-    del_exp_btn = next(w for w in app._action_modal.select() if getattr(w, "name", "") == "Delete Experiment")
+    del_exp_btn = next(w for w in app._action_modal.select() if getattr(w, "name", "") == "Delete experiment")
+    assert del_exp_btn.disabled is True
+    app._delete_dialog.confirm_input.value_input = "yes"
     del_exp_btn.clicks += 1
 
     # Assert experiment removed

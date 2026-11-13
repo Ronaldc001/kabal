@@ -42,7 +42,7 @@ from kabal.storage.dashboards import DashboardError, DashboardStore
 from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.storage.session import load_session_state, save_session_state
-from kabal.ui import app_style, panel_render, spec_capture
+from kabal.ui import app_style, delete_dialog, panel_render, spec_capture
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks, EditHooks
 from kabal.ui.banners import RequirementsBanner
@@ -2164,142 +2164,117 @@ class KabalApp:
         if self.template is not None and hasattr(self.template, "close_modal"):
             self.template.close_modal()
 
-    def _confirm_delete_experiment(self, experiment_id: str) -> None:
-        """Show confirmation dialog to delete an experiment."""
-        exp = self.catalog.get_experiment(experiment_id) if self.catalog else None
-        exp_name = exp.get("name") if exp else experiment_id
-        members = self.catalog.get_experiment_members(experiment_id) if self.catalog else []
-        member_files = [m.get("source_filename") or m.get("name") or m.get("dataset_id") for m in members]
-        member_list_md = "\n".join(f"- `{fn}`" for fn in member_files) if member_files else "- *(No member files)*"
+    def _show_delete_dialog(self, title: str, body_html: str, do_delete: Callable[[], str], busy_label: str, label: str) -> None:
+        """The one delete confirmation (Phase 10f): what goes, "cannot be undone", raw files on disk are kept, typed "yes".
 
-        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
-        delete_btn = pn.widgets.Button(name="Delete Experiment", button_type="danger", width=160)
+        ``do_delete`` runs in a busy task and returns the success message; an error is shown and logged, never swallowed."""
 
-        def on_confirm_delete(_e: Any) -> None:
-            def _do_delete():
+        def _go() -> None:
+            def _run() -> None:
                 try:
-                    if self.catalog:
-                        self.catalog.delete_experiment(experiment_id, confirm=True)
-                    self._close_action_modal()
-                    self.sidebar.rebuild_tree()
-                    self.editor.set_selection("", "")
-                    self._update_data_tab(None)
-                    self.notify_success(f"Deleted experiment: {exp_name}")
+                    message = do_delete()
                 except Exception as e:
-                    logger.exception("Error deleting experiment %s", experiment_id)
-                    self.notify_error(f"Could not delete experiment: {e}")
+                    logger.exception("Delete failed: %s", title)
+                    self.notify_error(f"Could not delete: {e}")
+                    return
+                finally:
+                    self._close_action_modal()
+                self.notify_success(message)
 
-            run_busy(_do_delete, label="Deleting experiment…")
+            run_busy(_run, label=busy_label)
 
-        cancel_btn.on_click(lambda _e: self._close_action_modal())
-        delete_btn.on_click(on_confirm_delete)
-
+        dialog = delete_dialog.build_delete_dialog(title, body_html, _go, self._close_action_modal, delete_label=label)
+        self._delete_dialog = dialog  # the tests type into it
         self._action_modal.clear()
-        self._action_modal.extend(
-            [
-                pn.pane.Markdown(f"### Confirm Deletion: `{exp_name}`"),
-                pn.pane.Markdown(
-                    f"Are you sure you want to delete experiment **{exp_name}** (`{experiment_id}`)?\n\n"
-                    f"**This will permanently delete:**\n"
-                    f"- Experiment: **{exp_name}** (`{experiment_id}`)\n"
-                    f"- {len(members)} member dataset(s):\n{member_list_md}\n"
-                    f"- All associated timeseries data and stored raw files.\n\n"
-                    f"*Files will be eligible for re-import.*"
-                ),
-                pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-            ]
-        )
+        self._action_modal.append(dialog)
         self._open_action_modal()
+
+    def _confirm_delete_experiment(self, experiment_id: str) -> None:
+        """The trash icon of a Library row (or the editor's Delete): confirm, then delete the experiment."""
+        self._confirm_delete_experiments([experiment_id])
+
+    def _confirm_delete_experiments(self, experiment_ids: list[str]) -> None:
+        """Confirm and delete one or more experiments (the trash icon, the editor, Delete mode's "Delete selected (N)")."""
+        if not self.catalog:
+            return
+        ids = [e for e in dict.fromkeys(experiment_ids) if self.catalog.get_experiment(e)]
+        if not ids:
+            self.notify_warning("The experiment no longer exists.")
+            self.sidebar.rebuild_tree()
+            return
+        summary = delete_dialog.summarize_experiments(self.catalog, ids)
+        n = len(ids)
+        title = f"Delete experiment “{summary.names[0]}”?" if n == 1 else f"Delete {n} experiments?"
+
+        def _do() -> str:
+            for eid in ids:
+                self.catalog.delete_experiment(eid, confirm=True)
+            self._after_experiments_deleted(ids)
+            return f"Deleted experiment: {summary.names[0]}" if n == 1 else f"Deleted {n} experiments."
+
+        self._show_delete_dialog(
+            title,
+            delete_dialog.summary_html(summary),
+            _do,
+            "Deleting experiment…" if n == 1 else f"Deleting {n} experiments…",
+            "Delete experiment" if n == 1 else f"Delete {n} experiments",
+        )
+
+    def _after_experiments_deleted(self, experiment_ids: list[str]) -> None:
+        """The deleted experiments leave every view: the open experiment, the Library and the Compare selection (silently)."""
+        gone = set(experiment_ids)
+        if self.sidebar.active_experiment_id in gone or self.experiment_view.active_experiment_id in gone:
+            self.sidebar.set_active_experiment(None)
+            self.properties_sidebar.set_active_experiment(None)
+            self.experiment_view.set_active_experiment(None)
+        if self.editor.selected_id in gone:
+            self.editor.set_selection("", "")
+        self._update_data_tab(None)
+        self.sidebar.rebuild_tree()  # drops them from the Compare selection without asking
+        self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
 
     def _confirm_delete_dataset(self, dataset_id: str) -> None:
-        """Show confirmation dialog to delete a dataset."""
+        """Confirm and delete one dataset (one imported file) of an experiment."""
         ds = self.catalog.get_dataset(dataset_id) if self.catalog else None
-        ds_name = ds.get("name") if ds else dataset_id
-        src_file = ds.get("source_filename") if ds else "Unknown"
-
-        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
-        delete_btn = pn.widgets.Button(name="Delete Dataset", button_type="danger", width=140)
-
-        def on_confirm_delete(_e: Any) -> None:
-            def _do_delete():
-                try:
-                    if self.catalog:
-                        self.catalog.delete_dataset(dataset_id, confirm=True)
-                    self._close_action_modal()
-                    self.sidebar.rebuild_tree()
-                    self.editor.refresh()
-                    self._update_data_tab(None)
-                    self.notify_success(f"Deleted dataset: {ds_name}")
-                except Exception as e:
-                    logger.exception("Error deleting dataset %s", dataset_id)
-                    self.notify_error(f"Could not delete dataset: {e}")
-
-            run_busy(_do_delete, label="Deleting dataset…")
-
-        cancel_btn.on_click(lambda _e: self._close_action_modal())
-        delete_btn.on_click(on_confirm_delete)
-
-        self._action_modal.clear()
-        self._action_modal.extend(
-            [
-                pn.pane.Markdown(f"### Confirm Deletion: `{ds_name}`"),
-                pn.pane.Markdown(
-                    f"Are you sure you want to delete dataset **{ds_name}** (`{dataset_id}`)?\n\n"
-                    f"**This will permanently delete:**\n"
-                    f"- Dataset: **{ds_name}** (`{dataset_id}`)\n"
-                    f"- Source file: `{src_file}`\n"
-                    f"- All associated timeseries data and stored raw files.\n\n"
-                    f"*The file will be eligible for re-import.*"
-                ),
-                pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-            ]
+        ds_name = (ds.get("name") if ds else None) or dataset_id
+        src_file = (ds.get("source_filename") if ds else None) or "unknown"
+        body = (
+            "<p style='margin:0 0 6px 0;'><b>1 dataset</b> will be deleted from this Kabal project:</p>"
+            f"<ul style='margin:0 0 6px 18px; padding:0;'><li>{html.escape(ds_name)}</li></ul>"
+            f"<p style='margin:6px 0;'>Imported file: {html.escape(src_file)}</p>"
         )
-        self._open_action_modal()
+
+        def _do() -> str:
+            self.catalog.delete_dataset(dataset_id, confirm=True)
+            self.sidebar.rebuild_tree()
+            self.editor.refresh()
+            self._update_data_tab(None)
+            self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
+            return f"Deleted dataset: {ds_name}"
+
+        self._show_delete_dialog(f"Delete dataset “{ds_name}”?", body, _do, "Deleting dataset…", "Delete dataset")
 
     def _confirm_delete_batch(self, batch_name: str) -> None:
-        """Show confirmation dialog to delete an entire batch."""
+        """Confirm and delete a whole batch with its experiments."""
         exps = [e for e in self.catalog.list_experiments() if e.get("batch") == batch_name] if self.catalog else []
-        exp_names = [e.get("name") or e.get("experiment_id") for e in exps]
-        exp_list_md = "\n".join(f"- **{name}**" for name in exp_names) if exp_names else "- *(No experiments)*"
-
-        cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100)
-        delete_btn = pn.widgets.Button(name="Delete Batch", button_type="danger", width=140)
-
-        def on_confirm_delete(_e: Any) -> None:
-            def _do_delete():
-                try:
-                    if self.catalog:
-                        self.catalog.delete_batch(batch_name, confirm=True)
-                    self._close_action_modal()
-                    self.sidebar.rebuild_tree()
-                    self.editor.set_selection("", "")
-                    self._update_data_tab(None)
-                    self.notify_success(f"Deleted batch: {batch_name}")
-                except Exception as e:
-                    logger.exception("Error deleting batch %s", batch_name)
-                    self.notify_error(f"Could not delete batch: {e}")
-
-            run_busy(_do_delete, label="Deleting batch…")
-
-        cancel_btn.on_click(lambda _e: self._close_action_modal())
-        delete_btn.on_click(on_confirm_delete)
-
-        self._action_modal.clear()
-        self._action_modal.extend(
-            [
-                pn.pane.Markdown(f"### Confirm Deletion: Batch `{batch_name}`"),
-                pn.pane.Markdown(
-                    f"Are you sure you want to delete batch **{batch_name}**?\n\n"
-                    f"**This will permanently delete:**\n"
-                    f"- Batch: **{batch_name}**\n"
-                    f"- {len(exps)} experiment(s):\n{exp_list_md}\n"
-                    f"- All member datasets, timeseries data, and stored raw files.\n\n"
-                    f"*Files will be eligible for re-import.*"
-                ),
-                pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(15, 0, 0, 0)),
-            ]
+        ids = [e["experiment_id"] for e in exps]
+        summary = delete_dialog.summarize_experiments(self.catalog, ids) if self.catalog else delete_dialog.DeleteSummary()
+        extra = (
+            f"<p style='margin:0 0 6px 0;'>The batch <b>{html.escape(batch_name)}</b> and everything in it will be deleted.</p>"
         )
-        self._open_action_modal()
+
+        def _do() -> str:
+            self.catalog.delete_batch(batch_name, confirm=True)
+            self._after_experiments_deleted(ids)
+            return f"Deleted batch: {batch_name}"
+
+        self._show_delete_dialog(
+            f"Delete batch “{batch_name}”?",
+            delete_dialog.summary_html(summary, extra=extra),
+            _do,
+            "Deleting batch…",
+            "Delete batch",
+        )
 
     def _show_dataset_action_dialog(self, dataset_id: str) -> None:
         """Display action choice dialog for a dataset from the sidebar."""

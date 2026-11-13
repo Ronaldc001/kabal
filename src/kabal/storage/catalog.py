@@ -725,6 +725,10 @@ class CatalogManager:
 
                 self.con.execute("DELETE FROM experiment_members WHERE experiment_id = ?", [exp_id])
                 self.con.execute("DELETE FROM experiments WHERE experiment_id = ?", [exp_id])
+                # as delete_experiment: DRT track names go, linked XRD scans stay in the project, unlinked (Phase 10f)
+                self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [exp_id])
+                self.con.execute("UPDATE xrd_scans SET experiment_id = NULL WHERE experiment_id = ?", [exp_id])
+                self.clear_timeseries_cache(f"exp_{exp_id}")
 
             # 2. Delete any remaining datasets assigned to this batch_id
             ds_rows = self.con.execute("SELECT dataset_id FROM datasets WHERE batch_id = ?", [batch_id]).fetchall()

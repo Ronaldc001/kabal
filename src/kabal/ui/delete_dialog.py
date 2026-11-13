@@ -1,0 +1,184 @@
+"""The one confirmation dialog used by every delete in the Library (Phase 10f).
+
+Every delete (one experiment, a batch, the experiments ticked in Delete mode, a dataset) lists what will be deleted, says it cannot
+be undone and that the original raw files on disk are NOT deleted, and enables its Delete button only once the user typed "yes".
+"""
+
+from __future__ import annotations
+
+import html
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+import panel as pn
+
+from kabal.core.techniques import tag_labels
+
+#: the word the user types to enable Delete (compared without case and surrounding spaces)
+CONFIRM_WORD = "yes"
+
+#: Lucide "trash-2" (ISC licence), drawn in ``currentColor`` so the button's CSS colours it (grey, red on hover)
+TRASH_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/>'
+    '<path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>'
+    '<line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>'
+)
+
+#: the trash button: no frame, neutral grey, red on hover / focus
+TRASH_BTN_CSS = """
+:host { --kabal-trash: #8a8d93; }
+.bk-btn {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 2px 4px !important;
+    color: var(--kabal-trash) !important;
+    cursor: pointer !important;
+    min-height: 0 !important;
+}
+.bk-btn:hover, .bk-btn:focus-visible { color: #dc2626 !important; background: #fee2e2 !important; border-radius: 4px !important; }
+.bk-btn svg { display: block; }
+"""
+
+
+def trash_button(tooltip: str, css_class: str) -> pn.widgets.Button:
+    """A frameless trash-can button (Lucide "trash-2"), grey with a red hover, with ``tooltip`` as its title."""
+    return pn.widgets.Button(
+        name="",
+        icon=TRASH_ICON_SVG,
+        description=tooltip,
+        button_type="light",
+        width=28,
+        height=28,
+        margin=(0, 0, 0, 4),
+        stylesheets=[TRASH_BTN_CSS],
+        css_classes=["kabal-trash-btn", css_class],
+        align="center",
+    )
+
+
+def is_confirmed(text: str | None) -> bool:
+    """True when the typed confirmation is "yes" (any case, surrounding spaces ignored)."""
+    return (text or "").strip().casefold() == CONFIRM_WORD
+
+
+@dataclass
+class DeleteSummary:
+    """What a delete of some experiments removes from the project (shown in the dialog)."""
+
+    names: list[str] = field(default_factory=list)
+    techniques: list[str] = field(default_factory=list)
+    n_files: int = 0
+    n_xrd_scans: int = 0
+
+    @property
+    def count(self) -> int:
+        return len(self.names)
+
+
+def summarize_experiments(catalog: Any, experiment_ids: Iterable[str]) -> DeleteSummary:
+    """Names, techniques (all of them, in the Library's tag spelling), imported files and linked XRD scans of ``experiment_ids``."""
+    from kabal.core.linking import disambiguate_experiment_labels
+    from kabal.storage.xrd import XrdStore
+
+    ids = list(dict.fromkeys(experiment_ids))
+    exps = [e for e in (catalog.get_experiment(i) for i in ids) if e]
+    labels = disambiguate_experiment_labels(exps)
+    try:
+        tech_keys = catalog.experiment_technique_keys()
+    except Exception:  # noqa: BLE001 - the list still shows names and files
+        tech_keys = {}
+    techniques: list[str] = []
+    n_files = 0
+    for e in exps:
+        eid = e["experiment_id"]
+        for t in tag_labels(tech_keys.get(eid, [])):
+            if t not in techniques:
+                techniques.append(t)
+        n_files += sum(1 for m in catalog.get_experiment_members(eid) if not m.get("is_duplicate"))
+    try:
+        store = XrdStore(catalog)
+        n_xrd = sum(1 for s in store.list_scans() if s.experiment_id in {e["experiment_id"] for e in exps})
+    except Exception:  # noqa: BLE001
+        n_xrd = 0
+    names = [labels.get(e["experiment_id"]) or e.get("name") or e["experiment_id"] for e in exps]
+    return DeleteSummary(names=names, techniques=techniques, n_files=n_files, n_xrd_scans=n_xrd)
+
+
+def summary_html(summary: DeleteSummary, *, extra: str = "") -> str:
+    """The body of the dialog for a delete of experiments: count, names, techniques, number of files, the two warnings."""
+    n = summary.count
+    shown = summary.names[:12]
+    more = n - len(shown)
+    items = "".join(f"<li>{html.escape(nm)}</li>" for nm in shown)
+    if more > 0:
+        items += f"<li><i>… and {more} more</i></li>"
+    tech = ", ".join(summary.techniques) if summary.techniques else "none recorded"
+    xrd = (
+        f"<p style='margin:6px 0;'>{summary.n_xrd_scans} linked XRD scan{'s' if summary.n_xrd_scans != 1 else ''} "
+        "stay in the project, unlinked from the experiment.</p>"
+        if summary.n_xrd_scans
+        else ""
+    )
+    return (
+        f"{extra}"
+        f"<p style='margin:0 0 6px 0;'><b>{n} experiment{'s' if n != 1 else ''}</b> will be deleted from this Kabal project:</p>"
+        f"<ul class='kabal-delete-names' style='margin:0 0 6px 18px; padding:0; max-height:180px; overflow-y:auto;'>{items}</ul>"
+        f"<p style='margin:6px 0;'>Techniques: {html.escape(tech)}<br>"
+        f"Imported files: {summary.n_files}</p>{xrd}"
+    )
+
+
+def build_delete_dialog(
+    title: str,
+    body_html: str,
+    on_delete: Callable[[], None],
+    on_cancel: Callable[[], None],
+    *,
+    delete_label: str = "Delete",
+) -> pn.Column:
+    """The dialog: what will be deleted, "cannot be undone", "raw files on disk are NOT deleted", a "yes" box, Cancel and Delete.
+
+    Delete stays disabled until the box holds "yes" (checked on every keystroke). The column carries the widgets as attributes
+    ``confirm_input`` and ``delete_button`` for the tests."""
+    confirm = pn.widgets.TextInput(
+        name='Type "yes" to confirm', placeholder="yes", width=200, css_classes=["kabal-delete-confirm"]
+    )
+    delete_btn = pn.widgets.Button(
+        name=delete_label, button_type="danger", disabled=True, width=150, css_classes=["kabal-delete-go"]
+    )
+    cancel_btn = pn.widgets.Button(name="Cancel", button_type="default", width=100, css_classes=["kabal-delete-cancel"])
+
+    def _typed(event: Any) -> None:
+        delete_btn.disabled = not is_confirmed(event.new)
+
+    confirm.param.watch(_typed, ["value_input", "value"])
+
+    def _go(_e: Any) -> None:
+        if is_confirmed(confirm.value_input) or is_confirmed(confirm.value):
+            on_delete()
+
+    delete_btn.on_click(_go)
+    cancel_btn.on_click(lambda _e: on_cancel())
+
+    warning = (
+        "<div class='kabal-delete-warning' style='background:#fef2f2; border:1px solid #fecaca; border-radius:6px; "
+        "padding:8px 10px; margin:8px 0; color:#7f1d1d; font-size:13px;'>"
+        "<b>This cannot be undone.</b> The records are removed from the Kabal database only: "
+        "<b>the original raw files on disk are NOT deleted</b> and can be imported again.</div>"
+    )
+    col = pn.Column(
+        pn.pane.HTML(f"<h3 style='margin:0 0 8px 0; color:#991b1b;'>{html.escape(title)}</h3>", margin=0),
+        pn.pane.HTML(body_html, margin=0, sizing_mode="stretch_width", css_classes=["kabal-delete-body"]),
+        pn.pane.HTML(warning, margin=0, sizing_mode="stretch_width"),
+        confirm,
+        pn.Row(pn.Spacer(), cancel_btn, delete_btn, sizing_mode="stretch_width", margin=(12, 0, 0, 0)),
+        sizing_mode="stretch_width",
+        css_classes=["kabal-delete-dialog"],
+    )
+    col.confirm_input = confirm  # type: ignore[attr-defined]
+    col.delete_button = delete_btn  # type: ignore[attr-defined]
+    col.cancel_button = cancel_btn  # type: ignore[attr-defined]
+    return col

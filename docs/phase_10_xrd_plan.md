@@ -128,3 +128,20 @@ records removed but source files untouched.
   or leaving for the Dashboard) the user's own selection comes back.
 - Changed on purpose: test `test_checkboxes_visible_only_in_compare_and_cleared_on_leave` (Phase 8g.5 asserted the clearing).
 - Unchanged: "Add to comparison" from the Experiment view still replaces the selection by that one experiment (open question).
+
+### 10f as built (2026-11-13, awaiting review)
+
+- Every experiment row of the Library ends with a frameless trash button: the Lucide "trash-2" icon as inline SVG (no network,
+  no new dependency), neutral grey, red with a light red background on hover / keyboard focus, tooltip "Delete experiment".
+  The batch header's 🗑 emoji is replaced by the same icon (tooltip "Delete batch").
+- One confirmation dialog (`ui/delete_dialog.py`) for every Library delete: one experiment (row trash, or the editor's
+  "Delete Experiment"), a batch, the experiments of Delete mode (10g), and one dataset. It lists the count and names (first 12,
+  then "… and N more"), the techniques (Library tag spelling) and the number of imported files; for experiments with linked
+  XRD scans it says they stay in the project, unlinked. A red box says it cannot be undone and that the records are removed
+  from the Kabal database only: the original raw files on disk are NOT deleted and can be imported again. Delete stays disabled
+  until the box holds "yes" (any case, surrounding spaces ignored), checked on every keystroke; a click that slips through is
+  ignored as well. Errors are shown and logged.
+- After a delete the experiment leaves the Library, the open Experiment view (if it was open there) and the Compare selection.
+- Storage fix found on the way: deleting a batch left its XRD scans linked to the deleted experiments, and their DRT track
+  names; it now unlinks them as deleting one experiment always did.
+- Not changed: deleting an XRD scan / version or reference phases (XRD view) and deleting a dashboard keep their own dialogs.
