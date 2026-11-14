@@ -1053,6 +1053,8 @@ def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: st
 
     # Wait for overlay to disappear
     page.wait_for_selector("body:not(.kabal-busy)", timeout=5000)
+    # review 2026-11-14: the overlay stays (render guard) until the plots have drawn
+    page.wait_for_selector("body:not(.kabal-rendering)", timeout=25000)
 
     # Assert after task: overlay is hidden and buttons are clickable again
     is_hidden = page.evaluate("""() => {
@@ -1111,6 +1113,7 @@ def test_visual_smoke_busy_sequence_select_units_compare(page: Page, app_server:
             f"() => (window.__kabal_overlay_hidden_count || 0) > {hidden_before}",
             timeout=8000,
         )
+        page.wait_for_selector("body:not(.kabal-rendering)", timeout=25000)  # the render guard holds it until the plots drew
 
         # Assert busy flag is False
         assert busy.is_busy is False, f"Busy controller remained busy after step: {step_name}"
@@ -2146,7 +2149,7 @@ def test_visual_smoke_auto_legend_placement(page: Page, app_server: str) -> None
 
 
 def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: str) -> None:
-    """Verify selection sync, checkbox visibility only in Compare, clear on leave, and the side panel fit."""
+    """Verify selection sync, checkbox visibility only in Compare, selection kept on leave (Phase 10e), and the side panel fit."""
     page.set_viewport_size({"width": 1903, "height": 960})
     page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
@@ -2165,9 +2168,15 @@ def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: st
     page.wait_for_timeout(400)
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
 
-    # 3. Checkboxes are now visible in Compare mode and empty
+    # 3. Checkboxes are now visible in Compare mode. The module's project may keep an earlier test's selection (Phase 10e:
+    # it persists), so start from an empty one.
     for i in range(min(2, checkboxes.count())):
         expect(checkboxes.nth(i)).to_be_visible()
+    for i in range(checkboxes.count()):
+        if checkboxes.nth(i).is_visible() and checkboxes.nth(i).is_checked():
+            checkboxes.nth(i).uncheck()
+            page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+    for i in range(min(2, checkboxes.count())):
         assert not checkboxes.nth(i).is_checked()
 
     # 4. Check 2 experiments in Compare
@@ -2206,17 +2215,22 @@ def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: st
     for i in range(min(2, checkboxes.count())):
         expect(checkboxes.nth(i)).not_to_be_visible()
 
-    # 8. Back to Compare mode -> empty selection
+    # 8. Back to Compare mode -> the same selection (Phase 10e: leaving Compare keeps it)
     comp_btn.click()
     page.wait_for_timeout(400)
     page.wait_for_selector(".kabal-compare-main-container", timeout=10000)
 
-    # Checkboxes visible again, but NONE checked
     for i in range(min(2, checkboxes.count())):
         expect(checkboxes.nth(i)).to_be_visible()
-        assert not checkboxes.nth(i).is_checked(), f"Checkbox {i} should be unchecked on returning to Compare"
+        assert checkboxes.nth(i).is_checked(), f"Checkbox {i} should still be checked on returning to Compare"
+    visual_wait.open_experiments(page)
+    expect(page.locator(".kabal-compare-chip")).to_have_count(2)
 
-    # Chips bar has no chips (empty selection placeholder shown)
+    # Clear it to reach the empty-selection placeholder (the rest of the test starts from there)
+    for i in range(min(2, checkboxes.count())):
+        checkboxes.nth(i).uncheck()
+        page.wait_for_timeout(300)
+    page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     expect(page.locator(".kabal-compare-chip")).to_have_count(0)
     visual_wait.open_experiments(page)
     placeholder = page.locator(".kabal-compare-top-bar").filter(has_text="No experiments selected")

@@ -159,3 +159,16 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   a delete ends it. The Compare ticks come back unchanged.
 * The typed-"yes" confirmation is a small centered card (at most 520 px): a trash icon in a pale red circle, the title (18 px, 700),
   the list, the red "cannot be undone" box, the 32 px "yes" box, then Cancel (outline) and the filled red Delete (40 px, size L), right-aligned.
+
+## Series editor (Compare, review of 2026-11-14)
+
+* "Series…" is an outline text button (M, 32 px) under Colour by in Plot Options; a click on a legend entry of a Compare cycling plot
+  opens the same editor at that series (outlined in accent), instead of hiding the curves.
+* A non-modal drawer (420 px): rows grouped by experiment under its display name (14 px, 700, accent, a hairline under it); one
+  row per series (experiment × current), never per cycle: label, base colour, Line, Marker (28 px controls, S size), ↺; "Reset all" at the end.
+* The cycles of a series are drawn light → dark in the series' base colour.
+
+## Blocking overlay while a view draws (review of 2026-11-14)
+
+* Switching Experiment / Compare / Dashboard shows the busy overlay at once ("Switching to Compare…") and it stays, blocking clicks,
+  until the new view has drawn every plot ("Drawing plots…" once the server is done). Heavy re-renders that show the overlay keep it the same way.
