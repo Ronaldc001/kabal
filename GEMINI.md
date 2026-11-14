@@ -32,6 +32,10 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 
 23. Line endings are LF (`.gitattributes`: `* text=auto eol=lf`; `tests/data/` is byte-exact). When writing files from Python on Windows, pass `newline="\n"` (`Path.write_text` and `open(..., "w")` otherwise write CRLF, which once turned `kabal.html` into a 337-line diff).
 
+24. Never wait in an unbounded loop (e.g. `until grep -q DONE …; do sleep …; done` with no end). Every wait has a deadline
+   (at most 30 min, e.g. `timeout 1800 …` or a counted loop); when it expires, stop waiting, read the output files as they
+   are and report what they show. Stop every background shell / test process you started before you report.
+
 ## Commands
 - Run app: `uv run kabal`
 - Tests: `uv run pytest` (runs fast unit and non-visual UI tests; browser tests excluded by default)
