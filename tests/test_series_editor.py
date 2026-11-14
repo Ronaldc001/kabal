@@ -1,6 +1,6 @@
-"""Review 2026-11-14: Compare's series editor ("Series…" in Plot Options, or a legend click): one row per series (experiment × current,
+"""Review 2026-11-14: Compare's series editor ("Series…" in Plot Options, or the ✎ icon next to the legend title): one row per series (experiment × current,
 never per cycle), grouped by experiment under display names; base colour, line and marker stored in the plot's look -> PlotSpec;
-the cycles of a series are a light -> dark gradient of the series' base colour."""
+the cycles of a series are a light -> dark gradient of the series' base colour unless "Shade cycles" is off."""
 
 from __future__ import annotations
 
@@ -72,19 +72,63 @@ def test_colour_line_marker_go_into_the_look_and_the_plotspec(app: KabalApp) -> 
     assert row.line.value == "As built" and row.marker.value == "As built"
 
 
-def test_legend_click_opens_the_editor_at_that_series(app: KabalApp) -> None:  # noqa: F811
+def test_legend_icon_opens_the_editor(app: KabalApp) -> None:  # noqa: F811
     _compare(app, "Profile")
     cv = app.compare_view
-    assert cv._legend_click.active is True
-    key = next(iter(app_style.curve_keys(cv._one_plot_pane.object)))
-    cv._legend_click.clicked_key = key
-    cv._legend_click.clicks += 1
+    assert cv._legend_edit.active is True
+    cv._legend_edit.clicks += 1
     ed = cv.series_editor
     assert ed.drawer.is_open
-    focused = [k for k, r in ed.rows.items() if "kabal-series-focus" in r.panel.css_classes]
-    assert focused == [key]
+    assert not [k for k, r in ed.rows.items() if "kabal-series-focus" in r.panel.css_classes]
     ed.drawer.close()
     app.mode_switch.value = "Experiment"
     cv.series_editor.open()
     app.mode_switch.value = "Dashboard"
     assert not cv.series_editor.drawer.is_open  # it styles the Compare plot only
+
+
+def _colours(fig, key):
+    return {int(t.customdata[0][1]): t.line.color.upper() for t in _data(fig, key)}
+
+
+def test_shade_cycles_on_by_default_off_draws_the_base_colour(app: KabalApp) -> None:  # noqa: F811
+    _compare(app, "Profile")
+    cv = app.compare_view
+    ed = cv.series_editor
+    ed.open()
+    assert ed.shade.visible and ed.shade.value is True  # two cycles per series: shaded by default
+    key, row = next(iter(ed.rows.items()))
+    built = cv._one_plot_pane.object
+    base = row.colour.value.upper()
+    shaded = _colours(app_style.styled_copy(built, app_style.active_style(), None, app_style.view_look("compare", "profile")), key)
+    assert shaded[1] != shaded[2] and shaded[2] == pl.shades(base, 2)[1].upper()
+
+    ed.shade.value = False
+    look = app_style.view_look("compare", "profile")
+    assert look.styles == {pl.ALL_CURVES: {pl.SHADE_CYCLES: False}}
+    spec = cv.to_plot_spec("profile", with_provenance=False)
+    assert spec.curve_styles == {"*": {"shade_cycles": False}}  # stored in the PlotSpec
+    flat = _colours(app_style.styled_copy(built, app_style.active_style(), None, look), key)
+    assert flat == {1: base, 2: base}  # every cycle in the series' base colour
+
+    row.colour.value = "#123456"  # a picked colour is used as is for every cycle
+    flat = _colours(app_style.styled_copy(built, app_style.active_style(), None, app_style.view_look("compare", "profile")), key)
+    assert flat == {1: "#123456", 2: "#123456"}
+
+    ed.refresh()  # the checkbox follows the stored look
+    assert ed.shade.value is False
+    ed.reset_all.clicks += 1  # Reset all also brings the gradient back
+    assert ed.shade.value is True and app_style.view_look("compare", "profile").is_empty()
+
+
+def test_shade_cycles_is_hidden_when_no_series_has_two_cycles(app: KabalApp) -> None:  # noqa: F811
+    _compare(app, "Capacity & CE")
+    ed = app.compare_view.series_editor
+    ed.open()
+    assert ed.rows and not ed.shade.visible
+
+
+def test_shade_flag_is_a_clean_line_style_field() -> None:
+    assert pl.clean_line_style({"shade_cycles": False}) == {"shade_cycles": False}
+    assert pl.clean_line_style({"shade_cycles": "no"}) == {}
+    assert pl.line_style_text({"shade_cycles": False}) == "cycles not shaded"

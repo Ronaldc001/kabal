@@ -162,11 +162,13 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 
 ## Series editor (Compare, review of 2026-11-14)
 
-* "Series…" is an outline text button (M, 32 px) under Colour by in Plot Options; a click on a legend entry of a Compare cycling plot
-  opens the same editor at that series (outlined in accent), instead of hiding the curves.
+* "Series…" is an outline text button (M, 32 px) under Colour by in Plot Options; a small ✎ icon button (22 px, outline, accent glyph)
+  next to the legend title of a Compare cycling plot (just outside its top-left corner when the legend has no title) opens the same editor. The
+  legend keeps Plotly's standard behaviour: a click toggles a series, a double click isolates it.
 * A non-modal drawer (420 px): rows grouped by experiment under its display name (14 px, 700, accent, a hairline under it); one
   row per series (experiment × current), never per cycle: label, base colour, Line, Marker (28 px controls, S size), ↺; "Reset all" at the end.
-* The cycles of a series are drawn light → dark in the series' base colour.
+* "Shade cycles" (checkbox at the top, on by default, shown when a series has more than one cycle): the cycles of a series are
+  drawn light → dark in the series' base colour; off, every cycle is drawn in the base colour. Stored in the PlotSpec.
 
 ## Blocking overlay while a view draws (review of 2026-11-14)
 

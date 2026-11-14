@@ -111,6 +111,8 @@ def shades(base: str, n: int, light: float = 0.62, dark: float = 0.38) -> list[s
 
 #: the key of a line style that applies to every curve of the plot (a curve's or a group's own style wins over it)
 ALL_CURVES = "*"
+#: a style field (review of 2026-11-14): ``False`` draws every cycle of a Compare series in the series' base colour (no gradient)
+SHADE_CYCLES = "shade_cycles"
 LINE_MODES: tuple[str, ...] = ("lines", "markers", "lines+markers")
 LINE_DASHES: tuple[str, ...] = ft.DASH_CHOICES
 MARKER_SYMBOLS: tuple[str, ...] = ft.MARKER_SYMBOLS
@@ -144,6 +146,8 @@ def clean_line_style(raw: Any) -> dict[str, Any]:
     ):  # fmt: skip
         if value is not None:
             out[name] = value
+    if isinstance(raw.get(SHADE_CYCLES), bool):  # Compare: the cycles of a series as a light -> dark gradient (True, the default) or not
+        out[SHADE_CYCLES] = raw[SHADE_CYCLES]
     return out
 
 
@@ -185,6 +189,8 @@ def line_style_text(style: Mapping[str, Any]) -> str:
         parts.append(style["symbol"])
     if style.get("marker_pt"):
         parts.append(f"marker {style['marker_pt']:g} pt")
+    if style.get(SHADE_CYCLES) is False:
+        parts.append("cycles not shaded")
     return " · ".join(parts) if parts else "As built"
 
 

@@ -191,6 +191,12 @@ records removed but source files untouched.
 - Tests: `test_series_editor.py`, `test_visual_series_editor.py` (screenshots `review1114_series_editor.png`,
   `review1114_series_button.png`); updated on purpose: `test_compare_colors.py` (experiment mode is no longer left alone),
   `test_style_panel.py` (a hand-picked series colour shows as shades of it).
+- Answers of 2026-11-14 (second round): the legend keeps Plotly's standard behaviour again (click toggles a series, double click
+  isolates); the editor opens from "Series…" and from a ✎ icon next to the legend title (`series_editor.LegendEditIcon`, an HTML
+  button placed over the plot, just outside the legend's top-left corner when it has no title), not from a legend click. "Shade cycles"
+  (checkbox in the editor, on by default, shown only when a series has more than one cycle) is stored for the whole plot as
+  `curve_styles["*"]["shade_cycles"] = False` when off (`core.plot_look.SHADE_CYCLES`); off draws every cycle in its series' base
+  colour (`app_style.unshade_cycles`, before the restyle, so a picked base colour is used as is).
 
 ### Review of 2026-11-14: blocking overlay until the view has drawn
 

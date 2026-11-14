@@ -767,11 +767,33 @@ def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None
             apply_ranges(fig, look.ranges)
         overrides = {**look.colors, **overrides}
     styles = look.styles if look is not None else {}
+    if styles:
+        unshade_cycles(fig, styles)
     if not style.is_identity(overrides):
         _restyle_template(fig, style, overrides)
     if styles or _template_lines_differ(style.template):  # last: a width set for one curve is not scaled by the template again
         apply_line_styles(fig, style.template, styles)
     return fig
+
+
+def unshade_cycles(fig: go.Figure, styles: Mapping[str, Mapping[str, Any]]) -> None:
+    """In place: the cycles of a Compare series whose style says ``shade_cycles: False`` (``core.plot_look``; whole plot ``*`` < group
+    < series) are drawn in the series' base colour. Their ``kabal_cycle`` becomes ``[0, 1]`` so the restyle colours them as one curve."""
+    for trace in fig.data:
+        meta = _meta(trace)
+        cyc = meta.get("kabal_cycle")
+        series = meta.get("kabal_series")
+        key = trace_key(trace)
+        if not cyc or not isinstance(series, str) or not key:
+            continue
+        if pl.resolve_line_style(styles, key, trace_group(trace) or "").get(pl.SHADE_CYCLES) is not False:
+            continue
+        trace.meta = {**meta, "kabal_cycle": [0, 1]}
+        if trace.line is not None:
+            trace.line.color = series
+        marker = getattr(trace, "marker", None)
+        if marker is not None and isinstance(marker.color, str):
+            marker.color = series
 
 
 def _restyle_template(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str]) -> None:

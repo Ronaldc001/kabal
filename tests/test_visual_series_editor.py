@@ -1,5 +1,7 @@
-"""Review 2026-11-14 in the running app at 1280 px: Compare's "Series…" editor, opened from Plot Options and by a click on a legend
-entry (which no longer hides the curves). Claims come from the DOM; screenshot ``test-artifacts/review1114_series_editor.png``."""
+"""Review 2026-11-14 in the running app at 1280 px: Compare's "Series…" editor, opened from Plot Options and from the ✎ icon next to
+the legend title; a click on a legend entry keeps Plotly's standard behaviour (it toggles the series). "Shade cycles" on / off.
+Claims come from the DOM; screenshots ``test-artifacts/review1114_legend_icon.png``, ``review1114_series_editor.png``,
+``review1114_shade_off.png`` and ``review1114_series_button.png``."""
 
 from __future__ import annotations
 
@@ -77,22 +79,61 @@ def test_visual_series_editor_from_plot_options_and_legend(page: Page, series_se
     visual_wait.idle(page)
     expect(page.locator(".kabal-one-plot svg.main-svg").first).to_be_visible(timeout=15000)
 
-    # a legend click opens the editor at that series and hides no curve
+    # a legend click toggles that series (standard Plotly behaviour) and opens nothing; a second click shows it again
     legend = page.evaluate(_LEGEND_JS)
-    assert legend and legend["n"] >= 2, legend
+    assert legend and legend["n"] >= 2 and legend["hidden"] == 0, legend
     page.mouse.click(legend["x"], legend["y"])
-    visual_wait.idle(page, start_timeout_ms=500)
+    page.wait_for_timeout(600)
     sheet = page.locator(".kabal-drawer-sheet-series").first
+    assert page.evaluate(_LEGEND_JS)["hidden"] >= 1
+    assert not sheet.is_visible()
+    page.mouse.click(legend["x"], legend["y"])
+    page.wait_for_timeout(600)
+    assert page.evaluate(_LEGEND_JS)["hidden"] == 0
+
+    # the ✎ icon next to the legend title opens the editor
+    icon = page.locator(".kabal-one-plot .kabal-legend-edit").first
+    expect(icon).to_be_visible(timeout=5000)
+    ib = icon.bounding_box()
+    lb = page.evaluate("""() => {
+      const deep = (root, out) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT); let n = w.currentNode;
+        while (n) { if (n.classList && n.classList.contains('js-plotly-plot')) out.push(n); if (n.shadowRoot) deep(n.shadowRoot, out); n = w.nextNode(); }
+        return out; };
+      const gd = deep(document, []).filter((g) => g.getBoundingClientRect().width > 0).pop();
+      const r = gd.querySelector('.legend .bg').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height };
+    }""")
+    assert ib and lb["x"] - 30 <= ib["x"] <= lb["x"] + lb["width"] + 30 and lb["y"] - 30 <= ib["y"] <= lb["y"] + 30, (ib, lb)
+    page.screenshot(path=str(ARTIFACTS / "review1114_legend_icon.png"))
+    icon.click()
+    visual_wait.idle(page, start_timeout_ms=500)
     expect(sheet).to_be_visible(timeout=5000)
-    after = page.evaluate(_LEGEND_JS)
-    assert after["hidden"] == 0, after
     rows = page.locator(".kabal-series-row")
     assert rows.count() == 2  # two experiments, one current each: one row each (not one per cycle)
-    assert page.locator(".kabal-series-row.kabal-series-focus").count() == 1
     groups = page.locator(".kabal-series-group")
     assert groups.count() == 2 and "B21 · ZQ6" in groups.nth(0).inner_text()
+    shade = page.locator(".kabal-series-shade input").first
+    expect(shade).to_be_checked()  # two cycles per series: shaded by default
     page.wait_for_timeout(300)
     page.screenshot(path=str(ARTIFACTS / "review1114_series_editor.png"))
+
+    # Shade cycles off: both cycles of a series in the same (base) colour
+    colours_js = """() => {
+      const deep = (root, out) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT); let n = w.currentNode;
+        while (n) { if (n.classList && n.classList.contains('js-plotly-plot')) out.push(n); if (n.shadowRoot) deep(n.shadowRoot, out); n = w.nextNode(); }
+        return out; };
+      const gd = deep(document, []).filter((g) => g.getBoundingClientRect().width > 0).pop();
+      const out = {}; gd.data.filter((t) => t.meta && t.meta.kabal_cycle).forEach((t) => {
+        (out[t.meta.kabal_key] = out[t.meta.kabal_key] || []).push(String(t.line.color).toLowerCase()); });
+      return Object.values(out).map((cs) => new Set(cs).size);
+    }"""
+    assert max(page.evaluate(colours_js)) >= 2  # shaded: two colours in a series
+    shade.uncheck()
+    visual_wait.idle(page, start_timeout_ms=500)
+    page.wait_for_timeout(300)
+    assert page.evaluate(colours_js) == [1, 1]
+    page.screenshot(path=str(ARTIFACTS / "review1114_shade_off.png"))
+    shade.check()
+    visual_wait.idle(page, start_timeout_ms=500)
 
     # a line style chosen in the editor redraws the plot (the other series keeps its own)
     page.locator(".kabal-series-row .kabal-series-line select").first.select_option("Dot")

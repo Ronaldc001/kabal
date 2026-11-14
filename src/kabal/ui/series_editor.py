@@ -3,9 +3,11 @@
 A **series** is one experiment × current of a Compare cycling plot (an experiment that ran a single current is ONE series, whatever
 its number of cycles); ``compare_colors.recolour`` gives every curve its series key (``meta.kabal_key``). The cycles of a series are
 drawn as a light -> dark gradient of the series' base colour (``compare_colors.shade_cycles``), so the editor sets the base colour,
-the line style and the marker of the series, never of a cycle.
+the line style and the marker of the series, never of a cycle. "Shade cycles" (on by default) turns the gradient off for the whole
+plot: every cycle in its series' base colour (``curve_styles["*"]["shade_cycles"] = False``).
 
-The editor is a non-modal drawer opened from "Series…" in Plot Options or by a click on a legend entry (:class:`LegendClickBridge`).
+The editor is a non-modal drawer opened from "Series…" in Plot Options or by the ✎ icon next to the legend title
+(:class:`LegendEditIcon`); the legend itself keeps Plotly's behaviour (click toggles, double click isolates).
 Rows are grouped by experiment under its display name. What it sets is the plot's look (``app_style.view_look("compare", kind)``:
 ``curve_colors`` and ``curve_styles``), which travels into the panel's PlotSpec when the plot is starred.
 """
@@ -21,6 +23,7 @@ import panel as pn
 import param
 import plotly.graph_objects as go
 
+from kabal.core import plot_look as pl
 from kabal.ui import app_style
 from kabal.ui.drawer import Drawer
 
@@ -199,9 +202,15 @@ class SeriesEditor:
             "Retention with at least one experiment.</div>", margin=0, visible=False,
         )  # fmt: skip
         self.note = pn.pane.HTML(
-            "<div style='font-size:12px; color:#5b5e64; line-height:16px;'>One row per series (experiment × current). The cycles of a series "
-            "go from light to dark in its colour.</div>", margin=(0, 0, 8, 0), sizing_mode="stretch_width",
+            "<div style='font-size:12px; color:#5b5e64; line-height:16px;'>One row per series (experiment × current). With Shade cycles, "
+            "the cycles of a series go from light to dark in its colour.</div>", margin=(0, 0, 8, 0), sizing_mode="stretch_width",
         )  # fmt: skip
+        self.shade = pn.widgets.Checkbox(
+            name="Shade cycles", value=True, margin=(0, 0, 4, 0), css_classes=["kabal-series-shade"],
+            stylesheets=[":host { font-size: 14px; } input { width: 16px; height: 16px; accent-color: #1f3a5f; }"],
+        )  # fmt: skip
+        self._shade_quiet = False
+        self.shade.param.watch(lambda _e: self._shade_changed(), "value")
         self.rows_box = pn.Column(sizing_mode="stretch_width", margin=0, css_classes=["kabal-series-rows"])
         self.reset_all = pn.widgets.Button(
             name="Reset all", button_type="light", height=32, margin=(12, 0, 0, 0), css_classes=["kabal-series-reset-all"],
@@ -212,7 +221,7 @@ class SeriesEditor:
 """],
         )  # fmt: skip
         self.reset_all.on_click(lambda _e: self._reset_all())
-        body = pn.Column(self.note, self.empty, self.rows_box, self.reset_all, sizing_mode="stretch_width", margin=0)
+        body = pn.Column(self.note, self.shade, self.empty, self.rows_box, self.reset_all, sizing_mode="stretch_width", margin=0)
         self.drawer = Drawer("Series", body, key="series", modal=False)
 
     @property
@@ -220,7 +229,7 @@ class SeriesEditor:
         return self.drawer.layer
 
     def open(self, focus_key: str | None = None) -> None:
-        """Rebuild the rows from the plot shown and open the drawer; ``focus_key`` (a legend click) outlines that series' rows."""
+        """Rebuild the rows from the plot shown and open the drawer; ``focus_key`` outlines that series' rows."""
         self.refresh()
         self.focus(focus_key)
         self.drawer.open()
@@ -251,6 +260,13 @@ class SeriesEditor:
             objects.append(row.panel)
         self.rows_box.objects = objects
         self.empty.visible = not entries
+        multi = any(n > 1 for n in cycle_counts(fig).values()) if entries else False
+        self.shade.visible = multi  # a plot whose series have one cycle each has nothing to shade
+        self._shade_quiet = True
+        try:
+            self.shade.value = shade_on(look.styles)
+        finally:
+            self._shade_quiet = False
         self.reset_all.visible = bool(entries)
         names = {"profile": "Voltage profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention"}
         n = len(entries)
@@ -286,14 +302,53 @@ class SeriesEditor:
             logger.exception("Could not apply the series style")
             raise
 
+    def _shade_changed(self) -> None:
+        if self._shade_quiet:
+            return
+        kind = self._kind
+        look = app_style.view_look(self.group, kind)
+        app_style.set_view_look(self.group, kind, look.replace(styles=with_shade(look.styles, self.shade.value)))
+
     def _reset_all(self) -> None:
         kind = self._kind
         look = app_style.view_look(self.group, kind)
         keys = set(self.rows)
         colors = {k: v for k, v in look.colors.items() if k not in keys}
-        styles = {k: v for k, v in look.styles.items() if k not in keys}
+        styles = with_shade({k: v for k, v in look.styles.items() if k not in keys}, True)
         app_style.set_view_look(self.group, kind, look.replace(colors=colors, styles=styles))
         self.refresh()
+
+
+def cycle_counts(fig: go.Figure | None) -> dict[str, int]:
+    """``{series key: number of cycles}`` of a cycle-shaded Compare figure (``meta.kabal_cycle``)."""
+    out: dict[str, int] = {}
+    for t in (fig.data if fig is not None else ()):
+        meta = t.meta if isinstance(t.meta, dict) else {}
+        cyc, key = meta.get("kabal_cycle"), meta.get("kabal_key")
+        if key and isinstance(cyc, (list, tuple)) and len(cyc) == 2:
+            out[key] = max(out.get(key, 0), int(cyc[1]))
+    return out
+
+
+def shade_on(styles: Any) -> bool:
+    """Is "Shade cycles" on for the whole plot (the default)?"""
+    whole = styles.get(pl.ALL_CURVES) or {}
+    return whole.get(pl.SHADE_CYCLES) is not False
+
+
+def with_shade(styles: Any, on: bool) -> dict[str, dict[str, Any]]:
+    """``styles`` with "Shade cycles" set for the whole plot (on = the field is dropped, as built)."""
+    out = {k: dict(v) for k, v in styles.items()}
+    whole = out.get(pl.ALL_CURVES, {})
+    if on:
+        whole.pop(pl.SHADE_CYCLES, None)
+    else:
+        whole[pl.SHADE_CYCLES] = False
+    if whole:
+        out[pl.ALL_CURVES] = whole
+    else:
+        out.pop(pl.ALL_CURVES, None)
+    return out
 
 
 def _hex(colour: str) -> str:
@@ -304,17 +359,18 @@ def _hex(colour: str) -> str:
     return (parsed or "#000000").lower()
 
 
-class LegendClickBridge(pn.reactive.ReactiveHTML):
-    """Invisible; while ``active``, a click on a legend entry of the Plotly plot inside the element with class ``target`` sets
-    ``clicked_key`` (the entry's series key, else its legend group) and adds one to ``clicks``, instead of hiding the curves.
-    A double click keeps Plotly's own behaviour (show only that entry). Style-key entries (legend group ``__…``) are left alone."""
+
+
+class LegendEditIcon(pn.reactive.ReactiveHTML):
+    """While ``active``, a small ✎ button next to the legend title of the Plotly plot inside the element with class ``target`` (just
+    outside the legend's top-left corner when the legend has no title); a click on it adds one to ``clicks``. The legend itself keeps
+    Plotly's standard behaviour (a click toggles a series, a double click isolates it)."""
 
     target = param.String(default="kabal-one-plot")
     active = param.Boolean(default=False)
-    clicked_key = param.String(default="")
     clicks = param.Integer(default=0)
 
-    _template = """<div id="kabal-legend-click-bridge" style="display:none;"></div>"""
+    _template = """<div id="kabal-legend-edit-bridge" style="display:none;"></div>"""
 
     _scripts: ClassVar[dict[str, str]] = {
         "render": """
@@ -336,31 +392,46 @@ class LegendClickBridge(pn.reactive.ReactiveHTML):
                 }
                 return false;
             };
-            const bind = () => {
+            const place = () => {
                 const gds = deep(document, (n) => n.classList && n.classList.contains('js-plotly-plot'), []);
-                {
-                    for (const gd of gds) {
-                        if (gd.__kabalLegendBound || typeof gd.on !== 'function') continue;
-                        gd.__kabalLegendBound = true;
-                        gd.on('plotly_legendclick', (ev) => {
-                            if (!data.active || !inside(gd)) return true;
-                            const t = ev && ev.data ? ev.data[ev.curveNumber] : null;
-                            if (!t) return true;
-                            const group = String(t.legendgroup || '');
-                            if (group.startsWith('__')) return true;
-                            const meta = (t.meta && typeof t.meta === 'object') ? t.meta : {};
-                            const key = meta.kabal_key || group;
-                            if (!key) return true;
-                            data.clicked_key = String(key);
-                            data.clicks = data.clicks + 1;
-                            return false;
-                        });
+                for (const gd of gds) {
+                    let btn = gd.querySelector(':scope > .kabal-legend-edit');
+                    const legend = gd.querySelector('.legend');
+                    const box = legend ? legend.querySelector('.bg') : null;
+                    const show = data.active && inside(gd) && box && box.getBoundingClientRect().width > 0;
+                    if (!show) { if (btn) btn.style.display = 'none'; continue; }
+                    if (!btn) {
+                        btn = document.createElement('button');
+                        btn.className = 'kabal-legend-edit';
+                        btn.type = 'button';
+                        btn.textContent = '\u270E';
+                        btn.title = 'Edit series (colour, line, marker)';
+                        btn.setAttribute('aria-label', 'Edit series');
+                        btn.style.cssText = 'position:absolute; z-index:5; width:22px; height:22px; padding:0; margin:0; border:1px solid #c9ccd1; '
+                            + 'border-radius:6px; background:#ffffff; color:#1f3a5f; font-size:13px; line-height:20px; text-align:center; '
+                            + 'cursor:pointer; box-shadow:none;';
+                        btn.addEventListener('mouseenter', () => { btn.style.background = '#f1f0ed'; });
+                        btn.addEventListener('mouseleave', () => { btn.style.background = '#ffffff'; });
+                        btn.addEventListener('click', (ev) => { ev.stopPropagation(); data.clicks = data.clicks + 1; });
+                        if (getComputedStyle(gd).position === 'static') gd.style.position = 'relative';
+                        gd.appendChild(btn);
                     }
+                    const g = gd.getBoundingClientRect();
+                    const title = legend.querySelector('.legendtitletext');
+                    const t = title ? title.getBoundingClientRect() : null;
+                    const b = box.getBoundingClientRect();
+                    let x, y;
+                    if (t && t.width > 0) { x = t.right + 6; y = t.top + t.height / 2 - 11; }
+                    else { x = b.left - 26; y = b.top + 2; }  // no title: just outside the legend's top-left corner, clear of its entries
+                    btn.style.left = Math.round(x - g.left) + 'px';
+                    btn.style.top = Math.round(y - g.top) + 'px';
+                    btn.style.display = 'block';
                 }
             };
             if (state.timer) clearInterval(state.timer);
-            bind();
-            state.timer = setInterval(bind, 800);
+            place();
+            state.timer = setInterval(place, 400);
         """,
+        "active": "",
         "remove": "if (state.timer) { clearInterval(state.timer); state.timer = null; }",
     }

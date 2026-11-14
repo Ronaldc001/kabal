@@ -110,7 +110,7 @@ from kabal.ui.plot_style import (
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.rate_controls import view_state_defaults
 from kabal.ui.section_card import section_card
-from kabal.ui.series_editor import SERIES_BTN_CSS, LegendClickBridge, SeriesEditor
+from kabal.ui.series_editor import SERIES_BTN_CSS, LegendEditIcon, SeriesEditor
 from kabal.ui.xrd_compare import XRD_PLOT_TYPES, XrdCompare
 
 logger = logging.getLogger(__name__)
@@ -1276,15 +1276,16 @@ class CompareView:
                 run_busy(self._render_one_plot, label="Recolouring…")
 
         self._color_by_btn.param.watch(on_color_by, "value")
-        # Series… (review of 2026-11-14): base colour, line and marker per series (experiment × current), also opened from the legend
+        # Series… (review of 2026-11-14): base colour, line and marker per series (experiment × current), also opened by the ✎ icon
+        # next to the legend title (the legend itself keeps Plotly's click-to-toggle)
         self.series_editor = SeriesEditor(lambda: self._one_plot_pane.object, self._one_plot_kind, group="compare")
         self._series_btn = pn.widgets.Button(
-            name="Series…", description="Colour, line and marker of each series (or click a legend entry)", button_type="light",
+            name="Series…", description="Colour, line and marker of each series (also ✎ next to the legend)", button_type="light",
             sizing_mode="stretch_width", height=32, margin=(8, 0, 0, 0), css_classes=["kabal-series-btn"], stylesheets=[SERIES_BTN_CSS],
         )  # fmt: skip
         self._series_btn.on_click(lambda _e: None if get_busy_controller().is_busy else self.series_editor.open())
-        self._legend_click = LegendClickBridge(margin=0, width=0, height=0)
-        self._legend_click.param.watch(lambda _e: self._on_legend_click(), "clicks")
+        self._legend_edit = LegendEditIcon(margin=0, width=0, height=0)
+        self._legend_edit.param.watch(lambda _e: self._on_legend_edit(), "clicks")
         self._color_by_box = pn.Column(
             heading("Colour by"), self._color_by_btn, self._series_btn, margin=0, sizing_mode="stretch_width",
             css_classes=["kabal-compare-color-by-box"],
@@ -1337,7 +1338,7 @@ class CompareView:
         self._plot_click = PlotClickBridge(margin=0, width=0, height=0)
         self._plot_click.param.watch(lambda _e: self._plot_card.toggle(False), "same_click")
         self._compare_section = pn.Column(
-            self._experiments_card, self._plot_card, self._plot_click, self._legend_click,
+            self._experiments_card, self._plot_card, self._plot_click, self._legend_edit,
             sizing_mode="stretch_width", margin=0, styles=dict(FLEX_COLUMN), css_classes=["kabal-compare-only-section"],
         )  # fmt: skip
         self._update_plot_card_title()
@@ -1664,7 +1665,7 @@ class CompareView:
         kind = self._KIND_OF_LABEL.get(label, "profile")
         self._cycling.set_kind(kind)
         self._color_by_box.visible = kind in compare_colors.CYCLING_KINDS
-        self._legend_click.active = kind in compare_colors.CYCLING_KINDS
+        self._legend_edit.active = kind in compare_colors.CYCLING_KINDS
         if kind not in compare_colors.CYCLING_KINDS:
             self.series_editor.drawer.close()
         self._sync_color_by()
@@ -2172,8 +2173,8 @@ class CompareView:
 
         _safe_execute(_apply_one_pane)
 
-    def _on_legend_click(self) -> None:
-        """A click on a legend entry of a cycling plot opens the series editor at that series (or experiment)."""
+    def _on_legend_edit(self) -> None:
+        """The ✎ icon next to the legend title of a cycling plot opens the series editor."""
         if get_busy_controller().is_busy:
             return
-        self.series_editor.open(self._legend_click.clicked_key or None)
+        self.series_editor.open()
