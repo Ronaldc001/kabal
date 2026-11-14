@@ -502,6 +502,14 @@ def _style_traces(fig: go.Figure, style: AppStyle, r: dict[str, float], override
                 target = pl.shades(base, n)[k]
         if key and key in overrides:
             target = overrides[key]
+        cyc = meta.get("kabal_cycle")
+        if cyc and isinstance(meta.get("kabal_series"), str):  # a cycle of a Compare series: its shade of the (new) series colour
+            series = target or mapping.get(meta["kabal_series"].lower(), meta["kabal_series"])
+            if series.lower() != meta["kabal_series"].lower():
+                k, n = int(cyc[0]), int(cyc[1])
+                target = pl.shades(series, n)[k] if n > 1 else series
+            else:
+                target = None  # the build already shaded it
         if target:
             for path in _trace_color_paths(trace):
                 if path != ("textfont", "color"):

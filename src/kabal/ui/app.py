@@ -898,6 +898,8 @@ class KabalApp:
         logger.info("Switched to mode: %s", new_mode)
         self.style_panel.set_group(new_mode.lower())
         self.templates_overlay.close()
+        if new_mode != "Compare":
+            self.compare_view.series_editor.drawer.close()  # it styles the Compare plot only
         self._leave_dashboard_mode(new_mode)
         if new_mode == "Compare" and self.compare_view._xrd.is_active():
             self.compare_view._xrd.on_type_changed()
@@ -2828,7 +2830,9 @@ class KabalApp:
             "Style templates", self.figures_view.panel(), key="templates", on_close=self._template_editor_closed, width_px=TEMPLATES_OVERLAY_PX
         )
         self.templates_overlay.set_subtitle("Palette, fonts, sizes, lines and export size of the plots. ✕ or Esc returns to the view.")
-        link_drawers(self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer, self.templates_overlay)
+        link_drawers(
+            self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer, self.templates_overlay, self.compare_view.series_editor.drawer
+        )
 
         # Main area: Left Library panel + Center Canvas + Right Properties panel (the editor drawers float over it)
         self.main_layout = pn.Row(
@@ -3206,7 +3210,7 @@ class KabalApp:
             header=[header_row, self._status_alert],
             main=[
                 self.main_layout, self._side_sheet.layer, self.sidebar.action_bar.drawer.layer,
-                self.style_panel.drawer.layer, self.style_panel.tab, self.templates_overlay.layer,
+                self.style_panel.drawer.layer, self.style_panel.tab, self.templates_overlay.layer, self.compare_view.series_editor.layer,
             ],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],

@@ -39,6 +39,8 @@ MODE_LABELS = {"experiment": "Experiment", "current": "Current", "experiment_cur
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 _GREY = "#94a3b8"  # incomplete cycles: never recoloured
 _UNKNOWN = "current unknown"
+#: the label of the one series of an experiment that ran a single current (or none detected)
+ALL_CYCLES = "all cycles"
 
 
 @dataclass(frozen=True)
@@ -182,9 +184,14 @@ def recolour(
     names: Mapping[str, str],
     basis: str = "current",
 ) -> go.Figure:
-    """``fig`` (a Compare figure coloured by experiment) recoloured by ``mode``; a new figure (``fig`` itself for ``experiment``)."""
-    if mode not in ("current", "experiment_current") or kind not in CYCLING_KINDS or not order:
+    """``fig`` (a Compare figure coloured by experiment) recoloured by ``mode``; a new figure.
+
+    In ``experiment`` mode (review of 2026-11-14) the colours, dashes and legend stay the builder's, but every curve still becomes one
+    **series** (its experiment, or experiment × current when the experiment ran several currents), so the series editor can style it.
+    In every mode the cycles of a profile / dQ/dV series take a light -> dark gradient of the series colour (:func:`shade_cycles`)."""
+    if mode not in MODES or kind not in CYCLING_KINDS or not order:
         return fig
+    keep_look = mode == "experiment"
     classes = current_classes(rate_steps, basis)
     painter = _Painter(mode, order, classes)
     by_points = kind in ("capacity_ce", "retention")
@@ -195,8 +202,22 @@ def recolour(
     label_of = {cls.index: cls.label for cls, _post in classes.values()}
 
     def meta_of(eid: str, cls: CurrentClass | None, post: bool, shade: dict[str, Any]) -> dict[str, Any]:
+        if keep_look and len(painter.per_exp.get(eid, [])) <= 1:
+            # one current (or none detected): the experiment is ONE series, keyed by its legend group (its colour key since F2)
+            only = label_of.get(cls.index) if cls is not None else None
+            meta = curve_meta(group_of[eid], names.get(eid) or eid, only or ALL_CYCLES, shade)
+            meta["kabal_key"] = group_of[eid]
+            return meta
         label = (label_of.get(cls.index, _UNKNOWN) if cls is not None else _UNKNOWN) + (" · post-rate" if post else "")
         return curve_meta(group_of[eid], names.get(eid) or eid, label, shade)
+
+    def colour_of(eid: str, cls: CurrentClass | None, trace: Any) -> tuple[str, dict[str, Any]]:
+        if keep_look:  # the builder's own colour of this trace (a CE trace keeps its own)
+            own = trace.line.color if trace.line is not None and isinstance(trace.line.color, str) else None
+            if own is None and trace.marker is not None and isinstance(trace.marker.color, str):
+                own = trace.marker.color
+            return own or painter.base(eid), {}
+        return painter.colour(eid, cls)
 
     for trace in fig.data:
         eid = _experiment_of(trace, order)
@@ -204,21 +225,24 @@ def recolour(
             data.append(trace)
             continue
         if _is_placeholder(trace):
+            if keep_look:
+                data.append(trace)  # the builder's legend entry of the cell stays
             continue  # the builder's legend entry of the cell: replaced below
         colour_now = trace.line.color if trace.line is not None else None
         if colour_now == _GREY or (trace.marker is not None and trace.marker.color == _GREY):
             data.append(trace)
             continue
-        trace.showlegend = False
+        if not keep_look:
+            trace.showlegend = False
         group_of.setdefault(eid, str(trace.legendgroup))
         if not by_points:
             cycle = _cycle_of_profile_trace(trace)
             entry = classes.get((eid, cycle)) if cycle is not None else None
             cls, post = entry if entry else (None, False)
             direction = "charge" if trace.line is not None and trace.line.dash in (None, "solid") else "discharge"
-            colour, shade = painter.colour(eid, cls)
+            colour, shade = colour_of(eid, cls, trace)
             meta = meta_of(eid, cls, post, shade)
-            _paint(trace, colour, meta, _dash(direction, post) if post else None)
+            _paint(trace, colour, meta, _dash(direction, post) if post and not keep_look else None)
             seen.setdefault(eid, {}).setdefault((cls.index if cls else None, post), (colour, meta))
             data.append(trace)
             continue
@@ -235,19 +259,23 @@ def recolour(
             else:
                 runs.append((cls, post, [i]))
         base_dash = trace.line.dash if trace.line is not None else None
-        for cls, post, idx in runs:
+        for n_run, (cls, post, idx) in enumerate(runs):
             part = _filter(trace, idx) if len(runs) > 1 else trace
-            colour, shade = painter.colour(eid, cls)
+            colour, shade = colour_of(eid, cls, trace)
             meta = meta_of(eid, cls, post, shade)
             direction = "charge" if base_dash == "dash" else "discharge"
-            dash = ("dot" if direction == "charge" else "dash") if post else None
+            dash = ("dot" if direction == "charge" else "dash") if post and not keep_look else None
             _paint(part, colour, meta, dash)
+            if keep_look and n_run > 0:
+                part.showlegend = False  # a cut trace keeps one legend entry
             seen.setdefault(eid, {}).setdefault((cls.index if cls else None, post), (colour, meta))
             data.append(part)
-    if had_legend:
+    if had_legend and not keep_look:
         data.extend(_legend(kind, order, names, seen, classes, group_of))
     out = go.Figure(data=data, layout=fig.layout)
-    if had_legend:
+    if not by_points:
+        shade_cycles(out)
+    if had_legend and not keep_look:
         out.update_layout(legend_tracegroupgap=6, legend_groupclick="togglegroup")
     return out
 
@@ -281,3 +309,35 @@ def _legend(
             ))  # fmt: skip
             first = False
     return entries
+
+
+def shade_cycles(fig: go.Figure) -> None:
+    """The cycles of each series (one ``kabal_key``) of a profile / dQ/dV figure, in place: a light -> dark gradient of the series
+    colour, first cycle lightest (``plot_look.shades``). A series of one cycle keeps its colour. Each trace's ``meta`` gets
+    ``kabal_cycle`` ``[k, n]`` and ``kabal_series`` (the series colour), so the restyle can shade a colour the user picks instead."""
+    cycles: dict[str, list[int]] = {}
+    for trace in fig.data:
+        meta = trace.meta if isinstance(trace.meta, dict) else {}
+        key = meta.get("kabal_key")
+        cycle = _cycle_of_profile_trace(trace)
+        if key and cycle is not None and not _is_placeholder(trace):
+            cycles.setdefault(key, [])
+            if cycle not in cycles[key]:
+                cycles[key].append(cycle)
+    for found in cycles.values():
+        found.sort()
+    for trace in fig.data:
+        meta = trace.meta if isinstance(trace.meta, dict) else {}
+        key = meta.get("kabal_key")
+        cycle = _cycle_of_profile_trace(trace)
+        if not key or cycle is None or key not in cycles or _is_placeholder(trace) or trace.line is None:
+            continue
+        series = trace.line.color if isinstance(trace.line.color, str) else None
+        if not series:
+            continue
+        k, n = cycles[key].index(cycle), len(cycles[key])
+        colour = pl.shades(series, n)[k] if n > 1 else series
+        trace.meta = {**meta, "kabal_cycle": [k, n], "kabal_series": series}
+        trace.line.color = colour
+        if trace.marker is not None and isinstance(trace.marker.color, str):
+            trace.marker.color = colour

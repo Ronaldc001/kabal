@@ -6,6 +6,7 @@ import numpy as np
 import plotly.graph_objects as go
 import pytest
 
+from kabal.core import plot_look as pl
 from kabal.core import plotspec as ps
 from kabal.core.analysis.efficiency import CycleSummaryRow
 from kabal.core.analysis.profiles import ProfileTraceData
@@ -108,10 +109,36 @@ def test_a_capacity_trace_is_cut_into_one_trace_per_current() -> None:
     assert by_x[(5,)].line.dash == "dash"  # the discharge line of a post-rate step
 
 
-def test_experiment_mode_and_a_figure_without_cells_are_left_alone() -> None:
+def test_a_figure_without_cells_is_left_alone() -> None:
     fig = _profile()
-    assert compare_colors.recolour(fig, "profile", "experiment", STEPS, order=["A", "B"], names={}) is fig
     assert compare_colors.recolour(fig, "nyquist", "current", STEPS, order=["A", "B"], names={}) is fig
+
+
+def test_experiment_mode_keeps_the_look_but_makes_series_and_shades_their_cycles() -> None:
+    """Review 2026-11-14: in Colour by experiment every curve is still one series (experiment × current when the experiment ran several
+    currents, else the experiment), the legend is the builder's, and the cycles of a series go light -> dark in the series colour."""
+    built = _profile()
+    legend_before = [t.name for t in built.data if t.showlegend]
+    base = {t.legendgroup: t.line.color for t in built.data if t.legendgroup in ("A", "B") and t.customdata is not None}
+    out = compare_colors.recolour(built, "profile", "experiment", STEPS, order=["A", "B"], names={"A": "Cell A", "B": "Cell B"})
+    assert [t.name for t in out.data if t.showlegend] == legend_before
+    data = [t for t in out.data if t.legendgroup in ("A", "B") and t.customdata is not None]
+    keys = {(t.legendgroup, int(t.customdata[0][1])): t.meta["kabal_key"] for t in data}
+    assert keys[("A", 1)] != keys[("A", 3)] and keys[("A", 1)].startswith("A@")  # two currents: two series
+    for t in data:
+        k, n = t.meta["kabal_cycle"]
+        assert t.meta["kabal_series"] == base[t.legendgroup]
+        assert t.line.color == (pl.shades(base[t.legendgroup], n)[k] if n > 1 else base[t.legendgroup])
+    # A, current 1: cycles 1 and 2 of the step, here cycle 1 only -> one shade = the series colour; A, 5 µA: cycle 3 only
+    # an experiment with one current (no steps) is ONE series keyed by its legend group, "all cycles"
+    one = compare_colors.recolour(_profile(), "profile", "experiment", {}, order=["A", "B"], names={"A": "Cell A", "B": "Cell B"})
+    a = [t for t in one.data if t.legendgroup == "A" and t.customdata is not None]
+    assert {t.meta["kabal_key"] for t in a} == {"A"} and {t.meta["kabal_label"] for t in a} == {"all cycles"}
+    shades = {t.line.color for t in a}
+    assert shades == set(pl.shades(base["A"], 3))  # cycles 1, 3, 5: three shades, lightest first
+    first = next(t for t in a if int(t.customdata[0][1]) == 1)
+    last = next(t for t in a if int(t.customdata[0][1]) == 5)
+    assert first.line.color == pl.shades(base["A"], 3)[0] and last.line.color == pl.shades(base["A"], 3)[2]
 
 
 def test_consistent_experiment_colours_shade_the_experiments_own_colour() -> None:

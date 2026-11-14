@@ -175,3 +175,19 @@ records removed but source files untouched.
   Library width (Technique used to run 6 px past it at 1280 px). The dialog is a 520 px centered card.
 - Tests: `test_library_delete_mode.py` (rewritten), `test_visual_library_delete.py` (rewritten; screenshots
   `10g_library_header.png`, `10f_trash_hover.png`, `10f_delete_modal.png`, `10g_selection_bar.png`, `10g_delete_selected_modal.png`).
+
+### Review of 2026-11-14: Compare series editor
+
+- A **series** is one experiment × current of a Compare cycling plot; an experiment that ran one current (or none detected) is ONE
+  series whatever its number of cycles. `compare_colors.recolour` now also runs in Colour by Experiment (colours, dashes and legend
+  stay the builder's) so every curve carries its series key (`meta.kabal_key`).
+- The cycles of a profile / dQ/dV series are a light -> dark gradient of the series colour (`compare_colors.shade_cycles`, meta
+  `kabal_cycle` / `kabal_series`); a colour picked for the series re-shades its cycles in the restyle (`app_style._style_traces`).
+  This changes the default Compare look on purpose (a series of one cycle keeps its colour).
+- "Series…" in Plot Options (Colour by box) and a click on a legend entry (`series_editor.LegendClickBridge`; the click no longer
+  hides the curves, a double click still isolates) open a non-modal drawer: rows grouped by experiment (display names), each with base
+  colour, line (As built / Solid / Dash / Dot / Dash-dot, both halves) and marker (As built / None / symbols), ↺ per row and Reset all.
+  Stored in the plot's look (`curve_colors`, `curve_styles`) and so in the PlotSpec when starred. Profile, dQ/dV, Capacity & CE, Retention.
+- Tests: `test_series_editor.py`, `test_visual_series_editor.py` (screenshots `review1114_series_editor.png`,
+  `review1114_series_button.png`); updated on purpose: `test_compare_colors.py` (experiment mode is no longer left alone),
+  `test_style_panel.py` (a hand-picked series colour shows as shades of it).

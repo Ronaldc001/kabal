@@ -13,6 +13,7 @@ import panel as pn
 import pytest
 
 from kabal.core import figure_template as ft
+from kabal.core import plot_look as pl
 from kabal.core import plotspec as ps
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.dashboards import DashboardStore
@@ -335,8 +336,15 @@ def test_compare_curve_list_is_grouped_by_experiment_then_current_with_display_n
     target.value = "#123456"
     look = app_style.view_look("compare", "profile")
     assert look.colors == {target.curve_key: "#123456"}
-    shown = app_style.curve_colors_shown(app_style.styled_copy(cv._one_plot_pane.object, app_style.active_style(), None, look))
-    assert shown[target.curve_key] == "#123456" and sum(1 for c in shown.values() if c == "#123456") == 1
+    styled = app_style.styled_copy(cv._one_plot_pane.object, app_style.active_style(), None, look)
+    # review 2026-11-14: the colour is the series' base; its cycles are a light -> dark gradient of it
+    mine = [t for t in styled.data if app_style.trace_key(t) == target.curve_key and isinstance(t.meta, dict) and "kabal_cycle" in t.meta]
+    assert mine
+    n = mine[0].meta["kabal_cycle"][1]
+    allowed = set(pl.shades("#123456", n)) if n > 1 else {"#123456"}
+    assert {t.line.color.upper() for t in mine} <= {c.upper() for c in allowed}
+    others = {t.line.color.upper() for t in styled.data if app_style.trace_key(t) not in ("", target.curve_key) and t.line is not None and t.line.color}
+    assert not (others & {c.upper() for c in allowed})  # no other series took it
     app_style.clear_view_looks()
 
 

@@ -528,13 +528,14 @@ def build_cycling_figure(
         if inputs.rate_keys and len(data.rate_steps) > 1 and not (display.color_by_cycle or display.color_by_current):
             basis = "C-rate" if inputs.rate_match_by == "c_rate" else "current"
             fig.update_layout(legend_title_text=f"Steps matched by {basis}")
-        if display.compare_color != "experiment" and not (display.color_by_cycle or display.color_by_current) and data.rate_steps:
+        if not (display.color_by_cycle or display.color_by_current):
+            # the comparison look: every curve becomes one series (experiment, or experiment × current) the series editor can style,
+            # and the cycles of a series take a light -> dark gradient of its colour (review of 2026-11-14)
             from kabal.ui import compare_colors
 
+            mode = display.compare_color if data.rate_steps else "experiment"
             order, names = _experiment_order(data, kind)
-            fig = compare_colors.recolour(
-                fig, kind, display.compare_color, data.rate_steps, order=order, names=names, basis=inputs.rate_match_by
-            )
+            fig = compare_colors.recolour(fig, kind, mode, data.rate_steps, order=order, names=names, basis=inputs.rate_match_by)
         return fig
 
     def _make() -> go.Figure:
