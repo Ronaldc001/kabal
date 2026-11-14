@@ -616,7 +616,8 @@ fast-design-provider {
   cursor: progress;
 }
 
-body.kabal-busy #kabal-busy {
+body.kabal-busy #kabal-busy,
+body.kabal-rendering #kabal-busy {
   display: grid;
 }
 

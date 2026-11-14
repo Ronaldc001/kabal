@@ -164,6 +164,129 @@
     </div>
   </div>
 
+  <script>
+    /* Render guard (review of 2026-11-14). The busy overlay used to go away when the server's callback returned, while the browser was
+       still drawing the new view: a click in that gap landed on a half-drawn page. ``body.kabal-rendering`` keeps the same overlay up
+       (it blocks every click) until the new view has finished drawing:
+       - a click on a mode-switch segment that is not the active one (Experiment / Compare / Dashboard) raises it at once, before the
+         request even reaches the server;
+       - every busy task that showed the overlay (a heavy re-render) keeps it after the task ends.
+       It drops when the app is not busy, no Plotly draw is in flight or happened in the last 250 ms, and every visible plot has drawn
+       its SVG, on two polls in a row; at most 20 s (then it drops anyway and says so in the console). */
+    (function () {
+      var MAX_MS = 20000, QUIET_MS = 250, POLL_MS = 100, CLICK_MIN_MS = 400;
+      var draw = { inflight: 0, last: 0 };
+      var g = { active: false, start: 0, minMs: 0, sawBusy: false, stable: 0, timer: null, needSignal: false, signalAt: 0 };
+      window.__kabalRenderGuard = { draw: draw, guard: g, shown: 0, dropped: 0, timeouts: 0 };
+
+      function wrapPlotly() {
+        var P = window.Plotly;
+        if (!P || P.__kabalGuardWrapped) return;
+        P.__kabalGuardWrapped = true;
+        ['react', 'newPlot'].forEach(function (fn) {
+          var orig = P[fn];
+          if (typeof orig !== 'function') return;
+          P[fn] = function () {
+            draw.inflight++;
+            var settled = false;
+            var done = function () { if (!settled) { settled = true; draw.inflight--; draw.last = performance.now(); } };
+            var r;
+            try { r = orig.apply(this, arguments); } catch (e) { done(); throw e; }
+            if (r && typeof r.then === 'function') r.then(function (x) { done(); return x; }, function (e) { done(); throw e; });
+            else done();
+            return r;
+          };
+        });
+      }
+      var wrapTimer = setInterval(function () { wrapPlotly(); if (window.Plotly && window.Plotly.__kabalGuardWrapped) clearInterval(wrapTimer); }, 200);
+
+      function plots(root, out) {  /* every Plotly graph div, through the shadow roots of the Panel components */
+        var w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+        var n = w.currentNode;
+        while (n) {
+          if (n.classList && n.classList.contains('js-plotly-plot')) out.push(n);
+          if (n.shadowRoot) plots(n.shadowRoot, out);
+          n = w.nextNode();
+        }
+        return out;
+      }
+      function undrawn() {
+        var list = plots(document, []), k = 0;
+        for (var i = 0; i < list.length; i++) {
+          var r = list[i].getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && !list[i].querySelector('.main-svg')) k++;
+        }
+        return k;
+      }
+      function setLabel(text) {
+        var el = document.getElementById('kabal-busy-label');
+        if (el && text) el.textContent = text;
+      }
+      function finish(timedOut) {
+        clearInterval(g.timer);
+        g.timer = null;
+        g.active = false;
+        document.body.classList.remove('kabal-rendering');
+        window.__kabalRenderGuard.dropped++;
+        if (timedOut) {
+          window.__kabalRenderGuard.timeouts++;
+          console.warn('Kabal: the view did not finish drawing within ' + MAX_MS / 1000 + ' s; the overlay was removed.');
+        }
+      }
+      function poll() {
+        wrapPlotly();
+        var now = performance.now();
+        var body = document.body;
+        if (now - g.start > MAX_MS) { finish(true); return; }
+        if (body.classList.contains('kabal-busy')) { g.sawBusy = true; g.stable = 0; return; }
+        if (g.sawBusy) setLabel('Drawing plots…');
+        var ok = now - g.start >= g.minMs && !g.needSignal && !body.classList.contains('kabal-working') && draw.inflight === 0 &&
+                 now - Math.max(draw.last, g.signalAt) >= QUIET_MS && undrawn() === 0;
+        g.stable = ok ? g.stable + 1 : 0;
+        if (g.stable >= 2) finish(false);
+      }
+      function start(label, minMs, needSignal) {
+        if (!document.body) return;
+        if (label) setLabel(label);
+        g.start = performance.now();
+        g.minMs = Math.max(g.active ? g.minMs : 0, minMs || 0);
+        g.stable = 0;
+        if (needSignal) g.needSignal = true;
+        if (g.active) return;
+        g.active = true;
+        g.sawBusy = document.body.classList.contains('kabal-busy');
+        if (!needSignal) g.needSignal = false;
+        document.body.classList.add('kabal-rendering');
+        window.__kabalRenderGuard.shown++;
+        g.timer = setInterval(poll, POLL_MS);
+      }
+      window.kabalRenderGuardStart = start;
+      /* the server finished a mode switch (BusyBridge.render_done): the new view is in the page, its plots are about to draw */
+      window.kabalRenderGuardDone = function () { g.needSignal = false; g.signalAt = performance.now(); g.stable = 0; };
+
+      /* a click on a mode-switch segment that is not the active one */
+      document.addEventListener('click', function (ev) {
+        var path = ev.composedPath ? ev.composedPath() : [];
+        var btn = null, inSwitch = false;
+        for (var i = 0; i < path.length; i++) {
+          var n = path[i];
+          if (!btn && n && n.tagName === 'BUTTON') btn = n;
+          if (n && n.classList && n.classList.contains('kabal-mode-switcher')) inSwitch = true;
+        }
+        if (!inSwitch || !btn || btn.classList.contains('bk-active')) return;
+        start('Switching to ' + btn.textContent.replace('✓', '').trim() + '…', CLICK_MIN_MS, true);
+      }, true);
+
+      /* every busy task that showed the overlay keeps it until the plots have drawn */
+      function observe() {
+        new MutationObserver(function () {
+          if (document.body.classList.contains('kabal-busy') && !g.active) start(null, 0);
+        }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      }
+      if (document.body) observe(); else document.addEventListener('DOMContentLoaded', observe);
+    })();
+  </script>
+
   <div id="pn-Modal" class="pn-modal">
     <div class="pn-modal-content">
       <span class="pn-modalclose" id="pn-closeModal">&times;</span>

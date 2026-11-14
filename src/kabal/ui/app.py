@@ -930,6 +930,8 @@ class KabalApp:
         if self.style_panel.drawer.is_open:
             self.style_panel.refresh_plots()  # the view has drawn its plots now: the curve-colour list follows them
         self._save_current_session()
+        # the new view is in place: the browser's render guard may drop the overlay once its plots have drawn (review 2026-11-14)
+        _safe_execute(lambda: setattr(self.busy.bridge, "render_done", self.busy.bridge.render_done + 1))
 
     def _project_menu_items(self) -> list[Any]:
         """The Project ▾ menu: the project actions, then the project default potential scale (the current one is ticked)."""

@@ -115,6 +115,8 @@ class BusyBridge(pn.reactive.ReactiveHTML):
     cancel_clicks = param.Integer(default=0)
     working = param.Boolean(default=False)  # deferred follow-up work pending or running (no overlay)
     progress = param.Number(default=-1.0)  # 0..1 = progress bar under the label; negative = no bar
+    #: bumped when a mode switch (Experiment / Compare / Dashboard) has done its server work: the render guard of kabal.html waits for it
+    render_done = param.Integer(default=0)
 
     _template = """<div id="kabal-busy-bridge" style="display:none;"></div>"""
 
@@ -161,6 +163,9 @@ class BusyBridge(pn.reactive.ReactiveHTML):
             document.body.classList.toggle('kabal-busy-cancellable', !!data.cancellable);
             const cb = document.getElementById('kabal-busy-cancel');
             if (cb) cb.disabled = false;
+        """,
+        "render_done": """
+            if (window.kabalRenderGuardDone) window.kabalRenderGuardDone();
         """,
         "label": """
             const el = document.getElementById('kabal-busy-label');

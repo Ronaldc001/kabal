@@ -191,3 +191,16 @@ records removed but source files untouched.
 - Tests: `test_series_editor.py`, `test_visual_series_editor.py` (screenshots `review1114_series_editor.png`,
   `review1114_series_button.png`); updated on purpose: `test_compare_colors.py` (experiment mode is no longer left alone),
   `test_style_panel.py` (a hand-picked series colour shows as shades of it).
+
+### Review of 2026-11-14: blocking overlay until the view has drawn
+
+- Render guard in `kabal.html` (`body.kabal-rendering`, the same `#kabal-busy` overlay; it blocks every click). Raised at once by
+  a click on a mode-switch segment that is not active (before the request reaches the server; label "Switching to Compare…"), and
+  kept after every busy task that showed the overlay (heavy re-renders), with the label "Drawing plots…" once the server is done.
+- It drops when: the server signalled the end of the mode switch (`BusyBridge.render_done`, bumped at the end of
+  `_on_mode_switched`), nothing is busy or deferred, no Plotly draw is in flight or happened in the last 250 ms, and every
+  visible plot has its SVG, on two polls in a row. Never longer than 20 s (then it drops and warns in the console).
+- `tests/visual_wait.py` treats `kabal-rendering` as busy.
+- Visual test `test_visual_render_guard.py`: a click on Dashboard during the Experiment -> Compare switch lands on the overlay
+  and does nothing; at the moment the overlay drops there is a visible plot and none undrawn (recorded in the page). Passed 4 runs
+  of 4. Screenshot `review1114_switch_overlay.png`.

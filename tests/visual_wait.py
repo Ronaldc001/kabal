@@ -44,7 +44,7 @@ PROBE_JS = """
 """
 
 _STATE_JS = """() => ({
-  busy: document.body.classList.contains('kabal-busy'),
+  busy: document.body.classList.contains('kabal-busy') || document.body.classList.contains('kabal-rendering'),
   working: document.body.classList.contains('kabal-working'),
   inflight: window.__kabalDraw ? window.__kabalDraw.inflight : 0,
   quiet: window.__kabalDraw ? performance.now() - window.__kabalDraw.last : 1e9,
