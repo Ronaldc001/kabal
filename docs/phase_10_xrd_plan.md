@@ -210,3 +210,20 @@ records removed but source files untouched.
 - Visual test `test_visual_render_guard.py`: a click on Dashboard during the Experiment -> Compare switch lands on the overlay
   and does nothing; at the moment the overlay drops there is a visible plot and none undrawn (recorded in the page). Passed 4 runs
   of 4. Screenshot `review1114_switch_overlay.png`.
+
+### Review of 2026-11-15: one series table
+
+- One component, `ui/series_table.SeriesTable`, for the Style panel's curve list and the "Series…" editor (layout in
+  `docs/ui_style.md`, "Series table"): one help line; per experiment a header (caret, 20 px base swatch, display name with ellipsis
+  and the full name in the tooltip, collapsible); one row per series (label, 20 px swatch, Line, Marker in fixed columns); "Shade
+  cycles" (one setting for the whole plot) and "Reset this plot" (colours, lines, markers, gradient) at the bottom. The ↺ per row
+  and the experiment-level colour bars above the groups are gone.
+- Bug: in "Exp. × current" the swatches showed each series' first-cycle shade (nearly white), so the currents of one experiment
+  looked alike. They now show the series' base colour (`app_style.series_base_colors`: the plot restyled with shading off), light -> dark.
+- Bug: a legend name wrapped by `format_plot_legend_name` showed `<br>` in the list. `app_style.plain_text` strips markup in every
+  `CurveEntry` (so the table, the Lines & markers targets and the editor), and a wrapped or cut legend name is listed in full from the
+  hover data.
+- Tests: `test_series_editor.py` (new: light -> dark currents, a picked experiment colour re-shades, no markup, no duplicate bar,
+  one table in both places), `test_style_panel.py`, `test_visual_series_table.py` (new; real rate cell, 1280 x 800; screenshots
+  `review1115_style_table.png`, `review1115_series_editor_table.png`, values `review1115_values.txt`), selectors scoped in
+  `test_visual_series_editor.py`, `test_visual_style_f2.py`, `test_visual_review_1110.py`.

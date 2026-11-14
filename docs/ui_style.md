@@ -165,10 +165,31 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * "Series…" is an outline text button (M, 32 px) under Colour by in Plot Options; a small ✎ icon button (22 px, outline, accent glyph)
   next to the legend title of a Compare cycling plot (just outside its top-left corner when the legend has no title) opens the same editor. The
   legend keeps Plotly's standard behaviour: a click toggles a series, a double click isolates it.
-* A non-modal drawer (420 px): rows grouped by experiment under its display name (14 px, 700, accent, a hairline under it); one
-  row per series (experiment × current), never per cycle: label, base colour, Line, Marker (28 px controls, S size), ↺; "Reset all" at the end.
-* "Shade cycles" (checkbox at the top, on by default, shown when a series has more than one cycle): the cycles of a series are
+* A non-modal drawer (420 px) whose body is the **series table** below; one row per series (experiment × current), never per cycle.
+* "Shade cycles" (one setting for the whole plot, on by default, shown when a series has more than one cycle): the cycles of a series are
   drawn light → dark in the series' base colour; off, every cycle is drawn in the base colour. Stored in the PlotSpec.
+
+## Series table (review of 2026-11-15)
+
+One component (`ui/series_table.SeriesTable`) for the Style panel's curve list and the "Series…" editor; a compact single column:
+
+```
+Colour, line and marker of each series.                 ← one 12 px muted help line
+▾ ■ B22 · XCL08                                          ← header: caret (16 px glyph), 20 px base swatch, name (14 px, 700, accent; ellipsis + full name in the tooltip)
+    1 mA                     ■ [As built ▾] [As built ▾] ← row: label (13 px, ellipsis + tooltip), 20 px swatch, Line, Marker (68 px, 28 px high)
+▾ ■ PROJA-3_100Dips10G_PelletSE_LI-2p00 …
+    2 µA · C/150             ■ [As built ▾] [As built ▾]
+    …
+☑ Shade cycles
+[Reset this plot]                                        ← outline, M (32 px): colours, lines, markers and gradient of this plot
+```
+
+* Rows are 32 px high with 8 px between the columns; the swatch, Line and Marker of every row sit in the same fixed columns. Rows are
+  indented under their header by the caret width + 8 px. A header's swatch (the colour the experiment's currents are shades of) follows the
+  caret so the name keeps the rest of the width. A plot without experiments (Experiment view) has rows only.
+* The swatch of a series is its **base colour**, never the shade of its first cycle; the currents of one experiment go light → dark.
+* Labels are plain text: no markup (`<br>`) is ever shown (`app_style.plain_text`); a legend name the plot wrapped or cut is listed in full.
+* No "?" or ↺ per row. The builder's legend entry of an experiment is its header swatch, never a separate bar above the groups.
 
 ## Blocking overlay while a view draws (review of 2026-11-14)
 

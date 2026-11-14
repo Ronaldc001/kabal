@@ -145,14 +145,14 @@ def test_visual_the_style_panel_recolours_previews_and_follows_the_dashboard(pag
     if page.locator(".kabal-style-customise-btn .bk-btn").first.is_visible():
         page.locator(".kabal-style-customise-btn .bk-btn").first.click()
         visual_wait.idle(page)
-    page.locator(".kabal-style-curve-rows input[type=color]").first.wait_for(state="attached", timeout=10000)
+    page.locator(".kabal-drawer-sheet-style .kabal-series-rows input[type=color]").first.wait_for(state="attached", timeout=10000)
     page.wait_for_timeout(400)
     page.screenshot(path=str(ARTIFACTS / "f2_curve_colours.png"))
     sheet_text = _deep_text(page, ".kabal-drawer-sheet-style")
     lines.append(f"style drawer text: {' '.join(sheet_text.split())}")
     assert "Template" in sheet_text and "Palette" in sheet_text and "Cycle 1" in sheet_text
 
-    picker = page.locator(".kabal-style-curve-rows input[type=color]").first
+    picker = page.locator(".kabal-drawer-sheet-style .kabal-series-rows input[type=color]").first
     picker.evaluate("el => { el.value = '#ff00ff'; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); }")
     for _ in range(50):
         if "#FF00FF" in [str(c).upper() for c in _profile_info(page)["colours"]]:

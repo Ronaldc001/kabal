@@ -107,11 +107,11 @@ def test_visual_series_editor_from_plot_options_and_legend(page: Page, series_se
     icon.click()
     visual_wait.idle(page, start_timeout_ms=500)
     expect(sheet).to_be_visible(timeout=5000)
-    rows = page.locator(".kabal-series-row")
+    rows = page.locator(".kabal-drawer-sheet-series .kabal-series-row")
     assert rows.count() == 2  # two experiments, one current each: one row each (not one per cycle)
-    groups = page.locator(".kabal-series-group")
+    groups = page.locator(".kabal-drawer-sheet-series .kabal-series-group")
     assert groups.count() == 2 and "B21 · ZQ6" in groups.nth(0).inner_text()
-    shade = page.locator(".kabal-series-shade input").first
+    shade = page.locator(".kabal-drawer-sheet-series .kabal-series-shade input").first
     expect(shade).to_be_checked()  # two cycles per series: shaded by default
     page.wait_for_timeout(300)
     page.screenshot(path=str(ARTIFACTS / "review1114_series_editor.png"))
@@ -136,7 +136,7 @@ def test_visual_series_editor_from_plot_options_and_legend(page: Page, series_se
     visual_wait.idle(page, start_timeout_ms=500)
 
     # a line style chosen in the editor redraws the plot (the other series keeps its own)
-    page.locator(".kabal-series-row .kabal-series-line select").first.select_option("Dot")
+    page.locator(".kabal-drawer-sheet-series .kabal-series-row .kabal-series-line select").first.select_option("Dot")
     visual_wait.idle(page, start_timeout_ms=500)
     dashes = page.evaluate("""() => {
       const deep = (root, out) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT); let n = w.currentNode;

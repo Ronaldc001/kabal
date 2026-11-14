@@ -11,8 +11,8 @@ three views show the same state:
 * **Curves: colours & lines…**: for a plot coloured by cycle (voltage profile, dQ/dV, ...) a **gradient** (a preset map or start -> end
   colour; the cycles shown are spread evenly along it) with **Customise individual curves…** to override single curves on top of it; for
   any other plot one colour per curve. Curves are listed under their display names (``B21 · T01``; the id only in the tooltip) and, for
-  Compare's experiment × current colours, grouped by experiment then by current (``B21 · T01 → 2 µA ■ 5 µA ■``), so every (experiment,
-  current) colour can be set by hand. **Lines & markers**: mode (line / markers / both), dash, discharge dash, marker symbol and size,
+  Compare's experiment × current colours, grouped by experiment then by current, so every (experiment, current) colour can be set by
+  hand. The list is the one series table of the "Series…" editor too (``ui/series_table.py``, review of 2026-11-15). **Lines & markers**: mode (line / markers / both), dash, discharge dash, marker symbol and size,
   line width, for the whole plot, an experiment or one curve (the most specific wins). In Experiment and Compare this look is kept for
   the session and travels with the plot into a dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
 * **Edit templates…** (the template editor as a large overlay over the view; ✕ / Esc return), **Save as new template** (the working
@@ -34,6 +34,7 @@ from kabal.core import figure_template as ft
 from kabal.core import plot_look as pl
 from kabal.core.figure_template import TemplateError
 from kabal.ui import app_style
+from kabal.ui import series_table as st
 from kabal.ui.app_style import PlotLook, StyledPlotly
 from kabal.ui.drawer import DRAWER_TAG, Drawer
 from kabal.ui.style_controller import StyleController
@@ -165,10 +166,19 @@ class StylePanel:
             _label("Gradient"), self.gradient_select, self.gradient_ends, self.gradient_bar, self.customise_btn,
             margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-style-gradient"],
         )  # fmt: skip
-        self.curve_rows = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curve-rows"])
-        self.curves_reset = pn.widgets.Button(name="Reset colours of this plot", sizing_mode="stretch_width", margin=(4, 0, 0, 0))
-        self.curves_reset.on_click(lambda _e: self._guard(self._reset_colours))
-        self.curves_note = pn.pane.HTML("", margin=(2, 0, 0, 0))
+        # review of 2026-11-15: the curve list is the one series table of the Style panel and the "Series…" editor
+        self.table = st.SeriesTable(
+            lambda k, c: self._curve_changed(k, c), lambda k, line, marker: self._guard(lambda: self._row_style_changed(k, line, marker)),
+            lambda on: self._guard(lambda: self._shade_changed(on)), lambda: self._guard(self._reset_plot),
+        )  # fmt: skip
+        self.curve_rows = self.table.panel
+        # a plot coloured by a gradient with its curve list folded: the table is hidden, its reset stays
+        self.curves_reset = pn.widgets.Button(
+            name="Reset this plot", button_type="light", height=32, margin=(8, 0, 0, 0), stylesheets=[st.RESET_CSS], visible=False,
+            css_classes=["kabal-style-reset-plot"],
+        )  # fmt: skip
+        self.curves_reset.on_click(lambda _e: self._guard(self._reset_plot))
+        self.curves_note = pn.pane.HTML("", margin=(4, 0, 0, 0))
         self._build_line_editor()
         self.curves_section = pn.Column(
             _label("Plot"), self.plot_select, self.gradient_box, self.curve_rows, self.curves_reset, self.curves_note, self.lines_box,
@@ -421,77 +431,58 @@ class StylePanel:
             f"border:1px solid #cbd5e1; background:linear-gradient(to right, {stops});'></div>"
         )
 
-    def _picker(self, key: str, label: str, colour: str, edited: bool, tooltip: str, width: int | None = None) -> pn.widgets.ColorPicker:
-        """One colour picker of the curve list: its label is the curve's display name (✎ = set by hand), the key is in the tooltip."""
-        size = {"width": width} if width else {"sizing_mode": "stretch_width"}
-        picker = pn.widgets.ColorPicker(
-            name=f"{label} ✎" if edited else label, value=colour, margin=(0, 6, 4, 0), css_classes=["kabal-style-curve"], **size,
-        )  # fmt: skip
-        picker.description = tooltip
-        picker.curve_key = key
-        picker.param.watch(lambda e, k=key: self._curve_changed(k, e.new), "value")
-        return picker
-
     def _build_curve_rows(self) -> None:
         entry = self._entry()
         if entry is None or entry.pane.object is None:
-            self.curve_rows.objects = []
+            self.table.set_model(st.TableModel([]))
+            self.curve_rows.visible = False
             self.gradient_box.visible = False
-            self.curves_reset.disabled = True
+            self.curves_reset.visible = False
             self.lines_box.visible = False
-            self.curves_note.object = "<div style='font-size:12px; color:#64748b;'>No plot with curves is shown in this view.</div>"
+            self.curves_note.object = "<div style='font-size:12px; color:#5b5e64;'>No plot with curves is shown in this view.</div>"
             return
         fig = self._figure(entry)
         look = entry.pane.look()
-        overrides = dict(look.colors)
         by_cycle = app_style.is_cycle_colored(fig)
         self.gradient_box.visible = by_cycle
         if by_cycle:
             self._show_gradient(look)
             self.customise_btn.name = ("▾ " if self._customise_open else "▸ ") + "Customise individual curves…"
-        shown = app_style.curve_colors_shown(app_style.styled_copy(fig, app_style.active_style(), None, look))
         entries = app_style.curve_entries(fig)
-        rows: list[Any] = []
-        listed = 0
-        if not by_cycle or self._customise_open:
-            groups: dict[str, list[app_style.CurveEntry]] = {}
-            for e in entries:
-                groups.setdefault(e.group or "", []).append(e)
-            for e in groups.get("", []):  # curves of their own
-                if listed >= MAX_CURVE_ROWS:
-                    break
-                tip = f"{e.label} (key {e.key})" if e.label != e.key else e.key
-                rows.append(self._picker(e.key, e.label, overrides.get(e.key) or shown.get(e.key) or "#000000", e.key in overrides, tip))
-                listed += 1
-            for gkey, members in groups.items():
-                if not gkey or listed >= MAX_CURVE_ROWS:
-                    continue
-                head = members[0].group_label or gkey
-                # the experiment's own colour (its curves are shades of it), then one picker per current
-                base = overrides.get(gkey) or next((shown.get(m.key) for m in members if shown.get(m.key)), "#000000")
-                rows.append(pn.Row(
-                    pn.pane.HTML(
-                        f"<div class='kabal-style-curve-group' title='{html.escape(gkey, quote=True)}' style='font-size:12px; font-weight:600; "
-                        f"color:#1c1d1f; padding-top:4px;'>{html.escape(head)} →</div>", margin=0, sizing_mode="stretch_width",
-                    ),
-                    self._picker(gkey, "all", base, gkey in overrides, f"{head}: the colour its currents are shades of (key {gkey})", width=70),
-                    margin=(4, 0, 0, 0), sizing_mode="stretch_width", styles={"align-items": "flex-end"},
-                ))  # fmt: skip
-                pickers = [
-                    self._picker(m.key, m.label, overrides.get(m.key) or shown.get(m.key) or "#000000", m.key in overrides, f"{head} → {m.label} (key {m.key})", width=92)
-                    for m in members[: max(1, MAX_CURVE_ROWS - listed)]
-                ]
-                listed += len(pickers)
-                rows.append(pn.FlexBox(*pickers, flex_wrap="wrap", margin=(0, 0, 2, 10), sizing_mode="stretch_width", css_classes=["kabal-style-curve-currents"]))
-        self.curve_rows.objects = rows
-        self.curves_reset.disabled = not (overrides or look.gradient)
+        listed = bool(entries) and (not by_cycle or self._customise_open)
+        self.table.set_model(st.build_model(fig, look, entries, app_style.active_style()) if listed else st.TableModel([]))
+        self.curve_rows.visible = listed
+        self.curves_reset.visible = not listed and bool(entries)
+        self.curves_reset.disabled = look.is_empty()
         where = "kept for this session and saved with the plot when you ☆ it" if self.group != "dashboard" else "saved in this panel"
-        more = f" Only the first {MAX_CURVE_ROWS} of {len(entries)} curves are listed." if len(entries) > MAX_CURVE_ROWS and rows else ""
         spread = " The cycles shown are spread evenly along the gradient; a single curve set below wins." if by_cycle else ""
         self.curves_note.object = (
-            f"<div style='font-size:12px; color:#64748b;'>{'No curves.' if not entries else f'Colours are {where}.'}{spread}{more}</div>"
+            f"<div style='font-size:12px; color:#5b5e64;'>{'No curves.' if not entries else f'Changes are {where}.'}{spread}</div>"
         )
         self._fill_line_targets(entries)
+
+    def _row_style_changed(self, key: str, line: str, marker: str) -> None:
+        """A row's Line / Marker: the curve's own style (its other fields, e.g. a width, are kept)."""
+        entry = self._entry()
+        if entry is None:
+            return
+        styles = {k: dict(v) for k, v in entry.pane.look().styles.items()}
+        style = st.merged_style(styles.get(key), line, marker)
+        if style:
+            styles[key] = style
+        else:
+            styles.pop(key, None)
+        self._write_look(rebuild=False, styles=styles)
+        self._show_line_style()
+
+    def _shade_changed(self, on: bool) -> None:
+        entry = self._entry()
+        if entry is not None:
+            self._write_look(rebuild=False, styles=st.with_shade(entry.pane.look().styles, on))
+
+    def _reset_plot(self) -> None:
+        """Reset this plot: colours, gradient, lines and markers back to the plot's own (its axis ranges stay)."""
+        self._write_look(colors={}, gradient={}, styles={})
 
     # ------------------------------------------------------------------------------------------------------ lines & markers
 
@@ -580,9 +571,6 @@ class StylePanel:
             return
         self._write_look(gradient={"start": self.gradient_start.value, "end": self.gradient_end.value})
 
-    def _reset_colours(self) -> None:
-        self._write_look(colors={}, gradient={})
-
     def _curve_changed(self, key: str, colour: str) -> None:
         entry = self._entry()
         if entry is None or self._syncing:
@@ -592,7 +580,8 @@ class StylePanel:
             self._say(f"'{colour}' is not a colour.", "error")
             return
         colors = {**self._current_overrides(entry), key: parsed}
-        self._guard(lambda: self._write_colors(colors, rebuild=False))
+        # an experiment's colour re-shades its series: the list is rebuilt so their swatches follow
+        self._guard(lambda: self._write_colors(colors, rebuild=key in self.table.swatches))
 
     def _write_colors(self, colors: dict[str, str], rebuild: bool = True) -> None:
         self._write_look(rebuild=rebuild, colors=colors)
@@ -611,4 +600,5 @@ class StylePanel:
             app_style.set_view_look(self.group, entry.key, look)
         if rebuild:
             self._build_curve_rows()
-        self.curves_reset.disabled = not (look.colors or look.gradient)
+        self.curves_reset.disabled = look.is_empty()
+        self.table.reset.disabled = look.is_empty()

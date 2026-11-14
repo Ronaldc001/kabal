@@ -142,16 +142,17 @@ def test_visual_grouped_curve_colours_and_the_line_editor(page: Page, server: st
     plot_select.wait_for(state="visible", timeout=10000)
     plot_select.select_option(label="Voltage profile")  # the curve list of the Compare profile (the first listed plot may differ)
     visual_wait.idle(page)
-    page.locator(".kabal-style-curve-group").first.wait_for(state="attached", timeout=15000)
-    page.locator(".kabal-style-curve-group").first.scroll_into_view_if_needed()
+    group_sel = ".kabal-drawer-sheet-style .kabal-series-group"  # review 2026-11-15: the one series table
+    page.locator(group_sel).first.wait_for(state="attached", timeout=15000)
+    page.locator(group_sel).first.scroll_into_view_if_needed()
     page.mouse.move(SIZE[0] - 400, SIZE[1] - 5)
     page.wait_for_timeout(400)
     page.screenshot(path=str(ARTIFACTS / "review2_grouped_colours.png"))
-    heads = [" ".join(t.split()) for t in page.locator(".kabal-style-curve-group").all_text_contents()]
-    pickers = [" ".join(t.split()) for t in page.locator(".kabal-style-curve-currents .kabal-style-curve label").all_text_contents()]
+    heads = [" ".join(t.split()) for t in page.locator(group_sel).all_text_contents()]
+    pickers = [" ".join(t.split()) for t in page.locator(".kabal-drawer-sheet-style .kabal-series-row .kabal-series-label").all_text_contents()]
     legend = _first_plot(page, ".kabal-one-plot")["groups"]
     _log(f"grouped colours: heads {heads}; current pickers {pickers}; legend groups {legend}")
-    assert heads == ["B21 · ZQ6 →", "B22 · XCL08 →"], heads
+    assert heads == ["B21 · ZQ6", "B22 · XCL08"], heads
     assert len(pickers) == 6 and not any("EXP-" in p for p in pickers + heads), pickers
     assert legend == ["B21 · ZQ6", "B22 · XCL08"], legend
 

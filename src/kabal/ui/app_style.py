@@ -410,17 +410,46 @@ class CurveEntry:
     group_label: str = ""  #: the group's display name
 
 
-def _display_label(trace: Any, key: str) -> str:
-    """The name of a curve as the user knows it: its legend name, else the display name of its hover data, else its key."""
-    name = str(getattr(trace, "name", "") or "").strip()
-    if name and not name.startswith("__"):
-        return name
+_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_TAG_RE = re.compile(r"<[^>]*>")
+
+
+def plain_text(text: Any) -> str:
+    """``text`` without Plotly / HTML markup (review of 2026-11-15: a label never shows ``<br>``). A line break that
+    ``plot_style.format_plot_legend_name`` put after a separator (``_``, ``-``, ``·``) is joined without a space, any other with one;
+    tags are dropped and entities decoded."""
+    import html as _html
+
+    s = str(text or "")
+    parts = _BREAK_RE.split(s)
+    out = parts[0]
+    for part in parts[1:]:
+        out += ("" if out.rstrip().endswith(("_", "-", "·", "/")) or not out.strip() else " ") + part.lstrip()
+    return " ".join(_html.unescape(_TAG_RE.sub("", out)).split())
+
+
+def _hover_name(trace: Any) -> str:
     data = getattr(trace, "customdata", None)
     try:
-        if data is not None and len(data) and len(data[0]) >= 3 and str(data[0][0]).strip():
-            return f"{str(data[0][0]).strip()} · {key}" if key.startswith("Cycle ") else str(data[0][0]).strip()
+        if data is not None and len(data) and len(data[0]) >= 3:
+            return plain_text(data[0][0])
     except (TypeError, ValueError, IndexError):
         pass
+    return ""
+
+
+def _display_label(trace: Any, key: str) -> str:
+    """The name of a curve as the user knows it, as plain text: its legend name (the full name of its hover data when the legend
+    name was wrapped or cut), else the display name of its hover data, else its key."""
+    raw = str(getattr(trace, "name", "") or "").strip()
+    hover = _hover_name(trace)
+    if raw and not raw.startswith("__"):
+        name = plain_text(raw)
+        if hover and ("<br" in raw.lower() or name.endswith("…")) and hover.startswith(name.rstrip("…").split(" ")[0]):
+            return hover  # the legend wrapped or cut the name: the hover holds it in full
+        return name
+    if hover:
+        return f"{hover} · {key}" if key.startswith("Cycle ") else hover
     return key
 
 
@@ -434,7 +463,9 @@ def curve_entries(fig: go.Figure) -> list[CurveEntry]:
             continue
         meta = _meta(trace)
         if meta.get("kabal_key") == key:
-            entry = CurveEntry(key, str(meta.get("kabal_label") or key), str(meta.get("kabal_group") or ""), str(meta.get("kabal_group_label") or ""))
+            entry = CurveEntry(
+                key, plain_text(meta.get("kabal_label") or key), str(meta.get("kabal_group") or ""), plain_text(meta.get("kabal_group_label") or ""),
+            )  # fmt: skip
         elif key.startswith("Cycle "):
             entry = CurveEntry(key, key)
         else:
@@ -450,6 +481,50 @@ def curve_entries(fig: go.Figure) -> list[CurveEntry]:
         if g not in order:
             order.append(g)
     return sorted(entries, key=lambda e: (order.index(e.group or e.key), 0 if not e.group else 1))
+
+
+def series_base_colors(fig: go.Figure, style: AppStyle | None = None, look: PlotLook | None = None) -> dict[str, str]:
+    """``{curve key: colour}`` as the curve list shows it: the colour of each curve with the style and look applied, but for a
+    cycle-shaded Compare series its **base** colour, never the shade of its first (lightest) cycle (review of 2026-11-15: the
+    currents of one experiment showed one pale colour). A group key (Compare's experiment) gets the colour its currents are shades of."""
+    look = look or PlotLook()
+    flat = look.replace(styles=pl_with_shade_off(look.styles))
+    styled = styled_copy(fig, style or _active, None, flat)
+    out = curve_colors_shown(styled)
+    style = style or _active
+    mapping = _color_map(style)
+    exp_ids = list(style.experiment_colors) if style.uses_experiment_colors else []
+    palette = style.template.palette.categorical
+    colors = look.colors
+    for trace in fig.data:
+        meta = _meta(trace)
+        group = trace_group(trace)
+        if not group or group in out:
+            continue
+        if group in colors:
+            out[group] = colors[group]
+            continue
+        target = None
+        if exp_ids:
+            eid = cc.experiment_of_group(group, exp_ids)
+            if eid is not None:
+                target = palette[style.experiment_colors[eid] % len(palette)]
+        base = meta.get("kabal_base")
+        if target is None and isinstance(base, str):
+            target = mapping.get(base.lower(), base)
+        if target is None:  # one series per experiment (Colour by Experiment): the experiment's colour is that series'
+            target = out.get(trace_key(trace))
+        parsed = ft.parse_color(target) if isinstance(target, str) else None
+        if parsed:
+            out[group] = parsed
+    return out
+
+
+def pl_with_shade_off(styles: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """``styles`` with "Shade cycles" off for the whole plot (every cycle in its series' base colour); the rest kept."""
+    out = {k: dict(v) for k, v in styles.items()}
+    out[pl.ALL_CURVES] = {**out.get(pl.ALL_CURVES, {}), pl.SHADE_CYCLES: False}
+    return out
 
 
 def curve_colors_shown(fig: go.Figure) -> dict[str, str]:

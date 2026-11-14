@@ -152,14 +152,17 @@ def test_a_dashboard_panel_draws_with_its_stored_colours_and_the_style_panel_cha
     sp.open()
     sp._toggle_curves()
     assert [p.key for p in sp._plots] == [pid]
-    assert sp.gradient_box.visible and sp.curve_rows.objects == []  # coloured by cycle: the gradient first, single curves on demand
+    assert sp.gradient_box.visible and not sp.curve_rows.visible and not sp.table.rows  # coloured by cycle: the gradient first
+    assert sp.curves_reset.visible  # the table is folded: its reset stays
     sp._toggle_customise()
-    assert "Cycle 1 ✎" in [r.name for r in sp.curve_rows.objects]  # a stored colour is marked
+    assert sp.curve_rows.visible and not sp.curves_reset.visible
+    row = next(r for g in sp.table.model.groups for r in g.rows if r.key == "Cycle 1")
+    assert row.edited and row.colour == "#123456"  # a stored colour is shown
     sp._curve_changed("Cycle 2", "#abcdef")
     stored = DashboardStore(app.catalog).get_panel(pid).load_spec().spec.curve_colors
     assert stored == {"Cycle 1": "#123456", "Cycle 2": "#ABCDEF"}
     assert card.plot.overrides() == stored
-    sp.curves_reset.clicks += 1
+    sp.table.reset.clicks += 1  # Reset this plot
     assert DashboardStore(app.catalog).get_panel(pid).load_spec().spec.curve_colors == {}
 
 
@@ -175,7 +178,7 @@ def test_the_style_panel_lists_the_experiment_plots_and_recolours_a_curve(app: K
     assert "profile" in kinds and "capacity_ce" in kinds
     sp.plot_select.value = "profile"
     sp._toggle_customise()
-    keys = [r.curve_key for r in sp.curve_rows.objects]
+    keys = list(sp.table.rows)
     assert keys[:2] == ["Cycle 1", "Cycle 2"]
     sp._curve_changed("Cycle 2", "#FF00FF")
     assert app_style.view_curve_colors("experiment", "profile") == {"Cycle 2": "#FF00FF"}
@@ -326,7 +329,7 @@ def test_compare_curve_list_is_grouped_by_experiment_then_current_with_display_n
     pickers = [w for w in sp.curve_rows.select(pn.widgets.ColorPicker)]
     names = [p.name for p in pickers]
     assert pickers and not any("EXP-" in n for n in names), names
-    heads = [h.object for h in sp.curve_rows.select(pn.pane.HTML) if "kabal-style-curve-group" in str(h.object)]
+    heads = [h.object for h in sp.curve_rows.select(pn.pane.HTML) if "kabal-series-group" in str(h.object)]
     entries = app_style.curve_entries(cv._one_plot_pane.object)
     groups = {e.group_label for e in entries if e.group}
     assert len(heads) == len(groups) >= 2 and all("EXP-" not in h.split(">", 1)[1] for h in heads)
