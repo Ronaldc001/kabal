@@ -163,3 +163,15 @@ records removed but source files untouched.
   Library box, its dialog lists 2 experiments, Cancel deletes nothing, turning it off shows the trash buttons again.
   Screenshots `test-artifacts/10f_trash_hover.png`, `10f_delete_modal.png`, `10g_delete_mode.png`,
   `10g_delete_selected_modal.png`.
+
+### Review of 2026-11-14: Library header and selection mode (replaces the 10g "Delete mode" toggle)
+
+- Header `LIBRARY … [Select] [◀]`: two 32 px icon buttons with tooltips; the red "Delete mode" toggle is gone.
+- The row trash shows only on row hover / keyboard focus.
+- Select enters selection mode: selection ticks (accent, not red) replace the Compare ticks; a floating bar at the bottom of
+  the Library "N selected · Delete · Cancel" (red only on Delete) opens the same typed-"yes" dialog. Esc or Cancel leaves it, and
+  so does a completed delete; the Compare ticks come back unchanged. Code: `CatalogSidebar.select_mode` (was `delete_mode`).
+- Header fields aligned: search / Group by / Technique all 32 px, the same border and radius; Group by and Technique share the
+  Library width (Technique used to run 6 px past it at 1280 px). The dialog is a 520 px centered card.
+- Tests: `test_library_delete_mode.py` (rewritten), `test_visual_library_delete.py` (rewritten; screenshots
+  `10g_library_header.png`, `10f_trash_hover.png`, `10f_delete_modal.png`, `10g_selection_bar.png`, `10g_delete_selected_modal.png`).

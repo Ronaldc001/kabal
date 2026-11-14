@@ -1,4 +1,4 @@
-"""Phase 10f / 10g: delete one experiment from its Library row, Delete mode, and the typed-"yes" confirmation of every delete."""
+"""Phase 10f / 10g: delete one experiment from its Library row, selection mode, and the typed-"yes" confirmation of every delete."""
 
 from __future__ import annotations
 

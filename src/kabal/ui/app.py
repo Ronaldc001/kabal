@@ -240,7 +240,7 @@ class KabalApp:
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
-        self.sidebar.on_delete_experiments_requested = self._confirm_delete_experiments  # Delete mode (Phase 10g)
+        self.sidebar.on_delete_experiments_requested = self._confirm_delete_experiments  # the selection bar (Phase 10g)
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
         self.sidebar.on_xrd_scan_selected = self._open_xrd_scan
@@ -2195,7 +2195,7 @@ class KabalApp:
         self._confirm_delete_experiments([experiment_id])
 
     def _confirm_delete_experiments(self, experiment_ids: list[str]) -> None:
-        """Confirm and delete one or more experiments (the trash icon, the editor, Delete mode's "Delete selected (N)")."""
+        """Confirm and delete one or more experiments (the trash icon, the editor, the Library selection bar's Delete)."""
         if not self.catalog:
             return
         ids = [e for e in dict.fromkeys(experiment_ids) if self.catalog.get_experiment(e)]
@@ -2224,6 +2224,7 @@ class KabalApp:
     def _after_experiments_deleted(self, experiment_ids: list[str]) -> None:
         """The deleted experiments leave every view: the open experiment, the Library and the Compare selection (silently)."""
         gone = set(experiment_ids)
+        self.sidebar.set_select_mode(False)  # a delete from the selection bar ends selection mode (the Compare ticks come back)
         if self.sidebar.active_experiment_id in gone or self.experiment_view.active_experiment_id in gone:
             self.sidebar.set_active_experiment(None)
             self.properties_sidebar.set_active_experiment(None)

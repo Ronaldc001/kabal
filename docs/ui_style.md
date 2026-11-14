@@ -145,3 +145,17 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   ✓ Confirm stays outlined); it confirms
   every amber field as shown and redraws once.
 * The page-level CSS does not reach inside Panel's shadow roots: form styles are attached per component (`metadata_editor.polish_form`).
+
+## Library header and selection (review of 2026-11-14)
+
+* The header is one 32 px line: `LIBRARY` (13 px, 600, uppercase, muted) on the left, then **icon buttons of one size** on the right:
+  Select (Lucide "square-check") and collapse (chevron). 32 × 32, 18 px icons, no frame at rest, a hairline and a tint on hover,
+  an accent ring on keyboard focus, a tooltip each. No permanent red button.
+* Search, Group by and Technique are 32 px boxes with the same border (`#c9ccd1`) and radius (6 px); the labels are 12 px muted, above the box.
+  Group by and Technique share the Library width (never wider than it). Filters is a box of the same height, border and radius.
+* A row's trash icon appears only on row hover or keyboard focus (it stays in the tab order).
+* **Selection mode** (Select): selection ticks replace the Compare ticks and a floating bar slides up at the bottom of the Library:
+  "N selected · Delete · Cancel". **Red only on Delete** (red text and outline; grey while nothing is selected). Esc or Cancel leaves it;
+  a delete ends it. The Compare ticks come back unchanged.
+* The typed-"yes" confirmation is a small centered card (at most 520 px): a trash icon in a pale red circle, the title (18 px, 700),
+  the list, the red "cannot be undone" box, the 32 px "yes" box, then Cancel (outline) and the filled red Delete (40 px, size L), right-aligned.

@@ -18,7 +18,7 @@ Per PRD Section 11.1 and UX redesign:
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, ClassVar
 
 import panel as pn
 import param
@@ -48,18 +48,138 @@ LIBRARY_WIDTH_STYLES = {
     "flex": "0 0 auto",
 }
 
-#: the Delete mode toggle: red outline, filled red while on (the Compare ticks are blue)
-DELETE_MODE_TOGGLE_CSS = """
-.bk-btn { font-size: 12px !important; padding: 2px 8px !important; border-color: #fca5a5 !important; color: #b91c1c !important;
-          background: #ffffff !important; }
-.bk-btn:hover { background: #fef2f2 !important; }
-.bk-btn.bk-active { background: #dc2626 !important; border-color: #dc2626 !important; color: #ffffff !important; }
+#: Lucide icons (ISC licence) drawn in ``currentColor``: the header's Select and collapse / expand buttons
+SELECT_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/>'
+    '<path d="m9 12 2 2 4-4"/></svg>'
+)
+COLLAPSE_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>'
+)
+EXPAND_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>'
+)
+
+#: the header's icon buttons (Select, collapse / expand): 32 x 32, no frame at rest, a hairline and a tint on hover, an accent
+#: ring on keyboard focus; ``kabal-on`` (Select while selection mode is on) is a pale accent fill with an accent icon
+HEADER_ICON_BTN_CSS = """
+:host { width: 32px !important; height: 32px !important; }
+.bk-btn {
+    width: 32px !important; height: 32px !important; min-height: 32px !important; padding: 0 !important; margin: 0 !important;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    background: transparent !important; border: 1px solid transparent !important; border-radius: 6px !important;
+    box-shadow: none !important; color: #5b5e64 !important; cursor: pointer !important;
+}
+.bk-btn:hover { background: #f1f0ed !important; border-color: #e3e1dc !important; color: #1c1d1f !important; }
+.bk-btn:focus-visible { outline: 2px solid #1f3a5f !important; outline-offset: 1px !important; }
+.bk-btn svg { display: block; }
+:host(.kabal-on) .bk-btn { background: #e8edf3 !important; border-color: #c3d0df !important; color: #1f3a5f !important; }
 """
 
-#: the red delete tick of Delete mode
-DELETE_CHECKBOX_CSS = """
-input[type="checkbox"] { accent-color: #dc2626; outline: 1px solid #fca5a5; }
+#: an experiment row: its trash icon shows only while the pointer is on the row or the keyboard focus is in it (it stays in the tab
+#: order, so Tab reaches it and makes it visible); touch screens, which have no hover, always show it
+ROW_HOVER_CSS = """
+.kabal-delete-exp-btn { opacity: 0; transition: opacity 120ms ease-out; }
+:host(:hover) .kabal-delete-exp-btn, :host(:focus-within) .kabal-delete-exp-btn, .kabal-delete-exp-btn:focus-within { opacity: 1; }
+@media (hover: none) { .kabal-delete-exp-btn { opacity: 1; } }
 """
+
+#: the floating action bar of selection mode slides up from the bottom of the Library (the bar is a child of the Library column,
+#: so its animation is declared in that column's stylesheet)
+LIBRARY_PANEL_CSS = """
+@keyframes kabal-bar-in { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+.kabal-selection-bar { animation: kabal-bar-in 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .kabal-selection-bar { animation: none; } }
+"""
+
+#: the bar's buttons: Delete is the only red thing (red text, a pale red fill on hover; grey while nothing is selected), Cancel is quiet
+SELECTION_DELETE_CSS = """
+.bk-btn { height: 32px !important; padding: 0 14px !important; font-size: 14px !important; font-weight: 600 !important;
+          background: #ffffff !important; color: #b91c1c !important; border: 1px solid #fca5a5 !important; border-radius: 6px !important;
+          box-shadow: none !important; }
+.bk-btn:hover:not(:disabled) { background: #fef2f2 !important; border-color: #f87171 !important; }
+.bk-btn:focus-visible { outline: 2px solid #b91c1c !important; outline-offset: 1px !important; }
+.bk-btn:disabled { color: #9ca3af !important; border-color: #e3e1dc !important; background: #ffffff !important; cursor: default !important;
+                   opacity: 1 !important; }
+"""
+SELECTION_CANCEL_CSS = """
+.bk-btn { height: 32px !important; padding: 0 12px !important; font-size: 14px !important; font-weight: 500 !important;
+          background: transparent !important; color: #5b5e64 !important; border: 1px solid transparent !important; border-radius: 6px !important;
+          box-shadow: none !important; }
+.bk-btn:hover { background: #f1f0ed !important; color: #1c1d1f !important; }
+.bk-btn:focus-visible { outline: 2px solid #1f3a5f !important; outline-offset: 1px !important; }
+"""
+
+#: the Library's labelled fields (Group by, Technique): a 12 px muted label above a 32 px box, the same border and radius for both
+LIBRARY_FIELD_CSS = """
+:host { min-width: 0 !important; }
+.bk-input-group > label, label.bk-input-label {
+    font-size: 12px !important; font-weight: 500 !important; color: #5b5e64 !important; line-height: 16px !important; margin: 0 0 4px 0 !important;
+}
+select.bk-input {
+    height: 32px !important; min-height: 32px !important; font-size: 14px !important; border: 1px solid #c9ccd1 !important;
+    border-radius: 6px !important; background-color: #ffffff !important; padding: 0 24px 0 10px !important; box-sizing: border-box !important;
+}
+.choices { margin-bottom: 0 !important; }
+.choices__inner {
+    min-height: 32px !important; padding: 2px 6px !important; font-size: 14px !important; border: 1px solid #c9ccd1 !important;
+    border-radius: 6px !important; background: #ffffff !important; box-sizing: border-box !important;
+}
+.choices__input { font-size: 14px !important; background: transparent !important; margin: 0 !important; padding: 3px 4px !important; }
+.choices__list--multiple .choices__item {
+    font-size: 12px !important; padding: 1px 6px !important; margin: 2px 4px 2px 0 !important; border-radius: 4px !important;
+    background: #1f3a5f !important; border-color: #1f3a5f !important;
+}
+"""
+
+#: the search box: the 32 px height, border and radius of the fields under it
+SEARCH_INPUT_CSS = """
+:host { height: 32px !important; }
+.bk-input-group { height: 32px !important; }
+input.bk-input { height: 32px !important; min-height: 32px !important; box-sizing: border-box !important; font-size: 14px !important;
+    padding: 0 10px !important; border: 1px solid #c9ccd1 !important; border-radius: 6px !important; background: #ffffff !important; }
+input.bk-input:focus { border-color: #1f3a5f !important; outline: none !important; box-shadow: 0 0 0 3px rgba(31, 58, 95, 0.12) !important; }
+"""
+
+#: Filters: a collapsible box of the same height, border and radius as the fields above it
+FILTERS_CARD_CSS = """
+:host { border: 1px solid #e3e1dc !important; border-radius: 6px !important; box-shadow: none !important; background: #ffffff !important; }
+.card-header { min-height: 32px !important; padding: 0 10px !important; background: #ffffff !important; border-radius: 6px !important;
+               display: flex !important; align-items: center !important; }
+.card-button { font-size: 12px !important; color: #5b5e64 !important; padding: 0 6px 0 0 !important; }
+.card-title, .card-title h3 { font-size: 14px !important; font-weight: 600 !important; color: #1c1d1f !important; margin: 0 !important; }
+"""
+
+
+class SelectionKeys(pn.reactive.ReactiveHTML):
+    """Invisible; while ``active`` (Library selection mode), Esc adds one to ``esc_count``. It listens in the bubble phase and ignores
+    an Esc another handler already used (an open drawer closes first) or one pressed while a dialog is open."""
+
+    active = param.Boolean(default=False)
+    esc_count = param.Integer(default=0)
+
+    _template = """<div id="kabal-selection-keys" style="display:none;"></div>"""
+
+    _scripts: ClassVar[dict[str, str]] = {
+        "render": """
+            if (state.k) document.removeEventListener('keydown', state.k);
+            state.k = (ev) => {
+                if (!data.active || ev.defaultPrevented) return;
+                if (ev.key !== 'Escape' && ev.keyCode !== 27) return;
+                const modal = document.getElementById('pn-Modal');
+                if (modal && getComputedStyle(modal).display !== 'none') return;
+                ev.preventDefault();
+                data.esc_count = data.esc_count + 1;
+            };
+            document.addEventListener('keydown', state.k);
+        """,
+        "remove": """
+            if (state.k) { document.removeEventListener('keydown', state.k); state.k = null; }
+        """,
+    }
 
 EXP_ROW_LABEL_CSS = """
 :host, .bk-btn, .bk-btn-label {
@@ -210,11 +330,12 @@ class CatalogSidebar(param.Parameterized):
     formulation_filter = param.List(default=[])
     is_collapsed = param.Boolean(default=False)
     checkboxes_visible = param.Boolean(default=False)
-    #: Delete mode (Phase 10g): red delete ticks replace the Compare ticks, which are kept as they are and come back when it ends
-    delete_mode = param.Boolean(default=False)
-    #: experiments ticked for deletion in Delete mode (cleared when Delete mode ends)
+    #: selection mode (the header's Select; Phase 10g, redesigned in the review of 2026-11-14): selection ticks replace the Compare
+    #: ticks, which are kept as they are and come back when it ends; a floating bar "N selected · Delete · Cancel" acts on them
+    select_mode = param.Boolean(default=False)
+    #: experiments ticked in selection mode (cleared when it ends)
     delete_selected_ids = param.List(default=[])
-    #: called with the experiment ids of "Delete selected (N)" (the app shows the typed-"yes" confirmation)
+    #: called with the experiment ids of the floating bar's Delete (the app shows the typed-"yes" confirmation)
     on_delete_experiments_requested = param.Parameter(default=None)
 
     on_selection_changed = param.Parameter(default=None)
@@ -247,6 +368,7 @@ class CatalogSidebar(param.Parameterized):
                 "box-sizing": "border-box",
             },
             css_classes=["kabal-data-panel"],
+            stylesheets=[LIBRARY_PANEL_CSS],
         )
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._row_trash: dict[str, pn.widgets.Button] = {}  # experiment id -> its trash button (Phase 10f)
@@ -257,6 +379,8 @@ class CatalogSidebar(param.Parameterized):
         self._updating_technique_options = False
         self._updating_composition_options = False
         self._formulations: dict[str, str] = {}
+        self.selection_keys = SelectionKeys(width=0, height=0, margin=0)
+        self.selection_keys.param.watch(lambda _e: self.set_select_mode(False), "esc_count")
         self.build_ui()
 
     def set_catalog(self, catalog: CatalogManager | None) -> None:
@@ -304,11 +428,16 @@ class CatalogSidebar(param.Parameterized):
                 "height": "100%",
             }
             expand_btn = pn.widgets.Button(
-                name="▶",
-                button_type="default",
+                name="",
+                icon=EXPAND_ICON_SVG,
+                icon_size="18px",
+                description="Expand library",
+                button_type="light",
                 width=32,
-                styles={"font-size": "0.85rem"},
-                css_classes=["kabal-library-expand-btn"],
+                height=32,
+                margin=0,
+                stylesheets=[HEADER_ICON_BTN_CSS],
+                css_classes=["kabal-library-expand-btn", "kabal-lib-icon-btn"],
             )
             expand_btn.on_click(lambda _e: self.toggle_collapsed())
 
@@ -317,7 +446,7 @@ class CatalogSidebar(param.Parameterized):
                 "font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; "
                 "margin-top: 18px; user-select: none;'>Library</div>"
             )
-            self._panel.extend([expand_btn, vertical_label])
+            self._panel.extend([expand_btn, vertical_label, self.selection_keys])
             return
 
         # A flex column of the window's height: the controls on top are fixed, the list below fills what is left and scrolls on its own
@@ -333,50 +462,61 @@ class CatalogSidebar(param.Parameterized):
             "box-sizing": "border-box",
             "display": "flex",
             "flex-direction": "column",
+            "position": "relative",  # the floating selection bar is placed against the Library
             "height": LIBRARY_HEIGHT,
             "max-height": LIBRARY_HEIGHT,
         }
 
-        # Header with Library title and collapse button
+        # Header: LIBRARY … [Select] [collapse], one line, two icon buttons of one size with tooltips
         collapse_btn = pn.widgets.Button(
-            name="◀",
-            button_type="default",
+            name="",
+            icon=COLLAPSE_ICON_SVG,
+            icon_size="18px",
+            description="Collapse library",
+            button_type="light",
             width=32,
-            styles={"font-size": "0.85rem"},
-            css_classes=["kabal-library-collapse-btn"],
+            height=32,
+            margin=0,
+            stylesheets=[HEADER_ICON_BTN_CSS],
+            css_classes=["kabal-library-collapse-btn", "kabal-lib-icon-btn"],
         )
         collapse_btn.on_click(lambda _e: self.toggle_collapsed())
 
-        self.delete_mode_toggle = pn.widgets.Toggle(
-            name="Delete mode",
-            value=self.delete_mode,
-            button_type="danger",
-            button_style="outline",
-            width=110,
-            height=30,
-            margin=(0, 6, 0, 0),
-            css_classes=["kabal-delete-mode-toggle"],
-            stylesheets=[DELETE_MODE_TOGGLE_CSS],
+        self.select_btn = pn.widgets.Button(
+            name="",
+            icon=SELECT_ICON_SVG,
+            icon_size="18px",
+            description="Select experiments to delete (Esc to cancel)",
+            button_type="light",
+            width=32,
+            height=32,
+            margin=0,
+            stylesheets=[HEADER_ICON_BTN_CSS],
+            css_classes=self._select_btn_classes(),
         )
-        self.delete_mode_toggle.param.watch(lambda e: self.set_delete_mode(bool(e.new)), "value")
+        self.select_btn.on_click(lambda _e: self.set_select_mode(not self.select_mode))
 
         header_row = pn.Row(
             pn.pane.HTML(
-                "<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74;'>Library</div>"
+                "<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74; "
+                "line-height: 32px;'>Library</div>",
+                margin=0,
             ),
-            pn.Spacer(),
-            self.delete_mode_toggle,
+            pn.layout.HSpacer(),
+            self.select_btn,
             collapse_btn,
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
-            margin=(0, 0, 10, 0),
+            styles={"align-items": "center", "gap": "8px", "height": "32px"},
+            margin=(0, 0, 8, 0),
+            css_classes=["kabal-library-header"],
         )
 
         # 1. Search Box
         self.search_input = pn.widgets.TextInput(
-            placeholder="Batch, cell, notebook ID…",
+            placeholder="Search batch, cell, notebook ID…",
             sizing_mode="stretch_width",
             css_classes=["kabal-search-input"],
+            stylesheets=[SEARCH_INPUT_CSS],
             margin=(0, 0, 8, 0),
         )
 
@@ -393,9 +533,11 @@ class CatalogSidebar(param.Parameterized):
             name="Group by",
             options=["Batch", "Cell", "Composition", "Formulation", "Date", "None"],
             value=self.group_by,
-            width=130,
-            margin=(0, 6, 10, 0),
+            sizing_mode="stretch_width",
+            margin=0,
             css_classes=["kabal-group-by-select"],
+            stylesheets=[LIBRARY_FIELD_CSS],
+            styles={"flex": "1 1 0", "min-width": "0"},
         )
 
         def on_group_by_change(event: Any) -> None:
@@ -412,9 +554,11 @@ class CatalogSidebar(param.Parameterized):
             options=[],
             value=[],
             placeholder="All",
-            width=190,
-            margin=(0, 0, 10, 0),
+            sizing_mode="stretch_width",
+            margin=0,
             css_classes=["kabal-technique-select"],
+            stylesheets=[LIBRARY_FIELD_CSS],
+            styles={"flex": "1.4 1 0", "min-width": "0"},
         )
 
         def on_technique_change(event: Any) -> None:
@@ -437,7 +581,7 @@ class CatalogSidebar(param.Parameterized):
                 "min-height": "0",
                 "overflow-y": "auto",
                 "overflow-x": "hidden",
-                "padding-bottom": "16px",
+                "padding-bottom": "72px" if self.select_mode else "16px",  # room under the last row for the floating bar
             },
         )
 
@@ -521,10 +665,11 @@ class CatalogSidebar(param.Parameterized):
             title="Filters",
             collapsed=True,
             sizing_mode="stretch_width",
-            header_background="#f8fafc",
-            header_color="#334155",
+            header_background="#ffffff",
+            header_color="#1c1d1f",
             margin=(0, 0, 8, 0),
             css_classes=["kabal-library-filters-card"],
+            stylesheets=[FILTERS_CARD_CSS],
             styles={"flex": "0 0 auto"},
         )
 
@@ -533,51 +678,70 @@ class CatalogSidebar(param.Parameterized):
             self._action_selection,
             self._library_edited,
         )
-        self.delete_selected_btn = pn.widgets.Button(
-            name="Delete selected (0)",
-            button_type="danger",
-            disabled=True,
-            height=30,
-            margin=(6, 0, 0, 0),
-            sizing_mode="stretch_width",
-            css_classes=["kabal-delete-selected-btn"],
+        # selection mode: a floating bar at the bottom of the Library, "N selected · Delete · Cancel" (red only on Delete)
+        self.selection_count = pn.pane.HTML(
+            "", margin=0, css_classes=["kabal-selection-count"], styles={"flex": "1 1 auto", "min-width": "0"}
         )
-        self.delete_selected_btn.on_click(lambda _e: self._request_delete_selected())
-        # stacked (note, then a full-width button): side by side the button ran past a narrow Library
-        self.delete_bar = pn.Column(
-            pn.pane.HTML(
-                "<span style='font-size:12px; color:#991b1b;'>Delete mode: tick the experiments to delete.</span>",
-                margin=0,
-                sizing_mode="stretch_width",
-            ),
-            self.delete_selected_btn,
-            visible=self.delete_mode,
-            sizing_mode="stretch_width",
-            margin=(0, 0, 8, 0),
-            css_classes=["kabal-delete-bar"],
+        self.selection_delete_btn = pn.widgets.Button(
+            name="Delete",
+            description="Delete the selected experiments (asks for confirmation)",
+            button_type="light",
+            disabled=True,
+            height=32,
+            margin=0,
+            stylesheets=[SELECTION_DELETE_CSS],
+            css_classes=["kabal-selection-delete"],
+        )
+        self.selection_delete_btn.on_click(lambda _e: self._request_delete_selected())
+        self.selection_cancel_btn = pn.widgets.Button(
+            name="Cancel",
+            description="Leave selection mode (Esc)",
+            button_type="light",
+            height=32,
+            margin=0,
+            stylesheets=[SELECTION_CANCEL_CSS],
+            css_classes=["kabal-selection-cancel"],
+        )
+        self.selection_cancel_btn.on_click(lambda _e: self.set_select_mode(False))
+        self.selection_bar = pn.Row(
+            self.selection_count,
+            self.selection_delete_btn,
+            self.selection_cancel_btn,
+            visible=self.select_mode,
+            margin=0,
+            css_classes=["kabal-selection-bar"],
             styles={
-                "background": "#fef2f2",
-                "border": "1px solid #fca5a5",
-                "border-left": "3px solid #dc2626",
-                "border-radius": "6px",
-                "padding": "6px 8px",
+                "position": "absolute",
+                "left": "12px",
+                "bottom": "12px",
+                "width": "calc(100% - 24px)",
+                "z-index": "20",
+                "align-items": "center",
+                "gap": "8px",
+                "padding": "8px 8px 8px 14px",
                 "box-sizing": "border-box",
+                "background": "#ffffff",
+                "border": "1px solid #e3e1dc",
+                "border-radius": "10px",
+                "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08)",
             },
         )
-        self._refresh_delete_bar()
+        self._refresh_selection_bar()
         controls = pn.Column(
             header_row,
             self.search_input,
-            pn.Row(self.group_by_select, self.technique_select, margin=0, sizing_mode="stretch_width"),
+            pn.Row(
+                self.group_by_select, self.technique_select, margin=(0, 0, 8, 0), sizing_mode="stretch_width",
+                styles={"gap": "8px", "align-items": "flex-start"}, css_classes=["kabal-library-fields"],
+            ),
             filters_card,
             self.action_bar.panel,
-            self.delete_bar,
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["kabal-library-controls"],
             styles={"flex": "0 0 auto"},
         )
-        self._panel.extend([controls, self.tree_container])
+        self._panel.extend([controls, self.tree_container, self.selection_bar, self.selection_keys])
         self.action_bar.refresh()
         self.rebuild_tree()
 
@@ -729,31 +893,39 @@ class CatalogSidebar(param.Parameterized):
         self._refresh_action_bar()
 
     def _compare_ticks_shown(self) -> bool:
-        """The Compare ticks are on screen (Compare mode, not in Delete mode)."""
-        return self.checkboxes_visible and not self.delete_mode
+        """The Compare ticks are on screen (Compare mode, not in selection mode)."""
+        return self.checkboxes_visible and not self.select_mode
 
-    # ------------------------------------------------------------------------------------------- Delete mode (10g)
+    # ------------------------------------------------------------------------------------------- selection mode (10g)
 
-    def set_delete_mode(self, on: bool) -> None:
-        """Turn Delete mode on or off. Off clears the delete ticks; the Compare ticks were never touched and show again."""
+    def _select_btn_classes(self) -> list[str]:
+        return ["kabal-library-select-btn", "kabal-lib-icon-btn"] + (["kabal-on"] if self.select_mode else [])
+
+    def set_select_mode(self, on: bool) -> None:
+        """Enter or leave selection mode. Leaving clears the selection ticks; the Compare ticks were never touched and show again."""
         on = bool(on)
-        toggle = getattr(self, "delete_mode_toggle", None)
-        if toggle is not None and toggle.value != on:
-            toggle.value = on  # its watcher calls back here
+        if on == self.select_mode:
             return
-        if on == self.delete_mode:
+        if on and get_busy_controller().is_busy:
             return
-        self.delete_mode = on
+        self.select_mode = on
         self.delete_selected_ids = []
+        self.selection_keys.active = on
+        btn = getattr(self, "select_btn", None)
+        if btn is not None:
+            btn.css_classes = self._select_btn_classes()
         bar = getattr(self, "action_bar", None)
         if bar is not None and bar._open:
             bar._toggle(None)
+        tree = getattr(self, "tree_container", None)
+        if tree is not None:  # room under the last row, so the floating bar never covers it
+            tree.styles = {**tree.styles, "padding-bottom": "72px" if on else "16px"}
         self.rebuild_tree()
-        self._refresh_delete_bar()
+        self._refresh_selection_bar()
         self._refresh_action_bar()
 
     def toggle_delete_selection(self, exp_id: str, ticked: bool) -> None:
-        """Tick or untick an experiment for deletion (Delete mode)."""
+        """Tick or untick an experiment in selection mode."""
         curr = list(self.delete_selected_ids)
         if ticked and exp_id not in curr:
             curr.append(exp_id)
@@ -765,16 +937,18 @@ class CatalogSidebar(param.Parameterized):
         chk = self._delete_checkbox_map.get(exp_id)
         if chk is not None and chk.value != ticked:
             chk.value = ticked
-        self._refresh_delete_bar()
+        self._refresh_selection_bar()
 
-    def _refresh_delete_bar(self) -> None:
-        bar = getattr(self, "delete_bar", None)
+    def _refresh_selection_bar(self) -> None:
+        bar = getattr(self, "selection_bar", None)
         if bar is None:
             return
         n = len(self.delete_selected_ids)
-        bar.visible = self.delete_mode
-        self.delete_selected_btn.name = f"Delete selected ({n})"
-        self.delete_selected_btn.disabled = n == 0
+        bar.visible = self.select_mode and not self.is_collapsed
+        self.selection_count.object = (
+            f"<div style='font-size:14px; font-weight:600; color:#1c1d1f; white-space:nowrap; line-height:32px;'>{n} selected</div>"
+        )
+        self.selection_delete_btn.disabled = n == 0
 
     def _request_delete_selected(self) -> None:
         if get_busy_controller().is_busy or not self.delete_selected_ids:
@@ -809,7 +983,7 @@ class CatalogSidebar(param.Parameterized):
             self._update_selected_dataset_ids(notify=False)
         if dels != list(self.delete_selected_ids):
             self.delete_selected_ids = dels
-            self._refresh_delete_bar()
+            self._refresh_selection_bar()
         return changed
 
     def restore_comparison(self, exp_ids: list[str], scan_ids: list[str]) -> None:
@@ -1152,15 +1326,14 @@ class CatalogSidebar(param.Parameterized):
             value=exp_id in self.delete_selected_ids,
             width=20,
             margin=(0, 8, 0, 0),
-            visible=self.delete_mode,
-            css_classes=["kabal-delete-checkbox"],
-            stylesheets=[DELETE_CHECKBOX_CSS],
+            visible=self.select_mode,
+            css_classes=["kabal-select-checkbox"],
         )
         self._delete_checkbox_map[exp_id] = del_chk
         del_chk.param.watch(lambda e, eid=exp_id: self.toggle_delete_selection(eid, bool(e.new)), "value")
 
         trash = trash_button("Delete experiment", "kabal-delete-exp-btn")
-        trash.visible = not self.delete_mode  # Delete mode deletes through its ticks
+        trash.visible = not self.select_mode  # selection mode deletes through its ticks and the floating bar
 
         def _on_trash(_e: Any, eid=exp_id) -> None:
             if get_busy_controller().is_busy:
@@ -1241,15 +1414,16 @@ class CatalogSidebar(param.Parameterized):
         if is_active:
             row_classes.append("kabal-exp-row-active")
 
-        # the rows are rebuilt when Delete mode changes: the red tick is only in the page in Delete mode, the trash only outside it
+        # the rows are rebuilt when selection mode changes: its tick is only in the page in selection mode, the trash only outside it
         # (a hidden extra checkbox in every row would still be found by "the row's checkbox" selectors)
         row = pn.Row(
             chk,
-            *([del_chk] if self.delete_mode else []),
+            *([del_chk] if self.select_mode else []),
             content_col,
-            *([] if self.delete_mode else [trash]),
+            *([] if self.select_mode else [trash]),
             sizing_mode="stretch_width",
             css_classes=row_classes,
+            stylesheets=[ROW_HOVER_CSS],
             styles={
                 "align-items": "center",
                 "cursor": "pointer",

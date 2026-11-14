@@ -1,5 +1,6 @@
-"""Phase 10f / 10g in the running app at 1280 px: the row trash icon (grey, red on hover, tooltip), the typed-"yes" delete dialog
-and Delete mode. Claims come from the DOM; screenshots go to ``test-artifacts/10f_*.png`` / ``10g_*.png`` (git-ignored)."""
+"""Phase 10f / 10g (redesigned in the review of 2026-11-14) in the running app at 1280 px: the Library header (LIBRARY … [Select] [◀]),
+the row trash icon shown only on hover / focus, the typed-"yes" dialog as a small card, and selection mode with its floating bar.
+Claims come from the DOM; screenshots go to ``test-artifacts/10f_*.png`` / ``10g_*.png`` (git-ignored)."""
 
 from __future__ import annotations
 
@@ -45,40 +46,71 @@ def delete_server(tmp_path: Path) -> Generator[str, None, None]:
         _stop(srv)
 
 
-def _colour(page: Page, selector: str) -> str:
-    return page.locator(selector).first.evaluate("e => getComputedStyle(e).color")
-
-
 def _rows(page: Page) -> int:
     return page.locator(".kabal-lib-expanded .kabal-exp-row").count()
 
 
-def test_visual_trash_icon_dialog_and_delete_mode(page: Page, delete_server: str) -> None:
+def _box(page: Page, selector: str) -> dict:
+    box = page.locator(selector).first.bounding_box()
+    assert box is not None, selector
+    return box
+
+
+def _opacity(page: Page, selector: str) -> float:
+    return float(page.locator(selector).first.evaluate("e => getComputedStyle(e).opacity"))
+
+
+def test_visual_library_header_trash_dialog_and_selection(page: Page, delete_server: str) -> None:
     _open_app(page, delete_server, SIZE)
     ARTIFACTS.mkdir(exist_ok=True)
     assert _rows(page) == 4
-    trash = page.locator(".kabal-delete-exp-btn button")
-    assert trash.count() == 4
-    assert page.locator(".kabal-delete-exp-btn svg").count() == 4  # the inline trash-2 icon is drawn
 
-    # grey at rest, red under the mouse
-    page.mouse.move(5, 5)
-    page.wait_for_timeout(200)
-    rest = _colour(page, ".kabal-delete-exp-btn button")
+    # the header: one line, two 32 x 32 icon buttons on the same centre line, no red button
+    sel = _box(page, ".kabal-library-select-btn button")
+    col = _box(page, ".kabal-library-collapse-btn button")
+    assert round(sel["width"]) == round(col["width"]) == 32 and round(sel["height"]) == round(col["height"]) == 32, (sel, col)
+    assert abs((sel["y"] + sel["height"] / 2) - (col["y"] + col["height"] / 2)) < 1.0
+    assert col["x"] > sel["x"]
+    assert page.locator(".kabal-delete-mode-toggle").count() == 0
+    # the fields under it: Group by and Technique inside the Library, same height boxes
+    lib = _box(page, ".kabal-lib-expanded")
+    tech = _box(page, ".kabal-technique-select")
+    assert tech["x"] + tech["width"] <= lib["x"] + lib["width"] + 0.5, (tech, lib)
+    gb_h = page.locator(".kabal-group-by-select select").first.bounding_box()["height"]
+    search_h = page.locator(".kabal-search-input input").first.bounding_box()["height"]
+    assert round(gb_h) == 32 and round(search_h) == 32, (gb_h, search_h)
+    page.mouse.move(700, 400)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(ARTIFACTS / "10g_library_header.png"), clip={"x": 0, "y": 0, "width": 420, "height": 420})
+
+    # the row trash: hidden at rest, shown on row hover, with its tooltip on its own hover
+    assert page.locator(".kabal-delete-exp-btn svg").count() == 4
+    assert _opacity(page, ".kabal-delete-exp-btn") == 0.0
+    page.locator(".kabal-lib-expanded .kabal-exp-row").first.hover()
+    page.wait_for_timeout(400)
+    assert _opacity(page, ".kabal-delete-exp-btn") == 1.0
+    trash = page.locator(".kabal-delete-exp-btn button")
     trash.first.hover()
     page.wait_for_timeout(1000)
-    hover = _colour(page, ".kabal-delete-exp-btn button")
-    assert rest == "rgb(138, 141, 147)", rest
+    hover = trash.first.evaluate("e => getComputedStyle(e).color")
     assert hover == "rgb(220, 38, 38)", hover
     tooltip = page.get_by_text("Delete experiment", exact=True)
-    page.screenshot(path=str(ARTIFACTS / "10f_trash_hover.png"), clip={"x": 0, "y": 0, "width": 520, "height": 520})
     assert tooltip.count() >= 1 and tooltip.first.is_visible()
+    page.screenshot(path=str(ARTIFACTS / "10f_trash_hover.png"), clip={"x": 0, "y": 0, "width": 520, "height": 520})
+    # keyboard: focusing the trash shows it
+    page.mouse.move(900, 600)
+    page.wait_for_timeout(300)
+    trash.nth(1).focus()
+    page.wait_for_timeout(300)
+    assert float(page.locator(".kabal-delete-exp-btn").nth(1).evaluate("e => getComputedStyle(e).opacity")) == 1.0
 
-    # the dialog: Delete disabled until "yes"
+    # the dialog: a small card, Delete disabled until "yes"
     trash.first.click()
     visual_wait.idle(page, start_timeout_ms=300)
     dialog = page.locator(".kabal-delete-dialog").first
     dialog.wait_for(state="visible", timeout=5000)
+    card = page.locator(".pn-modal-content").first.bounding_box()
+    assert card and card["width"] <= 522, card
     go = page.locator(".kabal-delete-go button").first
     assert go.is_disabled()
     for words in ("1 experiment", "B24 · ZQ1", "cannot be undone", "the original raw files on disk are NOT deleted"):
@@ -93,31 +125,37 @@ def test_visual_trash_icon_dialog_and_delete_mode(page: Page, delete_server: str
     go.click()
     visual_wait.idle(page, start_timeout_ms=300)
     expect(page.locator(".kabal-lib-expanded .kabal-exp-row")).to_have_count(3, timeout=10000)
-    assert _rows(page) == 3
 
-    # Delete mode: red ticks, a red bar, the Compare ticks are not shown
-    page.locator(".kabal-delete-mode-toggle button").first.click()
+    # selection mode: Select -> ticks, the floating bar at the bottom of the Library; Compare ticks and trash buttons gone
+    page.locator(".kabal-library-select-btn button").first.click()
     visual_wait.idle(page, start_timeout_ms=300)
-    bar = page.locator(".kabal-delete-bar").first
+    bar = page.locator(".kabal-selection-bar").first
     bar.wait_for(state="visible", timeout=5000)
-    ticks = page.locator(".kabal-delete-checkbox input")
+    ticks = page.locator(".kabal-select-checkbox input")
     assert ticks.count() == 3 and ticks.first.is_visible()
     assert page.locator(".kabal-exp-checkbox input:visible").count() == 0
-    assert page.locator(".kabal-delete-exp-btn button:visible").count() == 0
+    assert page.locator(".kabal-delete-exp-btn").count() == 0
+    expect(bar).to_contain_text("0 selected")
+    assert page.locator(".kabal-selection-delete button").first.is_disabled()
     ticks.nth(0).check()
     ticks.nth(2).check()
     visual_wait.idle(page, start_timeout_ms=300)
-    selected = page.locator(".kabal-delete-selected-btn button").first
-    expect(selected).to_have_text("Delete selected (2)", timeout=5000)
-    expect(selected).to_be_enabled()
-    lib = page.locator(".kabal-lib-expanded").first.bounding_box()
-    btn = selected.bounding_box()
-    assert lib and btn and btn["x"] >= lib["x"] and btn["x"] + btn["width"] <= lib["x"] + lib["width"] + 0.5, (btn, lib)
-    toggle_bg = page.locator(".kabal-delete-mode-toggle button").first.evaluate("e => getComputedStyle(e).backgroundColor")
-    assert toggle_bg == "rgb(220, 38, 38)", toggle_bg
-    page.screenshot(path=str(ARTIFACTS / "10g_delete_mode.png"), clip={"x": 0, "y": 0, "width": 640, "height": 520})
+    expect(bar).to_contain_text("2 selected")
+    delete = page.locator(".kabal-selection-delete button").first
+    expect(delete).to_be_enabled()
+    lib = _box(page, ".kabal-lib-expanded")
+    b = bar.bounding_box()
+    assert b and b["x"] >= lib["x"] and b["x"] + b["width"] <= lib["x"] + lib["width"] + 0.5, (b, lib)
+    assert lib["y"] + lib["height"] - (b["y"] + b["height"]) < 24, (b, lib)  # at the bottom of the Library
+    assert delete.evaluate("e => getComputedStyle(e).color") == "rgb(185, 28, 28)"  # red only on Delete
+    assert page.locator(".kabal-selection-cancel button").first.evaluate("e => getComputedStyle(e).color") != "rgb(185, 28, 28)"
+    sel_btn = page.locator(".kabal-library-select-btn").first
+    assert "kabal-on" in (sel_btn.get_attribute("class") or "")
+    page.mouse.move(900, 600)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(ARTIFACTS / "10g_selection_bar.png"), clip={"x": 0, "y": 0, "width": 640, "height": 720})
 
-    page.locator(".kabal-delete-selected-btn button").first.click()
+    delete.click()
     visual_wait.idle(page, start_timeout_ms=300)
     page.locator(".kabal-delete-dialog").first.wait_for(state="visible", timeout=5000)
     assert page.locator(".kabal-delete-dialog").first.get_by_text("2 experiments").first.is_visible()
@@ -125,8 +163,19 @@ def test_visual_trash_icon_dialog_and_delete_mode(page: Page, delete_server: str
     page.locator(".kabal-delete-cancel button").first.click()
     visual_wait.idle(page, start_timeout_ms=300)
     assert _rows(page) == 3  # Cancel deleted nothing
+    expect(bar).to_be_visible()
 
-    page.locator(".kabal-delete-mode-toggle button").first.click()
+    # Esc leaves selection mode; the trash buttons come back
+    page.mouse.click(700, 400)
+    page.keyboard.press("Escape")
     visual_wait.idle(page, start_timeout_ms=300)
     bar.wait_for(state="hidden", timeout=5000)
-    assert page.locator(".kabal-delete-exp-btn button:visible").count() == 3
+    assert page.locator(".kabal-delete-exp-btn").count() == 3
+
+    # and Cancel does too
+    page.locator(".kabal-library-select-btn button").first.click()
+    visual_wait.idle(page, start_timeout_ms=300)
+    page.locator(".kabal-selection-bar").first.wait_for(state="visible", timeout=5000)
+    page.locator(".kabal-selection-cancel button").first.click()
+    visual_wait.idle(page, start_timeout_ms=300)
+    page.locator(".kabal-selection-bar").first.wait_for(state="hidden", timeout=5000)

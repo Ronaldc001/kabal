@@ -340,6 +340,16 @@ input[type="search"],
   font-size: 15px !important;
   color: var(--kabal-text-primary) !important;
 }
+/* The Library search box: the 32 px control height, border and radius of the fields under it (Group by, Technique) */
+.kabal-search-input input {
+  background: #ffffff !important;
+  border-color: #c9ccd1 !important;
+  border-radius: 6px !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+  font-size: 14px !important;
+  box-sizing: border-box !important;
+}
 input[type="search"]:focus,
 .kabal-search-input input:focus {
   border-color: var(--kabal-accent) !important;
@@ -1061,3 +1071,23 @@ body.kabal-busy-cancellable .kabal-busy-cancel {
 }
 
 
+
+/* A confirmation dialog (the typed-"yes" delete, review of 2026-11-14) is a small centered card instead of the large modal surface:
+   ``body.kabal-modal-compact`` is set by the dialog's CompactModal while it is on the page. */
+body.kabal-modal-compact div#pn-Modal > .pn-modal-content {
+  width: min(520px, 92vw) !important;
+  height: auto !important;
+  max-height: 85vh !important;
+  margin: 12vh auto 0 auto !important;
+  overflow-y: auto !important;
+  background: #ffffff !important;
+  border: 1px solid #e3e1dc !important;
+  border-radius: 12px !important;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.28) !important;
+}
+body.kabal-modal-compact .pn-modal-content > .bk-root,
+body.kabal-modal-compact .pn-modal-content .bk-panel-models-layout-Column {
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+}
