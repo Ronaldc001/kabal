@@ -1284,7 +1284,8 @@ class CompareView:
             sizing_mode="stretch_width", height=32, margin=(8, 0, 0, 0), css_classes=["kabal-series-btn"], stylesheets=[SERIES_BTN_CSS],
         )  # fmt: skip
         self._series_btn.on_click(lambda _e: None if get_busy_controller().is_busy else self.series_editor.open())
-        self._legend_edit = LegendEditIcon(margin=0, width=0, height=0)
+        # out of the flow: an invisible 0 x 0 child would still take a 10 px gap of the Compare column (and push the controls down)
+        self._legend_edit = LegendEditIcon(margin=0, width=0, height=0, styles={"position": "absolute"})
         self._legend_edit.param.watch(lambda _e: self._on_legend_edit(), "clicks")
         self._color_by_box = pn.Column(
             heading("Colour by"), self._color_by_btn, self._series_btn, margin=0, sizing_mode="stretch_width",
