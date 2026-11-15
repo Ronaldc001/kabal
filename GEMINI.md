@@ -38,8 +38,12 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 
 ## Commands
 - Run app: `uv run kabal`
-- Tests: `uv run pytest` (runs fast unit and non-visual UI tests; browser tests excluded by default)
-- Visual browser tests: `uv run pytest -m visual` (runs Playwright UI smoke tests)
+- **Full test run = `tools/run_tests.ps1`** (`powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1`): the non-visual suite in 6
+  chunks of about 25 files, each in its own pytest process, one log per chunk in `test-artifacts/logs/<date>/` (free memory logged
+  first), 20-min deadline per chunk, summary table at the end. Visual: add `-Visual` (one file per process); `-Only a.py,b.py`
+  picks files. **Never one giant pytest run**: a single process grows to about 3.5 GB and gets killed (DESIGN_BACKLOG.md 15).
+- Related tests during development: `uv run pytest tests/test_x.py` (browser tests excluded by default).
+- One visual file: `uv run pytest -m visual tests/test_visual_x.py` (Playwright UI smoke tests).
 - Lint: `uv run ruff check`
 
 ## Current phase
