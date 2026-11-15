@@ -21,7 +21,7 @@ import pytest
 from playwright.sync_api import Page
 
 from tests.perf_tools import fmt_table
-from tests.test_visual_smoke import (  # noqa: F401  (fixtures used by name)
+from tests.test_visual_smoke_experiment_compare import (  # noqa: F401  (fixtures used by name)
     app_server,
     mock_dialog_layer,
     test_visual_smoke_auto_legend_placement,

@@ -16,7 +16,7 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1
     powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1 -Visual
-    powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1 -Visual -Only test_visual_xps.py,test_visual_smoke.py
+    powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1 -Visual -Only test_visual_xps.py,test_visual_smoke_busy_overlay.py
 #>
 param(
     [switch]$Visual,
