@@ -30,7 +30,7 @@ _CELL = re.compile(r"^[A-Z]{1,4}\d+$")
 _POTENTIAL_TOKEN = re.compile(r"^[-+m]?\d+(?:[p.]\d+)?V$")
 _C_RATE = re.compile(r"^(?P<whole>\d+)(?:[p.](?P<frac>\d+))?C$")
 _CYCLE = re.compile(r"^(?:C|cycle|Cycle|CYCLE)(?P<n>\d{1,3})$")
-_EXTENSION = re.compile(r"\.(?:raw|xy|xye|dat|txt|csv|mpr|mpt|mps|mpl|xrdml|xlsx?|asc|ras|brml|dta)$", re.IGNORECASE)
+_EXTENSION = re.compile(r"\.(?:raw|xy|xye|dat|txt|csv|mpr|mpt|mps|mpl|xrdml|xlsx?|asc|ras|brml|dta|spe|pro)$", re.IGNORECASE)
 #: EC-Lab linked-technique suffix with the channel: ``__03_MB_C04`` (any technique word).
 _EC_LAB_SUFFIX = re.compile(r"_{1,2}(?P<seq>\d+)_(?P<tech>[A-Za-z0-9]+)_C(?P<channel>\d+)$")
 #: Without the channel (Phase 12a, e.g. ``_01_BCD``): only a KNOWN technique tag counts, so a user word is never taken for one.

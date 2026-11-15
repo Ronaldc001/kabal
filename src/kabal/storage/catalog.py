@@ -604,17 +604,19 @@ class CatalogManager:
         return {str(eid): fm.effective(own, inh)[0].group_key() for eid, own, inh in rows}
 
     def batch_names(self) -> list[str]:
-        """Every batch name in use: batch records, experiments and XRD scans (for the batch autocomplete)."""
+        """Every batch name in use: batch records, experiments, XRD scans and XPS acquisitions (for the batch autocomplete)."""
         rows = self.con.execute(
-            "SELECT batch_id FROM batches UNION SELECT batch FROM experiments UNION SELECT batch FROM xrd_scans"
+            "SELECT batch_id FROM batches UNION SELECT batch FROM experiments UNION SELECT batch FROM xrd_scans "
+            "UNION SELECT batch FROM xps_acquisitions"
         ).fetchall()
         return sorted({str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()}, key=str.casefold)
 
     def composition_names(self) -> list[str]:
-        """Every composition in use (experiments and XRD scans), without duplicates, alphabetical."""
+        """Every composition in use (experiments, XRD scans and XPS acquisitions), without duplicates, alphabetical."""
         rows = self.con.execute(
             "SELECT composition FROM experiments WHERE coalesce(composition, '') <> '' "
-            "UNION SELECT composition FROM xrd_scans WHERE coalesce(composition, '') <> ''"
+            "UNION SELECT composition FROM xrd_scans WHERE coalesce(composition, '') <> '' "
+            "UNION SELECT composition FROM xps_acquisitions WHERE coalesce(composition, '') <> ''"
         ).fetchall()
         return sorted({str(r[0]).strip() for r in rows if r[0] and str(r[0]).strip()}, key=str.casefold)
 
@@ -728,6 +730,7 @@ class CatalogManager:
                 # as delete_experiment: DRT track names go, linked XRD scans stay in the project, unlinked (Phase 10f)
                 self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [exp_id])
                 self.con.execute("UPDATE xrd_scans SET experiment_id = NULL WHERE experiment_id = ?", [exp_id])
+                self.con.execute("UPDATE xps_acquisitions SET experiment_id = NULL WHERE experiment_id = ?", [exp_id])
                 self.clear_timeseries_cache(f"exp_{exp_id}")
 
             # 2. Delete any remaining datasets assigned to this batch_id
@@ -1141,6 +1144,8 @@ class CatalogManager:
             self.con.execute("DELETE FROM drt_track_names WHERE experiment_id = ?", [experiment_id])
             # XRD scans linked to the experiment stay (they belong to the batch / sample); only the link goes
             self.con.execute("UPDATE xrd_scans SET experiment_id = NULL WHERE experiment_id = ?", [experiment_id])
+            # XPS acquisitions likewise (Phase 14a)
+            self.con.execute("UPDATE xps_acquisitions SET experiment_id = NULL WHERE experiment_id = ?", [experiment_id])
 
             # 5. Clean up orphan raw files
             self.con.execute(
@@ -1314,11 +1319,15 @@ class CatalogManager:
             xrd_rows = self.con.execute(
                 "SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL"
             ).fetchall()
+            xps_rows = self.con.execute(
+                "SELECT DISTINCT experiment_id FROM xps_acquisitions WHERE experiment_id IS NOT NULL"
+            ).fetchall()
         techniques: dict[str, list[str | None]] = {}
         for exp_id, tech in rows:
             techniques.setdefault(exp_id, []).append(tech)
         with_xrd = {r[0] for r in xrd_rows}
-        return {eid: technique_keys(ts, eid in with_xrd) for eid, ts in techniques.items()}
+        with_xps = {r[0] for r in xps_rows}
+        return {eid: technique_keys(ts, eid in with_xrd, eid in with_xps) for eid, ts in techniques.items()}
 
     def technique_inventory(self) -> dict[str, set[str]]:
         """The techniques the project holds: canonical key -> the raw technique strings stored for it (``xrd`` when there are XRD scans,
@@ -1328,6 +1337,7 @@ class CatalogManager:
         with self.lock:
             rows = self.con.execute("SELECT DISTINCT technique FROM datasets WHERE technique IS NOT NULL").fetchall()
             n_scans = self.con.execute("SELECT COUNT(*) FROM xrd_scans").fetchone()[0]
+            n_xps = self.con.execute("SELECT COUNT(*) FROM xps_acquisitions").fetchone()[0]
         out: dict[str, set[str]] = {}
         for (raw,) in rows:
             key = normalize_technique(raw)
@@ -1335,7 +1345,17 @@ class CatalogManager:
                 out.setdefault(key, set()).add(str(raw).lower())
         if n_scans:
             out.setdefault("xrd", set()).add("xrd")
+        if n_xps:
+            out.setdefault("xps", set()).add("xps")
         return out
+
+    def experiments_with_xps(self) -> list[str]:
+        """Ids of the experiments that have at least one XPS acquisition linked (Phase 14a)."""
+        with self.lock:
+            rows = self.con.execute(
+                "SELECT DISTINCT experiment_id FROM xps_acquisitions WHERE experiment_id IS NOT NULL"
+            ).fetchall()
+        return sorted(r[0] for r in rows)
 
     def experiments_with_xrd(self) -> list[str]:
         """Ids of the experiments that have at least one XRD scan linked."""

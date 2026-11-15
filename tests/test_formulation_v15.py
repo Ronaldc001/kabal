@@ -118,7 +118,7 @@ def test_migration_v14_to_v15_moves_active_fraction_into_cam_components(tmp_path
     _v14_with_fractions(path)
     db = ProjectDatabase.open(path)
     try:
-        assert CURRENT_SCHEMA_VERSION == 16 and "migrated to schema v16" in (db.migration_message or "")
+        assert CURRENT_SCHEMA_VERSION == 17 and "migrated to schema v17" in (db.migration_message or "")  # v16 figure templates, v17 XPS
         assert len(list(tmp_path.glob("old.v14*.bak.batdb"))) == 1  # Kabal's own backup before migrating
         cat = CatalogManager(db)
         cols = {r[0] for r in cat.con.execute("SELECT column_name FROM information_schema.columns WHERE table_name='experiments'").fetchall()}

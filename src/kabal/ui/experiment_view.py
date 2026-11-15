@@ -107,6 +107,7 @@ from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.rate_controls import CurrentControls, group_label, view_state_defaults
 from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, LINK_BUTTON_CSS
 from kabal.ui.visibility import hide_with_visible
+from kabal.ui.xps_section import XpsSection
 from kabal.ui.xrd_experiment import XrdSection
 from kabal.ui.xrd_view import XrdContext
 
@@ -495,6 +496,8 @@ class ExperimentView:
         self.active_experiment_id: str | None = None
         #: A sample-only XRD entry shown instead of an experiment (no electrochemistry): its scan id
         self.active_sample_scan_id: str | None = None
+        #: A sample XPS entry (an acquisition without an experiment) shown instead of an experiment (Phase 14a): its acquisition id
+        self.active_sample_xps_id: str | None = None
         self.capacity_mode: str = "nominal"  # "nominal", "specific", "areal"
         self.cycle_mode: str = "All"  # "All", "One", "Pick..."
         self.direction_mode: str = "Both"  # "Charge", "Discharge", "Both"
@@ -750,6 +753,10 @@ class ExperimentView:
             ),
             get_edit_hooks=lambda: self.edit_hooks, show_overlay=self._open_xrd_workspace, on_close=self.collapse_expanded_plot,
         )  # fmt: skip
+        # XPS (Phase 14a): one card per experiment / sample entry, calibration stored with each acquisition
+        self._xps = XpsSection(
+            get_catalog=lambda: self.catalog, notify=lambda lv, m: self.xrd_notify(lv, m), library_changed=lambda: self.xrd_library_changed()
+        )
 
         self._grid_row_top = pn.Row(
             profiles_card,
@@ -839,14 +846,28 @@ class ExperimentView:
             margin=0,
             visible=False,
         )
+        self._grid_row_xps = pn.Row(
+            self._xps.card,
+            sizing_mode="stretch_width",
+            css_classes=["kabal-exp-grid-row", "kabal-exp-grid-row-xps"],
+            stylesheets=[EXP_GRID_ROW_CSS],
+            styles={
+                "flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box",
+                "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible",
+            },
+            margin=0,
+            visible=False,
+        )  # fmt: skip
         for _toggled in (
             self._grid_row_top,
             self._grid_row_bottom,
             self._grid_row_rate,
             self._grid_row_eis,
             self._grid_row_xrd,
+            self._grid_row_xps,
             self._eis_card,
             self._xrd.card,
+            self._xps.card,
         ):
             hide_with_visible(_toggled)
         # a sample-only XRD entry (precursor, pristine, reference): the same card, alone in the Experiment area
@@ -867,6 +888,7 @@ class ExperimentView:
             self._grid_row_rate,
             self._grid_row_eis,
             self._grid_row_xrd,
+            self._grid_row_xps,
             self._no_data_note,
             sizing_mode="stretch_width",
             css_classes=["kabal-exp-grid"],
@@ -1100,10 +1122,65 @@ class ExperimentView:
         _safe_execute(_apply)
 
     def _leave_sample_mode(self) -> None:
+        if self.active_sample_xps_id is not None:
+            self.active_sample_xps_id = None
+            _safe_execute(self._place_xps_card)
         if self.active_sample_scan_id is None:
             return
         self.active_sample_scan_id = None
         _safe_execute(self._place_xrd_card)
+
+    @property
+    def in_sample_mode(self) -> bool:
+        """A sample entry (XRD scan or XPS acquisition without an experiment) is shown instead of an experiment."""
+        return bool((self.active_sample_scan_id or self.active_sample_xps_id) and not self.active_experiment_id)
+
+    def _place_xps_card(self) -> None:
+        """The XPS card lives in the grid of an experiment, or alone in the sample pane of a sample entry."""
+        if self.active_sample_xps_id:
+            self._grid_row_xps.objects = []
+            self._sample_pane.objects = [self._sample_header, self._xps.card]
+            self._xps.set_card_width("full")
+        else:
+            if self._xps.card in self._sample_pane.objects:
+                self._sample_pane.objects = [self._sample_header]
+            self._grid_row_xps.objects = [self._xps.card]
+            self._xps.set_card_width("half")
+
+    def show_sample_xps(self, acq_id: str) -> None:
+        """Show a sample XPS entry (an acquisition without an experiment): its card, alone in the Experiment area."""
+        self.active_experiment_id = None
+        if self.active_sample_scan_id is not None:
+            self.active_sample_scan_id = None
+            _safe_execute(self._place_xrd_card)
+        self.active_sample_xps_id = acq_id
+        self.refresh()
+
+    def _refresh_sample_xps(self) -> None:
+        acq_id = self.active_sample_xps_id
+        store = self._xps.store
+        acq = store.get(acq_id) if (store and acq_id) else None
+
+        def _show() -> None:
+            self._placeholder_pane.visible = acq is None
+            self._summary_card_pane.visible = False
+            self._control_bar_pane.visible = False
+            self._grid_flex.visible = False
+            self._actions_bar_pane.visible = False
+            self._sample_pane.visible = acq is not None and not self.expanded_plot_key
+            if acq is not None:
+                self._place_xps_card()
+                bits = " · ".join(
+                    b for b in (acq.sample_kind_label, acq.batch, acq.composition, acq.state_label if acq.state else None, acq.acquired_date) if b
+                )
+                self._sample_header.object = (
+                    f"<div style='font-size:20px; font-weight:700; color:#1c1d1f;'>{html.escape(acq.name)}</div>"
+                    f"<div style='font-size:13px; color:#5b5e64;'>XPS sample entry (no electrochemistry){' · ' + html.escape(bits) if bits else ''} · {acq.acq_id}</div>"
+                )  # fmt: skip
+
+        _safe_execute(_show)
+        if acq is not None:
+            self._xps.set_acquisition(acq.acq_id)
 
     def _place_xrd_card(self) -> None:
         """The XRD card lives in the grid of an experiment, or alone in the sample pane of a sample-only entry."""
@@ -1123,6 +1200,9 @@ class ExperimentView:
     def show_sample_scan(self, scan_id: str) -> None:
         """Show a sample-only XRD entry (a scan without an experiment): its card, and Expand for the workspace."""
         self.active_experiment_id = None
+        if self.active_sample_xps_id is not None:
+            self.active_sample_xps_id = None
+            _safe_execute(self._place_xps_card)
         self.active_sample_scan_id = scan_id
         self.refresh()
 
@@ -1152,6 +1232,9 @@ class ExperimentView:
 
     def refresh(self) -> None:
         """Recompute metrics and re-render summary card, controls, and plots."""
+        if self.catalog and self.active_sample_xps_id and not self.active_experiment_id:
+            self._refresh_sample_xps()
+            return
         if self.catalog and self.active_sample_scan_id and not self.active_experiment_id:
             self._refresh_sample()
             return
@@ -1202,6 +1285,9 @@ class ExperimentView:
         # XRD scans linked to this experiment: the card exists only when there are some (Phase 11b)
         has_xrd = self._xrd.set_experiment(self.active_experiment_id)
         _safe_execute(lambda: setattr(self._grid_row_xrd, "visible", has_xrd))
+        # XPS acquisitions linked to this experiment (Phase 14a): the card exists only when there are some
+        has_xps = self._xps.set_experiment(self.active_experiment_id)
+        _safe_execute(lambda: setattr(self._grid_row_xps, "visible", has_xps))
 
         # 3. Compute first discharge capacity dynamically
         first_q_disp, first_q_unit, computed_c_rate, first_q_nom = self._compute_first_discharge_capacity(df, exp)
@@ -1236,7 +1322,7 @@ class ExperimentView:
             self._grid_row_top.visible = has_cycling
             self._grid_row_bottom.visible = has_cycling
             self._control_bar_pane.visible = has_cycling or has_eis
-            self._no_data_note.visible = not (has_cycling or has_eis or has_xrd)
+            self._no_data_note.visible = not (has_cycling or has_eis or has_xrd or has_xps)
 
         _safe_execute(_cards_for_data)
 
@@ -2446,7 +2532,7 @@ class ExperimentView:
             "pointer-events": "none",
             "visibility": "hidden",
         }
-        sample = bool(self.active_sample_scan_id and not self.active_experiment_id)
+        sample = self.in_sample_mode
         self._grid_flex.visible = not sample
         self._actions_bar_pane.visible = not sample
         self._control_bar_pane.visible = not sample

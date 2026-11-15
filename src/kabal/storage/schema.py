@@ -19,7 +19,7 @@ import duckdb
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 16
+CURRENT_SCHEMA_VERSION = 17
 
 
 class DatabaseVersionError(Exception):
@@ -139,6 +139,70 @@ FIGURES_DDL = """
         figure_version INTEGER NOT NULL,
         created_at VARCHAR NOT NULL,
         updated_at VARCHAR NOT NULL
+    );
+"""
+
+
+#: XPS (Phase 14a, schema v17; ``docs/phase_14_xps_design.md`` section 11). One row per acquisition (a PHI ``.spe``; a ``.pro`` depth
+#: profile later, with ``n_cycles`` > 1). Like an XRD scan it belongs to a batch / sample and may link to an experiment. The original
+#: bytes live in ``file_blob`` (NOT in ``raw_files``: the catalog's orphan clean-up removes raw files no dataset references). The
+#: calibration is a stored choice (``calibration_json``); the points are never changed.
+XPS_ACQUISITIONS_DDL = """
+    CREATE TABLE IF NOT EXISTS xps_acquisitions (
+        acq_id VARCHAR PRIMARY KEY,
+        name VARCHAR NOT NULL,
+        batch VARCHAR,
+        composition VARCHAR,
+        experiment_id VARCHAR,
+        state VARCHAR,
+        potential_V DOUBLE,
+        potential_source VARCHAR,
+        position_id INTEGER,
+        position_name VARCHAR,
+        file_type VARCHAR NOT NULL,
+        n_cycles INTEGER NOT NULL,
+        acquired_date VARCHAR,
+        source_filename VARCHAR,
+        file_hash VARCHAR,
+        file_format VARCHAR,
+        parser_version VARCHAR,
+        photon_energy_eV DOUBLE,
+        source_label VARCHAR,
+        calibration_json VARCHAR,
+        meta_json VARCHAR,
+        notes VARCHAR,
+        file_blob BLOB,
+        created_at VARCHAR NOT NULL,
+        updated_at VARCHAR NOT NULL
+    );
+"""
+
+#: The acquired regions of an acquisition (``SpectralRegDef`` rows); ``raw_fields_json`` keeps the header values whose meaning is not verified.
+XPS_REGIONS_DDL = """
+    CREATE TABLE IF NOT EXISTS xps_regions (
+        acq_id VARCHAR NOT NULL,
+        region_index INTEGER NOT NULL,
+        name VARCHAR NOT NULL,
+        atomic_number INTEGER,
+        n_points INTEGER NOT NULL,
+        start_eV DOUBLE NOT NULL,
+        step_eV DOUBLE NOT NULL,
+        pass_energy_eV DOUBLE,
+        raw_fields_json VARCHAR,
+        PRIMARY KEY (acq_id, region_index)
+    );
+"""
+
+#: Intensities in counts per second as stored, per region and cycle (one cycle for a single spectrum), with the stored binding energy.
+XPS_POINTS_DDL = """
+    CREATE TABLE IF NOT EXISTS xps_points (
+        acq_id VARCHAR NOT NULL,
+        region_index INTEGER NOT NULL,
+        cycle_index INTEGER NOT NULL,
+        point_index INTEGER NOT NULL,
+        be_eV DOUBLE NOT NULL,
+        intensity_cps DOUBLE NOT NULL,
+        PRIMARY KEY (acq_id, region_index, cycle_index, point_index)
     );
 """
 
@@ -426,6 +490,10 @@ SCHEMA_TABLE_STATEMENTS = [
     # 17. Publication figures: style templates and (from step F4) composed figures (Phase 8d)
     FIGURE_TEMPLATES_DDL,
     FIGURES_DDL,
+    # 18. XPS acquisitions, regions and points (Phase 14a)
+    XPS_ACQUISITIONS_DDL,
+    XPS_REGIONS_DDL,
+    XPS_POINTS_DDL,
 ]
 
 SCHEMA_INDEX_STATEMENTS = [
@@ -1249,6 +1317,16 @@ def migrate_v15_to_v16(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(FIGURES_DDL)
     con.execute("CHECKPOINT;")
 
+
+
+@register_migration(from_version=16)
+def migrate_v16_to_v17(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v16 to v17 (Phase 14a): the XPS tables ``xps_acquisitions``, ``xps_regions`` and ``xps_points``. Tables only;
+    nothing existing changes."""
+    con.execute(XPS_ACQUISITIONS_DDL)
+    con.execute(XPS_REGIONS_DDL)
+    con.execute(XPS_POINTS_DDL)
+    con.execute("CHECKPOINT;")
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:
     """Check database schema_version and run sequential migrations if needed.

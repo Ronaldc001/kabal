@@ -41,10 +41,12 @@ from kabal.core.parsers.biologic_mps import (
     programmed_current_A,
     sibling_settings_files,
 )
+from kabal.core.xps.detect import detect_xps_format
 from kabal.core.xrd.detect import detect_xrd_format
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.service import ImportService
 from kabal.ui.busy import get_busy_controller, run_busy
+from kabal.ui.xps_import_section import XpsImportSection
 from kabal.ui.xrd_import_section import XrdImportSection
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,10 @@ class ImportDialog(param.Parameterized):
         self.xrd = XrdImportSection(lambda: self.catalog)
         #: ids of the XRD scans stored by the last import (the app opens the first one)
         self.last_xrd_scan_ids: list[str] = []
+        #: the XPS files of the import (PHI MultiPak, recognised by content), in their own card (Phase 14a)
+        self.xps = XpsImportSection(lambda: self.catalog)
+        #: ids of the XPS acquisitions stored by the last import (the app opens the first one)
+        self.last_xps_ids: list[str] = []
         self._modal_content = pn.Column(
             sizing_mode="stretch_both",
             min_height=520,
@@ -168,12 +174,13 @@ class ImportDialog(param.Parameterized):
 
         header = pn.pane.Markdown("### 📂 Upload Battery Data Files (Browser Mode)")
         desc = pn.pane.Markdown(
-            "Select or drop data files from your computer: electrochemistry (`.mpt`, `.mpr`, `.txt`, `.csv`) and XRD patterns "
-            "(STOE `.raw`, ASCII `.xy` `.dat` `.xye`, PANalytical `.xrdml`). What a file is is decided by its content."
+            "Select or drop data files from your computer: electrochemistry (`.mpt`, `.mpr`, `.txt`, `.csv`), XRD patterns "
+            "(STOE `.raw`, ASCII `.xy` `.dat` `.xye`, PANalytical `.xrdml`) and XPS (PHI MultiPak `.spe`). What a file is is decided by "
+            "its content."
         )
 
         file_input = pn.widgets.FileInput(
-            accept=".mpt,.mpr,.txt,.csv,.raw,.xy,.dat,.xye,.xrdml",
+            accept=".mpt,.mpr,.txt,.csv,.raw,.xy,.dat,.xye,.xrdml,.spe,.pro",
             multiple=True,
             sizing_mode="stretch_width",
         )
@@ -233,11 +240,15 @@ class ImportDialog(param.Parameterized):
         self._empty_file_actions = {}
         datasets_for_linking: list[tuple[Any, DatasetMetadata]] = []
         self.xrd.reset()
+        self.xps.reset()
 
         for k_file, p in enumerate(self.candidate_paths, start=1):
             if progress is not None:
                 progress(k_file, len(self.candidate_paths), p.name)
-            # XRD files are recognised by content before the electrochemistry detectors look at the file
+            # XPS and XRD files are recognised by content before the electrochemistry detectors look at the file
+            if detect_xps_format(p) is not None:
+                self.xps.add(p)
+                continue
             if detect_xrd_format(p) is not None:
                 self.xrd.add(p)
                 continue
@@ -676,14 +687,17 @@ class ImportDialog(param.Parameterized):
         n_skipped = len(skipped_filenames)
         n_failed = len(failed_filenames)
         n_xrd = len(self.xrd.items)
+        n_xps = len(self.xps.items)
         n_helper = len(self._helper_items)
-        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed - n_xrd - n_helper
+        n_will_import = len(self.candidate_paths) - n_loop - n_raw_only - n_skipped - n_failed - n_xrd - n_xps - n_helper
 
         summary_parts = [
             f"{n_will_import} will import",
         ]
         if n_xrd:
             summary_parts.append(f"{n_xrd} XRD")
+        if n_xps:
+            summary_parts.append(f"{n_xps} XPS")
         if n_raw_only > 0:
             summary_parts.append(f"{n_raw_only} raw only (undecoded)")
         summary_parts.extend(
@@ -1067,9 +1081,11 @@ class ImportDialog(param.Parameterized):
 
         # Region 2 Body: The ONLY scroll container in the modal
         xrd_card = self.xrd.card()
+        xps_card = self.xps.card()
         dialog_body = pn.Column(
             *group_cards,
             *([xrd_card] if xrd_card is not None else []),
+            *([xps_card] if xps_card is not None else []),
             files_card,
             sizing_mode="stretch_width",
             css_classes=["kabal-import-dialog-body"],
@@ -1122,10 +1138,10 @@ class ImportDialog(param.Parameterized):
             batch_dup_filenames = {
                 p.name for df, meta, warns, p in self._parsed_items if meta.dataset_id in batch_dup_ds_ids
             }
-            xrd_paths = {it.path for it in self.xrd.items}
+            xrd_paths = {it.path for it in self.xrd.items} | {it.path for it in self.xps.items}
             for p in self.candidate_paths:
                 if p in xrd_paths:
-                    continue  # stored below, by the XRD section
+                    continue  # stored below, by the XRD / XPS sections
                 if p.name in empty_skipped_filenames:
                     logger.info("ImportDialog: skipping empty file with no data %s", p.name)
                     continue
@@ -1168,6 +1184,14 @@ class ImportDialog(param.Parameterized):
                 self.last_xrd_scan_ids = x_ids
                 res.failed_files.extend(("XRD", e) for e in x_errors)
                 res.warnings.extend(xrd_notes)
+            self.last_xps_ids = []
+            xps_notes: list[str] = []
+            if self.xps.items:
+                self._report("Storing XPS acquisitions…", 0.89)
+                p_ids, p_errors, xps_notes = self.xps.ingest()
+                self.last_xps_ids = p_ids
+                res.failed_files.extend(("XPS", e) for e in p_errors)
+                res.warnings.extend(xps_notes)
 
             if self.catalog:
                 n_exp = len(res.imported_experiment_ids)
@@ -1206,6 +1230,11 @@ class ImportDialog(param.Parameterized):
                 summary_toast += f", {n_xrd_imported} XRD scan{'s' if n_xrd_imported != 1 else ''}"
             if xrd_notes:
                 summary_toast += " (" + " ".join(xrd_notes) + ")"
+            if self.last_xps_ids:
+                n_xps_imported = len(self.last_xps_ids)
+                summary_toast += f", {n_xps_imported} XPS acquisition{'s' if n_xps_imported != 1 else ''}"
+            if xps_notes:
+                summary_toast += " (" + " ".join(xps_notes) + ")"
 
             def _finish_ui() -> None:
                 self.is_importing = False

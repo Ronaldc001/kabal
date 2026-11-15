@@ -1,0 +1,81 @@
+"""Plotly figures of XPS regions (Phase 14a). Binding energy runs from high to low (the XPS convention), intensity in counts per second."""
+
+from __future__ import annotations
+
+import numpy as np
+import plotly.graph_objects as go
+
+from kabal.ui.plot_style import apply_plotly_publication_theme, get_dataset_color
+
+X_TITLE_CAL = "Binding energy (eV)"
+X_TITLE_RAW = "Binding energy, as measured (eV)"
+Y_TITLE = "Intensity (counts/s)"
+
+
+def build_region_figure(
+    be: np.ndarray,
+    y: np.ndarray,
+    label: str,
+    shift_eV: float = 0.0,
+    calibrated: bool = True,
+    marker_eV: float | None = None,
+) -> go.Figure:
+    """One region. ``shift_eV`` is added to the stored axis when ``calibrated``; ``marker_eV`` (on the axis shown) marks the
+    reference peak used for the calibration."""
+    x = np.asarray(be, dtype=float) + (float(shift_eV) if calibrated else 0.0)
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=x, y=np.asarray(y, dtype=float), mode="lines", name=label, line={"color": get_dataset_color(0), "width": 1.5},
+            hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + label + "</extra>",
+        )
+    )  # fmt: skip
+    if marker_eV is not None:
+        fig.add_vline(x=marker_eV, line={"color": "#64748b", "width": 1, "dash": "dot"})
+    apply_plotly_publication_theme(fig)
+    fig.update_layout(showlegend=False, margin={"l": 70, "r": 20, "t": 30, "b": 50}, title={"text": label, "font": {"size": 13}, "x": 0.02})
+    lo, hi = float(np.min(x)), float(np.max(x))
+    fig.update_xaxes(title_text=X_TITLE_CAL if calibrated else X_TITLE_RAW, range=[hi, lo])  # high binding energy on the left
+    fig.update_yaxes(title_text=Y_TITLE, rangemode="tozero")
+    return fig
+
+
+def build_profile_region_figure(
+    be: np.ndarray,
+    cycles_y: np.ndarray,
+    label: str,
+    source_text: str | None,
+    note: str | None,
+    times_s: list[float] | None = None,
+    shift_eV: float = 0.0,
+) -> go.Figure:
+    """One region of a depth profile: one curve per sputter cycle (legend ``Sputter cycle 0 · 90 s (unverified)``), the ion source as the
+    header gives it in the title, and ``note`` (the monatomic Ar⁺ caution) written in the figure under the plot."""
+    from kabal.core.xps.profile import SPUTTER_CYCLE_TITLE, cycle_tick_labels
+
+    y = np.atleast_2d(np.asarray(cycles_y, dtype=float))
+    x = np.asarray(be, dtype=float) + float(shift_eV)
+    ticks = cycle_tick_labels(y.shape[0], times_s)
+    fig = go.Figure()
+    for i, (row, tick) in enumerate(zip(y, ticks, strict=True)):
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=row, mode="lines", name=f"{SPUTTER_CYCLE_TITLE} {tick}", line={"color": get_dataset_color(i), "width": 1.5},
+                hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + f"{SPUTTER_CYCLE_TITLE} {tick}" + "</extra>",
+            )
+        )  # fmt: skip
+    apply_plotly_publication_theme(fig)
+    title = label + (f" · sputtered with {source_text}" if source_text else "")
+    fig.update_layout(title={"text": title, "font": {"size": 13}, "x": 0.02}, margin={"l": 70, "r": 20, "t": 30, "b": 90 if note else 50})
+    if note:
+        fig.add_annotation(
+            text=note, xref="paper", yref="paper", x=0, y=-0.22, xanchor="left", yanchor="top", showarrow=False,
+            font={"size": 11, "color": "#92400e"}, align="left",
+        )  # fmt: skip
+    lo, hi = float(np.min(x)), float(np.max(x))
+    fig.update_xaxes(title_text=X_TITLE_CAL, range=[hi, lo])
+    fig.update_yaxes(title_text=Y_TITLE, rangemode="tozero")
+    return fig
+
+
+__all__ = ["X_TITLE_CAL", "X_TITLE_RAW", "Y_TITLE", "build_profile_region_figure", "build_region_figure"]

@@ -244,6 +244,7 @@ class KabalApp:
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
         self.sidebar.on_xrd_scan_selected = self._open_xrd_scan
+        self.sidebar.on_xps_selected = self._open_xps
         self.editor.on_change_callback = self._on_metadata_edited
         self.editor.on_delete_experiment_callback = self._confirm_delete_experiment
         self.editor.on_delete_dataset_callback = self._confirm_delete_dataset
@@ -738,7 +739,7 @@ class KabalApp:
             return
         if not files:
             self.notify_warning(
-                "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml) found in selected folder."
+                "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml, .spe, .pro) found in selected folder."
             )
             return
         self.open_import_dialog_for_files(files)
@@ -1282,9 +1283,38 @@ class KabalApp:
         self.sidebar.rebuild_tree()
         self._save_current_session()
 
+    def _open_xps(self, acq_id: str) -> None:
+        """An XPS sample entry of the Library was clicked: show its XPS card in the Experiment area (Phase 14a)."""
+        self.sidebar.active_experiment_id = ""
+        self.sidebar.active_xrd_scan_id = ""
+        self.sidebar.set_active_xps(acq_id)
+        self.experiment_view.show_sample_xps(acq_id)
+        if self.mode_switch.value != "Experiment":
+            self.mode_switch.value = "Experiment"
+        else:
+            self._save_current_session()
+
+    def _open_first_xps(self, acq_ids: list[str]) -> None:
+        """After an import with XPS files only: show the first acquisition stored (its experiment, or the sample entry)."""
+        if not acq_ids or not self.catalog:
+            return
+        from kabal.storage.xps import XpsStore
+
+        acq = XpsStore(self.catalog).get(acq_ids[0])
+        if acq is None:
+            return
+        if acq.experiment_id:
+            self.sidebar.set_active_experiment(acq.experiment_id)
+            self.experiment_view.set_active_experiment(acq.experiment_id)
+            if self.mode_switch.value != "Experiment":
+                self.mode_switch.value = "Experiment"
+        else:
+            self._open_xps(acq.acq_id)
+
     def _open_xrd_scan(self, scan_id: str) -> None:
         """A sample-only entry of the Library was clicked: show its XRD card in the Experiment area."""
         self.sidebar.active_experiment_id = ""
+        self.sidebar.active_xps_id = ""
         self.sidebar.set_active_xrd_scan(scan_id)
         self.experiment_view.show_sample_scan(scan_id)
         if self.mode_switch.value != "Experiment":
@@ -1324,6 +1354,7 @@ class KabalApp:
                 "compared_experiment_ids": list(self.sidebar.compared_experiment_ids),
                 "compared_scan_ids": list(self.sidebar.compared_scan_ids),
                 "active_xrd_scan_id": self.experiment_view.active_sample_scan_id,
+                "active_xps_id": self.experiment_view.active_sample_xps_id,
                 "mode": str(mode_val).lower(),
                 "view_settings": {
                     "cycle_mode": getattr(self.experiment_view, "cycle_mode", "All"),
@@ -1362,6 +1393,15 @@ class KabalApp:
                 if scan is not None and not scan.experiment_id and not act_id:
                     self.sidebar.set_active_xrd_scan(sample_id)
                     self.experiment_view.show_sample_scan(sample_id)
+            # 2c. An XPS sample entry that was open (Phase 14a)
+            xps_id = state.get("active_xps_id")
+            if xps_id and self.catalog and not act_id:
+                from kabal.storage.xps import XpsStore
+
+                acq = XpsStore(self.catalog).get(xps_id)
+                if acq is not None and not acq.experiment_id:
+                    self.sidebar.set_active_xps(xps_id)
+                    self.experiment_view.show_sample_xps(xps_id)
 
             # 3. Restore mode and comparison
             mode = state.get("mode", "experiment")
@@ -1655,8 +1695,8 @@ class KabalApp:
             [
                 pn.pane.Markdown("### Import data"),
                 pn.pane.Markdown(
-                    "Choose whether to import individual files or an entire folder. Electrochemistry (.mpt, .mpr, .txt, .csv) and XRD patterns "
-                    "(.raw, .xy, .dat, .xye, .xrdml) go in together: what a file is is decided by its content."
+                    "Choose whether to import individual files or an entire folder. Electrochemistry (.mpt, .mpr, .txt, .csv), XRD patterns "
+                    "(.raw, .xy, .dat, .xye, .xrdml) and XPS (.spe) go in together: what a file is is decided by its content."
                 ),
                 pn.Row(files_btn, folder_btn, margin=(10, 0, 10, 0)),
                 pn.Row(pn.Spacer(), cancel_btn, sizing_mode="stretch_width"),
@@ -1863,6 +1903,9 @@ class KabalApp:
                 xrd_ids = list(getattr(self.import_dialog, "last_xrd_scan_ids", []) or [])
                 if xrd_ids and not getattr(import_res, "imported_files", None):
                     self._open_first_xrd_scan(xrd_ids)
+                xps_ids = list(getattr(self.import_dialog, "last_xps_ids", []) or [])
+                if xps_ids and not xrd_ids and not getattr(import_res, "imported_files", None):
+                    self._open_first_xps(xps_ids)
                 if self.catalog and not self.editor.selected_id:
                     experiments = self.catalog.search_experiments()
                     if experiments:

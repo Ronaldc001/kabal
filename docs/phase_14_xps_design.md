@@ -1,13 +1,40 @@
 # Phase 14 — XPS (PHI Genesis / MultiPak): design
 
-Status: **design only** (2026-11-15). No app code was written in this round. Rules 14 / 15 apply: every statement about the files
-in section 1 was read in this session from `tests/data/xps/` (git-ignored by `tests/data/*/`), with a throwaway script in the
+Status: design written 2026-11-15 (round 1); the user's answers, the `.pro` findings and the physics checks were added the same
+day (round 2, sections 0, 1.5, 1.6); **step 14a is built** (section 16). Rules 14 / 15 apply: every statement about the files in
+section 1 was read in this session from `tests/data/xps/` (git-ignored by `tests/data/*/`), with throwaway scripts in the
 scratchpad (not in the repo). An interpretation that was not confirmed is marked **inferred** or **unknown**. Numbers not
 computed from the data are written **to be computed**.
 
-Contents: 1 What the files contain · 2 Scope and principles · 3 Import · 4 Core data model · 5 Energy calibration ·
+Contents: 0 Decisions · 1 What the files contain · 2 Scope and principles · 3 Import · 4 Core data model · 5 Energy calibration ·
 6 Backgrounds · 7 Peak fitting · 8 Quantification · 9 Depth profiles · 10 Views · 11 Storage (schema v17) · 12 Tests and golden
-plan · 13 Build steps · 14 Proposed defaults · 15 Open questions.
+plan · 13 Build steps · 14 Proposed defaults · 15 Open questions · 16 Step 14a as built.
+
+---
+
+## 0. Decisions given by the user (2026-11-15, final)
+
+1. **No more files.** What is in `tests/data/xps/` is everything: six `.spe`, two `.pro`, one `.vms` (photo only). There will be
+   **no VAMAS or ASCII export**, so the readers are validated by physics and internal consistency instead (byte counts, energy
+   axis vs region table, doublet splittings measured on real peaks, C 1s after calibration, the trend across sputter cycles):
+   section 1.6. The VAMAS and ASCII fallbacks of 3.3 stay in the design but have no sample to test against.
+2. **Fitting:** own layer on `scipy.optimize.least_squares`, **no new dependency** (option A of 7.5).
+3. **File names (XPS files only):** the potential has an **implicit decimal after the first digit**: `035V` = 0.35 V,
+   `21V` = 2.1 V, `-013V` = −0.13 V (`05V` = 0.5 V). The XRD "p" convention stays for XRD. `prist` = pristine, `Dch` = discharged,
+   `Ch` = charged. All amber until confirmed. One file says `013V` but is really −0.13 V (the minus is missing): the potential must
+   be easy to correct by hand when confirming, and a **discharged sample with a positive potential near 0 V gets an amber
+   "check sign" hint**.
+4. **Attach:** as XRD, each XPS sample is an **ex-situ entry under its batch** with state and potential, comparable in Compare;
+   an optional link to a cycling experiment.
+5. **RSFs:** no table is available. **Component fractions within one region** (chemical states) need no RSF and are the priority.
+   Atomic % across elements uses an editable RSF table (empty by default, source shown) and stays **disabled until RSFs are
+   entered**. No built-in values.
+6. **Build order:** surface spectra first (14a), depth profiles later (14e).
+7. **Optional "Theoretical (Al Kα)" RSF set** (Scofield cross-sections × IMFP × approximate transmission, labelled
+   semi-quantitative): only from a published, citable table stored in the repo with its reference, never typed from memory.
+   **Left out:** no such table is in the repository or among the user's files, and none was added in this round (copying a table
+   from an outside source needs its licence checked and the user's approval first). The option can be added later if a citable
+   table file is provided.
 
 ---
 
@@ -25,10 +52,11 @@ plan · 13 Build steps · 14 Proposed defaults · 15 Open questions.
 | `Ronal_01_172_19_B21_-013V_Dch_03.spe` | 14 885 | `SPECTRUM` | Su1s, C1s |
 | `ronal_01_101.vms` | 147 965 095 | VAMAS, 4 blocks | **no spectra**: four `MAPSV` blocks of the stage photo `Ronal_01_101.pho` (2721 × 2729 values each) |
 
-**There is no `.pro` file and no depth profile in any file.** In all six `.spe` headers: `TargetSputterTime: 0.0 min`,
+*(Round 1.)* **There is no `.pro` file and no depth profile in any file.** *(Round 2: two `.pro` files were added afterwards,
+`Ronal_01_163_17_B21_05V_Dch_02_1.pro` (50 313 B) and `Ronal_01_164_13_B25_05V_Dch_01_1.pro` (39 476 B); see 1.5.)* In all six `.spe` headers: `TargetSputterTime: 0.0 min`,
 `GCIBSputterRate: 0.0 A/min`, `SputterCurrent: 0.000 uA`, `Presputter: no`. File 172 has `DefectPosComment: sputter_test_02`
 (text only, no sputter values). The photo header inside the `.vms` says `Presputter: yes`, `PresputterGun: GCIB`,
-`PresputterSetting: 5kV10nA`, `PresputterTime: 6.00 (min)`, dated `2026 11 6`; the six spectra are dated `2026 11 9`.
+`PresputterSetting: 5kV10nA`, `PresputterTime: 6.00 (min)`, dated `2026 11 6`. The spectra are dated `2026 11 9` (120, 149, 151, 155), `2026 11 10` (162) and `2026 11 11` (172) *(corrected in round 2: round 1 said all six were `2026 11 9`, a line not read for every file)*; both `.pro` files `2026 11 10`.
 
 ### 1.2 `.spe` structure (decoded, every byte accounted for)
 
@@ -37,7 +65,7 @@ A `.spe` file is an ASCII header followed by one binary block:
 1. **Header**: CRLF text from `SOFH` to `EOFH`, `Key: value` lines (about 290 lines). Instrument fields read:
    `InstrumentModel: GENESIS`, `SoftwareVersion: SS 3.5.2.2`, `XraySource: Al 1486.6 mono`, `XrayPower: 25.00 W`,
    `XrayBeamDiameter: 100.0 um`, `SourceAnalyserAngle: 45.0 d`, `AnalyserWorkFcn: 4.382 eV`, `AnalyserMode: FAT`,
-   `EnergyReference: none 0.0`, `EgunNeutMode: Neutralize`, `AutoEGunNeut: yes`, `AutoIonNeut: yes`, `FileDate: 2026 11 9`
+   `EnergyReference: none 0.0`, `EgunNeutMode: Neutralize`, `AutoEGunNeut: yes`, `AutoIonNeut: yes`, `FileDate` (e.g. `2026 11 9`)
    (a date, **no time of day** anywhere), `DefectPosID`, `DefectPosName`, `DefectPosComment`, `StagePosition`, and the GCIB
    settings (`GCIBBeam: 5.000 kV`, `GCIBClusterSize: 2000 atom`, `GCIBEnergyPerAtom: 1.25 eV/atom`).
 2. **Region table** in the header. `SpectralRegDefFull` / `SpectralRegDef2Full` describe the acquisition template (9 rows in
@@ -73,7 +101,7 @@ A `.spe` file is an ASCII header followed by one binary block:
    | 8 | int32 = 96 × number of regions | verified (descriptor bytes) |
    | 12 | int32 = 16 | verified (length of this block header) |
    | 16 + 96·k | 24 int32 descriptor: [0] region index, [1] 1, [2] 1, [3] region index, [4] 1, [5] n points, [6] 1, [7] 1, ASCII tags `pnt`, `sar`, `c/s`, `f4`, [19] byte count = 4·n, [20] data offset, [21..23] 0 | n, byte count and offset **verified**; the 1s and `pnt` / `sar` unknown (may be cycle / area counts in a profile: unverifiable without one) |
-   | data offset | n × float32, intensity in **counts per second** (tag `c/s`) | values finite and positive in all regions; the last data byte equals the file size in **all six files** |
+   | data offset | n × float32, intensity in **counts per second** (tag `c/s`) | values finite and positive in all regions of the six `.spe` (the survey of profile 163 has points at 0 c/s, round 2); the last data byte equals the file size in **all six files** |
 
    The first value belongs to the first (highest) binding energy. Sanity check computed from the data: the maximum of the
    stored C 1s region lies at 281.7–284.0 eV on the **uncorrected** axis depending on the file (e.g. 284.0 eV in 149, 282.3 eV in
@@ -108,7 +136,67 @@ typed at the instrument, which is also in the header as `DefectPosName: B25_pris
 | — | no cell id, no composition | — |
 
 So the potential convention of these names differs from the "p" decimal of the XRD names, and the import must not reuse the XRD
-potential rule unchanged. Nothing is decided here (rules 10, 18).
+potential rule unchanged. *(Decided in round 2, section 0 item 3.)* The `.pro` names end with an extra `_1`
+(`B21_05V_Dch_02_1`), whose meaning is unknown; their `DefectPosName` has no `_1` (`B21_05V_Dch_02`, `B25_05V_Dch_01`).
+
+### 1.5 The `.pro` depth-profile files (round 2, read in this session)
+
+| file | `FileType` | `SputterMode` | `NoDPDataCyc` | regions (in acquisition order) | pass energy |
+|---|---|---|---|---|---|
+| `Ronal_01_163_17_B21_05V_Dch_02_1.pro` | `DEPTHPRO` | `Alternating` | 4 | Su1s, C1s, O1s (540 → 507 eV, 331 points), S2p, Cl2p, P2p | 224 (survey), 55 |
+| `Ronal_01_164_13_B25_05V_Dch_01_1.pro` | `DEPTHPRO` | `NoSputter` | 3 | Su1s, Ti2p, C1s, Ti2p, Cl2p, Ti2p (Ti 2p three times per cycle) | 224 (survey), 55 |
+
+**Header.** Same `SOFH`…`EOFH` text as a `.spe`, with these keys added (read): `NoDPDataCyc`, `NoPreSputterCyc: 0`,
+`ProfSputterDelay` (30.0 in 163, 0.0 in 164), `ProfXrayOffDuringSputter: no`, `ProfSourceBlankDuringSputter: no`,
+`ProfZalarHighAccuracyInterval: 20`, `SampleRotation: off`, `DepthRecal: no`, `SputterMode`, `NoDepthReg: 1` and one `DepthCalDef`
+line:
+
+* 163: `DepthCalDef: 1 Layer1 1 0.0000 0.0000 Ar+ 6.00 1.50 4 '2kV2x2_1myA' 2.000 120 5.00 0 0 1666 1202 125 2.0 2.0 0.30 -0.25 0.00 4.50 Ar`
+* 164: `DepthCalDef: 1 Continuous 1 0.0000 0.0000 Ar+ 45.60 0.00 3 'PREVIOUS' 2.000 120 5.00 0 0 1622 1332 116 2.0 2.0 0.36 -0.25 0.00 4.50 Ar`
+
+In 163, `6.00 / 1.50 = 4` = `NoDPDataCyc` (inferred: total 6.00 min in 1.50 min steps). The ion named in `DepthCalDef` is `Ar+`
+with the gun setting `'2kV2x2_1myA'`; the GCIB keys (`GCIBBeam: 5.000 kV`, `GCIBClusterSize: 2000 atom`) are present as in the
+`.spe` files and `GCIBSputterRate: 0.0 A/min`. **Which gun sputtered is not stated unambiguously in the file** (Q11).
+
+**Binary block.** Same layout as a `.spe` (1.2), every byte accounted for in both files (last data byte = file size), with:
+
+* descriptor int [6] = **number of cycles** (4 in 163, 3 in 164; 1 in every `.spe`), tag text `pnt` / `cyc` instead of `pnt` / `sar`;
+  byte count = n points × cycles × 4. A region's data are **cycle after cycle** (cycle 0 all points, then cycle 1 …): verified
+  by the peak maxima, which fall at the same energies in every cycle chunk (e.g. S 2p in 163 at 161.4–161.6 eV, uncorrected).
+* the block header announces **8 descriptors for 6 regions**: descriptors 7 and 8 are **tables** with tag text `cyc` / `reg`,
+  int [4] = 8 resp. 2, int [5] = cycles, int [6] = regions, cycles × regions float32 values, stored **region after region**
+  (verified below):
+  * descriptor 7, unit **`s`**. 163: every region reads `90 180 270 360` (inferred: cumulative sputter time per cycle, consistent
+    with `1.50` min steps). 164 (`NoSputter`): values increase through the region order and the cycles (`119 1046 1974` for the
+    survey … `933 1860 2787` for the last Ti 2p), i.e. it looks like the elapsed time at which each region was acquired: **meaning
+    not verified**.
+  * descriptor 8, unit **`c/s * eV`**: an area per region and cycle computed by MultiPak (background and window unknown). Its
+    trend per region follows the trend of a simple area computed here (straight-line background) for every region, which is what
+    confirms the region-after-region order (e.g. C 1s in 163: MultiPak `8463 8001 7549 6541`, here `22072 22000 20004 16788`; the
+    absolute values differ, the background method being unknown). **Not used** for any result; kept as metadata.
+* Whether cycle 0 of 163 was acquired **before** the first sputter step (surface) or after it is not stated: the time table gives
+  90 s for cycle 0 (Q12).
+
+### 1.6 Physics and internal-consistency checks (round 2, computed in this session)
+
+Computed with throwaway scripts (two GL(30) peaks on a Shirley background, splitting free, j = 1/2 : 3/2 area 1 : 2; and,
+model-free, the distance between the Savitzky–Golay-smoothed maxima in the 3/2 and 1/2 windows). "Pass" = consistent with the
+expected value given by the user.
+
+| check | result | verdict |
+|---|---|---|
+| Byte accounting | last data byte = file size in all 8 files; counts and offsets agree with the region table | pass |
+| Energy axis vs region table | start + step·(n−1) = end for every region of all 8 files | pass |
+| S 2p splitting ≈ 1.18 eV | 155: 1.174 eV; 163 cycles 0–2: 1.174 / 1.181 / 1.187 eV; 163 cycle 3: 1.277 eV | pass where one species dominates |
+| | 149: 1.304; 151: 1.640; 162: 1.610 eV | not a single doublet (several sulfur species): needs the 14c fit model, not a reader issue |
+| V 2p splitting 7.3–7.6 eV (joint region) | maxima: 155 7.2, 162 7.6, 163 cycle 1 7.5 eV | pass (155 at the low edge) |
+| | 163 cycles 0 / 2 / 3: 6.7 / 5.2 / 3.3 eV | V 2p too weak in those cycles to measure this way |
+| Ti 2p splitting 5.7–6.1 eV | 149: fit 5.953 eV (separate FWHM 1.90 / 2.71 eV), maxima 6.0 eV; 151: maxima 6.2 eV | pass for 149; 151 slightly above |
+| | 164 (nine Ti 2p spectra): maxima 4.7–6.3 eV, fits at their bounds | not measurable with a single doublet (low signal / several species) |
+| C 1s after calibration | C 1s max → 284.8 eV needs shifts of +0.7 (149) … +3.1 eV (172, 164) | differential charging differs per sample: per-acquisition shift needed |
+| Positions after C 1s calibration (149) | Li 1s 61.2, P 2p 132.4, S 2p 162.2, Cl 2p 198.9, Ti 2p 456.8, O 1s 532.0 eV (smoothed maxima) | for the user to judge |
+| Trend across sputter cycles (163) | C 1s area falls monotonically over the 4 cycles (MultiPak table −23 % from cycle 0 to 3; own estimate −24 %); S 2p, Cl 2p, P 2p and O 1s maxima stay within 0.1–0.3 eV on the uncorrected axis while the C 1s maximum moves from 285.6 eV (cycle 0) to 284.5 eV (cycles 1–3) | pass (C 1s drops); the C 1s shift after cycle 0 is why an internal reference (S 2p) is needed after sputtering |
+| No-sputter series (164) | positions stable (Ti 2p 455.0–455.5, C 1s 281.7 eV uncorrected in every cycle); areas rise slightly (own estimate C 1s +5 %) | consistent with "no sputtering" (no drop expected) |
 
 ---
 
@@ -167,16 +255,19 @@ potential rule unchanged. Nothing is decided here (rules 10, 18).
   tokens (it is what the user typed at the instrument; the file name only adds the file counter and position id).
 * Stage position id and name are stored as metadata (`position_id`, `position_name`): two files with the same position are the
   same spot (120 and 151 share position 14 `B25_035V_Dch_01`).
-* State and potential: **blocked on Q3**. Until answered the import shows the raw token text (`035V`, `Dch`) amber and stores
-  no potential.
-* Attach: like XRD, an experiment is proposed only when batch **and** cell match. These names carry no cell id, so every file
-  would become a sample-only entry under its batch unless the user picks an experiment in the import dialog (Q4).
+* State and potential (decided, section 0 item 3): `prist` / `Dch` / `Ch` (and the words the XRD parser already knows) give the
+  state; a `[-]<digits>V` token gives the potential with the implicit decimal after the first digit. Both amber until confirmed;
+  the potential field of the import row is editable and has a **± button** that flips the sign; a discharged sample whose
+  potential is positive and below **0.2 V** (proposal, `CHECK_SIGN_BELOW_V`) shows the amber hint "check sign". `035V` (0.35 V,
+  discharged) gets no hint; `013V` (0.13 V, discharged) does.
+* Attach (decided, section 0 item 4): a sample entry under its batch by default; the import row offers the experiments of the
+  project as an optional link (no automatic match: the names carry no cell id).
 
 ### 3.5 Raw bytes
 
-The `.spe` files are 15–22 kB: the raw bytes are stored in `raw_files` (as for electrochemistry; XRD stores only the hash) so a
-reader fix can **Reprocess** them. VAMAS files above a size limit (default 50 MB, **proposal**) are stored as hash only, with a
-note.
+The `.spe` / `.pro` files are 15–50 kB: the original bytes are stored **in the acquisition row** (`xps_acquisitions.file_blob`) so a
+reader fix can re-read them. They are not put in `raw_files`: the orphan clean-up of the catalog deletes every `raw_files` row
+that no dataset references, so XPS bytes stored there would be lost when an experiment is deleted.
 
 ## 4. Core data model (`core/xps/model.py`)
 
@@ -278,15 +369,18 @@ weighted), R², the Abbe criterion (used by CasaXPS for structured residuals), p
 | **B. `lmfit`** (new dependency) | mature `Parameters` with bounds and `expr` constraints, ready-made reports, confidence intervals, built-in Voigt / pseudo-Voigt models | new dependency + its own (asteval, uncertainties, dill: **to verify** in a throwaway environment, as was done for gemmi); `core/` would import it (PRD 4.1 lists only numpy / scipy / pandas / galvani: needs your approval); `expr` strings are evaluated by asteval (harder to test exhaustively); global fits over many spectra build one big dense problem (no sparse Jacobian); licence BSD-3 (**to verify**) |
 
 Recommendation: **A**, with the parameter map designed so that `lmfit` could be dropped in later behind the same interface.
-Decision is yours (Q2).
+**Decided (round 2): A**, no new dependency.
 
 ## 8. Quantification (`core/xps/quant.py`)
 
 * Atomic % = (A_i / RSF_i) / Σ_j (A_j / RSF_j), with A the background-subtracted area of a region (or the sum of a doublet's
   two components; or a single component for **component %** within an element).
-* **RSF table**: no RSF is in the files (1.3). A project table `xps_rsf` (element, line, RSF, source, note), empty at the start
-  and editable; **import from a MultiPak export** of the user's RSF table (format **unknown**: needs a sample, Q5). No values are
-  shipped in code unless you provide or approve a list.
+* **Priority (decided): component % within one region** (chemical states of one element: e.g. the S 2p species, the V oxidation
+  states), which needs no RSF: fraction = component area / sum of the component areas of that region (doublet = both partners).
+* **RSF table** (decided): no RSF is in the files (1.3) and no table is available. A project table `xps_rsf` (element, line, RSF,
+  source, note), **empty by default** and editable; atomic % across elements is **disabled until RSFs are entered** for every
+  element involved, and the source of each RSF is shown next to the result. No built-in values (the optional theoretical set is
+  left out, section 0 item 7).
 * Only regions measured at **the same pass energy** are quantified together; mixing pass energies is refused with a message
   (survey 224 eV vs narrow 27 eV in these files; file 120 has C 1s at 55 eV).
 * Whether the RSFs expect transmission-corrected data, and whether the stored c/s already are, is unknown (1.3): the
@@ -298,9 +392,11 @@ Decision is yours (Q2).
 
 * **Model (format-independent):** a profile is an `XpsSeries` of acquisitions of one spot, each with `cycle_index` and
   cumulative `sputter_time_s`; the GCIB settings are stored once.
-* **Readers:** `.pro` (native) is **blocked** until a sample file exists (Q1). Two paths that can work before that:
-  a profile exported to VAMAS (one block per region per cycle), and a **set of `.spe` files** of one spot ordered by the user
-  (each with a typed sputter time).
+* **Readers:** `.pro` (native) is decoded (1.5); the core reader of 14a already returns all cycles and the two tables, but the
+  import accepts only `SPECTRUM` files until step 14e (a `DEPTHPRO` file is listed in the import dialog with "depth profiles come
+  in step 14e"). The sputter time of a cycle is taken from descriptor 7 **only when `SputterMode` is not `NoSputter`**, labelled
+  "sputter time (as stored)"; for `NoSputter` series the axis is the cycle index. A **set of `.spe` files** of one spot ordered by
+  the user (each with a typed sputter time) stays possible.
 * **Axis:** sputter time (s or min). **Never depth**: the header has `GCIBSputterRate: 0.0 A/min`; a depth axis needs a
   rate typed by the user and is labelled "depth (nominal, rate x nm/min)".
 * Calibration per cycle (section 5), fit template + links (7.3), atomic % and component % per cycle (section 8).
@@ -352,6 +448,10 @@ Next free version: `CURRENT_SCHEMA_VERSION = 16` in `storage/schema.py` (read); 
 change. If anything else lands first, XPS takes the next number. Migration `v16 → v17` adds tables only (automatic backup as
 usual), all added to `SCHEMA_TABLE_STATEMENTS` (Compact) and `CANONICAL_PRIMARY_KEYS`.
 
+**Step 14a creates only `xps_acquisitions`, `xps_regions` and `xps_points`** (with `cycle_index` in the regions / points keys, so a
+profile fits without a change). The fit, RSF, line-default and series tables below are added by the steps that use them, each with
+its own migration (next free version then): an empty table nobody writes is not created ahead of time.
+
 * `xps_acquisitions`: `acq_id` (`XPS-0001`, counter in `app_meta`), name, batch, composition, `experiment_id` (optional),
   sample name, state (+ source / confirmed), potential_V (+ source), reference electrode, `position_id`, `position_name`,
   `series_id` (profile; null for a single spectrum), `cycle_index`, `sputter_time_s`, date, file name / sha256 / format / parser
@@ -368,7 +468,7 @@ usual), all added to `SCHEMA_TABLE_STATEMENTS` (Compact) and `CANONICAL_PRIMARY_
   model hash (a result whose model changed is stale and redrawn as such).
 * `xps_rsf`: (element, line) → rsf, source, note.
 * `xps_line_defaults`: (element, line) → doublet splitting, ratio, FWHM policy, source.
-* `raw_files`: reused for the `.spe` bytes (3.5).
+* `xps_acquisitions.file_blob`: the original file bytes (3.5; not `raw_files`).
 
 ## 12. Tests and golden plan
 
@@ -425,6 +525,32 @@ usual), all added to `SCHEMA_TABLE_STATEMENTS` (Compact) and `CANONICAL_PRIMARY_
 
 ## 15. Open questions
 
+**Round 2 status:** Q1 answered (two `.pro` files, no exports: 1.5, 1.6), Q2 (scipy), Q3 (names), Q4 (attach) and Q5 (RSFs)
+answered in section 0; Q8 cannot be done (no exports): replaced by the checks of 1.6. Still open: Q6, Q7, Q9, Q10 and these new ones:
+
+11. **Which gun sputtered profile 163?** `DepthCalDef` names `Ar+` with the setting `'2kV2x2_1myA'` (reads like the monatomic Ar⁺
+    gun, 2 kV, 2 × 2 mm, 1 µA), while you said GCIB; the GCIB keys are in every header whatever was used. The profile view will
+    show the setting text as stored.
+12. **Cycle 0 of 163:** surface (before any sputtering) or after the first 1.5 min? The stored time table says 90 s for cycle 0.
+13. **What is the final `_1` of the `.pro` names** (`B21_05V_Dch_02_1`)? Ignored for now.
+14. **"Check sign" threshold:** a discharged sample with 0 < E < 0.2 V gets the hint (proposal). Is 0.2 V right?
+
+**Answers (user, 2026-11-15, round 3):**
+
+* **(11)** Confirmed: the depth profiles were sputtered with **monatomic Ar⁺** (as the header says), **not GCIB**, and not every
+  sample has a profile (many are surface-only). The ion source is shown **exactly as the header gives it** (the `DepthCalDef` ion
+  and setting text, e.g. `Ar+ '2kV2x2_1myA'`). Profile plots carry the visible note: *"Monatomic Ar+ sputtering: metal reduction
+  and preferential S loss can be beam-induced; compare with an unsputtered sample of the same state."* Compare marks each entry
+  **surface-only** or **sputtered**. (Design text that assumed GCIB, sections 0 / 1.5 / 9, is superseded by this answer.)
+* **(12)** Unknown whether cycle 0 is the unsputtered surface: the x axis is labelled **"Sputter cycle"**; the decoded times are
+  shown marked **"unverified"**.
+* **(13)** The `_1` suffix of `.pro` names is ignored.
+* **(14)** 0.2 V is fine for the "check sign" hint; the threshold is **editable** (a project setting).
+
+---
+
+Round-1 questions, as asked:
+
 1. **Depth profiles.** None of the files is a profile (no `.pro`, all sputter fields 0). Can you put one GCIB depth profile in
    `tests/data/xps/` as **`.pro`** and, from MultiPak, the same profile exported as **VAMAS** (and, if possible, ASCII)? Were the
    profiles saved as one `.pro`, or as one `.spe` per sputter step? Is `_03` in `B21_-013V_Dch_03` / `sputter_test_02` part of a
@@ -449,3 +575,70 @@ usual), all added to `SCHEMA_TABLE_STATEMENTS` (Compact) and `CANONICAL_PRIMARY_
 9. **B25 files have no V 2p3/2 region** (the template row `V2p3` was not acquired; `O1s` covers 523–543 eV). Expected, or is the
    V 2p data in another file?
 10. **Kinetic energy / Auger.** Is a kinetic-energy axis or Auger parameter needed (not planned)?
+
+---
+
+## 16. Step 14a as built (2026-11-15)
+
+Scope as asked: the `.spe` reader (region table, binary data, energy axis), import as an XPS technique, file-name parsing per
+section 0 item 3, region plots in the Experiment view with a selectable calibration reference, a golden test on the user's files.
+Fitting, backgrounds, quantification, depth profiles, Compare and Dashboard are **not** in 14a.
+
+**Code.**
+
+| module | content |
+|---|---|
+| `core/xps/formats_phi.py` | `.spe` / `.pro` reader with every check of 1.2 / 1.5 (region numbering, points, cycles, `f4`, `c/s`, byte counts, offsets, axis end, last byte = file size); `.pro` cycles and the two tables are decoded too |
+| `core/xps/model.py`, `detect.py`, `lines.py` | parsed data classes, detection by content (`SOFH` + `Technique: XPS`), region labels (`S2p` → `S 2p`, `Su1s` → `Survey`, repeats numbered) |
+| `core/xps/filename.py` | XPS name tokens: batch, potential with the implicit decimal, `prist` / `Dch` / `Ch`, composition (same free-text rule as other files); read from the header's `DefectPosName`, else the file name; `check_sign_hint` |
+| `core/xps/calibration.py` | `Calibration` (none / C 1s / internal / manual, JSON), `measure_peak` (smoothed maximum + parabolic refinement, optional window), `compute_shift`, `apply_shift` |
+| `storage/schema.py`, `storage/xps.py` | schema **v17**: `xps_acquisitions` (with `file_blob`), `xps_regions`, `xps_points`; migration v16 → v17 (tables only, automatic backup); `XpsStore` (add / get / list / regions / region data / update / confirm tokens / calibration / delete) |
+| `storage/catalog.py`, `core/techniques.py` | XPS batches and compositions join the autocompletes; deleting an experiment unlinks its XPS acquisitions (they stay as sample entries); technique tag and filter `XPS` |
+| `ui/xps_import_section.py`, `ui/import_dialog.py`, `ui/dialogs.py` | an "XPS acquisitions" card in the one Import dialog; `.spe` / `.pro` in the file pickers and the folder scan (the type is still decided by content) |
+| `ui/xps_section.py`, `ui/xps_plots.py`, `ui/experiment_view.py` | the XPS card: acquisition and region selectors, Calibrated / As measured axis, calibration controls, calibration line, state / potential / ± / Confirm, the plot (binding energy high → low) |
+| `ui/catalog_sidebar.py`, `ui/app.py` | XPS sample entries in the Library (tag `XPS`, amber "from name, unconfirmed"), click opens the card; after an XPS-only import the first acquisition opens; the open sample entry is saved in the session |
+
+**Behaviour.**
+
+* Import: each PHI spectrum becomes a sample entry under its batch (link to an experiment optional in the dialog). Batch, state,
+  potential and composition read from the name are amber until **Confirm values** or an edit; the **±** button flips the potential's
+  sign; a discharged sample with 0 < E < 0.2 V shows **check sign** (also in the toast after the import). Files already in the project
+  (same SHA-256) are skipped unless ticked. Depth profiles are listed with "imported from step 14e on" and not stored. Unreadable files
+  are listed with the reader's message.
+* XPS card: shows C 1s first when there is one. Calibration choices are stored with the acquisition at once; C 1s defaults to
+  284.8 eV; an internal peak needs a region and a typed value (none assumed); the line under the plot states the measured position,
+  the method ("smoothed maximum"), the target and ΔE, or why no shift could be computed (amber). The shift applies to every region of
+  the acquisition. A dotted line marks the measured reference peak when the reference region is shown.
+* The card sits half width in an experiment's grid (when acquisitions are linked) or full width for a sample entry, like the XRD card.
+
+**Defaults chosen in 14a (to approve).**
+
+| topic | default | why |
+|---|---|---|
+| Check-sign threshold | 0 < E < 0.2 V for a discharged sample | catches `013V`, not `035V` (Q14) |
+| Peak position for calibration | maximum of a 7-point, order-2 Savitzky–Golay smoothing, parabolic refinement; no window unless given | fitting comes in 14c; the method is named in the UI |
+| First region shown | C 1s, else the first narrow region | the calibration reference is checked first |
+| Name of an acquisition | the stage-position name (`B25_035V_Dch_01`), editable at import | what the user typed at the instrument |
+| Original bytes | in `xps_acquisitions.file_blob` | section 3.5 |
+| XPS-only experiments' summary card | not adapted (an experiment normally has cycling data; XPS sample entries have their own header) | out of 14a scope |
+
+**Tests.** `tests/test_xps_core.py` (synthetic byte-level files from `tests/xps_fixtures.py`: round trip, 13 corrupted-file
+checks, detection, names, labels, calibration), `tests/test_xps_storage.py` (schema, migration with backup, store, catalog hooks,
+Compact), `tests/test_xps_ui.py` (figure, Library, card, calibration, ±, check sign, session, import dialog, ingest),
+`tests/test_xps_golden_local.py` (section 1.6 checks on the user's 8 files + an intensity checksum snapshot in the git-ignored
+`tests/_golden_local/xps_checksums.json`; skipped without the files). Four older tests that pinned schema v16 now expect v17.
+
+**Not in 14a / still open.** Delete an acquisition from the UI (the store has `delete_acquisition`; the typed-"yes" delete flow of
+Phase 10 F is not wired for XPS yet); link / unlink an experiment after import; the "Re-read file names" action for XPS; Compare and
+Dashboard (14f); background, fitting, component % (14b–14d); depth profiles (14e).
+
+**Round 3 additions (answers 11–14).** `core/xps/profile.py`: the ion source exactly as the header gives it (`Ar+ '2kV2x2_1myA'`,
+from `DepthCalDef`), `sample_kind` (**sputtered** = a depth profile whose `SputterMode` is not `NoSputter`, else **surface-only**),
+`cycle_times` (only when every region has the same time per cycle and the series was sputtered) and `cycle_tick_labels`
+(`0 · 90 s (unverified)`), `MONATOMIC_AR_NOTE`. `ui/xps_plots.build_profile_region_figure` draws a profile region with a
+"Sputter cycle …" legend, the source in the title and the note in the figure; it is **not shown anywhere yet**: profile plots arrive
+with step 14e and use it then. Shown now: the import dialog's profile rows (kind, `SputterMode`, the source as written, the cycles
+with unverified times, the note), the surface-only / sputtered label in the XPS card, the sample header and the Library row
+(Compare uses the same `sample_kind` in step 14f; there is no XPS Compare yet). The "check sign" threshold is a project setting
+(`app_meta['xps_check_sign_below_V']`, default 0.2 V, 0 < value ≤ 5 V), editable in the import dialog and in the XPS card. The `_1`
+suffix of `.pro` names is ignored (the tokens come from the position name; a test covers the file-name fallback too).

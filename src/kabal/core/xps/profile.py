@@ -1,0 +1,119 @@
+"""Depth-profile labels of PHI files (Phase 14a; the user's answers 11–13 of 2026-11-15, design section 15).
+
+* The ion source is shown **exactly as the header gives it**: the ion and the setting text of the ``DepthCalDef`` line
+  (``Ar+ '2kV2x2_1myA'``). The user confirmed the profiles were sputtered with monatomic Ar⁺, not GCIB.
+* The horizontal axis is **"Sputter cycle"** (it is not known whether cycle 0 is the unsputtered surface). The times decoded from the
+  ``s`` table are shown marked **"unverified"**; they are given only when every region has the same time per cycle (a ``NoSputter``
+  series stores what looks like elapsed times instead: no sputter times then).
+* Plots of a monatomic Ar⁺ profile carry :data:`MONATOMIC_AR_NOTE`.
+* An acquisition is **sputtered** when it is a depth profile whose ``SputterMode`` is not ``NoSputter``; otherwise **surface-only**.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from kabal.core.xps.model import PHI_DEPTH_PROFILE
+
+SPUTTER_CYCLE_TITLE = "Sputter cycle"
+UNVERIFIED = "unverified"
+MONATOMIC_AR_NOTE = (
+    "Monatomic Ar+ sputtering: metal reduction and preferential S loss can be beam-induced; "
+    "compare with an unsputtered sample of the same state."
+)
+SURFACE_ONLY = "surface-only"
+SPUTTERED = "sputtered"
+KIND_LABELS = {SURFACE_ONLY: "Surface-only", SPUTTERED: "Sputtered"}
+NO_SPUTTER = "NoSputter"
+_QUOTED = re.compile(r"'[^']*'")
+
+
+@dataclass(frozen=True)
+class SputterInfo:
+    """What the header says about sputtering (``None`` = not stated)."""
+
+    mode: str | None  # SputterMode: Alternating | NoSputter | ...
+    ion: str | None  # the DepthCalDef ion token as written (``Ar+``)
+    setting: str | None  # the DepthCalDef setting text as written, quotes included (``'2kV2x2_1myA'``)
+    depth_cal_def: str | None  # the whole DepthCalDef value
+
+    @property
+    def source_text(self) -> str | None:
+        """The ion source exactly as the header gives it: ``Ar+ '2kV2x2_1myA'``."""
+        parts = [p for p in (self.ion, self.setting) if p]
+        return " ".join(parts) or None
+
+    @property
+    def is_monatomic_ar(self) -> bool:
+        return (self.ion or "").strip() == "Ar+"
+
+
+def _text(header: dict[str, Any], key: str) -> str | None:
+    v = header.get(key)
+    if isinstance(v, list):
+        v = v[0] if v else None
+    return None if v is None else (str(v).strip() or None)
+
+
+def sputter_info(header: dict[str, Any]) -> SputterInfo:
+    """Read ``SputterMode`` and the first ``DepthCalDef`` line (``1 Layer1 1 0.0000 0.0000 Ar+ 6.00 ... '2kV2x2_1myA' ...``)."""
+    mode = _text(header, "SputterMode")
+    dcd = _text(header, "DepthCalDef")
+    ion = setting = None
+    if dcd:
+        tokens = dcd.split()
+        ion = tokens[5] if len(tokens) > 5 else None
+        m = _QUOTED.search(dcd)
+        setting = m.group() if m else None
+    return SputterInfo(mode, ion, setting, dcd)
+
+
+def sample_kind(file_type: str | None, sputter_mode: str | None) -> str:
+    """``sputtered`` for a depth profile that was sputtered, else ``surface-only``."""
+    if file_type == PHI_DEPTH_PROFILE and sputter_mode and sputter_mode != NO_SPUTTER:
+        return SPUTTERED
+    return SURFACE_ONLY
+
+
+def cycle_times(tables: dict[str, Any], sputter_mode: str | None) -> list[float] | None:
+    """The time per cycle (s) of the ``s`` table when every region has the same row and the series was sputtered, else ``None``.
+
+    The meaning of these values is NOT verified (design 1.5): callers show them marked :data:`UNVERIFIED`."""
+    if sputter_mode == NO_SPUTTER or "s" not in tables:
+        return None
+    arr = np.asarray(tables["s"], dtype=float)
+    if arr.ndim != 2 or arr.shape[0] == 0 or not np.all(arr == arr[0]):
+        return None
+    return [float(v) for v in arr[0]]
+
+
+def cycle_tick_labels(n_cycles: int, times_s: list[float] | None) -> list[str]:
+    """Tick labels of the "Sputter cycle" axis: ``0``, ``1`` … with the decoded time when known (``0 · 90 s (unverified)``)."""
+    if times_s is None or len(times_s) != n_cycles:
+        return [str(i) for i in range(n_cycles)]
+    return [f"{i} · {t:g} s ({UNVERIFIED})" for i, t in enumerate(times_s)]
+
+
+def profile_note(info: SputterInfo) -> str | None:
+    """The note shown on profile plots (monatomic Ar⁺ only)."""
+    return MONATOMIC_AR_NOTE if info.is_monatomic_ar else None
+
+
+__all__ = [
+    "KIND_LABELS",
+    "MONATOMIC_AR_NOTE",
+    "SPUTTERED",
+    "SPUTTER_CYCLE_TITLE",
+    "SURFACE_ONLY",
+    "UNVERIFIED",
+    "SputterInfo",
+    "cycle_tick_labels",
+    "cycle_times",
+    "profile_note",
+    "sample_kind",
+    "sputter_info",
+]

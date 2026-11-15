@@ -27,6 +27,7 @@ from kabal.core.filename_tokens import composition_key
 from kabal.core.techniques import filter_options, passes_filter, tag_labels
 from kabal.core.xrd.filename import batch_key
 from kabal.storage.catalog import CatalogManager
+from kabal.storage.xps import XpsStore
 from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
 from kabal.ui.delete_dialog import trash_button
@@ -347,6 +348,9 @@ class CatalogSidebar(param.Parameterized):
     on_collapse_toggled = param.Parameter(default=None)
     on_xrd_scan_selected = param.Parameter(default=None)
     active_xrd_scan_id = param.String(default="", allow_None=True)
+    #: XPS sample entries (acquisitions without an experiment, Phase 14a): click callback and the highlighted row
+    on_xps_selected = param.Parameter(default=None)
+    active_xps_id = param.String(default="", allow_None=True)
     #: Sample-only XRD entries ticked for Compare (experiments with XRD are compared through their experiment)
     compared_scan_ids = param.List(default=[])
     on_scan_comparison_changed = param.Parameter(default=None)
@@ -835,6 +839,29 @@ class CatalogSidebar(param.Parameterized):
         self.active_xrd_scan_id = scan_id or ""
         self.rebuild_tree()
 
+    def set_active_xps(self, acq_id: str | None) -> None:
+        """Highlight an XPS sample row (the experiment highlight is left as it is)."""
+        self.active_xps_id = acq_id or ""
+        self.rebuild_tree()
+
+    def _visible_xps(self) -> list[Any]:
+        """XPS sample entries (acquisitions without an experiment) that pass the search box, the Technique and the Composition filters."""
+        if not self.catalog or not passes_filter(["xps"], self.technique_filter):
+            return []
+        try:
+            acqs = XpsStore(self.catalog).list_acquisitions()
+        except Exception:
+            logger.exception("Could not list the XPS acquisitions")
+            return []
+        acqs = [a for a in acqs if not a.experiment_id and self._passes_composition(a.composition)]
+        q = (self.search_query or "").casefold()
+        if not q:
+            return acqs
+        return [
+            a for a in acqs
+            if q in " ".join(filter(None, [a.name, a.batch, a.composition, a.state, a.acq_id, a.source_filename])).casefold()
+        ]  # fmt: skip
+
     def _visible_xrd_scans(self) -> list[Any]:
         """Sample-only XRD entries (scans without an experiment) that pass the search box and the Technique dropdown.
 
@@ -1119,10 +1146,11 @@ class CatalogSidebar(param.Parameterized):
                 filtered_experiments.append(exp)
 
         scans = self._visible_xrd_scans()
+        xps_items = self._visible_xps()
         batch_names = self.catalog.batch_names() if (self.catalog and scans) else []
         self._batch_states = {s.scan_id: scan_batch_state(s, batch_names)[1] for s in scans}  # amber marker of the rows
 
-        if not filtered_experiments and not scans:
+        if not filtered_experiments and not scans and not xps_items:
             self.tree_container.append(
                 pn.pane.Markdown(
                     "*No matching experiments found.*",
@@ -1150,11 +1178,18 @@ class CatalogSidebar(param.Parameterized):
                 b = by_fold.setdefault(batch_key(b), b)  # "b21" joins "B21"; "V2S3LI2S-1-1M" joins "V2S3-Li2S_1-1M" (case, "-" and "_" ignored)
                 scans_by_batch.setdefault(b, []).append(scan)
                 groups.setdefault(b, [])
+            xps_by_batch: dict[str, list[Any]] = {}
+            for acq in xps_items:
+                b = by_fold.setdefault(batch_key(acq.batch or "No batch"), acq.batch or "No batch")
+                xps_by_batch.setdefault(b, []).append(acq)
+                groups.setdefault(b, [])
 
             # Render batch groups (experiments, then the XRD scans of the same batch)
             for group_name in sorted(groups.keys(), key=lambda x: (x == "No batch", x)):
                 exps = groups[group_name]
-                section = self._render_group_section(f"Batch: {group_name}", exps, scans_by_batch.get(group_name, []))
+                section = self._render_group_section(
+                    f"Batch: {group_name}", exps, scans_by_batch.get(group_name, []), xps_by_batch.get(group_name, [])
+                )
                 self.tree_container.append(section)
 
         elif self.group_by == "Cell":
@@ -1169,6 +1204,8 @@ class CatalogSidebar(param.Parameterized):
                 self.tree_container.append(section)
             if scans:
                 self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
+            if xps_items:
+                self.tree_container.append(self._render_group_section("Samples (XPS only)", [], [], xps_items))
 
         elif self.group_by == "Composition":
             # one group per composition key: "V2S3Li2S_1-1M" and "V2S3-LI2S_1-1M" are one group, shown with the first spelling met
@@ -1181,9 +1218,16 @@ class CatalogSidebar(param.Parameterized):
             for scan in scans:
                 key = composition_key(scan.composition)
                 comp_groups.setdefault(key, (spelling.get(key, "No composition"), [], []))[2].append(scan)
+            xps_by_comp: dict[str, list[Any]] = {}
+            for acq in xps_items:
+                key = composition_key(acq.composition)
+                comp_groups.setdefault(key, (spelling.get(key, acq.composition or "No composition"), [], []))
+                xps_by_comp.setdefault(key, []).append(acq)
             for key in sorted(comp_groups, key=lambda k: (k == "", comp_groups[k][0].casefold())):
                 label, exps, group_scans = comp_groups[key]
-                self.tree_container.append(self._render_group_section(f"Composition: {label}", exps, group_scans))
+                self.tree_container.append(
+                    self._render_group_section(f"Composition: {label}", exps, group_scans, xps_by_comp.get(key, []))
+                )
 
         elif self.group_by == "Formulation":
             # one group per electrode formulation (the experiment's own, else its batch's); XRD scans have none
@@ -1194,6 +1238,8 @@ class CatalogSidebar(param.Parameterized):
                 self.tree_container.append(self._render_group_section(f"Formulation: {label}", form_groups[label]))
             if scans:
                 self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
+            if xps_items:
+                self.tree_container.append(self._render_group_section("Samples (XPS only)", [], [], xps_items))
 
         elif self.group_by == "Date":
             groups: dict[str, list[dict[str, Any]]] = {}
@@ -1207,18 +1253,22 @@ class CatalogSidebar(param.Parameterized):
                 self.tree_container.append(section)
             if scans:
                 self.tree_container.append(self._render_group_section("Samples (XRD only)", [], scans))
+            if xps_items:
+                self.tree_container.append(self._render_group_section("Samples (XPS only)", [], [], xps_items))
 
         else:  # None: flat list
             flat_rows = [self._render_experiment_row(exp) for exp in filtered_experiments]
             flat_rows += [self._render_scan_row(scan) for scan in scans]
+            flat_rows += [self._render_xps_row(acq) for acq in xps_items]
             self.tree_container.extend(flat_rows)
 
     def _render_group_section(
-        self, label: str, exps: list[dict[str, Any]], scans: list[Any] | None = None
+        self, label: str, exps: list[dict[str, Any]], scans: list[Any] | None = None, xps: list[Any] | None = None
     ) -> pn.Column:
         """Render a collapsible group section with highlighted header (#e8edf3) and divided experiment rows (then XRD scan rows)."""
         rows = [self._render_experiment_row(exp) for exp in exps]
         rows += [self._render_scan_row(scan) for scan in scans or []]
+        rows += [self._render_xps_row(acq) for acq in xps or []]
         rows_box = pn.Column(
             *rows,
             sizing_mode="stretch_width",
@@ -1228,7 +1278,7 @@ class CatalogSidebar(param.Parameterized):
         )
 
         arrow_icon = "▾"
-        count_str = f"({len(exps) + len(scans or [])})"
+        count_str = f"({len(exps) + len(scans or []) + len(xps or [])})"
         header_btn = pn.widgets.Button(
             name=f"{arrow_icon}  {label}  {count_str}",
             button_type="default",
@@ -1507,6 +1557,58 @@ class CatalogSidebar(param.Parameterized):
             styles={
                 "align-items": "center", "cursor": "pointer", "background": "#ede9fe" if is_active else "#f3f6f9", "border": "none",
                 "border-bottom": "1px solid #e3e1dc", "border-left": "3px solid #5b21b6" if is_active else "3px solid transparent",
+                "border-radius": "0px", "padding": "10px 14px", "min-height": "48px", "flex-shrink": "0", "width": "100%", "box-sizing": "border-box", "overflow": "hidden",
+            },
+            margin=0,
+        )  # fmt: skip
+
+    def _render_xps_row(self, acq: Any) -> pn.Row:
+        """One XPS sample entry: an "XPS" tag, the name and a muted line (state, potential, date); amber while values read from the
+        name are unconfirmed. A click shows its card in the Experiment area."""
+        is_active = acq.acq_id == self.active_xps_id
+        pot = f"{acq.potential_V:+.2f} V" if acq.potential_V is not None else ""
+        sub = " · ".join(b for b in (acq.sample_kind_label, acq.state_label if acq.state else "", pot, acq.acquired_date or "") if b)
+
+        def on_click(_event: Any, aid=acq.acq_id) -> None:
+            def _open() -> None:
+                self.set_active_xps(aid)
+                if self.on_xps_selected:
+                    self.on_xps_selected(aid)
+
+            run_busy(_open, label="Opening XPS acquisition…")
+
+        btn_styles = {"text-align": "left", "background": "transparent", "border": "none", "padding": "0", "margin": "0", "overflow": "hidden"}
+        label_btn = pn.widgets.Button(
+            name=acq.name, description=f"{acq.name} ({acq.acq_id})", button_type="default", sizing_mode="stretch_width",
+            stylesheets=[EXP_ROW_LABEL_CSS], styles=dict(btn_styles), css_classes=["kabal-xps-row-label"],
+        )  # fmt: skip
+        sub_btn = pn.widgets.Button(
+            name=sub, description=sub, button_type="default", sizing_mode="stretch_width", stylesheets=[EXP_ROW_DESC_CSS],
+            styles=dict(btn_styles),
+        )  # fmt: skip
+        label_btn.on_click(on_click)
+        sub_btn.on_click(on_click)
+        tag = pn.pane.HTML(
+            "<span style='display:inline-block; font-size:10px; font-weight:700; letter-spacing:0.04em; color:#155e75; background:#cffafe; "
+            "border-radius:4px; padding:2px 5px;'>XPS</span>",
+            margin=(0, 8, 0, 0), width=40, css_classes=["kabal-xps-tag"],
+        )  # fmt: skip
+        amber = []
+        if acq.unconfirmed_tokens:
+            amber = [
+                pn.pane.HTML(
+                    "<span title='Values read from the position / file name: confirm them in the XPS card' "
+                    "style='font-size:10.5px; color:#92400e; background:#fef3c7; border-radius:4px; padding:1px 5px;'>from name, unconfirmed</span>",
+                    margin=0, css_classes=["kabal-xps-amber"],
+                )
+            ]  # fmt: skip
+        content = pn.Column(label_btn, sub_btn, *amber, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"})
+        return pn.Row(
+            tag, content, sizing_mode="stretch_width",
+            css_classes=["kabal-exp-row", "kabal-xps-row"] + (["kabal-exp-row-active"] if is_active else []),
+            styles={
+                "align-items": "center", "cursor": "pointer", "background": "#ecfeff" if is_active else "#f3f6f9", "border": "none",
+                "border-bottom": "1px solid #e3e1dc", "border-left": "3px solid #155e75" if is_active else "3px solid transparent",
                 "border-radius": "0px", "padding": "10px 14px", "min-height": "48px", "flex-shrink": "0", "width": "100%", "box-sizing": "border-box", "overflow": "hidden",
             },
             margin=0,

@@ -1,0 +1,331 @@
+"""Phase 14a (non-visual): XPS through the one Import dialog, the Library rows of XPS sample entries, the XPS card of the Experiment view
+(region plot, calibration reference, state / potential with the ± button and the "check sign" hint) and the session round trip."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from kabal.core.xps.calibration import Calibration
+from kabal.core.xps.formats_phi import parse_phi_bytes
+from kabal.storage.catalog import CatalogManager
+from kabal.storage.database import ProjectDatabase
+from kabal.storage.service import ImportService
+from kabal.storage.xps import XpsStore
+from kabal.ui import figure_cache
+from kabal.ui.app import KabalApp
+from kabal.ui.import_dialog import ImportDialog
+from kabal.ui.xps_plots import X_TITLE_CAL, X_TITLE_RAW, build_region_figure
+from kabal.ui.xps_section import AXIS_MEASURED
+from tests.xps_fixtures import Region, axis, build_phi, c1s_survey_spectrum, gaussian
+
+
+def _add_cycling_member(cat: CatalogManager, exp_id: str, dataset_id: str) -> None:
+    cat.con.execute(
+        "INSERT INTO datasets (dataset_id, name, technique, created_at, updated_at) VALUES (?, ?, 'cycling', current_timestamp, current_timestamp)",
+        [dataset_id, dataset_id],
+    )
+    cat.con.execute(
+        "INSERT INTO experiment_members (experiment_id, dataset_id, is_duplicate) VALUES (?, ?, FALSE)", [exp_id, dataset_id]
+    )
+
+
+def _spectrum(position: str, c1s: float = 282.0) -> bytes:
+    data = c1s_survey_spectrum(c1s, s2p_centre=159.5)
+    return data.replace(b"DefectPosName: B25_035V_Dch_01", f"DefectPosName: {position}".encode())
+
+
+@pytest.fixture()
+def app(tmp_path: Path):
+    figure_cache.clear()
+    os.environ["KABAL_SESSION_FILE"] = str(tmp_path / "session.json")
+    db_path = tmp_path / "xps_ui.batdb"
+    db = ProjectDatabase.create_new(db_path)
+    cat = CatalogManager(db)
+    cat.create_experiment(experiment_id="EXP-0001", name="Cell A", batch="B25", cell_id="ZQ6")
+    _add_cycling_member(cat, "EXP-0001", "D1")
+    store = XpsStore(cat)
+    for pos, exp in (("B25_prist_01", None), ("B25_035V_Dch_01", "EXP-0001")):
+        data = _spectrum(pos)
+        store.add_acquisition(parse_phi_bytes(data, f"Ronal_01_1_1_{pos}.spe"), data, batch="B25", experiment_id=exp)
+    db.close()
+    a = KabalApp(initial_db_path=db_path)
+    yield a
+    if a.db:
+        a.db.close()
+    os.environ.pop("KABAL_SESSION_FILE", None)
+    figure_cache.clear()
+
+
+def _texts(col: Any) -> str:
+    out = []
+    for o in col.select():
+        for attr in ("object", "name"):
+            v = getattr(o, attr, None)
+            if isinstance(v, str):
+                out.append(v)
+    return " ".join(out)
+
+
+def _by_name(app: KabalApp, name: str) -> str:
+    return next(a.acq_id for a in XpsStore(app.catalog).list_acquisitions() if a.name == name)
+
+
+# ------------------------------------------------------------------------------------------------------------- figure
+
+
+def test_region_figure_runs_from_high_to_low_binding_energy_and_applies_the_shift() -> None:
+    be = axis(296.0, -0.1, 201)
+    y = 1000 + gaussian(be, 282.0, 1.2, 2e4)
+    fig = build_region_figure(be, y, "C 1s", shift_eV=2.8, calibrated=True, marker_eV=284.8)
+    x = np.asarray(fig.data[0].x)
+    assert x[0] == pytest.approx(298.8) and x[-1] == pytest.approx(278.8)
+    assert list(fig.layout.xaxis.range) == pytest.approx([298.8, 278.8])  # high binding energy on the left
+    assert fig.layout.xaxis.title.text == X_TITLE_CAL
+    raw = build_region_figure(be, y, "C 1s", shift_eV=2.8, calibrated=False)
+    assert np.asarray(raw.data[0].x)[0] == pytest.approx(296.0) and raw.layout.xaxis.title.text == X_TITLE_RAW
+
+
+# ------------------------------------------------------------------------------------------------------------- Library
+
+
+def test_the_library_lists_xps_sample_entries_under_their_batch_with_a_tag(app: KabalApp) -> None:
+    sb = app.sidebar
+    sb.group_by = "Batch"
+    sb.rebuild_tree()
+    text = _texts(sb.tree_container)
+    assert "B25_prist_01" in text and "XPS" in text
+    assert "B25_035V_Dch_01" not in text  # linked to an experiment: it lives on the experiment's XPS card
+    titles = [getattr(o, "title", "") for o in sb.tree_container.objects]
+    assert any(t.startswith("Batch: B25") and "(2)" in t for t in titles)  # the experiment and the XPS entry
+    sb.group_by = "Cell"
+    sb.rebuild_tree()
+    assert any(getattr(o, "title", "").startswith("Samples (XPS only)") for o in sb.tree_container.objects)
+    sb.technique_filter = ["xrd"]
+    sb.rebuild_tree()
+    assert "B25_prist_01" not in _texts(sb.tree_container)
+    assert "xps" in app.catalog.experiment_technique_keys()["EXP-0001"]
+
+
+# ------------------------------------------------------------------------------------------------------------- card
+
+
+def test_a_sample_entry_opens_its_card_with_c1s_shown_and_no_calibration(app: KabalApp) -> None:
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    ev = app.experiment_view
+    assert app.mode_switch.value == "Experiment" and ev.active_sample_xps_id == aid and ev.active_experiment_id is None
+    assert ev._sample_pane.visible and not ev._grid_flex.visible
+    assert ev._xps.card in ev._sample_pane.objects and ev._xps.card.visible
+    assert "XPS sample entry" in ev._sample_header.object
+    sec = ev._xps
+    assert list(sec.region_select.options) == ["Survey", "C 1s", "S 2p"]
+    assert sec.region_select.value == 2  # C 1s is shown first
+    assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(296.0)  # no calibration yet
+    assert "as measured" in sec.cal_line.object
+    # choosing an experiment leaves the sample view and puts the card back in the grid
+    app.sidebar.set_active_experiment("EXP-0001")
+    ev.set_active_experiment("EXP-0001")
+    assert ev.active_sample_xps_id is None and not ev._sample_pane.visible
+    assert ev._xps.card in ev._grid_row_xps.objects and ev._grid_row_xps.visible
+    assert [a.name for a in sec.acquisitions] == ["B25_035V_Dch_01"]
+
+
+def test_c1s_calibration_is_stored_and_moves_every_region(app: KabalApp) -> None:
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    sec.ref_select.value = "c1s"
+    assert sec.ref_value.visible and sec.ref_value.value == pytest.approx(284.8) and not sec.ref_region.visible
+    stored = XpsStore(app.catalog).require(aid).calibration
+    assert stored.reference == "c1s" and stored.reference_eV == pytest.approx(284.8)
+    assert sec.last_result is not None and sec.last_result.shift_eV == pytest.approx(2.8, abs=0.01)
+    assert "ΔE = +2.80 eV" in sec.cal_line.object
+    assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(296.0 + 2.8, abs=0.01)
+    sec.select_region_label("S 2p")
+    assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(175.0 + 2.8, abs=0.01)  # same shift for every region
+    sec.axis_toggle.value = AXIS_MEASURED
+    assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(175.0)
+    # an internal peak: no value is assumed; the user types it
+    sec.ref_select.value = "internal"
+    assert sec.ref_value.value is None and sec.ref_region.visible
+    assert "enter the binding energy" in sec.cal_line.object
+    sec.ref_region.value = 3
+    sec.ref_value.value = 161.6
+    cal = XpsStore(app.catalog).require(aid).calibration
+    assert (cal.reference, cal.region_index, cal.reference_eV) == ("internal", 3, pytest.approx(161.6))
+    assert sec.last_result.ok
+    sec.set_calibration(Calibration("manual", manual_shift_eV=1.5))
+    assert XpsStore(app.catalog).require(aid).calibration.manual_shift_eV == 1.5 and sec.manual_shift.visible
+
+
+def test_state_potential_flip_and_check_sign(app: KabalApp) -> None:
+    store = XpsStore(app.catalog)
+    data = _spectrum("B21_013V_Dch_03")
+    tokens = {"potential": {"value": 0.13, "confirmed": False}, "state": {"value": "discharged", "confirmed": False}}
+    acq = store.add_acquisition(
+        parse_phi_bytes(data, "x.spe"), data, batch="B21", state="discharged", potential_V=0.13, potential_from_filename=True,
+        filename_tokens=tokens,
+    )  # fmt: skip
+    app._open_xps(acq.acq_id)
+    sec = app.experiment_view._xps
+    assert "check sign" in sec.sample_note.object and "from name, unconfirmed" in sec.sample_note.object
+    assert sec.pot_input.stylesheets and sec.confirm_btn.visible
+    sec.sign_btn.clicks += 1  # the minus was missing from the name
+    fresh = store.require(acq.acq_id)
+    assert fresh.potential_V == pytest.approx(-0.13) and fresh.potential_source == "user"
+    assert "check sign" not in sec.sample_note.object and not sec.pot_input.stylesheets
+    sec.confirm_btn.clicks += 1
+    assert store.require(acq.acq_id).unconfirmed_tokens == {} and not sec.confirm_btn.visible
+
+
+def test_the_session_restores_an_xps_sample_entry(app: KabalApp) -> None:
+    from kabal.storage.session import load_session_state
+
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    app._save_current_session()
+    assert load_session_state()["active_xps_id"] == aid
+    app.db.close()
+    again = KabalApp()
+    try:
+        assert again.experiment_view.active_sample_xps_id == aid and again.sidebar.active_xps_id == aid
+    finally:
+        again.db.close()
+
+
+# ------------------------------------------------------------------------------------------------------------- import
+
+
+def _dialog(app: KabalApp) -> ImportDialog:
+    dlg = app.import_dialog
+    dlg.catalog = app.catalog
+    return dlg
+
+
+def _write(tmp_path: Path) -> dict[str, Path]:
+    out = {}
+    for key, pos in (("dch", "B21_-013V_Dch_03"), ("nominus", "B21_013V_Dch_04"), ("ch", "B21_21V_Ch_01")):
+        p = tmp_path / f"Ronal_01_9_9_{pos}.spe"
+        p.write_bytes(_spectrum(pos))
+        out[key] = p
+    be = axis(296.0, -0.1, 201)
+    prof = build_phi(
+        [Region("C1s", 6, 296.0, -0.1, np.stack([1000 + gaussian(be, 284.8, 1.2, 2e4)] * 2), 55.0)],
+        file_type="DEPTHPRO", position_name="B21_05V_Dch_02", tables={"s": np.array([[90.0, 180.0]])},
+    )  # fmt: skip
+    out["pro"] = tmp_path / "Ronal_01_163_17_B21_05V_Dch_02_1.pro"
+    out["pro"].write_bytes(prof)
+    out["bad"] = tmp_path / "bad.spe"
+    out["bad"].write_bytes(_spectrum("B21_x")[:-10])
+    return out
+
+
+def test_the_import_dialog_recognises_xps_by_content_and_shows_values_amber(app: KabalApp, tmp_path: Path) -> None:
+    paths = _write(tmp_path)
+    dlg = _dialog(app)
+    dlg.open_for_files(list(paths.values()))
+    items = {it.path.name: it for it in dlg.xps.items}
+    assert len(items) == 5 and not dlg.xrd.items  # all recognised as XPS, none went to the electrochemistry parsers
+    card = dlg.xps.card()
+    text = _texts(card)
+    assert "XPS acquisitions (3)" in card.title
+    assert "cannot be read" in text and "depth profile(s)" in text and "035V" in text
+    dch = items[paths["dch"].name]
+    assert dch.pot_input.value == pytest.approx(-0.13) and dch.state_select.value == "discharged" and dch.batch_input.value == "B21"
+    assert dch.pot_input.stylesheets and not dch.confirm_chk.value  # amber until confirmed
+    nominus = items[paths["nominus"].name]
+    assert nominus.pot_input.value == pytest.approx(0.13) and "check sign" in nominus.sign_hint.object
+    nominus.sign_btn.clicks += 1
+    assert nominus.pot_input.value == pytest.approx(-0.13) and "check sign" not in nominus.sign_hint.object
+    assert nominus.confirm_chk.value  # editing a value confirms the row
+    assert items[paths["ch"].name].pot_input.value == pytest.approx(2.1)
+
+
+def test_ingest_stores_spectra_skips_profiles_and_duplicates(app: KabalApp, tmp_path: Path) -> None:
+    paths = _write(tmp_path)
+    dlg = _dialog(app)
+    dlg.import_service = ImportService(app.db, app.catalog)
+    finished: list[Any] = []
+    dlg.on_import_finished = lambda res, msg: finished.append((res, msg))
+    dlg.open_for_files([paths["dch"], paths["nominus"], paths["pro"]])
+    dlg._ingest_worker()
+    assert finished and "2 XPS acquisitions" in finished[0][1] and len(dlg.last_xps_ids) == 2
+    assert "depth profile" in finished[0][1] and "check the sign" in finished[0][1]
+    store = XpsStore(app.catalog)
+    stored = {store.require(i).name: store.require(i) for i in dlg.last_xps_ids}
+    a = stored["B21_-013V_Dch_03"]
+    assert a.batch == "B21" and a.state == "discharged" and a.potential_V == pytest.approx(-0.13)
+    assert a.potential_source == "filename" and set(a.unconfirmed_tokens) == {"batch", "state", "potential"}
+    assert a.experiment_id is None and store.file_bytes(a.acq_id) == paths["dch"].read_bytes()
+    # the same files again: already in the project, skipped
+    dlg.open_for_files([paths["dch"]])
+    assert dlg.xps.items[0].duplicate_of == [a.acq_id]
+    ids, errors, notes = dlg.xps.ingest()
+    assert ids == [] and errors == [] and any("already in the project" in n for n in notes)
+
+
+# ------------------------------------------------------------------------------------------------------------- answers 11-14
+
+
+def test_profile_row_shows_the_source_as_written_unverified_times_and_the_ar_note(app: KabalApp, tmp_path: Path) -> None:
+    be = axis(296.0, -0.1, 201)
+    prof = build_phi(
+        [Region("C1s", 6, 296.0, -0.1, np.stack([1000 + gaussian(be, 284.8, 1.2, 2e4)] * 2), 55.0)],
+        file_type="DEPTHPRO", position_name="B21_05V_Dch_02", tables={"s": np.array([[90.0, 180.0]])},
+        extra_header="DepthCalDef: 1 Layer1 1 0.0000 0.0000 Ar+ 3.00 1.50 2 '2kV2x2_1myA' 2.000",
+    )  # fmt: skip
+    p = tmp_path / "Ronal_01_163_17_B21_05V_Dch_02_1.pro"
+    p.write_bytes(prof)
+    dlg = _dialog(app)
+    dlg.open_for_files([p])
+    text = _texts(dlg.xps.card())
+    assert "Sputtered" in text and "Ar+ '2kV2x2_1myA'" in text
+    assert "Sputter cycles: 0 · 90 s (unverified), 1 · 180 s (unverified)" in text
+    assert "Monatomic Ar+ sputtering: metal reduction and preferential S loss can be beam-induced" in text
+
+
+def test_check_sign_threshold_is_editable_in_the_dialog_and_the_card(app: KabalApp, tmp_path: Path) -> None:
+    paths = _write(tmp_path)
+    dlg = _dialog(app)
+    dlg.open_for_files([paths["nominus"]])
+    dlg.xps.card()
+    it = dlg.xps.items[0]
+    assert dlg.xps.check_sign_below.value == pytest.approx(0.2) and "check sign" in it.sign_hint.object
+    dlg.xps.check_sign_below.value = 0.1  # 0.13 V is no longer "near 0 V"
+    assert "check sign" not in it.sign_hint.object
+    store = XpsStore(app.catalog)
+    assert store.check_sign_threshold() == pytest.approx(0.1)  # a project setting
+    dlg.xps.check_sign_below.value = 0.2
+    acq = store.add_acquisition(parse_phi_bytes(paths["nominus"].read_bytes(), "n.spe"), None, batch="B21", state="discharged", potential_V=0.13)
+    app._open_xps(acq.acq_id)
+    sec = app.experiment_view._xps
+    assert sec.check_sign_below.value == pytest.approx(0.2) and "check sign" in sec.sample_note.object
+    sec.check_sign_below.value = 0.1
+    assert "check sign" not in sec.sample_note.object and store.check_sign_threshold() == pytest.approx(0.1)
+
+
+def test_surface_only_is_shown_in_the_card_library_and_header(app: KabalApp) -> None:
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    ev = app.experiment_view
+    assert "Surface-only" in ev._xps.sample_note.object and "Surface-only" in ev._sample_header.object
+    assert "Surface-only" in _texts(app.sidebar.tree_container)
+
+
+def test_profile_figure_has_sputter_cycle_legend_source_and_note() -> None:
+    from kabal.core.xps.profile import MONATOMIC_AR_NOTE
+    from kabal.ui.xps_plots import build_profile_region_figure
+
+    be = axis(175.0, -0.1, 201)
+    y = np.stack([500 + gaussian(be, 161.5, 1.0, 4000)] * 2)
+    fig = build_profile_region_figure(be, y, "S 2p", "Ar+ '2kV2x2_1myA'", MONATOMIC_AR_NOTE, [90.0, 180.0])
+    assert [d.name for d in fig.data] == ["Sputter cycle 0 · 90 s (unverified)", "Sputter cycle 1 · 180 s (unverified)"]
+    assert "sputtered with Ar+ '2kV2x2_1myA'" in fig.layout.title.text
+    assert [a.text for a in fig.layout.annotations] == [MONATOMIC_AR_NOTE]
+    plain = build_profile_region_figure(be, y, "S 2p", None, None, None)
+    assert [d.name for d in plain.data] == ["Sputter cycle 0", "Sputter cycle 1"] and not plain.layout.annotations

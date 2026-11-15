@@ -60,6 +60,9 @@ CANONICAL_PRIMARY_KEYS: dict[str, list[str]] = {
     "xrd_references": ["ref_id"],
     "figure_templates": ["template_id"],
     "figures": ["figure_id"],
+    "xps_acquisitions": ["acq_id"],
+    "xps_regions": ["acq_id", "region_index"],
+    "xps_points": ["acq_id", "region_index", "cycle_index", "point_index"],
 }
 
 

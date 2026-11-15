@@ -1,0 +1,259 @@
+"""Phase 14a golden tests on the user's PHI files (``tests/data/xps/``, git-ignored; skipped when absent).
+
+There is no MultiPak export to compare against (the user's decision of 2026-11-15), so the reader is validated by internal consistency
+and physics (``docs/phase_14_xps_design.md`` section 1.6):
+
+* file facts read from the headers: regions, points, energy ranges, pass energies, cycles, position ids, tables;
+* byte accounting (the reader refuses any file whose blocks do not end exactly at the file size);
+* doublet splittings measured on real peaks: S 2p ≈ 1.18 eV, Ti 2p 5.7–6.1 eV, V 2p 7.3–7.6 eV (where one species dominates);
+* calibration: one shift per acquisition moves every region alike (C 1s reference and an internal S 2p reference agree);
+* the depth profile: the C 1s signal falls over the sputter cycles while the S 2p / Cl 2p positions stay put.
+
+The intensities are also pinned by a checksum snapshot in ``tests/_golden_local/xps_checksums.json`` (write it with
+``KABAL_GOLDEN=write``; without it the test compares and skips when the snapshot is absent).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.optimize import least_squares
+from scipy.signal import savgol_filter
+
+from kabal.core.xps.calibration import Calibration, compute_shift, measure_peak
+from kabal.core.xps.filename import tokens_for_file
+from kabal.core.xps.formats_phi import parse_phi_file
+
+DATA = Path(__file__).parent / "data" / "xps"
+GOLDEN = Path(os.environ.get("KABAL_GOLDEN_DIR") or Path(__file__).parent / "_golden_local") / "xps_checksums.json"
+
+pytestmark = pytest.mark.skipif(not DATA.is_dir() or not any(DATA.glob("*.spe")), reason="user XPS files not present")
+
+N201 = (201, -0.1)
+#: file -> (file type, cycles, position id, [(region, points, start eV, end eV, pass energy)])  -- read from the headers in this session
+FACTS = {
+    "Ronal_01_120_14_B25_035V_Dch_01.spe": ("SPECTRUM", 1, 14, [("Su1s", 1376, 1100, 0, 224), ("C1s", 201, 298, 278, 55)]),
+    "Ronal_01_149_12_B25_prist_01.spe": ("SPECTRUM", 1, 12, [
+        ("Su1s", 1376, 1100, 0, 224), ("Li1s", 201, 70, 50, 27), ("P2p", 201, 143, 123, 27), ("S2p", 201, 175, 155, 27),
+        ("Cl2p", 201, 213, 193, 27), ("C1s", 201, 296, 276, 27), ("Ti2p", 201, 469, 449, 27), ("O1s", 201, 543, 523, 27)]),
+    "Ronal_01_151_14_B25_035V_Dch_01.spe": ("SPECTRUM", 1, 14, [
+        ("Su1s", 1376, 1100, 0, 224), ("Li1s", 201, 70, 50, 27), ("P2p", 201, 143, 123, 27), ("S2p", 201, 175, 155, 27),
+        ("Cl2p", 201, 213, 193, 27), ("C1s", 201, 296, 276, 27), ("Ti2p", 201, 469, 449, 27), ("O1s", 201, 543, 523, 27)]),
+    "Ronal_01_155_3_B21_prist_01.spe": ("SPECTRUM", 1, 3, [
+        ("Su1s", 1376, 1100, 0, 224), ("Li1s", 201, 70, 50, 27), ("P2p", 201, 143, 123, 27), ("S2p", 201, 175, 155, 27),
+        ("Cl2p", 201, 213, 193, 27), ("C1s", 201, 296, 276, 27), ("O1s", 331, 540, 507, 27)]),
+    "Ronal_01_162_16_B21_21V_Ch_01.spe": ("SPECTRUM", 1, 16, [
+        ("Su1s", 1376, 1100, 0, 224), ("Li1s", 201, 70, 50, 27), ("P2p", 201, 143, 123, 27), ("S2p", 201, 175, 155, 27),
+        ("Cl2p", 201, 213, 193, 27), ("C1s", 201, 296, 276, 27), ("O1s", 331, 540, 507, 27)]),
+    "Ronal_01_172_19_B21_-013V_Dch_03.spe": ("SPECTRUM", 1, 19, [("Su1s", 1376, 1100, 0, 224), ("C1s", 201, 296, 276, 27)]),
+    "Ronal_01_163_17_B21_05V_Dch_02_1.pro": ("DEPTHPRO", 4, 17, [
+        ("Su1s", 1376, 1100, 0, 224), ("C1s", 201, 296, 276, 55), ("O1s", 331, 540, 507, 55), ("S2p", 201, 175, 155, 55),
+        ("Cl2p", 201, 213, 193, 55), ("P2p", 201, 143, 123, 55)]),
+    "Ronal_01_164_13_B25_05V_Dch_01_1.pro": ("DEPTHPRO", 3, 13, [
+        ("Su1s", 1376, 1100, 0, 224), ("Ti2p", 201, 469, 449, 55), ("C1s", 201, 296, 276, 55), ("Ti2p", 201, 469, 449, 55),
+        ("Cl2p", 201, 213, 193, 55), ("Ti2p", 201, 469, 449, 55)]),
+}  # fmt: skip
+
+
+def _read(name: str):
+    path = DATA / name
+    if not path.exists():
+        pytest.skip(f"{name} not present")
+    return parse_phi_file(path)
+
+
+def _region(x, name: str, nth: int = 0):
+    return [r for r in x.regions if r.name == name][nth]
+
+
+# --------------------------------------------------------------------------------------------------- analysis helpers
+
+
+def _shirley(be: np.ndarray, y: np.ndarray, n_avg: int = 3, iterations: int = 50) -> np.ndarray:
+    """Iterative Shirley background on a decreasing binding-energy axis (be[0] = highest)."""
+    hi, lo = y[:n_avg].mean(), y[-n_avg:].mean()
+    b = np.full_like(y, lo)
+    de = np.abs(np.diff(be))
+    for _ in range(iterations):
+        s = y - b
+        # area from each point down to the low-binding-energy end
+        seg = (s[1:] + s[:-1]) / 2 * de
+        cum = np.concatenate([np.cumsum(seg[::-1])[::-1], [0.0]])
+        new = lo + (hi - lo) * cum / (cum[0] if cum[0] else 1.0)
+        if np.max(np.abs(new - b)) < 1e-6 * max(abs(hi - lo), 1e-12):
+            return new
+        b = new
+    return b
+
+
+def _gl(x: np.ndarray, c: float, f: float, m: float = 0.3) -> np.ndarray:
+    return np.exp(-4 * np.log(2) * (1 - m) * (x - c) ** 2 / f**2) / (1 + 4 * m * (x - c) ** 2 / f**2)
+
+
+def _doublet_splitting(be: np.ndarray, y: np.ndarray, delta0: float, shared_fwhm: bool) -> float:
+    """Splitting of a two-peak GL(30) fit (j=3/2 at low BE, area 2:1, splitting free) on a Shirley-subtracted region."""
+    s = y - _shirley(be, y)
+    c0 = be[int(np.argmax(savgol_filter(y, 7, 2)))]
+
+    def model(p: np.ndarray) -> np.ndarray:
+        c, d, h, f1 = p[:4]
+        f2 = f1 if shared_fwhm else p[4]
+        return h * _gl(be, c, f1) + h * 0.5 * (f1 / f2) * _gl(be, c + d, f2)
+
+    p0 = [c0, delta0, s.max(), 1.2] + ([] if shared_fwhm else [1.6])
+    lb = [c0 - 2, delta0 * 0.5, 0, 0.3] + ([] if shared_fwhm else [0.3])
+    ub = [c0 + 2, delta0 * 1.6, s.max() * 3, 4.0] + ([] if shared_fwhm else [5.0])
+    return float(least_squares(lambda p: model(p) - s, p0, bounds=(lb, ub)).x[1])
+
+
+def _maxima_distance(be: np.ndarray, y: np.ndarray, low: tuple[float, float], high: tuple[float, float]) -> float:
+    ys = savgol_filter(y, 11, 3)
+    pos = []
+    for a, b in (low, high):
+        m = (be >= a) & (be < b)
+        pos.append(be[m][int(np.argmax(ys[m]))])
+    return float(pos[1] - pos[0])
+
+
+# ------------------------------------------------------------------------------------------------------------ file facts
+
+
+@pytest.mark.parametrize("name", sorted(FACTS))
+def test_file_facts_and_byte_accounting(name: str) -> None:
+    x = _read(name)  # parse_phi_file refuses any file whose blocks do not end exactly at the file size
+    file_type, cycles, pos_id, regions = FACTS[name]
+    assert (x.file_type, x.n_cycles, x.position_id) == (file_type, cycles, pos_id)
+    assert x.photon_energy_eV == pytest.approx(1486.6)
+    assert [(r.name, r.n_points, r.start_eV, r.end_eV, r.pass_energy_eV) for r in x.regions] == [
+        (n, p, float(s), float(e), float(pe)) for n, p, s, e, pe in regions
+    ]
+    for r in x.regions:
+        assert r.intensity.shape == (cycles, r.n_points)
+        assert np.all(r.intensity >= 0)  # counts per second (the survey of profile 163 has points at 0 c/s)
+        assert r.binding_energy[-1] == pytest.approx(r.end_eV)
+    if file_type == "DEPTHPRO":
+        assert set(x.tables) == {"s", "c/s * eV"} and x.tables["s"].shape == (len(regions), cycles)
+    else:
+        assert x.tables == {}
+
+
+def test_intensity_checksums_snapshot() -> None:
+    sums = {}
+    for name in sorted(FACTS):
+        x = _read(name)
+        sums[name] = {
+            f"{r.index}:{r.name}": hashlib.sha256(r.intensity.astype("<f4").tobytes()).hexdigest()[:16] for r in x.regions
+        }
+    if os.environ.get("KABAL_GOLDEN") == "write":
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        GOLDEN.write_text(json.dumps(sums, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    if not GOLDEN.exists():
+        pytest.skip("golden snapshot xps_checksums.json not written (KABAL_GOLDEN=write)")
+    assert sums == json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def test_file_name_tokens_of_the_users_files() -> None:
+    expect = {
+        "Ronal_01_120_14_B25_035V_Dch_01.spe": ("B25", 0.35, "discharged"),
+        "Ronal_01_149_12_B25_prist_01.spe": ("B25", None, "pristine"),
+        "Ronal_01_162_16_B21_21V_Ch_01.spe": ("B21", 2.1, "charged"),
+        "Ronal_01_172_19_B21_-013V_Dch_03.spe": ("B21", -0.13, "discharged"),
+        "Ronal_01_163_17_B21_05V_Dch_02_1.pro": ("B21", 0.5, "discharged"),
+    }
+    for name, (batch, pot, state) in expect.items():
+        x = _read(name)
+        t = tokens_for_file(name, x.position_name)
+        assert t.batch == batch and t.state == state
+        assert (t.potential_V is None) if pot is None else t.potential_V == pytest.approx(pot)
+
+
+# --------------------------------------------------------------------------------------------------------------- physics
+
+
+def test_s2p_splitting_where_one_species_dominates() -> None:
+    s = _region(_read("Ronal_01_155_3_B21_prist_01.spe"), "S2p")
+    assert 1.15 <= _doublet_splitting(s.binding_energy, s.intensity[0], 1.2, shared_fwhm=True) <= 1.21
+    p = _region(_read("Ronal_01_163_17_B21_05V_Dch_02_1.pro"), "S2p")
+    for cycle in (0, 1, 2):
+        assert 1.15 <= _doublet_splitting(p.binding_energy, p.intensity[cycle], 1.2, shared_fwhm=True) <= 1.21
+
+
+def test_ti2p_splitting() -> None:
+    t = _region(_read("Ronal_01_149_12_B25_prist_01.spe"), "Ti2p")
+    assert 5.7 <= _doublet_splitting(t.binding_energy, t.intensity[0], 5.9, shared_fwhm=False) <= 6.1
+    assert 5.7 <= _maxima_distance(t.binding_energy, t.intensity[0], (450, 458.5), (458.5, 466)) <= 6.1
+
+
+def test_v2p_splitting_in_the_joint_v2p_o1s_region() -> None:
+    # 0.1 eV grid: the distance between maxima is good to about one step, hence the user's 7.3-7.6 eV range +- 0.15 eV
+    for name in ("Ronal_01_155_3_B21_prist_01.spe", "Ronal_01_162_16_B21_21V_Ch_01.spe"):
+        o = _region(_read(name), "O1s")
+        assert o.start_eV == 540 and o.end_eV == 507
+        assert 7.15 <= _maxima_distance(o.binding_energy, o.intensity[0], (507, 518), (518, 525.5)) <= 7.75
+
+
+def test_c1s_and_internal_reference_agree() -> None:
+    """Calibrate with C 1s; put the S 2p maximum found on that scale as an internal reference: C 1s must land at 284.8 eV again."""
+    for name in ("Ronal_01_149_12_B25_prist_01.spe", "Ronal_01_155_3_B21_prist_01.spe", "Ronal_01_162_16_B21_21V_Ch_01.spe"):
+        x = _read(name)
+        regs = [(r.index, r.name, r.atomic_number) for r in x.regions]
+        data = {r.index: (r.binding_energy, r.intensity[0]) for r in x.regions}
+        c1s = compute_shift(Calibration("c1s"), regs, data)
+        assert c1s.ok
+        s2p = _region(x, "S2p")
+        s_cal = measure_peak(s2p.binding_energy, s2p.intensity[0]) + c1s.shift_eV
+        internal = compute_shift(Calibration("internal", reference_eV=s_cal, region_index=s2p.index), regs, data)
+        assert internal.shift_eV == pytest.approx(c1s.shift_eV, abs=1e-9)
+        c = _region(x, "C1s")
+        assert measure_peak(c.binding_energy + internal.shift_eV, c.intensity[0]) == pytest.approx(284.8, abs=1e-6)
+
+
+def test_depth_profile_trend() -> None:
+    x = _read("Ronal_01_163_17_B21_05V_Dch_02_1.pro")
+    names = [r.name for r in x.regions]
+    c = _region(x, "C1s")
+    areas = x.tables["c/s * eV"][names.index("C1s")]
+    assert np.all(np.diff(areas) < 0), "MultiPak's C 1s area must fall over the sputter cycles"
+    be = c.binding_energy
+    own = [np.trapezoid(y - np.linspace(y[0], y[-1], y.size), -be) for y in c.intensity]
+    assert own[-1] < own[0]
+    assert np.all(x.tables["s"] == x.tables["s"][0])  # every region has the same cycle times
+    assert list(x.tables["s"][0]) == [90.0, 180.0, 270.0, 360.0]
+    # S 2p and Cl 2p stay put on the uncorrected axis; C 1s moves after cycle 0
+    for name in ("S2p", "Cl2p"):
+        r = _region(x, name)
+        pos = [measure_peak(r.binding_energy, y) for y in r.intensity]
+        assert max(pos) - min(pos) < 0.35
+    c_pos = [measure_peak(be, y) for y in c.intensity]
+    assert c_pos[0] - max(c_pos[1:]) > 0.8
+
+
+def test_no_sputter_profile_times_increase() -> None:
+    x = _read("Ronal_01_164_13_B25_05V_Dch_01_1.pro")
+    assert x.sputter_mode == "NoSputter"
+    t = x.tables["s"]  # (regions, cycles): acquisition order is region by region inside a cycle, then the next cycle
+    order = t.T.ravel()
+    assert np.all(np.diff(order) > 0)
+
+
+def test_profiles_ion_source_kind_and_unverified_times() -> None:
+    from kabal.core.xps.profile import cycle_tick_labels, cycle_times, profile_note, sample_kind, sputter_info
+
+    a = _read("Ronal_01_163_17_B21_05V_Dch_02_1.pro")
+    info = sputter_info(a.header)
+    assert info.source_text == "Ar+ '2kV2x2_1myA'" and profile_note(info) is not None  # monatomic Ar+ (user's answer 11)
+    assert sample_kind(a.file_type, info.mode) == "sputtered"
+    assert cycle_tick_labels(a.n_cycles, cycle_times(a.tables, info.mode))[0] == "0 · 90 s (unverified)"
+    b = _read("Ronal_01_164_13_B25_05V_Dch_01_1.pro")
+    info_b = sputter_info(b.header)
+    assert info_b.source_text == "Ar+ 'PREVIOUS'" and info_b.mode == "NoSputter"
+    assert sample_kind(b.file_type, info_b.mode) == "surface-only" and cycle_times(b.tables, info_b.mode) is None
+    for name in FACTS:
+        if name.endswith(".spe"):
+            x = _read(name)
+            assert sample_kind(x.file_type, x.sputter_mode) == "surface-only"

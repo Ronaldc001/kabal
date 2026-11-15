@@ -38,9 +38,9 @@ def _pks(con) -> dict[str, list[str]]:
 # ------------------------------------------------------------------------------------------------------------------ schema
 
 
-def test_schema_is_v16_and_a_new_project_has_both_tables(project) -> None:
+def test_schema_v16_tables_exist_in_a_new_project(project) -> None:
     db, _cat, _store = project
-    assert CURRENT_SCHEMA_VERSION == 16
+    assert CURRENT_SCHEMA_VERSION >= 16  # v17 = XPS (Phase 14a)
     cols = {r[0] for r in db.connection.execute("DESCRIBE figure_templates").fetchall()}
     assert cols == {"template_id", "name", "template_version", "template_json", "created_at", "updated_at"}
     fcols = {r[0] for r in db.connection.execute("DESCRIBE figures").fetchall()}
@@ -63,7 +63,7 @@ def test_migration_v15_to_v16_backs_up_and_adds_the_tables(tmp_path: Path) -> No
     con.close()
     db = ProjectDatabase.open(path)
     try:
-        assert db.migration_message and "migrated to schema v16" in db.migration_message
+        assert db.migration_message and f"migrated to schema v{CURRENT_SCHEMA_VERSION}" in db.migration_message
         backups = list(tmp_path.glob("old.v15*.bak.batdb"))
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         store = FigureTemplateStore(CatalogManager(db))

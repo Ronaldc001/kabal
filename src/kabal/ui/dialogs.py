@@ -318,11 +318,12 @@ def ask_import_files() -> list[Path]:
         {
             "title": "Import Data Files",
             "filetypes": [
-                ("Data files", "*.mpt;*.mpr;*.txt;*.csv;*.raw;*.xy;*.dat;*.xye;*.xrdml"),
+                ("Data files", "*.mpt;*.mpr;*.txt;*.csv;*.raw;*.xy;*.dat;*.xye;*.xrdml;*.spe;*.pro"),
                 ("BioLogic MPT", "*.mpt"),
                 ("BioLogic MPR", "*.mpr"),
                 ("Text / CSV", "*.txt;*.csv"),
                 ("XRD patterns (STOE .raw, ASCII, PANalytical)", "*.raw;*.xy;*.dat;*.xye;*.xrdml"),
+                ("XPS (PHI MultiPak .spe, .pro)", "*.spe;*.pro"),
                 ("All Files", "*.*"),
             ],
         },
@@ -357,7 +358,7 @@ def ask_import_folder() -> list[Path] | None:
         raise DialogError(err_msg)
 
     #: Candidate extensions only; what a file IS (electrochemistry or XRD) is decided by its content in the import dialog.
-    supported_exts = {".mpt", ".mpr", ".txt", ".csv", ".raw", ".xy", ".dat", ".xye", ".xrdml"}
+    supported_exts = {".mpt", ".mpr", ".txt", ".csv", ".raw", ".xy", ".dat", ".xye", ".xrdml", ".spe", ".pro"}
     found_files: list[Path] = []
     ext_counts: dict[str, int] = {}
     for root, _, files in os.walk(folder):
@@ -377,7 +378,7 @@ def ask_import_folder() -> list[Path] | None:
     )
     if not found_files:
         logger.warning(
-            "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml) discovered in folder: %s",
+            "No supported data files (.mpt, .mpr, .txt, .csv, .raw, .xy, .dat, .xye, .xrdml, .spe, .pro) discovered in folder: %s",
             folder,
         )
     return found_files
