@@ -974,7 +974,9 @@ def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: st
         f"Compare controls card scrolled! Before y={comp_box_before['y']}, after y={comp_box_after['y']}"
     )
 
-    # 5. Trigger a slow task and assert while busy
+    # 5. Trigger a slow task and assert while busy. First let the Compare switch finish its own queued work: run_busy
+    # queues behind it, so in a long full-file run the task could start later than the 5 s below.
+    visual_wait.idle(page)
     task_started = threading.Event()
     task_finish = threading.Event()
 
