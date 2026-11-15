@@ -651,3 +651,14 @@ both lists updating (`tests/test_visual_xps.py`). Changes: the region selector l
 calibration dropdown lists every region (the survey included); the card names its file, its id and its regions
 (`File Ronal_01_120_….spe (XPS-0001) · 2 regions: Survey, C 1s`); Library rows that share a name show their XPS id, and the tooltip
 names the file. The two `.pro` files are not imported in 14a (step 14e), so their regions are not offered yet.
+
+**Calibration presets (user's request of 2026-11-15).** `core/xps/presets.py`: a preset is a name (`Cl 2p3/2 (LPSCl)`), an element line
+(normalised: `Cl2p` → `Cl 2p`), a reference binding energy and a source / citation, **all required and all typed by the user**; the
+app ships none. Presets are a project setting (`app_meta['xps_calibration_presets']`, JSON; no schema change), edited in the XPS card
+under "Calibration presets (project)" (deleting one needs the word `yes` typed). The reference "Saved preset" picks a preset and
+points the reference region at the first region of its line (changeable, e.g. `Ti 2p (2)`). The calibration stores a **snapshot** of
+the preset (name, line, value, source), so editing or deleting a preset never changes a calibration already made. Every calibrated
+plot carries a note in the figure, e.g. `Calibration: preset “Cl 2p3/2 (LPSCl)” (Cl 2p = … eV; source: …)`, so exported figures keep
+it. `calibration.mixed_references_warning` returns the warning for samples calibrated against different references (same preset
+line and value, or the same C 1s value, count as one reference); it is tested but **not shown yet**, since the XPS Compare view comes
+with step 14f.

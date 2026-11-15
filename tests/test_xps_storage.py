@@ -211,3 +211,22 @@ def test_sample_kind_and_sputter_source_are_stored(project) -> None:
     )  # fmt: skip
     prof = store.add_acquisition(parse_phi_bytes(data, "p.pro"), data)
     assert prof.sample_kind == "sputtered" and prof.meta["sputter_source"] == "Ar+ '2kV2x2_1myA'"
+
+
+def test_presets_are_project_settings_and_calibrations_keep_a_snapshot(project) -> None:
+    _db, _cat, store = project
+    assert store.list_presets() == []  # none is built in
+    p = store.save_preset("S 2p3/2 (PS4)", "S2p", 161.6, "own measurement")
+    assert [x.name for x in store.list_presets()] == ["S 2p3/2 (PS4)"] and p.line == "S 2p"
+    with pytest.raises(XpsStoreError, match="already exists"):
+        store.save_preset("s 2P3/2 (ps4)", "S 2p", 161.0, "x")
+    with pytest.raises(XpsStoreError, match="source"):
+        store.save_preset("Other", "S 2p", 161.0, "")
+    edited = store.save_preset("S 2p3/2 (PS4)", "S 2p", 161.7, "corrected", preset_id=p.preset_id)
+    assert len(store.list_presets()) == 1 and edited.reference_eV == 161.7
+    acq = _add(store)
+    store.set_calibration(acq.acq_id, edited.calibration(3))
+    assert store.delete_preset(p.preset_id) and store.list_presets() == [] and not store.delete_preset(p.preset_id)
+    cal = store.require(acq.acq_id).calibration  # the calibration keeps its own copy of the deleted preset
+    assert (cal.reference, cal.preset_name, cal.reference_eV, cal.preset_source) == ("preset", "S 2p3/2 (PS4)", 161.7, "corrected")
+    assert store.calibration_result(acq.acq_id).ok

@@ -302,3 +302,60 @@ def test_the_trailing_1_of_pro_names_is_ignored() -> None:
     t = tokens_for_file("Ronal_01_163_17_B21_05V_Dch_02_1.pro", None)
     assert (t.batch, t.potential_V, t.state) == ("B21", pytest.approx(0.5), "discharged")
     assert tokens_for_file("Ronal_01_163_17_B21_05V_Dch_02_1.pro", "B21_05V_Dch_02") == parse_xps_name("B21_05V_Dch_02")
+
+
+# ------------------------------------------------------------------------------------------------------------- presets
+
+
+def test_preset_validation_and_line_normalisation() -> None:
+    from kabal.core.xps.presets import PresetError, make_preset, normalise_line
+
+    assert normalise_line("Cl2p") == "Cl 2p" and normalise_line(" cl 2p ") == "Cl 2p" and normalise_line("S 2p") == "S 2p"
+    for bad in ("Clx", "2p", "", "Cl 2p3/2"):
+        with pytest.raises(PresetError):
+            normalise_line(bad)
+    p = make_preset(" Cl 2p3/2  (LPSCl) ", "Cl2p", 199.0, "own measurement")
+    assert (p.name, p.line, p.reference_eV, p.source) == ("Cl 2p3/2 (LPSCl)", "Cl 2p", 199.0, "own measurement")
+    with pytest.raises(PresetError, match="source"):
+        make_preset("x", "Cl 2p", 199.0, "  ")
+    with pytest.raises(PresetError, match="binding energy"):
+        make_preset("x", "Cl 2p", None, "s")
+    with pytest.raises(PresetError, match="between"):
+        make_preset("x", "Cl 2p", 2000.0, "s")
+    with pytest.raises(PresetError, match="name"):
+        make_preset("", "Cl 2p", 199.0, "s")
+
+
+def test_preset_calibration_matches_its_line_and_names_its_source() -> None:
+    from kabal.core.xps.presets import make_preset, matching_region, presets_from_json, presets_to_json
+
+    regs, data = _regions_and_data(c1s_survey_spectrum(282.0, s2p_centre=159.5))
+    preset = make_preset("S 2p3/2 (test)", "S 2p", 161.6, "synthetic test value")
+    idx = matching_region(preset, regs)
+    assert idx == 3
+    assert matching_region(make_preset("Ti", "Ti 2p", 458.0, "s"), regs) is None
+    cal = preset.calibration(idx)
+    res = compute_shift(cal, regs, data)
+    internal = compute_shift(Calibration("internal", reference_eV=161.6, region_index=3), regs, data)
+    assert res.ok and res.shift_eV == pytest.approx(internal.shift_eV)
+    assert "S 2p3/2 (test)" in res.message and "synthetic test value" in res.message
+    assert cal.label == "preset “S 2p3/2 (test)” (S 2p = 161.6 eV; source: synthetic test value)"
+    assert Calibration.from_json(cal.to_json()) == cal  # the snapshot round-trips
+    assert "choose a preset" in compute_shift(Calibration("preset"), regs, data).message
+    # titanium measured three times per cycle: the first Ti 2p region is matched
+    assert matching_region(make_preset("Ti", "Ti 2p", 458.0, "s"), [(1, "Su1s", 111), (2, "Ti2p", 22), (3, "C1s", 6), (4, "Ti2p", 22)]) == 2
+    stored = presets_to_json([preset]).replace('"source": "synthetic test value"', '"source": ""')
+    assert presets_from_json(stored) == []  # an entry that no longer validates is dropped, never guessed
+    assert presets_from_json(presets_to_json([preset])) == [preset]
+
+
+def test_mixed_references_warning() -> None:
+    from kabal.core.xps.calibration import mixed_references_warning
+    from kabal.core.xps.presets import make_preset
+
+    p = make_preset("Cl 2p3/2 (LPSCl)", "Cl 2p", 199.0, "own")
+    same = {"A": p.calibration(5), "B": p.calibration(4)}  # same preset, different region numbers: the same reference
+    assert mixed_references_warning(same) is None
+    mixed = {"A": p.calibration(5), "B": Calibration("c1s"), "C": Calibration("c1s", reference_eV=284.8)}
+    msg = mixed_references_warning(mixed)
+    assert msg is not None and "different energy references" in msg and "Cl 2p3/2 (LPSCl)" in msg and "B, C" in msg

@@ -24,11 +24,12 @@ from scipy.signal import savgol_filter
 
 from kabal.core.xps.lines import region_line
 
-REFERENCES = ("none", "c1s", "internal", "manual")
+REFERENCES = ("none", "c1s", "internal", "preset", "manual")
 REFERENCE_LABELS = {
     "none": "None (as measured)",
     "c1s": "C 1s (adventitious carbon)",
     "internal": "Internal peak",
+    "preset": "Saved preset",
     "manual": "Manual shift",
 }
 DEFAULT_C1S_EV = 284.8
@@ -48,6 +49,37 @@ class Calibration:
     window_lo_eV: float | None = None  # optional search window on the AS-MEASURED axis
     window_hi_eV: float | None = None
     manual_shift_eV: float | None = None
+    #: a saved project preset (``reference == "preset"``): a SNAPSHOT of it, so a later edit of the preset never changes a
+    #: calibration already made; ``reference_eV`` holds the preset's value
+    preset_id: str | None = None
+    preset_name: str | None = None
+    preset_line: str | None = None
+    preset_source: str | None = None
+
+    @property
+    def label(self) -> str:
+        """Short text for plots and notes: which reference this calibration uses."""
+        if self.reference == "preset":
+            return f"preset “{self.preset_name}” ({self.preset_line} = {self.reference_eV:g} eV; source: {self.preset_source})"
+        if self.reference == "c1s":
+            return f"C 1s = {self.reference_eV if self.reference_eV is not None else DEFAULT_C1S_EV:g} eV"
+        if self.reference == "internal":
+            v = f"{self.reference_eV:g} eV" if self.reference_eV is not None else "no value"
+            return f"internal peak = {v}"
+        if self.reference == "manual":
+            return f"manual shift {self.manual_shift_eV if self.manual_shift_eV is not None else 0:+g} eV"
+        return "none (as measured)"
+
+    @property
+    def reference_key(self) -> tuple:
+        """What makes two calibrations 'the same reference' (Compare warns when samples differ)."""
+        if self.reference == "preset":
+            return ("preset", self.preset_line, self.reference_eV)
+        if self.reference == "c1s":
+            return ("c1s", self.reference_eV if self.reference_eV is not None else DEFAULT_C1S_EV)
+        if self.reference == "internal":
+            return ("internal", self.reference_eV)
+        return (self.reference,)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
@@ -142,15 +174,20 @@ def compute_shift(
             return CalibrationResult(0.0, None, False, "C 1s reference: this acquisition has no C 1s region.")
         target = cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV
         what = "C 1s"
-    elif ref == "internal":
+    elif ref in ("internal", "preset"):
         idx = cal.region_index
+        if ref == "preset" and not cal.preset_name:
+            return CalibrationResult(0.0, None, False, "Saved preset: choose a preset (add one under Calibration presets).")
+        kind = "Internal peak" if ref == "internal" else f"Preset “{cal.preset_name}”"
         if idx is None or idx not in data:
-            return CalibrationResult(0.0, None, False, "Internal peak: choose the region that holds the reference peak.")
+            return CalibrationResult(0.0, None, False, f"{kind}: choose the region that holds the reference peak.")
         if cal.reference_eV is None or not math.isfinite(cal.reference_eV):
-            return CalibrationResult(0.0, None, False, "Internal peak: enter the binding energy of the reference peak.")
+            return CalibrationResult(0.0, None, False, f"{kind}: enter the binding energy of the reference peak.")
         target = cal.reference_eV
         name = next((n for i, n, _z in regions if i == idx), str(idx))
         what = region_line(name, next((z for i, _n, z in regions if i == idx), None)).label
+        if ref == "preset":
+            what = f"Preset “{cal.preset_name}” ({cal.preset_line}; source: {cal.preset_source}): {what}"
     else:
         return CalibrationResult(0.0, None, False, f"Unknown calibration reference '{ref}'.")
     if idx not in data:
@@ -173,6 +210,20 @@ def apply_shift(be: np.ndarray, shift_eV: float) -> np.ndarray:
     return np.asarray(be, dtype=float) + float(shift_eV)
 
 
+def mixed_references_warning(calibrations: dict[str, Calibration]) -> str | None:
+    """A warning when the samples of one comparison are calibrated against different references (``{sample name: calibration}``),
+    else ``None``. Used by the XPS Compare view (step 14f)."""
+    groups: dict[tuple, list[str]] = {}
+    labels: dict[tuple, str] = {}
+    for name, cal in calibrations.items():
+        groups.setdefault(cal.reference_key, []).append(name)
+        labels.setdefault(cal.reference_key, cal.label)
+    if len(groups) <= 1:
+        return None
+    parts = [f"{labels[k]}: {', '.join(v)}" for k, v in groups.items()]
+    return "These samples use different energy references: " + " · ".join(parts)
+
+
 __all__ = [
     "DEFAULT_C1S_EV",
     "METHOD_SMOOTHED_MAX",
@@ -184,4 +235,5 @@ __all__ = [
     "compute_shift",
     "find_c1s_region",
     "measure_peak",
+    "mixed_references_warning",
 ]

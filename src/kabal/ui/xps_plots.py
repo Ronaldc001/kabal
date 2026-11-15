@@ -19,9 +19,11 @@ def build_region_figure(
     shift_eV: float = 0.0,
     calibrated: bool = True,
     marker_eV: float | None = None,
+    calibration_note: str | None = None,
 ) -> go.Figure:
     """One region. ``shift_eV`` is added to the stored axis when ``calibrated``; ``marker_eV`` (on the axis shown) marks the
-    reference peak used for the calibration."""
+    reference peak used for the calibration; ``calibration_note`` (e.g. the preset used, with its source) is written in the figure
+    so an exported figure carries it."""
     x = np.asarray(be, dtype=float) + (float(shift_eV) if calibrated else 0.0)
     fig = go.Figure()
     fig.add_trace(
@@ -33,7 +35,13 @@ def build_region_figure(
     if marker_eV is not None:
         fig.add_vline(x=marker_eV, line={"color": "#64748b", "width": 1, "dash": "dot"})
     apply_plotly_publication_theme(fig)
-    fig.update_layout(showlegend=False, margin={"l": 70, "r": 20, "t": 30, "b": 50}, title={"text": label, "font": {"size": 13}, "x": 0.02})
+    top = 50 if calibration_note else 30  # the note sits on its own line under the title
+    fig.update_layout(showlegend=False, margin={"l": 70, "r": 20, "t": top, "b": 50}, title={"text": label, "font": {"size": 13}, "x": 0.02, "y": 0.98, "yanchor": "top"})
+    if calibration_note:
+        fig.add_annotation(
+            text="Calibration: " + calibration_note, xref="paper", yref="paper", x=1, y=1.0, xanchor="right", yanchor="bottom",
+            showarrow=False, font={"size": 10, "color": "#475569"}, align="right",
+        )  # fmt: skip
     lo, hi = float(np.min(x)), float(np.max(x))
     fig.update_xaxes(title_text=X_TITLE_CAL if calibrated else X_TITLE_RAW, range=[hi, lo])  # high binding energy on the left
     fig.update_yaxes(title_text=Y_TITLE, rangemode="tozero")

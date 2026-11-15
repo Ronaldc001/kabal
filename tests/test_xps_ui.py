@@ -344,3 +344,32 @@ def test_same_position_name_is_told_apart_and_the_card_names_its_file(app: Kabal
     sec = app.experiment_view._xps
     assert "Ronal_01_7_12_B25_prist_01.spe" in sec.regions_line.object and "3 regions: Survey, C 1s, S 2p" in sec.regions_line.object
     assert list(sec.ref_region.options) == ["Survey", "C 1s", "S 2p"]  # every region, the survey included
+
+
+def test_calibration_presets_in_the_card(app: KabalApp) -> None:
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    assert "No presets yet" in sec.preset_list.object and "The app ships none" in sec.preset_list.object
+    sec.ref_select.value = "preset"
+    assert sec.preset_select.visible and "choose a preset" in sec.cal_line.object
+    sec.preset_name.value = "S 2p3/2 (PS4)"
+    sec.preset_line.value = "S2p"
+    sec.preset_value.value = 161.6
+    sec.preset_source.value = "own measurement 2026-11"
+    sec.preset_save.clicks += 1
+    assert "S 2p3/2 (PS4)" in sec.preset_list.object and "own measurement 2026-11" in sec.preset_list.object
+    sec.preset_select.value = next(iter(sec.preset_select.options.values()))
+    cal = XpsStore(app.catalog).require(aid).calibration
+    assert (cal.reference, cal.preset_name, cal.region_index, cal.reference_eV) == ("preset", "S 2p3/2 (PS4)", 3, 161.6)
+    assert sec.ref_region.value == 3  # the preset's line chose the S 2p region
+    assert sec.last_result.ok and "own measurement 2026-11" in sec.cal_line.object
+    notes = [a.text for a in sec.plot.object.layout.annotations]
+    assert any("S 2p3/2 (PS4)" in n and "own measurement 2026-11" in n for n in notes)  # the plot shows which preset was used
+    # deleting needs the typed word; the calibration keeps its copy
+    sec.preset_delete_pick.value = cal.preset_id
+    sec.preset_delete.clicks += 1
+    assert XpsStore(app.catalog).list_presets()
+    sec.preset_delete_confirm.value = "yes"
+    sec.preset_delete.clicks += 1
+    assert XpsStore(app.catalog).list_presets() == [] and XpsStore(app.catalog).require(aid).calibration.preset_name == "S 2p3/2 (PS4)"

@@ -23,6 +23,7 @@ from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_s
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
 from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
+from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
 from kabal.core.xps.profile import KIND_LABELS, sample_kind, sputter_info
 from kabal.storage.catalog import CatalogManager
 
@@ -483,6 +484,43 @@ class XpsStore:
         with self.catalog.lock:
             self._con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_check_sign_below_V', ?)", [str(v)])
         return v
+
+    # ---- calibration presets (project setting: the user's own references with their sources)
+
+    def list_presets(self) -> list[CalibrationPreset]:
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_calibration_presets'").fetchone()
+        return presets_from_json(row[0] if row else None)
+
+    def _write_presets(self, presets: list[CalibrationPreset]) -> None:
+        with self.catalog.lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_calibration_presets', ?)", [presets_to_json(presets)]
+            )
+
+    def save_preset(
+        self, name: str, line: str, reference_eV: float | None, source: str, preset_id: str | None = None
+    ) -> CalibrationPreset:
+        """Add a preset (or replace the one with ``preset_id``). Names are unique (case ignored). Raises ``XpsStoreError``."""
+        try:
+            preset = make_preset(name, line, reference_eV, source, preset_id)
+        except PresetError as e:
+            raise XpsStoreError(str(e)) from e
+        presets = self.list_presets()
+        if any(p.name.casefold() == preset.name.casefold() and p.preset_id != preset.preset_id for p in presets):
+            raise XpsStoreError(f"A preset called '{preset.name}' already exists.")
+        kept = [p for p in presets if p.preset_id != preset.preset_id]
+        self._write_presets([*kept, preset])
+        return preset
+
+    def delete_preset(self, preset_id: str) -> bool:
+        """Remove a preset. Calibrations already made from it keep their snapshot."""
+        presets = self.list_presets()
+        kept = [p for p in presets if p.preset_id != preset_id]
+        if len(kept) == len(presets):
+            return False
+        self._write_presets(kept)
+        return True
 
     def needs_sign_check(self, acq: XpsAcquisition) -> bool:
         return check_sign_hint(acq.state, acq.potential_V, self.check_sign_threshold())

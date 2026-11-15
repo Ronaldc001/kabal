@@ -31,10 +31,12 @@ from kabal.ui.xrd_plots import message_figure
 logger = logging.getLogger(__name__)
 
 CARD_HEIGHT = 600
+PLOT_HEIGHT = 340
+DELETE_WORD = "yes"
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
-    "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "hidden", "height": f"{CARD_HEIGHT}px",
-    "min-height": f"{CARD_HEIGHT}px", "max-height": f"{CARD_HEIGHT}px", "min-width": "0", "flex-shrink": "0",
+    "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "hidden", "height": "auto",
+    "min-height": f"{CARD_HEIGHT}px", "min-width": "0", "flex-shrink": "0",
     "container-type": "inline-size", "container-name": CARD_CONTAINER,
 }  # fmt: skip
 AMBER_CSS = ":host input, :host select { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
@@ -77,6 +79,7 @@ class XpsSection:
         self.current_acq: str | None = None
         self.current_region: int | None = None
         self.last_result: CalibrationResult | None = None
+        self._presets: list[Any] = []
         self._loading = False
 
         self.title = pn.pane.HTML(
@@ -110,6 +113,33 @@ class XpsSection:
         self.manual_shift = pn.widgets.FloatInput(
             name="Shift ΔE (eV)", value=0.0, step=0.05, width=110, css_classes=["kabal-xps-manual-shift"], **sel
         )
+        # ---- calibration presets (the user's own references, each with its source; none is built in)
+        self.preset_select = pn.widgets.Select(
+            name="Preset", options={}, width=220, css_classes=["kabal-xps-preset"], **sel,
+        )  # fmt: skip
+        self.preset_name = pn.widgets.TextInput(name="Name", placeholder="Cl 2p3/2 (LPSCl)", width=170, css_classes=["kabal-xps-preset-name"], **sel)
+        self.preset_line = pn.widgets.TextInput(name="Element line", placeholder="Cl 2p", width=90, css_classes=["kabal-xps-preset-line"], **sel)
+        self.preset_value = pn.widgets.FloatInput(
+            name="Reference BE (eV)", value=None, step=0.05, width=120, css_classes=["kabal-xps-preset-value"], **sel
+        )
+        self.preset_source = pn.widgets.TextInput(
+            name="Source / citation", placeholder="paper, or own measurement …", width=260, css_classes=["kabal-xps-preset-source"], **sel
+        )
+        self.preset_save = pn.widgets.Button(name="Save preset", width=110, margin=(18, 6, 0, 0), css_classes=["kabal-xps-preset-save"])
+        self.preset_delete_pick = pn.widgets.Select(name="Delete preset", options={}, width=200, css_classes=["kabal-xps-preset-del-pick"], **sel)
+        self.preset_delete_confirm = pn.widgets.TextInput(
+            name=f"Type {DELETE_WORD}", width=80, css_classes=["kabal-xps-preset-del-confirm"], **sel
+        )
+        self.preset_delete = pn.widgets.Button(name="Delete", width=70, margin=(18, 6, 0, 0), css_classes=["kabal-xps-preset-delete"])
+        self.preset_list = pn.pane.HTML("", margin=(4, 0), css_classes=["kabal-xps-preset-list"], sizing_mode="stretch_width")
+        flex0 = {"margin": 0, "align_items": "flex-end", "styles": {"flex-wrap": "wrap", "gap": "2px"}}
+        self.preset_editor = pn.Card(
+            self.preset_list,
+            pn.FlexBox(self.preset_name, self.preset_line, self.preset_value, self.preset_source, self.preset_save, **flex0),
+            pn.FlexBox(self.preset_delete_pick, self.preset_delete_confirm, self.preset_delete, **flex0),
+            title="Calibration presets (project)", collapsed=True, sizing_mode="stretch_width", margin=(6, 0, 0, 0),
+            css_classes=["kabal-xps-preset-editor"],
+        )  # fmt: skip
         self.cal_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-cal-line"], sizing_mode="stretch_width")
         #: which file is shown and every region it holds (two files can share a position name: 120 and 151 are both B25_035V_Dch_01)
         self.regions_line = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-xps-regions-line"], sizing_mode="stretch_width")
@@ -139,7 +169,8 @@ class XpsSection:
             css_classes=["kabal-xps-card-plot"], config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip
         self.plot_box = pn.Column(
-            self.plot, sizing_mode="stretch_both", margin=0, styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "overflow": "hidden"}
+            self.plot, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=0,
+            styles={"flex": "0 0 auto", "width": "100%", "overflow": "hidden"},
         )
         header = pn.Row(
             self.title, sizing_mode="stretch_width", margin=(0, 0, 4, 0), css_classes=["kabal-plot-card-header"],
@@ -147,12 +178,12 @@ class XpsSection:
         )  # fmt: skip
         flex = {"margin": 0, "align_items": "flex-end", "styles": {"flex": "0 0 auto", "flex-wrap": "wrap", "gap": "2px"}}
         self.pick_row = pn.FlexBox(self.acq_select, self.region_select, self.axis_toggle, **flex)
-        self.cal_row = pn.FlexBox(self.ref_select, self.ref_value, self.ref_region, self.manual_shift, **flex)
+        self.cal_row = pn.FlexBox(self.ref_select, self.preset_select, self.ref_value, self.ref_region, self.manual_shift, **flex)
         self.sample_row = pn.FlexBox(
             self.state_select, self.pot_input, self.sign_btn, self.confirm_btn, self.check_sign_below, self.sample_note, **flex
         )
         self.card = pn.Column(
-            header, self.pick_row, self.regions_line, self.plot_box, self.cal_row, self.cal_line, self.sample_row,
+            header, self.pick_row, self.regions_line, self.plot_box, self.cal_row, self.cal_line, self.sample_row, self.preset_editor,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -160,7 +191,9 @@ class XpsSection:
         self.acq_select.param.watch(self._on_acq, "value")
         self.region_select.param.watch(self._on_region, "value")
         self.axis_toggle.param.watch(lambda _e: self._safe(self._draw), "value")
-        for w in (self.ref_select, self.ref_value, self.ref_region, self.manual_shift):
+        self.preset_save.on_click(lambda _e: self._safe(self._save_preset))
+        self.preset_delete.on_click(lambda _e: self._safe(self._delete_preset))
+        for w in (self.ref_select, self.preset_select, self.ref_value, self.ref_region, self.manual_shift):
             w.param.watch(self._on_calibration_edit, "value")
         self.state_select.param.watch(self._on_state, "value")
         self.pot_input.param.watch(self._on_potential, "value")
@@ -256,7 +289,10 @@ class XpsSection:
                 self.ref_region.value = None
             self.regions_line.object = regions_line_html(acq, self.regions)
             cal = acq.calibration
+            self._load_presets(store)
             self.ref_select.value = cal.reference
+            if cal.reference == "preset" and cal.preset_id in self.preset_select.options.values():
+                self.preset_select.value = cal.preset_id
             if cal.reference == "c1s":
                 self.ref_value.value = cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV
             elif cal.reference == "internal":
@@ -295,6 +331,11 @@ class XpsSection:
             return Calibration("internal", reference_eV=self.ref_value.value, region_index=self.ref_region.value)
         if ref == "manual":
             return Calibration("manual", manual_shift_eV=self.manual_shift.value)
+        if ref == "preset":
+            preset = next((p for p in self._presets if p.preset_id == self.preset_select.value), None)
+            if preset is None:
+                return Calibration("preset")  # no preset chosen: the calibration line says so
+            return preset.calibration(self.ref_region.value)
         return Calibration()
 
     def _on_calibration_edit(self, event: Any) -> None:
@@ -305,14 +346,82 @@ class XpsSection:
             try:  # a new reference starts from its own default value: 284.8 eV for C 1s, nothing typed for an internal peak
                 if event.new == "c1s":
                     self.ref_value.value = DEFAULT_C1S_EV
+                elif event.new == "preset" and self.preset_select.value is None and self.preset_select.options:
+                    self.preset_select.value = next(iter(self.preset_select.options.values()))
                 elif event.new == "internal":
                     self.ref_value.value = None
                     if self.ref_region.value is None and self.ref_region.options:
                         self.ref_region.value = self.current_region if self.current_region in self.ref_region.options.values() else next(iter(self.ref_region.options.values()))
             finally:
                 self._loading = False
+        if self.ref_select.value == "preset" and event.obj in (self.ref_select, self.preset_select):
+            self._match_preset_region()
         self._show_controls()
         self._safe(self.save_calibration)
+
+    def _match_preset_region(self) -> None:
+        """Point the region selector at the first region of the preset's line (the user can change it, e.g. Ti 2p (2))."""
+        from kabal.core.xps.presets import matching_region
+
+        preset = next((p for p in self._presets if p.preset_id == self.preset_select.value), None)
+        if preset is None:
+            return
+        idx = matching_region(preset, [(r.region_index, r.name, r.atomic_number) for r in self.regions])
+        self._loading = True
+        try:
+            self.ref_region.value = idx
+        finally:
+            self._loading = False
+
+    # ---- presets (project setting)
+
+    def _load_presets(self, store: XpsStore) -> None:
+        self._presets = store.list_presets()
+        opts = {f"{p.name} · {p.line} {p.reference_eV:g} eV": p.preset_id for p in self._presets}
+        was_loading = self._loading
+        self._loading = True  # refreshing the list never writes a calibration (a deleted preset's snapshot stays stored)
+        try:
+            self.preset_select.options = opts
+            if self.preset_select.value not in opts.values():
+                self.preset_select.value = None
+            self.preset_delete_pick.options = {p.name: p.preset_id for p in self._presets}
+        finally:
+            self._loading = was_loading
+        rows = "".join(
+            f"<tr><td>{html.escape(p.name)}</td><td>{html.escape(p.line)}</td><td style='text-align:right; font-family:monospace;'>"
+            f"{p.reference_eV:g} eV</td><td>{html.escape(p.source)}</td></tr>"
+            for p in self._presets
+        )
+        self.preset_list.object = (
+            "<table style='font-size:12px; border-collapse:collapse;' cellpadding='3'><tr style='color:#64748b;'><th align='left'>Name</th>"
+            "<th align='left'>Line</th><th>BE</th><th align='left'>Source</th></tr>" + rows + "</table>"
+            if self._presets
+            else "<div style='font-size:12px; color:#64748b;'>No presets yet. Add one: a name, the element line, the reference "
+            "binding energy and its source. The app ships none.</div>"
+        )  # fmt: skip
+
+    def _save_preset(self) -> None:
+        store = self.store
+        if store is None:
+            return
+        preset = store.save_preset(self.preset_name.value, self.preset_line.value, self.preset_value.value, self.preset_source.value)
+        self._load_presets(store)
+        for w in (self.preset_name, self.preset_line, self.preset_source):
+            w.value = ""
+        self.preset_value.value = None
+        self._notify("success", f"Preset “{preset.name}” saved.")
+
+    def _delete_preset(self) -> None:
+        store = self.store
+        if store is None or not self.preset_delete_pick.value:
+            return
+        if (self.preset_delete_confirm.value or "").strip().casefold() != DELETE_WORD:
+            self._notify("warning", f"Type '{DELETE_WORD}' to delete the preset.")
+            return
+        store.delete_preset(self.preset_delete_pick.value)
+        self.preset_delete_confirm.value = ""
+        self._load_presets(store)
+        self._notify("info", "Preset deleted. Calibrations made with it keep their own copy.")
 
     def save_calibration(self) -> None:
         """Store the calibration of the widgets with the acquisition and redraw."""
@@ -326,7 +435,8 @@ class XpsSection:
     def _show_controls(self) -> None:
         ref = self.ref_select.value
         self.ref_value.visible = ref in ("c1s", "internal")
-        self.ref_region.visible = ref == "internal"
+        self.ref_region.visible = ref in ("internal", "preset")
+        self.preset_select.visible = ref == "preset"
         self.manual_shift.visible = ref == "manual"
 
     # ---- sample values (state, potential)
@@ -422,13 +532,14 @@ class XpsSection:
         shift = result.shift_eV if result.ok else 0.0
         marker = None
         cal = acq.calibration
-        ref_index = cal.region_index if cal.reference == "internal" else next(
+        ref_index = cal.region_index if cal.reference in ("internal", "preset") else next(
             (r.region_index for r in self.regions if r.label.startswith("C 1s")), None
         )
         if result.measured_eV is not None and ref_index == region.region_index:
             marker = result.measured_eV + (shift if calibrated else 0.0)
         pe = f" · pass energy {region.pass_energy_eV:g} eV" if region.pass_energy_eV else ""
-        self.plot.object = build_region_figure(be, y, f"{region.label} · {acq.name}{pe}", shift, calibrated, marker)
+        note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
+        self.plot.object = build_region_figure(be, y, f"{region.label} · {acq.name}{pe}", shift, calibrated, marker, note)
         color = "#15803d" if result.ok else "#b45309"
         axis_note = "" if calibrated or cal.reference == "none" else " (plot shows the axis as measured)"
         self.cal_line.object = (
@@ -454,6 +565,8 @@ class XpsSection:
                 self.ref_region.value = cal.region_index
             if cal.manual_shift_eV is not None:
                 self.manual_shift.value = cal.manual_shift_eV
+            if cal.preset_id is not None:
+                self.preset_select.value = cal.preset_id
         finally:
             self._loading = False
         self._show_controls()
