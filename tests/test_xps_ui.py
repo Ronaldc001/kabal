@@ -329,3 +329,18 @@ def test_profile_figure_has_sputter_cycle_legend_source_and_note() -> None:
     assert [a.text for a in fig.layout.annotations] == [MONATOMIC_AR_NOTE]
     plain = build_profile_region_figure(be, y, "S 2p", None, None, None)
     assert [d.name for d in plain.data] == ["Sputter cycle 0", "Sputter cycle 1"] and not plain.layout.annotations
+
+
+def test_same_position_name_is_told_apart_and_the_card_names_its_file(app: KabalApp) -> None:
+    store = XpsStore(app.catalog)
+    data = _spectrum("B25_prist_01")  # a second file with the same position name as the fixture's sample entry
+    dup = store.add_acquisition(parse_phi_bytes(data, "Ronal_01_7_12_B25_prist_01.spe"), data, batch="B25")
+    sb = app.sidebar
+    sb.rebuild_tree()
+    text = _texts(sb.tree_container)
+    first = _by_name(app, "B25_prist_01")
+    assert f"B25_prist_01 · {first}" in text and f"B25_prist_01 · {dup.acq_id}" in text
+    app._open_xps(dup.acq_id)
+    sec = app.experiment_view._xps
+    assert "Ronal_01_7_12_B25_prist_01.spe" in sec.regions_line.object and "3 regions: Survey, C 1s, S 2p" in sec.regions_line.object
+    assert list(sec.ref_region.options) == ["Survey", "C 1s", "S 2p"]  # every region, the survey included

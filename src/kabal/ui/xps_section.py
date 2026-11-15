@@ -42,6 +42,22 @@ AXIS_CALIBRATED = "Calibrated"
 AXIS_MEASURED = "As measured"
 
 
+def region_options(regions: list[XpsRegionRow]) -> dict[str, int]:
+    """``{label: region index}`` of EVERY region of an acquisition, the survey first, then the file's order."""
+    ordered = [r for r in regions if r.label == "Survey"] + [r for r in regions if r.label != "Survey"]
+    return {r.label: r.region_index for r in ordered}
+
+
+def regions_line_html(acq: XpsAcquisition, regions: list[XpsRegionRow]) -> str:
+    """``File Ronal_01_120_….spe (XPS-0001) · 2 regions: Survey, C 1s``."""
+    labels = ", ".join(html.escape(lbl) for lbl in region_options(regions))
+    n = len(regions)
+    return (
+        f"<div style='font-size:12px; color:#5b5e64;'>File {html.escape(acq.source_filename or '?')} ({html.escape(acq.acq_id)}) · "
+        f"{n} region{'s' if n != 1 else ''}: {labels}</div>"
+    )
+
+
 class XpsSection:
     """The XPS card of one experiment, or of one sample entry (an acquisition without an experiment)."""
 
@@ -95,6 +111,8 @@ class XpsSection:
             name="Shift ΔE (eV)", value=0.0, step=0.05, width=110, css_classes=["kabal-xps-manual-shift"], **sel
         )
         self.cal_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-cal-line"], sizing_mode="stretch_width")
+        #: which file is shown and every region it holds (two files can share a position name: 120 and 151 are both B25_035V_Dch_01)
+        self.regions_line = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-xps-regions-line"], sizing_mode="stretch_width")
 
         self.state_select = pn.widgets.Select(
             name="State", options={lbl: s for s, lbl in STATE_LABELS.items()}, value="unknown", width=120,
@@ -134,7 +152,7 @@ class XpsSection:
             self.state_select, self.pot_input, self.sign_btn, self.confirm_btn, self.check_sign_below, self.sample_note, **flex
         )
         self.card = pn.Column(
-            header, self.pick_row, self.plot_box, self.cal_row, self.cal_line, self.sample_row,
+            header, self.pick_row, self.regions_line, self.plot_box, self.cal_row, self.cal_line, self.sample_row,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -223,7 +241,7 @@ class XpsSection:
         if store is None or acq is None:
             return
         self.regions = store.regions(acq.acq_id)
-        opts = {r.label: r.region_index for r in self.regions}
+        opts = region_options(self.regions)
         narrow = [r.region_index for r in self.regions if r.label != "Survey"]
         self._loading = True
         try:
@@ -232,7 +250,11 @@ class XpsSection:
                 c1s = next((r.region_index for r in self.regions if r.label.startswith("C 1s")), None)
                 self.current_region = c1s or (narrow[0] if narrow else self.regions[0].region_index)
             self.region_select.value = self.current_region
-            self.ref_region.options = {r.label: r.region_index for r in self.regions if r.label != "Survey"}
+            # every region of the acquisition can hold the reference peak (Cl 2p, S 2p, ... and the survey too)
+            self.ref_region.options = region_options(self.regions)
+            if self.ref_region.value not in self.ref_region.options.values():
+                self.ref_region.value = None
+            self.regions_line.object = regions_line_html(acq, self.regions)
             cal = acq.calibration
             self.ref_select.value = cal.reference
             if cal.reference == "c1s":

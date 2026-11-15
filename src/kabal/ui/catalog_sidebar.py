@@ -1147,6 +1147,9 @@ class CatalogSidebar(param.Parameterized):
 
         scans = self._visible_xrd_scans()
         xps_items = self._visible_xps()
+        # two files can share a position name (120 and 151 are both B25_035V_Dch_01): those rows also show their XPS id
+        names = [a.name for a in xps_items]
+        self._xps_dup_names = {n for n in names if names.count(n) > 1}
         batch_names = self.catalog.batch_names() if (self.catalog and scans) else []
         self._batch_states = {s.scan_id: scan_batch_state(s, batch_names)[1] for s in scans}  # amber marker of the rows
 
@@ -1579,7 +1582,8 @@ class CatalogSidebar(param.Parameterized):
 
         btn_styles = {"text-align": "left", "background": "transparent", "border": "none", "padding": "0", "margin": "0", "overflow": "hidden"}
         label_btn = pn.widgets.Button(
-            name=acq.name, description=f"{acq.name} ({acq.acq_id})", button_type="default", sizing_mode="stretch_width",
+            name=f"{acq.name} · {acq.acq_id}" if acq.name in getattr(self, "_xps_dup_names", set()) else acq.name,
+            description=f"{acq.name} ({acq.acq_id}) · file {acq.source_filename or '?'}", button_type="default", sizing_mode="stretch_width",
             stylesheets=[EXP_ROW_LABEL_CSS], styles=dict(btn_styles), css_classes=["kabal-xps-row-label"],
         )  # fmt: skip
         sub_btn = pn.widgets.Button(

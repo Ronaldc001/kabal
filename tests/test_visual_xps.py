@@ -49,6 +49,8 @@ def _project(tmp_path: Path) -> Path:
         parse_phi_bytes(data, "b.spe"), data, batch="B25", state="discharged", potential_V=0.13, potential_from_filename=True,
         filename_tokens=tokens,
     )  # fmt: skip
+    two = c1s_survey_spectrum(282.0).replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B25_two_regions")
+    store.add_acquisition(parse_phi_bytes(two, "c.spe"), two, batch="B25")  # survey + C 1s only, like files 120 and 172
     db.close()
     return path
 
@@ -116,3 +118,30 @@ def test_visual_xps_check_sign_and_flip(page: Page, xps_server: str) -> None:
     assert float(value) == pytest.approx(-0.13)
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "xps_card_14a_flip.png"))
+
+
+def _options(page: Page, selector: str) -> list[str]:
+    return list(page.locator(f"{selector} select").first.evaluate("s => [...s.options].map(o => o.text)"))
+
+
+def test_visual_xps_switching_entries_updates_the_region_lists(page: Page, xps_server: str) -> None:
+    """User's bug report: the region and calibration lists must follow the opened acquisition in the browser."""
+    _open_xps_row(page, xps_server, "B25_two_regions", (1903, 960))
+    assert _options(page, ".kabal-xps-region") == ["Survey", "C 1s"]
+    page.locator(".kabal-xps-row").filter(has_text="B25_prist_01").first.locator("button").first.click()
+    visual_wait.idle(page)
+    for _ in range(50):  # the new options arrive over the websocket
+        if len(_options(page, ".kabal-xps-region")) == 3:
+            break
+        page.wait_for_timeout(100)
+    assert _options(page, ".kabal-xps-region") == ["Survey", "C 1s", "S 2p"]
+    assert "3 regions: Survey, C 1s, S 2p" in _deep_text(page, ".kabal-xps-regions-line")
+    page.locator(".kabal-xps-ref select").first.select_option(label="Internal peak")
+    visual_wait.idle(page)
+    for _ in range(50):
+        if page.locator(".kabal-xps-ref-region select").count() and len(_options(page, ".kabal-xps-ref-region")) == 3:
+            break
+        page.wait_for_timeout(100)
+    assert _options(page, ".kabal-xps-ref-region") == ["Survey", "C 1s", "S 2p"]
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(ARTIFACTS / "xps_card_14a_switch.png"))

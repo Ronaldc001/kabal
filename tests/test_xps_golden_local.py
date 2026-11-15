@@ -257,3 +257,43 @@ def test_profiles_ion_source_kind_and_unverified_times() -> None:
         if name.endswith(".spe"):
             x = _read(name)
             assert sample_kind(x.file_type, x.sputter_mode) == "surface-only"
+
+
+def test_every_region_of_every_imported_file_is_selectable_and_offered_for_calibration(tmp_path: Path) -> None:
+    """User's bug report of 2026-11-15: the card and the calibration dropdown must list every region of the file (survey first)."""
+    from kabal.core.xps.lines import region_labels
+    from kabal.storage.catalog import CatalogManager
+    from kabal.storage.database import ProjectDatabase
+    from kabal.storage.xps import XpsStore
+    from kabal.ui.xps_import_section import XpsImportSection
+    from kabal.ui.xps_section import XpsSection
+
+    db = ProjectDatabase.create_new(tmp_path / "real.batdb")
+    try:
+        cat = CatalogManager(db)
+        imp = XpsImportSection(lambda: cat)
+        imp.reset()
+        spe = sorted(DATA.glob("*.spe"))
+        for p in spe:
+            imp.add(p)
+        imp.card()
+        ids, errors, _notes = imp.ingest()
+        assert errors == [] and len(ids) == len(spe)
+        store = XpsStore(cat)
+        sec = XpsSection(get_catalog=lambda: cat)
+        for acq_id in ids:
+            acq = store.require(acq_id)
+            x = _read(acq.source_filename)
+            labels = region_labels([r.name for r in x.regions], [r.atomic_number for r in x.regions])
+            expected = ["Survey"] + [lbl for lbl in labels if lbl != "Survey"]
+            sec.set_acquisition(acq_id)  # the same card, switched from one acquisition to the next
+            assert list(sec.region_select.options) == expected, acq.source_filename
+            assert list(sec.ref_region.options) == expected, acq.source_filename
+            assert f"{len(labels)} region" in sec.regions_line.object and acq.source_filename in sec.regions_line.object
+            for idx in sec.region_select.options.values():  # every region draws
+                sec.region_select.value = idx
+                assert len(sec.plot.object.data) == 1
+        cl = [store.require(i) for i in ids if "Cl 2p" in [r.label for r in store.regions(i)]]
+        assert len(cl) == 4  # 149, 151, 155, 162
+    finally:
+        db.close()

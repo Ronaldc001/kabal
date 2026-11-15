@@ -642,3 +642,12 @@ with unverified times, the note), the surface-only / sputtered label in the XPS 
 (Compare uses the same `sample_kind` in step 14f; there is no XPS Compare yet). The "check sign" threshold is a project setting
 (`app_meta['xps_check_sign_below_V']`, default 0.2 V, 0 < value ≤ 5 V), editable in the import dialog and in the XPS card. The `_1`
 suffix of `.pro` names is ignored (the tokens come from the position name; a test covers the file-name fallback too).
+
+**Bug report of 2026-11-15 (user: "only C 1s and the survey are offered").** Checked on the user's files, imported through the import
+section: every region of every `.spe` is stored and offered (`tests/test_xps_golden_local.py`). Files **120** and **172** really
+contain only Survey + C 1s (`NoSpectralReg: 2`), and file 120 has the **same position name as file 151** (`B25_035V_Dch_01`, 8
+regions), so the Library showed two identical entries. A browser test that switches from a 2-region entry to a 3-region one shows
+both lists updating (`tests/test_visual_xps.py`). Changes: the region selector lists every region with the survey first; the
+calibration dropdown lists every region (the survey included); the card names its file, its id and its regions
+(`File Ronal_01_120_….spe (XPS-0001) · 2 regions: Survey, C 1s`); Library rows that share a name show their XPS id, and the tooltip
+names the file. The two `.pro` files are not imported in 14a (step 14e), so their regions are not offered yet.
