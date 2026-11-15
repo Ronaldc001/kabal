@@ -91,3 +91,4 @@ Measurements below are live (Chromium + server, real ZQ6 / T02 / XCL08, seconds 
 
 ## 15. Visual tests
 - [ ] **The pytest process still grows by roughly 30-40 MB per visual test** with the `visual_isolation` cleanup on (cause not found; measured with `KABAL_MEM_REPORT`, see `docs/run_report_review_round.md`, review round 3, step 4). Until fixed, run the visual suite in groups of two files.
+- [ ] **test_visual_smoke: one intermittent failure in full-file runs** (not reproducible alone; idle-wait fix `b466520` not proven). Next time: run 3× with separate logs to identify the test. Seen 2026-11-15: 1 failed + 28 passed, then 29 passed, in two full runs after the fix.
