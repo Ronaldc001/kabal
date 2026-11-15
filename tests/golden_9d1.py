@@ -5,6 +5,7 @@ data of every figure the Experiment and Compare views build (compared through th
 whole figure JSON; on a mismatch the first differing trace / field is named). The snapshots are written from the real
 data, so they live in ``tests/_golden_local`` (git-ignored: real experimental data is never committed).
 Write them with ``KABAL_GOLDEN=write``; without that the tests compare against the stored files and skip when absent.
+``KABAL_GOLDEN_DIR`` points both at another folder (e.g. to write candidate snapshots and compare them with the stored ones first).
 """
 
 from __future__ import annotations
@@ -110,8 +111,14 @@ def without_json_text_hash(obj: Any) -> Any:
     return obj
 
 
+def golden_dir() -> Path:
+    """Where the snapshots are read and written: ``KABAL_GOLDEN_DIR`` when set, else ``tests/_golden_local``."""
+    env = os.environ.get("KABAL_GOLDEN_DIR")
+    return Path(env) if env else GOLDEN_DIR
+
+
 def golden_path(name: str) -> Path:
-    return GOLDEN_DIR / f"{name}.json.gz"
+    return golden_dir() / f"{name}.json.gz"
 
 
 def check(name: str, current: dict[str, Any]) -> None:
@@ -121,7 +128,7 @@ def check(name: str, current: dict[str, Any]) -> None:
     current = json.loads(json.dumps(current))
     path = golden_path(name)
     if os.environ.get("KABAL_GOLDEN") == "write":
-        GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(path, "wt", encoding="utf-8") as f:
             json.dump(current, f)
         return
