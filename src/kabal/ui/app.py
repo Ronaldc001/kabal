@@ -2885,7 +2885,8 @@ class KabalApp:
         )
         self.templates_overlay.set_subtitle("Palette, fonts, sizes, lines and export size of the plots. ✕ or Esc returns to the view.")
         link_drawers(
-            self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer, self.templates_overlay, self.compare_view.series_editor.drawer
+            self._side_sheet, self.sidebar.action_bar.drawer, self.style_panel.drawer, self.templates_overlay, self.compare_view.series_editor.drawer,
+            self.experiment_view._xps.edit_drawer,
         )
 
         # Main area: Left Library panel + Center Canvas + Right Properties panel (the editor drawers float over it)
@@ -3265,6 +3266,7 @@ class KabalApp:
             main=[
                 self.main_layout, self._side_sheet.layer, self.sidebar.action_bar.drawer.layer,
                 self.style_panel.drawer.layer, self.style_panel.tab, self.templates_overlay.layer, self.compare_view.series_editor.layer,
+                self.experiment_view._xps.edit_drawer.layer,
             ],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],

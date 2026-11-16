@@ -22,7 +22,7 @@ from kabal.ui import figure_cache
 from kabal.ui.app import KabalApp
 from kabal.ui.import_dialog import ImportDialog
 from kabal.ui.xps_plots import X_TITLE_CAL, X_TITLE_RAW, build_region_figure
-from kabal.ui.xps_section import AXIS_MEASURED
+from kabal.ui.xps_section import AXIS_MEASURED, region_options
 from tests.xps_fixtures import Region, axis, build_phi, c1s_survey_spectrum, gaussian
 
 
@@ -126,7 +126,9 @@ def test_a_sample_entry_opens_its_card_with_c1s_shown_and_no_calibration(app: Ka
     assert "XPS sample entry" in ev._sample_header.object
     sec = ev._xps
     assert list(sec.region_select.options) == ["Survey", "C 1s", "S 2p"]
-    assert sec.region_select.value == f"{aid}:2"  # C 1s is shown first (regions are named file id : index)
+    assert sec.region_select.value == "C 1s" and sec.current_region == f"{aid}:2"  # C 1s first (regions are named file id : index)
+    assert not sec.source_row.visible  # one copy of every line: no copy selector
+    assert "Surface-only" in sec.header_chips.object and "B25" in sec.header_chips.object and aid in sec.header_chips.object
     assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(296.0)  # no calibration yet
     assert "as measured" in sec.cal_line.object
     # choosing an experiment leaves the sample view and puts the card back in the grid
@@ -316,7 +318,8 @@ def test_surface_only_is_shown_in_the_card_library_and_header(app: KabalApp) -> 
     aid = _by_name(app, "B25_prist_01")
     app._open_xps(aid)
     ev = app.experiment_view
-    assert "Surface-only" in ev._xps.sample_note.object and "Surface-only" in ev._sample_header.object
+    assert "Surface-only" in ev._xps.sample_note.object and "Surface-only" in ev._xps.header_chips.object
+    assert "XPS sample entry" in ev._sample_header.object  # the values are chips in the card, not repeated in the page header
     assert "Surface-only" in _texts(app.sidebar.tree_container)
 
 
@@ -349,16 +352,20 @@ def test_files_of_the_same_sample_are_one_entry_with_every_region(app: KabalApp)
     app._open_xps(first)
     sec = app.experiment_view._xps
     # Survey and C 1s are in both files: both copies are kept, told apart by their file; S 2p only in the first
-    assert list(sec.region_select.options) == [
+    assert list(sec.region_select.options) == ["Survey", "C 1s", "S 2p"]  # one chip per line
+    assert list(region_options(sec.regions)) == [
         f"Survey · file {first} · PE 224 eV", f"Survey · file {dup.acq_id} · PE 224 eV",
         f"C 1s · file {first} · PE 27 eV", f"C 1s · file {dup.acq_id} · PE 27 eV", "S 2p",
     ]  # fmt: skip
     assert "2 files" in sec.regions_line.object and "3 regions: Survey, C 1s, S 2p" in sec.regions_line.object
-    assert sec.region_select.value == f"{first}:2"  # the first copy is in use until the user chooses
+    assert sec.region_select.value == "C 1s" and sec.current_region == f"{first}:2"  # the first copy is in use until the user chooses
+    assert sec.source_row.visible and list(sec.source_select.options) == [f"file {first} · PE 27 eV", f"file {dup.acq_id} · PE 27 eV"]
     sec.ref_select.value = "c1s"
     assert sec.last_result.shift_eV == pytest.approx(2.8, abs=0.01)  # C 1s of the first file (282 eV)
-    store.set_region_choice(first, "C 1s", f"{dup.acq_id}:2")  # the user prefers the second copy
+    sec.source_select.value = f"{dup.acq_id}:2"  # the user prefers the second copy: stored with the sample
+    assert store.require(first).region_choice == {"C 1s": f"{dup.acq_id}:2"}
     assert store.calibration_result(first).shift_eV == pytest.approx(1.8, abs=0.01)  # its C 1s is at 283 eV
+    assert sec.last_result.shift_eV == pytest.approx(1.8, abs=0.01)
     sec.select_region_label("S 2p")  # a region of the first file, moved by the shift measured in the second
     assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(175.0 + 1.8, abs=0.01)
 
@@ -406,3 +413,42 @@ def test_library_rows_show_the_region_chips_of_every_file_of_the_sample(app: Kab
     html_chips = next(o.object for o in row.select(pn.pane.HTML) if "kabal-xps-chips" in str(o.object))
     assert re.findall(r"class='kabal-xps-chip'[^>]*>([^<]+)<", html_chips) == ["Survey", "C", "O", "S"]
     assert first in sb._xps_tooltip(store.require(first)) and "2 files" in sb._xps_tooltip(store.require(first))
+
+
+def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -> None:
+    """Review of 2026-11-16: guided steps with a help sentence each, the calibration as one chip with a popover, sample values in the
+    Edit info drawer (potential as a text box: empty shows the placeholder, never NaN)."""
+    from kabal.ui.xps_section import STEPS
+
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    assert list(sec.steps.options) == list(STEPS) and sec.steps.value == STEPS[0]
+    assert "corrects charging" in sec.step_help.object and sec.step_panel.objects == [sec.step_calibrate]
+    for step, coming in zip(STEPS[1:], ("14b", "14c", "14d"), strict=True):
+        sec.steps.value = step
+        assert f"Coming in step {coming}" in sec.step_help.object and sec.step_panel.objects == []
+    sec.steps.value = STEPS[0]
+    assert sec.cal_chip.name == "Calibration: none (as measured) ✎" and not sec.cal_popover.visible
+    sec.cal_chip.clicks += 1
+    assert sec.cal_popover.visible
+    sec.ref_select.value = "c1s"
+    assert sec.cal_chip.name == "Calibration: C 1s → 284.8 eV ✎"
+    sec.ref_select.value = "internal"
+    sec.ref_region.value = f"{aid}:3"
+    assert sec.cal_chip.name == "Calibration: S 2p → … eV ✎"  # no value typed yet
+    sec.ref_value.value = "161,6"  # a decimal comma is read
+    assert sec.cal_chip.name == "Calibration: S 2p → 161.6 eV ✎"
+    sec.popover_done.clicks += 1
+    assert not sec.cal_popover.visible
+    # the Edit info drawer: name, batch, potential (text box), threshold, files
+    assert not sec.edit_drawer.is_open
+    sec.edit_btn.clicks += 1
+    assert sec.edit_drawer.is_open and "XPS-0001" in sec.files_list.object
+    assert sec.pot_input.value == "" and sec.pot_input.placeholder  # no potential: empty with a placeholder
+    sec.pot_input.value = "−0.13"
+    assert XpsStore(app.catalog).require(aid).potential_V == pytest.approx(-0.13)
+    assert "−0.13 V" in sec.header_chips.object
+    sec.composition_input.value = "V2S3"
+    assert XpsStore(app.catalog).require(aid).composition == "V2S3" and "V2S3" in sec.header_chips.object
+    sec.edit_drawer.close()

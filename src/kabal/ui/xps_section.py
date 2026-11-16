@@ -1,12 +1,19 @@
-"""XPS as a technique of an experiment or of a sample entry: the Experiment view's XPS card (Phase 14a).
+"""XPS as a technique of an experiment or of a sample entry: the Experiment view's XPS card (Phase 14a; redesign of 2026-11-16).
 
-The card shows one region of one acquisition, on the calibrated binding-energy axis (or as measured), with the calibration controls:
-reference None / C 1s (284.8 eV by default) / an internal peak (region + the value the user types) / a manual shift. The choice is
-stored with the acquisition at once; the shift of one acquisition moves every region of it alike. Under the plot: the calibration line
-and the sample line (state, potential with a ± button, amber while read from the name and unconfirmed, a "check sign" hint, Confirm).
+One card shows one XPS **sample** (every file of it, ``core.xps.samples``), minimal, following ``docs/ui_style.md``::
 
-The view that hosts the section decides where the card sits (a grid row of an experiment, or alone for a sample entry); this module never
-knows about the app.
+    ┌ X-ray photoelectron spectroscopy (XPS)                                           [✎ Edit info]
+    │ chips: Surface-only · B21 · V2S3 · Charged · 2.10 V · 2026-11-10 · XPS-0004 · 2 files
+    │ region chips: [Survey] [Li 1s] [P 2p] [S 2p] [Cl 2p] [C 1s] [O 1s]      (a line in two files: "use [file 151 · PE 27 eV ▾]")
+    │ steps: ① Calibrate → ② Background → ③ Fit → ④ Quantify                 (one short help sentence for the active step)
+    │ step controls: [Calibration: C 1s → 284.8 eV ✎]  [Calibrated | As measured]     (the chip opens a small popover)
+    │ plot
+    └ muted status line: what the calibration measured and the shift it applies
+
+State, potential (± and the "check sign" hint), name, batch, composition and the project's check-sign threshold are edited in the
+**Edit info** drawer (``ui/drawer.Drawer``, mounted by the app). The calibration popover holds the method, the preset, the peak region
+(narrow regions only), the value and the preset manager. Every choice is stored with the sample entry at once; the points never change.
+The view that hosts the section decides where the card sits; this module never knows about the app.
 """
 
 from __future__ import annotations
@@ -23,48 +30,99 @@ import panel as pn
 from kabal.core.xps.calibration import DEFAULT_C1S_EV, REFERENCE_LABELS, Calibration, CalibrationResult
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V
 from kabal.core.xps.model import STATE_LABELS
-from kabal.core.xps.samples import SampleRegion, chosen_regions, region_key
+from kabal.core.xps.samples import SampleRegion, chosen_regions, line_groups, region_key
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.app_style import StyledPlotly
-from kabal.ui.style import CARD_CONTAINER, COMPACT_CARD_MAX_PX
+from kabal.ui.drawer import Drawer
+from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED
 from kabal.ui.xps_plots import build_region_figure
 from kabal.ui.xrd_plots import message_figure
+from kabal.ui.xrd_widgets import HIDE_FIELD_LABEL_CSS
 
 logger = logging.getLogger(__name__)
 
-CARD_HEIGHT = 600
 PLOT_HEIGHT = 340
 DELETE_WORD = "yes"
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
-    "padding": "8px 12px 10px 12px", "box-sizing": "border-box", "overflow": "hidden", "height": "auto",
-    "min-height": f"{CARD_HEIGHT}px", "min-width": "0", "flex-shrink": "0",
-    "container-type": "inline-size", "container-name": CARD_CONTAINER,
+    "padding": "12px 16px 12px 16px", "box-sizing": "border-box", "overflow": "visible", "height": "auto",
+    "min-width": "0", "flex-shrink": "0", "container-type": "inline-size", "container-name": CARD_CONTAINER,
 }  # fmt: skip
 AMBER_CSS = ":host input, :host select { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
 AXIS_CALIBRATED = "Calibrated"
 AXIS_MEASURED = "As measured"
 
+#: the guided workflow (review of 2026-11-16): one short sentence per step, what it does and why
+STEPS = ("① Calibrate", "② Background", "③ Fit", "④ Quantify")
+STEP_HELP = {
+    STEPS[0]: "Shift the energy axis so a known peak sits at its reference energy. This corrects charging; one shift moves every region "
+    "of the sample.",
+    STEPS[1]: "Remove the inelastic background under the peaks (Shirley by default), so peak areas measure the photoelectrons only.",
+    STEPS[2]: "Describe each region as a sum of components (doublets for p, d and f levels) to separate the chemical states.",
+    STEPS[3]: "Turn the component areas into fractions, and into atomic % with the sensitivity factors you enter.",
+}
+#: steps not built yet: their help line says when they come
+STEP_COMING = {STEPS[1]: "14b", STEPS[2]: "14c", STEPS[3]: "14d"}
 
-def region_options(regions: list[SampleRegion], survey: bool = True) -> dict[str, str]:
-    """``{label: region key}`` of EVERY region of a sample (every file), the survey first, then file order. A line held by more than
-    one file (or measured twice) keeps every copy, told apart by its source: ``C 1s · file 120 · PE 55 eV``."""
-    lines = [r.line for r in regions]
-    out: dict[str, str] = {}
-    for r in regions:
-        if r.is_survey and not survey:
-            continue
-        label = r.line if lines.count(r.line) == 1 else f"{r.line} · {r.source_text}"
-        if label in out:  # the same line twice in one file at the same pass energy
-            label = f"{label} · region {r.region_index}"
-        out[label] = r.key
-    return out
+#: header chips: small pale-navy pills; amber while a value comes from the name and is unconfirmed (``docs/ui_style.md``, Colour)
+HEADER_CHIPS_CSS = f"""
+.kx-chips {{ display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }}
+.kx-chip {{ font-size: 12px; line-height: 20px; height: 20px; padding: 0 8px; border-radius: 10px; background: #edf1f6; color: {ACCENT};
+  white-space: nowrap; }}
+.kx-chip.kx-amber {{ background: #fef3c7; color: #7c4a03; }}
+.kx-chip.kx-id {{ background: transparent; color: {MUTED}; padding: 0 2px; }}
+"""
+#: region chips: single choice, pills that wrap; the active one filled navy (the segment look of the style guide)
+REGION_CHIPS_CSS = f"""
+.bk-btn-group {{ display: flex !important; flex-wrap: wrap !important; gap: 4px !important; border-radius: 0 !important; overflow: visible !important; }}
+.bk-btn-group .bk-btn, .bk-btn-group button {{
+  flex: 0 0 auto !important; height: 28px !important; min-height: 28px !important; padding: 0 12px !important; border-radius: 14px !important;
+  border: 1px solid {BORDER} !important; background: #ffffff !important; color: #3f4247 !important; font-size: 13px !important;
+  font-weight: 600 !important; box-shadow: none !important; margin: 0 !important;
+}}
+.bk-btn-group .bk-btn:hover:not(.bk-active) {{ background: #f1f5f9 !important; }}
+.bk-btn-group .bk-btn.bk-active {{ background: {ACCENT} !important; border-color: {ACCENT} !important; color: #ffffff !important; }}
+"""
+#: the step bar: text tabs joined by arrows, the active step bold accent with an underline
+STEPPER_CSS = f"""
+.bk-btn-group {{ display: flex !important; flex-wrap: wrap !important; gap: 0 !important; border-radius: 0 !important; overflow: visible !important;
+  border-bottom: 1px solid #e3e1dc !important; }}
+.bk-btn-group .bk-btn, .bk-btn-group button {{
+  flex: 0 0 auto !important; background: transparent !important; border: none !important; border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important; color: {MUTED} !important; font-size: 14px !important; font-weight: 600 !important; padding: 6px 4px 5px 4px !important;
+  margin: 0 0 -1px 0 !important; box-shadow: none !important; min-height: 32px !important;
+}}
+.bk-btn-group .bk-btn:not(:last-child)::after {{ content: "→"; color: #9aa0a6; font-weight: 400; margin: 0 4px 0 14px; }}
+.bk-btn-group .bk-btn:hover:not(.bk-active) {{ color: #1c1d1f !important; }}
+.bk-btn-group .bk-btn.bk-active {{ color: {ACCENT} !important; border-bottom: 2px solid {ACCENT} !important; font-weight: 700 !important; }}
+"""
+#: the calibration chip: a pill button with the active reference; amber when the calibration cannot be computed
+CAL_CHIP_CSS = f"""
+.bk-btn {{ height: 28px !important; min-height: 28px !important; padding: 0 12px !important; border-radius: 14px !important;
+  background: #edf1f6 !important; color: {ACCENT} !important; border: 1px solid #edf1f6 !important; font-size: 13px !important;
+  font-weight: 600 !important; box-shadow: none !important; white-space: nowrap !important; }}
+.bk-btn:hover {{ background: #dfe6ee !important; }}
+"""
+CAL_CHIP_WARN_CSS = ".bk-btn { background: #fef3c7 !important; border-color: #fef3c7 !important; color: #7c4a03 !important; }"
+#: the popover: a small floating card under the chip (out of the flow, so opening it moves nothing)
+POPOVER_STYLES = {
+    "position": "absolute", "top": "36px", "left": "0", "z-index": "30", "width": "400px", "max-width": "calc(100vw - 48px)",
+    "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "8px", "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.18)",
+    "padding": "12px 16px", "box-sizing": "border-box", "max-height": "none",  # Panel caps a layout at 100 % of its parent
+}  # fmt: skip
+OUTLINE_BUTTON_CSS = """
+.bk-btn { height: 32px !important; padding: 0 12px !important; font-size: 13px !important; font-weight: 600 !important; background: #ffffff !important;
+  color: #1f3a5f !important; border: 1px solid #8a8f98 !important; border-radius: 6px !important; box-shadow: none !important; }
+.bk-btn:hover { background: #f1f5f9 !important; }
+"""
+FORM_HEADING = "<div style='font-size:15px; font-weight:700; color:#1f3a5f; border-bottom:1px solid #e3e1dc; padding:0 0 4px 0; margin-top:16px;'>{}</div>"
+HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
 
 
 def parse_ev(text: object) -> float | None:
-    """A typed energy (``"284,8"`` and ``"284.8 eV"`` too) or ``None`` when the box is empty or holds no finite number."""
-    s = str(text or "").strip().lower().removesuffix("ev").strip().replace(",", ".")
+    """A typed energy or potential (``"284,8"``, ``"284.8 eV"``, ``"−0.13 V"``) or ``None`` when the box is empty or holds no finite number."""
+    s = str(text or "").strip().lower().removesuffix("ev").removesuffix("v").strip().replace(",", ".").replace("−", "-")
     if not s:
         return None
     try:
@@ -79,9 +137,29 @@ def ev_text(value: float | None) -> str:
     return "" if value is None or not math.isfinite(value) else f"{value:g}"
 
 
+def copy_options(copies: list[SampleRegion]) -> dict[str, str]:
+    """``{label: key}`` of the copies of one line: ``file 120 · PE 55 eV`` (``· region 4`` when a file holds the line twice)."""
+    texts = [c.source_text for c in copies]
+    return {(t if texts.count(t) == 1 else f"{t} · region {c.region_index}"): c.key for t, c in zip(texts, copies, strict=True)}
+
+
+def region_options(regions: list[SampleRegion], survey: bool = True) -> dict[str, str]:
+    """``{label: region key}`` of EVERY region of a sample (every file), the survey first, then each line with its copies together.
+    A line held by more than one file (or measured twice) keeps every copy, told apart by its source: ``C 1s · file 120 · PE 55 eV``."""
+    out: dict[str, str] = {}
+    for line, copies in line_groups(regions).items():
+        if line == "Survey" and not survey:
+            continue
+        if len(copies) == 1:
+            out[line] = copies[0].key
+        else:
+            out.update({f"{line} · {label}": key for label, key in copy_options(copies).items()})
+    return out
+
+
 def regions_line_html(acq: XpsAcquisition, members: list[XpsAcquisition], regions: list[SampleRegion]) -> str:
-    """``Sample B25_035V_Dch_01 (XPS-0001) · 2 files: 120, 151 · 8 regions: Survey, Li 1s, …``."""
-    lines = list(dict.fromkeys(r.line for r in regions))
+    """``Sample B25_035V_Dch_01 (XPS-0001) · 2 files: 120, 151 · 8 regions: Survey, Li 1s, …`` (the files are in the tooltip)."""
+    lines = list(line_groups(regions))
     files = ", ".join(html.escape(m.file_number or m.acq_id) for m in members)
     tip = html.escape(" · ".join(m.source_filename or m.acq_id for m in members), quote=True)
     n = len(lines)
@@ -92,8 +170,23 @@ def regions_line_html(acq: XpsAcquisition, members: list[XpsAcquisition], region
     )
 
 
+def calibration_chip_text(cal: Calibration, regions: list[SampleRegion]) -> str:
+    """``Calibration: C 1s → 284.8 eV ✎`` (the line of the peak region, the value the peak is moved to)."""
+    if cal.reference == "c1s":
+        body = f"C 1s → {cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV:g} eV"
+    elif cal.reference in ("internal", "preset"):
+        line = next((r.line for r in regions if r.key == cal.region_key), cal.preset_line or "peak")
+        value = f"{cal.reference_eV:g} eV" if cal.reference_eV is not None else "… eV"
+        body = f"{line} → {value}" + (" (preset)" if cal.reference == "preset" else "")
+    elif cal.reference == "manual":
+        body = f"shift {cal.manual_shift_eV if cal.manual_shift_eV is not None else 0:+g} eV"
+    else:
+        body = "none (as measured)"
+    return f"Calibration: {body} ✎"
+
+
 class XpsSection:
-    """The XPS card of one experiment, or of one sample entry (an acquisition without an experiment)."""
+    """The XPS card of one experiment, or of one sample entry (a sample without an experiment)."""
 
     def __init__(
         self,
@@ -115,6 +208,7 @@ class XpsSection:
         self._presets: list[Any] = []
         self._loading = False
 
+        # ---------------------------------------------------------------------------------------------------------- header
         self.title = pn.pane.HTML(
             "<h2 style='margin:0; font-size:17px; font-weight:600; color:#1c1d1f; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' "
             "title='X-ray photoelectron spectroscopy (XPS)'><span class='t-long'>X-ray photoelectron spectroscopy (XPS)</span>"
@@ -128,113 +222,204 @@ class XpsSection:
             align="center", margin=0, css_classes=["kabal-plot-card-title", "kabal-xps-card-title"],
             styles={"min-width": "0", "flex": "1 1 auto", "overflow": "hidden"},
         )  # fmt: skip
-        sel = {"margin": (0, 6, 0, 0)}
-        self.acq_select = pn.widgets.Select(name="Acquisition", options={}, width=230, css_classes=["kabal-xps-acq"], **sel)
-        self.region_select = pn.widgets.Select(name="Region", options={}, width=140, css_classes=["kabal-xps-region"], **sel)
+        self.edit_btn = pn.widgets.Button(
+            name="✎ Edit info", margin=0, css_classes=["kabal-xps-edit"], stylesheets=[OUTLINE_BUTTON_CSS],
+            description="Edit the sample's name, batch, composition, state and potential",
+        )  # fmt: skip
+        #: Surface-only · B21 · V2S3 · Charged · 2.10 V · date · id (amber while read from the name and unconfirmed)
+        self.header_chips = pn.pane.HTML(
+            "", margin=(4, 0, 0, 0), stylesheets=[HEADER_CHIPS_CSS], css_classes=["kabal-xps-header-chips"], sizing_mode="stretch_width"
+        )
+        #: several entries linked to one experiment: which one is shown
+        self.acq_select = pn.widgets.Select(name="Sample", options={}, width=260, margin=(8, 0, 0, 0), css_classes=["kabal-xps-acq"])
+
+        # ---------------------------------------------------------------------------------------------------------- regions
+        self.region_select = pn.widgets.RadioButtonGroup(
+            name="Region", options=[], button_type="default", margin=(12, 0, 0, 0), stylesheets=[REGION_CHIPS_CSS],
+            css_classes=["kabal-xps-region"], sizing_mode="stretch_width",
+        )  # fmt: skip
+        #: a line held by more than one file (or measured twice): which copy is used (stored with the sample)
+        self.source_select = pn.widgets.Select(
+            name="Copy in use", options={}, width=220, margin=0, css_classes=["kabal-xps-source"], stylesheets=[HIDE_FIELD_LABEL_CSS]
+        )
+        self.source_label = pn.pane.HTML("", margin=(0, 8, 0, 0), css_classes=["kabal-xps-source-label"])
+        self.source_row = pn.Row(
+            self.source_label, self.source_select, margin=(8, 0, 0, 0), visible=False, css_classes=["kabal-xps-source-row"],
+            styles={"align-items": "center"},
+        )  # fmt: skip
+
+        # ---------------------------------------------------------------------------------------------------------- steps
+        self.steps = pn.widgets.RadioButtonGroup(
+            name="Step", options=list(STEPS), value=STEPS[0], button_type="default", margin=(12, 0, 0, 0), stylesheets=[STEPPER_CSS],
+            css_classes=["kabal-xps-steps"], sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.step_help = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-step-help"], sizing_mode="stretch_width")
+
+        # ---- step 1: calibration (a chip that opens a small popover) and the axis toggle
+        self.cal_chip = pn.widgets.Button(
+            name="Calibration: none (as measured) ✎", margin=0, css_classes=["kabal-xps-cal-chip"], stylesheets=[CAL_CHIP_CSS],
+        )  # fmt: skip
         self.axis_toggle = pn.widgets.RadioButtonGroup(
             name="Axis", options=[AXIS_CALIBRATED, AXIS_MEASURED], value=AXIS_CALIBRATED, button_type="default",
-            margin=(18, 6, 0, 0), css_classes=["kabal-xps-axis"],
+            margin=(0, 0, 0, 12), css_classes=["kabal-xps-axis"],
         )  # fmt: skip
+        sel = {"margin": (0, 8, 8, 0)}
         self.ref_select = pn.widgets.Select(
-            name="Calibration", options={v: k for k, v in REFERENCE_LABELS.items()}, value="none", width=200,
-            css_classes=["kabal-xps-ref"], **sel,
-        )  # fmt: skip
+            name="Method", options={v: k for k, v in REFERENCE_LABELS.items()}, value="none", width=220, css_classes=["kabal-xps-ref"], **sel
+        )
         #: a text box, not a number box: empty shows its placeholder (a number box showed "NaN" for no value; review of 2026-11-16)
         self.ref_value = pn.widgets.TextInput(
             name="Reference (eV)", value="", placeholder="BE of the peak, eV", width=130, css_classes=["kabal-xps-ref-value"], **sel
         )
-        self.ref_region = pn.widgets.Select(name="Peak in region", options={}, width=140, css_classes=["kabal-xps-ref-region"], **sel)
+        self.ref_region = pn.widgets.Select(name="Peak in region", options={}, width=220, css_classes=["kabal-xps-ref-region"], **sel)
         self.manual_shift = pn.widgets.FloatInput(
-            name="Shift ΔE (eV)", value=0.0, step=0.05, width=110, css_classes=["kabal-xps-manual-shift"], **sel
+            name="Shift ΔE (eV)", value=0.0, step=0.05, width=130, css_classes=["kabal-xps-manual-shift"], **sel
         )
-        # ---- calibration presets (the user's own references, each with its source; none is built in)
-        self.preset_select = pn.widgets.Select(
-            name="Preset", options={}, width=220, css_classes=["kabal-xps-preset"], **sel,
-        )  # fmt: skip
+        self.preset_select = pn.widgets.Select(name="Preset", options={}, width=330, css_classes=["kabal-xps-preset"], **sel)
+        self.cal_source = pn.pane.HTML("", margin=(0, 0, 8, 0), css_classes=["kabal-xps-cal-source"], sizing_mode="stretch_width")
+        # ---- the project's calibration presets (the user's own references, each with its source; none is built in)
         self.preset_name = pn.widgets.TextInput(name="Name", placeholder="Cl 2p3/2 (LPSCl)", width=170, css_classes=["kabal-xps-preset-name"], **sel)
         self.preset_line = pn.widgets.TextInput(name="Element line", placeholder="Cl 2p", width=90, css_classes=["kabal-xps-preset-line"], **sel)
         self.preset_value = pn.widgets.TextInput(
-            name="Reference BE (eV)", value="", placeholder="e.g. typed from your source", width=150,
-            css_classes=["kabal-xps-preset-value"], **sel,
-        )  # fmt: skip
+            name="Reference BE (eV)", value="", placeholder="typed from your source", width=150, css_classes=["kabal-xps-preset-value"], **sel
+        )
         self.preset_source = pn.widgets.TextInput(
-            name="Source / citation", placeholder="paper, or own measurement …", width=260, css_classes=["kabal-xps-preset-source"], **sel
+            name="Source / citation", placeholder="paper, or own measurement …", width=330, css_classes=["kabal-xps-preset-source"], **sel
         )
-        self.preset_save = pn.widgets.Button(name="Save preset", width=110, margin=(18, 6, 0, 0), css_classes=["kabal-xps-preset-save"])
-        self.preset_delete_pick = pn.widgets.Select(name="Delete preset", options={}, width=200, css_classes=["kabal-xps-preset-del-pick"], **sel)
-        self.preset_delete_confirm = pn.widgets.TextInput(
-            name=f"Type {DELETE_WORD}", width=80, css_classes=["kabal-xps-preset-del-confirm"], **sel
-        )
-        self.preset_delete = pn.widgets.Button(name="Delete", width=70, margin=(18, 6, 0, 0), css_classes=["kabal-xps-preset-delete"])
-        self.preset_list = pn.pane.HTML("", margin=(4, 0), css_classes=["kabal-xps-preset-list"], sizing_mode="stretch_width")
-        flex0 = {"margin": 0, "align_items": "flex-end", "styles": {"flex-wrap": "wrap", "gap": "2px"}}
-        self.preset_editor = pn.Card(
+        self.preset_save = pn.widgets.Button(name="Save preset", margin=(0, 8, 8, 0), css_classes=["kabal-xps-preset-save"], stylesheets=[OUTLINE_BUTTON_CSS])
+        self.preset_delete_pick = pn.widgets.Select(name="Delete preset", options={}, width=180, css_classes=["kabal-xps-preset-del-pick"], **sel)
+        self.preset_delete_confirm = pn.widgets.TextInput(name=f"Type {DELETE_WORD}", width=70, css_classes=["kabal-xps-preset-del-confirm"], **sel)
+        self.preset_delete = pn.widgets.Button(
+            name="Delete", margin=(22, 0, 8, 0), css_classes=["kabal-xps-preset-delete"],
+            stylesheets=[OUTLINE_BUTTON_CSS + ".bk-btn { color: #b91c1c !important; }"],
+        )  # fmt: skip
+        self.preset_list = pn.pane.HTML("", margin=(0, 0, 8, 0), css_classes=["kabal-xps-preset-list"], sizing_mode="stretch_width")
+        wrap = {"margin": 0, "align_items": "flex-end", "styles": {"flex-wrap": "wrap"}}
+        self.preset_editor = pn.Column(
+            pn.pane.HTML(FORM_HEADING.format("Calibration presets (project)"), margin=0, sizing_mode="stretch_width"),
+            pn.pane.HTML(HELP.format("Your own references: a name, the element line, the binding energy and its source. The app ships none."),
+                         margin=(4, 0, 8, 0), sizing_mode="stretch_width"),
             self.preset_list,
-            pn.FlexBox(self.preset_name, self.preset_line, self.preset_value, self.preset_source, self.preset_save, **flex0),
-            pn.FlexBox(self.preset_delete_pick, self.preset_delete_confirm, self.preset_delete, **flex0),
-            title="Calibration presets (project)", collapsed=True, sizing_mode="stretch_width", margin=(6, 0, 0, 0),
-            css_classes=["kabal-xps-preset-editor"],
+            pn.FlexBox(self.preset_name, self.preset_line, self.preset_value, self.preset_source, self.preset_save, **wrap),
+            pn.FlexBox(self.preset_delete_pick, self.preset_delete_confirm, self.preset_delete, **wrap),
+            visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-preset-editor"],
         )  # fmt: skip
-        self.cal_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-cal-line"], sizing_mode="stretch_width")
-        #: which file is shown and every region it holds (two files can share a position name: 120 and 151 are both B25_035V_Dch_01)
-        self.regions_line = pn.pane.HTML("", margin=(0, 0, 4, 0), css_classes=["kabal-xps-regions-line"], sizing_mode="stretch_width")
+        self.presets_btn = pn.widgets.Button(
+            name="Manage presets…", margin=(0, 8, 0, 0), css_classes=["kabal-xps-presets-btn"], stylesheets=[OUTLINE_BUTTON_CSS]
+        )
+        self.popover_done = pn.widgets.Button(name="Done", margin=0, css_classes=["kabal-xps-cal-done"], stylesheets=[OUTLINE_BUTTON_CSS])
+        self.cal_popover = pn.Column(
+            pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f; margin-bottom:8px;'>Energy calibration</div>", margin=0),
+            pn.FlexBox(self.ref_select, self.preset_select, self.ref_region, self.ref_value, self.manual_shift, **wrap),
+            self.cal_source,
+            pn.Row(self.presets_btn, pn.layout.HSpacer(), self.popover_done, margin=0, sizing_mode="stretch_width"),
+            self.preset_editor,
+            visible=False, margin=0, styles=dict(POPOVER_STYLES), css_classes=["kabal-xps-cal-popover"],
+            stylesheets=[":host { height: auto !important; min-height: 0 !important; }"],
+        )  # fmt: skip
+        self.cal_controls = pn.Row(
+            self.cal_chip, self.axis_toggle, margin=0, css_classes=["kabal-xps-cal-controls"], styles={"align-items": "center", "flex-wrap": "wrap"}
+        )
+        self.step_calibrate = pn.Column(
+            self.cal_controls, self.cal_popover, margin=(8, 0, 0, 0), sizing_mode="stretch_width",
+            styles={"position": "relative", "overflow": "visible"}, css_classes=["kabal-xps-step-calibrate"],
+        )  # fmt: skip
+        self.step_panel = pn.Column(self.step_calibrate, margin=0, sizing_mode="stretch_width", styles={"overflow": "visible"})
 
-        self.state_select = pn.widgets.Select(
-            name="State", options={lbl: s for s, lbl in STATE_LABELS.items()}, value="unknown", width=120,
-            css_classes=["kabal-xps-state"], **sel,
-        )  # fmt: skip
-        self.pot_input = pn.widgets.FloatInput(name="Potential E (V)", value=None, step=0.01, width=110, css_classes=["kabal-xps-pot"], **sel)
-        self.sign_btn = pn.widgets.Button(
-            name="±", width=34, margin=(18, 4, 0, 0), css_classes=["kabal-xps-flip"],
-            description="Flip the sign of the potential (a name may lack its minus: 013V for −0.13 V)",
-        )  # fmt: skip
-        self.confirm_btn = pn.widgets.Button(
-            name="Confirm values", width=120, margin=(18, 6, 0, 0), css_classes=["kabal-xps-confirm"],
-            description="Confirm the batch, state and potential read from the position / file name",
-        )  # fmt: skip
-        self.check_sign_below = pn.widgets.FloatInput(
-            name="“check sign” below (V)", value=CHECK_SIGN_BELOW_V, start=0.01, end=CHECK_SIGN_MAX_V, step=0.05, width=140,
-            css_classes=["kabal-xps-threshold"], description="A discharged sample with 0 < E < this value is marked 'check sign' (project setting)",
-            **sel,
-        )  # fmt: skip
-        self.sample_note = pn.pane.HTML("", margin=(18, 0, 0, 4), css_classes=["kabal-xps-sample-note"])
-
+        # ---------------------------------------------------------------------------------------------------------- plot + status
         self.plot = StyledPlotly(
             None, style_group="experiment", style_kind="xps_region", style_label="XPS region", sizing_mode="stretch_both", margin=0,
             css_classes=["kabal-xps-card-plot"], config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip
         self.plot_box = pn.Column(
-            self.plot, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=0,
+            self.plot, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=(8, 0, 0, 0),
             styles={"flex": "0 0 auto", "width": "100%", "overflow": "hidden"},
-        )
-        header = pn.Row(
-            self.title, sizing_mode="stretch_width", margin=(0, 0, 4, 0), css_classes=["kabal-plot-card-header"],
-            styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto"},
         )  # fmt: skip
-        flex = {"margin": 0, "align_items": "flex-end", "styles": {"flex": "0 0 auto", "flex-wrap": "wrap", "gap": "2px"}}
-        self.pick_row = pn.FlexBox(self.acq_select, self.region_select, self.axis_toggle, **flex)
-        self.cal_row = pn.FlexBox(self.ref_select, self.preset_select, self.ref_value, self.ref_region, self.manual_shift, **flex)
-        self.sample_row = pn.FlexBox(
-            self.state_select, self.pot_input, self.sign_btn, self.confirm_btn, self.check_sign_below, self.sample_note, **flex
+        self.cal_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-cal-line"], sizing_mode="stretch_width")
+
+        # ---------------------------------------------------------------------------------------------------------- Edit info drawer
+        self.name_input = pn.widgets.TextInput(name="Name", width=360, css_classes=["kabal-xps-name"], margin=(8, 0, 0, 0))
+        self.batch_input = pn.widgets.TextInput(name="Batch", width=170, css_classes=["kabal-xps-batch"], margin=(8, 8, 0, 0))
+        self.composition_input = pn.widgets.TextInput(
+            name="Composition", placeholder="free text", width=180, css_classes=["kabal-xps-composition"], margin=(8, 0, 0, 0)
         )
+        self.state_select = pn.widgets.Select(
+            name="State", options={lbl: s for s, lbl in STATE_LABELS.items()}, value="unknown", width=170, css_classes=["kabal-xps-state"],
+            margin=(8, 8, 0, 0),
+        )  # fmt: skip
+        self.pot_input = pn.widgets.TextInput(
+            name="Potential E (V)", value="", placeholder="e.g. −0.13", width=120, css_classes=["kabal-xps-pot"], margin=(8, 4, 0, 0)
+        )
+        self.sign_btn = pn.widgets.Button(
+            name="±", width=36, margin=(30, 0, 0, 0), css_classes=["kabal-xps-flip"], stylesheets=[OUTLINE_BUTTON_CSS],
+            description="Flip the sign of the potential (a name may lack its minus: 013V for −0.13 V)",
+        )  # fmt: skip
+        self.sample_note = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-sample-note"], sizing_mode="stretch_width")
+        self.confirm_btn = pn.widgets.Button(
+            name="✓ Confirm values read from the name", margin=(8, 0, 0, 0), css_classes=["kabal-xps-confirm"],
+            stylesheets=[
+                (
+                    ".bk-btn { height: 32px !important; padding: 0 12px !important; font-size: 13px !important; font-weight: 600 !important; "
+                    "background: #fef3c7 !important; color: #7c4a03 !important; border: 1px solid #d9a441 !important; border-radius: 6px !important; }"
+                )
+            ],
+            description="Confirm the batch, state and potential read from the position / file name",
+        )  # fmt: skip
+        self.check_sign_below = pn.widgets.FloatInput(
+            name="“check sign” below (V)", value=CHECK_SIGN_BELOW_V, start=0.01, end=CHECK_SIGN_MAX_V, step=0.05, width=170,
+            css_classes=["kabal-xps-threshold"], margin=(8, 0, 0, 0),
+        )  # fmt: skip
+        self.regions_line = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-regions-line"], sizing_mode="stretch_width")
+        self.files_list = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-files"], sizing_mode="stretch_width")
+        drawer_body = pn.Column(
+            pn.pane.HTML(FORM_HEADING.format("Sample"), margin=0, sizing_mode="stretch_width"),
+            self.name_input, pn.Row(self.batch_input, self.composition_input, margin=0),
+            pn.pane.HTML(FORM_HEADING.format("Electrochemical state"), margin=0, sizing_mode="stretch_width"),
+            pn.Row(self.state_select, self.pot_input, self.sign_btn, margin=0),
+            self.sample_note, self.confirm_btn,
+            pn.pane.HTML(FORM_HEADING.format("Project setting"), margin=0, sizing_mode="stretch_width"),
+            self.check_sign_below,
+            pn.pane.HTML(HELP.format("A discharged sample with 0 &lt; E &lt; this value is marked “check sign”: the minus may be missing "
+                                     "from its name."), margin=(4, 0, 0, 0), sizing_mode="stretch_width"),
+            pn.pane.HTML(FORM_HEADING.format("Files of this sample"), margin=0, sizing_mode="stretch_width"),
+            self.regions_line, self.files_list,
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-edit-form"],
+        )  # fmt: skip
+        self.edit_drawer = Drawer("Edit XPS sample info", drawer_body, key="edit-xps")
+
+        # ---------------------------------------------------------------------------------------------------------- the card
+        header = pn.Row(
+            self.title, self.edit_btn, sizing_mode="stretch_width", margin=0, css_classes=["kabal-plot-card-header"],
+            styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto", "gap": "8px"},
+        )  # fmt: skip
         self.card = pn.Column(
-            header, self.pick_row, self.regions_line, self.plot_box, self.cal_row, self.cal_line, self.sample_row, self.preset_editor,
+            header, self.header_chips, self.acq_select, self.region_select, self.source_row, self.steps, self.step_help, self.step_panel,
+            self.plot_box, self.cal_line,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
 
         self.acq_select.param.watch(self._on_acq, "value")
         self.region_select.param.watch(self._on_region, "value")
+        self.source_select.param.watch(self._on_source, "value")
+        self.steps.param.watch(lambda _e: self._show_step(), "value")
         self.axis_toggle.param.watch(lambda _e: self._safe(self._draw), "value")
+        self.cal_chip.on_click(lambda _e: self._toggle_popover())
+        self.popover_done.on_click(lambda _e: self._close_popover())
+        self.presets_btn.on_click(lambda _e: setattr(self.preset_editor, "visible", not self.preset_editor.visible))
+        self.edit_btn.on_click(lambda _e: self.edit_drawer.open())
         self.preset_save.on_click(lambda _e: self._safe(self._save_preset))
         self.preset_delete.on_click(lambda _e: self._safe(self._delete_preset))
         for w in (self.ref_select, self.preset_select, self.ref_value, self.ref_region, self.manual_shift):
             w.param.watch(self._on_calibration_edit, "value")
         self.state_select.param.watch(self._on_state, "value")
         self.pot_input.param.watch(self._on_potential, "value")
+        for w, field in ((self.name_input, "name"), (self.batch_input, "batch"), (self.composition_input, "composition")):
+            w.param.watch(lambda e, f=field: self._on_text_field(f, e), "value")
         self.sign_btn.on_click(lambda _e: self._flip())
         self.confirm_btn.on_click(lambda _e: self._confirm())
         self.check_sign_below.param.watch(self._on_threshold, "value")
+        self._show_step()
 
     # ------------------------------------------------------------------------------------------------------------ plumbing
 
@@ -256,14 +441,15 @@ class XpsSection:
     def set_card_width(self, mode: str) -> None:
         """``half`` = beside the other cards of the grid, ``full`` = the only card of a sample entry."""
         if mode == "full":
-            self.card.styles = {**CARD_STYLES, "flex": "1 1 auto", "width": "100%", "max-width": "1100px"}
+            # never shrunk by the sample pane: the card is as tall as its content (review of 2026-11-16)
+            self.card.styles = {**CARD_STYLES, "flex": "0 0 auto", "width": "100%", "max-width": "1100px"}
         else:
             self.card.styles = {**CARD_STYLES, "flex": "0 0 calc(50% - 7px)", "width": "calc(50% - 7px)", "max-width": "calc(50% - 7px)"}
 
     # ------------------------------------------------------------------------------------------------------------ loading
 
     def set_experiment(self, experiment_id: str | None) -> bool:
-        """Load the acquisitions linked to an experiment; the card is shown only when there are some. Returns whether it is shown."""
+        """Load the sample entries linked to an experiment; the card is shown only when there are some. Returns whether it is shown."""
         self.experiment_id = experiment_id
         store = self.store
         acqs = store.list_acquisitions(experiment_id=experiment_id) if (store and experiment_id) else []
@@ -276,8 +462,7 @@ class XpsSection:
         acq = store.get(acq_id) if store else None
         if acq is not None and store is not None and not acq.is_entry:
             acq = store.get(acq.entry_id)
-            acq_id = acq.acq_id if acq else acq_id
-        return self._set_acquisitions([acq] if acq else [], keep=acq_id)
+        return self._set_acquisitions([acq] if acq else [], keep=acq.acq_id if acq else None)
 
     def _set_acquisitions(self, acqs: list[XpsAcquisition], keep: str | None = None) -> bool:
         self.acquisitions = acqs
@@ -291,6 +476,8 @@ class XpsSection:
         finally:
             self._loading = False
         self.card.visible = bool(acqs)
+        if not acqs:
+            self.edit_drawer.close()
         if acqs:
             self._safe(self._load_acquisition)
         return bool(acqs)
@@ -306,29 +493,35 @@ class XpsSection:
         fresh = store.require(self.current_acq)
         self.acquisitions = [fresh if a.acq_id == fresh.acq_id else a for a in self.acquisitions]
 
+    def _in_use(self) -> dict[str, SampleRegion]:
+        acq = self.acquisition
+        return chosen_regions(self.regions, acq.region_choice if acq else {})
+
     def _load_acquisition(self) -> None:
-        """Fill the region list and the calibration / sample widgets from the stored acquisition, then draw."""
+        """Fill the region chips, the calibration popover and the Edit info drawer from the stored sample, then draw."""
         store, acq = self.store, self.acquisition
         if store is None or acq is None:
             return
         self.members = store.members(acq.acq_id)
         self.regions = store.sample_regions(acq.acq_id)
-        opts = region_options(self.regions)
-        in_use = chosen_regions(self.regions, acq.region_choice)
-        narrow = [r.key for r in in_use.values() if not r.is_survey]
+        in_use = self._in_use()
+        keys = {r.key for r in self.regions}
         self._loading = True
         try:
-            self.region_select.options = opts
-            if self.current_region not in opts.values():
-                c1s = in_use["C 1s"].key if "C 1s" in in_use else None
-                self.current_region = c1s or (narrow[0] if narrow else self.regions[0].key)
-            self.region_select.value = self.current_region
+            if self.current_region not in keys:
+                if "C 1s" in in_use:
+                    self.current_region = in_use["C 1s"].key
+                else:
+                    narrow = [r.key for r in in_use.values() if not r.is_survey]
+                    self.current_region = narrow[0] if narrow else self.regions[0].key
+            self._fill_region_chips()
             # every NARROW region of every file of the sample can hold the reference peak (Cl 2p, S 2p, ...); never the survey, whose
             # coarse step and high pass energy do not locate a peak well enough (review of 2026-11-16)
             self.ref_region.options = region_options(self.regions, survey=False)
             if self.ref_region.value not in self.ref_region.options.values():
                 self.ref_region.value = None
             self.regions_line.object = regions_line_html(acq, self.members, self.regions)
+            self.files_list.object = self._files_html()
             cal = acq.calibration
             if cal.region_key is None and cal.region_index is not None:
                 cal = replace(cal, region_key=region_key(acq.acq_id, cal.region_index))
@@ -343,14 +536,43 @@ class XpsSection:
             if cal.region_key is not None and cal.region_key in self.ref_region.options.values():
                 self.ref_region.value = cal.region_key
             self.manual_shift.value = cal.manual_shift_eV if cal.manual_shift_eV is not None else 0.0
+            self.name_input.value = acq.name
+            self.batch_input.value = acq.batch or ""
+            self.composition_input.value = acq.composition or ""
             self.state_select.value = acq.state or "unknown"
-            self.pot_input.value = acq.potential_V
+            self.pot_input.value = ev_text(acq.potential_V)
             self.check_sign_below.value = store.check_sign_threshold()
         finally:
             self._loading = False
+        self.edit_drawer.set_subtitle(f"{acq.name} · {acq.acq_id}")
         self._show_controls()
         self._paint_sample()
         self._draw()
+
+    def _fill_region_chips(self) -> None:
+        """One chip per line (survey first); the copy selector shows when the current line is held by more than one file."""
+        groups = line_groups(self.regions)
+        current = next((r for r in self.regions if r.key == self.current_region), None)
+        self.region_select.options = list(groups)
+        self.region_select.value = current.line if current else None
+        copies = groups.get(current.line, []) if current else []
+        self.source_row.visible = len(copies) > 1
+        if len(copies) > 1:
+            self.source_select.options = copy_options(copies)
+            self.source_select.value = current.key
+            where = "files" if len({c.acq_id for c in copies}) > 1 else "regions of one file"
+            self.source_label.object = (
+                f"<span style='font-size:13px; color:{MUTED};'>{html.escape(current.line)} is in {len(copies)} {where}: use</span>"
+            )
+
+    def _files_html(self) -> str:
+        rows = "".join(
+            f"<tr><td style='padding:2px 8px 2px 0;'>{html.escape(m.file_number or '—')}</td>"
+            f"<td style='padding:2px 8px 2px 0; color:#5b5e64;'>{html.escape(m.acq_id)}</td>"
+            f"<td style='padding:2px 0; word-break:break-all;'>{html.escape(m.source_filename or '?')}</td></tr>"
+            for m in self.members
+        )
+        return f"<table style='font-size:12px; border-collapse:collapse;'>{rows}</table>"
 
     # ------------------------------------------------------------------------------------------------------------ events
 
@@ -358,13 +580,61 @@ class XpsSection:
         if self._loading or not event.new:
             return
         self.current_acq = event.new
+        self.current_region = None
         self._safe(self._load_acquisition)
 
     def _on_region(self, event: Any) -> None:
+        """A region chip: show the copy of that line in use."""
         if self._loading or event.new is None:
             return
-        self.current_region = str(event.new)
+        copy = self._in_use().get(str(event.new))
+        if copy is None:
+            return
+        self.current_region = copy.key
+        self._loading = True
+        try:
+            self._fill_region_chips()
+        finally:
+            self._loading = False
         self._safe(self._draw)
+
+    def _on_source(self, event: Any) -> None:
+        """The user chooses which copy of a line is used: stored with the sample (C 1s calibration and, later, fitting use it)."""
+        if self._loading or not event.new:
+            return
+
+        def _do() -> None:
+            store, acq = self.store, self.acquisition
+            region = next((r for r in self.regions if r.key == event.new), None)
+            if store is None or acq is None or region is None:
+                return
+            store.set_region_choice(acq.acq_id, region.line, region.key)
+            self._refresh_record()
+            self.current_region = region.key
+            self._draw()
+
+        self._safe(_do)
+
+    def _show_step(self) -> None:
+        step = self.steps.value
+        coming = STEP_COMING.get(step)
+        self.step_help.object = (
+            f"<div style='font-size:13px; line-height:1.4; color:{MUTED};'>{html.escape(STEP_HELP[step])}"
+            + (f" <span style='color:#7c4a03;'>Coming in step {coming}.</span>" if coming else "")
+            + "</div>"
+        )
+        if step == STEPS[0]:
+            self.step_panel.objects = [self.step_calibrate]
+        else:
+            self.step_panel.objects = []
+            self._close_popover()
+
+    def _toggle_popover(self) -> None:
+        self.cal_popover.visible = not self.cal_popover.visible
+
+    def _close_popover(self) -> None:
+        self.cal_popover.visible = False
+        self.preset_editor.visible = False
 
     def _calibration_from_widgets(self) -> Calibration:
         ref = self.ref_select.value
@@ -378,7 +648,7 @@ class XpsSection:
         if ref == "preset":
             preset = next((p for p in self._presets if p.preset_id == self.preset_select.value), None)
             if preset is None:
-                return Calibration("preset")  # no preset chosen: the calibration line says so
+                return Calibration("preset")  # no preset chosen: the status line says so
             return preset.calibration(self.ref_region.value)
         return Calibration()
 
@@ -395,7 +665,8 @@ class XpsSection:
                 elif event.new == "internal":
                     self.ref_value.value = ""
                     if self.ref_region.value is None and self.ref_region.options:
-                        self.ref_region.value = self.current_region if self.current_region in self.ref_region.options.values() else next(iter(self.ref_region.options.values()))
+                        opts = self.ref_region.options.values()
+                        self.ref_region.value = self.current_region if self.current_region in opts else next(iter(opts))
             finally:
                 self._loading = False
         if self.ref_select.value == "preset" and event.obj in (self.ref_select, self.preset_select):
@@ -404,16 +675,15 @@ class XpsSection:
         self._safe(self.save_calibration)
 
     def _match_preset_region(self) -> None:
-        """Point the region selector at the first region of the preset's line (the user can change it, e.g. Ti 2p (2))."""
+        """Point the region selector at the region of the preset's line in use (the user can change it, e.g. to another copy)."""
         from kabal.core.xps.presets import matching_region
 
         preset = next((p for p in self._presets if p.preset_id == self.preset_select.value), None)
         if preset is None:
             return
-        acq = self.acquisition
-        in_use = {r.key for r in chosen_regions(self.regions, acq.region_choice if acq else {}).values()}
+        in_use = {r.key for r in self._in_use().values()}
         ordered = [r for r in self.regions if r.key in in_use] + [r for r in self.regions if r.key not in in_use]
-        idx = matching_region(preset, [(r.key, r.name, r.atomic_number) for r in ordered])
+        idx = matching_region(preset, [(r.key, r.name, r.atomic_number) for r in ordered if not r.is_survey])
         self._loading = True
         try:
             self.ref_region.value = idx
@@ -456,9 +726,8 @@ class XpsSection:
             raise XpsStoreError("The reference binding energy must be a number of eV (e.g. 161.6).")
         preset = store.save_preset(self.preset_name.value, self.preset_line.value, value, self.preset_source.value)
         self._load_presets(store)
-        for w in (self.preset_name, self.preset_line, self.preset_source):
+        for w in (self.preset_name, self.preset_line, self.preset_source, self.preset_value):
             w.value = ""
-        self.preset_value.value = ""
         self._notify("success", f"Preset “{preset.name}” saved.")
 
     def _delete_preset(self) -> None:
@@ -474,7 +743,7 @@ class XpsSection:
         self._notify("info", "Preset deleted. Calibrations made with it keep their own copy.")
 
     def save_calibration(self) -> None:
-        """Store the calibration of the widgets with the acquisition and redraw."""
+        """Store the calibration of the widgets with the sample entry and redraw."""
         store, acq = self.store, self.acquisition
         if store is None or acq is None:
             return
@@ -489,7 +758,7 @@ class XpsSection:
         self.preset_select.visible = ref == "preset"
         self.manual_shift.visible = ref == "manual"
 
-    # ---- sample values (state, potential)
+    # ---- sample values (Edit info drawer)
 
     def _on_state(self, event: Any) -> None:
         if self._loading:
@@ -499,11 +768,22 @@ class XpsSection:
     def _on_potential(self, event: Any) -> None:
         if self._loading:
             return
-        self._safe(lambda: self._update(potential_V=event.new))
+        text = str(event.new or "").strip()
+        value = parse_ev(text)
+        if text and value is None:
+            self._notify("error", "The potential must be a number of volts (e.g. −0.13).")
+            return
+        self._safe(lambda: self._update(potential_V=value))
+
+    def _on_text_field(self, field: str, event: Any) -> None:
+        if self._loading:
+            return
+        self._safe(lambda: self._update(**{field: event.new}))
 
     def _flip(self) -> None:
-        if self.pot_input.value is not None:
-            self.pot_input.value = -float(self.pot_input.value)
+        v = parse_ev(self.pot_input.value)
+        if v is not None:
+            self.pot_input.value = ev_text(-v)
 
     def _update(self, **fields: Any) -> None:
         store, acq = self.store, self.acquisition
@@ -539,37 +819,59 @@ class XpsSection:
         self._safe(_do)
 
     def _paint_sample(self) -> None:
+        """The header chips and the drawer's amber marks / hints from the stored sample."""
         acq, store = self.acquisition, self.store
         if acq is None or store is None:
             return
         pending = acq.unconfirmed_tokens
         self.state_select.stylesheets = [AMBER_CSS] if "state" in pending else []
         self.pot_input.stylesheets = [AMBER_CSS] if "potential" in pending else []
+        self.batch_input.stylesheets = [AMBER_CSS] if "batch" in pending else []
+        self.composition_input.stylesheets = [AMBER_CSS] if "composition" in pending else []
         self.confirm_btn.visible = bool(pending)
-        kind = (
-            "<span class='kabal-status-badge kabal-xps-kind' title='Surface-only = no sputtering; sputtered = a depth profile'>"
-            f"{html.escape(acq.sample_kind_label)}</span>"
-        )
-        bits = [kind]
+        check = store.needs_sign_check(acq)
+        amber = "<div style='font-size:12px; line-height:1.4; color:#7c4a03;'>{}</div>"
+        bits = [f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(acq.sample_kind_label)} sample</div>"]
         if pending:
-            names = ", ".join(sorted(pending))
+            bits.append(amber.format(f"Values from name, unconfirmed: {html.escape(', '.join(sorted(pending)))}. Confirm or change them above."))
+        if check:
             bits.append(
-                f"<span class='kabal-status-badge kabal-badge-amber' title='Read from the position / file name: {html.escape(names)}'>"
-                f"from name, unconfirmed: {html.escape(names)}</span>"
-            )
-        if store.needs_sign_check(acq):
-            bits.append(
-                "<span class='kabal-status-badge kabal-badge-amber kabal-xps-check-sign' title='A discharged sample with a positive "
-                "potential near 0 V: the minus may be missing from the name. Use ± to flip the sign.'>check sign</span>"
-            )
-        self.sample_note.object = " ".join(bits)
+                amber.format("<b class='kabal-xps-check-sign'>check sign</b>: discharged with a small positive potential; the minus may "
+                             "be missing from the name. Use ± to flip the sign.")
+            )  # fmt: skip
+        self.sample_note.object = "".join(bits)
+
+        def chip(text: str, key: str | None = None, extra: str = "", tip: str = "") -> str:
+            amber = " kx-amber" if key is not None and key in pending else ""
+            title = tip or ("Read from the name, not confirmed: Edit info to confirm or change it" if amber else "")
+            return f"<span class='kx-chip{amber}{extra}' title='{html.escape(title, quote=True)}'>{html.escape(text)}</span>"
+
+        chips = [chip(acq.sample_kind_label, tip="Surface-only = no sputtering; sputtered = a depth profile")]
+        if acq.batch:
+            chips.append(chip(acq.batch, "batch"))
+        if acq.composition:
+            chips.append(chip(acq.composition, "composition"))
+        chips.append(chip(acq.state_label, "state") if acq.state else chip("State unknown", extra=" kx-amber"))
+        if acq.potential_V is not None:
+            chips.append(chip(f"{acq.potential_V:.2f} V".replace("-", "−"), "potential"))
+        if check:
+            chips.append(
+                chip("check sign", extra=" kx-amber kabal-xps-check-sign",
+                     tip="A discharged sample with a small positive potential: the minus may be missing from the name (Edit info → ±).")
+            )  # fmt: skip
+        if acq.acquired_date:
+            chips.append(chip(acq.acquired_date))
+        n = len(self.members)
+        files = ", ".join(m.file_number or m.acq_id for m in self.members)
+        chips.append(chip(f"{acq.acq_id}" + (f" · {n} files" if n > 1 else ""), extra=" kx-id", tip=f"Files: {files}"))
+        self.header_chips.object = f"<div class='kx-chips'>{''.join(chips)}</div>"
 
     # ------------------------------------------------------------------------------------------------------------ drawing
 
     def _draw(self) -> None:
         store, acq = self.store, self.acquisition
         if store is None or acq is None or self.current_region is None:
-            self.plot.object = message_figure("No XPS acquisition")
+            self.plot.object = message_figure("No XPS sample")
             return
         region = next((r for r in self.regions if r.key == self.current_region), None)
         if region is None:
@@ -588,19 +890,43 @@ class XpsSection:
         src = f" · file {region.source}" if len(self.members) > 1 else ""
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
         self.plot.object = build_region_figure(be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note)
+        self.cal_chip.name = calibration_chip_text(cal, self.regions)
+        self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])
+        self.cal_source.object = self._source_html(cal)
         color = "#15803d" if result.ok else "#b45309"
         axis_note = "" if calibrated or cal.reference == "none" else " (plot shows the axis as measured)"
+        scope = "every region of the sample" + (f" ({len(self.members)} files)" if len(self.members) > 1 else "")
         self.cal_line.object = (
             f"<div class='kabal-card-footer' style='font-size:12.5px; color:{color};'>{html.escape(result.message)}{axis_note}"
-            f"<span style='color:#64748b;'> · applies to every region of {html.escape(acq.acq_id)}"
-            f"{' (every file of the sample)' if len(self.members) > 1 else ''}</span></div>"
+            f"<span style='color:#64748b;'> · applies to {scope}</span></div>"
         )
+
+    def _source_html(self, cal: Calibration) -> str:
+        """Where the reference value comes from, under the popover's fields."""
+        if cal.reference == "preset" and cal.preset_name:
+            text = f"Preset “{cal.preset_name}” · {cal.preset_line} · source: {cal.preset_source}"
+        elif cal.reference == "c1s":
+            text = "Adventitious carbon: the C 1s maximum is moved to the value above (284.8 eV unless you change it)."
+        elif cal.reference == "internal":
+            text = "A peak of your sample moved to the value you type; no value is assumed."
+        elif cal.reference == "manual":
+            text = "A shift you type, added to every binding energy of the sample."
+        else:
+            text = "No calibration: binding energies as measured."
+        return HELP.format(html.escape(text))
 
     # ------------------------------------------------------------------------------------------------------------ tests
 
     def select_region_label(self, label: str) -> None:
-        """Show the region with this label (tests and callers that know the label)."""
-        self.region_select.value = self.region_select.options[label]
+        """Show the region with this label: a line (``S 2p``) or a copy label of ``region_options`` (``C 1s · file 120 · PE 55 eV``)."""
+        key = region_options(self.regions).get(label)
+        if key is None:
+            key = self._in_use()[label].key
+        region = next(r for r in self.regions if r.key == key)
+        if region.line != self.region_select.value:
+            self.region_select.value = region.line
+        if self.current_region != key:
+            self.source_select.value = key
 
     def set_calibration(self, cal: Calibration) -> None:
         """Set the widgets to ``cal`` and store it (one store write)."""
@@ -621,4 +947,4 @@ class XpsSection:
         self._safe(self.save_calibration)
 
 
-__all__ = ["AXIS_CALIBRATED", "AXIS_MEASURED", "XpsSection"]
+__all__ = ["AXIS_CALIBRATED", "AXIS_MEASURED", "STEPS", "XpsSection", "calibration_chip_text", "ev_text", "parse_ev", "region_options"]

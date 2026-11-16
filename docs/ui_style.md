@@ -97,6 +97,30 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * Chips are amber while their value comes from the file name and is unconfirmed; an unknown state is amber too. The minus sign is a real minus (−0.13 V).
 * No card heading or separate title repeats the tab name.
 
+## The XPS card (review of 2026-11-16)
+
+```
+┌ X-ray photoelectron spectroscopy (XPS)                                              [✎ Edit info]
+│ chips: Surface-only · B21 · V2S3 · Charged · 2.10 V · 2026-11-10 · XPS-0004 · 2 files     (read-only; amber = from the name)
+│ region pills: (Survey) (C 1s) (Li 1s) (P 2p) (S 2p) (Cl 2p) (O 1s)                         (single choice, active = navy fill)
+│ C 1s is in 2 files: use [file 151 · PE 27 eV ▾]                                             (only when a line has copies)
+│ ① Calibrate → ② Background → ③ Fit → ④ Quantify                                             (text tabs, arrows between)
+│ one muted help sentence for the active step
+│ (Calibration: C 1s → 284.8 eV ✎)  [Calibrated | As measured]                                (the chip opens a popover)
+│ plot
+└ muted status line
+```
+
+* **Read-only chips** are 20 px pills, pale navy `#edf1f6` with accent text; amber (`#fef3c7` / `#7c4a03`) while a value comes from the
+  name and is unconfirmed. Editing happens in the **Edit info** drawer, never in the chips.
+* **Region pills** are 28 px, radius 14, grey outline; the active pill is filled accent with white text. They wrap by pill.
+* **A step bar** for a guided workflow: 14 px / 600 grey labels, the active step 700 accent with a 2 px underline, a grey "→" between
+  steps, a hairline under the bar. A step that is not built yet says when it comes ("Coming in step 14b").
+* **A popover** is a small floating card (white, 1 px `#e3e1dc`, radius 8, shadow) under the control that opens it, out of the page
+  flow (nothing under it moves). It ends with "Done" (outline). Panel layouts cap their height at 100 % of the parent: a popover sets
+  `max-height: none`.
+* A number the user may leave empty is a **text box with a placeholder** (never a number box, which shows `NaN` for no value).
+
 ## Empty states (round 2)
 
 * An empty state is **one centered column**: icon, title, text and (if any) button, centered horizontally and **vertically in the area** it replaces (`ui/empty_state.py`).

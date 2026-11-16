@@ -1170,12 +1170,10 @@ class ExperimentView:
             self._sample_pane.visible = acq is not None and not self.expanded_plot_key
             if acq is not None:
                 self._place_xps_card()
-                bits = " · ".join(
-                    b for b in (acq.sample_kind_label, acq.batch, acq.composition, acq.state_label if acq.state else None, acq.acquired_date) if b
-                )
+                # the sample's values are chips in the card header (review of 2026-11-16): the page header only names the entry
                 self._sample_header.object = (
                     f"<div style='font-size:20px; font-weight:700; color:#1c1d1f;'>{html.escape(acq.name)}</div>"
-                    f"<div style='font-size:13px; color:#5b5e64;'>XPS sample entry (no electrochemistry){' · ' + html.escape(bits) if bits else ''} · {acq.acq_id}</div>"
+                    "<div style='font-size:13px; color:#5b5e64;'>XPS sample entry (no electrochemistry)</div>"
                 )  # fmt: skip
 
         _safe_execute(_show)

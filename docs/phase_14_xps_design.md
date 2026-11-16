@@ -720,3 +720,54 @@ the entry, its id and its files ("B25_035V_Dch_01 (XPS-0001) · 2 files: Ronal_0
 * The reference value is a text box: empty shows the placeholder "BE of the peak, eV"; it never shows `NaN` (a number box did for an
   empty value). `284,8` and `284.8 eV` are read as 284.8; a box without a finite number counts as empty and the status line asks for
   a value. The preset editor's value box works the same way and refuses text that is not a number.
+
+### 17.4 XPS card redesign
+
+Built after `docs/ui_style.md` (new section "The XPS card"). From top to bottom:
+
+* **Header:** the title and **✎ Edit info** (an outline button). Below them, read-only chips: kind (Surface-only / sputtered), batch,
+  composition, state, potential (`−0.13 V`, a real minus), "check sign", date, then the id with the file count (`XPS-0001 · 2 files`).
+  A value read from the name and not confirmed is an amber chip. The page header of a sample entry keeps only the name and "XPS sample
+  entry (no electrochemistry)"; it no longer repeats the values.
+* **Region chips:** one pill per line (`Survey · C 1s · Li 1s · P 2p · S 2p · Cl 2p · O 1s …`), the survey first, single choice. The
+  active pill is filled navy. When the line is in more than one file, a muted line follows: "C 1s is in 2 files: use
+  [file 151 · PE 27 eV ▾]". The choice is stored with the sample (17.1).
+* **Guided steps:** `① Calibrate → ② Background → ③ Fit → ④ Quantify` as text tabs joined by arrows, with one help sentence for the
+  active step (what it does and why). Steps 2–4 say "Coming in step 14b / 14c / 14d" until they are built.
+* **Calibrate:** one chip, `Calibration: C 1s → 284.8 eV ✎`, amber when the shift cannot be computed. Next to it is the
+  `[Calibrated | As measured]` toggle. The chip opens a small popover: a floating card under the chip, out of the page flow, so the plot
+  does not move (checked by bounding boxes). The popover holds the method, the preset, the peak region (narrow regions only), the value,
+  a line that says where the value comes from, "Manage presets…" (the project presets editor) and Done.
+* **Plot** (340 px), then the muted status line: what was measured and the shift, "applies to every region of the sample (2 files)".
+* **Edit info drawer** (`ui/drawer.Drawer`, modal, 420 px, mounted by the app and linked to the other drawers):
+  * Sample: name, batch, composition.
+  * Electrochemical state: state, potential (a text box with a placeholder, no NaN), the ± button, the amber notes ("from name,
+    unconfirmed", "check sign") and ✓ Confirm values.
+  * Project setting: the check-sign threshold.
+  * Files of this sample: the regions line and the list of files.
+* **Height:** the card is as tall as its content. The fixed 600 px minimum, the clipped bottom and the grey "Calibration presets" box
+  under the controls are gone; the presets editor lives in the popover.
+
+**Screenshots at 1280 px (`test-artifacts/`, read in this session).**
+
+* **Before** (`xps_card_before_1280_card.png`, 14a):
+  * The card is a fixed 600 px box.
+  * A Region dropdown and the Calibrated / As measured toggle sit above a "File … · 3 regions" line.
+  * Under the plot sit the Calibration dropdown, the status line and a State / Potential / ± / Confirm values / "check sign below" row.
+  * The bottom row is cut off by the card edge.
+* **After** (`xps_card_after_1280.png`, 884 × 642 px card):
+  * The title with "✎ Edit info" at the right.
+  * The chips "Surface-only · B25 · V2S3 · Pristine · 2026-11-09 · XPS-0001 · 2 files".
+  * The pills "Survey · C 1s · S 2p" with C 1s filled navy.
+  * "C 1s is in 2 files: use [file XPS-0001 · PE 27 eV ▾]".
+  * The step bar with "① Calibrate" underlined, and its help sentence.
+  * The chip "Calibration: none (as measured) ✎" beside the toggle.
+  * The plot, then the green status line, with no empty space below it.
+* **Popover** (`xps_card_after_1280_popover.png`):
+  * A white card with a shadow over the plot's upper left corner.
+  * "Energy calibration", Method "C 1s (adventitious carbon)", Reference "284.8", the adventitious-carbon note, "Manage presets…" and "Done".
+  * The chip reads "Calibration: C 1s → 284.8 eV ✎", and the plot shows the dashed marker at 285.
+* **Drawer** (`xps_card_after_1280_drawer.png`):
+  * "Edit XPS sample info" over a dimmed page, with the sections Sample, Electrochemical state, Project setting and Files of this sample.
+  * State and potential are amber, with the notes and "✓ Confirm values read from the name".
+  * In the card behind, the chips show "Discharged", "0.13 V" and "check sign" in amber.

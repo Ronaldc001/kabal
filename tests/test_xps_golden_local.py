@@ -279,7 +279,7 @@ def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_pa
     from kabal.storage.database import ProjectDatabase
     from kabal.storage.xps import XpsStore
     from kabal.ui.xps_import_section import XpsImportSection
-    from kabal.ui.xps_section import XpsSection
+    from kabal.ui.xps_section import XpsSection, region_options
 
     db = ProjectDatabase.create_new(tmp_path / "real.batdb")
     try:
@@ -305,17 +305,16 @@ def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_pa
                 lines += region_labels([r.name for r in x.regions], [r.atomic_number for r in x.regions])
             expected_lines = ["Survey"] + list(dict.fromkeys(lbl for lbl in lines if lbl != "Survey"))
             sec.set_acquisition(e.acq_id)  # the same card, switched from one entry to the next
-            assert len(sec.region_select.options) == len(lines), e.name  # every copy of every region
-            shown = list(dict.fromkeys(lbl.split(" · ")[0] for lbl in sec.region_select.options))
-            assert shown == expected_lines, e.name
-            assert next(iter(sec.region_select.options)).startswith("Survey")
-            narrow = {k: v for k, v in sec.region_select.options.items() if not k.startswith("Survey")}
+            every = region_options(sec.regions)
+            assert len(every) == len(lines), e.name  # every copy of every region
+            assert list(sec.region_select.options) == expected_lines, e.name  # one chip per line, the survey first
+            narrow = {k: v for k, v in every.items() if not k.startswith("Survey")}
             assert sec.ref_region.options == narrow, e.name  # every narrow region can hold the calibration peak, never the survey
-            for key in sec.region_select.options.values():  # every region draws
-                sec.region_select.value = key
-                assert len(sec.plot.object.data) == 1
+            for label, key in every.items():  # every region (every copy) draws
+                sec.select_region_label(label)
+                assert sec.current_region == key and len(sec.plot.object.data) == 1
         sec.set_acquisition(store.find_entry("B25", "B25_035V_Dch_01").acq_id)
-        opts = list(sec.region_select.options)
+        opts = list(region_options(sec.regions))
         assert "C 1s · file 120 · PE 55 eV" in opts and "C 1s · file 151 · PE 27 eV" in opts  # the copy keeps its file and pass energy
         assert "Cl 2p" in opts and "Ti 2p" in opts
         with_cl = [e.name for e in entries if any(r.line == "Cl 2p" for r in store.sample_regions(e.acq_id))]
