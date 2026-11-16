@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import panel as pn
 import pytest
 
 from kabal.core.xps.calibration import Calibration
@@ -387,3 +389,19 @@ def test_calibration_presets_in_the_card(app: KabalApp) -> None:
     sec.preset_delete_confirm.value = "yes"
     sec.preset_delete.clicks += 1
     assert XpsStore(app.catalog).list_presets() == [] and XpsStore(app.catalog).require(aid).calibration.preset_name == "S 2p3/2 (PS4)"
+
+
+def test_library_rows_show_the_region_chips_of_every_file_of_the_sample(app: KabalApp) -> None:
+    """Review of 2026-11-16: each XPS Library row shows which regions the entry holds (Survey · C · O · S · P · Cl · V · Ti · Li)."""
+    store = XpsStore(app.catalog)
+    first = _by_name(app, "B25_prist_01")
+    o1s = build_phi([Region("O1s", 8, 540.0, -0.1, 300.0 + gaussian(axis(540.0, -0.1, 201), 531.0, 1.0, 900.0))])
+    o1s = o1s.replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B25_prist_01")
+    store.add_acquisition(parse_phi_bytes(o1s, "o.spe"), o1s, batch="B25")  # a second file of the same sample, O 1s only
+    sb = app.sidebar
+    sb.rebuild_tree()
+    rows = [r for r in sb.tree_container.select(pn.Row) if "kabal-xps-row" in (r.css_classes or [])]
+    row = next(r for r in rows if "B25_prist_01" in _texts(r))
+    html_chips = next(o.object for o in row.select(pn.pane.HTML) if "kabal-xps-chips" in str(o.object))
+    assert re.findall(r"class='kabal-xps-chip'[^>]*>([^<]+)<", html_chips) == ["Survey", "C", "O", "S"]
+    assert first in sb._xps_tooltip(store.require(first)) and "2 files" in sb._xps_tooltip(store.require(first))

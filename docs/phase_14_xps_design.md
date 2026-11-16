@@ -705,3 +705,10 @@ make five entries; the two `.pro` files are still not imported (step 14e):
 
 The 32 B21 entries of the user's own project are not in this repository; opening that project migrates it to v18 and groups its files
 by the same rule (the migration is tested on a synthetic v17 project, `tests/test_xps_samples.py`).
+
+### 17.2 Region chips on the Library rows
+
+Each XPS row of the Library shows the entry's regions over every file of the sample as small outline chips on one wrapping line, in the
+user's order: `Survey · C · O · S · P · Cl · V · Ti · Li`, then any other element alphabetically; each element once
+(`core/xps/samples.region_chips`). The chips are read for all rows in two queries (`XpsStore.entry_summaries`). The row's tooltip names
+the entry, its id and its files ("B25_035V_Dch_01 (XPS-0001) · 2 files: Ronal_01_120_….spe, Ronal_01_151_….spe").

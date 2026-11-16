@@ -17,6 +17,7 @@ Per PRD Section 11.1 and UX redesign:
 
 from __future__ import annotations
 
+import html
 import logging
 from typing import Any, ClassVar
 
@@ -25,6 +26,7 @@ import param
 
 from kabal.core.filename_tokens import composition_key
 from kabal.core.techniques import filter_options, passes_filter, tag_labels
+from kabal.core.xps.samples import region_chips
 from kabal.core.xrd.filename import batch_key
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xps import XpsStore
@@ -203,6 +205,15 @@ EXP_ROW_LABEL_CSS = """
     margin: 0 !important;
     min-height: unset !important;
     height: auto !important;
+}
+"""
+
+#: the region chips of an XPS Library row: small grey outline pills on one wrapping line (review of 2026-11-16)
+XPS_CHIPS_CSS = """
+.kabal-xps-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.kabal-xps-chip {
+    font-size: 11px; line-height: 16px; font-weight: 600; color: #3f4247; background: #ffffff;
+    border: 1px solid #c9ccd1; border-radius: 9px; padding: 0 6px;
 }
 """
 
@@ -1579,6 +1590,17 @@ class CatalogSidebar(param.Parameterized):
         n = len(names)
         return f"{acq.name} ({acq.acq_id}) · {n} file{'s' if n != 1 else ''}: " + ", ".join(names)
 
+    def _xps_chips_html(self, acq: Any) -> str:
+        """The entry's regions at a glance: ``Survey · C · O · S · P · Cl · V · Ti · Li`` (user's order; others alphabetically after)."""
+        summary = (getattr(self, "_xps_summaries", None) or {}).get(acq.acq_id) or {}
+        chips = region_chips(summary.get("regions") or [])
+        if not chips:
+            return ""
+        spans = "".join(
+            f"<span class='kabal-xps-chip' title='{'Survey scan' if c == 'Survey' else c + ' region'}'>{html.escape(c)}</span>" for c in chips
+        )
+        return f"<div class='kabal-xps-chips'>{spans}</div>"
+
     def _render_xps_row(self, acq: Any) -> pn.Row:
         """One XPS sample entry: an "XPS" tag, the name and a muted line (state, potential, date); amber while values read from the
         name are unconfirmed. A click shows its card in the Experiment area."""
@@ -1620,7 +1642,15 @@ class CatalogSidebar(param.Parameterized):
                     margin=0, css_classes=["kabal-xps-amber"],
                 )
             ]  # fmt: skip
-        content = pn.Column(label_btn, sub_btn, *amber, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"})
+        chips_html = self._xps_chips_html(acq)
+        chips = (
+            [pn.pane.HTML(chips_html, margin=(2, 0, 0, 0), stylesheets=[XPS_CHIPS_CSS], css_classes=["kabal-xps-row-chips"], sizing_mode="stretch_width")]
+            if chips_html
+            else []
+        )
+        content = pn.Column(
+            label_btn, sub_btn, *chips, *amber, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"}
+        )
         return pn.Row(
             tag, content, sizing_mode="stretch_width",
             css_classes=["kabal-exp-row", "kabal-xps-row"] + (["kabal-exp-row-active"] if is_active else []),
