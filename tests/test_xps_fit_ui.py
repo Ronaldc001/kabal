@@ -166,3 +166,20 @@ def test_detaching_a_file_drops_the_fits_of_its_regions(app: KabalApp) -> None: 
     store.detach_file(dup.acq_id)
     assert set(store.require(first).sample_settings["fits"]) == {f"{first}:3"}
     assert np.isfinite(store.fit_record(first, f"{first}:3")[1]["metrics"]["r2"])
+
+
+def test_fwhm_limits_are_a_project_setting_and_outdate_older_fits(app: KabalApp) -> None:  # noqa: F811
+    from kabal.core.xps.fit import FitLimits
+
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    assert store.fit_limits() == FitLimits() and (fs.fwhm_min.value, fs.fwhm_max.value) == (0.5, 6.0)
+    fs.detect_btn.clicks += 1
+    assert store.fit_status(aid, sec.current_region)[2] is None
+    fs.fwhm_min.value = 0.6
+    assert store.fit_limits() == FitLimits(0.6, 6.0)
+    assert store.fit_status(aid, sec.current_region)[2] == "the FWHM limits changed" and "FWHM limits changed" in fs.metrics.object
+    fs.fwhm_max.value = 0.2  # below the smallest: refused, the inputs show the stored limits again
+    assert store.fit_limits() == FitLimits(0.6, 6.0) and fs.fwhm_max.value == 6.0
+    fs.fit_btn.clicks += 1
+    assert store.fit_status(aid, sec.current_region)[2] is None

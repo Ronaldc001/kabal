@@ -21,6 +21,7 @@ import panel as pn
 from kabal.core.xps.doublets import FWHM_POLICIES, DoubletDefault
 from kabal.core.xps.fit import (
     DEFAULT_SHAPE,
+    FitLimits,
     FitModel,
     component_curve,
     envelope,
@@ -57,6 +58,8 @@ CONTROL_HELP = {
     "doublet": "Doublet: draws both spin–orbit partners; the 2p1/2 sits at + splitting with the area ratio of the doublet table. "
     "Ti 2p and V 2p let the 2p1/2 be broader, up to the largest FWHM ratio.",
     "remove": "Remove: deletes this component.",
+    "limits": "FWHM limits: a free width stays between these values in every fit of this project (below the instrument resolution "
+    "a width is unphysical).",
     "doublet_table": "One row per line. Fixed splitting: leave Min and Max empty. FWHM 'separate' lets the high-BE partner be broader, "
     "up to the largest ratio. Saved for this project; fits already made keep their own values.",
 }
@@ -91,6 +94,7 @@ class FitStep:
         self.model = FitModel()
         self.result: dict[str, Any] | None = None
         self.stale = False
+        self.stale_why: str | None = None
         self.selected: str | None = None
         self._loading = False
 
@@ -148,6 +152,19 @@ class FitStep:
             styles={"border-top": "1px solid #e3e1dc", "padding-top": "4px"},
         )  # fmt: skip
         self.metrics = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-metrics"])
+        lim = FitLimits()
+        self.fwhm_min = pn.widgets.FloatInput(
+            name="Smallest FWHM (eV)", value=lim.fwhm_min, step=0.1, start=0.01, width=140, margin=(4, 8, 0, 0),
+            css_classes=["kabal-xps-fit-fwhm-min"],
+        )  # fmt: skip
+        self.fwhm_max = pn.widgets.FloatInput(
+            name="Largest FWHM (eV)", value=lim.fwhm_max, step=0.5, start=0.1, width=140, margin=(4, 8, 0, 0),
+            css_classes=["kabal-xps-fit-fwhm-max"],
+        )  # fmt: skip
+        self.limits_row = pn.Column(
+            pn.Row(self.fwhm_min, self.fwhm_max, margin=0), _help("limits"), margin=(8, 0, 0, 0), sizing_mode="stretch_width",
+            css_classes=["kabal-xps-fit-limits"],
+        )  # fmt: skip
 
         # ---- the doublet table (project setting)
         self.doublet_table = pn.widgets.Tabulator(
@@ -178,7 +195,7 @@ class FitStep:
 
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, margin=0, styles={"flex-wrap": "wrap"}),
-            self.buttons_help, self.doublet_popover, self.table, self.table_help, self.details, self.metrics,
+            self.buttons_help, self.doublet_popover, self.table, self.table_help, self.details, self.metrics, self.limits_row,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -192,6 +209,8 @@ class FitStep:
         self.doublet_reset.on_click(lambda _e: self.s._safe(self.reset_doublet_table))
         self.doublet_add.on_click(lambda _e: self.s._safe(self._add_doublet_row))
         self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
+        for w in (self.fwhm_min, self.fwhm_max):
+            w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
         self.table.param.watch(self._on_selection, "selection")
         self.remove_btn.on_click(lambda _e: self.s._safe(self.remove_selected))
         for w in (self.shape, self.fix_center, self.fix_fwhm, self.fix_mix, self.fix_area, self.center_ref, self.center_offset,
@@ -357,6 +376,24 @@ class FitStep:
         store.set_fit_model(aid, key, model)
         self.s._draw()
 
+    def _on_limits_edit(self) -> None:
+        if self._loading:
+            return
+        store, _aid, _key = self._ctx
+        try:
+            store.save_fit_limits(FitLimits(float(self.fwhm_min.value or 0.0), float(self.fwhm_max.value or 0.0)))
+        except XpsStoreError:
+            self._fill_limits(store.fit_limits())  # the inputs show the stored limits again
+            raise
+        self.s._draw()
+
+    def _fill_limits(self, lim: FitLimits) -> None:
+        self._loading = True
+        try:
+            self.fwhm_min.value, self.fwhm_max.value = lim.fwhm_min, lim.fwhm_max
+        finally:
+            self._loading = False
+
     # ------------------------------------------------------------------------------------------------------------ doublet table
 
     def toggle_doublet_table(self) -> None:
@@ -427,11 +464,13 @@ class FitStep:
         try:
             e, y, bg = store.subtracted(aid, key)
         except XpsStoreError as exc:
-            self.model, self.result, self.stale = FitModel(), None, False
+            self.model, self.result, self.stale, self.stale_why = FitModel(), None, False, None
             self._fill_table()
             self.metrics.object = f"<div style='font-size:12.5px; color:#b45309;'>{html.escape(str(exc))}</div>"
             return message_figure(str(exc))
-        self.model, self.result, self.stale = store.fit_record(aid, key)
+        self.model, self.result, self.stale_why = store.fit_status(aid, key)
+        self.stale = self.stale_why is not None
+        self._fill_limits(store.fit_limits())
         self._fill_table()
         self._fill_details()
         self._fill_metrics(bg.message)
@@ -531,8 +570,9 @@ class FitStep:
             )
             return
         if self.result is None or self.stale:
+            why = f" ({html.escape(self.stale_why)})" if self.stale_why else ""
             self.metrics.object = (
-                "<div style='font-size:12.5px; color:#b45309;'>Not fitted since the last change: press <b>Fit</b>. "
+                f"<div style='font-size:12.5px; color:#b45309;'>Not fitted since the last change{why}: press <b>Fit</b>. "
                 "The curves show the current values.</div>"
             )
             return

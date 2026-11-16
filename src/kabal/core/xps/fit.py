@@ -29,9 +29,12 @@ from kabal.core.xps.background import moving_mean, noise_sigma
 from kabal.core.xps.doublets import DoubletDefault
 from kabal.core.xps.lineshapes import SHAPES, area_for_height, profile
 
-#: FWHM bounds of a free component, eV (proposal 2026-11-16)
-FWHM_MIN_EV = 0.2
+#: FWHM bounds of a free component, eV: the project's defaults (user's answer of 2026-11-16: below 0.5 eV is under the instrument
+#: resolution at 27 eV pass energy, so unphysical; editable per project, ``FitLimits``)
+FWHM_MIN_EV = 0.5
 FWHM_MAX_EV = 6.0
+#: the largest FWHM limit accepted, eV
+FWHM_LIMIT_CEILING_EV = 20.0
 #: default shape: GL(30) (design section 14)
 DEFAULT_SHAPE = "gl"
 DEFAULT_MIX = 30.0
@@ -57,6 +60,38 @@ PARAM_LABELS = {
 
 class FitError(ValueError):
     """A model that cannot be fitted (the message is for the user)."""
+
+
+@dataclass(frozen=True)
+class FitLimits:
+    """The project's bounds on a free FWHM (eV); a fit records the limits it used."""
+
+    fwhm_min: float = FWHM_MIN_EV
+    fwhm_max: float = FWHM_MAX_EV
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: object) -> FitLimits:
+        if not isinstance(d, dict):
+            return cls()
+        try:
+            out = cls(float(d.get("fwhm_min", FWHM_MIN_EV)), float(d.get("fwhm_max", FWHM_MAX_EV)))
+        except (TypeError, ValueError):
+            return cls()
+        return out if out.validate() is None else cls()
+
+    def validate(self) -> str | None:
+        """Why these limits cannot be used, or ``None``."""
+        lo, hi = self.fwhm_min, self.fwhm_max
+        if not (math.isfinite(lo) and math.isfinite(hi)) or lo <= 0:
+            return "The smallest FWHM must be a positive number of eV."
+        if hi <= lo:
+            return "The largest FWHM must be above the smallest."
+        if hi > FWHM_LIMIT_CEILING_EV:
+            return f"The largest FWHM can be at most {FWHM_LIMIT_CEILING_EV:g} eV."
+        return None
 
 
 @dataclass
@@ -211,13 +246,14 @@ def validate_model(model: FitModel) -> str | None:
     return None
 
 
-def _free_params(model: FitModel, lo: float, hi: float) -> list[_Free]:
+def _free_params(model: FitModel, lo: float, hi: float, limits: FitLimits | None = None) -> list[_Free]:
+    lim = limits or FitLimits()
     out: list[_Free] = []
     for c in model.components:
         if c.center_ref is None and not c.fix_center:
             out.append(_Free(c.cid, "center", lo, hi))
         if c.fwhm_ref is None and not c.fix_fwhm:
-            out.append(_Free(c.cid, "fwhm", FWHM_MIN_EV, FWHM_MAX_EV))
+            out.append(_Free(c.cid, "fwhm", lim.fwhm_min, lim.fwhm_max))
         if not c.fix_mix:
             out.append(_Free(c.cid, "mix", 0.0, 100.0))
         if c.area_ref is None and not c.fix_area:
@@ -298,8 +334,11 @@ def _label(model: FitModel, cid: str, name: str) -> str:
     return f"{PARAM_LABELS.get(name, name)} of {c.name if c else cid}"
 
 
-def fit_region(e: np.ndarray, y: np.ndarray, model: FitModel, max_nfev: int = 4000) -> FitResult:
-    """Fit ``model`` to the background-subtracted points ``(e, y)`` (any order; NaN points are dropped)."""
+def fit_region(
+    e: np.ndarray, y: np.ndarray, model: FitModel, max_nfev: int = 4000, limits: FitLimits | None = None
+) -> FitResult:
+    """Fit ``model`` to the background-subtracted points ``(e, y)`` (any order; NaN points are dropped); a free FWHM stays inside
+    ``limits`` (the project's, default 0.5–6 eV)."""
     from scipy.optimize import least_squares
 
     e = np.asarray(e, dtype=float)
@@ -313,7 +352,7 @@ def fit_region(e: np.ndarray, y: np.ndarray, model: FitModel, max_nfev: int = 40
     if e.size < 5:
         return FitResult(False, "The fit range holds fewer than 5 points.", model, e=e, y=y)
     lo, hi = float(e[0]), float(e[-1])
-    free = _free_params(model, lo, hi)
+    free = _free_params(model, lo, hi, limits)
     n, p = e.size, len(free)
     if p == 0:
         fitted = _apply(model, free, np.zeros(0))
@@ -427,6 +466,7 @@ def suggest_components(
     shape: str = DEFAULT_SHAPE,
     mix: float = DEFAULT_MIX,
     force: bool = False,
+    limits: FitLimits | None = None,
 ) -> list[Component]:
     """New components at the largest maxima of what the model does not explain yet (greedy: place one, subtract it, look again).
 
@@ -451,7 +491,9 @@ def suggest_components(
         h = float(s[i])
         if h <= 0 or (h < floor and not (force and not new)):
             break
-        fwhm = min(max(_width_at_half(e, s, i), START_FWHM_MIN), START_FWHM_MAX)
+        lim = limits or FitLimits()
+        lo_w, hi_w = max(START_FWHM_MIN, lim.fwhm_min), min(START_FWHM_MAX, lim.fwhm_max)
+        fwhm = min(max(_width_at_half(e, s, i), lo_w), max(hi_w, lo_w))
         k = len(model.components) + len(new) + 1
         name = f"{line} #{k}"
         while name in taken:
@@ -475,6 +517,7 @@ def detect_and_fit(
     max_n: int = SUGGEST_MAX,
     shape: str = DEFAULT_SHAPE,
     mix: float = DEFAULT_MIX,
+    limits: FitLimits | None = None,
 ) -> FitResult:
     """"Detect peaks": add one component at the largest unexplained maximum, fit, and repeat while it helps. A new component is kept
     only when it is significant (area ≥ 3σ) and lowers the RMS residual by at least ``DETECT_MIN_GAIN``; the loop also stops when
@@ -482,10 +525,10 @@ def detect_and_fit(
     model = FitModel()
     best: FitResult | None = None
     for _ in range(max_n):
-        new = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix)
+        new = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, limits=limits)
         if not new:
             break
-        trial = fit_region(e, y, FitModel([*model.components, *new]))
+        trial = fit_region(e, y, FitModel([*model.components, *new]), limits=limits)
         if not trial.ok:
             break
         if best is not None and (trial.not_significant or trial.metrics["rms"] > (1.0 - DETECT_MIN_GAIN) * best.metrics["rms"]):
@@ -525,6 +568,7 @@ __all__ = [
     "FWHM_MIN_EV",
     "Component",
     "FitError",
+    "FitLimits",
     "FitModel",
     "FitResult",
     "abbe",

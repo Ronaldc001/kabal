@@ -27,7 +27,7 @@ from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_s
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
-from kabal.core.xps.fit import FitModel, FitResult, detect_and_fit, fit_region
+from kabal.core.xps.fit import FitLimits, FitModel, FitResult, detect_and_fit, fit_region
 from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -513,14 +513,25 @@ class XpsStore:
         return FitModel.from_dict(self._fit_record(entry_id, key).get("model"))
 
     def fit_record(self, entry_id: str, key: str) -> tuple[FitModel, dict[str, Any] | None, bool]:
-        """``(model, stored result or None, stale)``: the result is stale when the model or the background changed after the fit."""
+        """``(model, stored result or None, stale)``: the result is stale when something it depends on changed after the fit
+        (``fit_outdated`` says what)."""
+        model, result, why = self.fit_status(entry_id, key)
+        return model, result, why is not None
+
+    def fit_status(self, entry_id: str, key: str) -> tuple[FitModel, dict[str, Any] | None, str | None]:
+        """``(model, stored result or None, why the result is outdated or None)``."""
         rec = self._fit_record(entry_id, key)
         model = FitModel.from_dict(rec.get("model"))
         result = rec.get("result") if isinstance(rec.get("result"), dict) else None
-        stale = result is not None and (
-            rec.get("model_digest") != model.digest() or rec.get("background") != json.loads(self.background_spec(entry_id, key).to_json())
-        )
-        return model, result, stale
+        why = None
+        if result is not None:
+            if rec.get("model_digest") != model.digest():
+                why = "the components changed"
+            elif rec.get("background") != json.loads(self.background_spec(entry_id, key).to_json()):
+                why = "the background changed"
+            elif FitLimits.from_dict(rec.get("limits")) != self.fit_limits():
+                why = "the FWHM limits changed"
+        return model, result, why
 
     def _write_fit(self, entry_id: str, key: str, record: dict[str, Any] | None) -> XpsAcquisition:
         entry = self.require_entry(entry_id)
@@ -563,7 +574,8 @@ class XpsStore:
     def _store_result(self, entry_id: str, key: str, res: FitResult) -> FitResult:
         rec = {
             "model": res.model.to_dict(), "model_digest": res.model.digest(), "result": res.to_dict(),
-            "background": json.loads(self.background_spec(entry_id, key).to_json()), "fitted_at": _now(),
+            "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
+            "fitted_at": _now(),
         }  # fmt: skip
         if res.ok:
             self._write_fit(entry_id, key, rec)
@@ -572,14 +584,40 @@ class XpsStore:
     def run_fit(self, entry_id: str, key: str) -> FitResult:
         """Fit the stored components on the background-subtracted data and store the fitted values and the quality."""
         e, y, _bg = self.subtracted(entry_id, key)
-        res = fit_region(e, y, self.fit_model(entry_id, key))
+        res = fit_region(e, y, self.fit_model(entry_id, key), limits=self.fit_limits())
         return self._store_result(entry_id, key, res)
 
     def detect_fit(self, entry_id: str, key: str) -> FitResult:
         """"Detect peaks": replace the components by detected ones, fitted (``core.xps.fit.detect_and_fit``)."""
         e, y, _bg = self.subtracted(entry_id, key)
-        res = detect_and_fit(e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key))
+        res = detect_and_fit(
+            e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key), limits=self.fit_limits()
+        )
         return self._store_result(entry_id, key, res)
+
+    # ---- the FWHM limits of a free component (project setting; user's answer of 2026-11-16: 0.5–6 eV by default)
+
+    def fit_limits(self) -> FitLimits:
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_fit_limits'").fetchone()
+        if not row or not row[0]:
+            return FitLimits()
+        try:
+            return FitLimits.from_dict(json.loads(row[0]))
+        except ValueError:
+            logger.warning("Unreadable XPS fit limits in the project; the defaults are used.")
+            return FitLimits()
+
+    def save_fit_limits(self, limits: FitLimits) -> FitLimits:
+        """Store the FWHM limits (validated). Fits made with other limits show as outdated until refitted."""
+        why = limits.validate()
+        if why:
+            raise XpsStoreError(why)
+        with self.catalog.lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_fit_limits', ?)", [json.dumps(limits.to_dict())]
+            )
+        return limits
 
     # ---- the doublet table (project setting, like the calibration presets; design 7.2)
 

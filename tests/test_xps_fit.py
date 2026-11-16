@@ -154,3 +154,18 @@ def test_doublet_table_defaults_and_validation() -> None:
     assert "bounds" in validate(DoubletDefault("X 2p", 1.0, 0.5, None))
     assert "inside its bounds" in validate(DoubletDefault("X 2p", 2.0, 0.5, 1.0))
     assert "positive" in validate(DoubletDefault("X 2p", 0.0))
+
+
+def test_fwhm_limits_bound_the_fit_and_are_validated() -> None:
+    from kabal.core.xps.fit import FitLimits
+
+    assert FitLimits() == FitLimits(0.5, 6.0)  # user's answer of 2026-11-16
+    narrow = _s2p(160.0, 3000.0, fwhm=0.3) + RNG.normal(0.0, 5.0, E.size)
+    start = FitModel([Component("c1", "S 2p #1", 160.0, 1.0, 30.0, 3000.0).apply_doublet(S2P)])
+    res = fit_region(E, narrow, start)
+    assert res.model.components[0].fwhm == pytest.approx(0.5, abs=1e-4) and any("FWHM of S 2p #1 is at its bound (0.5)" in w for w in res.warnings)
+    loose = fit_region(E, narrow, start, limits=FitLimits(0.1, 6.0))
+    assert loose.model.components[0].fwhm == pytest.approx(0.3, abs=0.02)
+    assert "positive" in FitLimits(0.0, 6.0).validate() and "above the smallest" in FitLimits(2.0, 1.0).validate()
+    assert "at most" in FitLimits(0.5, 50.0).validate() and FitLimits.from_dict({"fwhm_min": -1}) == FitLimits()
+    assert FitLimits.from_dict(FitLimits(0.7, 4.0).to_dict()) == FitLimits(0.7, 4.0)
