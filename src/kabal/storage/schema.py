@@ -19,7 +19,7 @@ import duckdb
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 17
+CURRENT_SCHEMA_VERSION = 18
 
 
 class DatabaseVersionError(Exception):
@@ -173,7 +173,8 @@ XPS_ACQUISITIONS_DDL = """
         notes VARCHAR,
         file_blob BLOB,
         created_at VARCHAR NOT NULL,
-        updated_at VARCHAR NOT NULL
+        updated_at VARCHAR NOT NULL,
+        sample_id VARCHAR
     );
 """
 
@@ -1327,6 +1328,48 @@ def migrate_v16_to_v17(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(XPS_REGIONS_DDL)
     con.execute(XPS_POINTS_DDL)
     con.execute("CHECKPOINT;")
+
+@register_migration(from_version=17)
+def migrate_v17_to_v18(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v17 to v18 (XPS review of 2026-11-16): ``xps_acquisitions.sample_id``. The PHI stores the acquisitions of
+    one sample in separate files; files with the same batch and name become ONE sample entry, whose id is the first file's id
+    (``core.xps.samples.group_key``). The entry keeps its own calibration (a peak region is now named by its key ``XPS-0001:6``); an
+    entry without one adopts the calibration of its only calibrated file. The files' own rows and points are not changed."""
+    import json
+
+    from kabal.core.xps.samples import group_key, region_key
+
+    con.execute("ALTER TABLE xps_acquisitions ADD COLUMN IF NOT EXISTS sample_id VARCHAR")
+    rows = con.execute("SELECT acq_id, batch, name, calibration_json FROM xps_acquisitions ORDER BY acq_id").fetchall()
+    groups: dict[tuple[str, str], list[tuple[str, str | None]]] = {}
+    for acq_id, batch, name, cal_json in rows:
+        groups.setdefault(group_key(batch, name), []).append((acq_id, cal_json))
+
+    def keyed(acq_id: str, cal_json: str | None) -> str | None:
+        try:
+            cal = json.loads(cal_json) if cal_json else None
+        except ValueError:
+            return cal_json
+        if not isinstance(cal, dict) or cal.get("reference") in (None, "none"):
+            return None
+        if cal.get("region_index") is not None and not cal.get("region_key"):
+            cal["region_key"] = region_key(acq_id, int(cal["region_index"]))
+        return json.dumps(cal)
+
+    for members in groups.values():
+        entry_id = members[0][0]
+        con.execute(
+            f"UPDATE xps_acquisitions SET sample_id = ? WHERE acq_id IN ({', '.join('?' * len(members))})",
+            [entry_id, *[m[0] for m in members]],
+        )
+        own = keyed(entry_id, members[0][1])
+        if own is None:
+            calibrated = [(a, keyed(a, c)) for a, c in members[1:] if keyed(a, c) is not None]
+            own = calibrated[0][1] if len(calibrated) == 1 else None
+        if own is not None:
+            con.execute("UPDATE xps_acquisitions SET calibration_json = ? WHERE acq_id = ?", [own, entry_id])
+    con.execute("CHECKPOINT;")
+
 
 def migrate_database(con: duckdb.DuckDBPyConnection) -> int:
     """Check database schema_version and run sequential migrations if needed.

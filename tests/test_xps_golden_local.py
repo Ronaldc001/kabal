@@ -259,8 +259,21 @@ def test_profiles_ion_source_kind_and_unverified_times() -> None:
             assert sample_kind(x.file_type, x.sputter_mode) == "surface-only"
 
 
-def test_every_region_of_every_imported_file_is_selectable_and_offered_for_calibration(tmp_path: Path) -> None:
-    """User's bug report of 2026-11-15: the card and the calibration dropdown must list every region of the file (survey first)."""
+#: the sample entries the user's six spectra make (review of 2026-11-16): files with the same batch and position name are ONE sample.
+#: 120 (Survey + C 1s, pass energy 55 eV) and 151 (eight regions, 27 eV) are both B25_035V_Dch_01.
+EXPECTED_GROUPS = {
+    "B25_035V_Dch_01": ["Ronal_01_120_14_B25_035V_Dch_01.spe", "Ronal_01_151_14_B25_035V_Dch_01.spe"],
+    "B25_prist_01": ["Ronal_01_149_12_B25_prist_01.spe"],
+    "B21_prist_01": ["Ronal_01_155_3_B21_prist_01.spe"],
+    "B21_21V_Ch_01": ["Ronal_01_162_16_B21_21V_Ch_01.spe"],
+    "B21_-013V_Dch_03": ["Ronal_01_172_19_B21_-013V_Dch_03.spe"],
+}
+
+
+def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_path: Path) -> None:
+    """User's review of 2026-11-16 (and the bug report of 2026-11-15): the files of one sample are one entry, the card lists the union
+    of their regions (survey first, every copy of a line kept with its file and pass energy) and every narrow region can hold the
+    calibration peak."""
     from kabal.core.xps.lines import region_labels
     from kabal.storage.catalog import CatalogManager
     from kabal.storage.database import ProjectDatabase
@@ -277,23 +290,33 @@ def test_every_region_of_every_imported_file_is_selectable_and_offered_for_calib
         for p in spe:
             imp.add(p)
         imp.card()
-        ids, errors, _notes = imp.ingest()
+        ids, errors, notes = imp.ingest()
         assert errors == [] and len(ids) == len(spe)
         store = XpsStore(cat)
+        entries = store.list_acquisitions()
+        groups = {e.name: [m.source_filename for m in store.members(e.acq_id)] for e in entries}
+        assert groups == EXPECTED_GROUPS
+        assert any("joined" in n and "B25_035V_Dch_01" in n for n in notes)
         sec = XpsSection(get_catalog=lambda: cat)
-        for acq_id in ids:
-            acq = store.require(acq_id)
-            x = _read(acq.source_filename)
-            labels = region_labels([r.name for r in x.regions], [r.atomic_number for r in x.regions])
-            expected = ["Survey"] + [lbl for lbl in labels if lbl != "Survey"]
-            sec.set_acquisition(acq_id)  # the same card, switched from one acquisition to the next
-            assert list(sec.region_select.options) == expected, acq.source_filename
-            assert list(sec.ref_region.options) == expected, acq.source_filename
-            assert f"{len(labels)} region" in sec.regions_line.object and acq.source_filename in sec.regions_line.object
-            for idx in sec.region_select.options.values():  # every region draws
-                sec.region_select.value = idx
+        for e in entries:
+            lines: list[str] = []
+            for m in store.members(e.acq_id):
+                x = _read(m.source_filename)
+                lines += region_labels([r.name for r in x.regions], [r.atomic_number for r in x.regions])
+            expected_lines = ["Survey"] + list(dict.fromkeys(lbl for lbl in lines if lbl != "Survey"))
+            sec.set_acquisition(e.acq_id)  # the same card, switched from one entry to the next
+            assert len(sec.region_select.options) == len(lines), e.name  # every copy of every region
+            shown = list(dict.fromkeys(lbl.split(" · ")[0] for lbl in sec.region_select.options))
+            assert shown == expected_lines, e.name
+            assert next(iter(sec.region_select.options)).startswith("Survey")
+            for key in sec.region_select.options.values():  # every region draws
+                sec.region_select.value = key
                 assert len(sec.plot.object.data) == 1
-        cl = [store.require(i) for i in ids if "Cl 2p" in [r.label for r in store.regions(i)]]
-        assert len(cl) == 4  # 149, 151, 155, 162
+        sec.set_acquisition(store.find_entry("B25", "B25_035V_Dch_01").acq_id)
+        opts = list(sec.region_select.options)
+        assert "C 1s · file 120 · PE 55 eV" in opts and "C 1s · file 151 · PE 27 eV" in opts  # the copy keeps its file and pass energy
+        assert "Cl 2p" in opts and "Ti 2p" in opts
+        with_cl = [e.name for e in entries if any(r.line == "Cl 2p" for r in store.sample_regions(e.acq_id))]
+        assert sorted(with_cl) == ["B21_21V_Ch_01", "B21_prist_01", "B25_035V_Dch_01", "B25_prist_01"]
     finally:
         db.close()

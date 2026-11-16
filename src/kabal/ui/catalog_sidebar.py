@@ -1147,9 +1147,16 @@ class CatalogSidebar(param.Parameterized):
 
         scans = self._visible_xrd_scans()
         xps_items = self._visible_xps()
-        # two files can share a position name (120 and 151 are both B25_035V_Dch_01): those rows also show their XPS id
+        # the files of one sample are one entry (120 and 151 are both B25_035V_Dch_01); two entries of different batches can still
+        # share a name: those rows also show their XPS id
         names = [a.name for a in xps_items]
         self._xps_dup_names = {n for n in names if names.count(n) > 1}
+        self._xps_summaries: dict[str, Any] = {}
+        if xps_items and self.catalog:
+            try:
+                self._xps_summaries = XpsStore(self.catalog).entry_summaries()
+            except Exception:
+                logger.exception("Could not read the XPS file summaries")
         batch_names = self.catalog.batch_names() if (self.catalog and scans) else []
         self._batch_states = {s.scan_id: scan_batch_state(s, batch_names)[1] for s in scans}  # amber marker of the rows
 
@@ -1565,6 +1572,13 @@ class CatalogSidebar(param.Parameterized):
             margin=0,
         )  # fmt: skip
 
+    def _xps_tooltip(self, acq: Any) -> str:
+        """``B25_035V_Dch_01 (XPS-0001) · 2 files: 120, 151`` with the file names."""
+        summary = (getattr(self, "_xps_summaries", None) or {}).get(acq.acq_id) or {}
+        names = summary.get("filenames") or [acq.source_filename or "?"]
+        n = len(names)
+        return f"{acq.name} ({acq.acq_id}) · {n} file{'s' if n != 1 else ''}: " + ", ".join(names)
+
     def _render_xps_row(self, acq: Any) -> pn.Row:
         """One XPS sample entry: an "XPS" tag, the name and a muted line (state, potential, date); amber while values read from the
         name are unconfirmed. A click shows its card in the Experiment area."""
@@ -1583,7 +1597,7 @@ class CatalogSidebar(param.Parameterized):
         btn_styles = {"text-align": "left", "background": "transparent", "border": "none", "padding": "0", "margin": "0", "overflow": "hidden"}
         label_btn = pn.widgets.Button(
             name=f"{acq.name} · {acq.acq_id}" if acq.name in getattr(self, "_xps_dup_names", set()) else acq.name,
-            description=f"{acq.name} ({acq.acq_id}) · file {acq.source_filename or '?'}", button_type="default", sizing_mode="stretch_width",
+            description=self._xps_tooltip(acq), button_type="default", sizing_mode="stretch_width",
             stylesheets=[EXP_ROW_LABEL_CSS], styles=dict(btn_styles), css_classes=["kabal-xps-row-label"],
         )  # fmt: skip
         sub_btn = pn.widgets.Button(

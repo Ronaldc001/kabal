@@ -38,9 +38,9 @@ def _add(store: XpsStore, data: bytes | None = None, **kw):
     return store.add_acquisition(parse_phi_bytes(data, "Ronal_01_120_14_B25_035V_Dch_01.spe"), data, **kw)
 
 
-def test_schema_is_v17_with_the_xps_tables(project) -> None:
+def test_schema_is_v18_with_the_xps_tables(project) -> None:
     db, _cat, _store = project
-    assert CURRENT_SCHEMA_VERSION == 17
+    assert CURRENT_SCHEMA_VERSION == 18
     tables = {r[0] for r in db.connection.execute("SELECT table_name FROM duckdb_tables()").fetchall()}
     assert {"xps_acquisitions", "xps_regions", "xps_points"} <= tables
     pks = _pks(db.connection)
@@ -60,7 +60,7 @@ def test_migration_v16_to_v17_backs_up_and_adds_the_tables(tmp_path: Path) -> No
     con.close()
     db = ProjectDatabase.open(path)
     try:
-        assert db.migration_message and "migrated to schema v17" in db.migration_message
+        assert db.migration_message and "migrated to schema v18" in db.migration_message
         backups = list(tmp_path.glob("old.v16*.bak.batdb"))
         assert len(backups) == 1 and backups[0].stat().st_size > 0
         store = XpsStore(CatalogManager(db))

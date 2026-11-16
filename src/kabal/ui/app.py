@@ -1284,7 +1284,14 @@ class KabalApp:
         self._save_current_session()
 
     def _open_xps(self, acq_id: str) -> None:
-        """An XPS sample entry of the Library was clicked: show its XPS card in the Experiment area (Phase 14a)."""
+        """An XPS sample entry of the Library was clicked: show its XPS card in the Experiment area (Phase 14a). The id of a file that
+        joined another sample entry opens that entry."""
+        if self.catalog:
+            from kabal.storage.xps import XpsStore
+
+            acq = XpsStore(self.catalog).get(acq_id)
+            if acq is not None:
+                acq_id = acq.entry_id
         self.sidebar.active_experiment_id = ""
         self.sidebar.active_xrd_scan_id = ""
         self.sidebar.set_active_xps(acq_id)
@@ -1300,9 +1307,11 @@ class KabalApp:
             return
         from kabal.storage.xps import XpsStore
 
-        acq = XpsStore(self.catalog).get(acq_ids[0])
+        store = XpsStore(self.catalog)
+        acq = store.get(acq_ids[0])
         if acq is None:
             return
+        acq = store.get(acq.entry_id) or acq  # a file that joined a sample: its entry
         if acq.experiment_id:
             self.sidebar.set_active_experiment(acq.experiment_id)
             self.experiment_view.set_active_experiment(acq.experiment_id)

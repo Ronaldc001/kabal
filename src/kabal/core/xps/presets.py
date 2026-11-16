@@ -32,10 +32,12 @@ class CalibrationPreset:
     reference_eV: float
     source: str  # citation / where the value comes from (required)
 
-    def calibration(self, region_index: int | None) -> Calibration:
-        """A calibration that uses this preset (a snapshot) on the region ``region_index``."""
+    def calibration(self, region: int | str | None) -> Calibration:
+        """A calibration that uses this preset (a snapshot) on ``region``: a sample's region key (``XPS-0003:6``) or a file's index."""
+        key = region if isinstance(region, str) else None
+        index = region if isinstance(region, int) else None
         return Calibration(
-            reference="preset", reference_eV=self.reference_eV, region_index=region_index, preset_id=self.preset_id,
+            reference="preset", reference_eV=self.reference_eV, region_index=index, region_key=key, preset_id=self.preset_id,
             preset_name=self.name, preset_line=self.line, preset_source=self.source,
         )  # fmt: skip
 
@@ -72,7 +74,7 @@ def make_preset(name: str, line: str, reference_eV: float | None, source: str, p
     return CalibrationPreset(preset_id or f"P-{secrets.token_hex(4)}", clean_name, normalise_line(line), value, clean_source)
 
 
-def matching_region(preset: CalibrationPreset, regions: list[tuple[int, str, int | None]]) -> int | None:
+def matching_region(preset: CalibrationPreset, regions: list[tuple[object, str, int | None]]) -> object | None:
     """The first region (index) of an acquisition whose line is the preset's (``Cl 2p`` matches ``Cl2p``), else ``None``."""
     for index, name, z in regions:
         line = region_line(name, z)

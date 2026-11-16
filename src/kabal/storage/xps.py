@@ -1,7 +1,9 @@
 """XPS acquisitions, regions and points (Phase 14a, schema v17): CRUD over ``xps_acquisitions`` / ``xps_regions`` / ``xps_points``.
 
 UI-independent. An acquisition (one PHI file) belongs to a batch / sample like an XRD scan; the experiment link, state and potential are
-optional. The stored points never change: the energy calibration is a stored choice (``calibration_json``) applied on read. Values read
+optional. Since schema v18 the files of one sample (same batch and name, ``core.xps.samples``) form ONE **sample entry**: the entry is
+the row of its first file (``sample_id = acq_id``) and carries the sample's name, batch, state, potential, experiment link, calibration
+and region choices; the other files point at it (``sample_id``) and lend their regions. The Library lists entries only. The stored points never change: the energy calibration is a stored choice (``calibration_json``) applied on read. Values read
 from the file name are flagged in ``meta["filename_tokens"]`` (amber until confirmed). Invalid requests raise :class:`XpsStoreError`
 with a message fit for the user (no silent failures).
 """
@@ -11,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -25,6 +27,15 @@ from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
 from kabal.core.xps.profile import KIND_LABELS, sample_kind, sputter_info
+from kabal.core.xps.samples import (
+    SampleRegion,
+    chosen_regions,
+    file_number,
+    group_key,
+    order_regions,
+    region_key,
+    split_region_key,
+)
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -34,6 +45,8 @@ NAME_MAX_LEN = 200
 POTENTIAL_SOURCES = ("user", "filename")
 #: the tokens a file name can suggest (``meta["filename_tokens"]`` keys)
 TOKEN_FIELDS = ("batch", "potential", "state", "composition")
+#: SQL: the rows that are sample entries
+ENTRY_SQL = "coalesce(sample_id, acq_id) = acq_id"
 
 
 class XpsStoreError(ValueError):
@@ -72,6 +85,32 @@ class XpsAcquisition:
     notes: str | None
     created_at: str
     updated_at: str
+    sample_id: str | None = None
+
+    @property
+    def entry_id(self) -> str:
+        """The sample entry this file belongs to (its own id for the first file of a sample)."""
+        return self.sample_id or self.acq_id
+
+    @property
+    def is_entry(self) -> bool:
+        return self.entry_id == self.acq_id
+
+    @property
+    def region_choice(self) -> dict[str, str]:
+        """``{line: region key}``: which copy of a line measured more than once is used (entry setting)."""
+        ch = (self.meta.get("sample") or {}).get("region_choice") or {}
+        return {str(k): str(v) for k, v in ch.items()} if isinstance(ch, dict) else {}
+
+    @property
+    def sample_settings(self) -> dict[str, Any]:
+        s = self.meta.get("sample") or {}
+        return s if isinstance(s, dict) else {}
+
+    @property
+    def file_number(self) -> str | None:
+        """The instrument's file number (``120``), read from the file name and the header's ``FileDesc``."""
+        return file_number(self.source_filename, (self.meta.get("header") or {}).get("FileDesc"))
 
     @property
     def calibration(self) -> Calibration:
@@ -116,7 +155,7 @@ class XpsRegionRow:
 _COLUMNS = [
     "acq_id", "name", "batch", "composition", "experiment_id", "state", "potential_V", "potential_source", "position_id",
     "position_name", "file_type", "n_cycles", "acquired_date", "source_filename", "file_hash", "file_format", "parser_version",
-    "photon_energy_eV", "source_label", "calibration_json", "meta_json", "notes", "created_at", "updated_at",
+    "photon_energy_eV", "source_label", "calibration_json", "meta_json", "notes", "created_at", "updated_at", "sample_id",
 ]  # fmt: skip
 _SELECT = ", ".join(_COLUMNS)
 
@@ -198,9 +237,13 @@ class XpsStore:
         potential_from_filename: bool = False,
         filename_tokens: dict[str, dict[str, Any]] | None = None,
         notes: str | None = None,
+        group: bool = True,
     ) -> XpsAcquisition:
         """Store a parsed PHI file with its regions and points. ``filename_tokens`` flags the values read from the name
-        (``{"batch": {"value": "B25", "confirmed": False}, ...}``); an unconfirmed filename potential gets source ``filename``."""
+        (``{"batch": {"value": "B25", "confirmed": False}, ...}``); an unconfirmed filename potential gets source ``filename``.
+
+        With ``group`` (default) a file whose batch and name match an existing sample entry joins it; else it starts a new entry.
+        ``entry_id`` of the result says which."""
         clean_name = _clean(name or parsed.position_name or parsed.source_filename)
         if not clean_name:
             raise XpsStoreError("Enter a name for the acquisition.")
@@ -247,10 +290,12 @@ class XpsStore:
                 )
         points = pd.concat(frames, ignore_index=True)
         pot_source = None if potential_V is None else ("filename" if potential_from_filename else "user")
+        join = self.find_entry(batch, clean_name) if group else None
 
         def _do() -> str:
             acq_id = self._next_id()
             now = _now()
+            entry_id = join.acq_id if join is not None else acq_id
             self._con.execute(
                 f"INSERT INTO xps_acquisitions ({_SELECT}, file_blob) VALUES ({', '.join('?' * (len(_COLUMNS) + 1))})",
                 [
@@ -258,7 +303,7 @@ class XpsStore:
                     parsed.position_id, parsed.position_name, parsed.file_type, parsed.n_cycles, parsed.acquired_date,
                     parsed.source_filename or None, parsed.file_hash or None, parsed.file_format, XPS_PARSER_VERSION,
                     parsed.photon_energy_eV, parsed.source_label, Calibration().to_json(), json.dumps(meta, default=str),
-                    _clean(notes), now, now, file_bytes,
+                    _clean(notes), now, now, entry_id, file_bytes,
                 ],
             )  # fmt: skip
             for r in parsed.regions:
@@ -289,7 +334,7 @@ class XpsStore:
         bad = set(fields) - EDITABLE_FIELDS
         if bad:
             raise XpsStoreError(f"These acquisition fields cannot be edited here: {', '.join(sorted(bad))}.")
-        acq = self.require(acq_id)
+        acq = self.require_entry(acq_id)
         vals = dict(fields)
         if "name" in vals:
             vals["name"] = _clean(vals["name"])
@@ -339,7 +384,7 @@ class XpsStore:
 
     def confirm_filename_tokens(self, acq_id: str) -> XpsAcquisition:
         """Confirm every value read from the file name as it is now (the potential's source becomes ``user``)."""
-        acq = self.require(acq_id)
+        acq = self.require_entry(acq_id)
         meta = dict(acq.meta)
         tokens = {
             k: ({**v, "confirmed": True} if isinstance(v, dict) else v) for k, v in (meta.get("filename_tokens") or {}).items()
@@ -357,7 +402,8 @@ class XpsStore:
         return self.require(acq_id)
 
     def set_calibration(self, acq_id: str, cal: Calibration) -> XpsAcquisition:
-        self.require(acq_id)
+        """Store the calibration of a sample entry (one shift for every region of every file of the sample)."""
+        self.require_entry(acq_id)
 
         def _do() -> None:
             self._con.execute(
@@ -369,17 +415,63 @@ class XpsStore:
         return self.require(acq_id)
 
     def delete_acquisition(self, acq_id: str) -> bool:
-        """Delete an acquisition with its regions and points (one transaction). False when it did not exist."""
-        if self.get(acq_id) is None:
+        """Delete a sample entry with EVERY file of it (regions and points; one transaction), or one file that is not the entry.
+        False when it did not exist."""
+        acq = self.get(acq_id)
+        if acq is None:
             return False
+        ids = [m.acq_id for m in self.members(acq_id)] if acq.is_entry else [acq_id]
+        marks = ", ".join("?" * len(ids))
 
         def _do() -> None:
-            self._con.execute("DELETE FROM xps_points WHERE acq_id = ?", [acq_id])
-            self._con.execute("DELETE FROM xps_regions WHERE acq_id = ?", [acq_id])
-            self._con.execute("DELETE FROM xps_acquisitions WHERE acq_id = ?", [acq_id])
+            for table in ("xps_points", "xps_regions", "xps_acquisitions"):
+                self._con.execute(f"DELETE FROM {table} WHERE acq_id IN ({marks})", ids)
 
         self._tx(_do)
         return True
+
+    def set_region_choice(self, entry_id: str, line: str, key: str) -> XpsAcquisition:
+        """Use the copy ``key`` of ``line`` (a line measured in more than one file, or twice in one)."""
+        entry = self.require_entry(entry_id)
+        if key not in {r.key for r in self.sample_regions(entry_id) if r.line == line}:
+            raise XpsStoreError(f"{key} is not a {line} region of {entry_id}.")
+        return self.set_sample_setting(entry_id, "region_choice", {**entry.region_choice, line: key})
+
+    def set_sample_setting(self, entry_id: str, key: str, value: Any) -> XpsAcquisition:
+        """Store one sample-level setting in ``meta["sample"]`` (``None`` removes it)."""
+        entry = self.require_entry(entry_id)
+        meta = dict(entry.meta)
+        sample = dict(entry.sample_settings)
+        if value is None:
+            sample.pop(key, None)
+        else:
+            sample[key] = value
+        meta["sample"] = sample
+
+        def _do() -> None:
+            self._con.execute(
+                "UPDATE xps_acquisitions SET meta_json = ?, updated_at = ? WHERE acq_id = ?",
+                [json.dumps(meta, default=str), _now(), entry_id],
+            )
+
+        self._tx(_do)
+        return self.require(entry_id)
+
+    def detach_file(self, acq_id: str) -> XpsAcquisition:
+        """Make a file that is not the first of its sample an entry of its own (two samples grouped by mistake). It keeps the batch /
+        name / state values stored when it was imported, with no calibration; its regions leave the old entry."""
+        acq = self.require(acq_id)
+        if acq.is_entry:
+            raise XpsStoreError(f"{acq_id} is the sample entry itself; detach its other files instead.")
+
+        def _do() -> None:
+            self._con.execute(
+                "UPDATE xps_acquisitions SET sample_id = acq_id, calibration_json = ?, updated_at = ? WHERE acq_id = ?",
+                [Calibration().to_json(), _now(), acq_id],
+            )
+
+        self._tx(_do)
+        return self.require(acq_id)
 
     # ------------------------------------------------------------------------------------------------------------ read
 
@@ -394,9 +486,76 @@ class XpsStore:
             raise XpsStoreError(f"XPS acquisition {acq_id} no longer exists.")
         return acq
 
+    def require_entry(self, acq_id: str) -> XpsAcquisition:
+        """The sample entry ``acq_id``; a file that belongs to another entry is refused (sample values live on the entry)."""
+        acq = self.require(acq_id)
+        if not acq.is_entry:
+            raise XpsStoreError(f"{acq_id} is a file of the sample {acq.entry_id}; change the sample entry instead.")
+        return acq
+
+    def find_entry(self, batch: str | None, name: str | None) -> XpsAcquisition | None:
+        """The sample entry with this batch and name (case and spacing ignored), or ``None``."""
+        key = group_key(batch, name)
+        return next((e for e in self.list_acquisitions() if group_key(e.batch, e.name) == key), None)
+
+    def members(self, entry_id: str) -> list[XpsAcquisition]:
+        """Every file of a sample entry: the entry's own file first, then import (id) order."""
+        with self.catalog.lock:
+            rows = self._con.execute(
+                f"SELECT {_SELECT} FROM xps_acquisitions WHERE coalesce(sample_id, acq_id) = ? ORDER BY (acq_id <> ?), acq_id",
+                [entry_id, entry_id],
+            ).fetchall()
+        return [_row_to_acq(r) for r in rows]
+
+    def sample_regions(self, entry_id: str) -> list[SampleRegion]:
+        """Every region of every file of a sample: the survey(s) first, then file order (``core.xps.samples.order_regions``)."""
+        out: list[SampleRegion] = []
+        for order, m in enumerate(self.members(entry_id)):
+            source = m.file_number or m.acq_id
+            for r in self.regions(m.acq_id):
+                out.append(
+                    SampleRegion(
+                        region_key(m.acq_id, r.region_index), m.acq_id, r.region_index, r.name, r.atomic_number, r.n_points,
+                        r.start_eV, r.step_eV, r.pass_energy_eV, source, m.source_filename, order,
+                    )
+                )  # fmt: skip
+        return order_regions(out)
+
+    def key_data(self, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        """``(binding energy as stored, counts per second)`` of the region ``XPS-0003:2``."""
+        acq_id, idx = split_region_key(key)
+        return self.region_data(acq_id, idx, cycle_index)
+
+    def entry_summaries(self) -> dict[str, dict[str, Any]]:
+        """For the Library, in two queries: ``{entry id: {"files": [file number or id, ...], "filenames": [...], "regions": [(name,
+        atomic number), ...]}}`` over every file of each entry."""
+        with self.catalog.lock:
+            files = self._con.execute(
+                "SELECT coalesce(sample_id, acq_id), acq_id, source_filename, json_extract_string(meta_json, '$.header.FileDesc') "
+                "FROM xps_acquisitions ORDER BY acq_id"
+            ).fetchall()
+            regs = self._con.execute(
+                "SELECT coalesce(a.sample_id, a.acq_id), r.name, r.atomic_number FROM xps_regions r "
+                "JOIN xps_acquisitions a USING (acq_id) ORDER BY a.acq_id, r.region_index"
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for entry, acq_id, filename, desc in files:
+            d = out.setdefault(entry, {"files": [], "filenames": [], "regions": []})
+            d["files"].append(file_number(filename, desc) or acq_id)
+            d["filenames"].append(filename or acq_id)
+        for entry, name, z in regs:
+            out.setdefault(entry, {"files": [], "filenames": [], "regions": []})["regions"].append((name, z))
+        return out
+
+    def list_files(self) -> list[XpsAcquisition]:
+        """Every stored file (entries and the files that joined them), in id order."""
+        with self.catalog.lock:
+            rows = self._con.execute(f"SELECT {_SELECT} FROM xps_acquisitions ORDER BY acq_id").fetchall()
+        return [_row_to_acq(r) for r in rows]
+
     def list_acquisitions(self, experiment_id: str | None = None, batch: str | None = None) -> list[XpsAcquisition]:
-        """Acquisitions in batch / date / name order; ``batch=""`` selects the ones without a batch."""
-        where, params = [], []
+        """Sample entries in batch / date / name order; ``batch=""`` selects the ones without a batch."""
+        where, params = [ENTRY_SQL], []
         if experiment_id:
             where.append("experiment_id = ?")
             params.append(experiment_id)
@@ -450,12 +609,23 @@ class XpsStore:
         return np.asarray(rows["be_eV"], dtype=float), np.asarray(rows["intensity_cps"], dtype=float)
 
     def calibration_result(self, acq_id: str, cycle_index: int = 0, cal: Calibration | None = None) -> CalibrationResult:
-        """The shift of the stored calibration (or of ``cal``) for one cycle of an acquisition."""
-        acq = self.require(acq_id)
-        use = cal if cal is not None else acq.calibration
-        regs = self.regions(acq_id)
-        data = {r.region_index: self.region_data(acq_id, r.region_index, cycle_index) for r in regs}
-        return compute_shift(use, [(r.region_index, r.name, r.atomic_number) for r in regs], data)
+        """The shift of the stored calibration (or of ``cal``) of a sample entry, for one cycle. Regions are named by key; a peak region
+        stored by index (a calibration made before v18) is a region of the entry's own file. For C 1s the copy in use counts."""
+        entry = self.require_entry(acq_id)
+        use = cal if cal is not None else entry.calibration
+        if use.region_key is None and use.region_index is not None:
+            use = replace(use, region_key=region_key(entry.acq_id, use.region_index))
+        regs = self.sample_regions(acq_id)
+        in_use = {r.key for r in chosen_regions(regs, entry.region_choice).values()}
+        ordered = [r for r in regs if r.key in in_use] + [r for r in regs if r.key not in in_use]
+        if use.reference == "c1s":
+            needed = {r.key for r in ordered if r.line == "C 1s"}
+        elif use.reference in ("internal", "preset"):
+            needed = {use.region_key}
+        else:
+            needed = set()
+        data = {r.key: self.key_data(r.key, cycle_index) for r in ordered if r.key in needed}
+        return compute_shift(use, [(r.key, r.name, r.atomic_number) for r in ordered], data)
 
     def composition_names(self) -> list[str]:
         """Compositions in use by experiments, XRD scans and XPS acquisitions (for the autocomplete)."""
@@ -526,4 +696,4 @@ class XpsStore:
         return check_sign_hint(acq.state, acq.potential_V, self.check_sign_threshold())
 
 
-__all__ = ["EDITABLE_FIELDS", "XpsAcquisition", "XpsRegionRow", "XpsStore", "XpsStoreError"]
+__all__ = ["EDITABLE_FIELDS", "ENTRY_SQL", "XpsAcquisition", "XpsRegionRow", "XpsStore", "XpsStoreError"]

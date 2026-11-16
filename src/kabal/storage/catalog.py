@@ -1320,7 +1320,7 @@ class CatalogManager:
                 "SELECT DISTINCT experiment_id FROM xrd_scans WHERE experiment_id IS NOT NULL"
             ).fetchall()
             xps_rows = self.con.execute(
-                "SELECT DISTINCT experiment_id FROM xps_acquisitions WHERE experiment_id IS NOT NULL"
+                "SELECT DISTINCT experiment_id FROM xps_acquisitions WHERE experiment_id IS NOT NULL AND coalesce(sample_id, acq_id) = acq_id"
             ).fetchall()
         techniques: dict[str, list[str | None]] = {}
         for exp_id, tech in rows:
@@ -1353,7 +1353,7 @@ class CatalogManager:
         """Ids of the experiments that have at least one XPS acquisition linked (Phase 14a)."""
         with self.lock:
             rows = self.con.execute(
-                "SELECT DISTINCT experiment_id FROM xps_acquisitions WHERE experiment_id IS NOT NULL"
+                "SELECT DISTINCT experiment_id FROM xps_acquisitions WHERE experiment_id IS NOT NULL AND coalesce(sample_id, acq_id) = acq_id"
             ).fetchall()
         return sorted(r[0] for r in rows)
 

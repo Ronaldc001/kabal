@@ -46,6 +46,9 @@ class Calibration:
     reference: str = "none"
     reference_eV: float | None = None
     region_index: int | None = None  # internal: the region holding the reference peak (1-based, as in the file)
+    #: since the sample grouping (schema v18) the region is named by its key ``XPS-0003:6`` (file id : index in that file); it wins
+    #: over ``region_index``, which older calibrations of a single file still use
+    region_key: str | None = None
     window_lo_eV: float | None = None  # optional search window on the AS-MEASURED axis
     window_hi_eV: float | None = None
     manual_shift_eV: float | None = None
@@ -108,6 +111,8 @@ class CalibrationResult:
     ok: bool
     message: str
     method: str | None = None
+    #: the region (index or key) whose peak was measured, for the plot's marker
+    reference_region: object = None
 
     @property
     def summary(self) -> str:
@@ -142,7 +147,7 @@ def measure_peak(be: np.ndarray, y: np.ndarray, lo: float | None = None, hi: flo
     return float(be[i] + frac * step)
 
 
-def find_c1s_region(regions: list[tuple[int, str, int | None]]) -> int | None:
+def find_c1s_region(regions: list[tuple[object, str, int | None]]) -> object | None:
     """Index (1-based) of the first C 1s region in ``[(index, name, atomic number), ...]``, or ``None``."""
     for index, name, z in regions:
         line = region_line(name, z)
@@ -153,12 +158,13 @@ def find_c1s_region(regions: list[tuple[int, str, int | None]]) -> int | None:
 
 def compute_shift(
     cal: Calibration,
-    regions: list[tuple[int, str, int | None]],
-    data: dict[int, tuple[np.ndarray, np.ndarray]],
+    regions: list[tuple[object, str, int | None]],
+    data: dict[object, tuple[np.ndarray, np.ndarray]],
 ) -> CalibrationResult:
-    """The shift of ``cal`` for one acquisition (one cycle).
+    """The shift of ``cal`` for one acquisition or sample (one cycle).
 
-    ``regions`` lists ``(index, name, atomic number)``; ``data`` maps a region index to its ``(binding energy as stored, intensity)``.
+    ``regions`` lists ``(index or key, name, atomic number)``; ``data`` maps an index / key to its ``(binding energy as stored,
+    intensity)``. For the C 1s reference the FIRST C 1s of ``regions`` is used (a sample lists the copy in use first).
     """
     ref = cal.reference
     if ref == "none":
@@ -175,7 +181,7 @@ def compute_shift(
         target = cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV
         what = "C 1s"
     elif ref in ("internal", "preset"):
-        idx = cal.region_index
+        idx = cal.region_key if cal.region_key is not None else cal.region_index
         if ref == "preset" and not cal.preset_name:
             return CalibrationResult(0.0, None, False, "Saved preset: choose a preset (add one under Calibration presets).")
         kind = "Internal peak" if ref == "internal" else f"Preset “{cal.preset_name}”"
@@ -201,7 +207,7 @@ def compute_shift(
     return CalibrationResult(
         shift, measured, True,
         f"{what} measured at {measured:.2f} eV ({METHOD_SMOOTHED_MAX}) → {float(target):.2f} eV · ΔE = {shift:+.2f} eV.",
-        METHOD_SMOOTHED_MAX,
+        METHOD_SMOOTHED_MAX, idx,
     )  # fmt: skip
 
 

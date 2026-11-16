@@ -662,3 +662,46 @@ plot carries a note in the figure, e.g. `Calibration: preset “Cl 2p3/2 (LPSCl)
 it. `calibration.mixed_references_warning` returns the warning for samples calibrated against different references (same preset
 line and value, or the same C 1s value, count as one reference); it is tested but **not shown yet**, since the XPS Compare view comes
 with step 14f.
+
+## 17. Review of 2026-11-16
+
+### 17.1 One sample entry per sample (schema v18)
+
+The user's project showed 32 XPS entries for batch B21, most with only C 1s (some O 1s): the PHI writes each acquisition of a stage
+position to its own file, and 14a made one entry per file. Now the files of one sample are **one entry**.
+
+* **Rule.** Files belong to one sample when their batch and name (the stage-position name, `B21_-013V_Dch_01`) match, case and spacing
+  ignored (`core/xps/samples.group_key`). On import a file whose batch and name match an existing entry joins it; the import dialog row
+  says so ("Joins the sample entry … (XPS-0001, 1 file so far)" / "Same sample as <file>: imported as one entry"), and the import
+  report lists each file that joined.
+* **Storage.** `xps_acquisitions.sample_id` (schema **v18**). The entry is the row of its first file (`sample_id = acq_id`); it carries
+  the sample's name, batch, state, potential, experiment link, calibration and region choices. The other files point at it and keep
+  their own rows, regions and points unchanged. The Library, the experiment links and the technique filter count entries only.
+  Deleting an entry deletes every file of it; `XpsStore.detach_file` makes a wrongly grouped file an entry of its own (no UI yet).
+* **Regions.** The entry's regions are the union of its files: the survey first, then each line where it first appears, its copies
+  together. Each region keeps its **source file** (the instrument number `120`, read from the file name after the header's
+  `FileDesc: Ronal_01`; the XPS id when the name does not follow that pattern) and its **pass energy**. A region is named by its key
+  `XPS-0003:2` (file id : index in that file).
+* **A line in more than one file (or twice in one).** Every copy is kept and offered (`C 1s · file 120 · PE 55 eV`,
+  `C 1s · file 151 · PE 27 eV`). Which copy is used for C 1s calibration (and later for fitting) is a choice stored with the entry
+  (`meta.sample.region_choice`); the default is the first copy in file order, never a guess from the pass energy.
+* **Calibration.** One shift per sample, applied to every region of every file of it (the files of one position were measured in one
+  session). An internal / preset peak can sit in any file of the sample. Calibrations stored by region index (14a) still work: the
+  index is read as a region of the entry's own file.
+* **Migration v17 → v18.** Existing files are grouped by the same rule; the entry is the lowest id of its group. The entry keeps its own
+  calibration; an entry without one adopts the calibration of its only calibrated file. Nothing else changes; the backup is written as
+  for every migration.
+
+**Re-import of the user's files (`tests/test_xps_golden_local.py`, computed in this session).** The six `.spe` files in `tests/data/xps/`
+make five entries; the two `.pro` files are still not imported (step 14e):
+
+| Entry (batch · name) | Files | Regions (union) |
+|---|---|---|
+| B25 · B25_035V_Dch_01 | 120, 151 | Survey ×2, Li 1s, P 2p, S 2p, Cl 2p, C 1s ×2 (120: PE 55 eV, 151: PE 27 eV), Ti 2p, O 1s |
+| B25 · B25_prist_01 | 149 | Survey, Li 1s, P 2p, S 2p, Cl 2p, C 1s, Ti 2p, O 1s |
+| B21 · B21_prist_01 | 155 | Survey, Li 1s, P 2p, S 2p, Cl 2p, C 1s, O 1s |
+| B21 · B21_21V_Ch_01 | 162 | Survey, Li 1s, P 2p, S 2p, Cl 2p, C 1s, O 1s |
+| B21 · B21_-013V_Dch_03 | 172 | Survey, C 1s |
+
+The 32 B21 entries of the user's own project are not in this repository; opening that project migrates it to v18 and groups its files
+by the same rule (the migration is tested on a synthetic v17 project, `tests/test_xps_samples.py`).

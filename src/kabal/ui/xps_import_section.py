@@ -5,7 +5,8 @@ optional experiment link (default: a sample entry under its batch, design sectio
 name (batch, composition, state, potential in the XPS convention ``035V`` = 0.35 V), **amber until the user confirms them**. The
 potential field has a ± button (a name may lack its minus: ``013V`` for −0.13 V) and a discharged sample with a small positive potential
 gets an amber "check sign" hint. Depth profiles (``.pro``) are recognised and listed but stored only from step 14e. Nothing is stored
-before the dialog's confirm button; ``ingest`` then stores the acquisitions.
+before the dialog's confirm button; ``ingest`` then stores the acquisitions. Files of the same sample (same batch and position name,
+``core.xps.samples``) become ONE sample entry: each row says which entry or which other file of the import it joins.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from kabal.core.xps.profile import (
     sample_kind,
     sputter_info,
 )
+from kabal.core.xps.samples import group_key
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xps import XpsStore, XpsStoreError
 
@@ -183,12 +185,36 @@ class XpsImportSection:
             f"position {p.position_id} “{html.escape(p.position_name or '')}”" if p.position_id is not None else "",
         ]
         info = " · ".join(html.escape(b) if not b.startswith("position") else b for b in bits if b)
+        sample = self.sample_note(it)
+        if sample:
+            info += f"<br><span class='kabal-xps-import-sample' style='color:#1f3a5f;'>{html.escape(sample)}</span>"
         if it.duplicate_of:
             info += (
                 f"<br><span style='color:#9a3412;'>Already in the project as {', '.join(it.duplicate_of)} "
                 "(skipped unless you tick the box below).</span>"
             )
         return info
+
+    def _key(self, it: XpsCandidate) -> tuple[str, str]:
+        assert it.parsed is not None
+        return group_key(it.tokens.batch, it.parsed.position_name or it.path.stem)
+
+    def sample_note(self, it: XpsCandidate) -> str:
+        """Which sample entry the file will join (an existing one, or an earlier file of this import), or ``""`` for a new one. Uses the
+        batch and name read from the file; the Name / Batch typed in the row before importing decide in the end."""
+        if not it.importable:
+            return ""
+        store = self._store()
+        name = it.parsed.position_name or it.path.stem if it.parsed else ""
+        entry = store.find_entry(it.tokens.batch, name) if store is not None else None
+        if entry is not None:
+            n = len(store.members(entry.acq_id)) if store is not None else 1
+            return f"Joins the sample entry {entry.name} ({entry.acq_id}, {n} file{'s' if n != 1 else ''} so far)."
+        key = self._key(it)
+        first = next((o for o in self.items if o is not it and o.importable and self._key(o) == key), None)
+        if first is not None and self.items.index(first) < self.items.index(it):
+            return f"Same sample as {first.path.name}: imported as one entry."
+        return ""
 
     def _row(self, it: XpsCandidate) -> pn.viewable.Viewable:
         if it.parsed is None:
@@ -372,7 +398,10 @@ class XpsImportSection:
                     potential_from_filename=bool(flags.get("potential")) and not confirmed, filename_tokens=flags or None,
                 )  # fmt: skip
                 imported.append(acq.acq_id)
-                if check_sign_hint(acq.state, acq.potential_V, self.threshold):
+                if not acq.is_entry:
+                    entry = store.require(acq.entry_id)
+                    notes.append(f"{it.path.name} joined the sample {entry.name} ({entry.acq_id}).")
+                if acq.is_entry and check_sign_hint(acq.state, acq.potential_V, self.threshold):
                     notes.append(f"{acq.name}: discharged with E = {acq.potential_V:+.2f} V, check the sign.")
             except XpsStoreError as exc:
                 errors.append(f"{it.path.name}: {exc}")

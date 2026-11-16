@@ -124,7 +124,7 @@ def test_a_sample_entry_opens_its_card_with_c1s_shown_and_no_calibration(app: Ka
     assert "XPS sample entry" in ev._sample_header.object
     sec = ev._xps
     assert list(sec.region_select.options) == ["Survey", "C 1s", "S 2p"]
-    assert sec.region_select.value == 2  # C 1s is shown first
+    assert sec.region_select.value == f"{aid}:2"  # C 1s is shown first (regions are named file id : index)
     assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(296.0)  # no calibration yet
     assert "as measured" in sec.cal_line.object
     # choosing an experiment leaves the sample view and puts the card back in the grid
@@ -154,10 +154,10 @@ def test_c1s_calibration_is_stored_and_moves_every_region(app: KabalApp) -> None
     sec.ref_select.value = "internal"
     assert sec.ref_value.value is None and sec.ref_region.visible
     assert "enter the binding energy" in sec.cal_line.object
-    sec.ref_region.value = 3
+    sec.ref_region.value = f"{aid}:3"
     sec.ref_value.value = 161.6
     cal = XpsStore(app.catalog).require(aid).calibration
-    assert (cal.reference, cal.region_index, cal.reference_eV) == ("internal", 3, pytest.approx(161.6))
+    assert (cal.reference, cal.region_key, cal.reference_eV) == ("internal", f"{aid}:3", pytest.approx(161.6))
     assert sec.last_result.ok
     sec.set_calibration(Calibration("manual", manual_shift_eV=1.5))
     assert XpsStore(app.catalog).require(aid).calibration.manual_shift_eV == 1.5 and sec.manual_shift.visible
@@ -331,19 +331,33 @@ def test_profile_figure_has_sputter_cycle_legend_source_and_note() -> None:
     assert [d.name for d in plain.data] == ["Sputter cycle 0", "Sputter cycle 1"] and not plain.layout.annotations
 
 
-def test_same_position_name_is_told_apart_and_the_card_names_its_file(app: KabalApp) -> None:
+def test_files_of_the_same_sample_are_one_entry_with_every_region(app: KabalApp) -> None:
+    """Review of 2026-11-16: the PHI stores the acquisitions of one position in separate files (120 and 151 are both
+    B25_035V_Dch_01); files with the same batch and name are ONE sample entry whose regions are the union of its files."""
     store = XpsStore(app.catalog)
-    data = _spectrum("B25_prist_01")  # a second file with the same position name as the fixture's sample entry
-    dup = store.add_acquisition(parse_phi_bytes(data, "Ronal_01_7_12_B25_prist_01.spe"), data, batch="B25")
+    first = _by_name(app, "B25_prist_01")
+    two = c1s_survey_spectrum(283.0).replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B25_prist_01")
+    dup = store.add_acquisition(parse_phi_bytes(two, "Ronal_01_7_12_B25_prist_01.spe"), two, batch="B25")
+    assert dup.entry_id == first and not dup.is_entry
+    assert [a.name for a in store.list_acquisitions(batch="B25")].count("B25_prist_01") == 1  # one Library entry
     sb = app.sidebar
     sb.rebuild_tree()
-    text = _texts(sb.tree_container)
-    first = _by_name(app, "B25_prist_01")
-    assert f"B25_prist_01 · {first}" in text and f"B25_prist_01 · {dup.acq_id}" in text
-    app._open_xps(dup.acq_id)
+    assert _texts(sb.tree_container).count("B25_prist_01") == 1
+    app._open_xps(first)
     sec = app.experiment_view._xps
-    assert "Ronal_01_7_12_B25_prist_01.spe" in sec.regions_line.object and "3 regions: Survey, C 1s, S 2p" in sec.regions_line.object
-    assert list(sec.ref_region.options) == ["Survey", "C 1s", "S 2p"]  # every region, the survey included
+    # Survey and C 1s are in both files: both copies are kept, told apart by their file; S 2p only in the first
+    assert list(sec.region_select.options) == [
+        f"Survey · file {first} · PE 224 eV", f"Survey · file {dup.acq_id} · PE 224 eV",
+        f"C 1s · file {first} · PE 27 eV", f"C 1s · file {dup.acq_id} · PE 27 eV", "S 2p",
+    ]  # fmt: skip
+    assert "2 files" in sec.regions_line.object and "3 regions: Survey, C 1s, S 2p" in sec.regions_line.object
+    assert sec.region_select.value == f"{first}:2"  # the first copy is in use until the user chooses
+    sec.ref_select.value = "c1s"
+    assert sec.last_result.shift_eV == pytest.approx(2.8, abs=0.01)  # C 1s of the first file (282 eV)
+    store.set_region_choice(first, "C 1s", f"{dup.acq_id}:2")  # the user prefers the second copy
+    assert store.calibration_result(first).shift_eV == pytest.approx(1.8, abs=0.01)  # its C 1s is at 283 eV
+    sec.select_region_label("S 2p")  # a region of the first file, moved by the shift measured in the second
+    assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(175.0 + 1.8, abs=0.01)
 
 
 def test_calibration_presets_in_the_card(app: KabalApp) -> None:
@@ -361,8 +375,8 @@ def test_calibration_presets_in_the_card(app: KabalApp) -> None:
     assert "S 2p3/2 (PS4)" in sec.preset_list.object and "own measurement 2026-11" in sec.preset_list.object
     sec.preset_select.value = next(iter(sec.preset_select.options.values()))
     cal = XpsStore(app.catalog).require(aid).calibration
-    assert (cal.reference, cal.preset_name, cal.region_index, cal.reference_eV) == ("preset", "S 2p3/2 (PS4)", 3, 161.6)
-    assert sec.ref_region.value == 3  # the preset's line chose the S 2p region
+    assert (cal.reference, cal.preset_name, cal.region_key, cal.reference_eV) == ("preset", "S 2p3/2 (PS4)", f"{aid}:3", 161.6)
+    assert sec.ref_region.value == f"{aid}:3"  # the preset's line chose the S 2p region
     assert sec.last_result.ok and "own measurement 2026-11" in sec.cal_line.object
     notes = [a.text for a in sec.plot.object.layout.annotations]
     assert any("S 2p3/2 (PS4)" in n and "own measurement 2026-11" in n for n in notes)  # the plot shows which preset was used

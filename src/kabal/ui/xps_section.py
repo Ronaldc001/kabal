@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import panel as pn
@@ -21,8 +22,9 @@ import panel as pn
 from kabal.core.xps.calibration import DEFAULT_C1S_EV, REFERENCE_LABELS, Calibration, CalibrationResult
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V
 from kabal.core.xps.model import STATE_LABELS
+from kabal.core.xps.samples import SampleRegion, chosen_regions, region_key
 from kabal.storage.catalog import CatalogManager
-from kabal.storage.xps import XpsAcquisition, XpsRegionRow, XpsStore, XpsStoreError
+from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.style import CARD_CONTAINER, COMPACT_CARD_MAX_PX
 from kabal.ui.xps_plots import build_region_figure
@@ -44,19 +46,31 @@ AXIS_CALIBRATED = "Calibrated"
 AXIS_MEASURED = "As measured"
 
 
-def region_options(regions: list[XpsRegionRow]) -> dict[str, int]:
-    """``{label: region index}`` of EVERY region of an acquisition, the survey first, then the file's order."""
-    ordered = [r for r in regions if r.label == "Survey"] + [r for r in regions if r.label != "Survey"]
-    return {r.label: r.region_index for r in ordered}
+def region_options(regions: list[SampleRegion], survey: bool = True) -> dict[str, str]:
+    """``{label: region key}`` of EVERY region of a sample (every file), the survey first, then file order. A line held by more than
+    one file (or measured twice) keeps every copy, told apart by its source: ``C 1s · file 120 · PE 55 eV``."""
+    lines = [r.line for r in regions]
+    out: dict[str, str] = {}
+    for r in regions:
+        if r.is_survey and not survey:
+            continue
+        label = r.line if lines.count(r.line) == 1 else f"{r.line} · {r.source_text}"
+        if label in out:  # the same line twice in one file at the same pass energy
+            label = f"{label} · region {r.region_index}"
+        out[label] = r.key
+    return out
 
 
-def regions_line_html(acq: XpsAcquisition, regions: list[XpsRegionRow]) -> str:
-    """``File Ronal_01_120_….spe (XPS-0001) · 2 regions: Survey, C 1s``."""
-    labels = ", ".join(html.escape(lbl) for lbl in region_options(regions))
-    n = len(regions)
+def regions_line_html(acq: XpsAcquisition, members: list[XpsAcquisition], regions: list[SampleRegion]) -> str:
+    """``Sample B25_035V_Dch_01 (XPS-0001) · 2 files: 120, 151 · 8 regions: Survey, Li 1s, …``."""
+    lines = list(dict.fromkeys(r.line for r in regions))
+    files = ", ".join(html.escape(m.file_number or m.acq_id) for m in members)
+    tip = html.escape(" · ".join(m.source_filename or m.acq_id for m in members), quote=True)
+    n = len(lines)
     return (
-        f"<div style='font-size:12px; color:#5b5e64;'>File {html.escape(acq.source_filename or '?')} ({html.escape(acq.acq_id)}) · "
-        f"{n} region{'s' if n != 1 else ''}: {labels}</div>"
+        f"<div style='font-size:12px; color:#5b5e64;' title='{tip}'>Sample {html.escape(acq.name)} ({html.escape(acq.acq_id)}) · "
+        f"{len(members)} file{'s' if len(members) != 1 else ''}: {files} · {n} region{'s' if n != 1 else ''}: "
+        f"{', '.join(html.escape(x) for x in lines)}</div>"
     )
 
 
@@ -75,9 +89,10 @@ class XpsSection:
         self._library_changed = library_changed
         self.experiment_id: str | None = None
         self.acquisitions: list[XpsAcquisition] = []
-        self.regions: list[XpsRegionRow] = []
+        self.regions: list[SampleRegion] = []
+        self.members: list[XpsAcquisition] = []
         self.current_acq: str | None = None
-        self.current_region: int | None = None
+        self.current_region: str | None = None  # a region key ``XPS-0003:2``
         self.last_result: CalibrationResult | None = None
         self._presets: list[Any] = []
         self._loading = False
@@ -235,10 +250,13 @@ class XpsSection:
         return self._set_acquisitions(acqs)
 
     def set_acquisition(self, acq_id: str) -> bool:
-        """A sample entry: the card of that one acquisition."""
+        """A sample entry: the card of that one sample (a file id opens the entry the file belongs to)."""
         self.experiment_id = None
         store = self.store
         acq = store.get(acq_id) if store else None
+        if acq is not None and store is not None and not acq.is_entry:
+            acq = store.get(acq.entry_id)
+            acq_id = acq.acq_id if acq else acq_id
         return self._set_acquisitions([acq] if acq else [], keep=acq_id)
 
     def _set_acquisitions(self, acqs: list[XpsAcquisition], keep: str | None = None) -> bool:
@@ -273,22 +291,26 @@ class XpsSection:
         store, acq = self.store, self.acquisition
         if store is None or acq is None:
             return
-        self.regions = store.regions(acq.acq_id)
+        self.members = store.members(acq.acq_id)
+        self.regions = store.sample_regions(acq.acq_id)
         opts = region_options(self.regions)
-        narrow = [r.region_index for r in self.regions if r.label != "Survey"]
+        in_use = chosen_regions(self.regions, acq.region_choice)
+        narrow = [r.key for r in in_use.values() if not r.is_survey]
         self._loading = True
         try:
             self.region_select.options = opts
             if self.current_region not in opts.values():
-                c1s = next((r.region_index for r in self.regions if r.label.startswith("C 1s")), None)
-                self.current_region = c1s or (narrow[0] if narrow else self.regions[0].region_index)
+                c1s = in_use["C 1s"].key if "C 1s" in in_use else None
+                self.current_region = c1s or (narrow[0] if narrow else self.regions[0].key)
             self.region_select.value = self.current_region
-            # every region of the acquisition can hold the reference peak (Cl 2p, S 2p, ... and the survey too)
+            # every region of every file of the sample can hold the reference peak (Cl 2p, S 2p, ... and the survey too)
             self.ref_region.options = region_options(self.regions)
             if self.ref_region.value not in self.ref_region.options.values():
                 self.ref_region.value = None
-            self.regions_line.object = regions_line_html(acq, self.regions)
+            self.regions_line.object = regions_line_html(acq, self.members, self.regions)
             cal = acq.calibration
+            if cal.region_key is None and cal.region_index is not None:
+                cal = replace(cal, region_key=region_key(acq.acq_id, cal.region_index))
             self._load_presets(store)
             self.ref_select.value = cal.reference
             if cal.reference == "preset" and cal.preset_id in self.preset_select.options.values():
@@ -297,8 +319,8 @@ class XpsSection:
                 self.ref_value.value = cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV
             elif cal.reference == "internal":
                 self.ref_value.value = cal.reference_eV
-            if cal.region_index is not None and cal.region_index in self.ref_region.options.values():
-                self.ref_region.value = cal.region_index
+            if cal.region_key is not None and cal.region_key in self.ref_region.options.values():
+                self.ref_region.value = cal.region_key
             self.manual_shift.value = cal.manual_shift_eV if cal.manual_shift_eV is not None else 0.0
             self.state_select.value = acq.state or "unknown"
             self.pot_input.value = acq.potential_V
@@ -320,7 +342,7 @@ class XpsSection:
     def _on_region(self, event: Any) -> None:
         if self._loading or event.new is None:
             return
-        self.current_region = int(event.new)
+        self.current_region = str(event.new)
         self._safe(self._draw)
 
     def _calibration_from_widgets(self) -> Calibration:
@@ -328,7 +350,7 @@ class XpsSection:
         if ref == "c1s":
             return Calibration("c1s", reference_eV=self.ref_value.value if self.ref_value.value is not None else DEFAULT_C1S_EV)
         if ref == "internal":
-            return Calibration("internal", reference_eV=self.ref_value.value, region_index=self.ref_region.value)
+            return Calibration("internal", reference_eV=self.ref_value.value, region_key=self.ref_region.value)
         if ref == "manual":
             return Calibration("manual", manual_shift_eV=self.manual_shift.value)
         if ref == "preset":
@@ -366,7 +388,10 @@ class XpsSection:
         preset = next((p for p in self._presets if p.preset_id == self.preset_select.value), None)
         if preset is None:
             return
-        idx = matching_region(preset, [(r.region_index, r.name, r.atomic_number) for r in self.regions])
+        acq = self.acquisition
+        in_use = {r.key for r in chosen_regions(self.regions, acq.region_choice if acq else {}).values()}
+        ordered = [r for r in self.regions if r.key in in_use] + [r for r in self.regions if r.key not in in_use]
+        idx = matching_region(preset, [(r.key, r.name, r.atomic_number) for r in ordered])
         self._loading = True
         try:
             self.ref_region.value = idx
@@ -521,38 +546,36 @@ class XpsSection:
         if store is None or acq is None or self.current_region is None:
             self.plot.object = message_figure("No XPS acquisition")
             return
-        region = next((r for r in self.regions if r.region_index == self.current_region), None)
+        region = next((r for r in self.regions if r.key == self.current_region), None)
         if region is None:
             self.plot.object = message_figure("Choose a region")
             return
         result = store.calibration_result(acq.acq_id)
         self.last_result = result
-        be, y = store.region_data(acq.acq_id, region.region_index)
+        be, y = store.key_data(region.key)
         calibrated = self.axis_toggle.value == AXIS_CALIBRATED
         shift = result.shift_eV if result.ok else 0.0
         marker = None
         cal = acq.calibration
-        ref_index = cal.region_index if cal.reference in ("internal", "preset") else next(
-            (r.region_index for r in self.regions if r.label.startswith("C 1s")), None
-        )
-        if result.measured_eV is not None and ref_index == region.region_index:
+        if result.measured_eV is not None and result.reference_region == region.key:
             marker = result.measured_eV + (shift if calibrated else 0.0)
         pe = f" · pass energy {region.pass_energy_eV:g} eV" if region.pass_energy_eV else ""
+        src = f" · file {region.source}" if len(self.members) > 1 else ""
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
-        self.plot.object = build_region_figure(be, y, f"{region.label} · {acq.name}{pe}", shift, calibrated, marker, note)
+        self.plot.object = build_region_figure(be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note)
         color = "#15803d" if result.ok else "#b45309"
         axis_note = "" if calibrated or cal.reference == "none" else " (plot shows the axis as measured)"
         self.cal_line.object = (
             f"<div class='kabal-card-footer' style='font-size:12.5px; color:{color};'>{html.escape(result.message)}{axis_note}"
-            f"<span style='color:#64748b;'> · applies to every region of {html.escape(acq.acq_id)}</span></div>"
+            f"<span style='color:#64748b;'> · applies to every region of {html.escape(acq.acq_id)}"
+            f"{' (every file of the sample)' if len(self.members) > 1 else ''}</span></div>"
         )
 
     # ------------------------------------------------------------------------------------------------------------ tests
 
     def select_region_label(self, label: str) -> None:
         """Show the region with this label (tests and callers that know the label)."""
-        idx = next(r.region_index for r in self.regions if r.label == label)
-        self.region_select.value = idx
+        self.region_select.value = self.region_select.options[label]
 
     def set_calibration(self, cal: Calibration) -> None:
         """Set the widgets to ``cal`` and store it (one store write)."""
@@ -561,8 +584,8 @@ class XpsSection:
             self.ref_select.value = cal.reference
             if cal.reference in ("c1s", "internal"):
                 self.ref_value.value = cal.reference_eV
-            if cal.region_index is not None:
-                self.ref_region.value = cal.region_index
+            if cal.region_key is not None:
+                self.ref_region.value = cal.region_key
             if cal.manual_shift_eV is not None:
                 self.manual_shift.value = cal.manual_shift_eV
             if cal.preset_id is not None:
