@@ -242,11 +242,19 @@ class FitStep:
 
     # ------------------------------------------------------------------------------------------------------------ actions
 
+    def _warn_axis(self) -> None:
+        store, aid, _key = self._ctx
+        warn = store.fit_axis(aid)[1]
+        if warn:
+            self.s._notify("warning", warn)
+
     def detect(self) -> None:
         store, aid, key = self._ctx
         res = store.detect_fit(aid, key)
         if not res.ok:
             self.s._notify("warning", res.message)
+        else:
+            self._warn_axis()
         self.selected = None
         self.s._draw()
 
@@ -268,6 +276,7 @@ class FitStep:
         res = store.run_fit(aid, key)
         if not res.ok:
             raise XpsStoreError(res.message)
+        self._warn_axis()
         self.s._draw()
 
     def clear(self) -> None:
@@ -517,7 +526,7 @@ class FitStep:
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
-        self._fill_metrics(bg.message)
+        self._fill_metrics(bg.message, store.fit_axis(aid)[1])
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
         env = envelope(self.model, e) if self.model.components else None
         stale = self.stale or (self.result is None and bool(self.model.components))
@@ -606,7 +615,13 @@ class FitStep:
         finally:
             self._loading = False
 
-    def _fill_metrics(self, bg_message: str) -> None:
+    def _fill_metrics(self, bg_message: str, axis_warning: str | None = None) -> None:
+        axis = f"<div style='font-size:12.5px; color:#b45309;'>⚠ {html.escape(axis_warning)}</div>" if axis_warning else ""
+        self._fill_metrics_body(bg_message)
+        if axis:
+            self.metrics.object = axis + self.metrics.object
+
+    def _fill_metrics_body(self, bg_message: str) -> None:
         if not self.model.components:
             self.metrics.object = HELP.format(
                 "No components yet: press <b>Detect peaks</b> to start. The fit uses the data minus the background of step ② "

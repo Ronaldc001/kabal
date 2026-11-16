@@ -208,3 +208,24 @@ def test_detect_keeps_the_models_it_tried_and_the_user_can_pick_one(app: KabalAp
 
     store.set_background(aid, key, BackgroundSpec("linear"))  # another background: the models tried no longer apply
     assert store.fit_candidates(aid, key) == []
+
+
+def test_fits_follow_the_calibration_and_warn_when_uncalibrated(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    assert store.fit_axis(aid) == (0.0, store.fit_axis(aid)[1]) and "not calibrated" in store.fit_axis(aid)[1]
+    fs.detect_btn.clicks += 1
+    assert "not calibrated" in fs.metrics.object and "step ① Calibrate" in fs.metrics.object
+    measured = store.fit_model(aid, key).components[0].center
+    assert fs.table.value.iloc[0]["Centre (eV)"] == pytest.approx(measured, abs=1e-3)
+    sec.steps.value = STEPS[0]
+    sec.ref_select.value = "c1s"  # C 1s at 282 -> 284.8: +2.8 eV
+    sec.steps.value = STEPS[2]
+    _model, _result, why = store.fit_status(aid, key)
+    assert why == "the calibration changed: the centres moved by +2.800 eV with it"
+    assert "calibration changed" in fs.metrics.object and "not calibrated" not in fs.metrics.object
+    assert fs.table.value.iloc[0]["Centre (eV)"] == pytest.approx(measured + 2.8, abs=0.01)  # the centre moved with the axis
+    assert store.fit_candidates(aid, key) == []  # the models tried were on the old axis
+    fs.fit_btn.clicks += 1
+    assert store.fit_status(aid, key)[2] is None and store._fit_record(aid, key)["shift_eV"] == pytest.approx(2.8, abs=0.01)

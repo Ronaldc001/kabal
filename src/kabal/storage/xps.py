@@ -518,9 +518,25 @@ class XpsStore:
         model, result, why = self.fit_status(entry_id, key)
         return model, result, why is not None
 
+    def fit_axis(self, entry_id: str) -> tuple[float, str | None]:
+        """``(shift, warning)``: fits use the CALIBRATED axis (user's answer of 2026-11-16), i.e. the sample's calibration shift; the
+        warning says when the sample is not calibrated (or its calibration cannot be computed), so the centres are as measured."""
+        entry = self.require_entry(entry_id)
+        if entry.calibration.reference == "none":
+            return 0.0, "This sample is not calibrated: the centres are on the axis as measured (step ① Calibrate)."
+        cal = self.calibration_result(entry_id)
+        if not cal.ok:
+            return 0.0, f"The calibration cannot be computed ({cal.message}): the centres are on the axis as measured."
+        return float(cal.shift_eV), None
+
     def _fit_context(self, entry_id: str, key: str) -> dict[str, Any]:
-        """What a fit depends on besides its components (compared to tell an outdated fit)."""
-        return {"background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict()}
+        """What a fit depends on besides its components (compared to tell an outdated fit): the background, the FWHM limits and the
+        calibration shift of the axis it was made on."""
+        shift, warn = self.fit_axis(entry_id)
+        return {
+            "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
+            "shift_eV": round(shift, 6), "calibrated": warn is None,
+        }  # fmt: skip
 
     def _context_change(self, entry_id: str, key: str, stored: dict[str, Any]) -> str | None:
         now = self._fit_context(entry_id, key)
@@ -528,6 +544,10 @@ class XpsStore:
             return "the background changed"
         if FitLimits.from_dict(stored.get("limits")) != FitLimits.from_dict(now["limits"]):
             return "the FWHM limits changed"
+        old = stored.get("shift_eV")
+        if isinstance(old, int | float) and abs(float(old) - now["shift_eV"]) > 1e-6:
+            moved = now["shift_eV"] - float(old)
+            return f"the calibration changed: the centres moved by {moved:+.3f} eV with it"
         return None
 
     def fit_status(self, entry_id: str, key: str) -> tuple[FitModel, dict[str, Any] | None, str | None]:
@@ -590,7 +610,11 @@ class XpsStore:
 
     def subtracted(self, entry_id: str, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:
         """``(binding energy as measured, data − background)`` inside the background range, ascending, and the background. Raises
-        ``XpsStoreError`` when there is no background to fit on."""
+        ``XpsStoreError`` when there is no background to fit on.
+
+        The components are stored on this as-measured axis and every centre shown or reported is the stored one + the calibration
+        shift (``fit_axis``): a fit is translation-invariant, so this IS the fit on the calibrated axis, and a later calibration
+        moves the centres with it (the fit then shows as outdated, ``fit_status``)."""
         be, y = self.key_data(key, cycle_index)
         bg = self.background_result(entry_id, key, cycle_index)
         if not bg.ok:
