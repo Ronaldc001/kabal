@@ -132,6 +132,31 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * **Results that need user input** (④ Quantify) are read-only tables with an amber line saying what is missing ("No atomic %: no
   sensitivity factor for C 1s."); a value is never filled in by the app.
 
+## The guided XPS workflow (review of 2026-11-16, D)
+
+```
+① Calibrate → ✓ ② Background → ③ Fit → ④ Quantify        (✓ on a done step; a locked step is greyed, 45 % opacity)
+▬▬▬▬ ▬▬▬▬ ▭▭▭▭ ▭▭▭▭  2 of 4 steps done · S 2p              (4 segments, 6 px, accent when done; counted in order from ①)
+one muted sentence for the step                    [ⓘ How this step works]
+✓ friendly status (green when done, amber when something is missing)
+[  Large primary action  ]  secondary outline actions
+```
+
+* **Steps open in order**: a step opens when every step before it is done for the region shown; clicking a locked step keeps the
+  current one and says what is missing ("④ Quantify opens once ③ Fit is done."). ① is done by calibrating or by "Continue as
+  measured".
+* **One large primary button per step** (size L, 40 px, 15 px / 700, radius 8): Calibrate… (then "Next: ② Background →"),
+  "Next: ③ Fit →", Detect peaks, Sensitivity factors…. Every other action is an outline (or light) button beside or under it.
+* **Help**: one short sentence per step is always shown; the longer explanations of every control (`kabal-help` panes) appear
+  only with the ⓘ toggle ("ⓘ How this step works" / "ⓘ Hide explanations").
+* **Advanced choices are collapsed**: the fit constraints (keep fixed, centre follows, FWHM equals, area follows) live in a
+  collapsed card "Advanced: keep values fixed, link components".
+* **Status lines speak plainly**: "✓ Calibrated with C 1s = 284.8 eV: a shift of +0.75 eV moves every region of this sample
+  (8 regions in 1 file).", "✓ Fitted 3 doublets · χ²/dof 1.33.", "Weak region (R² 0.36): try Weak signal or Place peak." No emoji;
+  ✓ and ⚠ are text glyphs.
+* **Survey labels** are small accent triangles with the label above ("S 2p", "S 2s?", "?"); the hover carries the candidates and
+  a muted note under the plot names the source table and links the NIST database.
+
 ## Empty states (round 2)
 
 * An empty state is **one centered column**: icon, title, text and (if any) button, centered horizontally and **vertically in the area** it replaces (`ui/empty_state.py`).

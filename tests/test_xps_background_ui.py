@@ -19,7 +19,8 @@ def _to_background(app: KabalApp, name: str = "B25_prist_01"):  # noqa: F811
     aid = _by_name(app, name)
     app._open_xps(aid)
     sec = app.experiment_view._xps
-    sec.steps.value = STEPS[1]
+    sec.continue_as_measured()  # ① done (guided workflow: ② opens once ① is done)
+    assert sec.steps.value == STEPS[1]
     return aid, sec
 
 

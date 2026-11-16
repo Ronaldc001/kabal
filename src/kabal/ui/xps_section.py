@@ -40,6 +40,7 @@ from kabal.ui.app_style import StyledPlotly
 from kabal.ui.drawer import Drawer
 from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED
 from kabal.ui.xps_fit_step import FitStep
+from kabal.ui.xps_guide import StepState, lock_css, progress_html, status_html, step_labels, step_state
 from kabal.ui.xps_plots import build_region_figure
 from kabal.ui.xps_quant_step import QuantStep
 from kabal.ui.xrd_plots import message_figure
@@ -105,6 +106,17 @@ STEPPER_CSS = f"""
 .bk-btn-group .bk-btn:not(:last-child)::after {{ content: "→"; color: #9aa0a6; font-weight: 400; margin: 0 4px 0 14px; }}
 .bk-btn-group .bk-btn:hover:not(.bk-active) {{ color: #1c1d1f !important; }}
 .bk-btn-group .bk-btn.bk-active {{ color: {ACCENT} !important; border-bottom: 2px solid {ACCENT} !important; font-weight: 700 !important; }}
+"""
+#: the one large primary action of a step (size L, 40 px; docs/ui_style.md "The guided XPS workflow")
+LARGE_BUTTON_CSS = """
+.bk-btn { height: 40px !important; min-height: 40px !important; font-size: 15px !important; font-weight: 700 !important;
+  padding: 0 22px !important; border-radius: 8px !important; }
+"""
+#: the ⓘ toggle: a small round text button
+INFO_BUTTON_CSS = f"""
+.bk-btn {{ height: 26px !important; min-height: 26px !important; padding: 0 10px !important; border-radius: 13px !important;
+  font-size: 12.5px !important; color: {ACCENT} !important; background: #ffffff !important; border: 1px solid #c9ccd1 !important; }}
+.bk-btn.bk-active {{ background: #edf1f6 !important; border-color: #edf1f6 !important; }}
 """
 #: the calibration chip: a pill button with the active reference; amber when the calibration cannot be computed
 CAL_CHIP_CSS = f"""
@@ -259,10 +271,22 @@ class XpsSection:
 
         # ---------------------------------------------------------------------------------------------------------- steps
         self.steps = pn.widgets.RadioButtonGroup(
-            name="Step", options=list(STEPS), value=STEPS[0], button_type="default", margin=(12, 0, 0, 0), stylesheets=[STEPPER_CSS],
-            css_classes=["kabal-xps-steps"], sizing_mode="stretch_width",
+            name="Step", options=step_labels(STEPS, None), value=STEPS[0], button_type="default", margin=(12, 0, 0, 0),
+            stylesheets=[STEPPER_CSS], css_classes=["kabal-xps-steps"], sizing_mode="stretch_width",
         )  # fmt: skip
-        self.step_help = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-step-help"], sizing_mode="stretch_width")
+        self.step_help = pn.pane.HTML("", margin=(0, 8, 0, 0), css_classes=["kabal-xps-step-help"], sizing_mode="stretch_width")
+        # the guided workflow (D): progress, one friendly status line, the longer explanations behind ⓘ
+        self.guide: StepState | None = None
+        self._step_guard = False
+        self.progress = pn.pane.HTML("", margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-progress-bar"])
+        self.step_status = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-status"])
+        self.info_btn = pn.widgets.Toggle(
+            name="ⓘ How this step works", value=False, margin=(0, 0, 0, 0), stylesheets=[INFO_BUTTON_CSS],
+            css_classes=["kabal-xps-info"], width=170,
+        )  # fmt: skip
+        self.step_help_row = pn.Row(
+            self.step_help, self.info_btn, margin=(8, 0, 0, 0), sizing_mode="stretch_width", styles={"align-items": "center"}
+        )
 
         # ---- step 1: calibration (a chip that opens a small popover) and the axis toggle
         self.cal_chip = pn.widgets.Button(
@@ -329,7 +353,16 @@ class XpsSection:
         self.cal_controls = pn.Row(
             self.cal_chip, self.axis_toggle, margin=0, css_classes=["kabal-xps-cal-controls"], styles={"align-items": "center", "flex-wrap": "wrap"}
         )
+        self.cal_primary = pn.widgets.Button(
+            name="Calibrate…", button_type="primary", margin=(0, 12, 0, 0), stylesheets=[LARGE_BUTTON_CSS],
+            css_classes=["kabal-xps-cal-primary"],
+        )  # fmt: skip
+        self.cal_skip = pn.widgets.Button(
+            name="Continue as measured", margin=(4, 0, 0, 0), stylesheets=[OUTLINE_BUTTON_CSS], css_classes=["kabal-xps-cal-skip"],
+            description="Keep the axis as measured (no calibration) and go on to the background",
+        )  # fmt: skip
         self.step_calibrate = pn.Column(
+            pn.Row(self.cal_primary, self.cal_skip, margin=(0, 0, 8, 0), styles={"align-items": "center", "flex-wrap": "wrap"}),
             self.cal_controls, self.cal_popover, margin=(8, 0, 0, 0), sizing_mode="stretch_width",
             styles={"position": "relative", "overflow": "visible"}, css_classes=["kabal-xps-step-calibrate"],
         )  # fmt: skip
@@ -360,7 +393,13 @@ class XpsSection:
         )  # fmt: skip
         self.bg_joint_note = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-bg-joint"], sizing_mode="stretch_width")
         self.bg_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-bg-line"], sizing_mode="stretch_width")
+        self.bg_next = pn.widgets.Button(
+            name="Next: ③ Fit →", button_type="primary", margin=(0, 0, 8, 0), stylesheets=[LARGE_BUTTON_CSS],
+            css_classes=["kabal-xps-bg-next"],
+        )  # fmt: skip
+        self.bg_range_help.css_classes = [*self.bg_range_help.css_classes, "kabal-help"]
         self.step_background = pn.Column(
+            pn.Row(self.bg_next, margin=0),
             pn.Row(self.bg_method, self.bg_view, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
             pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
             self.bg_range_help, self.bg_joint_note, self.bg_line,
@@ -475,7 +514,8 @@ class XpsSection:
             styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto", "gap": "8px"},
         )  # fmt: skip
         self.card = pn.Column(
-            header, self.header_chips, self.acq_select, self.region_select, self.source_row, self.steps, self.step_help, self.step_panel,
+            header, self.header_chips, self.acq_select, self.region_select, self.source_row, self.steps, self.progress,
+            self.step_help_row, self.step_status, self.step_panel,
             self.plot_box, self.survey_note, self.cal_line,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
@@ -485,6 +525,16 @@ class XpsSection:
         self.region_select.param.watch(self._on_region, "value")
         self.source_select.param.watch(self._on_source, "value")
         self.steps.param.watch(lambda _e: self._show_step(redraw=True), "value")
+        self.info_btn.param.watch(lambda _e: self._show_help(), "value")
+        self.cal_primary.on_click(lambda _e: self._safe(self._on_cal_primary))
+        self.cal_skip.on_click(lambda _e: self._safe(self.continue_as_measured))
+        self.bg_next.on_click(lambda _e: self._safe(lambda: self.goto(2)))
+        self.fit_step.detect_btn.stylesheets = [*self.fit_step.detect_btn.stylesheets, LARGE_BUTTON_CSS]
+        self.quant_step.rsf_btn.stylesheets = [*self.quant_step.rsf_btn.stylesheets, LARGE_BUTTON_CSS]
+        self.quant_step.rsf_btn.button_type = "primary"
+        self.fit_step.next_btn.on_click(lambda _e: self._safe(lambda: self.goto(3)))
+        self._help_panes = [self.bg_range_help, *self.fit_step.help_panes(), *self.quant_step.help_panes()]
+        self._show_help()
         for w in (self.bg_method, self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg):
             w.param.watch(self._on_background_edit, "value")
         self.bg_view.param.watch(lambda _e: self._safe(self._draw), "value")
@@ -736,8 +786,82 @@ class XpsSection:
 
         self._safe(_do)
 
+    # ------------------------------------------------------------------------------------------------------------ the guide (D)
+
+    def _guide_state(self) -> StepState | None:
+        store, acq, key = self.store, self.acquisition, self.current_region
+        if store is None or acq is None or key is None:
+            return None
+        try:
+            return step_state(store, acq.acq_id, key)
+        except XpsStoreError:
+            return None
+
+    def refresh_guide(self) -> None:
+        """Step labels (✓), locks, the progress bar and the status line of the step shown."""
+        state = self._guide_state()
+        self.guide = state
+        self._step_guard = True
+        try:
+            self.steps.options = step_labels(STEPS, state)
+        finally:
+            self._step_guard = False
+        self.steps.stylesheets = [STEPPER_CSS, lock_css(state)]
+        if state is None:
+            self.progress.object = ""
+            self.step_status.object = ""
+            return
+        line = next((r.line for r in self.regions if r.key == self.current_region), "")
+        self.progress.object = progress_html(state, line)
+        i = STEPS.index(self.steps.value)
+        self.step_status.object = status_html(state, i)
+        if i == 0:
+            self.cal_primary.name = "Next: ② Background →" if state.done[0] else "Calibrate…"
+            self.cal_skip.visible = not state.done[0]
+        self.bg_next.disabled = not state.done[1]
+        self.fit_step.next_btn.visible = state.done[2]
+
+    def goto(self, i: int) -> None:
+        self.steps.value = STEPS[i]
+
+    def _on_cal_primary(self) -> None:
+        if self.guide is not None and self.guide.done[0]:
+            self.goto(1)
+        else:
+            self._toggle_popover()
+
+    def continue_as_measured(self) -> None:
+        """Step ①: keep the axis as measured (a sample setting) and go on to ② Background."""
+        store, acq = self.store, self.acquisition
+        if store is None or acq is None:
+            return
+        store.set_sample_setting(acq.acq_id, "calibration_skipped", True)
+        self._refresh_record()
+        self._close_popover()
+        self.refresh_guide()
+        self.goto(1)
+
+    def _show_help(self) -> None:
+        for pane in self._help_panes:
+            pane.visible = bool(self.info_btn.value)
+        self.info_btn.name = "ⓘ Hide explanations" if self.info_btn.value else "ⓘ How this step works"
+
     def _show_step(self, redraw: bool = False) -> None:
+        if self._step_guard:
+            return
         step = self.steps.value
+        state = self._guide_state()
+        i = STEPS.index(step)
+        if state is not None and not state.unlocked(i):  # a locked step: back to the first open one, and say why
+            target = STEPS[state.first_open()]
+            missing = STEPS[next(k for k in range(i) if not state.done[k])]
+            self._notify("info", f"{step} opens once {missing} is done.")
+            self._step_guard = True
+            try:
+                self.steps.value = target
+            finally:
+                self._step_guard = False
+            step = target
         coming = STEP_COMING.get(step)
         self.step_help.object = (
             f"<div style='font-size:13px; line-height:1.4; color:{MUTED};'>{html.escape(STEP_HELP[step])}"
@@ -1058,6 +1182,7 @@ class XpsSection:
             f"<div class='kabal-card-footer' style='font-size:12.5px; color:{color};'>{html.escape(result.message)}{axis_note}"
             f"<span style='color:#64748b;'> · applies to {scope}</span></div>"
         )
+        self.refresh_guide()
 
     def _fill_background(self, spec: BackgroundSpec, region: SampleRegion, shown_shift: float, result: BackgroundResult) -> None:
         """The background widgets of the region shown; energies on the axis shown (stored as measured). An empty end shows the

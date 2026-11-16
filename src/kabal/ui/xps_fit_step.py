@@ -89,7 +89,23 @@ DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "F
 
 
 def _help(key: str) -> pn.pane.HTML:
-    return pn.pane.HTML(HELP.format(html.escape(CONTROL_HELP[key])), margin=(2, 0, 0, 0), sizing_mode="stretch_width")
+    return pn.pane.HTML(
+        HELP.format(html.escape(CONTROL_HELP[key])), margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-help"]
+    )
+
+def collect_help(root: Any) -> list[Any]:
+    """Every pane with the ``kabal-help`` class under ``root`` (the longer explanations shown behind ⓘ)."""
+    out: list[Any] = []
+    stack = [root]
+    while stack:
+        o = stack.pop()
+        if "kabal-help" in (getattr(o, "css_classes", None) or []):
+            out.append(o)
+        objs = getattr(o, "objects", None)
+        if isinstance(objs, list):
+            stack.extend(objs)
+    return out
+
 
 
 def _fmt(v: float | None, digits: int = 2) -> str:
@@ -127,11 +143,12 @@ class FitStep:
         self.fit_btn = pn.widgets.Button(name="Fit", css_classes=["kabal-xps-fit-run"], **btn)
         self.clear_btn = pn.widgets.Button(name="Remove all", css_classes=["kabal-xps-fit-clear"], **btn)
         self.doublets_btn = pn.widgets.Button(name="Doublet table…", css_classes=["kabal-xps-fit-doublets"], **btn)
+        self.next_btn = pn.widgets.Button(name="Next: ④ Quantify →", css_classes=["kabal-xps-fit-next"], visible=False, **btn)
         self.states_btn = pn.widgets.Button(name="Chemical states…", css_classes=["kabal-xps-fit-states"], **btn)
         self.buttons_help = pn.pane.HTML(
             "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "weak", "add", "place", "fit", "clear", "doublets",
                                                                          "states")),
-            margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-help"],
+            margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-help", "kabal-help"],
         )  # fmt: skip
         self.table = pn.widgets.Tabulator(
             pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
@@ -170,16 +187,22 @@ class FitStep:
         self.doublet = pn.widgets.Checkbox(name="Doublet", margin=(8, 12, 0, 0), css_classes=["kabal-xps-fit-doublet"])
         self.doublet_info = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-doublet-info"])
         self.remove_btn = pn.widgets.Button(name="Remove", button_type="light", margin=(4, 0, 0, 0), css_classes=["kabal-xps-fit-remove"])
-        self.details = pn.Column(
-            self.detail_title,
-            pn.Row(self.state_select, self.suggest_text, self.suggest_use, margin=0), _help("state"),
-            pn.Row(self.shape, margin=0), _help("shape"),
+        self.advanced = pn.Card(
             pn.Row(pn.pane.HTML("<b style='font-size:12.5px;'>Keep fixed:</b>", margin=(10, 8, 0, 0)), self.fix_center, self.fix_fwhm,
                    self.fix_mix, self.fix_area, margin=0, styles={"flex-wrap": "wrap"}),
             _help("fixed"),
             pn.FlexBox(pn.Row(self.center_ref, self.center_offset, margin=0), self.fwhm_ref, pn.Row(self.area_ref, self.area_ratio, margin=0),
                        margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
             _help("center_link"), _help("fwhm_link"), _help("area_link"),
+            title="Advanced: keep values fixed, link components", collapsed=True, sizing_mode="stretch_width", margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-fit-advanced"], header_background="#f6f7f9", active_header_background="#edf1f6",
+            styles={"border": "1px solid #e3e1dc", "border-radius": "8px"},
+        )  # fmt: skip
+        self.details = pn.Column(
+            self.detail_title,
+            pn.Row(self.state_select, self.suggest_text, self.suggest_use, margin=0), _help("state"),
+            pn.Row(self.shape, margin=0), _help("shape"),
+            self.advanced,
             pn.Row(self.doublet, self.doublet_info, margin=0), _help("doublet"),
             pn.Row(self.remove_btn, margin=0), _help("remove"),
             margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-details"],
@@ -274,8 +297,9 @@ class FitStep:
         )  # fmt: skip
 
         self.panel = pn.Column(
-            pn.Row(self.detect_btn, self.weak, self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn,
-                   self.states_btn, margin=0, styles={"flex-wrap": "wrap"}),
+            pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
+            pn.Row(self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=(8, 0, 0, 0),
+                   styles={"flex-wrap": "wrap"}),
             self.detect_ask,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
@@ -308,6 +332,10 @@ class FitStep:
         for w in (self.shape, self.fix_center, self.fix_fwhm, self.fix_mix, self.fix_area, self.center_ref, self.center_offset,
                   self.fwhm_ref, self.area_ref, self.area_ratio, self.doublet):  # fmt: skip
             w.param.watch(lambda _e: self.s._safe(self._on_details_edit), "value")
+
+    def help_panes(self) -> list[Any]:
+        """The longer explanations of this step (shown behind ⓘ)."""
+        return collect_help(self.panel)
 
     # ------------------------------------------------------------------------------------------------------------ context
 

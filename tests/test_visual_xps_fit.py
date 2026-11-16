@@ -18,7 +18,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.xps import XpsStore
 from tests import visual_wait
-from tests.test_visual_xps import _open_xps_row, _until
+from tests.test_visual_xps import _continue_as_measured, _open_xps_row, _until
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
     _deep_text,
@@ -62,10 +62,16 @@ def test_visual_xps_fit_step_on_real_s2p_and_ti2p(page: Page, real_xps_server: s
     _open_xps_row(page, real_xps_server, "B25_prist_01", (1280, 720))
     page.set_viewport_size({"width": 1280, "height": 2100})
     visual_wait.idle(page)
+    _continue_as_measured(page)
     page.locator(".kabal-xps-steps .bk-btn").filter(has_text="Fit").first.click()
     visual_wait.idle(page)
     assert "Coming in step" not in _deep_text(page, ".kabal-xps-step-help")
+    page.locator(".kabal-xps-info .bk-btn").first.click()  # the longer explanations sit behind ⓘ (D)
+    visual_wait.idle(page)
+    _until(page, lambda: "Detect peaks: finds the peaks" in _deep_text(page, ".kabal-xps-fit-help"))
     assert "Detect peaks: finds the peaks" in _deep_text(page, ".kabal-xps-fit-help")
+    page.locator(".kabal-xps-info .bk-btn").first.click()
+    visual_wait.idle(page)
 
     info = _fit_region(page, "S 2p")
     assert info["names"][0] == "Data − background" and info["names"][-2:] == ["Envelope", "Residual"]
@@ -100,6 +106,7 @@ def test_visual_xps_quantify_step_on_real_ti2p(page: Page, real_xps_server: str)
     _open_xps_row(page, real_xps_server, "B25_prist_01", (1280, 720))
     page.set_viewport_size({"width": 1280, "height": 2100})
     visual_wait.idle(page)
+    _continue_as_measured(page)
     page.locator(".kabal-xps-steps .bk-btn").filter(has_text="Fit").first.click()
     visual_wait.idle(page)
     _fit_region(page, "Ti 2p")

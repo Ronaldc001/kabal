@@ -21,7 +21,9 @@ def _to_fit(app: KabalApp, line: str = "S 2p"):  # noqa: F811
     app._open_xps(aid)
     sec = app.experiment_view._xps
     sec.select_region_label(line)
+    sec.continue_as_measured()  # ① done; ② is done when the default background computes
     sec.steps.value = STEPS[2]
+    assert sec.steps.value == STEPS[2]
     return aid, sec, sec.fit_step
 
 

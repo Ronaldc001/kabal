@@ -1149,3 +1149,16 @@ centre on the calibrated axis, with a "Use" button; nothing is assigned without 
 note link the **NIST X-ray Photoelectron Spectroscopy Database (SRD 20), <https://srdata.nist.gov/xps/>** (home page verified,
 Version 5.0, DOI 10.18434/T4T88K; no per-element URL was verified, so the link goes to the home page with "choose Data for One
 Element"). No chemical-state energy is built in.
+
+### 17.14 Guided workflow redesign (D), as built
+
+* `ui/xps_guide.py`: per region, ① done = a calibration that computes or "Continue as measured" (sample setting
+  `calibration_skipped`); ② done = the background computes; ③ done = a fit that is not outdated; ④ done = every component named.
+  Steps open in order; the step bar shows ✓ on done steps and greys locked ones; a 4-segment progress bar counts the steps done in
+  order ("2 of 4 steps done · S 2p").
+* One large primary button per step (Calibrate… → "Next: ② Background →", "Next: ③ Fit →", Detect peaks, Sensitivity factors…);
+  "Next: ④ Quantify →" appears once the fit is done. One short sentence per step; the control explanations behind "ⓘ How this step
+  works". The fit constraints sit in a collapsed "Advanced" card. Friendly status per step; the ① status says that one shift moves
+  every region of the sample, with the count of regions and files, and the test checks that every region is drawn shifted.
+* Screenshots at 1280 px on 149 (`test_visual_xps_guide.py`): `xps_guide_1280_survey.png`, `…_step1.png` … `…_step4.png`.
+* The style rules are in `docs/ui_style.md` "The guided XPS workflow".

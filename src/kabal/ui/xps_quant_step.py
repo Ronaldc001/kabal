@@ -44,7 +44,9 @@ RSF_COLUMNS = ["Line", "RSF", "Source"]
 
 
 def _help(key: str) -> pn.pane.HTML:
-    return pn.pane.HTML(HELP.format(html.escape(CONTROL_HELP[key])), margin=(2, 0, 0, 0), sizing_mode="stretch_width")
+    return pn.pane.HTML(
+        HELP.format(html.escape(CONTROL_HELP[key])), margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-help"]
+    )
 
 
 def _pct(v: float | None, digits: int = 1) -> str:
@@ -118,6 +120,12 @@ class QuantStep:
         self.rsf_add.on_click(lambda _e: self.s._safe(self._add_rsf_row))
         self.rsf_save.on_click(lambda _e: self.s._safe(self.save_rsf_table))
         self.rsf_close.on_click(lambda _e: setattr(self.rsf_popover, "visible", False))
+
+    def help_panes(self) -> list[Any]:
+        """The longer explanations of this step (shown behind ⓘ)."""
+        from kabal.ui.xps_fit_step import collect_help
+
+        return collect_help(self.panel)
 
     @property
     def _ctx(self) -> tuple[Any, str, str]:

@@ -7,7 +7,12 @@ import pytest
 from playwright.sync_api import Page
 
 from tests import visual_wait
-from tests.test_visual_xps import _open_xps_row, _until, xps_server  # noqa: F401  (fixture used by name)
+from tests.test_visual_xps import (  # noqa: F401  (fixture used by name)
+    _continue_as_measured,
+    _open_xps_row,
+    _until,
+    xps_server,
+)
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
     _deep_text,
@@ -23,7 +28,7 @@ def test_visual_xps_background_step(page: Page, xps_server: str) -> None:  # noq
     _open_xps_row(page, xps_server, "B25_prist_01", (1280, 720))
     page.set_viewport_size({"width": 1280, "height": 1150})
     visual_wait.idle(page)
-    page.locator(".kabal-xps-steps .bk-btn").filter(has_text="Background").first.click()
+    _continue_as_measured(page)  # ① done: ② Background opens
     visual_wait.idle(page)
     _until(page, lambda: _plot_info(page, ".kabal-xps-card")["traces"] == 2)
     info = _plot_info(page, ".kabal-xps-card")

@@ -1,0 +1,141 @@
+"""The guided workflow of the XPS card (review of 2026-11-16, D): which step is done, which is open, the progress bar and the friendly
+status line of each step. UI-independent helpers; ``XpsSection`` owns the widgets.
+
+* ① Calibrate is done when the sample has a calibration that computes, or when the user chose "Continue as measured".
+* ② Background is done when the region's background computes (Shirley on the automatic range by default).
+* ③ Fit is done when the region has a fit that is not outdated.
+* ④ Quantify is done when every component of that fit carries a chemical-state name (so 14f can follow it across samples).
+
+A step opens only when every step before it is done (for the region shown); a step that is done shows a ✓.
+"""
+
+from __future__ import annotations
+
+import html
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from kabal.storage.xps import XpsStore
+
+ACCENT = "#1f3a5f"
+OK = "#15803d"
+AMBER = "#b45309"
+MUTED = "#5b5e64"
+
+
+@dataclass(frozen=True)
+class StepState:
+    done: tuple[bool, bool, bool, bool]
+    status: tuple[str, str, str, str]  # one friendly line per step (plain text; ✓ / ⚠ prefixed)
+    ok: tuple[bool, bool, bool, bool]  # colour of the status line: green when True, amber otherwise
+
+    def unlocked(self, i: int) -> bool:
+        return all(self.done[:i])
+
+    @property
+    def completed(self) -> tuple[bool, bool, bool, bool]:
+        """Done AND open: the steps done in order from ① (a background that computes before ① is done does not count yet)."""
+        return tuple(self.done[i] and self.unlocked(i) for i in range(4))  # type: ignore[return-value]
+
+    def first_open(self) -> int:
+        """The first step that is not done (the last one when all are)."""
+        return next((i for i, d in enumerate(self.done) if not d), 3)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'s' if n != 1 else ''}"
+
+
+def step_state(store: XpsStore, entry_id: str, key: str) -> StepState:
+    """Done flags and status lines of the four steps for one region of a sample."""
+    entry = store.require_entry(entry_id)
+    cal = entry.calibration
+    regions = store.sample_regions(entry_id)
+    files = len({r.acq_id for r in regions})
+    scope = f"every region of this sample ({_plural(len(regions), 'region')} in {_plural(files, 'file')})"
+    skipped = bool(entry.sample_settings.get("calibration_skipped"))
+    if cal.reference != "none":
+        res = store.calibration_result(entry_id)
+        if res.ok:
+            s1 = (True, True, f"✓ Calibrated with {cal.label}: a shift of {res.shift_eV:+.2f} eV moves {scope}.")
+        else:
+            s1 = (False, False, f"⚠ The calibration cannot be computed: {res.message}")
+    elif skipped:
+        s1 = (True, True, f"✓ Kept as measured (no calibration): {scope} stays on the axis as measured.")
+    else:
+        s1 = (False, False, "Not calibrated yet: press Calibrate… to choose a reference peak, or Continue as measured.")
+    line = store.region_line(entry_id, key) or "this region"
+    bg = store.background_result(entry_id, key)
+    spec = store.background_spec(entry_id, key)
+    if bg.ok:
+        how = "No background (data used as they are)" if spec.method == "none" else f"{spec.label} background ready"
+        s2 = (True, True, f"✓ {how} for {line}: its range is in From / To. Next: fit the peaks.")
+    else:
+        s2 = (False, False, f"⚠ {bg.message}: change the range or the method.")
+    model, result, why = store.fit_status(entry_id, key)
+    if result is None or not result.get("ok"):
+        s3 = (False, False, f"No fit of {line} yet: press Detect peaks.")
+    elif why:
+        s3 = (False, False, f"⚠ The fit is outdated ({why}): press Fit.")
+    else:
+        m = result.get("metrics") or {}
+        n = len(model.components)
+        noun = "doublet" if any(c.doublet for c in model.components) else "component"
+        chi = m.get("chi2_red")
+        quality = f" · χ²/dof {chi:.2f}" if isinstance(chi, int | float) else ""
+        r2 = m.get("r2")
+        if isinstance(r2, int | float) and r2 < 0.9:
+            s3 = (True, False, f"✓ Fitted {_plural(n, noun)}{quality}. Weak region (R² {r2:.2f}): try Weak signal or Place peak.")
+        else:
+            s3 = (True, True, f"✓ Fitted {_plural(n, noun)}{quality}.")
+    if s3[0]:
+        unnamed = [c.name for c in model.components if not c.state]
+        if unnamed:
+            s4 = (False, False, f"Give each component a chemical-state name (③ Fit, State) to follow it across samples: {', '.join(unnamed)}.")
+        else:
+            s4 = (True, True, f"✓ Every component of {line} has a chemical-state name.")
+    else:
+        s4 = (False, False, "Shares appear once the region is fitted.")
+    rows = (s1, s2, s3, s4)
+    return StepState(tuple(r[0] for r in rows), tuple(r[2] for r in rows), tuple(r[1] for r in rows))  # type: ignore[arg-type]
+
+
+def progress_html(state: StepState, line: str) -> str:
+    """A 4-segment progress bar (done = accent) with "2 of 4 steps done · S 2p"."""
+    n = sum(state.completed)
+    segs = "".join(
+        f"<span style='flex:1; height:6px; border-radius:3px; background:{ACCENT if d else '#e3e1dc'};'></span>" for d in state.completed
+    )
+    return (
+        "<div class='kabal-xps-progress' style='display:flex; align-items:center; gap:8px;'>"
+        f"<div style='display:flex; gap:4px; flex:1; max-width:320px;'>{segs}</div>"
+        f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap;'>{n} of 4 steps done · {html.escape(line)}</span></div>"
+    )
+
+
+def status_html(state: StepState, step: int) -> str:
+    color = OK if state.ok[step] else (AMBER if state.status[step].startswith("⚠") or not state.done[step] else MUTED)
+    return f"<div style='font-size:13px; line-height:1.4; color:{color};'>{html.escape(state.status[step])}</div>"
+
+
+def step_labels(steps: tuple[str, ...], state: StepState | None) -> dict[str, str]:
+    """The labels of the step bar: "✓ ① Calibrate" for a done step (values stay the step names)."""
+    if state is None:
+        return {s: s for s in steps}
+    return {(f"✓ {s}" if state.completed[i] else s): s for i, s in enumerate(steps)}
+
+
+def lock_css(state: StepState | None) -> str:
+    """Grey out the steps that are not open yet (nth-child of the step bar's buttons)."""
+    if state is None:
+        return ""
+    rules = [
+        f".bk-btn-group .bk-btn:nth-child({i + 1}) {{ opacity: 0.45; cursor: not-allowed !important; }}"
+        for i in range(4)
+        if not state.unlocked(i)
+    ]
+    return "\n".join(rules)
+
+
+__all__ = ["StepState", "lock_css", "progress_html", "status_html", "step_labels", "step_state"]

@@ -22,6 +22,7 @@ def _fitted_and_named(app: KabalApp):  # noqa: F811
     store = XpsStore(app.catalog)
     store.save_state_names([StateName("Li2S")])
     sec.select_region_label("S 2p")
+    sec.continue_as_measured()
     sec.steps.value = STEPS[2]
     sec.fit_step.detect_btn.clicks += 1
     sec.fit_step.on_table_edit("State", 0, "Li2S")
@@ -84,8 +85,10 @@ def test_atomic_percent_from_the_rsf_table(app: KabalApp) -> None:  # noqa: F811
 def test_shares_of_an_outdated_fit_are_flagged(app: KabalApp) -> None:  # noqa: F811
     _aid, sec, _store = _fitted_and_named(app)
     sec.fit_step.on_table_edit("FWHM (eV)", 0, "2.0")
-    sec.steps.value = STEPS[3]
+    sec.steps.value = STEPS[3]  # ④ is locked while ③ is outdated: the card stays on ③ and says why
+    assert sec.steps.value == STEPS[2] and "outdated" in sec.step_status.object
     qs = sec.quant_step
+    qs.refresh()
     assert "outdated: the components changed" in qs.region_note.object and "press Fit" in qs.region_note.object
     sample = qs.sample_table.value
     assert sample[sample["Line"] == "S 2p"].iloc[0]["Fit"] == "outdated: the components changed"

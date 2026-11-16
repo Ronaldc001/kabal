@@ -423,12 +423,18 @@ def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -
     aid = _by_name(app, "B25_prist_01")
     app._open_xps(aid)
     sec = app.experiment_view._xps
-    assert list(sec.steps.options) == list(STEPS) and sec.steps.value == STEPS[0]
+    assert list(sec.steps.options.values()) == list(STEPS) and sec.steps.value == STEPS[0]
     assert "corrects charging" in sec.step_help.object and sec.step_panel.objects == [sec.step_calibrate]
-    sec.steps.value = STEPS[1]  # built in 14b (tests/test_xps_background_ui.py)
-    assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.step_background]
+    sec.steps.value = STEPS[1]  # guided workflow (D): ② opens once ① is done
+    assert sec.steps.value == STEPS[0] and "Not calibrated yet" in sec.step_status.object
+    sec.continue_as_measured()
+    assert sec.steps.value == STEPS[1] and sec.step_panel.objects == [sec.step_background]
+    assert list(sec.steps.options)[0] == "✓ ① Calibrate"
     sec.steps.value = STEPS[2]  # built in 14c (tests/test_xps_fit_ui.py)
     assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.fit_step.panel]
+    sec.steps.value = STEPS[3]  # locked until ③ is done
+    assert sec.steps.value == STEPS[2]
+    sec.fit_step.detect_btn.clicks += 1
     sec.steps.value = STEPS[3]
     assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.quant_step.panel]  # built in 14d
     sec.steps.value = STEPS[0]
@@ -481,3 +487,44 @@ def test_edit_info_detaches_a_file_grouped_by_mistake(app: KabalApp) -> None:
     assert [a.name for a in store.list_acquisitions(batch="B25")].count("B25_prist_01") == 2
     app.sidebar.rebuild_tree()
     assert _texts(app.sidebar.tree_container).count("B25_prist_01") == 2
+
+
+def test_guided_workflow_progress_status_help_and_one_shift_for_every_region(app: KabalApp) -> None:
+    """Review of 2026-11-16 (D): progress bar, a friendly status per step, the long explanations behind ⓘ, the constraints in a
+    collapsed Advanced section, and the calibration moving every region of the sample (not only the survey)."""
+    from kabal.ui.xps_section import STEPS
+
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    store = XpsStore(app.catalog)
+    assert "0 of 4 steps done" in sec.progress.object and sec.cal_primary.name == "Calibrate…" and sec.cal_skip.visible
+    assert not any(p.visible for p in sec._help_panes) and sec.info_btn.name == "ⓘ How this step works"
+    sec.info_btn.value = True
+    assert all(p.visible for p in sec._help_panes) and sec.info_btn.name == "ⓘ Hide explanations"
+    sec.info_btn.value = False
+    sec.cal_primary.clicks += 1  # not calibrated: the primary action opens the calibration popover
+    assert sec.cal_popover.visible
+    sec.ref_select.value = "c1s"  # C 1s at 282 -> 284.8 eV: +2.8 eV
+    status = sec.step_status.object
+    n = len(store.sample_regions(aid))
+    assert "✓ Calibrated with C 1s = 284.8 eV: a shift of +2.80 eV moves every region of this sample" in status
+    assert f"({n} regions in 1 file)" in status and "2 of 4 steps done" in sec.progress.object  # ② computes already
+    assert sec.cal_primary.name == "Next: ② Background →" and not sec.cal_skip.visible
+    for r in sec.regions:  # every region is drawn on the shifted axis, not only the survey
+        sec.select_region_label(r.line)
+        be, _y = store.key_data(r.key)
+        assert np.asarray(sec.plot.object.data[0].x, dtype=float)[0] == pytest.approx(be[0] + 2.8, abs=0.01), r.line
+    sec.select_region_label("S 2p")
+    sec.cal_primary.clicks += 1
+    assert sec.steps.value == STEPS[1] and "✓ Shirley background ready for S 2p" in sec.step_status.object and not sec.bg_next.disabled
+    sec.bg_next.clicks += 1
+    fs = sec.fit_step
+    assert sec.steps.value == STEPS[2] and "No fit of S 2p yet: press Detect peaks." in sec.step_status.object
+    assert fs.advanced.collapsed and "kabal-xps-fit-advanced" in fs.advanced.css_classes and not fs.next_btn.visible
+    assert any("height: 40px" in s for s in fs.detect_btn.stylesheets)
+    fs.detect_btn.clicks += 1
+    assert "✓ Fitted 1 doublet · χ²/dof" in sec.step_status.object and "3 of 4 steps done" in sec.progress.object
+    assert fs.next_btn.visible and list(sec.steps.options)[2] == "✓ ③ Fit"
+    fs.next_btn.clicks += 1
+    assert sec.steps.value == STEPS[3] and "Give each component a chemical-state name" in sec.step_status.object

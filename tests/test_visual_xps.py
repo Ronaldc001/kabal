@@ -78,6 +78,13 @@ def _open_xps_row(page: Page, url: str, name: str, size: tuple[int, int]) -> Non
     visual_wait.idle(page)
 
 
+def _continue_as_measured(page: Page) -> None:
+    """Step ① of the guided workflow (D): keep the axis as measured, which opens ② Background."""
+    page.locator(".kabal-xps-cal-skip .bk-btn").first.click()
+    visual_wait.idle(page)
+    _until(page, lambda: "✓ ① Calibrate" in _chips(page, ".kabal-xps-steps"))
+
+
 def _chips(page: Page, selector: str) -> list[str]:
     return [t.strip() for t in page.locator(f"{selector} .bk-btn").all_inner_texts()]
 
