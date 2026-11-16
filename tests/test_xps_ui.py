@@ -429,7 +429,7 @@ def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -
     assert sec.steps.value == STEPS[0] and "Not calibrated yet" in sec.step_status.object
     sec.continue_as_measured()
     assert sec.steps.value == STEPS[1] and sec.step_panel.objects == [sec.step_background]
-    assert list(sec.steps.options)[0] == "✓ ① Calibrate"
+    assert next(iter(sec.steps.options)) == "✓ ① Calibrate"
     sec.steps.value = STEPS[2]  # built in 14c (tests/test_xps_fit_ui.py)
     assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.fit_step.panel]
     sec.steps.value = STEPS[3]  # locked until ③ is done
