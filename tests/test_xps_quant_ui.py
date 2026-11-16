@@ -113,7 +113,7 @@ def test_a_line_can_be_left_out_of_atomic_percent(app: KabalApp) -> None:  # noq
     sec._draw()
     assert "no sensitivity factor for C 1s" in qs.sample_note.object
     sample = qs.sample_table.value
-    assert list(sample.columns)[0] == "Include" and bool(sample.iloc[list(sample["Line"]).index("C 1s")]["Include"])
+    assert sample.columns[0] == "Include" and bool(sample.iloc[list(sample["Line"]).index("C 1s")]["Include"])
     qs.on_sample_edit("Include", list(sample["Line"]).index("C 1s"), False)  # the tick of C 1s
     q = store.quantify(aid)
     assert store.excluded_lines(aid) == ["C 1s"] and q["excluded_lines"] == ["C 1s"] and q["atomic_blocked"] is None
