@@ -42,7 +42,7 @@ OWN = "— own value —"
 #: one help sentence per control (user's request of 2026-11-16: usable by a non-expert)
 CONTROL_HELP = {
     "detect": "Detect peaks: finds the peaks of the background-subtracted data, puts one component on each (a doublet for 2p lines) "
-    "and fits them. Start here.",
+    "and fits them; a component is added only when it lowers the BIC. Start here.",
     "add": "+ Add component: adds one component where the current ones leave the most signal unexplained.",
     "fit": "Fit: adjusts every free value to the data (least squares). Run it after each change.",
     "clear": "Remove all: deletes every component of this region.",
@@ -58,6 +58,8 @@ CONTROL_HELP = {
     "doublet": "Doublet: draws both spin–orbit partners; the 2p1/2 sits at + splitting with the area ratio of the doublet table. "
     "Ti 2p and V 2p let the 2p1/2 be broader, up to the largest FWHM ratio.",
     "remove": "Remove: deletes this component.",
+    "models": "Models tried by Detect peaks: BIC weighs the fit against the number of free values (lower is better); a component "
+    "was added only when ΔBIC < 0. Pick another model to use it instead.",
     "limits": "FWHM limits: a free width stays between these values in every fit of this project (below the instrument resolution "
     "a width is unphysical).",
     "doublet_table": "One row per line. Fixed splitting: leave Min and Max empty. FWHM 'separate' lets the high-BE partner be broader, "
@@ -152,6 +154,14 @@ class FitStep:
             styles={"border-top": "1px solid #e3e1dc", "padding-top": "4px"},
         )  # fmt: skip
         self.metrics = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-metrics"])
+        self.models = pn.widgets.RadioBoxGroup(
+            name="Models tried", options=[], inline=False, margin=(2, 0, 0, 0), css_classes=["kabal-xps-fit-models"]
+        )
+        self.models_box = pn.Column(
+            pn.pane.HTML("<b style='font-size:12.5px;'>Models tried by Detect peaks</b>", margin=(8, 0, 0, 0)), self.models,
+            _help("models"), margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-models-box"],
+        )  # fmt: skip
+        self._model_n: dict[str, int] = {}
         lim = FitLimits()
         self.fwhm_min = pn.widgets.FloatInput(
             name="Smallest FWHM (eV)", value=lim.fwhm_min, step=0.1, start=0.01, width=140, margin=(4, 8, 0, 0),
@@ -195,7 +205,7 @@ class FitStep:
 
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, margin=0, styles={"flex-wrap": "wrap"}),
-            self.buttons_help, self.doublet_popover, self.table, self.table_help, self.details, self.metrics, self.limits_row,
+            self.buttons_help, self.doublet_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -211,6 +221,7 @@ class FitStep:
         self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
         for w in (self.fwhm_min, self.fwhm_max):
             w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
+        self.models.param.watch(lambda _e: self.s._safe(self._on_model_choice), "value")
         self.table.param.watch(self._on_selection, "selection")
         self.remove_btn.on_click(lambda _e: self.s._safe(self.remove_selected))
         for w in (self.shape, self.fix_center, self.fix_fwhm, self.fix_mix, self.fix_area, self.center_ref, self.center_offset,
@@ -387,6 +398,37 @@ class FitStep:
             raise
         self.s._draw()
 
+    def _on_model_choice(self) -> None:
+        if self._loading or self.models.value not in self._model_n:
+            return
+        store, aid, key = self._ctx
+        store.use_candidate(aid, key, self._model_n[self.models.value])
+        self.selected = None
+        self.s._draw()
+
+    def _fill_models(self, candidates: list[dict[str, Any]], doublet: bool) -> None:
+        """One radio option per model "Detect peaks" tried: components, BIC, ΔBIC and why a model was not kept."""
+        noun = "doublet" if doublet else "component"
+        labels, in_use = [], None
+        self._model_n = {}
+        for c in candidates:
+            n = int(c.get("n", 0))
+            text = f"{n} {noun}{'s' if n != 1 else ''} · BIC {_fmt(c.get('bic'), 1)}"
+            if c.get("dbic") is not None:
+                text += f" · ΔBIC {c['dbic']:+.1f}"
+            text += " · kept by the rule" if c.get("kept") else f" · not kept: {c.get('note') or 'does not lower the BIC'}"
+            labels.append(text)
+            self._model_n[text] = n
+            if c.get("in_use"):
+                in_use = text
+        self._loading = True
+        try:
+            self.models.options = labels
+            self.models.value = in_use
+        finally:
+            self._loading = False
+        self.models_box.visible = bool(labels)
+
     def _fill_limits(self, lim: FitLimits) -> None:
         self._loading = True
         try:
@@ -465,12 +507,14 @@ class FitStep:
             e, y, bg = store.subtracted(aid, key)
         except XpsStoreError as exc:
             self.model, self.result, self.stale, self.stale_why = FitModel(), None, False, None
+            self._fill_models([], False)
             self._fill_table()
             self.metrics.object = f"<div style='font-size:12.5px; color:#b45309;'>{html.escape(str(exc))}</div>"
             return message_figure(str(exc))
         self.model, self.result, self.stale_why = store.fit_status(aid, key)
         self.stale = self.stale_why is not None
         self._fill_limits(store.fit_limits())
+        self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
         self._fill_metrics(bg.message)
@@ -577,11 +621,11 @@ class FitStep:
             )
             return
         m = self.result.get("metrics") or {}
-        r2, rms, noise, ab = m.get("r2"), m.get("rms"), m.get("noise"), m.get("abbe")
+        r2, rms, noise, ab, b = m.get("r2"), m.get("rms"), m.get("noise"), m.get("abbe"), m.get("bic")
         n_free, n_pts = int(m.get("n_free", 0)), int(m.get("n_points", 0))
         text = (
             f"R² {_fmt(r2, 4)} · residual RMS {_fmt(rms, 0)} c/s (noise ≈ {_fmt(noise, 0)} c/s) · Abbe {_fmt(ab, 2)} "
-            f"(≈ 1: random residuals; towards 0: structure left) · {n_free} free values on {n_pts} points · unweighted "
+            f"(≈ 1: random residuals; towards 0: structure left) · BIC {_fmt(b, 1)} · {n_free} free values on {n_pts} points · unweighted "
             "(counts per point unknown)"
         )
         warns = self.result.get("warnings") or []

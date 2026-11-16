@@ -183,3 +183,28 @@ def test_fwhm_limits_are_a_project_setting_and_outdate_older_fits(app: KabalApp)
     assert store.fit_limits() == FitLimits(0.6, 6.0) and fs.fwhm_max.value == 6.0
     fs.fit_btn.clicks += 1
     assert store.fit_status(aid, sec.current_region)[2] is None
+
+
+def test_detect_keeps_the_models_it_tried_and_the_user_can_pick_one(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    fs.detect_btn.clicks += 1
+    cands = store.fit_candidates(aid, key)
+    assert cands and cands[0]["n"] == 1 and cands[0]["in_use"] and fs.models_box.visible
+    assert fs.models.value.startswith("1 doublet · BIC ") and "kept by the rule" in fs.models.value
+    assert "BIC " in fs.metrics.object
+    assert len(cands) == 2  # a model with one more doublet, tried for comparison only: picking it uses its fitted values
+    other = fs.models.options[1]
+    assert "ΔBIC" in other and "not kept" in other
+    fs.models.value = other
+    model, result, stale = store.fit_record(aid, key)
+    assert len(model.components) == 2 and result is not None and not stale and store.fit_candidates(aid, key)[1]["in_use"]
+    with pytest.raises(XpsStoreError, match="No detected model with 7"):
+        store.use_candidate(aid, key, 7)
+    fs.fit_btn.clicks += 1  # a plain fit keeps the models tried
+    assert len(store.fit_candidates(aid, key)) == len(cands)
+    from kabal.core.xps.background import BackgroundSpec
+
+    store.set_background(aid, key, BackgroundSpec("linear"))  # another background: the models tried no longer apply
+    assert store.fit_candidates(aid, key) == []

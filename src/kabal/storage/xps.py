@@ -518,6 +518,18 @@ class XpsStore:
         model, result, why = self.fit_status(entry_id, key)
         return model, result, why is not None
 
+    def _fit_context(self, entry_id: str, key: str) -> dict[str, Any]:
+        """What a fit depends on besides its components (compared to tell an outdated fit)."""
+        return {"background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict()}
+
+    def _context_change(self, entry_id: str, key: str, stored: dict[str, Any]) -> str | None:
+        now = self._fit_context(entry_id, key)
+        if stored.get("background") != now["background"]:
+            return "the background changed"
+        if FitLimits.from_dict(stored.get("limits")) != FitLimits.from_dict(now["limits"]):
+            return "the FWHM limits changed"
+        return None
+
     def fit_status(self, entry_id: str, key: str) -> tuple[FitModel, dict[str, Any] | None, str | None]:
         """``(model, stored result or None, why the result is outdated or None)``."""
         rec = self._fit_record(entry_id, key)
@@ -525,13 +537,36 @@ class XpsStore:
         result = rec.get("result") if isinstance(rec.get("result"), dict) else None
         why = None
         if result is not None:
-            if rec.get("model_digest") != model.digest():
-                why = "the components changed"
-            elif rec.get("background") != json.loads(self.background_spec(entry_id, key).to_json()):
-                why = "the background changed"
-            elif FitLimits.from_dict(rec.get("limits")) != self.fit_limits():
-                why = "the FWHM limits changed"
+            why = "the components changed" if rec.get("model_digest") != model.digest() else self._context_change(entry_id, key, rec)
         return model, result, why
+
+    def fit_candidates(self, entry_id: str, key: str) -> list[dict[str, Any]]:
+        """The models the last "Detect peaks" tried (``{"n", "bic", "dbic", "kept", "note", "result", "in_use"}``), or ``[]`` once
+        the background, the limits or the calibration changed since."""
+        rec = self._fit_record(entry_id, key)
+        cands = rec.get("candidates")
+        ctx = rec.get("candidates_context")
+        if not isinstance(cands, list) or not isinstance(ctx, dict) or self._context_change(entry_id, key, ctx) is not None:
+            return []
+        digest = FitModel.from_dict(rec.get("model")).digest()
+        out = []
+        for c in cands:
+            if isinstance(c, dict) and isinstance(c.get("result"), dict):
+                in_use = FitModel.from_dict(c["result"].get("model")).digest() == digest
+                out.append({**c, "in_use": in_use})
+        return out
+
+    def use_candidate(self, entry_id: str, key: str, n: int) -> XpsAcquisition:
+        """Use the model with ``n`` components that "Detect peaks" tried (its fitted values and quality)."""
+        cand = next((c for c in self.fit_candidates(entry_id, key) if c.get("n") == n), None)
+        if cand is None:
+            raise XpsStoreError(f"No detected model with {n} components to use: press Detect peaks again.")
+        rec = dict(self._fit_record(entry_id, key))
+        model = FitModel.from_dict(cand["result"].get("model"))
+        rec.update(
+            model=model.to_dict(), model_digest=model.digest(), result=cand["result"], fitted_at=_now(), **self._fit_context(entry_id, key)
+        )
+        return self._write_fit(entry_id, key, rec)
 
     def _write_fit(self, entry_id: str, key: str, record: dict[str, Any] | None) -> XpsAcquisition:
         entry = self.require_entry(entry_id)
@@ -571,12 +606,18 @@ class XpsStore:
         order = np.argsort(be[m])
         return be[m][order], sub[m][order], bg
 
-    def _store_result(self, entry_id: str, key: str, res: FitResult) -> FitResult:
+    def _store_result(self, entry_id: str, key: str, res: FitResult, detected: bool = False) -> FitResult:
+        """Store a fit; "Detect peaks" (``detected``) also stores the models it tried, a plain fit keeps the earlier ones."""
+        ctx = self._fit_context(entry_id, key)
         rec = {
-            "model": res.model.to_dict(), "model_digest": res.model.digest(), "result": res.to_dict(),
-            "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
-            "fitted_at": _now(),
+            "model": res.model.to_dict(), "model_digest": res.model.digest(), "result": res.to_dict(), "fitted_at": _now(), **ctx,
         }  # fmt: skip
+        old = self._fit_record(entry_id, key)
+        if detected:
+            rec["candidates"] = [c.to_dict() for c in res.candidates]
+            rec["candidates_context"] = ctx
+        elif "candidates" in old:
+            rec["candidates"], rec["candidates_context"] = old["candidates"], old.get("candidates_context")
         if res.ok:
             self._write_fit(entry_id, key, rec)
         return res
@@ -593,7 +634,7 @@ class XpsStore:
         res = detect_and_fit(
             e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key), limits=self.fit_limits()
         )
-        return self._store_result(entry_id, key, res)
+        return self._store_result(entry_id, key, res, detected=True)
 
     # ---- the FWHM limits of a free component (project setting; user's answer of 2026-11-16: 0.5–6 eV by default)
 

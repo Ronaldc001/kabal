@@ -421,7 +421,11 @@ def test_fits_of_the_real_s2p_and_ti2p() -> None:
                 assert any(c.center == pytest.approx(centre, abs=0.01) for c in res.model.components)
             if (number, r.name) == ("151", "Ti2p"):
                 assert res.metrics["r2"] < 0.5 and any("FWHM of Ti 2p #1 is at its bound" in w for w in res.warnings)
-            if (number, r.name) == ("149", "Ti2p"):
+            assert all(c.kept for c in res.candidates[:n]) and all(not c.kept for c in res.candidates[n:])
+            assert all(c.dbic < 0 for c in res.candidates[1:n])  # every component kept lowered the BIC
+            if (number, r.name) == ("149", "Ti2p"):  # the user's question: 1 or 2 doublets (BIC printed in the report)
+                one_bic, two_bic = res.candidates[0].bic, res.candidates[1].bic
+                assert one_bic == pytest.approx(1913.9, abs=0.1) and two_bic == pytest.approx(1408.4, abs=0.1)
                 i = int(np.argmax(y))
                 start = Component("c1", "Ti 2p #1", float(e[i]), 1.5, 30.0, 10000.0).apply_doublet(d)
                 one = fit_region(e, y, FitModel([start])).model.components[0]

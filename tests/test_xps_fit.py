@@ -111,11 +111,23 @@ def test_abbe_criterion_is_one_for_noise_and_small_for_structure() -> None:
     assert abbe(np.sin(np.linspace(0.0, 6.0, 400))) < 0.01
 
 
+def test_bic_formula() -> None:
+    from kabal.core.xps.fit import bic
+
+    assert bic(200.0, 100, 3) == pytest.approx(100 * math.log(2.0) + 3 * math.log(100))
+    assert math.isnan(bic(0.0, 100, 3)) and math.isnan(bic(1.0, 0, 3))
+
+
 def test_detect_finds_two_sulfur_species_and_stops_at_the_noise() -> None:
     y = _s2p(160.0, 6000.0) + _s2p(162.2, 2500.0) + RNG.normal(0.0, 12.0, E.size)
     res = detect_and_fit(E, y, "S 2p", S2P)
     centres = sorted(c.center for c in res.model.components)
     assert res.ok and len(centres) == 2 and "Detected and fitted 2 components" in res.message
+    # every model tried is kept with its BIC: 1 and 2 doublets kept (ΔBIC < 0), a third tried for comparison only, never kept
+    cands = res.candidates
+    assert [c.n for c in cands[:2]] == [1, 2] and cands[0].dbic is None and cands[1].dbic < 0 and cands[0].kept and cands[1].kept
+    assert cands[1].bic == pytest.approx(res.metrics["bic"]) and cands[1].dbic == pytest.approx(cands[1].bic - cands[0].bic)
+    assert all(not c.kept and c.note for c in cands[2:]) and len(cands) <= 3
     assert centres == [pytest.approx(160.0, abs=0.05), pytest.approx(162.2, abs=0.05)]
     assert all(c.doublet and c.splitting == 1.18 for c in res.model.components)
     assert [c.name for c in res.model.components] == ["S 2p #1", "S 2p #2"]

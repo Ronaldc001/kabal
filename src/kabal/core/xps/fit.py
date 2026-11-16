@@ -14,6 +14,9 @@ moves the background range).
 * **Quality** (design 7.4): residuals, R², the RMS residual next to the noise of the data, the Abbe criterion (≈ 1 for random
   residuals, towards 0 when they have structure), parameter 1σ from the Jacobian, correlations |ρ| > 0.95, parameters at a bound, and
   components below 3σ of their own area ("not significant"). The fit is unweighted (c/s × time is not known), so no χ² is shown.
+* **BIC** (Bayesian information criterion, Gaussian residuals of unknown variance): BIC = n ln(RSS / n) + k ln n with n points and k
+  free values. "Detect peaks" adds a component only when the BIC goes down (ΔBIC < 0; user's answer of 2026-11-16, replacing the
+  "RMS down by 10 %" rule) and keeps every model it tried, so the user can pick another one.
 """
 
 from __future__ import annotations
@@ -45,13 +48,10 @@ SIGNIFICANCE_SIGMA = 3.0
 SUGGEST_MIN_SIGMA = 5.0
 SUGGEST_MIN_FRACTION = 0.02
 SUGGEST_MAX = 4
-#: "Detect peaks" keeps a new component only when it lowers the RMS residual by this share, and stops at RMS <= this × noise
-DETECT_MIN_GAIN = 0.10
-DETECT_NOISE_STOP = 1.1
 #: start FWHM limits, eV
 START_FWHM_MIN = 0.5
 START_FWHM_MAX = 3.0
-ENGINE_VERSION = "14c-1"
+ENGINE_VERSION = "14c-2"
 
 PARAM_LABELS = {
     "center": "centre", "fwhm": "FWHM", "mix": "% Lorentzian", "area": "area", "splitting": "splitting", "fwhm_ratio": "FWHM ratio",
@@ -309,6 +309,8 @@ class FitResult:
     not_significant: list[str] = field(default_factory=list)
     e: np.ndarray = field(default_factory=lambda: np.zeros(0))
     y: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    #: "Detect peaks": every model it tried (``Candidate``), in the order tried
+    candidates: list[Candidate] = field(default_factory=list)
 
     @property
     def residuals(self) -> np.ndarray:
@@ -320,6 +322,31 @@ class FitResult:
             "ok": self.ok, "message": self.message, "model": self.model.to_dict(), "sigma": self.sigma, "metrics": self.metrics,
             "warnings": self.warnings, "not_significant": self.not_significant,
         }  # fmt: skip
+
+
+@dataclass
+class Candidate:
+    """One model tried by "Detect peaks": ``n`` components, its BIC, ΔBIC against the model with one component less (``None`` for
+    the first), whether the rule kept it, and a note (why it was not kept)."""
+
+    n: int
+    bic: float
+    dbic: float | None
+    kept: bool
+    result: FitResult
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "n": self.n, "bic": self.bic, "dbic": self.dbic, "kept": self.kept, "note": self.note, "result": self.result.to_dict(),
+        }  # fmt: skip
+
+
+def bic(rss: float, n: int, k: int) -> float:
+    """BIC of a least-squares fit with Gaussian residuals of unknown variance: n ln(RSS / n) + k ln n."""
+    if n <= 0 or not rss > 0:
+        return float("nan")
+    return n * math.log(rss / n) + k * math.log(n)
 
 
 def abbe(residuals: np.ndarray) -> float:
@@ -389,6 +416,7 @@ def _quality(fitted: FitModel, free: list[_Free], e: np.ndarray, y: np.ndarray, 
         "abbe": abbe(r),
         "n_points": float(n),
         "n_free": float(p),
+        "bic": bic(rss, n, p),
     }
     sigma: dict[str, float] = {}
     warnings: list[str] = []
@@ -519,27 +547,46 @@ def detect_and_fit(
     mix: float = DEFAULT_MIX,
     limits: FitLimits | None = None,
 ) -> FitResult:
-    """"Detect peaks": add one component at the largest unexplained maximum, fit, and repeat while it helps. A new component is kept
-    only when it is significant (area ≥ 3σ) and lowers the RMS residual by at least ``DETECT_MIN_GAIN``; the loop also stops when
-    the residual is at the noise level (RMS ≤ ``DETECT_NOISE_STOP`` × noise) or after ``max_n`` components."""
+    """"Detect peaks": put one component at the largest unexplained maximum (one that stands out, ``suggest_components``), fit, and
+    repeat. The model with one more component is kept only when its BIC is lower (ΔBIC < 0); the first model that does not lower it
+    ends the search (it stays in ``candidates`` for the user to compare), as do the lack of a further maximum and ``max_n``. When
+    no further maximum stands out, one more component is still placed at the largest residual and fitted, for comparison only: it
+    is never kept (its ΔBIC is shown; the user may pick it)."""
     model = FitModel()
     best: FitResult | None = None
+    candidates: list[Candidate] = []
+    stop = ""
     for _ in range(max_n):
         new = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, limits=limits)
         if not new:
+            stop = "no further peak stands out of the noise"
+            if best is not None:
+                extra = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, force=True, limits=limits)
+                trial = fit_region(e, y, FitModel([*model.components, *extra]), limits=limits) if extra else None
+                if trial is not None and trial.ok:
+                    b = trial.metrics["bic"]
+                    note = "no peak stands out of the noise there (tried for comparison only)"
+                    candidates.append(Candidate(len(trial.model.components), b, b - best.metrics["bic"], False, trial, note))
             break
         trial = fit_region(e, y, FitModel([*model.components, *new]), limits=limits)
         if not trial.ok:
+            stop = trial.message
             break
-        if best is not None and (trial.not_significant or trial.metrics["rms"] > (1.0 - DETECT_MIN_GAIN) * best.metrics["rms"]):
+        b = trial.metrics["bic"]
+        d = None if best is None else b - best.metrics["bic"]
+        kept = d is None or (math.isfinite(d) and d < 0)
+        candidates.append(Candidate(len(trial.model.components), b, d, kept, trial, "" if kept else "does not lower the BIC"))
+        if not kept:
+            stop = f"one more component does not lower the BIC (ΔBIC {d:+.1f})"
             break
         best, model = trial, trial.model
-        if best.metrics["rms"] <= DETECT_NOISE_STOP * best.metrics["noise"]:
-            break
+    else:
+        stop = f"at most {max_n} components"
     if best is None:
         return FitResult(False, "No peak stands out of the noise in the fit range: add a component by hand.", FitModel())
     n = len(best.model.components)
-    best.message = f"Detected and fitted {n} component{'s' if n != 1 else ''}."
+    best.message = f"Detected and fitted {n} component{'s' if n != 1 else ''} (stopped: {stop})."
+    best.candidates = candidates
     return best
 
 
@@ -566,12 +613,14 @@ __all__ = [
     "ENGINE_VERSION",
     "FWHM_MAX_EV",
     "FWHM_MIN_EV",
+    "Candidate",
     "Component",
     "FitError",
     "FitLimits",
     "FitModel",
     "FitResult",
     "abbe",
+    "bic",
     "component_curve",
     "components_table",
     "detect_and_fit",
