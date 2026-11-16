@@ -135,8 +135,13 @@ def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> No
 
     modal = page.locator("#pn-Modal, fast-dialog#pn-Modal").first
     expect(modal).to_be_visible(timeout=10000)
+    # the modal is laid out a moment after it becomes visible (it once had no box on a single read): wait for its height, bounded
+    deadline = time.monotonic() + 10.0
     modal_box = modal.bounding_box()
-    assert modal_box is not None
+    while (modal_box is None or modal_box["height"] < 500) and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+        modal_box = modal.bounding_box()
+    assert modal_box is not None, "Modal has no bounding box after 10 s"
     assert modal_box["height"] >= 500, f"Modal height was {modal_box['height']}, expected >= 500px"
 
 

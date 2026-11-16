@@ -833,7 +833,7 @@ def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: st
             checkboxes.nth(i).uncheck()
             page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
     for i in range(min(2, checkboxes.count())):
-        assert not checkboxes.nth(i).is_checked()
+        expect(checkboxes.nth(i)).not_to_be_checked(timeout=10000)
 
     # 4. Check 2 experiments in Compare
     checkboxes.nth(0).check()
@@ -854,8 +854,9 @@ def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: st
 
     # Now exactly 1 chip remains, checkbox 0 is unchecked, checkbox 1 remains checked
     expect(page.locator(".kabal-compare-chip")).to_have_count(1)
-    assert not checkboxes.nth(0).is_checked(), "Checkbox 0 should be unchecked after chip ✕"
-    assert checkboxes.nth(1).is_checked(), "Checkbox 1 should remain checked"
+    # the Library row re-renders after the chip ✕: wait for the checkbox states (a single read once came before the update)
+    expect(checkboxes.nth(0)).not_to_be_checked(timeout=10000)
+    expect(checkboxes.nth(1)).to_be_checked(timeout=10000)
 
     # 6. Check row 0 again so we have 2 checked
     checkboxes.nth(0).check()
@@ -878,7 +879,7 @@ def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: st
 
     for i in range(min(2, checkboxes.count())):
         expect(checkboxes.nth(i)).to_be_visible()
-        assert checkboxes.nth(i).is_checked(), f"Checkbox {i} should still be checked on returning to Compare"
+        expect(checkboxes.nth(i)).to_be_checked(timeout=10000)  # still checked on returning to Compare
     visual_wait.open_experiments(page)
     expect(page.locator(".kabal-compare-chip")).to_have_count(2)
 
