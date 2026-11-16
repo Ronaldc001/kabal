@@ -426,6 +426,9 @@ Recommendation: **A**, with the parameter map designed so that `lmfit` could be 
   **Atomic % bars** (one group per sample), **Component % bars**, and **Profile overlay** (atomic % vs sputter time of several
   samples). Each sample uses its own stored calibration and fit (like the XRD "active processing" rule).
 * Order of ex-situ states: the reaction-path ordering of XRD (`core/xrd/path.py`) is reused once state / potential are known.
+* **Align spectra** (user's request of 2026-11-16; details in 17.5): in a Region overlay, choose a region and a common peak or
+  point; every spectrum is shifted so that peak lands on one energy. The shift of each spectrum is shown, can be undone, and is
+  kept apart from the calibration.
 
 ### 10.3 Dashboard ☆ and PlotSpec
 
@@ -771,3 +774,32 @@ Built after `docs/ui_style.md` (new section "The XPS card"). From top to bottom:
   * "Edit XPS sample info" over a dimmed page, with the sections Sample, Electrochemical state, Project setting and Files of this sample.
   * State and potential are amber, with the notes and "✓ Confirm values read from the name".
   * In the card behind, the chips show "Discharged", "0.13 V" and "check sign" in amber.
+
+### 17.5 Compare: "Align spectra" (design for step 14f; nothing built)
+
+User's request: "choose a region and a common peak or point; each spectrum is shifted so that peak coincides (shift shown per
+spectrum, reversible), separate from calibration".
+
+* **What it is for.** To compare line shapes (broadening, a shoulder, a new component) when the samples' calibrations leave small
+  offsets. It is a display choice of one comparison, not a correction of the energy scale.
+* **Where.** XPS Compare, Region overlay (and Stacked): an "Align" control beside the normalisation.
+  * Off (default).
+  * "On a peak": a search window in eV, typed or dragged on the plot. Each spectrum's maximum in that window is found with the same
+    smoothed-maximum method as the calibration (`calibration.measure_peak`, parabola-refined).
+  * "On a point": a typed energy. Each spectrum's crossing of a chosen intensity level near that energy (e.g. the half-height of a
+    leading edge) is used.
+* **Target.** One of three:
+  * the first sample's peak (default);
+  * a chosen sample's peak;
+  * a typed energy.
+* **Shift.** ΔE_align(sample) = target − measured position, applied on top of that sample's calibration. Each legend entry and the
+  table under the plot show it (`B21_prist_01 · align +0.12 eV`), with what was measured and how.
+* **A sample with no peak in the window** is left unshifted and marked "no peak in window". It is never moved by a guess.
+* **Reversible.** Switching Align off restores the calibrated spectra. The alignment is stored only in the comparison's PlotSpec
+  (`align = {region line, mode, window or point, target}`), so dashboards and exported figures reproduce it. The sample's stored
+  calibration, its fits and its quantification never use it.
+* **Honesty.** An aligned plot says so on the figure ("Aligned on S 2p 160.0–163.0 eV: shifts per spectrum in the legend"). Binding
+  energies read off an aligned plot are relative positions only. The mixed-reference warning (`mixed_references_warning`) still shows,
+  since alignment does not make the references the same.
+* **Tests (with 14f).** Synthetic spectra with known offsets, aligned to zero residual offset. A spectrum without a peak in the window
+  stays unshifted and is marked. Switching Align off gives back the calibrated traces. The PlotSpec round trip.
