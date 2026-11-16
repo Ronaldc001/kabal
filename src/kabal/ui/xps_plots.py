@@ -10,6 +10,8 @@ from kabal.ui.plot_style import apply_plotly_publication_theme, get_dataset_colo
 X_TITLE_CAL = "Binding energy (eV)"
 X_TITLE_RAW = "Binding energy, as measured (eV)"
 Y_TITLE = "Intensity (counts/s)"
+#: the background line (Phase 14b): dashed, a warm grey-orange apart from the data's blue
+BACKGROUND_COLOR = "#c2410c"
 
 
 def build_region_figure(
@@ -20,18 +22,33 @@ def build_region_figure(
     calibrated: bool = True,
     marker_eV: float | None = None,
     calibration_note: str | None = None,
+    background: np.ndarray | None = None,
+    background_label: str = "Background",
+    subtract: bool = False,
 ) -> go.Figure:
-    """One region. ``shift_eV`` is added to the stored axis when ``calibrated``; ``marker_eV`` (on the axis shown) marks the
+    """One region. ``background`` (on the stored axis order, NaN outside its range; Phase 14b) is drawn as a dashed line, or, with
+    ``subtract``, the data minus the background is drawn instead (inside the range only). ``shift_eV`` is added to the stored axis when ``calibrated``; ``marker_eV`` (on the axis shown) marks the
     reference peak used for the calibration; ``calibration_note`` (e.g. the preset used, with its source) is written in the figure
     so an exported figure carries it."""
     x = np.asarray(be, dtype=float) + (float(shift_eV) if calibrated else 0.0)
+    yy = np.asarray(y, dtype=float)
+    bg = np.asarray(background, dtype=float) if background is not None else None
+    if bg is not None and subtract:
+        yy = yy - bg  # NaN outside the background's range: not drawn
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(
-            x=x, y=np.asarray(y, dtype=float), mode="lines", name=label, line={"color": get_dataset_color(0), "width": 1.5},
-            hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + label + "</extra>",
+            x=x, y=yy, mode="lines", name=label + (" − background" if bg is not None and subtract else ""),
+            line={"color": get_dataset_color(0), "width": 1.5}, hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + label + "</extra>",
         )
     )  # fmt: skip
+    if bg is not None and not subtract and np.isfinite(bg).any():
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=bg, mode="lines", name=background_label, line={"color": BACKGROUND_COLOR, "width": 1.3, "dash": "dash"},
+                hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + background_label + "</extra>",
+            )
+        )  # fmt: skip
     if marker_eV is not None:
         fig.add_vline(x=marker_eV, line={"color": "#64748b", "width": 1, "dash": "dot"})
     apply_plotly_publication_theme(fig)
@@ -44,7 +61,7 @@ def build_region_figure(
         )  # fmt: skip
     lo, hi = float(np.min(x)), float(np.max(x))
     fig.update_xaxes(title_text=X_TITLE_CAL if calibrated else X_TITLE_RAW, range=[hi, lo])  # high binding energy on the left
-    fig.update_yaxes(title_text=Y_TITLE, rangemode="tozero")
+    fig.update_yaxes(title_text=Y_TITLE, rangemode="normal" if (bg is not None and subtract) else "tozero")
     return fig
 
 

@@ -27,10 +27,12 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.xps.background import METHOD_LABELS as BG_LABELS
+from kabal.core.xps.background import BackgroundResult, BackgroundSpec
 from kabal.core.xps.calibration import DEFAULT_C1S_EV, REFERENCE_LABELS, Calibration, CalibrationResult
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V
 from kabal.core.xps.model import STATE_LABELS
-from kabal.core.xps.samples import SampleRegion, chosen_regions, line_groups, region_key
+from kabal.core.xps.samples import SampleRegion, chosen_regions, joint_window_suggested, line_groups, region_key
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.app_style import StyledPlotly
@@ -63,7 +65,9 @@ STEP_HELP = {
     STEPS[3]: "Turn the component areas into fractions, and into atomic % with the sensitivity factors you enter.",
 }
 #: steps not built yet: their help line says when they come
-STEP_COMING = {STEPS[1]: "14b", STEPS[2]: "14c", STEPS[3]: "14d"}
+STEP_COMING = {STEPS[2]: "14c", STEPS[3]: "14d"}
+VIEW_WITH_BG = "Data + background"
+VIEW_SUBTRACTED = "Subtracted"
 
 #: header chips: small pale-navy pills; amber while a value comes from the name and is unconfirmed (``docs/ui_style.md``, Colour)
 HEADER_CHIPS_CSS = f"""
@@ -324,6 +328,30 @@ class XpsSection:
             self.cal_controls, self.cal_popover, margin=(8, 0, 0, 0), sizing_mode="stretch_width",
             styles={"position": "relative", "overflow": "visible"}, css_classes=["kabal-xps-step-calibrate"],
         )  # fmt: skip
+        # ---- step 2: background (Phase 14b): method, range (on the axis shown), an optional split, data + background or subtracted
+        self.bg_method = pn.widgets.RadioButtonGroup(
+            name="Background", options=[BG_LABELS[m] for m in ("shirley", "tougaard", "linear", "none")], value=BG_LABELS["shirley"],
+            button_type="default", margin=0, css_classes=["kabal-xps-bg-method"],
+        )  # fmt: skip
+        self.bg_view = pn.widgets.RadioButtonGroup(
+            name="Show", options=[VIEW_WITH_BG, VIEW_SUBTRACTED], value=VIEW_WITH_BG, button_type="default", margin=(0, 0, 0, 12),
+            css_classes=["kabal-xps-bg-view"],
+        )  # fmt: skip
+        bg_in = {"margin": (8, 8, 0, 0)}
+        self.bg_lo = pn.widgets.TextInput(name="From (eV)", placeholder="window edge", width=120, css_classes=["kabal-xps-bg-lo"], **bg_in)
+        self.bg_hi = pn.widgets.TextInput(name="To (eV)", placeholder="window edge", width=120, css_classes=["kabal-xps-bg-hi"], **bg_in)
+        self.bg_split = pn.widgets.TextInput(
+            name="Split at (eV)", placeholder="one background", width=130, css_classes=["kabal-xps-bg-split"], **bg_in
+        )
+        self.bg_joint_note = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-bg-joint"], sizing_mode="stretch_width")
+        self.bg_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-bg-line"], sizing_mode="stretch_width")
+        self.step_background = pn.Column(
+            pn.Row(self.bg_method, self.bg_view, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
+            pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
+            self.bg_joint_note, self.bg_line,
+            margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-background"],
+        )  # fmt: skip
+        self.last_background: BackgroundResult | None = None
         self.step_panel = pn.Column(self.step_calibrate, margin=0, sizing_mode="stretch_width", styles={"overflow": "visible"})
 
         # ---------------------------------------------------------------------------------------------------------- plot + status
@@ -402,7 +430,10 @@ class XpsSection:
         self.acq_select.param.watch(self._on_acq, "value")
         self.region_select.param.watch(self._on_region, "value")
         self.source_select.param.watch(self._on_source, "value")
-        self.steps.param.watch(lambda _e: self._show_step(), "value")
+        self.steps.param.watch(lambda _e: self._show_step(redraw=True), "value")
+        for w in (self.bg_method, self.bg_lo, self.bg_hi, self.bg_split):
+            w.param.watch(self._on_background_edit, "value")
+        self.bg_view.param.watch(lambda _e: self._safe(self._draw), "value")
         self.axis_toggle.param.watch(lambda _e: self._safe(self._draw), "value")
         self.cal_chip.on_click(lambda _e: self._toggle_popover())
         self.popover_done.on_click(lambda _e: self._close_popover())
@@ -615,7 +646,7 @@ class XpsSection:
 
         self._safe(_do)
 
-    def _show_step(self) -> None:
+    def _show_step(self, redraw: bool = False) -> None:
         step = self.steps.value
         coming = STEP_COMING.get(step)
         self.step_help.object = (
@@ -625,9 +656,14 @@ class XpsSection:
         )
         if step == STEPS[0]:
             self.step_panel.objects = [self.step_calibrate]
+        elif step == STEPS[1]:
+            self.step_panel.objects = [self.step_background]
+            self._close_popover()
         else:
             self.step_panel.objects = []
             self._close_popover()
+        if redraw and self.acquisition is not None:
+            self._safe(self._draw)  # the background shows from step 2 on
 
     def _toggle_popover(self) -> None:
         self.cal_popover.visible = not self.cal_popover.visible
@@ -889,7 +925,21 @@ class XpsSection:
         pe = f" · pass energy {region.pass_energy_eV:g} eV" if region.pass_energy_eV else ""
         src = f" · file {region.source}" if len(self.members) > 1 else ""
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
-        self.plot.object = build_region_figure(be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note)
+        background, bg_label, subtract = None, "Background", False
+        if self.steps.value != STEPS[0]:  # the background shows from step 2 on
+            spec = store.background_spec(acq.acq_id, region.key)
+            bg = store.background_result(acq.acq_id, region.key)
+            self.last_background = bg
+            self._fill_background(spec, region, shift if calibrated else 0.0)
+            self.bg_line.object = (
+                f"<div style='font-size:12.5px; color:{'#5b5e64' if bg.ok else '#b45309'};'>{html.escape(bg.message)}</div>"
+            )
+            if bg.ok and spec.method != "none":
+                background, bg_label = bg.background, f"{spec.label} background"
+                subtract = self.bg_view.value == VIEW_SUBTRACTED
+        self.plot.object = build_region_figure(
+            be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract
+        )
         self.cal_chip.name = calibration_chip_text(cal, self.regions)
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])
         self.cal_source.object = self._source_html(cal)
@@ -900,6 +950,49 @@ class XpsSection:
             f"<div class='kabal-card-footer' style='font-size:12.5px; color:{color};'>{html.escape(result.message)}{axis_note}"
             f"<span style='color:#64748b;'> · applies to {scope}</span></div>"
         )
+
+    def _fill_background(self, spec: BackgroundSpec, region: SampleRegion, shown_shift: float) -> None:
+        """The background widgets of the region shown; energies on the axis shown (stored as measured)."""
+        self._bg_shift = shown_shift
+        self._loading = True
+        try:
+            self.bg_method.value = BG_LABELS.get(spec.method, BG_LABELS["shirley"])
+            for w, v in ((self.bg_lo, spec.lo_eV), (self.bg_hi, spec.hi_eV), (self.bg_split, spec.split_eV)):
+                w.value = ev_text(None if v is None else round(v + shown_shift, 3))
+        finally:
+            self._loading = False
+        if joint_window_suggested(region, self.regions):
+            others = sorted(r.width_eV for r in self.regions if not r.is_survey and r.key != region.key)
+            self.bg_joint_note.object = HELP.format(
+                f"Wide {html.escape(region.line)} window ({region.width_eV:.0f} eV; the other narrow windows {others[len(others) // 2]:.0f} eV): "
+                "it may hold V 2p too. One joint background covers the whole window; type a split energy for two backgrounds."
+            )
+        else:
+            self.bg_joint_note.object = ""
+
+    def _on_background_edit(self, event: Any) -> None:
+        if self._loading:
+            return
+
+        def _do() -> None:
+            store, acq = self.store, self.acquisition
+            if store is None or acq is None or self.current_region is None:
+                return
+            shift = getattr(self, "_bg_shift", 0.0)
+            values = {}
+            for name, w in (("lo_eV", self.bg_lo), ("hi_eV", self.bg_hi), ("split_eV", self.bg_split)):
+                text = str(w.value or "").strip()
+                v = parse_ev(text)
+                if text and v is None:
+                    raise XpsStoreError(f"{w.name}: type a number of eV, or leave it empty.")
+                values[name] = None if v is None else v - shift
+            method = next(m for m, lbl in BG_LABELS.items() if lbl == self.bg_method.value)
+            old = store.background_spec(acq.acq_id, self.current_region)
+            store.set_background(acq.acq_id, self.current_region, replace(old, method=method, **values))
+            self._refresh_record()
+            self._draw()
+
+        self._safe(_do)
 
     def _source_html(self, cal: Calibration) -> str:
         """Where the reference value comes from, under the popover's fields."""

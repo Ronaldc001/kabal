@@ -425,7 +425,9 @@ def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -
     sec = app.experiment_view._xps
     assert list(sec.steps.options) == list(STEPS) and sec.steps.value == STEPS[0]
     assert "corrects charging" in sec.step_help.object and sec.step_panel.objects == [sec.step_calibrate]
-    for step, coming in zip(STEPS[1:], ("14b", "14c", "14d"), strict=True):
+    sec.steps.value = STEPS[1]  # built in 14b (tests/test_xps_background_ui.py)
+    assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.step_background]
+    for step, coming in zip(STEPS[2:], ("14c", "14d"), strict=True):
         sec.steps.value = step
         assert f"Coming in step {coming}" in sec.step_help.object and sec.step_panel.objects == []
     sec.steps.value = STEPS[0]

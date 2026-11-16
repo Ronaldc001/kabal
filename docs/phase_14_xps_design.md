@@ -803,3 +803,77 @@ spectrum, reversible), separate from calibration".
   since alignment does not make the references the same.
 * **Tests (with 14f).** Synthetic spectra with known offsets, aligned to zero residual offset. A spectrum without a peak in the window
   stays unshifted and is marked. Switching Align off gives back the calibrated traces. The PlotSpec round trip.
+
+### 17.6 Step 14b as built: backgrounds
+
+**Core (`core/xps/background.py`, pure).** `BackgroundSpec` holds:
+* the method: Shirley (default), Tougaard, Linear or None;
+* the range `lo_eV` / `hi_eV` on the **as-measured** axis, so a later calibration moves it with the peaks (`None` = the window edge);
+* an optional `split_eV`;
+* the endpoint averaging `avg_eV` (0.3 eV, design section 6);
+* the Tougaard `C` (1643 eV², design section 6).
+
+`compute_background` returns the background on the input order, NaN outside the range, or `ok = False` with a message for the user.
+
+* **Endpoints.** Each level is the mean intensity within 0.3 eV of the endpoint inside the range. That window is one-sided, so for the
+  straight line each level sits at the window's **mean energy**. Placing it at the endpoint itself tilted a test line.
+* **Shirley, solved directly.** On the user's files the textbook fixed-point iteration (B ← I_lo + step · A(E)/A_total) **diverged on
+  12 of the 28 narrow regions**: the normalising area swings through zero and changes sign. The fixed point obeys
+  B′(E) = c·(y − B) with B(lo) = I_lo. For a given c that is a linear trapezoid recurrence. c is the **first** root of
+  B_c(high-BE end) = I_hi, searched from 0 in the sign of the step (a log grid from 1e-4 to 10^2.5 per eV, then Brent's method).
+  * **Agreement.** Where the iteration converged, the two agree (largest difference 0.15 c/s; 2.4 c/s on 120 C 1s, whose step is
+    2406 c/s). 149 O1s has a falling high-BE end; the first-root search in the sign of the step handles it.
+  * **No fit.** Sometimes no root exists, or the only root hugs the data. The second case is a background that leaves less than
+    `SHIRLEY_MIN_AREA_FRACTION` = 20 % of the area above the straight background (**proposal**). Either way the result says:
+    "No Shirley step reaches the high-BE end … narrow the range (move its ends closer to the peaks) or use Linear or Tougaard".
+* **Tougaard.** The universal cross-section B·T/(C + T²)², integrated over the measured grid from the low-BE end. B is fitted so the
+  background meets the high-BE endpoint. It is refused when the high-BE end is not above the low-BE end.
+* **Linear.** The straight line through the two endpoint levels.
+* **Split / joint.** `split_eV` gives two backgrounds, each with its own endpoints. Without it, one background covers the range: the
+  **joint** case. A wide O 1s window gets an explanatory note (`samples.joint_window_suggested`, which compares window widths only:
+  the B21 O1s window is 33 eV against 20 eV for the others). The note: "Wide O 1s window (33 eV; the other narrow windows 20 eV): it may
+  hold V 2p too. One joint background covers the whole window; type a split energy for two backgrounds." The default (one background
+  over the whole window) is already the joint one.
+
+**Storage.** One spec per region key in the entry's `meta.sample.backgrounds`; no schema change.
+* `XpsStore.background_spec` returns the stored spec, or the default Shirley over the whole window.
+* `set_background` validates the method, finite energies and a positive C.
+* `background_result` computes the background on the stored points.
+
+**Card.** Step **② Background** is built; its "coming" note is gone.
+* `[Shirley | Tougaard | Linear | None]`, `[Data + background | Subtracted]`.
+* **From / To / Split at (eV)**: text boxes on the axis shown (calibrated when the toggle says so; stored as measured), empty = the
+  window edge / one background.
+* The joint note, and a muted status line with the result or the reason it failed.
+
+The plot draws the background as a dashed line ("Shirley background") from step ② on, or the data minus the background. Step ①
+shows no background.
+
+**On the user's six `.spe` files (`tests/test_xps_golden_local.py`, computed 2026-11-16), default Shirley over each full window.**
+* **Fits (16 of 28):** 120 C 1s; 149 Li 1s, P 2p, S 2p, C 1s, Ti 2p, O 1s; 151 P 2p, C 1s; 155 P 2p, C 1s, O 1s; 162 P 2p, C 1s,
+  O 1s; 172 C 1s.
+* **No fit, with the message (12):**
+  * 149 Cl 2p;
+  * 151 Li 1s, S 2p, Cl 2p, Ti 2p, O 1s;
+  * 155 Li 1s, S 2p, Cl 2p;
+  * 162 Li 1s, S 2p, Cl 2p.
+
+  In those windows the data keep rising past the peak to the window's high-BE end. For example, 155 S 2p falls to about 595 c/s after
+  the peak, then rises steadily to 1157 c/s at 175 eV. A narrower range fits: 155 S 2p with To = 172, 170, 168 or 166 eV.
+* **Linear** fits all 28.
+* **Tougaard** fits all but 149 O1s, whose high-BE end is lower than its low-BE end.
+* **Joint window:** both B21 O1s windows (155, 162; 507–540 eV) take one joint Shirley background.
+
+**Open for review.**
+* The 20 % degeneracy threshold.
+* Whether the default range should stop short of the window's high-BE end, instead of the user narrowing it, when no Shirley fits.
+* "Shirley + linear slope" (design section 6, later step) would cover the rising windows without narrowing.
+
+**Screenshots at 1280 px (`test-artifacts/`, read in this session).**
+* `xps_card_14b_1280.png`: "② Background" is underlined, with its help sentence and no "coming" note.
+  * `[Shirley | Tougaard | Linear | None]` with Shirley active, beside `[Data + background | Subtracted]`.
+  * The From / To / Split boxes are empty, showing their placeholders "window edge" / "one background".
+  * The muted line reads "Shirley background · 276.00–296.00 eV.".
+  * The synthetic C 1s peak has a dashed red-brown background along its flat base.
+* `xps_card_14b_1280_subtracted.png`: Linear and Subtracted are active, and the line reads "Linear background · 276.00–296.00 eV.".
+  The plot shows the peak minus its background, with the base at 0.

@@ -321,3 +321,45 @@ def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_pa
         assert sorted(with_cl) == ["B21_21V_Ch_01", "B21_prist_01", "B25_035V_Dch_01", "B25_prist_01"]
     finally:
         db.close()
+
+
+#: computed in this session (2026-11-16) with the default Shirley over each FULL narrow window: these fit; on the other 12 the data keep
+#: rising past the peak to the window's high-BE end (155 S 2p: ~595 c/s after the peak, 1157 c/s at 175 eV), no Shirley step reaches
+#: that end, and the result says to narrow the range or use Linear / Tougaard
+SHIRLEY_FITS_FULL_WINDOW = {
+    ("120", "C1s"), ("149", "Li1s"), ("149", "P2p"), ("149", "S2p"), ("149", "C1s"), ("149", "Ti2p"), ("149", "O1s"),
+    ("151", "P2p"), ("151", "C1s"), ("155", "P2p"), ("155", "C1s"), ("155", "O1s"), ("162", "P2p"), ("162", "C1s"), ("162", "O1s"),
+    ("172", "C1s"),
+}  # fmt: skip
+
+
+def test_backgrounds_on_every_narrow_region_of_the_real_files() -> None:
+    """Phase 14b on the user's spectra: where a Shirley step fits the full window, and where it does not, the reason and the way out
+    (a narrower range fits); Tougaard and Linear on every window; the B21 O1s windows (507–540 eV, V 2p and O 1s together) take ONE
+    joint background."""
+    from kabal.core.xps.background import BackgroundSpec, compute_background
+    from kabal.core.xps.lines import region_line
+
+    fits, n_regions = set(), 0
+    for name in sorted(p.name for p in DATA.glob("*.spe")):
+        x = _read(name)
+        number = name.split("_")[2]
+        for r in x.regions:
+            if r.is_survey:
+                continue
+            n_regions += 1
+            be, y = r.binding_energy, r.intensity[0]
+            res = compute_background(BackgroundSpec("shirley"), be, y)
+            if res.ok:
+                fits.add((number, r.name))
+                bg = res.background
+                assert np.nanmax(bg) <= np.max(y) and np.nanmin(bg) >= np.min(y) - 0.05 * np.ptp(y)
+            else:
+                assert "narrow the range" in res.message and "Linear or Tougaard" in res.message, (name, r.name)
+            assert compute_background(BackgroundSpec("linear"), be, y).ok
+            if region_line(r.name, r.atomic_number).label == "O 1s" and "B21" in name and r.n_points == 331:
+                assert res.ok and res.segments == [(pytest.approx(507.0, abs=0.01), pytest.approx(540.0, abs=0.01))]  # one joint background
+    assert n_regions == 28 and fits == SHIRLEY_FITS_FULL_WINDOW
+    # the way out: 155 S 2p takes a Shirley background once the range ends at 172 eV
+    s2p = next(r for r in _read("Ronal_01_155_3_B21_prist_01.spe").regions if r.name == "S2p")
+    assert compute_background(BackgroundSpec("shirley", hi_eV=172.0), s2p.binding_energy, s2p.intensity[0]).ok
