@@ -229,3 +229,56 @@ def test_fits_follow_the_calibration_and_warn_when_uncalibrated(app: KabalApp) -
     assert store.fit_candidates(aid, key) == []  # the models tried were on the old axis
     fs.fit_btn.clicks += 1
     assert store.fit_status(aid, key)[2] is None and store._fit_record(aid, key)["shift_eV"] == pytest.approx(2.8, abs=0.01)
+
+
+def test_chemical_state_names_are_a_project_list_given_to_components(app: KabalApp) -> None:  # noqa: F811
+    import pandas as pd
+
+    from kabal.core.xps.states import StateName
+
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    assert store.list_state_names() == [] and "Chemical states…" in fs.buttons_help.object
+    fs.states_btn.clicks += 1
+    assert fs.state_popover.visible and fs.state_table.value.empty
+    fs.state_add.clicks += 1
+    fs.state_add.clicks += 1
+    fs.state_table.value = pd.DataFrame([["PS4^3-", "my reference"], ["  Li2S ", None], ["", ""]], columns=["Name", "Note"], dtype=object)
+    fs.state_save.clicks += 1
+    assert store.list_state_names() == [StateName("PS4^3-", "my reference"), StateName("Li2S", "")]
+    fs.detect_btn.clicks += 1
+    assert fs.table.editors["Chemical state"] == {"type": "list", "values": ["", "PS4^3-", "Li2S"]}
+    cid = store.fit_model(aid, key).components[0].cid
+    fs.on_table_edit("Chemical state", 0, "PS4^3-")
+    model, result, stale = store.fit_record(aid, key)
+    assert model.components[0].state == "PS4^3-" and not stale  # a label: the fit stays current
+    assert result["model"]["components"][0]["state"] == "PS4^3-" and fs.table.value.iloc[0]["Chemical state"] == "PS4^3-"
+    assert fs.state_select.value == "PS4^3-"
+    fs.state_select.value = "Li2S"  # the details panel gives the same choice
+    assert store.fit_model(aid, key).components[0].state == "Li2S"
+    with pytest.raises(XpsStoreError, match="not in the chemical-state list"):
+        store.set_component_state(aid, key, cid, "Ti–O")
+    with pytest.raises(XpsStoreError, match="'Li2S' \\(1 component\\)"):  # in use: cannot be removed
+        store.save_state_names([StateName("PS4^3-")])
+    with pytest.raises(XpsStoreError, match="twice"):
+        store.save_state_names([StateName("Li2S"), StateName("li2s")])
+    assert store.state_name_usage() == {"Li2S": 1}
+    fs.on_table_edit("Chemical state", 0, "")
+    assert store.fit_model(aid, key).components[0].state is None
+    store.save_state_names([StateName("PS4^3-")])
+    assert [s.name for s in store.list_state_names()] == ["PS4^3-"]
+
+
+def test_state_names_do_not_change_the_fit_digest_and_14c_fits_stay_current() -> None:
+    import hashlib
+    import json
+
+    from kabal.core.xps.fit import Component, FitModel
+
+    m = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0)])
+    named = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0, state="Li2S")])
+    assert m.digest() == named.digest()
+    comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in m.components]
+    legacy = hashlib.sha256(json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()).hexdigest()[:16]
+    assert m.matches_digest(legacy) and not m.matches_digest("0" * 16)

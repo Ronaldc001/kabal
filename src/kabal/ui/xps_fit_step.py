@@ -29,6 +29,7 @@ from kabal.core.xps.fit import (
     validate_model,
 )
 from kabal.core.xps.lineshapes import SHAPE_LABELS
+from kabal.core.xps.states import StateName
 from kabal.storage.xps import XpsStoreError
 from kabal.ui.xps_plots import build_fit_figure
 from kabal.ui.xrd_plots import message_figure
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
 OWN = "— own value —"
+NO_STATE = "— none —"
 
 #: one help sentence per control (user's request of 2026-11-16: usable by a non-expert)
 CONTROL_HELP = {
@@ -47,7 +49,12 @@ CONTROL_HELP = {
     "fit": "Fit: adjusts every free value to the data (least squares). Run it after each change.",
     "clear": "Remove all: deletes every component of this region.",
     "doublets": "Doublet table…: the spin–orbit splitting, area ratio and width rule of each line, for this project.",
-    "table": "Double-click a name, centre, FWHM or % Lorentzian to edit it; click a row for its details. Centre = binding energy (the "
+    "states": "Chemical states…: the names you give components (e.g. Li2S, Ti–O), for this project; quantification and Compare "
+    "follow a species across samples by its name.",
+    "state": "Chemical state: the name of the species this component stands for, from your list (no energy is attached to a name).",
+    "state_list": "One name per row, typed as you want it shown, with an optional note (e.g. the reference you assign it from). A "
+    "name given to components cannot be removed until they get another one.",
+    "table": "Double-click a name, chemical state, centre, FWHM or % Lorentzian to edit it; click a row for its details. Centre = binding energy (the "
     "2p3/2 of a doublet); Area = fitted area of the component (both partners) ± 1σ.",
     "shape": "Shape: GL is the usual XPS line (CasaXPS product form); pseudo-Voigt is the sum form. % Lorentzian sets how wide the "
     "tails are (30 = GL(30)).",
@@ -66,8 +73,9 @@ CONTROL_HELP = {
     "up to the largest ratio. Saved for this project; fits already made keep their own values.",
 }
 
-TABLE_COLUMNS = ["Name", "Centre (eV)", "FWHM (eV)", "% Lorentzian", "Area", "± 1σ", "Doublet", "Status"]
-EDITABLE = {"Name": "name", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lorentzian": "mix"}
+TABLE_COLUMNS = ["Name", "Chemical state", "Centre (eV)", "FWHM (eV)", "% Lorentzian", "Area", "± 1σ", "Doublet", "Status"]
+EDITABLE = {"Name": "name", "Chemical state": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lorentzian": "mix"}
+STATE_COLUMNS = ["Name", "Note"]
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
 
@@ -98,6 +106,7 @@ class FitStep:
         self.stale = False
         self.stale_why: str | None = None
         self.selected: str | None = None
+        self._state_names: list[str] = []
         self._loading = False
 
         btn = {"margin": (0, 8, 0, 0), "button_type": "default"}
@@ -106,14 +115,16 @@ class FitStep:
         self.fit_btn = pn.widgets.Button(name="Fit", css_classes=["kabal-xps-fit-run"], **btn)
         self.clear_btn = pn.widgets.Button(name="Remove all", css_classes=["kabal-xps-fit-clear"], **btn)
         self.doublets_btn = pn.widgets.Button(name="Doublet table…", css_classes=["kabal-xps-fit-doublets"], **btn)
+        self.states_btn = pn.widgets.Button(name="Chemical states…", css_classes=["kabal-xps-fit-states"], **btn)
         self.buttons_help = pn.pane.HTML(
-            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "add", "fit", "clear", "doublets")),
+            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "add", "fit", "clear", "doublets", "states")),
             margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-help"],
         )  # fmt: skip
         self.table = pn.widgets.Tabulator(
             pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
-            editors={c: None for c in TABLE_COLUMNS if c not in EDITABLE}, layout="fit_data_stretch", margin=(8, 0, 0, 0),
+            editors=self._table_editors([]), layout="fit_data_stretch", margin=(8, 0, 0, 0),
             css_classes=["kabal-xps-fit-table"], header_tooltips={
+                "Chemical state": "The species this component stands for (your project's list: Chemical states…)",
                 "Centre (eV)": "Binding energy of the peak (the 2p3/2 of a doublet)", "FWHM (eV)": "Full width at half maximum",
                 "% Lorentzian": "Shape: 0 = Gaussian, 100 = Lorentzian; 30 = GL(30)", "Area": "Fitted area (both partners of a doublet)",
                 "± 1σ": "Standard uncertainty of the area from the fit", "Status": "Fixed or linked values, and significance",
@@ -123,6 +134,9 @@ class FitStep:
 
         # ---- details of the selected component
         self.detail_title = pn.pane.HTML("", margin=(10, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-detail-title"])
+        self.state_select = pn.widgets.Select(
+            name="Chemical state", options=[NO_STATE], width=220, margin=(4, 8, 0, 0), css_classes=["kabal-xps-fit-state"]
+        )
         self.shape = pn.widgets.RadioButtonGroup(
             name="Shape", options={v: k for k, v in SHAPE_LABELS.items()}, value=DEFAULT_SHAPE, margin=(4, 8, 0, 0),
             css_classes=["kabal-xps-fit-shape"],
@@ -141,6 +155,7 @@ class FitStep:
         self.remove_btn = pn.widgets.Button(name="Remove", button_type="light", margin=(4, 0, 0, 0), css_classes=["kabal-xps-fit-remove"])
         self.details = pn.Column(
             self.detail_title,
+            pn.Row(self.state_select, margin=0), _help("state"),
             pn.Row(self.shape, margin=0), _help("shape"),
             pn.Row(pn.pane.HTML("<b style='font-size:12.5px;'>Keep fixed:</b>", margin=(10, 8, 0, 0)), self.fix_center, self.fix_fwhm,
                    self.fix_mix, self.fix_area, margin=0, styles={"flex-wrap": "wrap"}),
@@ -203,9 +218,27 @@ class FitStep:
                     "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)", "max-height": "none"},
         )  # fmt: skip
 
+        # ---- the chemical-state names (project setting)
+        self.state_table = pn.widgets.Tabulator(
+            pd.DataFrame(columns=STATE_COLUMNS), show_index=False, sizing_mode="stretch_width", theme="simple", layout="fit_columns",
+            css_classes=["kabal-xps-state-table"],
+            header_tooltips={"Name": "As you want it shown (e.g. PS4^3-, Li2S, Ti–O)", "Note": "Optional: where the assignment comes from"},
+        )  # fmt: skip
+        self.state_add = pn.widgets.Button(name="+ Name", button_type="light", margin=(6, 8, 0, 0), css_classes=["kabal-xps-state-add"])
+        self.state_save = pn.widgets.Button(name="Save", button_type="primary", margin=(6, 8, 0, 0), css_classes=["kabal-xps-state-save"])
+        self.state_close = pn.widgets.Button(name="Close", button_type="light", margin=(6, 0, 0, 0))
+        self.state_popover = pn.Column(
+            pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f;'>Chemical states (this project)</div>", margin=0),
+            self.state_table, _help("state_list"), pn.Row(self.state_add, self.state_save, self.state_close, margin=0),
+            visible=False, sizing_mode="stretch_width", margin=(8, 0, 0, 0), css_classes=["kabal-xps-state-popover"],
+            styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "8px", "padding": "10px",
+                    "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)"},
+        )  # fmt: skip
+
         self.panel = pn.Column(
-            pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, margin=0, styles={"flex-wrap": "wrap"}),
-            self.buttons_help, self.doublet_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
+            pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=0,
+                   styles={"flex-wrap": "wrap"}),
+            self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -218,6 +251,11 @@ class FitStep:
         self.doublet_save.on_click(lambda _e: self.s._safe(self.save_doublet_table))
         self.doublet_reset.on_click(lambda _e: self.s._safe(self.reset_doublet_table))
         self.doublet_add.on_click(lambda _e: self.s._safe(self._add_doublet_row))
+        self.states_btn.on_click(lambda _e: self.s._safe(self.toggle_state_table))
+        self.state_add.on_click(lambda _e: self.s._safe(self._add_state_row))
+        self.state_save.on_click(lambda _e: self.s._safe(self.save_state_table))
+        self.state_close.on_click(lambda _e: setattr(self.state_popover, "visible", False))
+        self.state_select.param.watch(lambda _e: self.s._safe(self._on_state_select), "value")
         self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
         for w in (self.fwhm_min, self.fwhm_max):
             w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
@@ -311,6 +349,12 @@ class FitStep:
             return
         comp = model.components[row]
         field_name = EDITABLE[column]
+        if field_name == "state":
+            text = str(value or "").strip()
+            store.set_component_state(aid, key, comp.cid, None if text in ("", NO_STATE) else text)
+            self.selected = comp.cid
+            self.s._draw()
+            return
         if field_name == "name":
             text = str(value or "").strip()
             if not text:
@@ -394,6 +438,53 @@ class FitStep:
         if why:
             raise XpsStoreError(why)
         store.set_fit_model(aid, key, model)
+        self.s._draw()
+
+    def _on_state_select(self) -> None:
+        if self._loading or self.selected is None:
+            return
+        store, aid, key = self._ctx
+        v = self.state_select.value
+        store.set_component_state(aid, key, self.selected, None if v == NO_STATE else v)
+        self.s._draw()
+
+    @staticmethod
+    def _table_editors(names: list[str]) -> dict[str, Any]:
+        eds: dict[str, Any] = {c: None for c in TABLE_COLUMNS if c not in EDITABLE}
+        eds["Chemical state"] = {"type": "list", "values": ["", *names]}
+        return eds
+
+    # ------------------------------------------------------------------------------------------------------------ state names
+
+    def toggle_state_table(self) -> None:
+        if self.state_popover.visible:
+            self.state_popover.visible = False
+            return
+        store, _aid, _key = self._ctx
+        self._fill_state_table(store.list_state_names())
+        self.state_popover.visible = True
+
+    def _fill_state_table(self, rows: list[StateName]) -> None:
+        self.state_table.value = pd.DataFrame([[r.name, r.note] for r in rows], columns=STATE_COLUMNS, dtype=object)
+
+    def _add_state_row(self) -> None:
+        extra = pd.DataFrame([["", ""]], columns=STATE_COLUMNS, dtype=object)
+        self.state_table.value = pd.concat([self.state_table.value, extra], ignore_index=True)
+
+    def table_states(self) -> list[StateName]:
+        """The rows of the names editor (a row with an empty name is dropped)."""
+        out = []
+        for _, r in self.state_table.value.iterrows():
+            name = " ".join(str(r["Name"] if r["Name"] is not None else "").split())
+            if name and name.lower() != "nan":
+                note = r["Note"]
+                out.append(StateName(name, "" if note is None or str(note).lower() == "nan" else str(note)))
+        return out
+
+    def save_state_table(self) -> None:
+        store, _aid, _key = self._ctx
+        self._fill_state_table(store.save_state_names(self.table_states()))
+        self.s._notify("success", "Chemical-state names saved for this project.")
         self.s._draw()
 
     def _on_limits_edit(self) -> None:
@@ -523,6 +614,8 @@ class FitStep:
         self.model, self.result, self.stale_why = store.fit_status(aid, key)
         self.stale = self.stale_why is not None
         self._fill_limits(store.fit_limits())
+        self._state_names = [s.name for s in store.list_state_names()]
+        self.table.editors = self._table_editors(self._state_names)
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
@@ -562,7 +655,7 @@ class FitStep:
                 else "—"
             )
             rows.append([
-                c.name, round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
+                c.name, c.state or "", round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
                 "—" if s_area is None else f"{s_area:.0f}", dbl, ", ".join(status) or "free",
             ])  # fmt: skip
         self._loading = True
@@ -588,6 +681,11 @@ class FitStep:
                 f"<div style='font-size:13px; font-weight:700; color:#1f3a5f;'>{html.escape(comp.name)}"
                 f"<span style='font-weight:400; color:#5b5e64;'> · details</span></div>"
             )
+            names = list(self._state_names)
+            if comp.state and comp.state not in names:
+                names.append(comp.state)
+            self.state_select.options = [NO_STATE, *names]
+            self.state_select.value = comp.state or NO_STATE
             self.shape.value = comp.shape
             self.fix_center.value, self.fix_fwhm.value = comp.fix_center, comp.fix_fwhm
             self.fix_mix.value, self.fix_area.value = comp.fix_mix, comp.fix_area

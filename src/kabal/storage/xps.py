@@ -41,6 +41,7 @@ from kabal.core.xps.samples import (
     region_key,
     split_region_key,
 )
+from kabal.core.xps.states import StateName, clean_state_name, validate_state_names
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -557,7 +558,7 @@ class XpsStore:
         result = rec.get("result") if isinstance(rec.get("result"), dict) else None
         why = None
         if result is not None:
-            why = "the components changed" if rec.get("model_digest") != model.digest() else self._context_change(entry_id, key, rec)
+            why = "the components changed" if not model.matches_digest(rec.get("model_digest")) else self._context_change(entry_id, key, rec)
         return model, result, why
 
     def fit_candidates(self, entry_id: str, key: str) -> list[dict[str, Any]]:
@@ -683,6 +684,72 @@ class XpsStore:
                 "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_fit_limits', ?)", [json.dumps(limits.to_dict())]
             )
         return limits
+
+    # ---- chemical-state names (project list the user types; user's answer of 2026-11-16)
+
+    def list_state_names(self) -> list[StateName]:
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_state_names'").fetchone()
+        if not row or not row[0]:
+            return []
+        try:
+            raw = json.loads(row[0])
+        except ValueError:
+            logger.warning("Unreadable XPS chemical-state names in the project; the list is shown empty.")
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [s for s in (StateName.from_dict(d) for d in raw) if s is not None]
+
+    def state_name_usage(self) -> dict[str, int]:
+        """``{name: number of fit components of any sample that carry it}``."""
+        out: dict[str, int] = {}
+        for entry in self.list_acquisitions():
+            for rec in (entry.sample_settings.get("fits") or {}).values():
+                if not isinstance(rec, dict):
+                    continue
+                for c in FitModel.from_dict(rec.get("model")).components:
+                    if c.state:
+                        out[c.state] = out.get(c.state, 0) + 1
+        return out
+
+    def save_state_names(self, rows: list[StateName]) -> list[StateName]:
+        """Store the list (validated). A name that components still carry cannot be removed or renamed: they would lose it."""
+        clean = [StateName(clean_state_name(r.name), " ".join((r.note or "").split())) for r in rows]
+        why = validate_state_names(clean)
+        if why:
+            raise XpsStoreError(why)
+        kept = {r.name for r in clean}
+        lost = {n: k for n, k in self.state_name_usage().items() if n not in kept}
+        if lost:
+            names = ", ".join(f"'{n}' ({k} component{'s' if k != 1 else ''})" for n, k in sorted(lost.items()))
+            raise XpsStoreError(f"Still given to fit components: {names}. Give them another name first, then remove it.")
+        with self.catalog.lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_state_names', ?)", [json.dumps([r.to_dict() for r in clean])]
+            )
+        return clean
+
+    def set_component_state(self, entry_id: str, key: str, cid: str, state: str | None) -> XpsAcquisition:
+        """Give a component (single peak or doublet) a chemical-state name of the project's list, or none. A label only: the fit
+        stays current."""
+        name = clean_state_name(state) or None
+        if name is not None and name not in {s.name for s in self.list_state_names()}:
+            raise XpsStoreError(f"'{name}' is not in the chemical-state list: add it there first (Chemical states…).")
+        rec = dict(self._fit_record(entry_id, key))
+        model = FitModel.from_dict(rec.get("model"))
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        comp.state = name
+        rec["model"] = model.to_dict()
+        if isinstance(rec.get("result"), dict):  # the stored result carries the label too (same components)
+            res_model = FitModel.from_dict(rec["result"].get("model"))
+            for c in res_model.components:
+                if c.cid == cid:
+                    c.state = name
+            rec["result"] = {**rec["result"], "model": res_model.to_dict()}
+        return self._write_fit(entry_id, key, rec)
 
     # ---- the doublet table (project setting, like the calibration presets; design 7.2)
 

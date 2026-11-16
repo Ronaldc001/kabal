@@ -121,6 +121,8 @@ class Component:
     ratio: float = 0.5
     fwhm_ratio: float = 1.0
     fwhm_ratio_max: float = 1.0
+    #: the project's chemical-state name given to this component (``core/xps/states.py``); a label, not part of the fit
+    state: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -185,7 +187,17 @@ class FitModel:
         return f"c{k}"
 
     def digest(self) -> str:
-        return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True).encode()).hexdigest()[:16]
+        """Fingerprint of what the fit depends on (the chemical-state names are labels and do not count)."""
+        comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in self.components]
+        return hashlib.sha256(json.dumps({"components": comps}, sort_keys=True).encode()).hexdigest()[:16]
+
+    def matches_digest(self, stored: object) -> bool:
+        """``stored`` is this model's digest, or the digest a 14c-1 fit stored for the same components (before the names)."""
+        if stored == self.digest():
+            return True
+        comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in self.components]
+        legacy = json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()
+        return stored == hashlib.sha256(legacy).hexdigest()[:16]
 
 
 # --------------------------------------------------------------------------------------------------------------- evaluation
