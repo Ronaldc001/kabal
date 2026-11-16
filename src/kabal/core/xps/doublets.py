@@ -1,7 +1,7 @@
 """Spin-orbit doublet defaults (design section 7.2): splitting, area ratio and FWHM policy per line.
 
 The values are the ones of the design table (section 7.2), each from the user's brief; nothing here is typed from memory. They are
-the factory defaults of the project's editable table (``xps_line_defaults``, schema v19): a project may change them once for all its
+the factory defaults of the project's editable table (``app_meta`` key ``xps_line_defaults``, like the calibration presets): a project may change them once for all its
 fits. ``splitting_min`` / ``splitting_max`` = ``None`` means the splitting is fixed; otherwise it is fitted inside those bounds
 (V 2p and Ti 2p, design section 7.2). ``ratio`` = area of the high-BE partner / area of the low-BE one (2p1/2 : 2p3/2 = 1 : 2).
 ``fwhm_policy`` "separate" lets the high-BE partner be broader (Coster–Kronig broadening of Ti 2p1/2 and V 2p1/2), up to

@@ -906,6 +906,89 @@ shows no background.
 * A spec stored by the first 14b build keeps its method and range; its `avg_eV` is ignored and the default 5 points are used.
 * **Detach file** (answer 3). Edit info → "Files of this sample" has a file selector, "Detach file…", and a confirmation that says
   what happens: the file leaves with its regions and becomes an uncalibrated sample entry of its own. To group it again, delete
-  that entry and import the file again. The old entry forgets that file's region choices and backgrounds (and later fits). A
-  calibration reference on one of the file's regions falls back to the first region of its line. The row is hidden when the sample
-  has one file.
+  that entry and import the file again. The old entry forgets that file's region choices and backgrounds (and later fits). An
+  internal-peak or preset calibration whose region was in that file loses its region, and the card asks for one again (amber); a C 1s
+  calibration simply uses the first C 1s left. The row is hidden when the sample has one file.
+
+### 17.8 Step 14c as built: peak fitting
+
+**Core (pure).**
+* `core/xps/lineshapes.py`: GL(m) in the CasaXPS product form (height 1; F is exactly the FWHM at m = 0 and 100, close to it between,
+  as in CasaXPS). Its area per unit height and width is integrated numerically and cached. Pseudo-Voigt (η = m/100) is the XRD
+  function. A component is `area × shape / shape area`, so the area itself is the fitted parameter.
+* `core/xps/doublets.py`: the doublet defaults of design 7.2.
+  * S 2p 1.18, P 2p 0.86 and Cl 2p 1.6 eV are fixed, with a shared FWHM.
+  * V 2p is fitted in 7.3–7.6 eV (start 7.45) and Ti 2p in 5.7–6.1 eV (start 5.9). Both have a "separate" FWHM: the 2p1/2 may be up
+    to 2× broader (the factor 2 is a **proposal**).
+  * The area ratio is 0.5 (2 : 1) for every line.
+  * The source of every row is "user brief (design 7.2)", and nothing was typed from memory. The middle values used as starts for
+    V 2p and Ti 2p are the middles of your ranges.
+  * **Editable project table.** It is stored in `app_meta` (`xps_line_defaults`), like the calibration presets, so it needs no
+    schema change; the `xps_line_defaults` table of design section 11 is not created. Fits already made keep their own values.
+* `core/xps/fit.py`, an own layer on `scipy.optimize.least_squares` (trf, bounds, `x_scale="jac"`; no new dependency):
+  * **Component.** Centre, FWHM, % Lorentzian (fixed at 30 by default: GL(30)) and area. Each is free, fixed or **linked**: centre =
+    another centre + offset; FWHM = another FWHM; area = another area × ratio. Links point at a component whose own value is not
+    linked (no chains, and the message says so).
+  * **Doublet.** The 2p1/2 sits at centre + splitting, with area × ratio and FWHM × `fwhm_ratio`. The splitting is fixed, or fitted
+    inside its bounds; `fwhm_ratio` is 1, or fitted in [1, max] (the broader Ti 2p1/2).
+  * **Bounds.** Centres stay inside the fit range, FWHM 0.2–6 eV (**proposal**), areas ≥ 0.
+  * **Quality.** R²; the RMS residual next to the noise of the data (the robust second-difference σ of 14b); the Abbe criterion;
+    the number of free values and points; 1σ from (JᵀJ)⁻¹·RSS/(n − p); correlations |ρ| > 0.95; values at a bound ("went to 0" for
+    an area); components below 3σ of their own area marked "not significant". The fit is unweighted (counts per point unknown), so
+    no χ² is shown.
+  * **Detect peaks** (`detect_and_fit`) is a loop: one component at the largest unexplained maximum of the 5-point smoothed
+    residual, then a fit. A new component is kept only if it is significant and lowers the RMS by ≥ 10 %. The loop stops at RMS ≤
+    1.1 × noise, or after 4 components. A maximum counts above 5 σ and 2 % of the highest point. These values are **proposals**.
+    The start FWHM is twice the low-BE half width (the high-BE side may hold the partner), clipped to 0.5–3 eV.
+  * **Add component** (`suggest_components(force=True)`) places one component at the largest unexplained maximum, even below those
+    thresholds.
+* **The fitted data.** The data minus the background of step ② inside its range, on the **as-measured** axis. A calibration moves
+  the components with the data. With background "None" the whole window is fitted on the raw data. A failed background means no
+  fit: "No background to fit on: … (step ② Background)".
+
+**Storage.** `meta.sample.fits[region key]` holds the model, the last result (values, 1σ, metrics, warnings), the model digest and
+the background spec it was fitted on. A result whose model or background changed since is **stale**: drawn with a dashed envelope,
+titled "not fitted since the last change", and the line says "press Fit". There is no schema change. `XpsStore`: `fit_model`,
+`fit_record`, `set_fit_model`, `clear_fit`, `subtracted`, `run_fit`, `detect_fit`, `list_line_defaults` / `save_line_defaults`
+(validated) / `reset_line_defaults`, `region_doublet`. Detaching a file drops the fits of its regions.
+
+**Card, step ③ Fit (`ui/xps_fit_step.py`).**
+* Buttons: **Detect peaks** (primary) · **+ Add component** · **Fit** · **Remove all** · **Doublet table…**, each with one help
+  sentence under the row.
+* The components table: Name, Centre, FWHM and % Lorentzian are edited with a double-click; Area and ± 1σ (both partners of a
+  doublet), Doublet ("Δ 1.18 eV · 2:1 · FWHM ×1.27") and Status (fixed / linked / not significant) are read-only. Centres are typed
+  on the axis shown and stored as measured.
+* Details of the selected row, each with its help sentence: shape (GL / pseudo-Voigt), "Keep fixed" (centre, FWHM, % Lorentzian,
+  area), "Centre follows" + offset, "FWHM equals", "Area follows" × ratio, Doublet (on / off from the table, with its splitting rule),
+  Remove. Linking sets the offset or ratio from the current values; both stay editable.
+* The quality line, then the warnings (amber), then the background the fit stands on.
+* The plot (470 px in this step) shows the subtracted data as points, the components filled and light, the envelope dark, and the
+  residuals in a strip under it on the same axis.
+* The doublet table popover: an editable table (Line, Splitting, Min, Max, Area ratio, FWHM shared / separate, Max × (largest FWHM ratio),
+  Source; the headers explain themselves in tooltips; empty cells stay empty, never NaN), with "+ Line", "Save", "Factory values"
+  and "Close".
+
+**On the user's files** (`test_xps_golden_local.py::test_fits_of_the_real_s2p_and_ti2p`, default Shirley on the automatic range,
+then Detect peaks; computed in this session, positions as measured).
+
+| region | components | largest component | R² | RMS / noise (c/s) | Abbe |
+|---|---|---|---|---|---|
+| 149 S 2p | 3 doublets | 161.254 eV | 0.9996 | 44.4 / 32.6 | 0.80 |
+| 151 S 2p | 2 doublets | 158.527 eV | 0.9993 | 21.5 / 15.6 | 0.52 |
+| 155 S 2p | 3 doublets | 160.012 eV | 0.9998 | 21.2 / 15.1 | 0.90 |
+| 162 S 2p | 3 doublets | 159.611 eV | 0.9997 | 25.4 / 18.8 | 0.61 |
+| 149 Ti 2p | 2 doublets: 456.104 and 456.560 eV; splittings 6.078 / 5.745 eV; 2p1/2 FWHM ×1.27 / ×1.82 | — | 0.9985 | 36.8 / 21.6 | 0.51 |
+| 151 Ti 2p | 1 doublet at 452.860 eV, FWHM at its 6 eV bound | — | 0.358 | 34.6 / 19.4 | 0.33 |
+
+* **One Ti 2p doublet on 149** (a single component started at the maximum): splitting **5.947 eV**, FWHM **1.94 / 2.79 eV**, R² 0.974,
+  Abbe 0.06 (structure left). This agrees with the independent check of section 1.6 (5.953 eV, 1.90 / 2.71 eV, another background
+  and range). Detect peaks prefers two overlapping doublets there: their areas correlate (ρ = −0.97) and the card says so.
+  Whether 149 holds two Ti species is for you to judge.
+* **151 Ti 2p** is weak: its smoothed maximum is 2270 c/s and the lowest smoothed point on its low-BE side 2085 c/s, against a noise of
+  19 c/s. The detected doublet runs to its FWHM bound, and the warnings say so. It is not a usable fit without your input.
+
+**Open for review.**
+* The proposals: FWHM 0.2–6 eV; the 2p1/2 up to 2× broader; the Detect thresholds (5 σ, 2 %, 10 % gain, 1.1 × noise, 4
+  components).
+* Whether Detect peaks should stop at one doublet per expected species when the residual structure is weak (149 Ti 2p).
+* Templates and linking across spectra (design 7.3) come with depth profiles (14e).

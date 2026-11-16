@@ -65,6 +65,97 @@ def build_region_figure(
     return fig
 
 
+ENVELOPE_COLOR = "#1f2937"
+RESIDUAL_COLOR = "#64748b"
+#: component fills: the dataset palette, light (the envelope and data stay dark)
+FILL_ALPHA = 0.28
+
+
+def _rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def build_fit_figure(
+    e: np.ndarray,
+    y: np.ndarray,
+    components: list[tuple[str, np.ndarray]],
+    envelope: np.ndarray | None,
+    label: str,
+    shift_eV: float = 0.0,
+    calibrated: bool = True,
+    note: str | None = None,
+    stale: bool = False,
+) -> go.Figure:
+    """Step ③ Fit: the background-subtracted data (points), each component (filled), the envelope (sum) and, under it, the residuals
+    (data − envelope) on the same energy axis. ``e`` = as-measured binding energies of the fit range; ``components`` = ``(name, curve
+    on e)``. ``stale``: the curves are the current start / edited values, not a fit result (the title says so)."""
+    from plotly.subplots import make_subplots
+
+    x = np.asarray(e, dtype=float) + (float(shift_eV) if calibrated else 0.0)
+    yy = np.asarray(y, dtype=float)
+    has_fit = envelope is not None and len(components) > 0
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.76, 0.24], vertical_spacing=0.04) if has_fit else go.Figure()
+    kw = {"row": 1, "col": 1} if has_fit else {}
+    fig.add_trace(
+        go.Scatter(
+            x=x, y=yy, mode="markers", name="Data − background", marker={"color": "#334155", "size": 3.5},
+            hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>data − background</extra>",
+        ),
+        **kw,
+    )  # fmt: skip
+    for i, (name, curve) in enumerate(components):
+        color = get_dataset_color(i + 1)
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=np.asarray(curve, dtype=float), mode="lines", name=name, fill="tozeroy", fillcolor=_rgba(color, FILL_ALPHA),
+                line={"color": color, "width": 1.2}, hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + name + "</extra>",
+            ),
+            **kw,
+        )  # fmt: skip
+    if has_fit:
+        env = np.asarray(envelope, dtype=float)
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=env, mode="lines", name="Envelope", line={"color": ENVELOPE_COLOR, "width": 1.8, "dash": "dash" if stale else "solid"},
+                hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>envelope</extra>",
+            ),
+            row=1, col=1,
+        )  # fmt: skip
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=yy - env, mode="lines", name="Residual", line={"color": RESIDUAL_COLOR, "width": 1.0},
+                hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>residual</extra>",
+            ),
+            row=2, col=1,
+        )  # fmt: skip
+        fig.add_hline(y=0.0, line={"color": "#94a3b8", "width": 1, "dash": "dot"}, row=2, col=1)
+    apply_plotly_publication_theme(fig)
+    title = label + (" · not fitted since the last change" if (has_fit and stale) else "")
+    top = 50 if note else 30
+    fig.update_layout(
+        showlegend=True, legend={"orientation": "h", "x": 0, "y": -0.2, "yanchor": "top", "font": {"size": 11}},
+        margin={"l": 70, "r": 20, "t": top, "b": 115}, title={"text": title, "font": {"size": 13}, "x": 0.02, "y": 0.98, "yanchor": "top"},
+    )  # fmt: skip
+    if note:
+        fig.add_annotation(
+            text="Calibration: " + note, xref="paper", yref="paper", x=1, y=1.0, xanchor="right", yanchor="bottom", showarrow=False,
+            font={"size": 10, "color": "#475569"}, align="right",
+        )  # fmt: skip
+    lo, hi = (float(np.min(x)), float(np.max(x))) if x.size else (0.0, 1.0)
+    x_title = X_TITLE_CAL if calibrated else X_TITLE_RAW
+    if has_fit:
+        fig.update_xaxes(range=[hi, lo], row=1, col=1)
+        fig.update_xaxes(title_text=x_title, range=[hi, lo], row=2, col=1)
+        fig.update_yaxes(title_text=Y_TITLE, row=1, col=1)
+        fig.update_yaxes(title_text="Residual", row=2, col=1)
+    else:
+        fig.update_xaxes(title_text=x_title, range=[hi, lo])
+        fig.update_yaxes(title_text=Y_TITLE)
+    return fig
+
+
 def build_profile_region_figure(
     be: np.ndarray,
     cycles_y: np.ndarray,
@@ -103,4 +194,4 @@ def build_profile_region_figure(
     return fig
 
 
-__all__ = ["X_TITLE_CAL", "X_TITLE_RAW", "Y_TITLE", "build_profile_region_figure", "build_region_figure"]
+__all__ = ["X_TITLE_CAL", "X_TITLE_RAW", "Y_TITLE", "build_fit_figure", "build_profile_region_figure", "build_region_figure"]

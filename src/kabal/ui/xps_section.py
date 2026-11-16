@@ -38,6 +38,7 @@ from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.drawer import Drawer
 from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED
+from kabal.ui.xps_fit_step import FitStep
 from kabal.ui.xps_plots import build_region_figure
 from kabal.ui.xrd_plots import message_figure
 from kabal.ui.xrd_widgets import HIDE_FIELD_LABEL_CSS
@@ -45,6 +46,8 @@ from kabal.ui.xrd_widgets import HIDE_FIELD_LABEL_CSS
 logger = logging.getLogger(__name__)
 
 PLOT_HEIGHT = 340
+#: step ③ draws the residuals under the fit and a legend of the components: a taller plot
+FIT_PLOT_HEIGHT = 470
 DELETE_WORD = "yes"
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
@@ -65,7 +68,7 @@ STEP_HELP = {
     STEPS[3]: "Turn the component areas into fractions, and into atomic % with the sensitivity factors you enter.",
 }
 #: steps not built yet: their help line says when they come
-STEP_COMING = {STEPS[2]: "14c", STEPS[3]: "14d"}
+STEP_COMING = {STEPS[3]: "14d"}
 VIEW_WITH_BG = "Data + background"
 VIEW_SUBTRACTED = "Subtracted"
 
@@ -362,6 +365,9 @@ class XpsSection:
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-background"],
         )  # fmt: skip
         self.last_background: BackgroundResult | None = None
+        # ---- step 3: fit (Phase 14c), its own module
+        self._fit_shift = 0.0
+        self.fit_step = FitStep(self)
         self.step_panel = pn.Column(self.step_calibrate, margin=0, sizing_mode="stretch_width", styles={"overflow": "visible"})
 
         # ---------------------------------------------------------------------------------------------------------- plot + status
@@ -729,9 +735,13 @@ class XpsSection:
         elif step == STEPS[1]:
             self.step_panel.objects = [self.step_background]
             self._close_popover()
+        elif step == STEPS[2]:
+            self.step_panel.objects = [self.fit_step.panel]
+            self._close_popover()
         else:
             self.step_panel.objects = []
             self._close_popover()
+        self.plot_box.height = FIT_PLOT_HEIGHT if step == STEPS[2] else PLOT_HEIGHT
         if redraw and self.acquisition is not None:
             self._safe(self._draw)  # the background shows from step 2 on
 
@@ -996,7 +1006,10 @@ class XpsSection:
         src = f" · file {region.source}" if len(self.members) > 1 else ""
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
         background, bg_label, subtract = None, "Background", False
-        if self.steps.value != STEPS[0]:  # the background shows from step 2 on
+        if self.steps.value == STEPS[2]:  # step 3: the fit on the data minus the background
+            title = f"{region.line} · {acq.name}{src}{pe}"
+            self.plot.object = self.fit_step.figure(title, shift, calibrated, note)
+        elif self.steps.value != STEPS[0]:  # the background shows from step 2 on
             spec = store.background_spec(acq.acq_id, region.key)
             bg = store.background_result(acq.acq_id, region.key)
             self.last_background = bg
@@ -1007,9 +1020,10 @@ class XpsSection:
             if bg.ok and spec.method != "none":
                 background, bg_label = bg.background, f"{spec.label} background"
                 subtract = self.bg_view.value == VIEW_SUBTRACTED
-        self.plot.object = build_region_figure(
-            be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract
-        )
+        if self.steps.value != STEPS[2]:
+            self.plot.object = build_region_figure(
+                be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract
+            )
         self.cal_chip.name = calibration_chip_text(cal, self.regions)
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])
         self.cal_source.object = self._source_html(cal)

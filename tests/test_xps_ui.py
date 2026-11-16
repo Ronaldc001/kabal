@@ -427,9 +427,10 @@ def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -
     assert "corrects charging" in sec.step_help.object and sec.step_panel.objects == [sec.step_calibrate]
     sec.steps.value = STEPS[1]  # built in 14b (tests/test_xps_background_ui.py)
     assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.step_background]
-    for step, coming in zip(STEPS[2:], ("14c", "14d"), strict=True):
-        sec.steps.value = step
-        assert f"Coming in step {coming}" in sec.step_help.object and sec.step_panel.objects == []
+    sec.steps.value = STEPS[2]  # built in 14c (tests/test_xps_fit_ui.py)
+    assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.fit_step.panel]
+    sec.steps.value = STEPS[3]
+    assert "Coming in step 14d" in sec.step_help.object and sec.step_panel.objects == []
     sec.steps.value = STEPS[0]
     assert sec.cal_chip.name == "Calibration: none (as measured) ✎" and not sec.cal_popover.visible
     sec.cal_chip.clicks += 1

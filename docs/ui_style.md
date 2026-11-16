@@ -120,6 +120,12 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   flow (nothing under it moves). It ends with "Done" (outline). Panel layouts cap their height at 100 % of the parent: a popover sets
   `max-height: none`.
 * A number the user may leave empty is a **text box with a placeholder** (never a number box, which shows `NaN` for no value).
+  When the empty value is computed (the automatic background range), the placeholder shows it: "auto · 155.00".
+* **A guided step for a non-expert** (③ Fit, Phase 14c): one primary action that does the usual thing ("Detect peaks"), the other
+  actions as outline buttons beside it, and **one help sentence per control** (muted 12 px, "Control: what it does"). The rarer
+  choices live in a details block for the selected row, never in the main table. Warnings are amber lines under the quality line.
+* **Editable tables**: double-click to edit; the read-only columns explain themselves in a header tooltip. A project-wide table
+  (the doublet table) opens in a popover with Save / Factory values / Close.
 
 ## Empty states (round 2)
 

@@ -1,0 +1,555 @@
+"""Step ③ Fit of the XPS card (Phase 14c; design section 7, ``docs/ui_style.md`` "The XPS card").
+
+For a non-expert: **Detect peaks** places and fits components on the background-subtracted data; **+ Add component** adds one where
+the current components leave the most unexplained; **Fit** refits after a change. The components table is edited in place
+(double-click); the selected component's details hold the rarer choices (shape, fixed values, links, doublet). Every control has one
+help sentence. The doublet table (splitting, area ratio, FWHM rule per line) is a project setting edited in a small popover.
+
+Energies are shown on the axis the card shows (calibrated or as measured) and stored as measured, like the background range.
+"""
+
+from __future__ import annotations
+
+import html
+import math
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import pandas as pd
+import panel as pn
+
+from kabal.core.xps.doublets import FWHM_POLICIES, DoubletDefault
+from kabal.core.xps.fit import (
+    DEFAULT_SHAPE,
+    FitModel,
+    component_curve,
+    envelope,
+    suggest_components,
+    validate_model,
+)
+from kabal.core.xps.lineshapes import SHAPE_LABELS
+from kabal.storage.xps import XpsStoreError
+from kabal.ui.xps_plots import build_fit_figure
+from kabal.ui.xrd_plots import message_figure
+
+if TYPE_CHECKING:
+    from kabal.ui.xps_section import XpsSection
+
+HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
+OWN = "— own value —"
+
+#: one help sentence per control (user's request of 2026-11-16: usable by a non-expert)
+CONTROL_HELP = {
+    "detect": "Detect peaks: finds the peaks of the background-subtracted data, puts one component on each (a doublet for 2p lines) "
+    "and fits them. Start here.",
+    "add": "+ Add component: adds one component where the current ones leave the most signal unexplained.",
+    "fit": "Fit: adjusts every free value to the data (least squares). Run it after each change.",
+    "clear": "Remove all: deletes every component of this region.",
+    "doublets": "Doublet table…: the spin–orbit splitting, area ratio and width rule of each line, for this project.",
+    "table": "Double-click a name, centre, FWHM or % Lorentzian to edit it; click a row for its details. Centre = binding energy (the "
+    "2p3/2 of a doublet); Area = fitted area of the component (both partners) ± 1σ.",
+    "shape": "Shape: GL is the usual XPS line (CasaXPS product form); pseudo-Voigt is the sum form. % Lorentzian sets how wide the "
+    "tails are (30 = GL(30)).",
+    "fixed": "Keep fixed: a fixed value does not change during the fit.",
+    "center_link": "Centre follows: keeps this centre at a fixed offset from another component (a known chemical shift).",
+    "fwhm_link": "FWHM equals: uses the same width as another component.",
+    "area_link": "Area follows: keeps a fixed ratio to another component's area.",
+    "doublet": "Doublet: draws both spin–orbit partners; the 2p1/2 sits at + splitting with the area ratio of the doublet table. "
+    "Ti 2p and V 2p let the 2p1/2 be broader, up to the largest FWHM ratio.",
+    "remove": "Remove: deletes this component.",
+    "doublet_table": "One row per line. Fixed splitting: leave Min and Max empty. FWHM 'separate' lets the high-BE partner be broader, "
+    "up to the largest ratio. Saved for this project; fits already made keep their own values.",
+}
+
+TABLE_COLUMNS = ["Name", "Centre (eV)", "FWHM (eV)", "% Lorentzian", "Area", "± 1σ", "Doublet", "Status"]
+EDITABLE = {"Name": "name", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lorentzian": "mix"}
+DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
+
+
+
+def _help(key: str) -> pn.pane.HTML:
+    return pn.pane.HTML(HELP.format(html.escape(CONTROL_HELP[key])), margin=(2, 0, 0, 0), sizing_mode="stretch_width")
+
+
+def _fmt(v: float | None, digits: int = 2) -> str:
+    return "—" if v is None or not math.isfinite(v) else f"{v:.{digits}f}"
+
+
+def _num(v: Any) -> float | None:
+    try:
+        f = float(str(v).strip().replace("−", "-").replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+class FitStep:
+    """The widgets of step ③ and their callbacks; ``section`` gives the store, the sample, the region and the axis shown."""
+
+    def __init__(self, section: XpsSection) -> None:
+        self.s = section
+        self.model = FitModel()
+        self.result: dict[str, Any] | None = None
+        self.stale = False
+        self.selected: str | None = None
+        self._loading = False
+
+        btn = {"margin": (0, 8, 0, 0), "button_type": "default"}
+        self.detect_btn = pn.widgets.Button(name="Detect peaks", css_classes=["kabal-xps-fit-detect"], **{**btn, "button_type": "primary"})
+        self.add_btn = pn.widgets.Button(name="+ Add component", css_classes=["kabal-xps-fit-add"], **btn)
+        self.fit_btn = pn.widgets.Button(name="Fit", css_classes=["kabal-xps-fit-run"], **btn)
+        self.clear_btn = pn.widgets.Button(name="Remove all", css_classes=["kabal-xps-fit-clear"], **btn)
+        self.doublets_btn = pn.widgets.Button(name="Doublet table…", css_classes=["kabal-xps-fit-doublets"], **btn)
+        self.buttons_help = pn.pane.HTML(
+            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "add", "fit", "clear", "doublets")),
+            margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-help"],
+        )  # fmt: skip
+        self.table = pn.widgets.Tabulator(
+            pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
+            editors={c: None for c in TABLE_COLUMNS if c not in EDITABLE}, layout="fit_data_stretch", margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-fit-table"], header_tooltips={
+                "Centre (eV)": "Binding energy of the peak (the 2p3/2 of a doublet)", "FWHM (eV)": "Full width at half maximum",
+                "% Lorentzian": "Shape: 0 = Gaussian, 100 = Lorentzian; 30 = GL(30)", "Area": "Fitted area (both partners of a doublet)",
+                "± 1σ": "Standard uncertainty of the area from the fit", "Status": "Fixed or linked values, and significance",
+            },
+        )  # fmt: skip
+        self.table_help = _help("table")
+
+        # ---- details of the selected component
+        self.detail_title = pn.pane.HTML("", margin=(10, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-detail-title"])
+        self.shape = pn.widgets.RadioButtonGroup(
+            name="Shape", options={v: k for k, v in SHAPE_LABELS.items()}, value=DEFAULT_SHAPE, margin=(4, 8, 0, 0),
+            css_classes=["kabal-xps-fit-shape"],
+        )  # fmt: skip
+        self.fix_center = pn.widgets.Checkbox(name="Centre", margin=(8, 12, 0, 0))
+        self.fix_fwhm = pn.widgets.Checkbox(name="FWHM", margin=(8, 12, 0, 0))
+        self.fix_mix = pn.widgets.Checkbox(name="% Lorentzian", value=True, margin=(8, 12, 0, 0))
+        self.fix_area = pn.widgets.Checkbox(name="Area", margin=(8, 12, 0, 0))
+        self.center_ref = pn.widgets.Select(name="Centre follows", options=[OWN], width=170, margin=(4, 8, 0, 0))
+        self.center_offset = pn.widgets.FloatInput(name="Offset (eV)", value=0.0, step=0.1, width=100, margin=(4, 16, 0, 0))
+        self.fwhm_ref = pn.widgets.Select(name="FWHM equals", options=[OWN], width=170, margin=(4, 16, 0, 0))
+        self.area_ref = pn.widgets.Select(name="Area follows", options=[OWN], width=170, margin=(4, 8, 0, 0))
+        self.area_ratio = pn.widgets.FloatInput(name="× ratio", value=1.0, step=0.1, start=0.0, width=90, margin=(4, 0, 0, 0))
+        self.doublet = pn.widgets.Checkbox(name="Doublet", margin=(8, 12, 0, 0), css_classes=["kabal-xps-fit-doublet"])
+        self.doublet_info = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-doublet-info"])
+        self.remove_btn = pn.widgets.Button(name="Remove", button_type="light", margin=(4, 0, 0, 0), css_classes=["kabal-xps-fit-remove"])
+        self.details = pn.Column(
+            self.detail_title,
+            pn.Row(self.shape, margin=0), _help("shape"),
+            pn.Row(pn.pane.HTML("<b style='font-size:12.5px;'>Keep fixed:</b>", margin=(10, 8, 0, 0)), self.fix_center, self.fix_fwhm,
+                   self.fix_mix, self.fix_area, margin=0, styles={"flex-wrap": "wrap"}),
+            _help("fixed"),
+            pn.FlexBox(pn.Row(self.center_ref, self.center_offset, margin=0), self.fwhm_ref, pn.Row(self.area_ref, self.area_ratio, margin=0),
+                       margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
+            _help("center_link"), _help("fwhm_link"), _help("area_link"),
+            pn.Row(self.doublet, self.doublet_info, margin=0), _help("doublet"),
+            pn.Row(self.remove_btn, margin=0), _help("remove"),
+            margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-details"],
+            styles={"border-top": "1px solid #e3e1dc", "padding-top": "4px"},
+        )  # fmt: skip
+        self.metrics = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-metrics"])
+
+        # ---- the doublet table (project setting)
+        self.doublet_table = pn.widgets.Tabulator(
+            pd.DataFrame(columns=DOUBLET_COLUMNS), show_index=False, sizing_mode="stretch_width", theme="simple",
+            editors={"FWHM": {"type": "list", "values": list(FWHM_POLICIES)}}, layout="fit_columns",
+            header_tooltips={
+                "Splitting": "Spin-orbit splitting in eV: the 2p1/2 sits this far above the 2p3/2 (start value when Min / Max are set)",
+                "Min (eV)": "Lowest splitting the fit may use (empty = fixed splitting)",
+                "Max (eV)": "Highest splitting the fit may use (empty = fixed splitting)",
+                "Area ratio": "Area of the 2p1/2 / area of the 2p3/2 (0.5 = 2:1)",
+                "FWHM": "shared = both partners have one FWHM; separate = the 2p1/2 may be broader",
+                "Max ×": "With a separate FWHM: the largest FWHM(2p1/2) / FWHM(2p3/2)",
+            },
+            css_classes=["kabal-xps-doublet-table"],
+        )  # fmt: skip
+        self.doublet_add = pn.widgets.Button(name="+ Line", button_type="light", margin=(6, 8, 0, 0))
+        self.doublet_save = pn.widgets.Button(name="Save", button_type="primary", margin=(6, 8, 0, 0), css_classes=["kabal-xps-doublet-save"])
+        self.doublet_reset = pn.widgets.Button(name="Factory values", button_type="light", margin=(6, 8, 0, 0))
+        self.doublet_close = pn.widgets.Button(name="Close", button_type="light", margin=(6, 0, 0, 0))
+        self.doublet_popover = pn.Column(
+            pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f;'>Doublet table (this project)</div>", margin=0),
+            self.doublet_table, _help("doublet_table"),
+            pn.Row(self.doublet_add, self.doublet_save, self.doublet_reset, self.doublet_close, margin=0),
+            visible=False, sizing_mode="stretch_width", margin=(8, 0, 0, 0), css_classes=["kabal-xps-doublet-popover"],
+            styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "8px", "padding": "10px",
+                    "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)", "max-height": "none"},
+        )  # fmt: skip
+
+        self.panel = pn.Column(
+            pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, margin=0, styles={"flex-wrap": "wrap"}),
+            self.buttons_help, self.doublet_popover, self.table, self.table_help, self.details, self.metrics,
+            margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
+        )  # fmt: skip
+
+        self.detect_btn.on_click(lambda _e: self.s._safe(self.detect))
+        self.add_btn.on_click(lambda _e: self.s._safe(self.add_component))
+        self.fit_btn.on_click(lambda _e: self.s._safe(self.run_fit))
+        self.clear_btn.on_click(lambda _e: self.s._safe(self.clear))
+        self.doublets_btn.on_click(lambda _e: self.s._safe(self.toggle_doublet_table))
+        self.doublet_close.on_click(lambda _e: setattr(self.doublet_popover, "visible", False))
+        self.doublet_save.on_click(lambda _e: self.s._safe(self.save_doublet_table))
+        self.doublet_reset.on_click(lambda _e: self.s._safe(self.reset_doublet_table))
+        self.doublet_add.on_click(lambda _e: self.s._safe(self._add_doublet_row))
+        self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
+        self.table.param.watch(self._on_selection, "selection")
+        self.remove_btn.on_click(lambda _e: self.s._safe(self.remove_selected))
+        for w in (self.shape, self.fix_center, self.fix_fwhm, self.fix_mix, self.fix_area, self.center_ref, self.center_offset,
+                  self.fwhm_ref, self.area_ref, self.area_ratio, self.doublet):  # fmt: skip
+            w.param.watch(lambda _e: self.s._safe(self._on_details_edit), "value")
+
+    # ------------------------------------------------------------------------------------------------------------ context
+
+    @property
+    def _ctx(self) -> tuple[Any, str, str]:
+        store, acq, key = self.s.store, self.s.acquisition, self.s.current_region
+        if store is None or acq is None or key is None:
+            raise XpsStoreError("No XPS region shown.")
+        return store, acq.acq_id, key
+
+    def _shift(self) -> float:
+        return float(getattr(self.s, "_fit_shift", 0.0))
+
+    # ------------------------------------------------------------------------------------------------------------ actions
+
+    def detect(self) -> None:
+        store, aid, key = self._ctx
+        res = store.detect_fit(aid, key)
+        if not res.ok:
+            self.s._notify("warning", res.message)
+        self.selected = None
+        self.s._draw()
+
+    def add_component(self) -> None:
+        store, aid, key = self._ctx
+        e, y, _bg = store.subtracted(aid, key)
+        model = store.fit_model(aid, key)
+        line = store.region_line(aid, key) or "Peak"
+        new = suggest_components(e, y, model, line, store.region_doublet(aid, key), max_new=1, force=True)
+        if not new:
+            raise XpsStoreError("No signal left to place a component on.")
+        model.components.extend(new)
+        store.set_fit_model(aid, key, model)
+        self.selected = new[0].cid
+        self.s._draw()
+
+    def run_fit(self) -> None:
+        store, aid, key = self._ctx
+        res = store.run_fit(aid, key)
+        if not res.ok:
+            raise XpsStoreError(res.message)
+        self.s._draw()
+
+    def clear(self) -> None:
+        store, aid, key = self._ctx
+        store.clear_fit(aid, key)
+        self.selected = None
+        self.s._draw()
+
+    def remove_selected(self) -> None:
+        store, aid, key = self._ctx
+        model = store.fit_model(aid, key)
+        cid = self.selected
+        kept = [c for c in model.components if c.cid != cid]
+        for c in kept:  # links to the removed component become own values (they keep their current numbers)
+            if c.center_ref == cid:
+                c.center_ref = None
+            if c.fwhm_ref == cid:
+                c.fwhm_ref = None
+            if c.area_ref == cid:
+                c.area_ref = None
+        store.set_fit_model(aid, key, FitModel(kept))
+        self.selected = None
+        self.s._draw()
+
+    def on_table_edit(self, column: str, row: int, value: Any) -> None:
+        """A cell edited in the table (row = position in the table, which follows the model order)."""
+        if column not in EDITABLE or self._loading:
+            return
+        store, aid, key = self._ctx
+        model = store.fit_model(aid, key)
+        if not (0 <= row < len(model.components)):
+            return
+        comp = model.components[row]
+        field_name = EDITABLE[column]
+        if field_name == "name":
+            text = str(value or "").strip()
+            if not text:
+                raise XpsStoreError("A component needs a name.")
+            if any(c.name == text and c.cid != comp.cid for c in model.components):
+                raise XpsStoreError(f"Another component is already called '{text}'.")
+            comp.name = text
+        else:
+            v = _num(value)
+            if v is None:
+                raise XpsStoreError(f"{column}: type a number.")
+            if field_name == "center":
+                comp.center = v - self._shift()
+            elif field_name == "fwhm":
+                if v <= 0:
+                    raise XpsStoreError("The FWHM must be positive.")
+                comp.fwhm = v
+            else:
+                if not 0 <= v <= 100:
+                    raise XpsStoreError("% Lorentzian runs from 0 to 100.")
+                comp.mix = v
+        store.set_fit_model(aid, key, model)
+        self.selected = comp.cid
+        self.s._draw()
+
+    def _on_selection(self, event: Any) -> None:
+        if self._loading:
+            return
+        rows = list(event.new or [])
+        if rows and 0 <= rows[0] < len(self.model.components):
+            self.selected = self.model.components[rows[0]].cid
+            self._fill_details()
+
+    def _on_details_edit(self) -> None:
+        if self._loading or self.selected is None:
+            return
+        try:
+            self._apply_details()
+        except XpsStoreError:
+            self._fill_details()  # the widgets show the stored component again
+            raise
+
+    def _apply_details(self) -> None:
+        store, aid, key = self._ctx
+        model = store.fit_model(aid, key)
+        comp = model.by_id(self.selected)
+        if comp is None:
+            return
+        names = {f"{c.name}": c.cid for c in model.components if c.cid != comp.cid}
+        new = replace(
+            comp, shape=self.shape.value, fix_center=self.fix_center.value, fix_fwhm=self.fix_fwhm.value, fix_mix=self.fix_mix.value,
+            fix_area=self.fix_area.value,
+        )  # fmt: skip
+        # links: choosing another component sets the offset / ratio from the current values (editable after)
+        cref = names.get(self.center_ref.value)
+        if cref != comp.center_ref:
+            other = model.by_id(cref) if cref else None
+            new = replace(new, center_ref=cref, center_offset=round(comp.center - other.center, 3) if other else 0.0)
+        elif cref is not None:
+            new = replace(new, center_offset=float(self.center_offset.value or 0.0))
+        new = replace(new, fwhm_ref=names.get(self.fwhm_ref.value))
+        aref = names.get(self.area_ref.value)
+        if aref != comp.area_ref:
+            other = model.by_id(aref) if aref else None
+            ratio = (comp.area / other.area) if (other is not None and other.area > 0) else 1.0
+            new = replace(new, area_ref=aref, area_ratio=round(ratio, 4))
+        elif aref is not None:
+            r = float(self.area_ratio.value or 0.0)
+            if r <= 0:
+                raise XpsStoreError("The area ratio must be positive.")
+            new = replace(new, area_ratio=r)
+        if self.doublet.value != comp.doublet:
+            d = store.region_doublet(aid, key) if self.doublet.value else None
+            if self.doublet.value and d is None:
+                raise XpsStoreError(
+                    f"No doublet for {store.region_line(aid, key)} in the doublet table: add the line there first (Doublet table…)."
+                )
+            new = new.apply_doublet(d)
+        model.components = [new if c.cid == comp.cid else c for c in model.components]
+        why = validate_model(model)
+        if why:
+            raise XpsStoreError(why)
+        store.set_fit_model(aid, key, model)
+        self.s._draw()
+
+    # ------------------------------------------------------------------------------------------------------------ doublet table
+
+    def toggle_doublet_table(self) -> None:
+        if self.doublet_popover.visible:
+            self.doublet_popover.visible = False
+            return
+        store, _aid, _key = self._ctx
+        self._fill_doublet_table(store.list_line_defaults())
+        self.doublet_popover.visible = True
+
+    def _fill_doublet_table(self, rows: list[DoubletDefault]) -> None:
+        """The editor rows; an empty value shows as an empty cell, never NaN (a fixed splitting has no bounds, a shared FWHM no
+        largest ratio)."""
+
+        def cell(v: float | None) -> str:
+            return "" if v is None else f"{v:g}"
+
+        self.doublet_table.value = pd.DataFrame(
+            [
+                [d.line, cell(d.splitting_eV), cell(d.splitting_min), cell(d.splitting_max), cell(d.ratio), d.fwhm_policy,
+                 cell(d.fwhm_ratio_max) if d.fwhm_policy == "separate" else "", d.source]
+                for d in rows
+            ],
+            columns=DOUBLET_COLUMNS, dtype=object,
+        )  # fmt: skip
+
+    def _add_doublet_row(self) -> None:
+        df = self.doublet_table.value
+        extra = pd.DataFrame([["", "", "", "", "0.5", "shared", "", "user"]], columns=DOUBLET_COLUMNS, dtype=object)
+        self.doublet_table.value = pd.concat([df, extra], ignore_index=True)
+
+    def table_doublets(self) -> list[DoubletDefault]:
+        """The rows of the doublet editor (an empty line name drops the row)."""
+        out = []
+        for _, r in self.doublet_table.value.iterrows():
+            line = str(r["Line"] or "").strip()
+            if not line:
+                continue
+            split = _num(r["Splitting"])
+            if split is None:
+                raise XpsStoreError(f"{line}: type the splitting in eV.")
+            out.append(
+                DoubletDefault(
+                    line, split, _num(r["Min (eV)"]), _num(r["Max (eV)"]), _num(r["Area ratio"]) or 0.0, str(r["FWHM"] or "shared"),
+                    _num(r["Max ×"]) or 2.0, str(r["Source"] or "").strip() or "user",
+                )
+            )
+        return out
+
+    def save_doublet_table(self) -> None:
+        store, _aid, _key = self._ctx
+        store.save_line_defaults(self.table_doublets())
+        self.s._notify("success", "Doublet table saved for this project.")
+        self.s._draw()
+
+    def reset_doublet_table(self) -> None:
+        store, _aid, _key = self._ctx
+        self._fill_doublet_table(store.reset_line_defaults())
+        self.s._notify("info", "Doublet table back to the factory values (design 7.2, from your brief).")
+        self.s._draw()
+
+    # ------------------------------------------------------------------------------------------------------------ drawing
+
+    def figure(self, label: str, shift: float, calibrated: bool, note: str | None) -> Any:
+        """Load the region's fit, fill the table and the quality line, and return the figure of step ③."""
+        store, aid, key = self._ctx
+        self.s._fit_shift = shift if calibrated else 0.0
+        try:
+            e, y, bg = store.subtracted(aid, key)
+        except XpsStoreError as exc:
+            self.model, self.result, self.stale = FitModel(), None, False
+            self._fill_table()
+            self.metrics.object = f"<div style='font-size:12.5px; color:#b45309;'>{html.escape(str(exc))}</div>"
+            return message_figure(str(exc))
+        self.model, self.result, self.stale = store.fit_record(aid, key)
+        self._fill_table()
+        self._fill_details()
+        self._fill_metrics(bg.message)
+        comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
+        env = envelope(self.model, e) if self.model.components else None
+        stale = self.stale or (self.result is None and bool(self.model.components))
+        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale)
+
+    def _fill_table(self) -> None:
+        sigma = (self.result or {}).get("sigma") or {} if not self.stale else {}
+        not_sig = set((self.result or {}).get("not_significant") or []) if not self.stale else set()
+        shift = self._shift()
+        rows = []
+        for c in self.model.components:
+            s_area = sigma.get(f"{c.cid}.area")
+            if s_area is not None and c.doublet:
+                s_area *= 1.0 + c.ratio
+            status = []
+            if c.center_ref:
+                status.append("centre linked")
+            elif c.fix_center:
+                status.append("centre fixed")
+            if c.fwhm_ref:
+                status.append("FWHM linked")
+            elif c.fix_fwhm:
+                status.append("FWHM fixed")
+            if c.area_ref:
+                status.append("area linked")
+            elif c.fix_area:
+                status.append("area fixed")
+            if c.cid in not_sig:
+                status.append("not significant")
+            dbl = (
+                f"Δ {c.splitting:.2f} eV · {1 / c.ratio:.0f}:1" + (f" · FWHM ×{c.fwhm_ratio:.2f}" if c.fwhm_ratio_max > 1 else "")
+                if c.doublet and c.ratio > 0
+                else "—"
+            )
+            rows.append([
+                c.name, round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
+                "—" if s_area is None else f"{s_area:.0f}", dbl, ", ".join(status) or "free",
+            ])  # fmt: skip
+        self._loading = True
+        try:
+            self.table.value = pd.DataFrame(rows, columns=TABLE_COLUMNS)
+            idx = next((i for i, c in enumerate(self.model.components) if c.cid == self.selected), None)
+            if idx is None and self.model.components:
+                idx, self.selected = 0, self.model.components[0].cid
+            self.table.selection = [] if idx is None else [idx]
+        finally:
+            self._loading = False
+
+    def _fill_details(self) -> None:
+        comp = self.model.by_id(self.selected) if self.selected else None
+        self.details.visible = comp is not None
+        if comp is None:
+            return
+        others = [OWN] + [c.name for c in self.model.components if c.cid != comp.cid]
+        name_of = {c.cid: c.name for c in self.model.components}
+        self._loading = True
+        try:
+            self.detail_title.object = (
+                f"<div style='font-size:13px; font-weight:700; color:#1f3a5f;'>{html.escape(comp.name)}"
+                f"<span style='font-weight:400; color:#5b5e64;'> · details</span></div>"
+            )
+            self.shape.value = comp.shape
+            self.fix_center.value, self.fix_fwhm.value = comp.fix_center, comp.fix_fwhm
+            self.fix_mix.value, self.fix_area.value = comp.fix_mix, comp.fix_area
+            for w in (self.center_ref, self.fwhm_ref, self.area_ref):
+                w.options = others
+            self.center_ref.value = name_of.get(comp.center_ref or "", OWN)
+            self.center_offset.value = comp.center_offset
+            self.center_offset.disabled = comp.center_ref is None
+            self.fwhm_ref.value = name_of.get(comp.fwhm_ref or "", OWN)
+            self.area_ref.value = name_of.get(comp.area_ref or "", OWN)
+            self.area_ratio.value = comp.area_ratio
+            self.area_ratio.disabled = comp.area_ref is None
+            self.doublet.value = comp.doublet
+            if comp.doublet:
+                bounds = (
+                    "fixed" if comp.splitting_min is None or comp.splitting_max is None
+                    else f"fitted in {comp.splitting_min:g}–{comp.splitting_max:g} eV"
+                )  # fmt: skip
+                fw = "same FWHM" if comp.fwhm_ratio_max <= 1 else f"2p1/2 FWHM up to ×{comp.fwhm_ratio_max:g}"
+                self.doublet_info.object = HELP.format(
+                    f"Splitting {comp.splitting:.3f} eV ({bounds}) · area ratio {comp.ratio:g} · {fw}"
+                )
+            else:
+                self.doublet_info.object = ""
+        finally:
+            self._loading = False
+
+    def _fill_metrics(self, bg_message: str) -> None:
+        if not self.model.components:
+            self.metrics.object = HELP.format(
+                "No components yet: press <b>Detect peaks</b> to start. The fit uses the data minus the background of step ② "
+                f"({html.escape(bg_message)})"
+            )
+            return
+        if self.result is None or self.stale:
+            self.metrics.object = (
+                "<div style='font-size:12.5px; color:#b45309;'>Not fitted since the last change: press <b>Fit</b>. "
+                "The curves show the current values.</div>"
+            )
+            return
+        m = self.result.get("metrics") or {}
+        r2, rms, noise, ab = m.get("r2"), m.get("rms"), m.get("noise"), m.get("abbe")
+        n_free, n_pts = int(m.get("n_free", 0)), int(m.get("n_points", 0))
+        text = (
+            f"R² {_fmt(r2, 4)} · residual RMS {_fmt(rms, 0)} c/s (noise ≈ {_fmt(noise, 0)} c/s) · Abbe {_fmt(ab, 2)} "
+            f"(≈ 1: random residuals; towards 0: structure left) · {n_free} free values on {n_pts} points · unweighted "
+            "(counts per point unknown)"
+        )
+        warns = self.result.get("warnings") or []
+        warn_html = "".join(f"<div style='color:#b45309;'>⚠ {html.escape(w)}</div>" for w in warns)
+        self.metrics.object = (
+            f"<div style='font-size:12.5px; line-height:1.45; color:#3f4247;'>{html.escape(text)}{warn_html}"
+            f"<div style='color:#64748b;'>On the data minus the background: {html.escape(bg_message)}</div></div>"
+        )
+
+
+__all__ = ["CONTROL_HELP", "TABLE_COLUMNS", "FitStep"]

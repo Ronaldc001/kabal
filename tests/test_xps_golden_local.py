@@ -372,3 +372,59 @@ def test_backgrounds_on_every_narrow_region_of_the_real_files() -> None:
             if line == "O 1s" and "B21" in name and r.n_points == 331:
                 assert len(res.segments) == 1  # one joint background over V 2p and O 1s
     assert n_regions == 28 and full_fits == SHIRLEY_FITS_FULL_WINDOW
+
+
+#: Phase 14c on the user's S 2p and Ti 2p (default Shirley on the automatic range, "Detect peaks"), computed in this session (2026-11-16):
+#: (file, region) -> (number of components, centre of the largest component as measured, eV)
+DETECTED = {
+    ("149", "S2p"): (3, 161.254), ("151", "S2p"): (2, 158.527), ("155", "S2p"): (3, 160.012), ("162", "S2p"): (3, 159.611),
+    ("149", "Ti2p"): (2, 456.104), ("151", "Ti2p"): (1, 452.860),
+}  # fmt: skip
+
+
+def _subtracted(r):
+    from kabal.core.xps.background import BackgroundSpec, compute_background
+    from kabal.core.xps.doublets import doublet_for
+    from kabal.core.xps.lines import region_line
+
+    d = doublet_for(region_line(r.name, r.atomic_number).label)
+    be, y = np.asarray(r.binding_energy), np.asarray(r.intensity[0], dtype=float)
+    bg = compute_background(BackgroundSpec("shirley"), be, y, d.search_offset_eV)
+    m = ~np.isnan(bg.background)
+    return be[m], (y - bg.background)[m], d
+
+
+def test_fits_of_the_real_s2p_and_ti2p() -> None:
+    """14c on the user's spectra. The S 2p windows hold 2–3 sulfur species (doublets at the fixed 1.18 eV) with residuals near the noise
+    (Abbe ≥ 0.5); one Ti 2p doublet on 149 gives back the splitting and the broader 2p1/2 measured independently in section 1.6
+    (5.953 eV, FWHM 1.90 / 2.71 eV with another background); 151 Ti 2p is too weak (the fit runs to its FWHM bound and says so)."""
+    from kabal.core.xps.fit import Component, FitModel, detect_and_fit, fit_region
+    from kabal.core.xps.lines import region_line
+
+    seen = set()
+    for name in sorted(p.name for p in DATA.glob("*.spe")):
+        number = name.split("_")[2]
+        for r in _read(name).regions:
+            if (number, r.name) not in DETECTED:
+                continue
+            seen.add((number, r.name))
+            e, y, d = _subtracted(r)
+            res = detect_and_fit(e, y, region_line(r.name, r.atomic_number).label, d)
+            n, centre = DETECTED[(number, r.name)]
+            main = max(res.model.components, key=lambda c: c.total_area if r.name == "S2p" else c.area)
+            assert res.ok and len(res.model.components) == n, (name, r.name, res.message)
+            if r.name == "S2p":
+                assert main.center == pytest.approx(centre, abs=0.01)
+                assert all(c.doublet and c.splitting == 1.18 and c.ratio == 0.5 for c in res.model.components)
+                assert res.metrics["r2"] > 0.999 and res.metrics["abbe"] > 0.5 and res.metrics["rms"] < 1.5 * res.metrics["noise"]
+            else:
+                assert any(c.center == pytest.approx(centre, abs=0.01) for c in res.model.components)
+            if (number, r.name) == ("151", "Ti2p"):
+                assert res.metrics["r2"] < 0.5 and any("FWHM of Ti 2p #1 is at its bound" in w for w in res.warnings)
+            if (number, r.name) == ("149", "Ti2p"):
+                i = int(np.argmax(y))
+                start = Component("c1", "Ti 2p #1", float(e[i]), 1.5, 30.0, 10000.0).apply_doublet(d)
+                one = fit_region(e, y, FitModel([start])).model.components[0]
+                assert one.splitting == pytest.approx(5.947, abs=0.01) and 5.7 < one.splitting < 6.1
+                assert one.fwhm == pytest.approx(1.94, abs=0.02) and one.fwhm * one.fwhm_ratio == pytest.approx(2.79, abs=0.03)
+    assert seen == set(DETECTED)

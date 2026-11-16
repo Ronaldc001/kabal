@@ -852,14 +852,20 @@ def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: st
     page.wait_for_timeout(400)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
-    # Now exactly 1 chip remains, checkbox 0 is unchecked, checkbox 1 remains checked
+    # Now exactly 1 chip remains and exactly one of the two rows is unchecked. The chips follow the selection order, not the
+    # Library order, so the first chip is not always row 0 (it failed 2 of 3 runs on 2026-11-16 with row 0 still checked after 10 s);
+    # the row re-renders after the ✕, so the states are polled (bounded) instead of read once.
     expect(page.locator(".kabal-compare-chip")).to_have_count(1)
-    # the Library row re-renders after the chip ✕: wait for the checkbox states (a single read once came before the update)
-    expect(checkboxes.nth(0)).not_to_be_checked(timeout=10000)
-    expect(checkboxes.nth(1)).to_be_checked(timeout=10000)
+    deadline = time.monotonic() + 10.0
+    states = [checkboxes.nth(i).is_checked() for i in range(2)]
+    while states.count(True) != 1 and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+        states = [checkboxes.nth(i).is_checked() for i in range(2)]
+    assert states.count(True) == 1, f"after the chip ✕ exactly one row should stay checked, got {states}"
+    removed = states.index(False)
 
-    # 6. Check row 0 again so we have 2 checked
-    checkboxes.nth(0).check()
+    # 6. Check the removed row again so we have 2 checked
+    checkboxes.nth(removed).check()
     page.wait_for_timeout(300)
     expect(page.locator(".kabal-compare-chip")).to_have_count(2)
 

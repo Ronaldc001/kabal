@@ -1,0 +1,168 @@
+"""Phase 14c (non-visual): the card's Fit step: Detect peaks, Add component, table edits (on the axis shown), details (fixed values,
+links, doublet), Fit with its quality line, stale results, the project's doublet table, and fits forgotten on detach."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault
+from kabal.core.xps.formats_phi import parse_phi_bytes
+from kabal.storage.xps import XpsStore, XpsStoreError
+from kabal.ui.app import KabalApp
+from kabal.ui.xps_fit_step import CONTROL_HELP, TABLE_COLUMNS
+from kabal.ui.xps_section import STEPS
+from tests.test_xps_ui import _by_name, app  # noqa: F401  (the app fixture is used by name)
+from tests.xps_fixtures import c1s_survey_spectrum
+
+
+def _to_fit(app: KabalApp, line: str = "S 2p"):  # noqa: F811
+    aid = _by_name(app, "B25_prist_01")
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    sec.select_region_label(line)
+    sec.steps.value = STEPS[2]
+    return aid, sec, sec.fit_step
+
+
+def test_fit_step_is_built_with_one_help_sentence_per_control(app: KabalApp) -> None:  # noqa: F811
+    _aid, sec, fs = _to_fit(app)
+    assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [fs.panel]
+    for key in ("detect", "add", "fit", "clear", "doublets"):
+        assert CONTROL_HELP[key].split(":")[0] in fs.buttons_help.object
+    assert "No components yet" in fs.metrics.object and "Detect peaks" in fs.metrics.object
+    fig = sec.plot.object
+    assert [d.name for d in fig.data] == ["Data − background"]  # the subtracted data only, before any component
+
+
+def test_detect_then_edit_then_fit(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    fs.detect_btn.clicks += 1
+    model, result, stale = store.fit_record(aid, key)
+    assert result is not None and not stale and len(model.components) == 1  # one doublet (the fixture's S 2p at 159.5 eV)
+    c = model.components[0]
+    assert c.doublet and c.splitting == 1.18 and c.center == pytest.approx(159.5, abs=0.02)
+    assert list(fs.table.value.columns) == TABLE_COLUMNS and fs.table.value.iloc[0]["Name"] == "S 2p #1"
+    assert "Δ 1.18 eV · 2:1" in fs.table.value.iloc[0]["Doublet"]
+    assert "R² " in fs.metrics.object and "Abbe" in fs.metrics.object and "unweighted" in fs.metrics.object
+    names = [d.name for d in sec.plot.object.data]
+    assert names == ["Data − background", "S 2p #1 (2p3/2 + 2p1/2)", "Envelope", "Residual"]
+    # an edit in the table (on the axis shown) makes the result stale; Fit refreshes it
+    fs.on_table_edit("Centre (eV)", 0, "159.0")
+    model, _result, stale = store.fit_record(aid, key)
+    assert stale and model.components[0].center == pytest.approx(159.0)
+    assert "Not fitted since the last change" in fs.metrics.object and "not fitted since the last change" in sec.plot.object.layout.title.text
+    with pytest.raises(XpsStoreError):
+        fs.on_table_edit("FWHM (eV)", 0, "-1")
+    sec._safe(lambda: fs.on_table_edit("FWHM (eV)", 0, "abc"))  # refused with a message, nothing stored
+    assert store.fit_model(aid, key).components[0].fwhm == pytest.approx(model.components[0].fwhm)
+    fs.fit_btn.clicks += 1
+    model, result, stale = store.fit_record(aid, key)
+    assert not stale and model.components[0].center == pytest.approx(159.5, abs=0.02)
+
+
+def test_centres_are_typed_on_the_calibrated_axis(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    sec.steps.value = STEPS[0]
+    sec.ref_select.value = "c1s"  # C 1s at 282 -> 284.8: +2.8 eV
+    sec.steps.value = STEPS[2]
+    fs.detect_btn.clicks += 1
+    assert fs.table.value.iloc[0]["Centre (eV)"] == pytest.approx(159.5 + 2.8, abs=0.02)
+    with pytest.raises(XpsStoreError, match="needs a name"):
+        fs.on_table_edit("Name", 0, "  ")
+    fs.on_table_edit("Centre (eV)", 0, "162.0")
+    assert XpsStore(app.catalog).fit_model(aid, sec.current_region).components[0].center == pytest.approx(162.0 - 2.8, abs=1e-6)
+
+
+def test_add_component_details_links_and_remove(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    fs.add_btn.clicks += 1
+    fs.add_btn.clicks += 1  # a second one, where the first leaves signal unexplained (forced: the data hold one doublet)
+    model = store.fit_model(aid, key)
+    assert [c.name for c in model.components] == ["S 2p #1", "S 2p #2"] and fs.selected == "c2"
+    assert fs.details.visible and "S 2p #2" in fs.detail_title.object
+    # links: FWHM of #2 = #1; centre of #2 follows #1 with the current offset
+    fs.fwhm_ref.value = "S 2p #1"
+    fs.center_ref.value = "S 2p #1"
+    m = store.fit_model(aid, key)
+    c1, c2 = m.components
+    assert c2.fwhm_ref == "c1" and c2.center_ref == "c1" and c2.center_offset == pytest.approx(round(c2.center - c1.center, 3))
+    assert "centre linked" in fs.table.value.iloc[1]["Status"] and "FWHM linked" in fs.table.value.iloc[1]["Status"]
+    fs.center_offset.value = 2.0
+    assert store.fit_model(aid, key).components[1].center_offset == 2.0
+    # keep fixed, and the doublet switch
+    fs.fix_area.value = True
+    assert store.fit_model(aid, key).components[1].fix_area and "area fixed" in fs.table.value.iloc[1]["Status"]
+    fs.doublet.value = False
+    assert not store.fit_model(aid, key).components[1].doublet
+    # removing #1 frees the values linked to it
+    fs.table.selection = [0]
+    fs.remove_btn.clicks += 1
+    m = store.fit_model(aid, key)
+    assert [c.name for c in m.components] == ["S 2p #2"] and m.components[0].center_ref is None and m.components[0].fwhm_ref is None
+    fs.clear_btn.clicks += 1
+    assert store.fit_model(aid, key).components == [] and fs.table.value.empty
+
+
+def test_a_singlet_line_cannot_become_a_doublet_without_a_table_row(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app, "C 1s")
+    fs.detect_btn.clicks += 1
+    comp = XpsStore(app.catalog).fit_model(aid, sec.current_region).components[0]
+    assert not comp.doublet and comp.name == "C 1s #1"
+    fs.doublet.value = True  # refused with a message (no C 1s row in the doublet table); the switch shows the stored value again
+    assert fs.doublet.value is False and not XpsStore(app.catalog).fit_model(aid, sec.current_region).components[0].doublet
+    with pytest.raises(XpsStoreError, match="No doublet for C 1s"):
+        fs._loading = True
+        fs.doublet.value = True
+        fs._loading = False
+        fs._apply_details()
+
+
+def test_the_doublet_table_is_a_project_setting(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    assert store.list_line_defaults() == list(FACTORY_DEFAULTS)
+    fs.doublets_btn.clicks += 1
+    assert fs.doublet_popover.visible and list(fs.doublet_table.value["Line"]) == ["S 2p", "P 2p", "Cl 2p", "V 2p", "Ti 2p"]
+    df = fs.doublet_table.value.copy()
+    df.loc[0, "Splitting"] = 1.2
+    fs.doublet_table.value = df
+    fs.doublet_save.clicks += 1
+    assert store.region_doublet(aid, sec.current_region) == DoubletDefault("S 2p", 1.2, source=FACTORY_DEFAULTS[0].source)
+    fs.detect_btn.clicks += 1
+    assert store.fit_model(aid, sec.current_region).components[0].splitting == 1.2
+    df.loc[0, "Min (eV)"] = 1.5  # min without max: refused
+    fs.doublet_table.value = df
+    with pytest.raises(XpsStoreError, match="both bounds"):
+        fs.save_doublet_table()
+    fs.doublet_reset.clicks += 1
+    assert store.list_line_defaults() == list(FACTORY_DEFAULTS)
+
+
+def test_no_background_means_no_fit_and_says_where_to_go(app: KabalApp) -> None:  # noqa: F811
+    from kabal.core.xps.background import BackgroundSpec
+
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    store.set_background(aid, sec.current_region, BackgroundSpec("shirley", lo_eV=170.0, hi_eV=170.2))  # too few points
+    sec._draw()
+    assert "No background to fit on" in fs.metrics.object and "step ②" in fs.metrics.object
+    with pytest.raises(XpsStoreError, match="No background"):
+        fs.detect()
+
+
+def test_detaching_a_file_drops_the_fits_of_its_regions(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    first = _by_name(app, "B25_prist_01")
+    two = c1s_survey_spectrum(283.0).replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B25_prist_01")
+    dup = store.add_acquisition(parse_phi_bytes(two, "Ronal_01_7_12_B25_prist_01.spe"), two, batch="B25")
+    store.detect_fit(first, f"{dup.acq_id}:2")
+    store.detect_fit(first, f"{first}:3")
+    assert set(store.require(first).sample_settings["fits"]) == {f"{dup.acq_id}:2", f"{first}:3"}
+    store.detach_file(dup.acq_id)
+    assert set(store.require(first).sample_settings["fits"]) == {f"{first}:3"}
+    assert np.isfinite(store.fit_record(first, f"{first}:3")[1]["metrics"]["r2"])

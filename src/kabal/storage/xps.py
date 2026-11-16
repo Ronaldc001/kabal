@@ -24,8 +24,10 @@ from kabal.core.xps import XPS_PARSER_VERSION
 from kabal.core.xps.background import METHODS as BG_METHODS
 from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_background
 from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_shift
-from kabal.core.xps.doublets import doublet_for
+from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
+from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
+from kabal.core.xps.fit import FitModel, FitResult, detect_and_fit, fit_region
 from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -490,9 +492,129 @@ class XpsStore:
     def background_result(self, entry_id: str, key: str, cycle_index: int = 0) -> BackgroundResult:
         """The stored background of one region computed on its points (as-measured axis)."""
         be, y = self.key_data(key, cycle_index)
-        line = next((r.line for r in self.sample_regions(entry_id) if r.key == key), "")
-        partner = doublet_for(line)
+        partner = self.region_doublet(entry_id, key)
         return compute_background(self.background_spec(entry_id, key), be, y, partner.search_offset_eV if partner else None)
+
+    def region_line(self, entry_id: str, key: str) -> str:
+        return next((r.line for r in self.sample_regions(entry_id) if r.key == key), "")
+
+    def region_doublet(self, entry_id: str, key: str) -> DoubletDefault | None:
+        """The project's doublet default of the region's line (``None`` = a singlet)."""
+        return doublet_for(self.region_line(entry_id, key), self.list_line_defaults())
+
+    # ---- peak fits (Phase 14c): one model (+ the last result) per region key, with the sample (``meta.sample.fits``)
+
+    def _fit_record(self, entry_id: str, key: str) -> dict[str, Any]:
+        entry = self.require_entry(entry_id)
+        rec = (entry.sample_settings.get("fits") or {}).get(key)
+        return rec if isinstance(rec, dict) else {}
+
+    def fit_model(self, entry_id: str, key: str) -> FitModel:
+        return FitModel.from_dict(self._fit_record(entry_id, key).get("model"))
+
+    def fit_record(self, entry_id: str, key: str) -> tuple[FitModel, dict[str, Any] | None, bool]:
+        """``(model, stored result or None, stale)``: the result is stale when the model or the background changed after the fit."""
+        rec = self._fit_record(entry_id, key)
+        model = FitModel.from_dict(rec.get("model"))
+        result = rec.get("result") if isinstance(rec.get("result"), dict) else None
+        stale = result is not None and (
+            rec.get("model_digest") != model.digest() or rec.get("background") != json.loads(self.background_spec(entry_id, key).to_json())
+        )
+        return model, result, stale
+
+    def _write_fit(self, entry_id: str, key: str, record: dict[str, Any] | None) -> XpsAcquisition:
+        entry = self.require_entry(entry_id)
+        if key not in {r.key for r in self.sample_regions(entry_id)}:
+            raise XpsStoreError(f"{key} is not a region of {entry_id}.")
+        fits = dict(entry.sample_settings.get("fits") or {})
+        if record is None:
+            fits.pop(key, None)
+        else:
+            fits[key] = record
+        return self.set_sample_setting(entry_id, "fits", fits)
+
+    def set_fit_model(self, entry_id: str, key: str, model: FitModel) -> XpsAcquisition:
+        """Store the components (an edit): a stored result stays, marked stale until the next fit."""
+        rec = dict(self._fit_record(entry_id, key))
+        rec["model"] = model.to_dict()
+        return self._write_fit(entry_id, key, rec if model.components or rec.get("result") else None)
+
+    def clear_fit(self, entry_id: str, key: str) -> XpsAcquisition:
+        return self._write_fit(entry_id, key, None)
+
+    def subtracted(self, entry_id: str, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:
+        """``(binding energy as measured, data − background)`` inside the background range, ascending, and the background. Raises
+        ``XpsStoreError`` when there is no background to fit on."""
+        be, y = self.key_data(key, cycle_index)
+        bg = self.background_result(entry_id, key, cycle_index)
+        if not bg.ok:
+            raise XpsStoreError(f"No background to fit on: {bg.message} (step ② Background).")
+        be = np.asarray(be, dtype=float)
+        y = np.asarray(y, dtype=float)
+        if self.background_spec(entry_id, key).method == "none":
+            m = np.ones(be.shape, dtype=bool)
+            sub = y
+        else:
+            m = ~np.isnan(bg.background)
+            sub = y - bg.background
+        order = np.argsort(be[m])
+        return be[m][order], sub[m][order], bg
+
+    def _store_result(self, entry_id: str, key: str, res: FitResult) -> FitResult:
+        rec = {
+            "model": res.model.to_dict(), "model_digest": res.model.digest(), "result": res.to_dict(),
+            "background": json.loads(self.background_spec(entry_id, key).to_json()), "fitted_at": _now(),
+        }  # fmt: skip
+        if res.ok:
+            self._write_fit(entry_id, key, rec)
+        return res
+
+    def run_fit(self, entry_id: str, key: str) -> FitResult:
+        """Fit the stored components on the background-subtracted data and store the fitted values and the quality."""
+        e, y, _bg = self.subtracted(entry_id, key)
+        res = fit_region(e, y, self.fit_model(entry_id, key))
+        return self._store_result(entry_id, key, res)
+
+    def detect_fit(self, entry_id: str, key: str) -> FitResult:
+        """"Detect peaks": replace the components by detected ones, fitted (``core.xps.fit.detect_and_fit``)."""
+        e, y, _bg = self.subtracted(entry_id, key)
+        res = detect_and_fit(e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key))
+        return self._store_result(entry_id, key, res)
+
+    # ---- the doublet table (project setting, like the calibration presets; design 7.2)
+
+    def list_line_defaults(self) -> list[DoubletDefault]:
+        """The project's doublet table, or the factory defaults when the project has none."""
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_line_defaults'").fetchone()
+        if not row or not row[0]:
+            return list(FACTORY_DEFAULTS)
+        try:
+            return [DoubletDefault.from_dict(d) for d in json.loads(row[0])]
+        except (ValueError, TypeError):
+            logger.warning("Unreadable XPS doublet table in the project; the factory defaults are used.")
+            return list(FACTORY_DEFAULTS)
+
+    def save_line_defaults(self, rows: list[DoubletDefault]) -> list[DoubletDefault]:
+        """Store the doublet table (validated; line names unique). Fits already stored keep their own values."""
+        seen: set[str] = set()
+        for d in rows:
+            why = validate_doublet(d)
+            if why:
+                raise XpsStoreError(why)
+            if d.line.casefold() in seen:
+                raise XpsStoreError(f"{d.line} is in the table twice.")
+            seen.add(d.line.casefold())
+        with self.catalog.lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_line_defaults', ?)", [json.dumps([d.to_dict() for d in rows])]
+            )
+        return rows
+
+    def reset_line_defaults(self) -> list[DoubletDefault]:
+        with self.catalog.lock:
+            self._con.execute("DELETE FROM app_meta WHERE key = 'xps_line_defaults'")
+        return list(FACTORY_DEFAULTS)
 
     def detach_file(self, acq_id: str) -> XpsAcquisition:
         """Make a file that is not the first of its sample an entry of its own (two samples grouped by mistake). It keeps the batch /
