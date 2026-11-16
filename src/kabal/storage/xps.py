@@ -500,11 +500,26 @@ class XpsStore:
         acq = self.require(acq_id)
         if acq.is_entry:
             raise XpsStoreError(f"{acq_id} is the sample entry itself; detach its other files instead.")
+        entry = self.require(acq.entry_id)
+        prefix = f"{acq_id}:"
+        # the old entry forgets the file's regions: choices, backgrounds, fits and a calibration reference that pointed at them
+        sample = dict(entry.meta.get("sample") or {})
+        for name in ("region_choice", "backgrounds", "fits"):
+            kept = {k: v for k, v in (sample.get(name) or {}).items() if not (isinstance(v, str) and v.startswith(prefix))}
+            sample[name] = {k: v for k, v in kept.items() if not k.startswith(prefix)}
+        meta = {**entry.meta, "sample": sample}
+        cal = entry.calibration
+        if cal.region_key is not None and cal.region_key.startswith(prefix):
+            cal = replace(cal, region_key=None)
 
         def _do() -> None:
             self._con.execute(
                 "UPDATE xps_acquisitions SET sample_id = acq_id, calibration_json = ?, updated_at = ? WHERE acq_id = ?",
                 [Calibration().to_json(), _now(), acq_id],
+            )
+            self._con.execute(
+                "UPDATE xps_acquisitions SET meta_json = ?, calibration_json = ?, updated_at = ? WHERE acq_id = ?",
+                [json.dumps(meta), cal.to_json(), _now(), entry.acq_id],
             )
 
         self._tx(_do)

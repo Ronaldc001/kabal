@@ -409,6 +409,30 @@ class XpsSection:
         )  # fmt: skip
         self.regions_line = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-regions-line"], sizing_mode="stretch_width")
         self.files_list = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-files"], sizing_mode="stretch_width")
+        # detach a file grouped by mistake (review of 2026-11-16): pick it, then confirm
+        self.detach_select = pn.widgets.Select(
+            name="File", options={}, width=220, margin=(8, 8, 0, 0), css_classes=["kabal-xps-detach-select"]
+        )
+        self.detach_btn = pn.widgets.Button(
+            name="Detach file…", button_type="default", margin=(8, 0, 0, 0), css_classes=["kabal-xps-detach"], align="end"
+        )
+        self.detach_confirm = pn.widgets.Button(
+            name="Detach", button_type="warning", margin=(4, 8, 0, 0), css_classes=["kabal-xps-detach-confirm"]
+        )
+        self.detach_cancel = pn.widgets.Button(name="Cancel", button_type="light", margin=(4, 0, 0, 0))
+        self.detach_note = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-detach-note"])
+        self.detach_ask = pn.Column(
+            self.detach_note, pn.Row(self.detach_confirm, self.detach_cancel, margin=0), margin=0, visible=False,
+            sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.detach_help = pn.pane.HTML(
+            HELP.format("A file grouped here by mistake becomes a sample entry of its own, with its regions."),
+            margin=(4, 0, 0, 0), sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.detach_row = pn.Column(
+            pn.Row(self.detach_select, self.detach_btn, margin=0, styles={"align-items": "flex-end"}),
+            self.detach_help, self.detach_ask, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-detach-row"],
+        )  # fmt: skip
         drawer_body = pn.Column(
             pn.pane.HTML(FORM_HEADING.format("Sample"), margin=0, sizing_mode="stretch_width"),
             self.name_input, pn.Row(self.batch_input, self.composition_input, margin=0),
@@ -420,7 +444,7 @@ class XpsSection:
             pn.pane.HTML(HELP.format("A discharged sample with 0 &lt; E &lt; this value is marked “check sign”: the minus may be missing "
                                      "from its name."), margin=(4, 0, 0, 0), sizing_mode="stretch_width"),
             pn.pane.HTML(FORM_HEADING.format("Files of this sample"), margin=0, sizing_mode="stretch_width"),
-            self.regions_line, self.files_list,
+            self.regions_line, self.files_list, self.detach_row,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-edit-form"],
         )  # fmt: skip
         self.edit_drawer = Drawer("Edit XPS sample info", drawer_body, key="edit-xps")
@@ -449,6 +473,9 @@ class XpsSection:
         self.popover_done.on_click(lambda _e: self._close_popover())
         self.presets_btn.on_click(lambda _e: setattr(self.preset_editor, "visible", not self.preset_editor.visible))
         self.edit_btn.on_click(lambda _e: self.edit_drawer.open())
+        self.detach_btn.on_click(lambda _e: self._ask_detach())
+        self.detach_cancel.on_click(lambda _e: setattr(self.detach_ask, "visible", False))
+        self.detach_confirm.on_click(lambda _e: self._safe(self.detach_selected))
         self.preset_save.on_click(lambda _e: self._safe(self._save_preset))
         self.preset_delete.on_click(lambda _e: self._safe(self._delete_preset))
         for w in (self.ref_select, self.preset_select, self.ref_value, self.ref_region, self.manual_shift):
@@ -563,6 +590,12 @@ class XpsSection:
                 self.ref_region.value = None
             self.regions_line.object = regions_line_html(acq, self.members, self.regions)
             self.files_list.object = self._files_html()
+            others = {f"file {m.file_number or '?'} · {m.acq_id}": m.acq_id for m in self.members if not m.is_entry}
+            self.detach_select.options = others
+            if self.detach_select.value not in others.values():
+                self.detach_select.value = next(iter(others.values()), None)
+            self.detach_row.visible = bool(others)
+            self.detach_ask.visible = False
             cal = acq.calibration
             if cal.region_key is None and cal.region_index is not None:
                 cal = replace(cal, region_key=region_key(acq.acq_id, cal.region_index))
@@ -614,6 +647,33 @@ class XpsSection:
             for m in self.members
         )
         return f"<table style='font-size:12px; border-collapse:collapse;'>{rows}</table>"
+
+    def _ask_detach(self) -> None:
+        acq_id = self.detach_select.value
+        member = next((m for m in self.members if m.acq_id == acq_id), None)
+        if member is None:
+            return
+        n = sum(1 for r in self.regions if r.acq_id == acq_id)
+        self.detach_note.object = HELP.format(
+            f"File {html.escape(member.file_number or '?')} ({html.escape(member.source_filename or acq_id)}) leaves this sample with its "
+            f"{n} region{'s' if n != 1 else ''} and becomes a sample entry of its own, uncalibrated. Its background choices here are "
+            "dropped. To group it again, delete that entry and import the file again."
+        )
+        self.detach_ask.visible = True
+
+    def detach_selected(self) -> None:
+        """Detach the file chosen in the drawer (after the confirm button)."""
+        store, acq = self.store, self.acquisition
+        acq_id = self.detach_select.value
+        if store is None or acq is None or not acq_id:
+            return
+        detached = store.detach_file(acq_id)
+        self.detach_ask.visible = False
+        self._refresh_record()
+        self.current_region = None
+        self._load_acquisition()
+        self._library_changed()
+        self._notify("success", f"File {detached.file_number or acq_id} is now the sample entry {detached.acq_id} ({detached.name}).")
 
     # ------------------------------------------------------------------------------------------------------------ events
 

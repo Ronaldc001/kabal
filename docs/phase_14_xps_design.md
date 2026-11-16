@@ -904,3 +904,8 @@ shows no background.
     Tougaard on none.
   * The B21 O1s windows still take one joint background: 507.0–535.1 eV (155) and 508.5–533.9 eV (162).
 * A spec stored by the first 14b build keeps its method and range; its `avg_eV` is ignored and the default 5 points are used.
+* **Detach file** (answer 3). Edit info → "Files of this sample" has a file selector, "Detach file…", and a confirmation that says
+  what happens: the file leaves with its regions and becomes an uncalibrated sample entry of its own. To group it again, delete
+  that entry and import the file again. The old entry forgets that file's region choices and backgrounds (and later fits). A
+  calibration reference on one of the file's regions falls back to the first region of its line. The row is hidden when the sample
+  has one file.

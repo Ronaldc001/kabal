@@ -454,3 +454,29 @@ def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -
     sec.composition_input.value = "V2S3"
     assert XpsStore(app.catalog).require(aid).composition == "V2S3" and "V2S3" in sec.header_chips.object
     sec.edit_drawer.close()
+
+
+def test_edit_info_detaches_a_file_grouped_by_mistake(app: KabalApp) -> None:
+    """Review of 14b (answer 3): Edit info → Files → Detach file. The file becomes its own entry; the old entry forgets its regions
+    (the copy in use, a background stored on it) and lists it no more; the Library shows both entries."""
+    store = XpsStore(app.catalog)
+    first = _by_name(app, "B25_prist_01")
+    two = c1s_survey_spectrum(283.0).replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B25_prist_01")
+    dup = store.add_acquisition(parse_phi_bytes(two, "Ronal_01_7_12_B25_prist_01.spe"), two, batch="B25")
+    app._open_xps(first)
+    sec = app.experiment_view._xps
+    assert sec.detach_row.visible and list(sec.detach_select.options.values()) == [dup.acq_id]
+    sec.source_select.value = f"{dup.acq_id}:2"  # the second file's C 1s in use
+    assert store.require(first).region_choice == {"C 1s": f"{dup.acq_id}:2"}
+    sec.detach_btn.clicks += 1
+    assert sec.detach_ask.visible and "becomes a sample entry of its own" in sec.detach_note.object
+    sec.detach_cancel.clicks += 1
+    assert not sec.detach_ask.visible and store.require(dup.acq_id).entry_id == first  # nothing changed
+    sec.detach_btn.clicks += 1
+    sec.detach_confirm.clicks += 1
+    assert store.require(dup.acq_id).is_entry
+    assert [m.acq_id for m in store.members(first)] == [first] and store.require(first).region_choice == {}
+    assert not sec.detach_row.visible and sec.current_region == f"{first}:2"  # back to its own C 1s
+    assert [a.name for a in store.list_acquisitions(batch="B25")].count("B25_prist_01") == 2
+    app.sidebar.rebuild_tree()
+    assert _texts(app.sidebar.tree_container).count("B25_prist_01") == 2
