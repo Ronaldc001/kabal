@@ -1062,3 +1062,14 @@ No atomic % is reported: no RSF has been entered.
 * The RSFs are applied to the stored c/s as they are (I / RSF); whether the PHI RSFs expect transmission-corrected data is still Q5.
 * The line atomic % has no 1σ (the integrated area's uncertainty is not estimated); the species atomic % carries the share's 1σ only.
 * A new "Detect peaks" replaces the components and their names; names are not carried over by position.
+
+### 17.11 Review of 14d (2026-11-16): the user's answers (A), as built
+
+* **Include in atomic %**: an "Include" tick per line in step ④ (sample setting `quant_excluded`). Atomic % is normalised over the
+  included lines, each of which needs an RSF; the card names the lines left out.
+* **RSF convention (Q5)** stays open: the card says under every atomic % that the RSFs are applied to the stored c/s as they are and
+  that the transmission convention is not confirmed.
+* **No ±1σ on a line's atomic %** for now, said under the table.
+* **Detect peaks again keeps the names**: when the region has components, the card asks first (amber box, Replace / Cancel). Each old
+  component's chemical-state name, and its component name if the user typed one, moves to the nearest new component within
+  **0.3 eV** (closest pairs first, one to one; `core/xps/fit.transfer_names`), in the kept model and in every model tried.

@@ -27,7 +27,7 @@ from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_s
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
-from kabal.core.xps.fit import FitLimits, FitModel, FitResult, detect_and_fit, fit_region
+from kabal.core.xps.fit import FitLimits, FitModel, FitResult, detect_and_fit, fit_region, transfer_names
 from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -664,9 +664,15 @@ class XpsStore:
     def detect_fit(self, entry_id: str, key: str) -> FitResult:
         """"Detect peaks": replace the components by detected ones, fitted (``core.xps.fit.detect_and_fit``)."""
         e, y, _bg = self.subtracted(entry_id, key)
+        old = self.fit_model(entry_id, key).components
         res = detect_and_fit(
             e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key), limits=self.fit_limits()
         )
+        if old and res.ok:  # names the user gave move to the new component at the same place (user's answer of 2026-11-16)
+            line = self.region_line(entry_id, key) or "Peak"
+            transfer_names(old, res.model.components, line)
+            for cand in res.candidates:
+                transfer_names(old, cand.result.model.components, line)
         return self._store_result(entry_id, key, res, detected=True)
 
     # ---- the FWHM limits of a free component (project setting; user's answer of 2026-11-16: 0.5–6 eV by default)
@@ -813,9 +819,11 @@ class XpsStore:
         over the background range), RSF, atomic % and chemical-state shares; and one row per chemical state with its share of the
         line and atomic %. Plain dicts, for the UI and for Compare (14f).
 
-        Atomic % (design section 8) needs an RSF for EVERY line in use that has an area, all measured at ONE pass energy; otherwise
-        none is given and ``atomic_blocked`` says why (no RSF is ever assumed)."""
+        Atomic % (design section 8) needs an RSF for EVERY INCLUDED line that has an area, all measured at ONE pass energy;
+        otherwise none is given and ``atomic_blocked`` says why (no RSF is ever assumed). A line the user excluded
+        (``set_line_included``) takes no part: atomic % is normalised over the included lines (``excluded_lines`` names the others)."""
         entry = self.require_entry(entry_id)
+        excluded = set(self.excluded_lines(entry_id))
         rsf = {r.line.casefold(): r for r in self.list_sensitivity_factors()}
         lines = []
         for line, region in chosen_regions(self.sample_regions(entry_id), entry.region_choice).items():
@@ -823,7 +831,7 @@ class XpsStore:
                 continue
             row: dict[str, Any] = {
                 "line": line, "key": region.key, "source": region.source, "pass_energy": region.pass_energy_eV, "area": None,
-                "note": None,
+                "note": None, "included": line not in excluded,
             }  # fmt: skip
             try:
                 e, y, _bg = self.subtracted(entry_id, region.key)
@@ -835,12 +843,14 @@ class XpsStore:
             shares, status = self.region_shares(entry_id, region.key)
             row["shares"], row["fit_status"] = [s.to_dict() for s in shares], status
             lines.append(row)
-        with_area = [r for r in lines if r["area"] is not None]
+        with_area = [r for r in lines if r["area"] is not None and r["included"]]
         missing = [r["line"] for r in with_area if r["rsf"] is None]
         energies = sorted({r["pass_energy"] for r in with_area if r["pass_energy"] is not None})
         blocked = None
-        if not with_area:
-            blocked = "no line has an area (step ② Background)"
+        if not any(r["included"] for r in lines):
+            blocked = "every line is excluded (tick Include for the lines to quantify)"
+        elif not with_area:
+            blocked = "no included line has an area (step ② Background)"
         elif len(missing) == len(with_area):
             blocked = "no sensitivity factor entered yet (Sensitivity factors…); the app assumes none"
         elif missing:
@@ -863,7 +873,23 @@ class XpsStore:
                     "atomic_pct": at, "atomic_pct_sigma": at_sigma, "fit_status": r["fit_status"],
                 })  # fmt: skip
         used = [r["line"] for r in lines if r["atomic_pct"] is not None]
-        return {"lines": lines, "species": species, "atomic_lines": used, "lines_without_rsf": missing, "atomic_blocked": blocked}
+        return {
+            "lines": lines, "species": species, "atomic_lines": used, "lines_without_rsf": missing, "atomic_blocked": blocked,
+            "excluded_lines": [r["line"] for r in lines if not r["included"]],
+        }  # fmt: skip
+
+    def excluded_lines(self, entry_id: str) -> list[str]:
+        """The lines of a sample the user left out of atomic % (a sample setting; every line is included by default)."""
+        raw = self.require_entry(entry_id).sample_settings.get("quant_excluded") or []
+        return [str(x) for x in raw] if isinstance(raw, list) else []
+
+    def set_line_included(self, entry_id: str, line: str, included: bool) -> XpsAcquisition:
+        """Include a line in atomic % or leave it out (e.g. a weak Li 1s); the others are normalised without it."""
+        lines = {r.line for r in self.sample_regions(entry_id) if not r.is_survey}
+        if line not in lines:
+            raise XpsStoreError(f"{line} is not a line of this sample.")
+        excluded = [x for x in self.excluded_lines(entry_id) if x != line] + ([] if included else [line])
+        return self.set_sample_setting(entry_id, "quant_excluded", excluded or None)
 
     # ---- the doublet table (project setting, like the calibration presets; design 7.2)
 

@@ -282,3 +282,35 @@ def test_state_names_do_not_change_the_fit_digest_and_14c_fits_stay_current() ->
     comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in m.components]
     legacy = hashlib.sha256(json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()).hexdigest()[:16]
     assert m.matches_digest(legacy) and not m.matches_digest("0" * 16)
+
+
+def test_detect_again_asks_first_and_keeps_the_names(app: KabalApp) -> None:  # noqa: F811
+    from kabal.core.xps.states import StateName
+
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    store.save_state_names([StateName("Li2S")])
+    fs.detect_btn.clicks += 1  # no components yet: no question
+    assert not fs.detect_ask.visible and len(store.fit_model(aid, key).components) == 1
+    fs.on_table_edit("State", 0, "Li2S")
+    fs.on_table_edit("Name", 0, "main sulfide")
+    fs.detect_btn.clicks += 1  # now it asks
+    assert fs.detect_ask.visible and "replaces the 1 component" in fs.detect_ask_text.object and "0.3 eV" in fs.detect_ask_text.object
+    fs.detect_cancel.clicks += 1
+    assert not fs.detect_ask.visible and store.fit_model(aid, key).components[0].name == "main sulfide"
+    fs.detect_btn.clicks += 1
+    fs.detect_replace.clicks += 1
+    c = store.fit_model(aid, key).components[0]
+    assert not fs.detect_ask.visible and c.state == "Li2S" and c.name == "main sulfide"  # same place: the names moved
+    assert all(m["result"]["model"]["components"][0]["state"] == "Li2S" for m in store.fit_candidates(aid, key))
+
+
+def test_transfer_names_matches_by_centre_within_0p3_ev() -> None:
+    from kabal.core.xps.fit import Component, transfer_names
+
+    old = [Component("c1", "S 2p #1", 160.0, state="Li2S"), Component("c2", "bridging S", 161.5), Component("c3", "S 2p #3", 163.0, state="x")]
+    new = [Component("c1", "S 2p #1", 161.7), Component("c2", "S 2p #2", 160.25), Component("c3", "S 2p #3", 163.5)]
+    assert transfer_names(old, new, "S 2p") == 2
+    assert (new[1].state, new[0].name, new[0].state) == ("Li2S", "bridging S", None)
+    assert new[2].state is None and new[2].name == "S 2p #3"  # 0.5 eV away: not matched, the name is dropped

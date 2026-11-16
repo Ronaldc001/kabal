@@ -623,6 +623,40 @@ def detect_and_fit(
     return best
 
 
+#: re-running "Detect peaks": a new component within this distance of an old one takes over its names (eV; user's answer 2026-11-16)
+NAME_MATCH_EV = 0.3
+
+
+def _is_default_name(name: str, line: str) -> bool:
+    head, _, num = name.rpartition(" #")
+    return head == line and num.isdigit()
+
+
+def transfer_names(old: list[Component], new: list[Component], line: str, tol: float = NAME_MATCH_EV) -> int:
+    """Give the new components the names of the old ones they replace: each old component goes to the nearest new one within
+    ``tol`` eV (closest pairs first, one to one; both lists on the same axis). Its chemical-state name always moves; its component
+    name moves when the user typed it (not the default ``S 2p #2``) and no new component has it. Returns how many got names."""
+    pairs = sorted(
+        ((abs(n.center - o.center), i, j) for i, o in enumerate(old) for j, n in enumerate(new) if abs(n.center - o.center) <= tol),
+    )
+    used_old: set[int] = set()
+    used_new: set[int] = set()
+    moved = 0
+    for _d, i, j in pairs:
+        if i in used_old or j in used_new:
+            continue
+        used_old.add(i)
+        used_new.add(j)
+        o, n = old[i], new[j]
+        if o.state:
+            n.state = o.state
+        if not _is_default_name(o.name, line) and o.name not in {c.name for c in new}:
+            n.name = o.name
+        if o.state or not _is_default_name(o.name, line):
+            moved += 1
+    return moved
+
+
 def components_table(result: FitResult) -> list[dict]:
     """Rows for the UI and the report: one per component (doublets: both partners' centres and the total area)."""
     rows = []
@@ -660,5 +694,6 @@ __all__ = [
     "envelope",
     "fit_region",
     "suggest_components",
+    "transfer_names",
     "validate_model",
 ]

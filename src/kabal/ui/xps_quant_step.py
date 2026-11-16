@@ -30,14 +30,15 @@ CONTROL_HELP = {
     "region": "Shares of this region: the fitted areas of the components with the same chemical-state name, added, as % of all "
     "components (± 1σ from the fit, correlations included).",
     "sample": "Lines of this sample: area = data minus background integrated over the background range; atomic % = (area / RSF) "
-    "over the sum for all lines, once every line has an RSF and all were measured at one pass energy.",
+    "over the sum for the included lines, once each has an RSF and all were measured at one pass energy.",
     "species": "Chemical states of this sample: the share of each state in its line and, with an RSF, its atomic % (line atomic % × "
     "share). These names are what Compare follows across samples.",
     "rsf_table": "One row per line, named as in the region list (e.g. S 2p, Ti 2p). Type the RSF of your instrument and where it "
     "comes from; an empty RSF leaves the line out.",
 }
 REGION_COLUMNS = ["Chemical state", "Components", "Area", "Share (%)", "± 1σ (%)"]
-SAMPLE_COLUMNS = ["Line", "File", "PE (eV)", "Area (c/s·eV)", "RSF", "Atomic %", "Fit"]
+SAMPLE_COLUMNS = ["Include", "Line", "File", "PE (eV)", "Area (c/s·eV)", "RSF", "Atomic %", "Fit"]
+MUTED = "<div style='font-size:12px; line-height:1.35; color:#5b5e64;'>{}</div>"
 SPECIES_COLUMNS = ["Line", "Chemical state", "Share of line (%)", "± 1σ (%)", "Atomic %", "± 1σ (at. %)"]
 RSF_COLUMNS = ["Line", "RSF", "Source"]
 
@@ -76,7 +77,15 @@ class QuantStep:
         self.region_title = pn.pane.HTML("", margin=(10, 0, 0, 0), sizing_mode="stretch_width")
         self.region_note = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-quant-region-note"])
         self.region_table = _table(REGION_COLUMNS, "kabal-xps-quant-region")
-        self.sample_table = _table(SAMPLE_COLUMNS, "kabal-xps-quant-sample")
+        self.sample_table = pn.widgets.Tabulator(
+            pd.DataFrame(columns=SAMPLE_COLUMNS), show_index=False, sizing_mode="stretch_width", theme="simple",
+            layout="fit_data_stretch", margin=(4, 0, 0, 0), css_classes=["kabal-xps-quant-sample"],
+            editors={**{c: None for c in SAMPLE_COLUMNS if c != "Include"}, "Include": {"type": "tickCross"}},
+            formatters={"Include": {"type": "tickCross"}},
+            header_tooltips={"Include": "Tick to include the line in atomic %; the included lines are normalised to 100 %"},
+        )  # fmt: skip
+        self._filling = False
+        self.sample_table.on_edit(lambda e: self.s._safe(lambda: self.on_sample_edit(e.column, e.row, e.value)))
         self.sample_note = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-quant-sample-note"])
         self.species_table = _table(SPECIES_COLUMNS, "kabal-xps-quant-species")
 
@@ -116,6 +125,17 @@ class QuantStep:
         if store is None or acq is None or key is None:
             raise XpsStoreError("No XPS region shown.")
         return store, acq.acq_id, key
+
+    def on_sample_edit(self, column: str, row: int, value: Any) -> None:
+        """The Include tick of a line (row = position in the table, which follows ``quantify``'s line order)."""
+        if column != "Include" or self._filling or self.last is None:
+            return
+        lines = self.last["lines"]
+        if not 0 <= row < len(lines):
+            return
+        store, aid, _key = self._ctx
+        store.set_line_included(aid, lines[row]["line"], bool(value))
+        self.s._draw()
 
     # ------------------------------------------------------------------------------------------------------------ RSF table
 
@@ -186,15 +206,33 @@ class QuantStep:
                 fit = r["fit_status"]
             area = "—" if r["area"] is None else f"{r['area']:.0f}"
             pe = "—" if r["pass_energy"] is None else f"{r['pass_energy']:g}"
-            rows.append([r["line"], r["source"], pe, area, "—" if r["rsf"] is None else f"{r['rsf']:g}", _pct(r["atomic_pct"]), fit])
-        self.sample_table.value = pd.DataFrame(rows, columns=SAMPLE_COLUMNS)
+            rows.append([
+                bool(r["included"]), r["line"], r["source"], pe, area, "—" if r["rsf"] is None else f"{r['rsf']:g}",
+                _pct(r["atomic_pct"]), fit,
+            ])  # fmt: skip
+        self._filling = True
+        try:
+            self.sample_table.value = pd.DataFrame(rows, columns=SAMPLE_COLUMNS)
+        finally:
+            self._filling = False
         notes = []
         if q["atomic_blocked"]:
             notes.append(f"No atomic %: {q['atomic_blocked']}.")
         for r in q["lines"]:
             if r["note"]:
                 notes.append(f"{r['line']}: {r['note']}")
-        self.sample_note.object = "".join(AMBER.format(html.escape(n)) for n in notes)
+        info = []
+        if q["atomic_lines"]:
+            info.append(f"Relative atomic % over the included lines ({', '.join(q['atomic_lines'])}), normalised to 100 %"
+                        + (f"; left out: {', '.join(q['excluded_lines'])}." if q["excluded_lines"] else "."))
+            info.append("The RSFs are applied to the stored c/s as they are; whether they expect transmission-corrected data is not "
+                        "confirmed yet (open question Q5).")
+            info.append("No ± 1σ on a line's atomic % yet: the uncertainty of the integrated area is not estimated.")
+        elif q["excluded_lines"]:
+            info.append(f"Left out of atomic %: {', '.join(q['excluded_lines'])}.")
+        self.sample_note.object = "".join(AMBER.format(html.escape(n)) for n in notes) + "".join(
+            MUTED.format(html.escape(n)) for n in info
+        )
 
         self.species_table.value = pd.DataFrame(
             [[sp["line"], sp["state"] if sp["named"] else f"{sp['state']} (no name)", _pct(100 * sp["fraction"]),

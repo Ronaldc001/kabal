@@ -236,14 +236,27 @@ class FitStep:
                     "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)"},
         )  # fmt: skip
 
+        self.detect_ask_text = pn.pane.HTML("", margin=(4, 8, 0, 0), sizing_mode="stretch_width")
+        self.detect_replace = pn.widgets.Button(name="Replace", button_type="primary", margin=(4, 8, 0, 0),
+                                                css_classes=["kabal-xps-fit-detect-replace"])  # fmt: skip
+        self.detect_cancel = pn.widgets.Button(name="Cancel", button_type="light", margin=(4, 0, 0, 0))
+        self.detect_ask = pn.Column(
+            self.detect_ask_text, pn.Row(self.detect_replace, self.detect_cancel, margin=0), visible=False, margin=(8, 0, 0, 0),
+            sizing_mode="stretch_width", css_classes=["kabal-xps-fit-detect-ask"],
+            styles={"background": "#fef3c7", "border": "1px solid #f59e0b", "border-radius": "8px", "padding": "8px"},
+        )  # fmt: skip
+
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=0,
                    styles={"flex-wrap": "wrap"}),
+            self.detect_ask,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
-        self.detect_btn.on_click(lambda _e: self.s._safe(self.detect))
+        self.detect_btn.on_click(lambda _e: self.s._safe(self.ask_detect))
+        self.detect_replace.on_click(lambda _e: self.s._safe(self.detect))
+        self.detect_cancel.on_click(lambda _e: setattr(self.detect_ask, "visible", False))
         self.add_btn.on_click(lambda _e: self.s._safe(self.add_component))
         self.fit_btn.on_click(lambda _e: self.s._safe(self.run_fit))
         self.clear_btn.on_click(lambda _e: self.s._safe(self.clear))
@@ -287,7 +300,27 @@ class FitStep:
         if warn:
             self.s._notify("warning", warn)
 
+    def ask_detect(self) -> None:
+        """Detect peaks; when the region already has components, ask first (they are replaced; names move by position)."""
+        store, aid, key = self._ctx
+        comps = store.fit_model(aid, key).components
+        if not comps:
+            self.detect()
+            return
+        named = sum(1 for c in comps if c.state)
+        n = len(comps)
+        self.detect_ask_text.object = (
+            "<div style='font-size:12.5px; color:#7c4a03;'>Detect peaks again replaces the "
+            f"{n} component{'s' if n != 1 else ''} of this region. "
+            + (f"The {named} chemical-state name{'s' if named != 1 else ''} (and names you typed) move to a new component within "
+               "0.3 eV of the old one; a name with no new component there is dropped." if named else
+               "Names you typed move to a new component within 0.3 eV of the old one.")
+            + "</div>"
+        )  # fmt: skip
+        self.detect_ask.visible = True
+
     def detect(self) -> None:
+        self.detect_ask.visible = False
         store, aid, key = self._ctx
         res = store.detect_fit(aid, key)
         if not res.ok:

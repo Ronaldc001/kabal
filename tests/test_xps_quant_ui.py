@@ -70,7 +70,8 @@ def test_atomic_percent_from_the_rsf_table(app: KabalApp) -> None:  # noqa: F811
     expected = 100.0 * amount["S 2p"] / sum(amount.values())
     assert by["S 2p"]["atomic_pct"] == pytest.approx(expected) and by["C 1s"]["atomic_pct"] == pytest.approx(100.0 - expected)
     sample = qs.sample_table.value
-    assert sample[sample["Line"] == "S 2p"].iloc[0]["Atomic %"] == f"{expected:.1f}" and qs.sample_note.object == ""
+    assert sample[sample["Line"] == "S 2p"].iloc[0]["Atomic %"] == f"{expected:.1f}" and "No atomic %" not in qs.sample_note.object
+    assert "Q5" in qs.sample_note.object
     sp = q["species"][0]
     assert sp["state"] == "Li2S" and sp["atomic_pct"] == pytest.approx(expected)  # one component: the whole line
     qs.rsf_table.value = pd.DataFrame([["S 2p", "abc", "x"]], columns=["Line", "RSF", "Source"], dtype=object)
@@ -102,3 +103,29 @@ def test_atomic_percent_is_refused_across_pass_energies(app: KabalApp, monkeypat
     monkeypatch.setattr(store, "sample_regions", lambda _e: changed)
     q = store.quantify(aid)
     assert q["atomic_lines"] == [] and "different pass energies" in q["atomic_blocked"] and "55" in q["atomic_blocked"]
+
+
+def test_a_line_can_be_left_out_of_atomic_percent(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, store = _fitted_and_named(app)
+    sec.steps.value = STEPS[3]
+    qs = sec.quant_step
+    store.save_sensitivity_factors([SensitivityFactor("S 2p", 0.5, "test value")])  # C 1s has none
+    sec._draw()
+    assert "no sensitivity factor for C 1s" in qs.sample_note.object
+    sample = qs.sample_table.value
+    assert list(sample.columns)[0] == "Include" and bool(sample.iloc[list(sample["Line"]).index("C 1s")]["Include"])
+    qs.on_sample_edit("Include", list(sample["Line"]).index("C 1s"), False)  # the tick of C 1s
+    q = store.quantify(aid)
+    assert store.excluded_lines(aid) == ["C 1s"] and q["excluded_lines"] == ["C 1s"] and q["atomic_blocked"] is None
+    by = {r["line"]: r for r in q["lines"]}
+    assert by["S 2p"]["atomic_pct"] == pytest.approx(100.0) and by["C 1s"]["atomic_pct"] is None
+    note = qs.sample_note.object
+    assert "over the included lines (S 2p)" in note and "left out: C 1s" in note and "Q5" in note and "No ± 1σ" in note
+    assert not bool(qs.sample_table.value.iloc[list(qs.sample_table.value["Line"]).index("C 1s")]["Include"])
+    store.set_line_included(aid, "C 1s", True)
+    assert store.excluded_lines(aid) == [] and store.quantify(aid)["atomic_blocked"] == "no sensitivity factor for C 1s"
+    with pytest.raises(XpsStoreError, match="not a line"):
+        store.set_line_included(aid, "Ti 2p", False)
+    store.set_line_included(aid, "C 1s", False)
+    store.set_line_included(aid, "S 2p", False)
+    assert "every line is excluded" in store.quantify(aid)["atomic_blocked"]
