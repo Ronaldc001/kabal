@@ -377,6 +377,8 @@ class XpsSection:
             None, style_group="experiment", style_kind="xps_region", style_label="XPS region", sizing_mode="stretch_both", margin=0,
             css_classes=["kabal-xps-card-plot"], config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover", "displaylogo": False},
         )  # fmt: skip
+        # "Place peak" (step ③): a click on the plot places a component there
+        self.plot.param.watch(lambda e: self._safe(lambda: self.fit_step.on_plot_click(e.new)), "click_data")
         self.plot_box = pn.Column(
             self.plot, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=(8, 0, 0, 0),
             styles={"flex": "0 0 auto", "width": "100%", "overflow": "hidden"},

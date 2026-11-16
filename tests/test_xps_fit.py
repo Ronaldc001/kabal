@@ -181,3 +181,86 @@ def test_fwhm_limits_bound_the_fit_and_are_validated() -> None:
     assert "positive" in FitLimits(0.0, 6.0).validate() and "above the smallest" in FitLimits(2.0, 1.0).validate()
     assert "at most" in FitLimits(0.5, 50.0).validate() and FitLimits.from_dict({"fwhm_min": -1}) == FitLimits()
     assert FitLimits.from_dict(FitLimits(0.7, 4.0).to_dict()) == FitLimits(0.7, 4.0)
+
+
+# ------------------------------------------------------------------------------------------- weights (B) and weak signals (C)
+
+TI_E = np.round(np.arange(445.0, 470.0 + 1e-9, 0.1), 6)
+
+
+def _ti(center: float, area: float, fwhm: float = 1.4) -> np.ndarray:
+    c = Component("t", "t", center, fwhm, 30.0, area).apply_doublet(TI2P)
+    c.fwhm_ratio = 1.4
+    return component_curve(c, TI_E)
+
+
+def test_poisson_sigma_follows_the_square_root_of_the_counts() -> None:
+    from kabal.core.xps.fit import poisson_sigma
+
+    rng = np.random.default_rng(7)
+    counts = 2000.0 + 8000.0 * np.exp(-0.5 * ((E - 162.0) / 0.8) ** 2)
+    y = rng.poisson(counts).astype(float)
+    sig = poisson_sigma(y)
+    assert np.median(sig / np.sqrt(counts)) == pytest.approx(1.0, abs=0.1)  # σ = √counts for counts
+    assert sig[np.argmax(counts)] > 2.0 * sig[0]  # larger where the intensity is
+    scaled = poisson_sigma(y / 4.0)  # c/s with an unknown time: σ scales with the data, not with √
+    assert np.median(scaled / sig) == pytest.approx(0.25, abs=0.03)
+
+
+def test_a_weighted_fit_reaches_chi2_of_one_on_counting_noise_and_uses_its_bic() -> None:
+    from kabal.core.xps.fit import bic, poisson_sigma
+
+    rng = np.random.default_rng(8)
+    base = 3000.0
+    truth = _s2p(161.0, 9000.0)
+    raw = rng.poisson(base + truth).astype(float)
+    sub = raw - base
+    sig = poisson_sigma(raw)
+    start = FitModel([Component("c1", "S 2p #1", 160.8, 1.2, 30.0, 6000.0).apply_doublet(S2P)])
+    res = fit_region(E, sub, start, sigma=sig)
+    m = res.metrics
+    assert res.ok and m["weighted"] == 1.0 and m["chi2_red"] == pytest.approx(1.0, abs=0.2)
+    chi2 = m["chi2_red"] * (m["n_points"] - m["n_free"])
+    assert m["bic"] == pytest.approx(bic(chi2, int(m["n_points"]), int(m["n_free"]), weighted=True))
+    assert abs(res.model.components[0].area - 9000.0) < 3 * res.sigma["c1.area"]
+    plain = fit_region(E, sub, start)
+    assert plain.metrics["weighted"] == 0.0 and "chi2_red" not in plain.metrics
+    assert not fit_region(E, sub, start, sigma=sig[:-1]).ok
+
+
+def test_peak_seeds_measure_widths_and_merge_doublet_partners() -> None:
+    from kabal.core.xps.fit import NORMAL, WEAK, find_peaks_seeds, seed_components
+
+    one = _ti(456.0, 20000.0)  # 2p3/2 at 456.0, partner at 462.0: two maxima one splitting apart -> ONE doublet seed
+    seeds = find_peaks_seeds(TI_E, one, TI2P)
+    assert len(seeds) == 1 and seeds[0][0] == pytest.approx(456.0, abs=0.1) and seeds[0][2] == pytest.approx(1.4, abs=0.15)
+    assert len(find_peaks_seeds(TI_E, one, None)) == 2  # as singlets, both maxima count
+    rng = np.random.default_rng(9)
+    weak = _ti(451.0, 400.0) + _ti(455.7, 420.0) + rng.normal(0.0, 19.0, TI_E.size)  # like 151 Ti 2p: 4.7 eV apart, ~140 c/s
+    found = find_peaks_seeds(TI_E, weak, TI2P, WEAK)
+    assert sorted(round(c) for c, _h, _w in found)[:2] == [451, 456] or sorted(round(c) for c, _h, _w in found)[:2] == [451, 455]
+    assert len(find_peaks_seeds(TI_E, weak, TI2P, NORMAL)) <= len(found)
+    comps = seed_components(TI_E, one, "Ti 2p", TI2P)
+    assert len(comps) == 1 and comps[0].doublet and comps[0].fwhm == pytest.approx(1.4, abs=0.15)
+
+
+def test_weak_detect_finds_two_weak_doublets_that_normal_detect_merges() -> None:
+    from kabal.core.xps.fit import WEAK
+
+    rng = np.random.default_rng(10)
+    y = _ti(451.0, 450.0) + _ti(455.7, 450.0) + rng.normal(0.0, 19.0, TI_E.size)
+    res = detect_and_fit(TI_E, y, "Ti 2p", TI2P, settings=WEAK)
+    centres = sorted(c.center for c in res.model.components)
+    assert res.ok and len(centres) >= 2 and centres[0] == pytest.approx(451.0, abs=0.3) and any(abs(c - 455.7) < 0.3 for c in centres)
+
+
+def test_place_component_puts_a_doublet_where_asked() -> None:
+    from kabal.core.xps.fit import FitError, place_component
+
+    y = _s2p(160.0, 6000.0) + _s2p(163.0, 1500.0)
+    one = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 6000.0).apply_doublet(S2P)])
+    c = place_component(E, y, one, 163.0, "S 2p", S2P)
+    assert c.center == 163.0 and c.doublet and c.splitting == 1.18 and c.name == "S 2p #2" and c.cid == "c2"
+    assert c.fwhm == pytest.approx(0.9, abs=0.2) and c.area > 0
+    with pytest.raises(FitError, match="outside the fit range"):
+        place_component(E, y, one, 150.0, "S 2p", S2P)

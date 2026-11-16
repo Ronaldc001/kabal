@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from kabal.ui.xps_section import XpsSection
 
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
+STEP_FIT = "③ Fit"
 OWN = "— own value —"
 NO_STATE = "— none —"
 
@@ -46,6 +47,9 @@ CONTROL_HELP = {
     "detect": "Detect peaks: finds the peaks of the background-subtracted data, puts one component on each (a doublet for 2p lines) "
     "and fits them; a component is added only when it lowers the BIC. Start here.",
     "add": "+ Add component: adds one component where the current ones leave the most signal unexplained.",
+    "weak": "Weak signal: Detect peaks also takes peaks down to 3 noise σ (instead of 5) and smooths more; for weak regions.",
+    "place": "Place peak: then click on the data points where a peak is; a component (a doublet for 2p lines) is put there and "
+    "fitted.",
     "fit": "Fit: adjusts every free value to the data (least squares). Run it after each change.",
     "clear": "Remove all: deletes every component of this region.",
     "doublets": "Doublet table…: the spin–orbit splitting, area ratio and width rule of each line, for this project.",
@@ -113,12 +117,16 @@ class FitStep:
         btn = {"margin": (0, 8, 0, 0), "button_type": "default"}
         self.detect_btn = pn.widgets.Button(name="Detect peaks", css_classes=["kabal-xps-fit-detect"], **{**btn, "button_type": "primary"})
         self.add_btn = pn.widgets.Button(name="+ Add component", css_classes=["kabal-xps-fit-add"], **btn)
+        self.weak = pn.widgets.Checkbox(name="Weak signal", value=False, margin=(8, 12, 0, 0), css_classes=["kabal-xps-fit-weak"])
+        self.place_btn = pn.widgets.Toggle(name="Place peak", value=False, button_type="default", margin=(0, 8, 0, 0),
+                                           css_classes=["kabal-xps-fit-place"])  # fmt: skip
         self.fit_btn = pn.widgets.Button(name="Fit", css_classes=["kabal-xps-fit-run"], **btn)
         self.clear_btn = pn.widgets.Button(name="Remove all", css_classes=["kabal-xps-fit-clear"], **btn)
         self.doublets_btn = pn.widgets.Button(name="Doublet table…", css_classes=["kabal-xps-fit-doublets"], **btn)
         self.states_btn = pn.widgets.Button(name="Chemical states…", css_classes=["kabal-xps-fit-states"], **btn)
         self.buttons_help = pn.pane.HTML(
-            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "add", "fit", "clear", "doublets", "states")),
+            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "weak", "add", "place", "fit", "clear", "doublets",
+                                                                         "states")),
             margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-help"],
         )  # fmt: skip
         self.table = pn.widgets.Tabulator(
@@ -247,8 +255,8 @@ class FitStep:
         )  # fmt: skip
 
         self.panel = pn.Column(
-            pn.Row(self.detect_btn, self.add_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=0,
-                   styles={"flex-wrap": "wrap"}),
+            pn.Row(self.detect_btn, self.weak, self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn,
+                   self.states_btn, margin=0, styles={"flex-wrap": "wrap"}),
             self.detect_ask,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
@@ -257,6 +265,7 @@ class FitStep:
         self.detect_btn.on_click(lambda _e: self.s._safe(self.ask_detect))
         self.detect_replace.on_click(lambda _e: self.s._safe(self.detect))
         self.detect_cancel.on_click(lambda _e: setattr(self.detect_ask, "visible", False))
+        self.place_btn.param.watch(lambda _e: self.s._safe(self._on_place_toggle), "value")
         self.add_btn.on_click(lambda _e: self.s._safe(self.add_component))
         self.fit_btn.on_click(lambda _e: self.s._safe(self.run_fit))
         self.clear_btn.on_click(lambda _e: self.s._safe(self.clear))
@@ -322,12 +331,43 @@ class FitStep:
     def detect(self) -> None:
         self.detect_ask.visible = False
         store, aid, key = self._ctx
-        res = store.detect_fit(aid, key)
+        res = store.detect_fit(aid, key, weak=bool(self.weak.value))
         if not res.ok:
             self.s._notify("warning", res.message)
         else:
             self._warn_axis()
+            self._weak_hint(res.metrics.get("r2"), res.warnings)
         self.selected = None
+        self.s._draw()
+
+    def _weak_hint(self, r2: float | None, warnings: list[str]) -> None:
+        """A friendly nudge when a fit explains little or runs into its bounds."""
+        at_bound = any("at its bound" in w for w in warnings)
+        if (r2 is not None and r2 < 0.9) or at_bound:
+            tip = "try Weak signal, or Place peak on each peak you see" if not self.weak.value else "try Place peak on each peak you see"
+            self.s._notify("info", f"Weak region (R² {_fmt(r2, 2)}{', values at their bounds' if at_bound else ''}): {tip}.")
+
+    def _on_place_toggle(self) -> None:
+        self.place_btn.name = "Click on the plot…" if self.place_btn.value else "Place peak"
+
+    def on_plot_click(self, data: Any) -> None:
+        """A click on the plot while "Place peak" is on: a component at the clicked energy (axis shown → stored), fitted."""
+        if not self.place_btn.value or not data or self.s.steps.value != STEP_FIT:
+            return
+        pts = data.get("points") or []
+        if not pts or pts[0].get("x") is None:
+            return
+        self.place_at(float(pts[0]["x"]))
+
+    def place_at(self, shown_eV: float) -> None:
+        store, aid, key = self._ctx
+        self.place_btn.value = False
+        res, name = store.place_peak(aid, key, shown_eV - self._shift())
+        if res.ok:
+            self.s._notify("success", f"Placed {name} at {shown_eV:.2f} eV and fitted.")
+            self._weak_hint(res.metrics.get("r2"), res.warnings)
+        else:
+            self.s._notify("warning", f"Placed {name} at {shown_eV:.2f} eV; the fit failed: {res.message}")
         self.s._draw()
 
     def add_component(self) -> None:
@@ -770,10 +810,15 @@ class FitStep:
         m = self.result.get("metrics") or {}
         r2, rms, noise, ab, b = m.get("r2"), m.get("rms"), m.get("noise"), m.get("abbe"), m.get("bic")
         n_free, n_pts = int(m.get("n_free", 0)), int(m.get("n_points", 0))
+        weighted = bool(m.get("weighted"))
+        weights = (
+            f"weighted for counting noise (σ ∝ √intensity, scaled to the measured noise) · χ²/dof {_fmt(m.get('chi2_red'), 2)} "
+            "(≈ 1: residuals at the noise level)" if weighted else "unweighted"
+        )  # fmt: skip
         text = (
             f"R² {_fmt(r2, 4)} · residual RMS {_fmt(rms, 0)} c/s (noise ≈ {_fmt(noise, 0)} c/s) · Abbe {_fmt(ab, 2)} "
-            f"(≈ 1: random residuals; towards 0: structure left) · BIC {_fmt(b, 1)} · {n_free} free values on {n_pts} points · unweighted "
-            "(counts per point unknown)"
+            f"(≈ 1: random residuals; towards 0: structure left) · BIC {_fmt(b, 1)} · {n_free} free values on {n_pts} points · "
+            f"{weights}"
         )
         warns = self.result.get("warnings") or []
         warn_html = "".join(f"<div style='color:#b45309;'>⚠ {html.escape(w)}</div>" for w in warns)

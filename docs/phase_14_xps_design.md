@@ -1073,3 +1073,49 @@ No atomic % is reported: no RSF has been entered.
 * **Detect peaks again keeps the names**: when the region has components, the card asks first (amber box, Replace / Cancel). Each old
   component's chemical-state name, and its component name if the user typed one, moves to the nearest new component within
   **0.3 eV** (closest pairs first, one to one; `core/xps/fit.transfer_names`), in the kept model and in every model tried.
+
+### 17.12 Review of 14d: weighted fits (B) and weak signals (C), as built
+
+**B. Weights.** Counting noise grows with the intensity: σᵢ = s·√mᵢ, mᵢ = the measured intensity BEFORE the background is removed
+(5-point mean, floored at 1 % of its maximum), s from the robust scatter of the second differences normalised by √(6 mᵢ), so the σᵢ
+match the measured noise (`core/xps/fit.poisson_sigma`). Every fit of the card is weighted; χ² = Σ(rᵢ/σᵢ)², BIC = χ² + k ln n, the
+quality line shows χ²/dof (≈ 1 = residuals at the noise level), the 1σ are scaled by χ²/dof. Fits stored before are outdated ("made
+without the counting-noise weights"). The weighted problem has more local minima: searching with weighted fits gave 162 S 2p
+χ²/dof 4.28 (two components 0.05 eV apart); so "Detect peaks" **searches unweighted** (which components, which start values) and
+**refits each model weighted**; the weighted BIC decides. A plain Fit tries the weighted fit from the current values and from the
+unweighted fit and keeps the lower BIC.
+
+| region (Shirley auto range, as measured) | kept | χ²/dof | BIC of the models tried (ΔBIC) | main shares (%) |
+|---|---|---|---|---|
+| 149 S 2p | 3 doublets (same) | 1.33 | 6759.0 · 2055.5 · 131.3 · 4th 123.1 (−8.1, comparison only) | 75.7 ± 0.8 · 14.0 · 10.3 |
+| 149 Ti 2p | 2 doublets (same) | 2.99 | **1 doublet 8012.3 · 2 doublets 585.1 (−7427.2)** · 3rd 512.5 (−72.6, comparison only) | 48.8 ± 1.6 · 51.2 ± 1.6 |
+| 151 S 2p | 2 doublets (same) | 1.81 | 3698.4 · 160.3 · 3rd 125.2 (−35.1, comparison only) | 80.9 · 19.1 |
+| 151 Ti 2p | 1 doublet (same, FWHM at 6 eV) | 3.26 | 513.7 · 2nd 268.3 (−245.4, comparison only) | — |
+| 155 S 2p | 3 doublets (same) | 1.49 | 5973.8 · 2929.7 · 168.7 · 4th 167.5 (−1.2) | 85.3 · 8.0 · 6.7 |
+| 162 S 2p | 3 doublets (same) | 1.60 | 8230.3 · 3739.5 · 146.4 · 4th 120.4 (−26.0) | 77.8 · 14.1 · 8.0 |
+
+* The kept models do not change; the centres move by at most 0.04 eV, the S 2p shares by ≤ 1.2 points. 149 Ti 2p: 2 doublets are
+  preferred by ΔBIC −7427 weighted; χ²/dof 2.99 with 2 doublets says structure is still left (an asymmetric line would also do this).
+* Every comparison-only model lowers the weighted BIC; they are not kept because no peak stands out there (5σ). Residuals are not
+  fully independent (Abbe 0.4–0.75), which still makes BIC lean towards extra components.
+
+**C. Weak signals** (151 Ti 2p: peaks near 451.0 and 455.7 eV as measured, ~140 c/s over the background, noise 19 c/s; shoulder
+452–453 eV).
+* **Seeds from every peak at once** (`find_peaks_seeds`, `seed_components`): the maxima of the smoothed data with a prominence
+  above the threshold, each with the **FWHM measured at half its prominence**; on a doublet line, a maximum one splitting
+  (table bounds ± 0.3 eV) above another and not higher is its 2p1/2: the pair seeds **one doublet**. Detect fits the k highest
+  seeds together for k = 1, 2, … (BIC), then continues on the residual. A component added on the residual gets the FWHM measured
+  on its residual peak (narrower half width, so a neighbour does not widen it).
+* **Weak signal** (checkbox by Detect peaks): threshold 3σ and 1 % of the maximum, 9-point smoothing (normal 5σ, 2 %, 5 points).
+  On 151 Ti 2p the 451.0 eV peak stands only ~83 c/s above the valley next to it, under 5σ = 97 c/s: only Weak signal sees it.
+* **Place peak** (toggle, then a click on the data points): a component (a doublet on a doublet line) at the clicked energy, with
+  the height left unexplained there and the FWHM measured on that local peak, then everything is fitted.
+
+| 151 Ti 2p (weighted) | doublets (2p3/2, FWHM 2p3/2 / 2p1/2, splitting) | R² | χ²/dof | Abbe |
+|---|---|---|---|---|
+| before (normal Detect) | 452.87 eV, 6.00 / 8.53 eV (FWHM and splitting at their bounds) | 0.358 | 3.26 | 0.33 |
+| Weak signal | 455.63 (2.20 / 3.28, 6.10) · 451.52 (2.79 / 5.59, 5.70): shares 40.4 ± 3.5 / 59.6 ± 3.5 % | 0.716 | 1.50 | 0.74 |
+| + Place peak at 452.6 | 455.62 (1.33 / 2.66) · 450.96 (1.16 / 1.24) · 452.58 (3.40 / 6.81); all splittings 6.10 | 0.809 | 1.05 | 1.08 |
+
+Every splitting of 151 sits at a bound of 5.7–6.1 eV: the region is too weak to measure them; fixing the splitting (Doublet table) is
+the user's call.

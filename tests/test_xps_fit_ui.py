@@ -46,7 +46,7 @@ def test_detect_then_edit_then_fit(app: KabalApp) -> None:  # noqa: F811
     assert c.doublet and c.splitting == 1.18 and c.center == pytest.approx(159.5, abs=0.02)
     assert list(fs.table.value.columns) == TABLE_COLUMNS and fs.table.value.iloc[0]["Name"] == "S 2p #1"
     assert "Δ 1.18 eV · 2:1" in fs.table.value.iloc[0]["Doublet"]
-    assert "R² " in fs.metrics.object and "Abbe" in fs.metrics.object and "unweighted" in fs.metrics.object
+    assert "R² " in fs.metrics.object and "Abbe" in fs.metrics.object and "weighted for counting noise" in fs.metrics.object
     names = [d.name for d in sec.plot.object.data]
     assert names == ["Data − background", "S 2p #1 (2p3/2 + 2p1/2)", "Envelope", "Residual"]
     # an edit in the table (on the axis shown) makes the result stale; Fit refreshes it
@@ -314,3 +314,24 @@ def test_transfer_names_matches_by_centre_within_0p3_ev() -> None:
     assert transfer_names(old, new, "S 2p") == 2
     assert (new[1].state, new[0].name, new[0].state) == ("Li2S", "bridging S", None)
     assert new[2].state is None and new[2].name == "S 2p #3"  # 0.5 eV away: not matched, the name is dropped
+
+
+def test_weak_signal_and_place_peak(app: KabalApp) -> None:  # noqa: F811
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    key = sec.current_region
+    fs.weak.value = True
+    fs.detect_btn.clicks += 1
+    n0 = len(store.fit_model(aid, key).components)
+    assert n0 >= 1 and "weighted for counting noise" in fs.metrics.object and "χ²/dof" in fs.metrics.object
+    fs.on_plot_click({"points": [{"x": 165.0}]})  # Place peak is off: a click does nothing
+    assert len(store.fit_model(aid, key).components) == n0
+    fs.place_btn.value = True
+    assert fs.place_btn.name == "Click on the plot…"
+    fs.on_plot_click({"points": [{"x": 163.0}]})  # the axis shown is as measured here
+    model, result, stale = store.fit_record(aid, key)
+    assert len(model.components) == n0 + 1 and any(abs(c.center - 163.0) < 1.5 for c in model.components)
+    assert result is not None and not stale and not fs.place_btn.value and fs.place_btn.name == "Place peak"
+    fs.place_btn.value = True
+    with pytest.raises(XpsStoreError, match="outside the fit range"):
+        fs.place_at(120.0)

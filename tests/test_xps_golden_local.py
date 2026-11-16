@@ -444,3 +444,40 @@ def test_fits_of_the_real_s2p_and_ti2p() -> None:
                 assert one.splitting == pytest.approx(5.947, abs=0.01) and 5.7 < one.splitting < 6.1
                 assert one.fwhm == pytest.approx(1.94, abs=0.02) and one.fwhm * one.fwhm_ratio == pytest.approx(2.79, abs=0.03)
     assert seen == set(DETECTED)
+
+
+def test_weighted_detect_and_weak_signal_on_the_real_s2p_and_ti2p() -> None:
+    """Review of 14d (B, C): fits weighted for counting noise keep the same number of components as the unweighted ones with
+    χ²/dof 1.3–3.3; 149 Ti 2p prefers 2 doublets (BIC); on 151 Ti 2p the Weak signal option finds the 451 and 455.7 eV doublets
+    that the normal threshold merges into one doublet stuck at its 6 eV FWHM bound, and a peak placed at the 452.6 eV shoulder
+    brings χ²/dof to about 1 (values computed in this session, docs/phase_14_xps_design.md 17.12)."""
+    from kabal.core.xps.fit import WEAK, FitModel, detect_and_fit, fit_region, place_component, poisson_sigma
+    from kabal.core.xps.lines import region_line
+
+    seen = set()
+    for name in sorted(p.name for p in DATA.glob("*.spe")):
+        number = name.split("_")[2]
+        for r in _read(name).regions:
+            if (number, r.name) not in DETECTED:
+                continue
+            seen.add((number, r.name))
+            e, y, d = _subtracted(r)
+            be, raw = np.asarray(r.binding_energy), np.asarray(r.intensity[0], dtype=float)
+            o = np.argsort(be)
+            sig = np.interp(e, be[o], poisson_sigma(raw[o]))
+            label = region_line(r.name, r.atomic_number).label
+            res = detect_and_fit(e, y, label, d, sigma=sig)
+            assert res.ok and len(res.model.components) == DETECTED[(number, r.name)][0], (name, r.name)
+            assert res.metrics["weighted"] == 1.0 and 1.0 < res.metrics["chi2_red"] < 3.5
+            if (number, r.name) == ("149", "Ti2p"):
+                assert [round(c.bic, 1) for c in res.candidates[:2]] == pytest.approx([8012.3, 585.1], abs=0.2)
+            if (number, r.name) == ("151", "Ti2p"):
+                assert any("FWHM of Ti 2p #1 is at its bound (6)" in w for w in res.warnings)  # before
+                weak = detect_and_fit(e, y, label, d, sigma=sig, settings=WEAK)
+                centres = sorted(c.center for c in weak.model.components)
+                assert len(centres) == 2 and centres == pytest.approx([451.52, 455.63], abs=0.05)
+                assert weak.metrics["r2"] == pytest.approx(0.716, abs=0.005) and weak.metrics["chi2_red"] == pytest.approx(1.50, abs=0.02)
+                placed = place_component(e, y, weak.model, 452.6, label, d)
+                three = fit_region(e, y, FitModel([*weak.model.components, placed]), sigma=sig)
+                assert three.metrics["chi2_red"] == pytest.approx(1.05, abs=0.02) and three.metrics["bic"] < weak.metrics["bic"]
+    assert seen == set(DETECTED)

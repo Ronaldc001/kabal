@@ -72,7 +72,7 @@ def test_visual_xps_fit_step_on_real_s2p_and_ti2p(page: Page, real_xps_server: s
     n_s = len(info["names"]) - 3
     assert n_s == 3 and all("(2p3/2 + 2p1/2)" in n for n in info["names"][1:-2])  # 3 sulfur doublets (golden test)
     metrics = _deep_text(page, ".kabal-xps-fit-metrics")
-    assert "R² 0.999" in metrics and "Abbe" in metrics and "unweighted" in metrics
+    assert "R² 0.999" in metrics and "Abbe" in metrics and "weighted for counting noise" in metrics
     table = _deep_text(page, ".kabal-xps-fit-table")
     assert all(f"S 2p #{k}" in table for k in (1, 2, 3)) and "Δ 1.18 eV · 2:1" in table  # every row drawn
     page.mouse.move(1275, 2095)

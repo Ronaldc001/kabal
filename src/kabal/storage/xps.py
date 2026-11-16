@@ -27,7 +27,20 @@ from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_s
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
-from kabal.core.xps.fit import FitLimits, FitModel, FitResult, detect_and_fit, fit_region, transfer_names
+from kabal.core.xps.fit import (
+    NORMAL,
+    WEAK,
+    WEIGHTING,
+    FitError,
+    FitLimits,
+    FitModel,
+    FitResult,
+    detect_and_fit,
+    fit_region,
+    place_component,
+    poisson_sigma,
+    transfer_names,
+)
 from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -544,7 +557,7 @@ class XpsStore:
         shift, warn = self.fit_axis(entry_id)
         return {
             "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
-            "shift_eV": round(shift, 6), "calibrated": warn is None,
+            "shift_eV": round(shift, 6), "calibrated": warn is None, "weighting": WEIGHTING,
         }  # fmt: skip
 
     def _context_change(self, entry_id: str, key: str, stored: dict[str, Any]) -> str | None:
@@ -553,6 +566,8 @@ class XpsStore:
             return "the background changed"
         if FitLimits.from_dict(stored.get("limits")) != FitLimits.from_dict(now["limits"]):
             return "the FWHM limits changed"
+        if stored.get("weighting") != now["weighting"]:
+            return "made without the counting-noise weights (refit to use them)"
         old = stored.get("shift_eV")
         if isinstance(old, int | float) and abs(float(old) - now["shift_eV"]) > 1e-6:
             moved = now["shift_eV"] - float(old)
@@ -639,6 +654,16 @@ class XpsStore:
         order = np.argsort(be[m])
         return be[m][order], sub[m][order], bg
 
+    def fit_data(self, entry_id: str, key: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(binding energy as measured, data − background, σ per point)`` for a weighted fit: σ from the counting noise of the
+        measured data before the background is removed (``core.xps.fit.poisson_sigma``)."""
+        e, sub, _bg = self.subtracted(entry_id, key)
+        be, y = self.key_data(key)
+        order = np.argsort(np.asarray(be, dtype=float))
+        sig_all = poisson_sigma(np.asarray(y, dtype=float)[order])
+        sig = np.interp(e, np.asarray(be, dtype=float)[order], sig_all)
+        return e, sub, sig
+
     def _store_result(self, entry_id: str, key: str, res: FitResult, detected: bool = False) -> FitResult:
         """Store a fit; "Detect peaks" (``detected``) also stores the models it tried, a plain fit keeps the earlier ones."""
         ctx = self._fit_context(entry_id, key)
@@ -657,23 +682,43 @@ class XpsStore:
 
     def run_fit(self, entry_id: str, key: str) -> FitResult:
         """Fit the stored components on the background-subtracted data and store the fitted values and the quality."""
-        e, y, _bg = self.subtracted(entry_id, key)
-        res = fit_region(e, y, self.fit_model(entry_id, key), limits=self.fit_limits())
+        e, y, sig = self.fit_data(entry_id, key)
+        res = fit_region(e, y, self.fit_model(entry_id, key), limits=self.fit_limits(), sigma=sig)
         return self._store_result(entry_id, key, res)
 
-    def detect_fit(self, entry_id: str, key: str) -> FitResult:
-        """"Detect peaks": replace the components by detected ones, fitted (``core.xps.fit.detect_and_fit``)."""
-        e, y, _bg = self.subtracted(entry_id, key)
+    def detect_fit(self, entry_id: str, key: str, weak: bool = False) -> FitResult:
+        """"Detect peaks": replace the components by detected ones, fitted (``core.xps.fit.detect_and_fit``); ``weak`` lowers the
+        threshold a peak must pass (the "Weak signal" option)."""
+        e, y, sig = self.fit_data(entry_id, key)
         old = self.fit_model(entry_id, key).components
         res = detect_and_fit(
-            e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key), limits=self.fit_limits()
-        )
+            e, y, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key), limits=self.fit_limits(), sigma=sig,
+            settings=WEAK if weak else NORMAL,
+        )  # fmt: skip
         if old and res.ok:  # names the user gave move to the new component at the same place (user's answer of 2026-11-16)
             line = self.region_line(entry_id, key) or "Peak"
             transfer_names(old, res.model.components, line)
             for cand in res.candidates:
                 transfer_names(old, cand.result.model.components, line)
         return self._store_result(entry_id, key, res, detected=True)
+
+    def place_peak(self, entry_id: str, key: str, at_eV: float) -> tuple[FitResult, str]:
+        """"Place peak": add a component (a doublet on a doublet line) at ``at_eV`` on the STORED axis, then fit everything.
+        Returns the fit and the new component's name; when the fit fails the component stays (unfitted) and the result says why."""
+        e, y, sig = self.fit_data(entry_id, key)
+        model = self.fit_model(entry_id, key)
+        try:
+            comp = place_component(
+                e, y, model, at_eV, self.region_line(entry_id, key) or "Peak", self.region_doublet(entry_id, key), limits=self.fit_limits()
+            )
+        except FitError as exc:
+            raise XpsStoreError(str(exc)) from exc
+        model.components.append(comp)
+        self.set_fit_model(entry_id, key, model)
+        res = fit_region(e, y, model, limits=self.fit_limits(), sigma=sig)
+        if res.ok:
+            self._store_result(entry_id, key, res)
+        return res, comp.name
 
     # ---- the FWHM limits of a free component (project setting; user's answer of 2026-11-16: 0.5–6 eV by default)
 

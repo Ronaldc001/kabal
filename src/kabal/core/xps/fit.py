@@ -17,6 +17,11 @@ moves the background range).
 * **BIC** (Bayesian information criterion, Gaussian residuals of unknown variance): BIC = n ln(RSS / n) + k ln n with n points and k
   free values. "Detect peaks" adds a component only when the BIC goes down (ΔBIC < 0; user's answer of 2026-11-16, replacing the
   "RMS down by 10 %" rule) and keeps every model it tried, so the user can pick another one.
+* **Weights** (user's answer of 2026-11-16, B): counting noise grows with the intensity, so a fit may be weighted with
+  σᵢ = s·√(mᵢ), mᵢ = the measured intensity (data BEFORE the background is removed, smoothed over 5 points, floored at 1 % of its
+  maximum) and s scaled so the σᵢ match the measured point-to-point noise (``poisson_sigma``). Weighted, the fit minimises
+  χ² = Σ (rᵢ/σᵢ)² and BIC = χ² + k ln n, which is the BIC of a model with known noise; χ²/(n − k) ≈ 1 means the residuals are at
+  the noise level.
 """
 
 from __future__ import annotations
@@ -51,7 +56,10 @@ SUGGEST_MAX = 4
 #: start FWHM limits, eV
 START_FWHM_MIN = 0.5
 START_FWHM_MAX = 3.0
-ENGINE_VERSION = "14c-2"
+ENGINE_VERSION = "14c-3"
+#: weighting: the smoothed intensity is floored at this share of its maximum before σ ∝ √intensity
+WEIGHT_FLOOR_FRACTION = 0.01
+WEIGHTING = "poisson-v1"
 
 PARAM_LABELS = {
     "center": "centre", "fwhm": "FWHM", "mix": "% Lorentzian", "area": "area", "splitting": "splitting", "fwhm_ratio": "FWHM ratio",
@@ -356,10 +364,30 @@ class Candidate:
         }  # fmt: skip
 
 
-def bic(rss: float, n: int, k: int) -> float:
-    """BIC of a least-squares fit with Gaussian residuals of unknown variance: n ln(RSS / n) + k ln n."""
+def poisson_sigma(y_raw: np.ndarray, floor_fraction: float = WEIGHT_FLOOR_FRACTION) -> np.ndarray:
+    """σ of each point for counting (Poisson-like) noise on data in c/s, whose counts per point are unknown: σᵢ = s·√mᵢ with mᵢ the
+    5-point mean of the measured intensity floored at ``floor_fraction`` of its maximum, and s from the robust scatter of the second
+    differences normalised by √(6 mᵢ) (a second difference of independent points has variance σ²ᵢ₋₁ + 4σ²ᵢ + σ²ᵢ₊₁ ≈ 6 s² mᵢ)."""
+    y = np.asarray(y_raw, dtype=float)
+    m = moving_mean(y, 5)
+    top = float(np.nanmax(np.abs(m))) if m.size else 0.0
+    m = np.maximum(m, max(floor_fraction * top, 1e-12))
+    if y.size < 3:
+        return np.sqrt(m)
+    d2 = (y[:-2] - 2.0 * y[1:-1] + y[2:]) / np.sqrt(6.0 * m[1:-1])
+    s = float(np.median(np.abs(d2)) / 0.6745)
+    if not (s > 0 and math.isfinite(s)):
+        s = 1.0
+    return s * np.sqrt(m)
+
+
+def bic(rss: float, n: int, k: int, weighted: bool = False) -> float:
+    """BIC of a least-squares fit: unweighted (Gaussian residuals of unknown variance) n ln(RSS / n) + k ln n; weighted (``rss`` is
+    then χ² with known σ) χ² + k ln n."""
     if n <= 0 or not rss > 0:
         return float("nan")
+    if weighted:
+        return rss + k * math.log(n)
     return n * math.log(rss / n) + k * math.log(n)
 
 
@@ -376,17 +404,55 @@ def _label(model: FitModel, cid: str, name: str) -> str:
 
 
 def fit_region(
-    e: np.ndarray, y: np.ndarray, model: FitModel, max_nfev: int = 4000, limits: FitLimits | None = None
+    e: np.ndarray,
+    y: np.ndarray,
+    model: FitModel,
+    max_nfev: int = 4000,
+    limits: FitLimits | None = None,
+    sigma: np.ndarray | None = None,
 ) -> FitResult:
     """Fit ``model`` to the background-subtracted points ``(e, y)`` (any order; NaN points are dropped); a free FWHM stays inside
-    ``limits`` (the project's, default 0.5–6 eV)."""
+    ``limits`` (the project's, default 0.5–6 eV). With ``sigma`` (one σ per point, ``poisson_sigma``) the fit is weighted, and it is
+    run twice: from ``model`` directly, and from the unweighted fit of ``model`` (the weighted problem has more local minima on
+    the real spectra: 162 S 2p, 3 doublets, χ²/dof 4.28 from the start values and 1.60 through the unweighted fit); the lower χ²
+    is kept."""
+    direct = _fit_once(e, y, model, max_nfev, limits, sigma)
+    if sigma is None:
+        return direct
+    plain = _fit_once(e, y, model, max_nfev, limits, None)
+    if not plain.ok:
+        return direct
+    staged = _fit_once(e, y, plain.model, max_nfev, limits, sigma)
+    if not direct.ok:
+        return staged
+    if staged.ok and staged.metrics.get("bic", math.inf) < direct.metrics.get("bic", math.inf):
+        staged.message = direct.message if not staged.message else staged.message
+        return staged
+    return direct
+
+
+def _fit_once(
+    e: np.ndarray,
+    y: np.ndarray,
+    model: FitModel,
+    max_nfev: int,
+    limits: FitLimits | None,
+    sigma: np.ndarray | None,
+) -> FitResult:
     from scipy.optimize import least_squares
 
     e = np.asarray(e, dtype=float)
     y = np.asarray(y, dtype=float)
+    w = None if sigma is None else np.asarray(sigma, dtype=float)
     keep = np.isfinite(e) & np.isfinite(y)
+    if w is not None:
+        if w.shape != e.shape:
+            return FitResult(False, "One σ per point is needed for a weighted fit.", model)
+        keep &= np.isfinite(w) & (w > 0)
     order = np.argsort(e[keep])
     e, y = e[keep][order], y[keep][order]
+    if w is not None:
+        w = w[keep][order]
     why = validate_model(model)
     if why:
         return FitResult(False, why, model, e=e, y=y)
@@ -397,15 +463,17 @@ def fit_region(
     n, p = e.size, len(free)
     if p == 0:
         fitted = _apply(model, free, np.zeros(0))
-        return _quality(fitted, free, e, y, None, "Nothing to fit: every value is fixed or linked.")
+        return _quality(fitted, free, e, y, None, "Nothing to fit: every value is fixed or linked.", w)
     if n <= p:
         return FitResult(False, f"{p} free values for {n} points: fix or link some values.", model, e=e, y=y)
     x0 = _start(model, free)
     lb = np.array([f.lo for f in free])
     ub = np.array([f.hi for f in free])
 
+    inv = np.ones_like(y) if w is None else 1.0 / w
+
     def resid(x: np.ndarray) -> np.ndarray:
-        return envelope(_apply(model, free, x), e) - y
+        return (envelope(_apply(model, free, x), e) - y) * inv
 
     try:
         res = least_squares(resid, x0, bounds=(lb, ub), method="trf", x_scale="jac", max_nfev=max_nfev)
@@ -413,31 +481,39 @@ def fit_region(
         return FitResult(False, f"The fit failed: {exc}", model, e=e, y=y)
     fitted = _apply(model, free, res.x)
     note = "" if res.success else f" (the optimiser stopped: {res.message})"
-    out = _quality(fitted, free, e, y, res, f"Fitted {len(model.components)} component{'s' if len(model.components) != 1 else ''}{note}.")
+    out = _quality(
+        fitted, free, e, y, res, f"Fitted {len(model.components)} component{'s' if len(model.components) != 1 else ''}{note}.", w
+    )
     return out
 
 
-def _quality(fitted: FitModel, free: list[_Free], e: np.ndarray, y: np.ndarray, res: object, message: str) -> FitResult:
+def _quality(
+    fitted: FitModel, free: list[_Free], e: np.ndarray, y: np.ndarray, res: object, message: str, w: np.ndarray | None = None
+) -> FitResult:
     model_y = envelope(fitted, e)
     r = y - model_y
     n, p = e.size, len(free)
     rss = float(np.sum(r * r))
+    chi2 = float(np.sum((r / w) ** 2)) if w is not None else rss
     tss = float(np.sum((y - y.mean()) ** 2))
     metrics = {
         "r2": 1.0 - rss / tss if tss > 0 else float("nan"),
         "rms": math.sqrt(rss / n),
         "noise": noise_sigma(y),
-        "abbe": abbe(r),
+        "abbe": abbe(r if w is None else r / w),
         "n_points": float(n),
         "n_free": float(p),
-        "bic": bic(rss, n, p),
+        "bic": bic(chi2, n, p, weighted=w is not None),
+        "weighted": 1.0 if w is not None else 0.0,
     }
+    if w is not None and n > p:
+        metrics["chi2_red"] = chi2 / (n - p)
     sigma: dict[str, float] = {}
     warnings: list[str] = []
     area_cov: list[list[float]] | None = None
     if res is not None and p and n > p:
         jac = np.asarray(res.jac, dtype=float)  # type: ignore[attr-defined]
-        s2 = rss / (n - p)
+        s2 = chi2 / (n - p)  # weighted: the covariance is scaled by χ²_red (as least-squares tools do by default)
         try:
             cov = np.linalg.pinv(jac.T @ jac) * s2
         except np.linalg.LinAlgError:
@@ -504,17 +580,107 @@ def _total_area_cov(fitted: FitModel, free: list[_Free], cov: np.ndarray) -> lis
 # --------------------------------------------------------------------------------------------------------------- start values
 
 
-def _width_at_half(e: np.ndarray, s: np.ndarray, i: int) -> float:
-    """2 × the half width at half maximum on the low-BE side of the maximum ``i`` (the high-BE side may hold a doublet partner)."""
-    half = s[i] / 2.0
-    j = i
-    while j > 0 and s[j] > half:
-        j -= 1
-    if j == i or s[j] > half:
-        return START_FWHM_MAX
-    # linear interpolation of the crossing
-    x = e[j] + (half - s[j]) * (e[j + 1] - e[j]) / (s[j + 1] - s[j]) if s[j + 1] != s[j] else e[j]
-    return 2.0 * float(e[i] - x)
+@dataclass(frozen=True)
+class DetectSettings:
+    """How a peak is found: it must rise above ``min_sigma`` noise σ and ``min_fraction`` of the highest point of the data smoothed
+    over ``smooth`` points. ``WEAK`` lowers both and smooths more (the "Weak signal" option, user's request 2026-11-16 C)."""
+
+    min_sigma: float = SUGGEST_MIN_SIGMA
+    min_fraction: float = SUGGEST_MIN_FRACTION
+    smooth: int = 5
+
+
+NORMAL = DetectSettings()
+WEAK = DetectSettings(min_sigma=3.0, min_fraction=0.01, smooth=9)
+#: a doublet partner is recognised when a second maximum sits one splitting (± this, eV) above a first, no higher than it
+PARTNER_TOLERANCE_EV = 0.3
+
+
+def _sorted_finite(e: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    e = np.asarray(e, dtype=float)
+    y = np.asarray(y, dtype=float)
+    keep = np.isfinite(e) & np.isfinite(y)
+    order = np.argsort(e[keep])
+    return e[keep][order], y[keep][order]
+
+
+def _seed_fwhm(width: float, limits: FitLimits | None) -> float:
+    lim = limits or FitLimits()
+    lo_w, hi_w = max(START_FWHM_MIN, lim.fwhm_min), min(START_FWHM_MAX, lim.fwhm_max)
+    return min(max(width, lo_w), max(hi_w, lo_w))
+
+
+def _next_name(line: str, taken: set[str], k: int) -> str:
+    name = f"{line} #{k}"
+    while name in taken:
+        k += 1
+        name = f"{line} #{k}"
+    taken.add(name)
+    return name
+
+
+def find_peaks_seeds(
+    e: np.ndarray,
+    y: np.ndarray,
+    doublet: DoubletDefault | None,
+    settings: DetectSettings = NORMAL,
+) -> list[tuple[float, float, float]]:
+    """The peaks of the (background-subtracted) data as ``(centre, height, measured FWHM)``, highest first.
+
+    A peak is a maximum of the smoothed data whose prominence rises above the threshold of ``settings``; its FWHM is measured at half
+    its prominence (both sides). On a doublet line, a maximum that sits one splitting (within the table's bounds ± 0.3 eV) above
+    another and is not higher than it is that peak's 2p1/2 partner: it is dropped, so the pair gives ONE doublet seed."""
+    from scipy.signal import find_peaks, peak_widths
+
+    e, y = _sorted_finite(e, y)
+    if e.size < 5:
+        return []
+    s = moving_mean(y, settings.smooth)
+    top = float(np.max(s))
+    if not top > 0:
+        return []
+    floor = max(settings.min_sigma * noise_sigma(y), settings.min_fraction * top)
+    idx, _props = find_peaks(s, prominence=floor)
+    if idx.size == 0:
+        return []
+    step = float(np.median(np.diff(e)))
+    widths = peak_widths(s, idx, rel_height=0.5)[0] * step
+    peaks = [(float(e[i]), float(s[i]), float(w)) for i, w in zip(idx, widths, strict=True)]
+    if doublet is not None:
+        lo = (doublet.splitting_min if doublet.splitting_min is not None else doublet.splitting_eV) - PARTNER_TOLERANCE_EV
+        hi = (doublet.splitting_max if doublet.splitting_max is not None else doublet.splitting_eV) + PARTNER_TOLERANCE_EV
+        partners: set[int] = set()
+        for i, (c1, h1, _w1) in enumerate(peaks):
+            if i in partners:
+                continue
+            for j in range(i + 1, len(peaks)):
+                c2, h2, _w2 = peaks[j]
+                if j not in partners and lo <= c2 - c1 <= hi and h2 <= h1:
+                    partners.add(j)
+                    break
+        peaks = [p for k, p in enumerate(peaks) if k not in partners]
+    return sorted(peaks, key=lambda p: -p[1])
+
+
+def seed_components(
+    e: np.ndarray,
+    y: np.ndarray,
+    line: str,
+    doublet: DoubletDefault | None,
+    shape: str = DEFAULT_SHAPE,
+    mix: float = DEFAULT_MIX,
+    limits: FitLimits | None = None,
+    settings: DetectSettings = NORMAL,
+) -> list[Component]:
+    """One start component per peak of ``find_peaks_seeds`` (a doublet on a doublet line), highest first, each with the FWHM measured
+    on its own peak (bounded) and the area of that height."""
+    out = []
+    taken: set[str] = set()
+    for k, (centre, height, width) in enumerate(find_peaks_seeds(e, y, doublet, settings), start=1):
+        fwhm = _seed_fwhm(width, limits)
+        comp = Component(f"c{k}", _next_name(line, taken, k), centre, fwhm, mix, area_for_height(shape, fwhm, mix, height), shape)
+        out.append(comp.apply_doublet(doublet))
+    return out
 
 
 def suggest_components(
@@ -528,46 +694,92 @@ def suggest_components(
     mix: float = DEFAULT_MIX,
     force: bool = False,
     limits: FitLimits | None = None,
+    settings: DetectSettings = NORMAL,
 ) -> list[Component]:
     """New components at the largest maxima of what the model does not explain yet (greedy: place one, subtract it, look again).
 
-    A maximum counts when it rises above ``SUGGEST_MIN_SIGMA`` noise σ and ``SUGGEST_MIN_FRACTION`` of the highest point; ``force``
-    places one component at the largest maximum even below that (the "Add component" button). Doublet lines get doublets.
-    """
-    e = np.asarray(e, dtype=float)
-    y = np.asarray(y, dtype=float)
-    keep = np.isfinite(e) & np.isfinite(y)
-    order = np.argsort(e[keep])
-    e, y = e[keep][order], y[keep][order]
+    A maximum counts when it rises above the threshold of ``settings``; ``force`` places one component at the largest maximum even
+    below that (the "Add component" button). Doublet lines get doublets. The FWHM is measured on the residual peak (bounded)."""
+    e, y = _sorted_finite(e, y)
     if e.size < 5:
         return []
     sigma = noise_sigma(y)
-    floor = max(SUGGEST_MIN_SIGMA * sigma, SUGGEST_MIN_FRACTION * float(np.max(moving_mean(y, 5))))
+    floor = max(settings.min_sigma * sigma, settings.min_fraction * float(np.max(moving_mean(y, settings.smooth))))
     work = FitModel(list(model.components))
     new: list[Component] = []
     taken = {c.name for c in model.components}
     for _ in range(max_new):
-        s = moving_mean(y - envelope(work, e), 5)
+        s = moving_mean(y - envelope(work, e), settings.smooth)
         i = int(np.argmax(s))
         h = float(s[i])
         if h <= 0 or (h < floor and not (force and not new)):
             break
-        lim = limits or FitLimits()
-        lo_w, hi_w = max(START_FWHM_MIN, lim.fwhm_min), min(START_FWHM_MAX, lim.fwhm_max)
-        fwhm = min(max(_width_at_half(e, s, i), lo_w), max(hi_w, lo_w))
-        k = len(model.components) + len(new) + 1
-        name = f"{line} #{k}"
-        while name in taken:
-            k += 1
-            name = f"{line} #{k}"
-        taken.add(name)
-        cid = FitModel(work.components).next_id()
-        comp = Component(cid, name, float(e[i]), fwhm, mix, area_for_height(shape, fwhm, mix, h), shape).apply_doublet(doublet)
+        comp = _component_at(e, s, i, h, work, line, doublet, taken, len(model.components) + len(new) + 1, shape, mix, limits)
         new.append(comp)
         work.components.append(comp)
         if force and len(new) == 1 and h < floor:
             break
     return new
+
+
+def _measured_width(e: np.ndarray, s: np.ndarray, i: int) -> float:
+    """FWHM of the maximum ``i`` of ``s``: twice the narrower of the two half widths at half height (the other side may hold a
+    neighbour or a doublet partner); ``START_FWHM_MAX`` when neither side drops to half."""
+    half = s[i] / 2.0
+    hw = []
+    j = i
+    while j > 0 and s[j] > half:
+        j -= 1
+    if j < i and s[j] <= half:
+        x = e[j] + (half - s[j]) * (e[j + 1] - e[j]) / (s[j + 1] - s[j]) if s[j + 1] != s[j] else e[j]
+        hw.append(float(e[i] - x))
+    j = i
+    while j < s.size - 1 and s[j] > half:
+        j += 1
+    if j > i and s[j] <= half:
+        x = e[j - 1] + (half - s[j - 1]) * (e[j] - e[j - 1]) / (s[j] - s[j - 1]) if s[j] != s[j - 1] else e[j]
+        hw.append(float(x - e[i]))
+    return 2.0 * min(hw) if hw else START_FWHM_MAX
+
+
+def _component_at(
+    e: np.ndarray, s: np.ndarray, i: int, h: float, work: FitModel, line: str, doublet: DoubletDefault | None, taken: set[str],
+    k: int, shape: str, mix: float, limits: FitLimits | None,
+) -> Component:  # fmt: skip
+    fwhm = _seed_fwhm(_measured_width(e, s, i), limits)
+    cid = FitModel(work.components).next_id()
+    comp = Component(cid, _next_name(line, taken, k), float(e[i]), fwhm, mix, area_for_height(shape, fwhm, mix, h), shape)
+    return comp.apply_doublet(doublet)
+
+
+def place_component(
+    e: np.ndarray,
+    y: np.ndarray,
+    model: FitModel,
+    at_eV: float,
+    line: str,
+    doublet: DoubletDefault | None,
+    shape: str = DEFAULT_SHAPE,
+    mix: float = DEFAULT_MIX,
+    limits: FitLimits | None = None,
+) -> Component:
+    """"Place peak": a component (a doublet on a doublet line) whose 2p3/2 sits at ``at_eV`` (stored axis), with the height of what
+    the model leaves unexplained there (or of the data when nothing is left) and the FWHM measured on that local peak."""
+    e, y = _sorted_finite(e, y)
+    if e.size < 5:
+        raise FitError("The fit range holds fewer than 5 points.")
+    if not (e[0] <= at_eV <= e[-1]):
+        raise FitError(f"{at_eV:.2f} eV is outside the fit range ({e[0]:.2f}–{e[-1]:.2f} eV).")
+    s = moving_mean(y - envelope(model, e), 5)
+    i = int(np.argmin(np.abs(e - at_eV)))
+    h = float(s[i])
+    if not h > 0:
+        s = moving_mean(y, 5)
+        h = max(float(s[i]) * 0.5, 1e-9)
+    taken = {c.name for c in model.components}
+    comp = _component_at(e, s, i, h, model, line, doublet, taken, len(model.components) + 1, shape, mix, limits)
+    comp.center = float(at_eV)
+    return comp
 
 
 def detect_and_fit(
@@ -579,29 +791,52 @@ def detect_and_fit(
     shape: str = DEFAULT_SHAPE,
     mix: float = DEFAULT_MIX,
     limits: FitLimits | None = None,
+    sigma: np.ndarray | None = None,
+    settings: DetectSettings = NORMAL,
 ) -> FitResult:
-    """"Detect peaks": put one component at the largest unexplained maximum (one that stands out, ``suggest_components``), fit, and
-    repeat. The model with one more component is kept only when its BIC is lower (ΔBIC < 0); the first model that does not lower it
-    ends the search (it stays in ``candidates`` for the user to compare), as do the lack of a further maximum and ``max_n``. When
-    no further maximum stands out, one more component is still placed at the largest residual and fitted, for comparison only: it
-    is never kept (its ΔBIC is shown; the user may pick it)."""
+    """"Detect peaks" (user's requests of 2026-11-16, B and C).
+
+    1. Find every peak that stands out (``find_peaks_seeds``): FWHM measured on each, doublet partners merged into one doublet.
+    2. Fit the k highest of them together, from their own start values, for k = 1, 2, …: the model with one more component is
+       kept only when its BIC is lower (ΔBIC < 0).
+    3. When the peaks are used up, add components where the residual still stands out (``suggest_components``), same rule.
+    The first model that does not lower the BIC ends the search (it stays in ``candidates``), as do ``max_n`` and the lack of a
+    further maximum; then one more component at the largest residual is fitted for comparison only (never kept).
+
+    Weighted (``sigma``): the search itself runs unweighted (which components, from which start values), and each model is then
+    refitted weighted from its unweighted fit; the weighted fit gives the values, the quality and the BIC that decides. (Searching
+    with weighted fits lands in worse minima on the real spectra: 162 S 2p, 3 doublets, χ²/dof 4.28 against 1.60.)"""
+
+    def trial_of(start: FitModel) -> tuple[FitResult, FitResult]:
+        plain = _fit_once(e, y, start, 4000, limits, None)
+        if sigma is None or not plain.ok:
+            return plain, plain
+        return plain, _fit_once(e, y, plain.model, 4000, limits, sigma)
+
+    seeds = seed_components(e, y, line, doublet, shape, mix, limits, settings)
     model = FitModel()
     best: FitResult | None = None
     candidates: list[Candidate] = []
     stop = ""
-    for _ in range(max_n):
-        new = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, limits=limits)
-        if not new:
-            stop = "no further peak stands out of the noise"
-            if best is not None:
-                extra = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, force=True, limits=limits)
-                trial = fit_region(e, y, FitModel([*model.components, *extra]), limits=limits) if extra else None
-                if trial is not None and trial.ok:
-                    b = trial.metrics["bic"]
-                    note = "no peak stands out of the noise there (tried for comparison only)"
-                    candidates.append(Candidate(len(trial.model.components), b, b - best.metrics["bic"], False, trial, note))
-            break
-        trial = fit_region(e, y, FitModel([*model.components, *new]), limits=limits)
+    for k in range(1, max_n + 1):
+        if k <= len(seeds):
+            start = FitModel([replace(c) for c in seeds[:k]])
+        else:
+            new = suggest_components(e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, limits=limits, settings=settings)
+            if not new:
+                stop = "no further peak stands out of the noise"
+                if best is not None:
+                    extra = suggest_components(
+                        e, y, model, line, doublet, max_new=1, shape=shape, mix=mix, force=True, limits=limits, settings=settings
+                    )
+                    trial = trial_of(FitModel([*model.components, *extra]))[1] if extra else None
+                    if trial is not None and trial.ok:
+                        b = trial.metrics["bic"]
+                        note = "no peak stands out of the noise there (tried for comparison only)"
+                        candidates.append(Candidate(len(trial.model.components), b, b - best.metrics["bic"], False, trial, note))
+                break
+            start = FitModel([*model.components, *new])
+        plain, trial = trial_of(start)
         if not trial.ok:
             stop = trial.message
             break
@@ -612,11 +847,11 @@ def detect_and_fit(
         if not kept:
             stop = f"one more component does not lower the BIC (ΔBIC {d:+.1f})"
             break
-        best, model = trial, trial.model
+        best, model = trial, plain.model
     else:
         stop = f"at most {max_n} components"
     if best is None:
-        return FitResult(False, "No peak stands out of the noise in the fit range: add a component by hand.", FitModel())
+        return FitResult(False, "No peak stands out of the noise in the fit range: try Weak signal, or Place peak.", FitModel())
     n = len(best.model.components)
     best.message = f"Detected and fitted {n} component{'s' if n != 1 else ''} (stopped: {stop})."
     best.candidates = candidates
@@ -680,8 +915,11 @@ __all__ = [
     "ENGINE_VERSION",
     "FWHM_MAX_EV",
     "FWHM_MIN_EV",
+    "NORMAL",
+    "WEAK",
     "Candidate",
     "Component",
+    "DetectSettings",
     "FitError",
     "FitLimits",
     "FitModel",
@@ -692,7 +930,11 @@ __all__ = [
     "components_table",
     "detect_and_fit",
     "envelope",
+    "find_peaks_seeds",
     "fit_region",
+    "place_component",
+    "poisson_sigma",
+    "seed_components",
     "suggest_components",
     "transfer_names",
     "validate_model",
