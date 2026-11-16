@@ -309,6 +309,8 @@ def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_pa
             shown = list(dict.fromkeys(lbl.split(" · ")[0] for lbl in sec.region_select.options))
             assert shown == expected_lines, e.name
             assert next(iter(sec.region_select.options)).startswith("Survey")
+            narrow = {k: v for k, v in sec.region_select.options.items() if not k.startswith("Survey")}
+            assert sec.ref_region.options == narrow, e.name  # every narrow region can hold the calibration peak, never the survey
             for key in sec.region_select.options.values():  # every region draws
                 sec.region_select.value = key
                 assert len(sec.plot.object.data) == 1

@@ -712,3 +712,11 @@ Each XPS row of the Library shows the entry's regions over every file of the sam
 user's order: `Survey · C · O · S · P · Cl · V · Ti · Li`, then any other element alphabetically; each element once
 (`core/xps/samples.region_chips`). The chips are read for all rows in two queries (`XpsStore.entry_summaries`). The row's tooltip names
 the entry, its id and its files ("B25_035V_Dch_01 (XPS-0001) · 2 files: Ronal_01_120_….spe, Ronal_01_151_….spe").
+
+### 17.3 Calibration fields
+
+* The region that holds the calibration peak is chosen among the **narrow regions only** (every file of the sample); the survey is never
+  offered (its 0.8 eV step and 224 eV pass energy, read from the files, do not locate a peak well enough).
+* The reference value is a text box: empty shows the placeholder "BE of the peak, eV"; it never shows `NaN` (a number box did for an
+  empty value). `284,8` and `284.8 eV` are read as 284.8; a box without a finite number counts as empty and the status line asks for
+  a value. The preset editor's value box works the same way and refuses text that is not a number.

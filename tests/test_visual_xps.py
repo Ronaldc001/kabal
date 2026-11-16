@@ -139,9 +139,9 @@ def test_visual_xps_switching_entries_updates_the_region_lists(page: Page, xps_s
     page.locator(".kabal-xps-ref select").first.select_option(label="Internal peak")
     visual_wait.idle(page)
     for _ in range(50):
-        if page.locator(".kabal-xps-ref-region select").count() and len(_options(page, ".kabal-xps-ref-region")) == 3:
+        if page.locator(".kabal-xps-ref-region select").count() and len(_options(page, ".kabal-xps-ref-region")) == 2:
             break
         page.wait_for_timeout(100)
-    assert _options(page, ".kabal-xps-ref-region") == ["Survey", "C 1s", "S 2p"]
+    assert _options(page, ".kabal-xps-ref-region") == ["C 1s", "S 2p"]  # narrow regions only, never the survey
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "xps_card_14a_switch.png"))

@@ -142,7 +142,7 @@ def test_c1s_calibration_is_stored_and_moves_every_region(app: KabalApp) -> None
     app._open_xps(aid)
     sec = app.experiment_view._xps
     sec.ref_select.value = "c1s"
-    assert sec.ref_value.visible and sec.ref_value.value == pytest.approx(284.8) and not sec.ref_region.visible
+    assert sec.ref_value.visible and sec.ref_value.value == "284.8" and not sec.ref_region.visible
     stored = XpsStore(app.catalog).require(aid).calibration
     assert stored.reference == "c1s" and stored.reference_eV == pytest.approx(284.8)
     assert sec.last_result is not None and sec.last_result.shift_eV == pytest.approx(2.8, abs=0.01)
@@ -154,10 +154,11 @@ def test_c1s_calibration_is_stored_and_moves_every_region(app: KabalApp) -> None
     assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(175.0)
     # an internal peak: no value is assumed; the user types it
     sec.ref_select.value = "internal"
-    assert sec.ref_value.value is None and sec.ref_region.visible
+    assert sec.ref_value.value == "" and sec.ref_value.placeholder and sec.ref_region.visible  # empty with a placeholder, never NaN
+    assert "Survey" not in sec.ref_region.options and list(sec.ref_region.options) == ["C 1s", "S 2p"]  # narrow regions only
     assert "enter the binding energy" in sec.cal_line.object
     sec.ref_region.value = f"{aid}:3"
-    sec.ref_value.value = 161.6
+    sec.ref_value.value = "161.6"
     cal = XpsStore(app.catalog).require(aid).calibration
     assert (cal.reference, cal.region_key, cal.reference_eV) == ("internal", f"{aid}:3", pytest.approx(161.6))
     assert sec.last_result.ok
@@ -371,7 +372,7 @@ def test_calibration_presets_in_the_card(app: KabalApp) -> None:
     assert sec.preset_select.visible and "choose a preset" in sec.cal_line.object
     sec.preset_name.value = "S 2p3/2 (PS4)"
     sec.preset_line.value = "S2p"
-    sec.preset_value.value = 161.6
+    sec.preset_value.value = "161.6"
     sec.preset_source.value = "own measurement 2026-11"
     sec.preset_save.clicks += 1
     assert "S 2p3/2 (PS4)" in sec.preset_list.object and "own measurement 2026-11" in sec.preset_list.object

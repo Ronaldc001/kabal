@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -59,6 +60,23 @@ def region_options(regions: list[SampleRegion], survey: bool = True) -> dict[str
             label = f"{label} · region {r.region_index}"
         out[label] = r.key
     return out
+
+
+def parse_ev(text: object) -> float | None:
+    """A typed energy (``"284,8"`` and ``"284.8 eV"`` too) or ``None`` when the box is empty or holds no finite number."""
+    s = str(text or "").strip().lower().removesuffix("ev").strip().replace(",", ".")
+    if not s:
+        return None
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def ev_text(value: float | None) -> str:
+    """The box text of an energy: ``""`` for none (the placeholder shows), never ``"nan"``."""
+    return "" if value is None or not math.isfinite(value) else f"{value:g}"
 
 
 def regions_line_html(acq: XpsAcquisition, members: list[XpsAcquisition], regions: list[SampleRegion]) -> str:
@@ -121,8 +139,9 @@ class XpsSection:
             name="Calibration", options={v: k for k, v in REFERENCE_LABELS.items()}, value="none", width=200,
             css_classes=["kabal-xps-ref"], **sel,
         )  # fmt: skip
-        self.ref_value = pn.widgets.FloatInput(
-            name="Reference (eV)", value=DEFAULT_C1S_EV, step=0.05, width=110, css_classes=["kabal-xps-ref-value"], **sel
+        #: a text box, not a number box: empty shows its placeholder (a number box showed "NaN" for no value; review of 2026-11-16)
+        self.ref_value = pn.widgets.TextInput(
+            name="Reference (eV)", value="", placeholder="BE of the peak, eV", width=130, css_classes=["kabal-xps-ref-value"], **sel
         )
         self.ref_region = pn.widgets.Select(name="Peak in region", options={}, width=140, css_classes=["kabal-xps-ref-region"], **sel)
         self.manual_shift = pn.widgets.FloatInput(
@@ -134,9 +153,10 @@ class XpsSection:
         )  # fmt: skip
         self.preset_name = pn.widgets.TextInput(name="Name", placeholder="Cl 2p3/2 (LPSCl)", width=170, css_classes=["kabal-xps-preset-name"], **sel)
         self.preset_line = pn.widgets.TextInput(name="Element line", placeholder="Cl 2p", width=90, css_classes=["kabal-xps-preset-line"], **sel)
-        self.preset_value = pn.widgets.FloatInput(
-            name="Reference BE (eV)", value=None, step=0.05, width=120, css_classes=["kabal-xps-preset-value"], **sel
-        )
+        self.preset_value = pn.widgets.TextInput(
+            name="Reference BE (eV)", value="", placeholder="e.g. typed from your source", width=150,
+            css_classes=["kabal-xps-preset-value"], **sel,
+        )  # fmt: skip
         self.preset_source = pn.widgets.TextInput(
             name="Source / citation", placeholder="paper, or own measurement …", width=260, css_classes=["kabal-xps-preset-source"], **sel
         )
@@ -303,8 +323,9 @@ class XpsSection:
                 c1s = in_use["C 1s"].key if "C 1s" in in_use else None
                 self.current_region = c1s or (narrow[0] if narrow else self.regions[0].key)
             self.region_select.value = self.current_region
-            # every region of every file of the sample can hold the reference peak (Cl 2p, S 2p, ... and the survey too)
-            self.ref_region.options = region_options(self.regions)
+            # every NARROW region of every file of the sample can hold the reference peak (Cl 2p, S 2p, ...); never the survey, whose
+            # coarse step and high pass energy do not locate a peak well enough (review of 2026-11-16)
+            self.ref_region.options = region_options(self.regions, survey=False)
             if self.ref_region.value not in self.ref_region.options.values():
                 self.ref_region.value = None
             self.regions_line.object = regions_line_html(acq, self.members, self.regions)
@@ -316,9 +337,9 @@ class XpsSection:
             if cal.reference == "preset" and cal.preset_id in self.preset_select.options.values():
                 self.preset_select.value = cal.preset_id
             if cal.reference == "c1s":
-                self.ref_value.value = cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV
+                self.ref_value.value = ev_text(cal.reference_eV if cal.reference_eV is not None else DEFAULT_C1S_EV)
             elif cal.reference == "internal":
-                self.ref_value.value = cal.reference_eV
+                self.ref_value.value = ev_text(cal.reference_eV)
             if cal.region_key is not None and cal.region_key in self.ref_region.options.values():
                 self.ref_region.value = cal.region_key
             self.manual_shift.value = cal.manual_shift_eV if cal.manual_shift_eV is not None else 0.0
@@ -348,9 +369,10 @@ class XpsSection:
     def _calibration_from_widgets(self) -> Calibration:
         ref = self.ref_select.value
         if ref == "c1s":
-            return Calibration("c1s", reference_eV=self.ref_value.value if self.ref_value.value is not None else DEFAULT_C1S_EV)
+            v = parse_ev(self.ref_value.value)
+            return Calibration("c1s", reference_eV=v if v is not None else DEFAULT_C1S_EV)
         if ref == "internal":
-            return Calibration("internal", reference_eV=self.ref_value.value, region_key=self.ref_region.value)
+            return Calibration("internal", reference_eV=parse_ev(self.ref_value.value), region_key=self.ref_region.value)
         if ref == "manual":
             return Calibration("manual", manual_shift_eV=self.manual_shift.value)
         if ref == "preset":
@@ -367,11 +389,11 @@ class XpsSection:
             self._loading = True
             try:  # a new reference starts from its own default value: 284.8 eV for C 1s, nothing typed for an internal peak
                 if event.new == "c1s":
-                    self.ref_value.value = DEFAULT_C1S_EV
+                    self.ref_value.value = ev_text(DEFAULT_C1S_EV)
                 elif event.new == "preset" and self.preset_select.value is None and self.preset_select.options:
                     self.preset_select.value = next(iter(self.preset_select.options.values()))
                 elif event.new == "internal":
-                    self.ref_value.value = None
+                    self.ref_value.value = ""
                     if self.ref_region.value is None and self.ref_region.options:
                         self.ref_region.value = self.current_region if self.current_region in self.ref_region.options.values() else next(iter(self.ref_region.options.values()))
             finally:
@@ -429,11 +451,14 @@ class XpsSection:
         store = self.store
         if store is None:
             return
-        preset = store.save_preset(self.preset_name.value, self.preset_line.value, self.preset_value.value, self.preset_source.value)
+        value = parse_ev(self.preset_value.value)
+        if value is None and (self.preset_value.value or "").strip():
+            raise XpsStoreError("The reference binding energy must be a number of eV (e.g. 161.6).")
+        preset = store.save_preset(self.preset_name.value, self.preset_line.value, value, self.preset_source.value)
         self._load_presets(store)
         for w in (self.preset_name, self.preset_line, self.preset_source):
             w.value = ""
-        self.preset_value.value = None
+        self.preset_value.value = ""
         self._notify("success", f"Preset “{preset.name}” saved.")
 
     def _delete_preset(self) -> None:
@@ -583,7 +608,7 @@ class XpsSection:
         try:
             self.ref_select.value = cal.reference
             if cal.reference in ("c1s", "internal"):
-                self.ref_value.value = cal.reference_eV
+                self.ref_value.value = ev_text(cal.reference_eV)
             if cal.region_key is not None:
                 self.ref_region.value = cal.region_key
             if cal.manual_shift_eV is not None:
