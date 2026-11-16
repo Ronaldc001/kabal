@@ -481,3 +481,19 @@ def test_weighted_detect_and_weak_signal_on_the_real_s2p_and_ti2p() -> None:
                 three = fit_region(e, y, FitModel([*weak.model.components, placed]), sigma=sig)
                 assert three.metrics["chi2_red"] == pytest.approx(1.05, abs=0.02) and three.metrics["bic"] < weak.metrics["bic"]
     assert seen == set(DETECTED)
+
+
+def test_survey_labels_on_the_real_149_survey() -> None:
+    """E: on the 149 survey (as measured) the peaks inside its narrow regions take their lines; the others are candidates ("S 2s?",
+    "Ti 2s?" for measured elements) or "?" (computed in this session, design 17.13)."""
+    from kabal.core.xps.identify import find_survey_peaks, identify_peaks
+    from kabal.core.xps.lines import region_line
+
+    x = _read("Ronal_01_149_12_B25_prist_01.spe")
+    sv = _region(x, "Su1s")
+    narrow = [r for r in x.regions if r.name != "Su1s"]
+    windows = [(region_line(r.name, r.atomic_number).label, min(r.binding_energy), max(r.binding_energy)) for r in narrow]
+    elements = {region_line(r.name, r.atomic_number).element for r in narrow}
+    found = identify_peaks(find_survey_peaks(sv.binding_energy, sv.intensity[0]), elements, regions=windows)
+    labels = {round(p.energy_eV, 1): p.label for p in found}
+    assert labels == {161.6: "S 2p", 225.6: "S 2s?", 284.8: "C 1s", 456.8: "Ti 2p", 530.4: "O 1s", 562.4: "Ti 2s?"}

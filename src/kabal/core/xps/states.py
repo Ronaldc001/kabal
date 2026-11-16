@@ -1,23 +1,34 @@
-"""Chemical-state names of XPS components (user's answer of 2026-11-16).
+"""Chemical-state names and the project's chemical-state library (user's answers of 2026-11-16).
 
-The project keeps a list of names the USER types (``PS4^3-``, ``Li2S``, ``polysulfide``, ``Ti–S``, ``Ti–O`` ...), each with an optional
-note. A fit component (a single peak or a doublet) can carry one of them; quantification (14d) and Compare / Dashboard (14f) track a
-species across samples by this name. No binding energy is attached to a name: the app never assigns a state from a position.
+The project keeps a list the USER fills in: a name as it should be shown (``PS4^3-``, ``Li2S``, ``polysulfide``, ``Ti–S``, ``Ti–O`` ...)
+and, optionally, the line it belongs to, a reference binding energy and where that value comes from (a citation). No energy is built
+in: the app never types one. A fit component (a single peak or a doublet) can carry a name; quantification (14d) and Compare /
+Dashboard (14f) follow a species across samples by it. A row with a line and an energy is used only to SUGGEST a name for a fitted
+component whose centre (calibrated axis) is close to it; the user decides.
+
+The same name may appear on several rows (one per line, e.g. ``Li2S`` for S 2p and for Li 1s); a (name, line) pair is unique.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 
 STATE_NAME_MAX_LEN = 60
+#: a library energy suggests its name for a component whose centre is within this distance (eV, calibrated axis; proposal)
+SUGGEST_TOLERANCE_EV = 0.5
 
 
 @dataclass(frozen=True)
 class StateName:
-    """One chemical-state name of the project, with an optional note (where it comes from, which line ...)."""
+    """One row of the project's chemical-state library: a name, optionally its line, a reference binding energy (eV) with its source,
+    and a free note."""
 
     name: str
     note: str = ""
+    line: str = ""
+    be_eV: float | None = None
+    source: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -28,7 +39,12 @@ class StateName:
             return cls(d)
         if not isinstance(d, dict) or not isinstance(d.get("name"), str):
             return None
-        return cls(d["name"], str(d.get("note") or ""))
+        be = d.get("be_eV")
+        try:
+            be_f = None if be in (None, "") else float(be)
+        except (TypeError, ValueError):
+            be_f = None
+        return cls(d["name"], str(d.get("note") or ""), str(d.get("line") or ""), be_f, str(d.get("source") or ""))
 
 
 def clean_state_name(text: object) -> str:
@@ -37,19 +53,67 @@ def clean_state_name(text: object) -> str:
 
 
 def validate_state_names(rows: list[StateName]) -> str | None:
-    """Why the list cannot be saved, or ``None``: every name non-empty, at most ``STATE_NAME_MAX_LEN`` characters, unique (case
-    ignored)."""
-    seen: set[str] = set()
+    """Why the library cannot be saved, or ``None``: every name non-empty and at most ``STATE_NAME_MAX_LEN`` characters; a (name,
+    line) pair once; an energy needs its line and its source, and must be a positive number."""
+    seen: set[tuple[str, str]] = set()
     for r in rows:
         name = clean_state_name(r.name)
         if not name:
             return "A chemical-state name cannot be empty."
         if len(name) > STATE_NAME_MAX_LEN:
             return f"'{name[:20]}…' is too long (at most {STATE_NAME_MAX_LEN} characters)."
-        if name.casefold() in seen:
-            return f"'{name}' is in the list twice."
-        seen.add(name.casefold())
+        key = (name.casefold(), clean_state_name(r.line).casefold())
+        if key in seen:
+            return f"'{name}'" + (f" for {r.line}" if r.line else "") + " is in the list twice."
+        seen.add(key)
+        if r.be_eV is not None:
+            if not (math.isfinite(r.be_eV) and r.be_eV > 0):
+                return f"{name}: the binding energy must be a positive number of eV."
+            if not clean_state_name(r.line):
+                return f"{name}: say which line the {r.be_eV:g} eV belongs to (e.g. S 2p)."
+            if not clean_state_name(r.source):
+                return f"{name}: say where the {r.be_eV:g} eV comes from (Source: a paper, a reference sample, NIST SRD 20 …)."
     return None
 
 
-__all__ = ["STATE_NAME_MAX_LEN", "StateName", "clean_state_name", "validate_state_names"]
+def unique_names(rows: list[StateName]) -> list[str]:
+    """The names of the library, once each, in list order."""
+    out: list[str] = []
+    for r in rows:
+        if r.name not in out:
+            out.append(r.name)
+    return out
+
+
+@dataclass(frozen=True)
+class StateSuggestion:
+    name: str
+    be_eV: float
+    source: str
+    delta_eV: float  # component centre − library energy
+
+
+def suggest_states(
+    line: str, centre_eV: float, rows: list[StateName], tolerance_eV: float = SUGGEST_TOLERANCE_EV
+) -> list[StateSuggestion]:
+    """Library rows of ``line`` whose energy is within ``tolerance_eV`` of ``centre_eV`` (both on the calibrated axis), closest
+    first. The line is compared without a ``(2)`` copy suffix and ignoring case."""
+    want = line.split(" (")[0].strip().casefold()
+    out = [
+        StateSuggestion(r.name, float(r.be_eV), r.source, centre_eV - float(r.be_eV))
+        for r in rows
+        if r.be_eV is not None and r.line.strip().casefold() == want and abs(centre_eV - float(r.be_eV)) <= tolerance_eV
+    ]
+    return sorted(out, key=lambda s: abs(s.delta_eV))
+
+
+__all__ = [
+    "STATE_NAME_MAX_LEN",
+    "SUGGEST_TOLERANCE_EV",
+    "StateName",
+    "StateSuggestion",
+    "clean_state_name",
+    "suggest_states",
+    "unique_names",
+    "validate_state_names",
+]

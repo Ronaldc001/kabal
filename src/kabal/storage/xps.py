@@ -41,7 +41,8 @@ from kabal.core.xps.fit import (
     poisson_sigma,
     transfer_names,
 )
-from kabal.core.xps.lines import region_labels
+from kabal.core.xps.identify import SurveyPeak, find_survey_peaks, identify_peaks
+from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
 from kabal.core.xps.profile import KIND_LABELS, sample_kind, sputter_info
@@ -62,7 +63,7 @@ from kabal.core.xps.samples import (
     region_key,
     split_region_key,
 )
-from kabal.core.xps.states import StateName, clean_state_name, validate_state_names
+from kabal.core.xps.states import StateName, StateSuggestion, clean_state_name, suggest_states, validate_state_names
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -774,7 +775,11 @@ class XpsStore:
 
     def save_state_names(self, rows: list[StateName]) -> list[StateName]:
         """Store the list (validated). A name that components still carry cannot be removed or renamed: they would lose it."""
-        clean = [StateName(clean_state_name(r.name), " ".join((r.note or "").split())) for r in rows]
+        clean = [
+            StateName(clean_state_name(r.name), " ".join((r.note or "").split()), clean_state_name(r.line), r.be_eV,
+                      " ".join((r.source or "").split()))
+            for r in rows
+        ]  # fmt: skip
         why = validate_state_names(clean)
         if why:
             raise XpsStoreError(why)
@@ -788,6 +793,15 @@ class XpsStore:
                 "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_state_names', ?)", [json.dumps([r.to_dict() for r in clean])]
             )
         return clean
+
+    def state_suggestions(self, entry_id: str, key: str, cid: str) -> list[StateSuggestion]:
+        """Library names whose energy for this region's line is within 0.5 eV of the component's centre on the CALIBRATED axis
+        (``core.xps.states.suggest_states``); none for an unknown component."""
+        comp = self.fit_model(entry_id, key).by_id(cid)
+        if comp is None:
+            return []
+        shift = self.fit_axis(entry_id)[0]
+        return suggest_states(self.region_line(entry_id, key), comp.center + shift, self.list_state_names())
 
     def set_component_state(self, entry_id: str, key: str, cid: str, state: str | None) -> XpsAcquisition:
         """Give a component (single peak or doublet) a chemical-state name of the project's list, or none. A label only: the fit
@@ -1155,6 +1169,16 @@ class XpsStore:
             needed = set()
         data = {r.key: self.key_data(r.key, cycle_index) for r in ordered if r.key in needed}
         return compute_shift(use, [(r.key, r.name, r.atomic_number) for r in ordered], data)
+
+    def survey_labels(self, entry_id: str, key: str, shift_eV: float = 0.0) -> list[SurveyPeak]:
+        """The peaks of a survey region with their labels (``core.xps.identify``), on the axis moved by ``shift_eV`` (the
+        calibration): a peak inside one of the sample's narrow regions takes that region's line; others get tabulated candidates."""
+        be, y = self.key_data(key)
+        regs = [r for r in self.sample_regions(entry_id) if not r.is_survey]
+        windows = [(r.line, min(r.start_eV, r.end_eV) + shift_eV, max(r.start_eV, r.end_eV) + shift_eV) for r in regs]
+        elements = {e for r in regs if (e := region_line(r.name, r.atomic_number).element)}
+        peaks = [(e + shift_eV, h) for e, h in find_survey_peaks(be, y)]
+        return identify_peaks(peaks, elements, regions=windows)
 
     def composition_names(self) -> list[str]:
         """Compositions in use by experiments, XRD scans and XPS acquisitions (for the autocomplete)."""

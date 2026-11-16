@@ -244,7 +244,10 @@ def test_chemical_state_names_are_a_project_list_given_to_components(app: KabalA
     assert fs.state_popover.visible and fs.state_table.value.empty
     fs.state_add.clicks += 1
     fs.state_add.clicks += 1
-    fs.state_table.value = pd.DataFrame([["PS4^3-", "my reference"], ["  Li2S ", None], ["", ""]], columns=["Name", "Note"], dtype=object)
+    cols = ["Name", "Line", "BE (eV)", "Source", "Note"]
+    fs.state_table.value = pd.DataFrame(
+        [["PS4^3-", "", "", "", "my reference"], ["  Li2S ", None, None, None, None], ["", "", "", "", ""]], columns=cols, dtype=object
+    )
     fs.state_save.clicks += 1
     assert store.list_state_names() == [StateName("PS4^3-", "my reference"), StateName("Li2S", "")]
     fs.detect_btn.clicks += 1
@@ -335,3 +338,31 @@ def test_weak_signal_and_place_peak(app: KabalApp) -> None:  # noqa: F811
     fs.place_btn.value = True
     with pytest.raises(XpsStoreError, match="outside the fit range"):
         fs.place_at(120.0)
+
+
+def test_survey_peaks_are_labelled_and_the_library_suggests_names(app: KabalApp) -> None:  # noqa: F811
+    from kabal.core.xps.states import StateName
+
+    aid, sec, fs = _to_fit(app)
+    store = XpsStore(app.catalog)
+    sec.steps.value = STEPS[0]
+    sec.select_region_label("Survey")
+    names = [d.name for d in sec.plot.object.data]
+    assert "Peak labels" in names and sec.survey_note.visible and "srdata.nist.gov/xps" in sec.survey_note.object
+    labels = next(d for d in sec.plot.object.data if d.name == "Peak labels")
+    assert "C 1s" in list(labels.text)  # the fixture's C 1s peak sits inside its C 1s region
+    assert any("in your C 1s region" in h for h in labels.customdata)
+    sec.select_region_label("S 2p")
+    assert not sec.survey_note.visible
+    sec.steps.value = STEPS[2]
+    fs.detect_btn.clicks += 1
+    centre = store.fit_model(aid, sec.current_region).components[0].center  # uncalibrated: shift 0
+    store.save_state_names([StateName("Li2S-test", line="S 2p", be_eV=round(centre + 0.2, 3), source="test value")])
+    sec._draw()
+    assert "Suggested: <b>Li2S-test</b>" in fs.suggest_text.object and "Δ -0.20 eV" in fs.suggest_text.object
+    assert fs.suggest_use.visible
+    fs.suggest_use.clicks += 1
+    assert store.fit_model(aid, sec.current_region).components[0].state == "Li2S-test" and not fs.suggest_use.visible
+    fs.states_btn.clicks += 1
+    assert list(fs.state_table.value.columns) == ["Name", "Line", "BE (eV)", "Source", "Note"]
+    assert "srdata.nist.gov/xps" in fs.nist_link.object

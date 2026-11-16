@@ -28,8 +28,9 @@ from kabal.core.xps.fit import (
     suggest_components,
     validate_model,
 )
+from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
 from kabal.core.xps.lineshapes import SHAPE_LABELS
-from kabal.core.xps.states import StateName
+from kabal.core.xps.states import StateName, unique_names
 from kabal.storage.xps import XpsStoreError
 from kabal.ui.xps_plots import build_fit_figure
 from kabal.ui.xrd_plots import message_figure
@@ -56,8 +57,10 @@ CONTROL_HELP = {
     "states": "Chemical states…: the names you give components (e.g. Li2S, Ti–O), for this project; quantification and Compare "
     "follow a species across samples by its name.",
     "state": "Chemical state: the name of the species this component stands for, from your list (no energy is attached to a name).",
-    "state_list": "One name per row, typed as you want it shown, with an optional note (e.g. the reference you assign it from). A "
-    "name given to components cannot be removed until they get another one.",
+    "state_list": "One name per row, typed as you want it shown. Add the line, a reference binding energy and its source to get "
+    "the name suggested for fitted components within 0.5 eV (calibrated axis). A name given to components cannot be removed "
+    "until they get another one.",
+    "suggest": "Suggested from your chemical-state library: entries of this line within 0.5 eV of the centre (calibrated axis).",
     "table": "Double-click a name, chemical state (State), centre, FWHM or % Lorentzian (% Lor.) to edit it; click a row for its details. Centre = binding energy (the "
     "2p3/2 of a doublet); Area = fitted area of the component (both partners) ± 1σ.",
     "shape": "Shape: GL is the usual XPS line (CasaXPS product form); pseudo-Voigt is the sum form. % Lorentzian sets how wide the "
@@ -80,7 +83,7 @@ CONTROL_HELP = {
 #: short headers so the nine columns fit the card at 1280 px; the header tooltips give the full meaning
 TABLE_COLUMNS = ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
 EDITABLE = {"Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix"}
-STATE_COLUMNS = ["Name", "Note"]
+STATE_COLUMNS = ["Name", "Line", "BE (eV)", "Source", "Note"]
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
 
@@ -112,6 +115,7 @@ class FitStep:
         self.stale_why: str | None = None
         self.selected: str | None = None
         self._state_names: list[str] = []
+        self._library: list[StateName] = []
         self._loading = False
 
         btn = {"margin": (0, 8, 0, 0), "button_type": "default"}
@@ -146,6 +150,10 @@ class FitStep:
         self.state_select = pn.widgets.Select(
             name="Chemical state", options=[NO_STATE], width=220, margin=(4, 8, 0, 0), css_classes=["kabal-xps-fit-state"]
         )
+        self.suggest_text = pn.pane.HTML("", margin=(22, 8, 0, 0), css_classes=["kabal-xps-fit-suggest"])
+        self.suggest_use = pn.widgets.Button(name="Use", button_type="light", margin=(18, 0, 0, 0), visible=False,
+                                             css_classes=["kabal-xps-fit-suggest-use"])  # fmt: skip
+        self._suggested: str | None = None
         self.shape = pn.widgets.RadioButtonGroup(
             name="Shape", options={v: k for k, v in SHAPE_LABELS.items()}, value=DEFAULT_SHAPE, margin=(4, 8, 0, 0),
             css_classes=["kabal-xps-fit-shape"],
@@ -164,7 +172,7 @@ class FitStep:
         self.remove_btn = pn.widgets.Button(name="Remove", button_type="light", margin=(4, 0, 0, 0), css_classes=["kabal-xps-fit-remove"])
         self.details = pn.Column(
             self.detail_title,
-            pn.Row(self.state_select, margin=0), _help("state"),
+            pn.Row(self.state_select, self.suggest_text, self.suggest_use, margin=0), _help("state"),
             pn.Row(self.shape, margin=0), _help("shape"),
             pn.Row(pn.pane.HTML("<b style='font-size:12.5px;'>Keep fixed:</b>", margin=(10, 8, 0, 0)), self.fix_center, self.fix_fwhm,
                    self.fix_mix, self.fix_area, margin=0, styles={"flex-wrap": "wrap"}),
@@ -231,14 +239,25 @@ class FitStep:
         self.state_table = pn.widgets.Tabulator(
             pd.DataFrame(columns=STATE_COLUMNS), show_index=False, sizing_mode="stretch_width", theme="simple", layout="fit_columns",
             css_classes=["kabal-xps-state-table"],
-            header_tooltips={"Name": "As you want it shown (e.g. PS4^3-, Li2S, Ti–O)", "Note": "Optional: where the assignment comes from"},
+            header_tooltips={
+                "Name": "As you want it shown (e.g. PS4^3-, Li2S, Ti–O)",
+                "Line": "Optional: the line of the energy (e.g. S 2p); the same name may have one row per line",
+                "BE (eV)": "Optional: a reference binding energy (calibrated axis) you take from the literature or a reference sample",
+                "Source": "Required with an energy: where it comes from (paper, reference sample, NIST SRD 20 entry …)",
+                "Note": "Optional",
+            },
+        )  # fmt: skip
+        self.nist_link = pn.pane.HTML(
+            HELP.format(f"Reference energies: <a href='{NIST_XPS_URL}' target='_blank' rel='noopener'>{NIST_XPS_LABEL}</a> "
+                        "(choose “Data for One Element”). No chemical-state energy is built into the app."),
+            margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-nist-link"],
         )  # fmt: skip
         self.state_add = pn.widgets.Button(name="+ Name", button_type="light", margin=(6, 8, 0, 0), css_classes=["kabal-xps-state-add"])
         self.state_save = pn.widgets.Button(name="Save", button_type="primary", margin=(6, 8, 0, 0), css_classes=["kabal-xps-state-save"])
         self.state_close = pn.widgets.Button(name="Close", button_type="light", margin=(6, 0, 0, 0))
         self.state_popover = pn.Column(
             pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f;'>Chemical states (this project)</div>", margin=0),
-            self.state_table, _help("state_list"), pn.Row(self.state_add, self.state_save, self.state_close, margin=0),
+            self.state_table, _help("state_list"), self.nist_link, pn.Row(self.state_add, self.state_save, self.state_close, margin=0),
             visible=False, sizing_mode="stretch_width", margin=(8, 0, 0, 0), css_classes=["kabal-xps-state-popover"],
             styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "8px", "padding": "10px",
                     "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)"},
@@ -279,6 +298,7 @@ class FitStep:
         self.state_save.on_click(lambda _e: self.s._safe(self.save_state_table))
         self.state_close.on_click(lambda _e: setattr(self.state_popover, "visible", False))
         self.state_select.param.watch(lambda _e: self.s._safe(self._on_state_select), "value")
+        self.suggest_use.on_click(lambda _e: self.s._safe(self.use_suggestion))
         self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
         for w in (self.fwhm_min, self.fwhm_max):
             w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
@@ -514,6 +534,26 @@ class FitStep:
         store.set_fit_model(aid, key, model)
         self.s._draw()
 
+    def use_suggestion(self) -> None:
+        if self.selected is None or not self._suggested:
+            return
+        store, aid, key = self._ctx
+        store.set_component_state(aid, key, self.selected, self._suggested)
+        self.s._draw()
+
+    def _fill_suggestions(self, comp: Any) -> None:
+        store, aid, key = self._ctx
+        sugg = store.state_suggestions(aid, key, comp.cid)
+        self._suggested = sugg[0].name if sugg and sugg[0].name != comp.state else None
+        self.suggest_use.visible = self._suggested is not None
+        if not sugg:
+            self.suggest_text.object = ""
+            return
+        items = "; ".join(
+            f"<b>{html.escape(s.name)}</b> ({s.be_eV:g} eV, {html.escape(s.source)}; Δ {s.delta_eV:+.2f} eV)" for s in sugg[:3]
+        )
+        self.suggest_text.object = HELP.format(f"Suggested: {items}")
+
     def _on_state_select(self) -> None:
         if self._loading or self.selected is None:
             return
@@ -539,20 +579,32 @@ class FitStep:
         self.state_popover.visible = True
 
     def _fill_state_table(self, rows: list[StateName]) -> None:
-        self.state_table.value = pd.DataFrame([[r.name, r.note] for r in rows], columns=STATE_COLUMNS, dtype=object)
+        self.state_table.value = pd.DataFrame(
+            [[r.name, r.line, "" if r.be_eV is None else f"{r.be_eV:g}", r.source, r.note] for r in rows],
+            columns=STATE_COLUMNS, dtype=object,
+        )  # fmt: skip
 
     def _add_state_row(self) -> None:
-        extra = pd.DataFrame([["", ""]], columns=STATE_COLUMNS, dtype=object)
+        extra = pd.DataFrame([["", "", "", "", ""]], columns=STATE_COLUMNS, dtype=object)
         self.state_table.value = pd.concat([self.state_table.value, extra], ignore_index=True)
 
     def table_states(self) -> list[StateName]:
-        """The rows of the names editor (a row with an empty name is dropped)."""
+        """The rows of the library editor (a row with an empty name is dropped)."""
+
+        def text(v: Any) -> str:
+            s = "" if v is None else str(v)
+            return "" if s.lower() == "nan" else " ".join(s.split())
+
         out = []
         for _, r in self.state_table.value.iterrows():
-            name = " ".join(str(r["Name"] if r["Name"] is not None else "").split())
-            if name and name.lower() != "nan":
-                note = r["Note"]
-                out.append(StateName(name, "" if note is None or str(note).lower() == "nan" else str(note)))
+            name = text(r["Name"])
+            if not name:
+                continue
+            raw = text(r["BE (eV)"])
+            be = _num(raw) if raw else None
+            if raw and be is None:
+                raise XpsStoreError(f"{name}: type the binding energy as a number of eV.")
+            out.append(StateName(name, text(r["Note"]), text(r["Line"]), be, text(r["Source"])))
         return out
 
     def save_state_table(self) -> None:
@@ -688,7 +740,8 @@ class FitStep:
         self.model, self.result, self.stale_why = store.fit_status(aid, key)
         self.stale = self.stale_why is not None
         self._fill_limits(store.fit_limits())
-        self._state_names = [s.name for s in store.list_state_names()]
+        self._library = store.list_state_names()
+        self._state_names = unique_names(self._library)
         self.table.editors = self._table_editors(self._state_names)
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
@@ -760,6 +813,7 @@ class FitStep:
                 names.append(comp.state)
             self.state_select.options = [NO_STATE, *names]
             self.state_select.value = comp.state or NO_STATE
+            self._fill_suggestions(comp)
             self.shape.value = comp.shape
             self.fix_center.value, self.fix_fwhm.value = comp.fix_center, comp.fix_fwhm
             self.fix_mix.value, self.fix_area.value = comp.fix_mix, comp.fix_area

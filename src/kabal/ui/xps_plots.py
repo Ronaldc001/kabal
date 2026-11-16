@@ -25,6 +25,7 @@ def build_region_figure(
     background: np.ndarray | None = None,
     background_label: str = "Background",
     subtract: bool = False,
+    peak_labels: list[tuple[float, str, str]] | None = None,
 ) -> go.Figure:
     """One region. ``background`` (on the stored axis order, NaN outside its range; Phase 14b) is drawn as a dashed line, or, with
     ``subtract``, the data minus the background is drawn instead (inside the range only). ``shift_eV`` is added to the stored axis when ``calibrated``; ``marker_eV`` (on the axis shown) marks the
@@ -51,6 +52,24 @@ def build_region_figure(
         )  # fmt: skip
     if marker_eV is not None:
         fig.add_vline(x=marker_eV, line={"color": "#64748b", "width": 1, "dash": "dot"})
+    if peak_labels:  # survey identification (review of 2026-11-16, E): (energy on the axis shown, text, hover)
+        order = np.argsort(x)
+        xs, ys = x[order], yy[order]
+        lx, ly, lt, lh = [], [], [], []
+        for e_lab, text, hover in peak_labels:
+            i = int(np.argmin(np.abs(xs - e_lab)))
+            lo_i, hi_i = max(0, i - 3), min(xs.size, i + 4)
+            lx.append(e_lab)
+            ly.append(float(np.nanmax(ys[lo_i:hi_i])))
+            lt.append(text)
+            lh.append(hover)
+        fig.add_trace(
+            go.Scatter(
+                x=lx, y=ly, mode="markers+text", text=lt, textposition="top center", name="Peak labels",
+                marker={"symbol": "triangle-down", "size": 7, "color": "#1f3a5f"}, textfont={"size": 11, "color": "#1f3a5f"},
+                customdata=lh, hovertemplate="%{customdata}<extra></extra>", cliponaxis=False,
+            )
+        )  # fmt: skip
     apply_plotly_publication_theme(fig)
     top = 50 if calibration_note else 30  # the note sits on its own line under the title
     fig.update_layout(showlegend=False, margin={"l": 70, "r": 20, "t": top, "b": 50}, title={"text": label, "font": {"size": 13}, "x": 0.02, "y": 0.98, "yanchor": "top"})

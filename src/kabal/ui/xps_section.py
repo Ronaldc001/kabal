@@ -31,6 +31,7 @@ from kabal.core.xps.background import ENDPOINT_AVG_POINTS, BackgroundResult, Bac
 from kabal.core.xps.background import METHOD_LABELS as BG_LABELS
 from kabal.core.xps.calibration import DEFAULT_C1S_EV, REFERENCE_LABELS, Calibration, CalibrationResult
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V
+from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
 from kabal.core.xps.model import STATE_LABELS
 from kabal.core.xps.samples import SampleRegion, chosen_regions, joint_window_suggested, line_groups, region_key
 from kabal.storage.catalog import CatalogManager
@@ -384,6 +385,15 @@ class XpsSection:
             styles={"flex": "0 0 auto", "width": "100%", "overflow": "hidden"},
         )  # fmt: skip
         self.cal_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-cal-line"], sizing_mode="stretch_width")
+        self.survey_peaks: list = []
+        self.survey_note = pn.pane.HTML(
+            f"<div style='font-size:12px; line-height:1.35; color:{MUTED};'>Peak labels: a peak inside one of this sample's narrow "
+            "regions takes that region's line; other peaks show the nearest tabulated level of an element you measured (“S 2s?”) "
+            "or “?” (hover for the candidates). Table: Elam, Ravel &amp; Sieber 2002, via XrayDB (public domain); element "
+            "absorption edges, so a compound's peak can sit several eV away. Chemical-state energies: "
+            f"<a href='{NIST_XPS_URL}' target='_blank' rel='noopener'>{NIST_XPS_LABEL}</a>.</div>",
+            margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-survey-note"],
+        )  # fmt: skip
 
         # ---------------------------------------------------------------------------------------------------------- Edit info drawer
         self.name_input = pn.widgets.TextInput(name="Name", width=360, css_classes=["kabal-xps-name"], margin=(8, 0, 0, 0))
@@ -466,7 +476,7 @@ class XpsSection:
         )  # fmt: skip
         self.card = pn.Column(
             header, self.header_chips, self.acq_select, self.region_select, self.source_row, self.steps, self.step_help, self.step_panel,
-            self.plot_box, self.cal_line,
+            self.plot_box, self.survey_note, self.cal_line,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -1010,6 +1020,7 @@ class XpsSection:
         src = f" · file {region.source}" if len(self.members) > 1 else ""
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
         background, bg_label, subtract = None, "Background", False
+        self.survey_note.visible = False
         if self.steps.value in (STEPS[2], STEPS[3]):  # steps 3 and 4: the fit on the data minus the background
             title = f"{region.line} · {acq.name}{src}{pe}"
             self.plot.object = self.fit_step.figure(title, shift, calibrated, note)
@@ -1027,8 +1038,15 @@ class XpsSection:
                 background, bg_label = bg.background, f"{spec.label} background"
                 subtract = self.bg_view.value == VIEW_SUBTRACTED
         if self.steps.value not in (STEPS[2], STEPS[3]):
+            labels = None
+            self.survey_peaks = []
+            self.survey_note.visible = region.is_survey
+            if region.is_survey:  # element + line on the survey peaks (E): the axis shown
+                self.survey_peaks = store.survey_labels(acq.acq_id, region.key, shift if calibrated else 0.0)
+                labels = [(p.energy_eV, p.label, p.hover) for p in self.survey_peaks]
             self.plot.object = build_region_figure(
-                be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract
+                be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract,
+                labels,
             )
         self.cal_chip.name = calibration_chip_text(cal, self.regions)
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])

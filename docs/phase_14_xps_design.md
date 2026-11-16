@@ -1119,3 +1119,33 @@ unweighted fit and keeps the lower BIC.
 
 Every splitting of 151 sits at a bound of 5.7–6.1 eV: the region is too weak to measure them; fixing the splitting (Doublet table) is
 the user's call.
+
+### 17.13 Peak identification (E), as built
+
+**Survey: a citable table could be included.** XrayDB (<https://github.com/xraypy/XrayDB>, database 10.0, module 4.6.1) places
+its data files in the public domain (CC0 1.0; only its Python code is MIT), read on its installation page. Its `xray_levels` table
+("binding energy for level (eV)") credits W. T. Elam, B. D. Ravel and J. R. Sieber, *Radiation Physics and Chemistry* 63(2),
+121–128 (2002), DOI 10.1016/S0969-806X(01)00227-4. The table (Z = 3–92, 1284 levels) was read from the published package in a
+throwaway environment and shipped unchanged as `src/kabal/core/xps/data/core_levels_elam2002.csv` with its citation and licence
+(`data/README.md`). **XrayDB is not a dependency.** The XrayDB documentation does not name the original compilation nor the energy
+zero (Fermi or vacuum): this is said next to the labels.
+
+* **How a survey peak is labelled** (`core/xps/identify.py`): peaks = maxima of the 5-point smoothed survey with a prominence above
+  5σ and 0.5 % of the largest. A peak **inside one of the sample's narrow regions takes that region's line** (the user's own
+  measurement). Other peaks get table candidates (levels between 20 eV and the Al Kα energy; spin-orbit partners ≤ 2 eV apart are
+  one level): within 8 eV for an element the sample measured, within 4 eV otherwise; ranked by measured element, then by the
+  number of survey peaks the element explains, then by distance. The plot shows "S 2s?" for a measured element's candidate and
+  "?" otherwise; the hover lists the 4 nearest levels with their distance. Labels are on the axis shown (calibrated or not).
+* **Why region labels first:** the table's light-element energies are far from measured peaks: its O K level is 543.1 eV, the O 1s
+  peaks of the user's surveys are at 528.0–530.4 eV as measured; S 2p is 1.5–3.9 eV off. Table-only nearest levels of the user's
+  surveys are often exotic (Nd, Os, Y, Rh, Sb), the table having no line intensities: they are never drawn as a fact.
+* **On 149 (as measured):** 161.6 S 2p · 225.6 S 2s? · 284.8 C 1s · 456.8 Ti 2p · 530.4 O 1s · 562.4 Ti 2s?. Peaks near 973–975 eV
+  (all surveys) have no tabulated level within reach (an Auger peak, not in the table).
+
+**Chemical states: the user's library.** The chemical-state names became a library: Name, Line, BE (eV), Source, Note
+(`core/xps/states.py`). A row with an energy needs its line and its source; a name may have one row per line. In step ③ the details
+of a component show "Suggested: <name> (<BE> eV, <source>; Δ … eV)" for the library entries of its line within **0.5 eV** of its
+centre on the calibrated axis, with a "Use" button; nothing is assigned without the click. The library popover and the survey
+note link the **NIST X-ray Photoelectron Spectroscopy Database (SRD 20), <https://srdata.nist.gov/xps/>** (home page verified,
+Version 5.0, DOI 10.18434/T4T88K; no per-element URL was verified, so the link goes to the home page with "choose Data for One
+Element"). No chemical-state energy is built in.
