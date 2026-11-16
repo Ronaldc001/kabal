@@ -40,6 +40,7 @@ from kabal.ui.drawer import Drawer
 from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED
 from kabal.ui.xps_fit_step import FitStep
 from kabal.ui.xps_plots import build_region_figure
+from kabal.ui.xps_quant_step import QuantStep
 from kabal.ui.xrd_plots import message_figure
 from kabal.ui.xrd_widgets import HIDE_FIELD_LABEL_CSS
 
@@ -67,8 +68,8 @@ STEP_HELP = {
     STEPS[2]: "Describe each region as a sum of components (doublets for p, d and f levels) to separate the chemical states.",
     STEPS[3]: "Turn the component areas into fractions, and into atomic % with the sensitivity factors you enter.",
 }
-#: steps not built yet: their help line says when they come
-STEP_COMING = {STEPS[3]: "14d"}
+#: steps not built yet: their help line says when they come (all four built since 14d)
+STEP_COMING: dict[str, str] = {}
 VIEW_WITH_BG = "Data + background"
 VIEW_SUBTRACTED = "Subtracted"
 
@@ -368,6 +369,7 @@ class XpsSection:
         # ---- step 3: fit (Phase 14c), its own module
         self._fit_shift = 0.0
         self.fit_step = FitStep(self)
+        self.quant_step = QuantStep(self)
         self.step_panel = pn.Column(self.step_calibrate, margin=0, sizing_mode="stretch_width", styles={"overflow": "visible"})
 
         # ---------------------------------------------------------------------------------------------------------- plot + status
@@ -739,9 +741,9 @@ class XpsSection:
             self.step_panel.objects = [self.fit_step.panel]
             self._close_popover()
         else:
-            self.step_panel.objects = []
+            self.step_panel.objects = [self.quant_step.panel]
             self._close_popover()
-        self.plot_box.height = FIT_PLOT_HEIGHT if step == STEPS[2] else PLOT_HEIGHT
+        self.plot_box.height = FIT_PLOT_HEIGHT if step in (STEPS[2], STEPS[3]) else PLOT_HEIGHT
         if redraw and self.acquisition is not None:
             self._safe(self._draw)  # the background shows from step 2 on
 
@@ -1006,9 +1008,11 @@ class XpsSection:
         src = f" · file {region.source}" if len(self.members) > 1 else ""
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
         background, bg_label, subtract = None, "Background", False
-        if self.steps.value == STEPS[2]:  # step 3: the fit on the data minus the background
+        if self.steps.value in (STEPS[2], STEPS[3]):  # steps 3 and 4: the fit on the data minus the background
             title = f"{region.line} · {acq.name}{src}{pe}"
             self.plot.object = self.fit_step.figure(title, shift, calibrated, note)
+            if self.steps.value == STEPS[3]:
+                self.quant_step.refresh()
         elif self.steps.value != STEPS[0]:  # the background shows from step 2 on
             spec = store.background_spec(acq.acq_id, region.key)
             bg = store.background_result(acq.acq_id, region.key)
@@ -1020,7 +1024,7 @@ class XpsSection:
             if bg.ok and spec.method != "none":
                 background, bg_label = bg.background, f"{spec.label} background"
                 subtract = self.bg_view.value == VIEW_SUBTRACTED
-        if self.steps.value != STEPS[2]:
+        if self.steps.value not in (STEPS[2], STEPS[3]):
             self.plot.object = build_region_figure(
                 be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract
             )

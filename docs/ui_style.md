@@ -115,7 +115,7 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   name and is unconfirmed. Editing happens in the **Edit info** drawer, never in the chips.
 * **Region pills** are 28 px, radius 14, grey outline; the active pill is filled accent with white text. They wrap by pill.
 * **A step bar** for a guided workflow: 14 px / 600 grey labels, the active step 700 accent with a 2 px underline, a grey "→" between
-  steps, a hairline under the bar. A step that is not built yet says when it comes ("Coming in step 14b").
+  steps, a hairline under the bar. A step that is not built yet says when it comes ("Coming in step 14b"; all four built since 14d).
 * **A popover** is a small floating card (white, 1 px `#e3e1dc`, radius 8, shadow) under the control that opens it, out of the page
   flow (nothing under it moves). It ends with "Done" (outline). Panel layouts cap their height at 100 % of the parent: a popover sets
   `max-height: none`.
@@ -125,7 +125,12 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
   actions as outline buttons beside it, and **one help sentence per control** (muted 12 px, "Control: what it does"). The rarer
   choices live in a details block for the selected row, never in the main table. Warnings are amber lines under the quality line.
 * **Editable tables**: double-click to edit; the read-only columns explain themselves in a header tooltip. A project-wide table
-  (the doublet table) opens in a popover with Save / Factory values / Close.
+  (the doublet table, the chemical-state names, the sensitivity factors) opens in a popover with Save / (Factory values) / Close.
+  When columns crowd the card at 1280 px, the header gets short ("State", "% Lor.") and the tooltip carries the full meaning.
+* **Alternatives the app tried** (Detect peaks' models) are a radio list under the result, one line each with the criterion
+  ("2 doublets · BIC 1408.4 · ΔBIC −505.5 · kept by the rule"); picking one uses it. The app's pick is selected, never hidden.
+* **Results that need user input** (④ Quantify) are read-only tables with an amber line saying what is missing ("No atomic %: no
+  sensitivity factor for C 1s."); a value is never filled in by the app.
 
 ## Empty states (round 2)
 

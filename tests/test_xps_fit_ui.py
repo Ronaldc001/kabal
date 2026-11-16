@@ -248,12 +248,12 @@ def test_chemical_state_names_are_a_project_list_given_to_components(app: KabalA
     fs.state_save.clicks += 1
     assert store.list_state_names() == [StateName("PS4^3-", "my reference"), StateName("Li2S", "")]
     fs.detect_btn.clicks += 1
-    assert fs.table.editors["Chemical state"] == {"type": "list", "values": ["", "PS4^3-", "Li2S"]}
+    assert fs.table.editors["State"] == {"type": "list", "values": ["", "PS4^3-", "Li2S"]}
     cid = store.fit_model(aid, key).components[0].cid
-    fs.on_table_edit("Chemical state", 0, "PS4^3-")
+    fs.on_table_edit("State", 0, "PS4^3-")
     model, result, stale = store.fit_record(aid, key)
     assert model.components[0].state == "PS4^3-" and not stale  # a label: the fit stays current
-    assert result["model"]["components"][0]["state"] == "PS4^3-" and fs.table.value.iloc[0]["Chemical state"] == "PS4^3-"
+    assert result["model"]["components"][0]["state"] == "PS4^3-" and fs.table.value.iloc[0]["State"] == "PS4^3-"
     assert fs.state_select.value == "PS4^3-"
     fs.state_select.value = "Li2S"  # the details panel gives the same choice
     assert store.fit_model(aid, key).components[0].state == "Li2S"
@@ -264,7 +264,7 @@ def test_chemical_state_names_are_a_project_list_given_to_components(app: KabalA
     with pytest.raises(XpsStoreError, match="twice"):
         store.save_state_names([StateName("Li2S"), StateName("li2s")])
     assert store.state_name_usage() == {"Li2S": 1}
-    fs.on_table_edit("Chemical state", 0, "")
+    fs.on_table_edit("State", 0, "")
     assert store.fit_model(aid, key).components[0].state is None
     store.save_state_names([StateName("PS4^3-")])
     assert [s.name for s in store.list_state_names()] == ["PS4^3-"]

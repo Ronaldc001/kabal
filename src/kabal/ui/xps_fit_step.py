@@ -54,7 +54,7 @@ CONTROL_HELP = {
     "state": "Chemical state: the name of the species this component stands for, from your list (no energy is attached to a name).",
     "state_list": "One name per row, typed as you want it shown, with an optional note (e.g. the reference you assign it from). A "
     "name given to components cannot be removed until they get another one.",
-    "table": "Double-click a name, chemical state, centre, FWHM or % Lorentzian to edit it; click a row for its details. Centre = binding energy (the "
+    "table": "Double-click a name, chemical state (State), centre, FWHM or % Lorentzian (% Lor.) to edit it; click a row for its details. Centre = binding energy (the "
     "2p3/2 of a doublet); Area = fitted area of the component (both partners) ± 1σ.",
     "shape": "Shape: GL is the usual XPS line (CasaXPS product form); pseudo-Voigt is the sum form. % Lorentzian sets how wide the "
     "tails are (30 = GL(30)).",
@@ -73,8 +73,9 @@ CONTROL_HELP = {
     "up to the largest ratio. Saved for this project; fits already made keep their own values.",
 }
 
-TABLE_COLUMNS = ["Name", "Chemical state", "Centre (eV)", "FWHM (eV)", "% Lorentzian", "Area", "± 1σ", "Doublet", "Status"]
-EDITABLE = {"Name": "name", "Chemical state": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lorentzian": "mix"}
+#: short headers so the nine columns fit the card at 1280 px; the header tooltips give the full meaning
+TABLE_COLUMNS = ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
+EDITABLE = {"Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix"}
 STATE_COLUMNS = ["Name", "Note"]
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
@@ -124,9 +125,9 @@ class FitStep:
             pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
             editors=self._table_editors([]), layout="fit_data_stretch", margin=(8, 0, 0, 0),
             css_classes=["kabal-xps-fit-table"], header_tooltips={
-                "Chemical state": "The species this component stands for (your project's list: Chemical states…)",
+                "State": "Chemical state: the species this component stands for (your project's list: Chemical states…)",
                 "Centre (eV)": "Binding energy of the peak (the 2p3/2 of a doublet)", "FWHM (eV)": "Full width at half maximum",
-                "% Lorentzian": "Shape: 0 = Gaussian, 100 = Lorentzian; 30 = GL(30)", "Area": "Fitted area (both partners of a doublet)",
+                "% Lor.": "% Lorentzian: 0 = Gaussian, 100 = Lorentzian; 30 = GL(30)", "Area": "Fitted area (both partners of a doublet)",
                 "± 1σ": "Standard uncertainty of the area from the fit", "Status": "Fixed or linked values, and significance",
             },
         )  # fmt: skip
@@ -451,7 +452,7 @@ class FitStep:
     @staticmethod
     def _table_editors(names: list[str]) -> dict[str, Any]:
         eds: dict[str, Any] = {c: None for c in TABLE_COLUMNS if c not in EDITABLE}
-        eds["Chemical state"] = {"type": "list", "values": ["", *names]}
+        eds["State"] = {"type": "list", "values": ["", *names]}
         return eds
 
     # ------------------------------------------------------------------------------------------------------------ state names

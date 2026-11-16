@@ -32,6 +32,14 @@ from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
 from kabal.core.xps.profile import KIND_LABELS, sample_kind, sputter_info
+from kabal.core.xps.quant import (
+    SensitivityFactor,
+    StateShare,
+    atomic_percent,
+    integrated_area,
+    state_shares,
+    validate_sensitivity_factors,
+)
 from kabal.core.xps.samples import (
     SampleRegion,
     chosen_regions,
@@ -750,6 +758,112 @@ class XpsStore:
                     c.state = name
             rec["result"] = {**rec["result"], "model": res_model.to_dict()}
         return self._write_fit(entry_id, key, rec)
+
+    # ---- quantification (Phase 14d): shares by chemical state inside a region, atomic % with the user's RSFs
+
+    def list_sensitivity_factors(self) -> list[SensitivityFactor]:
+        """The project's RSF table (empty until the user enters one: no value is assumed)."""
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_sensitivity_factors'").fetchone()
+        if not row or not row[0]:
+            return []
+        try:
+            raw = json.loads(row[0])
+        except ValueError:
+            logger.warning("Unreadable XPS sensitivity factors in the project; the table is shown empty.")
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [r for r in (SensitivityFactor.from_dict(d) for d in raw) if r is not None]
+
+    def save_sensitivity_factors(self, rows: list[SensitivityFactor]) -> list[SensitivityFactor]:
+        clean = [SensitivityFactor(" ".join(r.line.split()), r.rsf, " ".join(r.source.split())) for r in rows]
+        why = validate_sensitivity_factors(clean)
+        if why:
+            raise XpsStoreError(why)
+        with self.catalog.lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_sensitivity_factors', ?)",
+                [json.dumps([r.to_dict() for r in clean])],
+            )
+        return clean
+
+    def region_shares(self, entry_id: str, key: str) -> tuple[list[StateShare], str | None]:
+        """The chemical-state shares of one region from its stored fit, and why there are none or they may be wrong (no fit, or an
+        outdated one: the shares of the last fit are still given, flagged)."""
+        model, result, why = self.fit_status(entry_id, key)
+        if result is None or not result.get("ok"):
+            return [], "not fitted (step ③ Fit)"
+        fitted = FitModel.from_dict(result.get("model"))
+        # the names live on the stored model (a label edit updates both); the current model wins when it has the same components
+        names = {c.cid: c.state for c in model.components}
+        for c in fitted.components:
+            c.state = names.get(c.cid, c.state)
+        sigma = result.get("sigma") or {}
+        area_sigma = {}
+        for c in fitted.components:
+            s = sigma.get(f"{c.cid}.area")
+            if s is not None:
+                area_sigma[c.cid] = float(s) * ((1.0 + c.ratio) if c.doublet else 1.0)
+        shares = state_shares(fitted.components, result.get("area_cov"), area_sigma)
+        return shares, (f"outdated: {why}" if why else None)
+
+    def quantify(self, entry_id: str) -> dict[str, Any]:
+        """The sample's quantification: one row per line in use (survey left out) with its area (data − background, integrated
+        over the background range), RSF, atomic % and chemical-state shares; and one row per chemical state with its share of the
+        line and atomic %. Plain dicts, for the UI and for Compare (14f).
+
+        Atomic % (design section 8) needs an RSF for EVERY line in use that has an area, all measured at ONE pass energy; otherwise
+        none is given and ``atomic_blocked`` says why (no RSF is ever assumed)."""
+        entry = self.require_entry(entry_id)
+        rsf = {r.line.casefold(): r for r in self.list_sensitivity_factors()}
+        lines = []
+        for line, region in chosen_regions(self.sample_regions(entry_id), entry.region_choice).items():
+            if region.is_survey:
+                continue
+            row: dict[str, Any] = {
+                "line": line, "key": region.key, "source": region.source, "pass_energy": region.pass_energy_eV, "area": None,
+                "note": None,
+            }  # fmt: skip
+            try:
+                e, y, _bg = self.subtracted(entry_id, region.key)
+                row["area"] = integrated_area(e, y)
+            except XpsStoreError as exc:
+                row["note"] = str(exc)
+            f = rsf.get(line.casefold())
+            row["rsf"], row["rsf_source"] = (f.rsf, f.source) if f else (None, None)
+            shares, status = self.region_shares(entry_id, region.key)
+            row["shares"], row["fit_status"] = [s.to_dict() for s in shares], status
+            lines.append(row)
+        with_area = [r for r in lines if r["area"] is not None]
+        missing = [r["line"] for r in with_area if r["rsf"] is None]
+        energies = sorted({r["pass_energy"] for r in with_area if r["pass_energy"] is not None})
+        blocked = None
+        if not with_area:
+            blocked = "no line has an area (step ② Background)"
+        elif len(missing) == len(with_area):
+            blocked = "no sensitivity factor entered yet (Sensitivity factors…); the app assumes none"
+        elif missing:
+            blocked = f"no sensitivity factor for {', '.join(missing)}"
+        elif len(energies) > 1:
+            blocked = (
+                f"the lines were measured at different pass energies ({' / '.join(f'{v:g}' for v in energies)} eV); choose copies "
+                "measured at one pass energy"
+            )
+        pct = {} if blocked else atomic_percent({r["line"]: (r["area"], r["rsf"]) for r in with_area})
+        for r in lines:
+            r["atomic_pct"] = pct.get(r["line"])
+        species = []
+        for r in lines:
+            for s in r["shares"]:
+                at = None if r["atomic_pct"] is None else r["atomic_pct"] * s["fraction"]
+                at_sigma = None if (at is None or s["sigma"] is None) else r["atomic_pct"] * s["sigma"]
+                species.append({
+                    "line": r["line"], "state": s["state"], "named": s["named"], "fraction": s["fraction"], "sigma": s["sigma"],
+                    "atomic_pct": at, "atomic_pct_sigma": at_sigma, "fit_status": r["fit_status"],
+                })  # fmt: skip
+        used = [r["line"] for r in lines if r["atomic_pct"] is not None]
+        return {"lines": lines, "species": species, "atomic_lines": used, "lines_without_rsf": missing, "atomic_blocked": blocked}
 
     # ---- the doublet table (project setting, like the calibration presets; design 7.2)
 

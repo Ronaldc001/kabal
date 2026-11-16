@@ -992,3 +992,73 @@ then Detect peaks; computed in this session, positions as measured).
   components).
 * Whether Detect peaks should stop at one doublet per expected species when the residual structure is weak (149 Ti 2p).
 * Templates and linking across spectra (design 7.3) come with depth profiles (14e).
+
+### 17.9 Review of 14c (2026-11-16): the user's answers, as built
+
+| answer | built | commit |
+|---|---|---|
+| FWHM min 0.5 eV (editable; below the resolution at 27 eV PE is unphysical), max 6 eV | `FitLimits` (`core/xps/fit.py`), project setting `app_meta.xps_fit_limits`, "Smallest / Largest FWHM (eV)" under the fit with one help sentence. A fit records the limits it used; other limits make it outdated ("the FWHM limits changed") | 7bcdd0c |
+| 2p1/2 up to 2× broader; over-the-data 4σ | kept as they were | — |
+| Detect peaks: BIC instead of "RMS −10 %", report ΔBIC, max 4; show 1 vs 2 doublets for 149 Ti 2p and let the user choose | BIC = n ln(RSS/n) + k ln n (k = free values). A component is kept only when ΔBIC < 0. Every model tried is stored with its BIC / ΔBIC and listed under the fit ("Models tried by Detect peaks", radio list); picking one uses its fitted values. The quality line shows the BIC | 5fcb0b8 |
+| Fit on calibrated data; outdated when the calibration changes; centres shift with it; warn when uncalibrated | The components stay stored as measured and every centre shown or reported is stored + the sample's shift: a fit is translation-invariant, so this is the fit on the calibrated axis, and a new calibration moves the centres with it. The fit records the shift; a different one makes it outdated ("the calibration changed: the centres moved by +2.800 eV with it") and drops the models tried. No calibration (or one that cannot be computed): an amber line in the quality block and a warning on Fit / Detect peaks | 18311e6 |
+| Component names: a project list of chemical-state names the user types, assignable to each component / doublet; no BE from memory | `core/xps/states.py`; `app_meta.xps_state_names` (name + optional note); "Chemical states…" popover; a "State" column (list editor) and a "Chemical state" select in the details. A name is a label: it does not outdate the fit (the fit digest ignores it; 14c fits keep matching). A name given to components cannot be removed | 9e49817 |
+
+**Detect peaks with BIC on the user's files** (default Shirley on the automatic range, positions as measured; computed in this session,
+`test_xps_golden_local.py::test_fits_of_the_real_s2p_and_ti2p`). The kept models are the same as with the 10 % rule.
+
+| region | kept | BIC of the models tried (ΔBIC) |
+|---|---|---|
+| 149 S 2p | 3 doublets | 926.4 · 859.7 (−66.7) · 630.9 (−228.8) · 4th: 621.3 (−9.6, comparison only) |
+| 149 Ti 2p | 2 doublets | **1 doublet 1913.9 · 2 doublets 1408.4 (−505.5)** · 3rd: 1392.3 (−16.1, comparison only) |
+| 151 S 2p | 2 doublets | 821.9 · 517.2 (−304.6) · 3rd: 497.6 (−19.6, comparison only) |
+| 151 Ti 2p | 1 doublet | 1123.9 (no further component could be fitted) |
+| 155 S 2p | 3 doublets | 983.7 · 936.3 (−47.3) · 621.2 (−315.2) · 4th: 619.1 (−2.1, comparison only) |
+| 162 S 2p | 3 doublets | 856.8 · 763.7 (−93.2) · 530.8 (−232.8) · 4th: 498.7 (−32.2, comparison only) |
+
+* Every search stopped because **no further peak stood out of the noise** (5σ and 2 % of the maximum), never on the BIC. The extra
+  component placed for comparison lowers the BIC in 5 of 5 cases, yet in 149 / 155 / 162 S 2p it is "not significant" (area < 3σ)
+  or makes values correlate. The fit is unweighted and the residuals are not independent (Abbe 0.5–0.9), which makes BIC favour extra
+  components; the placement threshold is what stops the search. Hence the extra model is shown, never kept.
+* **149 Ti 2p, 1 vs 2 doublets:** 1 doublet R² 0.9743, RMS 151 c/s (noise 22), Abbe 0.06; 2 doublets R² 0.9985, RMS 37 c/s, Abbe 0.51.
+  BIC prefers 2 doublets by 505.5. Two symmetric GL doublets may also stand for ONE asymmetric line (a conductive compound has an
+  asymmetric tail); the app cannot tell these apart: the choice is the user's (radio list).
+
+### 17.10 Step 14d as built: quantification
+
+* **`core/xps/quant.py`.** `state_shares(components, area_cov)`: components with the same chemical-state name are added; share = their
+  total areas (both partners of a doublet) / all components of the region; an unnamed component is its own group under its component
+  name. 1σ by the delta method with the **covariance of the total areas**, which the fit now returns (`FitResult.area_cov` = G · cov ·
+  Gᵀ, G = ∂ total area / ∂ free value, links included). Without it (results stored before 14d), the per-component 1σ is used as if
+  independent. `integrated_area`, `atomic_percent`, `SensitivityFactor` (line, RSF, source; validated: positive, source required).
+* **Storage.** `app_meta.xps_sensitivity_factors` (empty by default; no value is assumed). `region_shares(entry, key)` (from the stored
+  fit; an outdated fit still gives its shares, flagged). `quantify(entry)`: per line in use (survey left out): pass energy, area =
+  data − background integrated over the background range (independent of the fit), RSF, atomic %, shares and fit status; per
+  chemical state: share of its line and atomic % (= line atomic % × share, 1σ = line atomic % × share 1σ). Plain dicts, meant for
+  14f as well. No schema change.
+* **Atomic % rule (section 8 as decided):** only when **every** line in use that has an area has an RSF, and all were measured at
+  **one pass energy**; otherwise none, and the card says why ("no sensitivity factor for C 1s", "different pass energies (27 / 55 eV)").
+* **Step ④ Quantify** (`ui/xps_quant_step.py`): "Sensitivity factors…" (popover: Line, RSF, Source; the sample's lines are listed with
+  an empty RSF; an empty RSF drops the row), three read-only tables, each with its help sentence: *Shares of this region* (Chemical
+  state, Components, Area, Share %, ± 1σ), *Lines of this sample* (Line, File, PE, Area, RSF, Atomic %, Fit), *Chemical states of this
+  sample* (Line, Chemical state, Share of line %, ± 1σ, Atomic %, ± 1σ). Amber notes: outdated fit, unnamed components, why there is no
+  atomic %. The plot of step ④ is the fit of the region shown.
+* The Fit table headers became "State" and "% Lor." (full meaning in the header tooltips) so the nine columns fit the card at 1280 px.
+
+**On the user's files** (149 etc., default Shirley on the automatic range, Detect peaks; shares in % ± 1σ, computed in this session):
+
+| region | integrated area / sum of fitted areas (c/s·eV) | shares (%) |
+|---|---|---|
+| 149 S 2p | 16401 / 16406 | 74.5 ± 1.3 (161.254 eV) · 14.5 ± 1.0 · 11.0 ± 0.4 |
+| 149 Ti 2p | 12517 / 12402 | 46.5 ± 1.5 (456.104 eV) · 53.5 ± 1.5 (456.560 eV); areas correlated ρ ≈ −0.97 |
+| 151 S 2p | 5118 / 5068 | 80.8 ± 0.4 · 19.2 ± 0.4 |
+| 155 S 2p | 10531 / 10519 | 85.1 ± 0.4 · 7.9 ± 0.3 · 7.0 ± 0.2 |
+| 162 S 2p | 9089 / 9092 | 77.8 ± 0.4 · 14.5 ± 0.2 · 7.7 ± 0.3 |
+
+No atomic % is reported: no RSF has been entered.
+
+**Open for review.**
+* Atomic % needs an RSF for every line in use (section 8). Should a line be excludable (e.g. a weak Li 1s), giving "relative atomic %
+  of S, Ti, P, Cl" instead?
+* The RSFs are applied to the stored c/s as they are (I / RSF); whether the PHI RSFs expect transmission-corrected data is still Q5.
+* The line atomic % has no 1σ (the integrated area's uncertainty is not estimated); the species atomic % carries the share's 1σ only.
+* A new "Detect peaks" replaces the components and their names; names are not carried over by position.

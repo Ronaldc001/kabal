@@ -1,0 +1,146 @@
+"""XPS quantification (Phase 14d; design section 8): component fractions within a region, atomic % with the user's sensitivity factors.
+
+* **Fractions by chemical state** (inside one region): the fitted total areas (both partners of a doublet) of the components that carry
+  the same chemical-state name (``core/xps/states.py``) are added; share = that sum / the sum of every component of the region. A
+  component without a name is its own group, labelled by the component name. The 1σ comes from the covariance of the fitted areas
+  (delta method), so two strongly correlated components give a large uncertainty on each share, as they should.
+* **Atomic %** (between the lines of one sample) only when the user has entered a relative sensitivity factor (RSF) for the line: the
+  amount of a line is its area / RSF, and atomic % = amount / the sum over the lines that have an RSF. The area of a line is the
+  integral of its data minus its background over the background range (independent of the fit). No RSF is ever assumed by the app
+  (the user types each with its source); lines without one are left out and said so.
+* A chemical state's atomic % = the line's atomic % × the state's share of that line (when the line has a current fit).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+from kabal.core.xps.fit import Component
+
+
+@dataclass(frozen=True)
+class StateShare:
+    """One chemical state of a region: its components, summed area and share (fraction 0–1) with 1σ (``None`` when not estimated).
+    ``named`` False = a component without a chemical-state name (``state`` is then the component's name)."""
+
+    state: str
+    named: bool
+    components: tuple[str, ...]
+    area: float
+    fraction: float
+    sigma: float | None
+
+    def to_dict(self) -> dict:
+        return {**asdict(self), "components": list(self.components)}
+
+
+def state_shares(components: list[Component], area_cov: object = None, area_sigma: dict[str, float] | None = None) -> list[StateShare]:
+    """The shares of each chemical state in one fitted region (order: first appearance in the component list).
+
+    ``area_cov`` = covariance of the components' total areas (``FitResult.area_cov``); without it, the per-component 1σ of
+    ``area_sigma`` (``{cid: σ of the total area}``) is used as if the areas were independent; without either, no 1σ."""
+    areas = np.array([c.total_area for c in components], dtype=float)
+    total = float(areas.sum())
+    if not components or not total > 0:
+        return []
+    cov = None
+    if area_cov is not None:
+        try:
+            m = np.asarray(area_cov, dtype=float)
+            cov = m if m.shape == (len(components), len(components)) and np.all(np.isfinite(m)) else None
+        except (TypeError, ValueError):
+            cov = None
+    if cov is None and area_sigma:
+        sd = [area_sigma.get(c.cid) for c in components]
+        if all(s is not None and math.isfinite(s) for s in sd):
+            cov = np.diag(np.square(np.asarray(sd, dtype=float)))
+    groups: dict[str, list[int]] = {}
+    named: dict[str, bool] = {}
+    for i, c in enumerate(components):
+        label = c.state or c.name
+        if label in groups and named[label] != bool(c.state):  # a component named like a chemical state: keep them apart
+            label = f"{c.name} (no chemical state)"
+        groups.setdefault(label, []).append(i)
+        named[label] = bool(c.state)
+    out = []
+    for label, idx in groups.items():
+        s = float(areas[idx].sum())
+        frac = s / total
+        sigma = None
+        if cov is not None:
+            grad = np.full(len(components), -s / total**2)
+            grad[idx] += 1.0 / total
+            sigma = math.sqrt(max(float(grad @ cov @ grad), 0.0))
+        out.append(StateShare(label, named[label], tuple(components[i].name for i in idx), s, frac, sigma))
+    return out
+
+
+def integrated_area(e: np.ndarray, y: np.ndarray) -> float:
+    """Trapezoid integral of ``y`` over ``e`` (any order), in c/s·eV for c/s data."""
+    e = np.asarray(e, dtype=float)
+    y = np.asarray(y, dtype=float)
+    keep = np.isfinite(e) & np.isfinite(y)
+    order = np.argsort(e[keep])
+    e, y = e[keep][order], y[keep][order]
+    if e.size < 2:
+        return float("nan")
+    return float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(e)))
+
+
+@dataclass(frozen=True)
+class SensitivityFactor:
+    """A relative sensitivity factor the user entered for a line (``S 2p``), with where it comes from."""
+
+    line: str
+    rsf: float
+    source: str
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: object) -> SensitivityFactor | None:
+        if not isinstance(d, dict):
+            return None
+        try:
+            return cls(str(d["line"]), float(d["rsf"]), str(d.get("source") or ""))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+def validate_sensitivity_factors(rows: list[SensitivityFactor]) -> str | None:
+    """Why the RSF table cannot be saved, or ``None``: a line name, a positive finite RSF and a source for each row; lines unique."""
+    seen: set[str] = set()
+    for r in rows:
+        line = " ".join(r.line.split())
+        if not line:
+            return "Each sensitivity factor needs its line (e.g. S 2p)."
+        if not (math.isfinite(r.rsf) and r.rsf > 0):
+            return f"{line}: the sensitivity factor must be a positive number."
+        if not r.source.strip():
+            return f"{line}: say where the sensitivity factor comes from (Source)."
+        if line.casefold() in seen:
+            return f"{line} is in the table twice."
+        seen.add(line.casefold())
+    return None
+
+
+def atomic_percent(amounts: dict[str, tuple[float, float]]) -> dict[str, float]:
+    """``{line: (area, rsf)}`` → ``{line: atomic %}`` = (area / rsf) / Σ(area / rsf) × 100, over the lines given (all must have a
+    positive area and RSF; others should be left out by the caller). Empty when nothing is left."""
+    amt = {k: a / r for k, (a, r) in amounts.items() if math.isfinite(a) and a > 0 and math.isfinite(r) and r > 0}
+    total = sum(amt.values())
+    return {k: 100.0 * v / total for k, v in amt.items()} if total > 0 else {}
+
+
+__all__ = [
+    "SensitivityFactor",
+    "StateShare",
+    "atomic_percent",
+    "integrated_area",
+    "state_shares",
+    "validate_sensitivity_factors",
+]

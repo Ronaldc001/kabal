@@ -323,6 +323,8 @@ class FitResult:
     y: np.ndarray = field(default_factory=lambda: np.zeros(0))
     #: "Detect peaks": every model it tried (``Candidate``), in the order tried
     candidates: list[Candidate] = field(default_factory=list)
+    #: covariance of the components' TOTAL areas (both partners of a doublet), in component order; ``None`` when not estimated
+    area_cov: list[list[float]] | None = None
 
     @property
     def residuals(self) -> np.ndarray:
@@ -332,7 +334,7 @@ class FitResult:
         """What is stored with the sample (the points are not: they are recomputed from the stored data)."""
         return {
             "ok": self.ok, "message": self.message, "model": self.model.to_dict(), "sigma": self.sigma, "metrics": self.metrics,
-            "warnings": self.warnings, "not_significant": self.not_significant,
+            "warnings": self.warnings, "not_significant": self.not_significant, "area_cov": self.area_cov,
         }  # fmt: skip
 
 
@@ -432,6 +434,7 @@ def _quality(fitted: FitModel, free: list[_Free], e: np.ndarray, y: np.ndarray, 
     }
     sigma: dict[str, float] = {}
     warnings: list[str] = []
+    area_cov: list[list[float]] | None = None
     if res is not None and p and n > p:
         jac = np.asarray(res.jac, dtype=float)  # type: ignore[attr-defined]
         s2 = rss / (n - p)
@@ -440,6 +443,7 @@ def _quality(fitted: FitModel, free: list[_Free], e: np.ndarray, y: np.ndarray, 
         except np.linalg.LinAlgError:
             cov = None
         if cov is not None:
+            area_cov = _total_area_cov(fitted, free, cov)
             sd = np.sqrt(np.clip(np.diag(cov), 0.0, None))
             for f, s in zip(free, sd, strict=True):
                 sigma[f"{f.cid}.{f.name}"] = float(s)
@@ -477,7 +481,24 @@ def _quality(fitted: FitModel, free: list[_Free], e: np.ndarray, y: np.ndarray, 
         if s is not None and s > 0 and c.area < SIGNIFICANCE_SIGMA * s:
             not_significant.append(c.cid)
             warnings.append(f"{c.name}: area below {SIGNIFICANCE_SIGMA:g}σ of itself (not significant).")
-    return FitResult(True, message, fitted, sigma, metrics, warnings, not_significant, e, y)
+    return FitResult(True, message, fitted, sigma, metrics, warnings, not_significant, e, y, area_cov=area_cov)
+
+
+def _total_area_cov(fitted: FitModel, free: list[_Free], cov: np.ndarray) -> list[list[float]]:
+    """Covariance of the components' total areas: G · cov · Gᵀ, with G = ∂(total area) / ∂(free value). A total area depends on
+    its own free area (× (1 + ratio) for a doublet) or, when linked, on the area it follows (× the link ratio); fixed areas add 0."""
+    comps = fitted.components
+    g = np.zeros((len(comps), len(free)))
+    for j, f in enumerate(free):
+        if f.name != "area":
+            continue
+        for i, c in enumerate(comps):
+            factor = (1.0 + c.ratio) if c.doublet else 1.0
+            if c.cid == f.cid and c.area_ref is None:
+                g[i, j] = factor
+            elif c.area_ref == f.cid:
+                g[i, j] = factor * c.area_ratio
+    return (g @ cov @ g.T).tolist()
 
 
 # --------------------------------------------------------------------------------------------------------------- start values
