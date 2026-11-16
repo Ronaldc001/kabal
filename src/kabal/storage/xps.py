@@ -24,6 +24,7 @@ from kabal.core.xps import XPS_PARSER_VERSION
 from kabal.core.xps.background import METHODS as BG_METHODS
 from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_background
 from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_shift
+from kabal.core.xps.doublets import doublet_for
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
 from kabal.core.xps.lines import region_labels
 from kabal.core.xps.model import STATES, ParsedXps
@@ -462,7 +463,7 @@ class XpsStore:
     # ---- backgrounds (Phase 14b): one spec per region key, stored with the sample (``meta.sample.backgrounds``)
 
     def background_spec(self, entry_id: str, key: str) -> BackgroundSpec:
-        """The stored background of one region of a sample, or the default (Shirley over the whole window)."""
+        """The stored background of one region of a sample, or the default (Shirley over the automatic range)."""
         entry = self.require_entry(entry_id)
         stored = (entry.sample_settings.get("backgrounds") or {}).get(key)
         return BackgroundSpec.from_dict(stored) if stored is not None else BackgroundSpec()
@@ -474,9 +475,12 @@ class XpsStore:
             raise XpsStoreError(f"{key} is not a region of {entry_id}.")
         if spec.method not in BG_METHODS:
             raise XpsStoreError(f"Unknown background '{spec.method}'.")
-        for name, v in (("start", spec.lo_eV), ("end", spec.hi_eV), ("split", spec.split_eV), ("averaging", spec.avg_eV)):
+        for name, v in (("start", spec.lo_eV), ("end", spec.hi_eV), ("split", spec.split_eV)):
             if v is not None and not math.isfinite(v):
                 raise XpsStoreError(f"The background {name} must be a finite number of eV.")
+        n = spec.avg_points
+        if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 50:
+            raise XpsStoreError("The endpoint averaging must be a whole number of points from 1 to 50.")
         if not (spec.tougaard_C > 0 and math.isfinite(spec.tougaard_C)):
             raise XpsStoreError("The Tougaard C must be a positive number of eV².")
         backgrounds = dict(entry.sample_settings.get("backgrounds") or {})
@@ -486,7 +490,9 @@ class XpsStore:
     def background_result(self, entry_id: str, key: str, cycle_index: int = 0) -> BackgroundResult:
         """The stored background of one region computed on its points (as-measured axis)."""
         be, y = self.key_data(key, cycle_index)
-        return compute_background(self.background_spec(entry_id, key), be, y)
+        line = next((r.line for r in self.sample_regions(entry_id) if r.key == key), "")
+        partner = doublet_for(line)
+        return compute_background(self.background_spec(entry_id, key), be, y, partner.search_offset_eV if partner else None)
 
     def detach_file(self, acq_id: str) -> XpsAcquisition:
         """Make a file that is not the first of its sample an entry of its own (two samples grouped by mistake). It keeps the batch /

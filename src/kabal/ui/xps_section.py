@@ -27,8 +27,8 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.xps.background import ENDPOINT_AVG_POINTS, BackgroundResult, BackgroundSpec
 from kabal.core.xps.background import METHOD_LABELS as BG_LABELS
-from kabal.core.xps.background import BackgroundResult, BackgroundSpec
 from kabal.core.xps.calibration import DEFAULT_C1S_EV, REFERENCE_LABELS, Calibration, CalibrationResult
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V
 from kabal.core.xps.model import STATE_LABELS
@@ -338,17 +338,27 @@ class XpsSection:
             css_classes=["kabal-xps-bg-view"],
         )  # fmt: skip
         bg_in = {"margin": (8, 8, 0, 0)}
-        self.bg_lo = pn.widgets.TextInput(name="From (eV)", placeholder="window edge", width=120, css_classes=["kabal-xps-bg-lo"], **bg_in)
-        self.bg_hi = pn.widgets.TextInput(name="To (eV)", placeholder="window edge", width=120, css_classes=["kabal-xps-bg-hi"], **bg_in)
+        self.bg_lo = pn.widgets.TextInput(name="From (eV)", placeholder="auto", width=120, css_classes=["kabal-xps-bg-lo"], **bg_in)
+        self.bg_hi = pn.widgets.TextInput(name="To (eV)", placeholder="auto", width=120, css_classes=["kabal-xps-bg-hi"], **bg_in)
         self.bg_split = pn.widgets.TextInput(
             name="Split at (eV)", placeholder="one background", width=130, css_classes=["kabal-xps-bg-split"], **bg_in
         )
+        self.bg_avg = pn.widgets.IntInput(
+            name="Average (points)", value=ENDPOINT_AVG_POINTS, start=1, end=50, width=120, css_classes=["kabal-xps-bg-avg"], **bg_in
+        )
+        self.bg_range_help = pn.pane.HTML(
+            HELP.format(
+                "Empty From / To: the ends sit at the lowest point on each side of the main peak (shown in grey); type a value to move "
+                "one. Each end level is the mean of the points set in Average."
+            ),
+            margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-bg-help"],
+        )  # fmt: skip
         self.bg_joint_note = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-bg-joint"], sizing_mode="stretch_width")
         self.bg_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-bg-line"], sizing_mode="stretch_width")
         self.step_background = pn.Column(
             pn.Row(self.bg_method, self.bg_view, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
-            pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
-            self.bg_joint_note, self.bg_line,
+            pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
+            self.bg_range_help, self.bg_joint_note, self.bg_line,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-background"],
         )  # fmt: skip
         self.last_background: BackgroundResult | None = None
@@ -431,7 +441,7 @@ class XpsSection:
         self.region_select.param.watch(self._on_region, "value")
         self.source_select.param.watch(self._on_source, "value")
         self.steps.param.watch(lambda _e: self._show_step(redraw=True), "value")
-        for w in (self.bg_method, self.bg_lo, self.bg_hi, self.bg_split):
+        for w in (self.bg_method, self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg):
             w.param.watch(self._on_background_edit, "value")
         self.bg_view.param.watch(lambda _e: self._safe(self._draw), "value")
         self.axis_toggle.param.watch(lambda _e: self._safe(self._draw), "value")
@@ -930,7 +940,7 @@ class XpsSection:
             spec = store.background_spec(acq.acq_id, region.key)
             bg = store.background_result(acq.acq_id, region.key)
             self.last_background = bg
-            self._fill_background(spec, region, shift if calibrated else 0.0)
+            self._fill_background(spec, region, shift if calibrated else 0.0, bg)
             self.bg_line.object = (
                 f"<div style='font-size:12.5px; color:{'#5b5e64' if bg.ok else '#b45309'};'>{html.escape(bg.message)}</div>"
             )
@@ -951,14 +961,18 @@ class XpsSection:
             f"<span style='color:#64748b;'> · applies to {scope}</span></div>"
         )
 
-    def _fill_background(self, spec: BackgroundSpec, region: SampleRegion, shown_shift: float) -> None:
-        """The background widgets of the region shown; energies on the axis shown (stored as measured)."""
+    def _fill_background(self, spec: BackgroundSpec, region: SampleRegion, shown_shift: float, result: BackgroundResult) -> None:
+        """The background widgets of the region shown; energies on the axis shown (stored as measured). An empty end shows the
+        automatic value as its placeholder."""
         self._bg_shift = shown_shift
         self._loading = True
         try:
             self.bg_method.value = BG_LABELS.get(spec.method, BG_LABELS["shirley"])
             for w, v in ((self.bg_lo, spec.lo_eV), (self.bg_hi, spec.hi_eV), (self.bg_split, spec.split_eV)):
                 w.value = ev_text(None if v is None else round(v + shown_shift, 3))
+            for w, auto, v in ((self.bg_lo, result.lo_auto, result.lo_eV), (self.bg_hi, result.hi_auto, result.hi_eV)):
+                w.placeholder = f"auto · {v + shown_shift:.2f}" if (auto and v is not None) else "auto"
+            self.bg_avg.value = int(spec.avg_points)
         finally:
             self._loading = False
         if joint_window_suggested(region, self.regions):
@@ -988,7 +1002,8 @@ class XpsSection:
                 values[name] = None if v is None else v - shift
             method = next(m for m, lbl in BG_LABELS.items() if lbl == self.bg_method.value)
             old = store.background_spec(acq.acq_id, self.current_region)
-            store.set_background(acq.acq_id, self.current_region, replace(old, method=method, **values))
+            avg = int(self.bg_avg.value or ENDPOINT_AVG_POINTS)
+            store.set_background(acq.acq_id, self.current_region, replace(old, method=method, avg_points=avg, **values))
             self._refresh_record()
             self._draw()
 

@@ -59,6 +59,12 @@ def test_method_range_split_and_subtracted_view_are_stored(app: KabalApp) -> Non
     before = store.background_spec(aid, sec.current_region)
     sec.bg_lo.value = "abc"
     assert store.background_spec(aid, sec.current_region) == before
+    # an empty end is automatic: its placeholder shows the value used; the points averaged are stored
+    sec.bg_lo.value = ""
+    assert store.background_spec(aid, sec.current_region).lo_eV is None
+    assert sec.bg_lo.placeholder.startswith("auto · ") and sec.bg_hi.placeholder == "auto"
+    sec.bg_avg.value = 9
+    assert store.background_spec(aid, sec.current_region).avg_points == 9 and "9-point ends" in sec.bg_line.object
 
 
 def test_store_refuses_bad_backgrounds(app: KabalApp) -> None:  # noqa: F811
@@ -90,6 +96,6 @@ def test_a_wide_o1s_window_is_one_joint_background_with_a_note(app: KabalApp) ->
     assert "Wide O 1s window (33 eV; the other narrow windows 20 eV)" in sec.bg_joint_note.object
     res = sec.last_background
     assert res is not None and res.ok and len(res.segments) == 1  # one joint background over the whole window
-    assert res.segments[0] == pytest.approx((507.0, 540.0), abs=0.01)
+    assert res.segments[0][0] == pytest.approx(507.0, abs=0.01) and res.lo_auto and res.hi_auto  # auto range, one background
     sec.select_region_label("C 1s")
     assert sec.bg_joint_note.object == ""

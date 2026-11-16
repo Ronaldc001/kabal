@@ -323,24 +323,30 @@ def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_pa
         db.close()
 
 
-#: computed in this session (2026-11-16) with the default Shirley over each FULL narrow window: these fit; on the other 12 the data keep
-#: rising past the peak to the window's high-BE end (155 S 2p: ~595 c/s after the peak, 1157 c/s at 175 eV), no Shirley step reaches
-#: that end, and the result says to narrow the range or use Linear / Tougaard
+#: computed in this session (2026-11-16) with Shirley over each FULL narrow window (both ends typed at the window edges), after the
+#: "not above the data" rule: these fit. On the others no Shirley step reaches the high-BE end, the only one hugs the data, or it lies
+#: above the data beyond the noise (120 C 1s, 149 S 2p, 151 C 1s, 155 Li 1s / P 2p / O 1s, 162 P 2p / O 1s).
 SHIRLEY_FITS_FULL_WINDOW = {
-    ("120", "C1s"), ("149", "Li1s"), ("149", "P2p"), ("149", "S2p"), ("149", "C1s"), ("149", "Ti2p"), ("149", "O1s"),
-    ("151", "P2p"), ("151", "C1s"), ("155", "P2p"), ("155", "C1s"), ("155", "O1s"), ("162", "P2p"), ("162", "C1s"), ("162", "O1s"),
+    ("149", "Li1s"), ("149", "P2p"), ("149", "C1s"), ("149", "Ti2p"), ("149", "O1s"), ("151", "P2p"), ("155", "C1s"), ("162", "C1s"),
     ("172", "C1s"),
+}  # fmt: skip
+#: the default (automatic) range of every narrow window, computed in this session: ends at the side minima of the main peak, the high
+#: end beyond the doublet partner for 2p lines. (file, region) -> (lo, hi) in eV, as measured
+AUTO_RANGES = {
+    ("149", "Ti2p"): (450.0, 468.7), ("151", "Ti2p"): (449.1, 464.5), ("155", "S2p"): (155.0, 164.4), ("155", "O1s"): (507.0, 535.1),
+    ("162", "O1s"): (508.5, 533.9),
 }  # fmt: skip
 
 
 def test_backgrounds_on_every_narrow_region_of_the_real_files() -> None:
-    """Phase 14b on the user's spectra: where a Shirley step fits the full window, and where it does not, the reason and the way out
-    (a narrower range fits); Tougaard and Linear on every window; the B21 O1s windows (507–540 eV, V 2p and O 1s together) take ONE
-    joint background."""
-    from kabal.core.xps.background import BackgroundSpec, compute_background
+    """Phase 14b on the user's spectra: over the FULL window Shirley fits 9 of 28 and says why not on the rest; on the default
+    (automatic) range it fits all 28 and never lies above the data; Linear fits everything; the B21 O1s windows (507–540 eV, V 2p and
+    O 1s together) take ONE joint background."""
+    from kabal.core.xps.background import BackgroundSpec, above_data, compute_background, noise_sigma
+    from kabal.core.xps.doublets import doublet_for
     from kabal.core.xps.lines import region_line
 
-    fits, n_regions = set(), 0
+    full_fits, n_regions = set(), 0
     for name in sorted(p.name for p in DATA.glob("*.spe")):
         x = _read(name)
         number = name.split("_")[2]
@@ -348,18 +354,21 @@ def test_backgrounds_on_every_narrow_region_of_the_real_files() -> None:
             if r.is_survey:
                 continue
             n_regions += 1
-            be, y = r.binding_energy, r.intensity[0]
-            res = compute_background(BackgroundSpec("shirley"), be, y)
-            if res.ok:
-                fits.add((number, r.name))
-                bg = res.background
-                assert np.nanmax(bg) <= np.max(y) and np.nanmin(bg) >= np.min(y) - 0.05 * np.ptp(y)
+            be, y = np.asarray(r.binding_energy), np.asarray(r.intensity[0], dtype=float)
+            line = region_line(r.name, r.atomic_number).label
+            partner = doublet_for(line)
+            full = compute_background(BackgroundSpec("shirley", lo_eV=float(be.min()), hi_eV=float(be.max())), be, y)
+            if full.ok:
+                full_fits.add((number, r.name))
             else:
-                assert "narrow the range" in res.message and "Linear or Tougaard" in res.message, (name, r.name)
+                assert "narrow the range" in full.message and "Linear or Tougaard" in full.message, (name, r.name)
+            res = compute_background(BackgroundSpec("shirley"), be, y, partner.search_offset_eV if partner else None)
+            assert res.ok and res.lo_auto and res.hi_auto, (name, r.name, res.message)
+            m = ~np.isnan(res.background)
+            assert above_data(be[m], y[m], res.background[m], noise_sigma(y)) is None
+            if (number, r.name) in AUTO_RANGES:
+                assert (res.lo_eV, res.hi_eV) == pytest.approx(AUTO_RANGES[(number, r.name)], abs=0.01)
             assert compute_background(BackgroundSpec("linear"), be, y).ok
-            if region_line(r.name, r.atomic_number).label == "O 1s" and "B21" in name and r.n_points == 331:
-                assert res.ok and res.segments == [(pytest.approx(507.0, abs=0.01), pytest.approx(540.0, abs=0.01))]  # one joint background
-    assert n_regions == 28 and fits == SHIRLEY_FITS_FULL_WINDOW
-    # the way out: 155 S 2p takes a Shirley background once the range ends at 172 eV
-    s2p = next(r for r in _read("Ronal_01_155_3_B21_prist_01.spe").regions if r.name == "S2p")
-    assert compute_background(BackgroundSpec("shirley", hi_eV=172.0), s2p.binding_energy, s2p.intensity[0]).ok
+            if line == "O 1s" and "B21" in name and r.n_points == 331:
+                assert len(res.segments) == 1  # one joint background over V 2p and O 1s
+    assert n_regions == 28 and full_fits == SHIRLEY_FITS_FULL_WINDOW

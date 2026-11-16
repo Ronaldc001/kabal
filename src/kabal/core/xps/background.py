@@ -1,4 +1,4 @@
-"""Backgrounds under XPS peaks (Phase 14b; design section 6).
+"""Backgrounds under XPS peaks (Phase 14b; design sections 6 and 17.6–17.7).
 
 Pure functions on one region ``(binding energy, intensity)``; the stored points never change. The binding-energy axis may run either
 way (the PHI files store it high -> low); every function works on an ascending copy and returns the background on the input order.
@@ -7,17 +7,25 @@ way (the PHI files store it high -> low); every function works on an ascending c
   and E. The usual fixed-point iteration diverged on half of the user's narrow regions (the normalising area swings through zero), so
   the fixed point is solved directly: it obeys B′(E) = c·(y − B) with B(lo) = I_lo, c = (I_hi − I_lo) / A_total. For a given c that is
   a linear recurrence (trapezoids); c is the FIRST root of B_c(hi) = I_hi searched from 0 in the sign of the step (where the iteration
-  converges, the two agree). No root, or a root whose background hugs the data (the area between data and background below
-  ``SHIRLEY_MIN_AREA_FRACTION`` of the area above the straight line between the endpoints), means no Shirley step fits the range:
-  that is reported with what to do (narrow the range, or use Linear / Tougaard), never hidden.
+  converges, the two agree). No root, a root whose background hugs the data (the area between data and background below
+  ``SHIRLEY_MIN_AREA_FRACTION`` of the area above the straight line between the endpoints), or a background above the data beyond
+  the noise means no Shirley step fits the range: that is reported with what to do (narrow the range, or use Linear / Tougaard),
+  never hidden.
 * **Tougaard**: universal cross-section K(T) = B·T / (C + T²)², T = E − E′ ≥ 0 the energy loss; the background at E is
   ∫ K(E − E′) [j(E′) − I_lo] dE′ over E′ from the low-BE endpoint to E, plus I_lo. C = 1643 eV² (design section 6, editable); B is
   fitted so the background meets the data at the high-BE endpoint.
 * **Linear**: the straight line between the two endpoint levels.
 
-Endpoint levels are the mean intensity within ``avg_eV`` (default ±0.3 eV, design section 6) of each endpoint inside the range.
+**Range.** By default (``lo_eV`` / ``hi_eV`` = ``None``) the endpoints are placed automatically at the lowest point on each side of the
+main peak inside the window (user's decision of 2026-11-16, ``auto_endpoints``); the user may type either end. Each endpoint level is
+the mean of the ``avg_points`` measured points nearest the endpoint (default 5, editable), at their mean energy.
+
+**Above the data.** A background may not lie above the data beyond the noise (user's decision of 2026-11-16): where the data minus the
+background, smoothed over ``ABOVE_DATA_SMOOTH`` points, falls below −``ABOVE_DATA_SIGMA`` × its noise, a Shirley result is rejected
+(with what to do) and a Linear / Tougaard result carries a warning. The noise is estimated from the region's own point-to-point scatter.
+
 A range may be split into two backgrounds at ``split_eV`` (a window that holds two separate lines); a **joint** region (the B21
-``O1s`` window, which also holds V 2p) keeps ONE background over the whole window.
+``O1s`` window, which also holds V 2p) keeps ONE background over the whole range.
 """
 
 from __future__ import annotations
@@ -32,26 +40,37 @@ import numpy as np
 METHODS = ("shirley", "tougaard", "linear", "none")
 METHOD_LABELS = {"shirley": "Shirley", "tougaard": "Tougaard", "linear": "Linear", "none": "None"}
 DEFAULT_METHOD = "shirley"
-ENDPOINT_AVG_EV = 0.3
-#: a Shirley background must leave at least this share of the area that a straight background leaves (proposal, 2026-11-16)
+#: points averaged at each endpoint (user's decision of 2026-11-16: "a few points", editable)
+ENDPOINT_AVG_POINTS = 5
+#: a Shirley background must leave at least this share of the area that a straight background leaves (user-approved 2026-11-16)
 SHIRLEY_MIN_AREA_FRACTION = 0.2
 #: the search for c (per eV): a log grid from 1e-4 to 10^2.5 in the sign of the step, refined by Brent's method
 SHIRLEY_C_GRID = np.concatenate([[0.0], np.logspace(-4, 2.5, 80)])
+#: "above the data beyond noise": data − background, smoothed over this many points, below −SIGMA × its noise (proposal 2026-11-16)
+ABOVE_DATA_SMOOTH = 5
+ABOVE_DATA_SIGMA = 4.0
+#: the noise estimate is never below this share of the mean intensity
+NOISE_FLOOR = 1e-3
+#: the automatic endpoints look for the side minima on the data smoothed over this many points
+AUTO_SMOOTH_POINTS = 5
 TOUGAARD_C_EV2 = 1643.0
 MIN_POINTS = 5
+SHIRLEY_ADVICE = "narrow the range (move its ends closer to the peaks) or use Linear or Tougaard"
+
+Ends = tuple[tuple[float, float], tuple[float, float]]
 
 
 @dataclass(frozen=True)
 class BackgroundSpec:
     """The user's background choice for one region (stored as JSON with the sample). Energies are on the AS-MEASURED axis, so a
-    later calibration moves the range with the peaks; ``None`` = the window edge."""
+    later calibration moves the range with the peaks; ``None`` = placed automatically at the side minima of the main peak."""
 
     method: str = DEFAULT_METHOD
     lo_eV: float | None = None
     hi_eV: float | None = None
     #: two backgrounds, split at this energy (``None`` = one background over the range, the joint case)
     split_eV: float | None = None
-    avg_eV: float = ENDPOINT_AVG_EV
+    avg_points: int = ENDPOINT_AVG_POINTS
     tougaard_C: float = TOUGAARD_C_EV2
 
     def to_json(self) -> str:
@@ -59,6 +78,7 @@ class BackgroundSpec:
 
     @classmethod
     def from_dict(cls, d: object) -> BackgroundSpec:
+        """A spec from stored JSON; unknown keys (the first 14b build's ``avg_eV``) are ignored, a bad value gives the default."""
         if not isinstance(d, dict):
             return cls()
         known = {k: d[k] for k in cls.__dataclass_fields__ if k in d}
@@ -66,7 +86,10 @@ class BackgroundSpec:
             spec = cls(**known)
         except TypeError:
             return cls()
-        return spec if spec.method in METHODS else cls()
+        n = spec.avg_points
+        if spec.method not in METHODS or not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            return cls()
+        return spec
 
     @classmethod
     def from_json(cls, text: str | None) -> BackgroundSpec:
@@ -82,7 +105,8 @@ class BackgroundSpec:
 
 @dataclass(frozen=True)
 class BackgroundResult:
-    """``background`` on the input axis order (NaN outside the range); ``ok`` False = no background (``message`` says why)."""
+    """``background`` on the input axis order (NaN outside the range); ``ok`` False = no background (``message`` says why).
+    ``lo_eV`` / ``hi_eV`` = the range used (automatic or typed; ``None`` when none was set)."""
 
     background: np.ndarray
     ok: bool
@@ -90,24 +114,78 @@ class BackgroundResult:
     segments: list[tuple[float, float]] = field(default_factory=list)
     shirley_c: list[float] = field(default_factory=list)
     tougaard_B: list[float] = field(default_factory=list)
+    lo_eV: float | None = None
+    hi_eV: float | None = None
+    lo_auto: bool = False
+    hi_auto: bool = False
+    warnings: list[str] = field(default_factory=list)
 
 
-def endpoint_level(e: np.ndarray, y: np.ndarray, at: float, avg_eV: float) -> float:
-    """Mean of ``y`` within ``avg_eV`` of ``at`` (``e`` ascending); the nearest point when the window holds none."""
-    m = np.abs(e - at) <= avg_eV + 1e-12
-    if not m.any():
-        return float(y[int(np.argmin(np.abs(e - at)))])
-    return float(np.mean(y[m]))
+def endpoint_point(e: np.ndarray, y: np.ndarray, at: float, n_points: int = ENDPOINT_AVG_POINTS) -> tuple[float, float]:
+    """``(mean energy, mean intensity)`` of the ``n_points`` measured points nearest ``at`` (``e`` = the whole region, ascending). At a
+    window edge the points are one-sided, so the level belongs to their mean energy, not to the edge itself."""
+    n = max(1, min(int(n_points), e.size))
+    idx = np.sort(np.argsort(np.abs(e - at), kind="stable")[:n])
+    return float(np.mean(e[idx])), float(np.mean(y[idx]))
 
 
-def endpoint_point(e: np.ndarray, y: np.ndarray, at: float, avg_eV: float) -> tuple[float, float]:
-    """``(mean energy, mean intensity)`` of the points within ``avg_eV`` of ``at``: inside a range the window is one-sided, so its level
-    belongs to its mean energy, not to the endpoint itself."""
-    m = np.abs(e - at) <= avg_eV + 1e-12
-    if not m.any():
-        i = int(np.argmin(np.abs(e - at)))
-        return float(e[i]), float(y[i])
-    return float(np.mean(e[m])), float(np.mean(y[m]))
+def endpoint_level(e: np.ndarray, y: np.ndarray, at: float, n_points: int = ENDPOINT_AVG_POINTS) -> float:
+    """The mean intensity of the ``n_points`` measured points nearest ``at``."""
+    return endpoint_point(e, y, at, n_points)[1]
+
+
+def moving_mean(y: np.ndarray, n: int) -> np.ndarray:
+    """Centred moving mean over ``n`` points (edges padded with the end values)."""
+    y = np.asarray(y, dtype=float)
+    n = max(1, min(int(n), y.size))
+    if n == 1:
+        return y.copy()
+    pad = np.pad(y, (n // 2, n - 1 - n // 2), mode="edge")
+    return np.convolve(pad, np.ones(n) / n, mode="valid")
+
+
+def noise_sigma(y: np.ndarray) -> float:
+    """The point-to-point noise of a spectrum: robust (median) scatter of the second differences, which a smooth peak barely touches;
+    never below ``NOISE_FLOOR`` of the mean intensity (a noise-free curve would otherwise make any rounding "beyond the noise")."""
+    y = np.asarray(y, dtype=float)
+    if y.size < 3:
+        return 0.0
+    d2 = y[:-2] - 2.0 * y[1:-1] + y[2:]
+    return max(float(np.median(np.abs(d2)) / 0.6745 / math.sqrt(6.0)), NOISE_FLOOR * float(np.mean(np.abs(y))))
+
+
+def auto_endpoints(
+    e: np.ndarray, y: np.ndarray, partner_eV: float | None = None, smooth: int = AUTO_SMOOTH_POINTS
+) -> tuple[float, float]:
+    """The automatic background range (``e`` ascending): the main peak is the highest point of the smoothed data above the straight
+    line between the window edges (so a flank rising to an edge is not taken for the peak); each endpoint is the lowest smoothed point
+    between the peak and that window edge. For a doublet line, ``partner_eV`` (its largest splitting) makes the high-BE search start
+    beyond the partner, so the valley between 2p3/2 and 2p1/2 is never taken for the end. A peak at an edge keeps that edge."""
+    s = moving_mean(y, smooth)
+    line = s[0] + (s[-1] - s[0]) * (e - e[0]) / (e[-1] - e[0]) if e[-1] != e[0] else np.full_like(s, s[0])
+    ip = int(np.argmax(s - line))
+    il = int(np.argmin(s[: ip + 1]))
+    start = ip
+    if partner_eV is not None and partner_eV > 0:
+        start = min(int(np.searchsorted(e, e[ip] + partner_eV)), e.size - 1)
+    ih = start + int(np.argmin(s[start:]))
+    return float(e[il]), float(e[ih])
+
+
+def above_data(
+    e: np.ndarray, y: np.ndarray, bg: np.ndarray, sigma: float, n_points: int = ENDPOINT_AVG_POINTS
+) -> tuple[float, float] | None:
+    """Where the background lies above the data beyond the noise: ``(energy, depth in noise units)`` of the worst point, or ``None``.
+    The difference is smoothed over ``ABOVE_DATA_SMOOTH`` points; its noise unit also holds the noise of the endpoint levels the
+    background passes through (``n_points`` averaged): σ·√(1/smooth + 1/n_points)."""
+    if sigma <= 0 or y.size < ABOVE_DATA_SMOOTH:
+        return None
+    d = moving_mean(y - bg, ABOVE_DATA_SMOOTH)
+    unit = sigma * math.sqrt(1.0 / ABOVE_DATA_SMOOTH + 1.0 / max(1, n_points))
+    i = int(np.argmin(d))
+    if d[i] < -ABOVE_DATA_SIGMA * unit:
+        return float(e[i]), float(-d[i] / unit)
+    return None
 
 
 def _shirley_curve(e: np.ndarray, y: np.ndarray, i_lo: float, c: float) -> np.ndarray:
@@ -120,55 +198,62 @@ def _shirley_curve(e: np.ndarray, y: np.ndarray, i_lo: float, c: float) -> np.nd
     return b
 
 
-def shirley(e: np.ndarray, y: np.ndarray, avg_eV: float = ENDPOINT_AVG_EV) -> tuple[np.ndarray, float]:
-    """Shirley background over the whole of ``e`` (ascending). Returns ``(background, c)``; raises ``ValueError`` with a message for the
-    user when no Shirley step fits the range."""
+def _ends(e: np.ndarray, y: np.ndarray, ends: Ends | None, n_points: int) -> Ends:
+    if ends is not None:
+        return ends
+    return endpoint_point(e, y, float(e[0]), n_points), endpoint_point(e, y, float(e[-1]), n_points)
+
+
+def shirley(
+    e: np.ndarray, y: np.ndarray, ends: Ends | None = None, n_points: int = ENDPOINT_AVG_POINTS, sigma: float | None = None
+) -> tuple[np.ndarray, float]:
+    """Shirley background over the whole of ``e`` (ascending) between the endpoint levels ``ends`` = ((E_lo, I_lo), (E_hi, I_hi))
+    (default: the ``n_points`` nearest each end of ``e``). Returns ``(background, c)``; raises ``ValueError`` with a message for the
+    user when no Shirley step fits the range, or when the one that does lies above the data beyond the noise ``sigma`` (default: the
+    noise of ``y``)."""
     from scipy.optimize import brentq
 
-    i_lo = endpoint_level(e, y, float(e[0]), avg_eV)
-    i_hi = endpoint_level(e, y, float(e[-1]), avg_eV)
+    (e_lo, i_lo), (e_hi, i_hi) = _ends(e, y, ends, n_points)
+    sigma = noise_sigma(y) if sigma is None else sigma
     step = i_hi - i_lo
     if step == 0:
-        return np.full_like(y, i_lo, dtype=float), 0.0
-    hi_window = np.abs(e - e[-1]) <= avg_eV + 1e-12
-    if not hi_window.any():
-        hi_window = np.zeros(e.size, dtype=bool)
-        hi_window[-1] = True
-    sign = 1.0 if step > 0 else -1.0
+        bg, root = np.full_like(y, i_lo, dtype=float), 0.0
+    else:
+        sign = 1.0 if step > 0 else -1.0
 
-    def miss(c: float) -> float:
-        return float(np.mean(_shirley_curve(e, y, i_lo, sign * c)[hi_window]) - i_hi)
+        def miss(c: float) -> float:
+            return float(_shirley_curve(e, y, i_lo, sign * c)[-1] - i_hi)
 
-    values = [miss(c) for c in SHIRLEY_C_GRID]
-    root = None
-    for a, b, fa, fb in zip(SHIRLEY_C_GRID[:-1], SHIRLEY_C_GRID[1:], values[:-1], values[1:], strict=True):
-        if fa == 0.0:
-            root = float(a)
-            break
-        if fa * fb < 0:
-            root = float(brentq(miss, a, b, xtol=1e-12))
-            break
-    advice = "narrow the range (move its ends closer to the peaks) or use Linear or Tougaard"
-    if root is None:
-        raise ValueError(f"No Shirley step reaches the high-BE end ({i_hi:.0f} c/s from {i_lo:.0f} c/s): {advice}.")
-    bg = _shirley_curve(e, y, i_lo, sign * root)
-    e_lo, l_lo = endpoint_point(e, y, float(e[0]), avg_eV)
-    e_hi, l_hi = endpoint_point(e, y, float(e[-1]), avg_eV)
-    line = l_lo + (l_hi - l_lo) * (e - e_lo) / (e_hi - e_lo) if e_hi != e_lo else np.full_like(y, l_lo, dtype=float)
-    above_line = float(np.trapezoid(np.clip(y - line, 0.0, None), e))
-    left = float(np.trapezoid(y - bg, e))
-    if above_line > 0 and left < SHIRLEY_MIN_AREA_FRACTION * above_line:
-        raise ValueError(
-            f"The only Shirley step that reaches the high-BE end follows the data and leaves {max(left, 0.0) / above_line:.0%} of the "
-            f"peak area (a straight background leaves 100 %): {advice}."
-        )
-    return bg, sign * root
+        values = [miss(c) for c in SHIRLEY_C_GRID]
+        found = None
+        for a, b, fa, fb in zip(SHIRLEY_C_GRID[:-1], SHIRLEY_C_GRID[1:], values[:-1], values[1:], strict=True):
+            if fa == 0.0:
+                found = float(a)
+                break
+            if fa * fb < 0:
+                found = float(brentq(miss, a, b, xtol=1e-12))
+                break
+        if found is None:
+            raise ValueError(f"No Shirley step reaches the high-BE end ({i_hi:.0f} c/s from {i_lo:.0f} c/s): {SHIRLEY_ADVICE}.")
+        root = sign * found
+        bg = _shirley_curve(e, y, i_lo, root)
+        line = i_lo + (i_hi - i_lo) * (e - e_lo) / (e_hi - e_lo) if e_hi != e_lo else np.full_like(y, i_lo, dtype=float)
+        above_line = float(np.trapezoid(np.clip(y - line, 0.0, None), e))
+        left = float(np.trapezoid(y - bg, e))
+        if above_line > 0 and left < SHIRLEY_MIN_AREA_FRACTION * above_line:
+            raise ValueError(
+                f"The only Shirley step that reaches the high-BE end follows the data and leaves {max(left, 0.0) / above_line:.0%} of "
+                f"the peak area (a straight background leaves 100 %): {SHIRLEY_ADVICE}."
+            )
+    worst = above_data(e, y, bg, sigma, n_points)
+    if worst is not None:
+        raise ValueError(f"The Shirley background lies above the data at {worst[0]:.2f} eV ({worst[1]:.0f}× the noise): {SHIRLEY_ADVICE}.")
+    return bg, root
 
 
-def linear(e: np.ndarray, y: np.ndarray, avg_eV: float = ENDPOINT_AVG_EV) -> np.ndarray:
-    """The straight line through the two endpoint levels, each at the mean energy of its averaging window (``e`` ascending)."""
-    e_lo, i_lo = endpoint_point(e, y, float(e[0]), avg_eV)
-    e_hi, i_hi = endpoint_point(e, y, float(e[-1]), avg_eV)
+def linear(e: np.ndarray, y: np.ndarray, ends: Ends | None = None, n_points: int = ENDPOINT_AVG_POINTS) -> np.ndarray:
+    """The straight line through the two endpoint levels, each at the mean energy of its points (``e`` ascending)."""
+    (e_lo, i_lo), (e_hi, i_hi) = _ends(e, y, ends, n_points)
     if e_hi == e_lo:
         return np.full_like(y, i_lo, dtype=float)
     return i_lo + (i_hi - i_lo) * (e - e_lo) / (e_hi - e_lo)
@@ -186,14 +271,14 @@ def tougaard_integral(e: np.ndarray, j: np.ndarray, c: float = TOUGAARD_C_EV2) -
     return s
 
 
-def tougaard(e: np.ndarray, y: np.ndarray, avg_eV: float = ENDPOINT_AVG_EV, c: float = TOUGAARD_C_EV2) -> tuple[np.ndarray, float]:
-    """Tougaard background (universal cross-section, ``e`` ascending) with B fitted to the high-BE endpoint. Returns
-    ``(background, B)``; raises ``ValueError`` when no positive B meets the endpoint."""
-    i_lo = endpoint_level(e, y, float(e[0]), avg_eV)
+def tougaard(
+    e: np.ndarray, y: np.ndarray, ends: Ends | None = None, n_points: int = ENDPOINT_AVG_POINTS, c: float = TOUGAARD_C_EV2
+) -> tuple[np.ndarray, float]:
+    """Tougaard background (universal cross-section, ``e`` ascending) from the low-BE level, with B fitted so it meets the high-BE
+    level at the end of ``e``. Returns ``(background, B)``; raises ``ValueError`` when no positive B meets the endpoint."""
+    (_e_lo, i_lo), (_e_hi, i_hi) = _ends(e, y, ends, n_points)
     s = tougaard_integral(e, y - i_lo, c)
-    m = np.abs(e - e[-1]) <= avg_eV + 1e-12
-    s_hi = float(np.mean(s[m])) if m.any() else float(s[-1])
-    i_hi = endpoint_level(e, y, float(e[-1]), avg_eV)
+    s_hi = float(s[-1])
     if not (s_hi > 0 and math.isfinite(s_hi)):
         raise ValueError("Tougaard: the spectrum holds no intensity above its low-BE level.")
     b = (i_hi - i_lo) / s_hi
@@ -202,8 +287,9 @@ def tougaard(e: np.ndarray, y: np.ndarray, avg_eV: float = ENDPOINT_AVG_EV, c: f
     return i_lo + b * s, b
 
 
-def compute_background(spec: BackgroundSpec, be: np.ndarray, y: np.ndarray) -> BackgroundResult:
-    """The background of ``spec`` on one region (``be`` as stored, either order)."""
+def compute_background(spec: BackgroundSpec, be: np.ndarray, y: np.ndarray, partner_eV: float | None = None) -> BackgroundResult:
+    """The background of ``spec`` on one region (``be`` as stored, either order); ``partner_eV`` = the doublet splitting of the region's
+    line, for the automatic range (``auto_endpoints``)."""
     be = np.asarray(be, dtype=float)
     y = np.asarray(y, dtype=float)
     out = np.full(be.shape, np.nan)
@@ -213,47 +299,65 @@ def compute_background(spec: BackgroundSpec, be: np.ndarray, y: np.ndarray) -> B
         return BackgroundResult(out, False, f"Unknown background '{spec.method}'.")
     if be.size != y.size or be.size < MIN_POINTS:
         return BackgroundResult(out, False, f"The region has fewer than {MIN_POINTS} points.")
+    n_avg = spec.avg_points
+    if not isinstance(n_avg, int) or isinstance(n_avg, bool) or n_avg < 1:
+        return BackgroundResult(out, False, "The endpoint averaging must be a whole number of points ≥ 1.")
     order = np.argsort(be)
     e, yy = be[order], y[order]
-    lo = float(e[0]) if spec.lo_eV is None else float(spec.lo_eV)
-    hi = float(e[-1]) if spec.hi_eV is None else float(spec.hi_eV)
-    lo, hi = min(lo, hi), max(lo, hi)
+    auto_lo, auto_hi = auto_endpoints(e, yy, partner_eV)
+    lo = auto_lo if spec.lo_eV is None else float(spec.lo_eV)
+    hi = auto_hi if spec.hi_eV is None else float(spec.hi_eV)
+    lo_auto, hi_auto = spec.lo_eV is None, spec.hi_eV is None
+    if lo > hi:
+        lo, hi, lo_auto, hi_auto = hi, lo, hi_auto, lo_auto
     lo, hi = max(lo, float(e[0])), min(hi, float(e[-1]))
-    if spec.avg_eV is None or not (spec.avg_eV >= 0 and math.isfinite(spec.avg_eV)):
-        return BackgroundResult(out, False, "The endpoint averaging must be a number of eV ≥ 0.")
+    meta = {"lo_eV": lo, "hi_eV": hi, "lo_auto": lo_auto, "hi_auto": hi_auto}
     edges = [lo, hi]
     if spec.split_eV is not None:
         if not (lo < spec.split_eV < hi):
-            return BackgroundResult(out, False, f"Split at {spec.split_eV:g} eV: it must lie inside the range {lo:.2f}–{hi:.2f} eV.")
+            return BackgroundResult(out, False, f"Split at {spec.split_eV:g} eV: it must lie inside the range {lo:.2f}–{hi:.2f} eV.", **meta)
         edges = [lo, float(spec.split_eV), hi]
+    sigma = noise_sigma(yy)
     bg_sorted = np.full(e.shape, np.nan)
-    segments, iters, bs, notes = [], [], [], []
+    segments: list[tuple[float, float]] = []
+    iters: list[float] = []
+    bs: list[float] = []
+    notes: list[str] = []
+    warnings: list[str] = []
     for a, b in itertools.pairwise(edges):
         m = (e >= a - 1e-9) & (e <= b + 1e-9)
         if int(m.sum()) < MIN_POINTS:
-            return BackgroundResult(out, False, f"The range {a:.2f}–{b:.2f} eV holds fewer than {MIN_POINTS} points.")
+            return BackgroundResult(out, False, f"The range {a:.2f}–{b:.2f} eV holds fewer than {MIN_POINTS} points.", **meta)
         es, ys = e[m], yy[m]
+        ends = (endpoint_point(e, yy, a, n_avg), endpoint_point(e, yy, b, n_avg))
         if spec.method == "shirley":
             try:
-                seg, c_val = shirley(es, ys, spec.avg_eV)
+                seg, c_val = shirley(es, ys, ends, n_avg, sigma)
             except ValueError as exc:
-                return BackgroundResult(out, False, f"Shirley on {a:.2f}–{b:.2f} eV: {exc}")
+                return BackgroundResult(out, False, f"Shirley on {a:.2f}–{b:.2f} eV: {exc}", **meta)
             iters.append(c_val)
         elif spec.method == "linear":
-            seg = linear(es, ys, spec.avg_eV)
+            seg = linear(es, ys, ends, n_avg)
         else:
             try:
-                seg, bval = tougaard(es, ys, spec.avg_eV, spec.tougaard_C)
+                seg, bval = tougaard(es, ys, ends, n_avg, spec.tougaard_C)
             except ValueError as exc:
-                return BackgroundResult(out, False, str(exc))
+                return BackgroundResult(out, False, str(exc), **meta)
             bs.append(bval)
             notes.append(f"B = {bval:.4g} eV², C = {spec.tougaard_C:g} eV²")
+        if spec.method != "shirley":
+            worst = above_data(es, ys, seg, sigma, n_avg)
+            if worst is not None:
+                warnings.append(f"lies above the data at {worst[0]:.2f} eV ({worst[1]:.0f}× the noise)")
         bg_sorted[m] = seg
         segments.append((a, b))
     out[order] = bg_sorted
     ranges = " + ".join(f"{a:.2f}–{b:.2f} eV" for a, b in segments)
+    how = "auto range" if lo_auto and hi_auto else ("typed range" if not (lo_auto or hi_auto) else "auto / typed range")
     extra = f" · {'; '.join(notes)}" if notes else ""
-    return BackgroundResult(out, True, f"{spec.label} background · {ranges}{extra}.", segments, iters, bs)
+    warn = f" Warning: the background {'; '.join(warnings)}." if warnings else ""
+    message = f"{spec.label} background · {ranges} ({how}, {n_avg}-point ends){extra}.{warn}"
+    return BackgroundResult(out, True, message, segments, iters, bs, lo, hi, lo_auto, hi_auto, warnings)
 
 
 def subtract(y: np.ndarray, background: np.ndarray) -> np.ndarray:
@@ -263,16 +367,20 @@ def subtract(y: np.ndarray, background: np.ndarray) -> np.ndarray:
 
 __all__ = [
     "DEFAULT_METHOD",
-    "ENDPOINT_AVG_EV",
+    "ENDPOINT_AVG_POINTS",
     "METHODS",
     "METHOD_LABELS",
     "TOUGAARD_C_EV2",
     "BackgroundResult",
     "BackgroundSpec",
+    "above_data",
+    "auto_endpoints",
     "compute_background",
     "endpoint_level",
     "endpoint_point",
     "linear",
+    "moving_mean",
+    "noise_sigma",
     "shirley",
     "subtract",
     "tougaard",

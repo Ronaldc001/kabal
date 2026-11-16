@@ -877,3 +877,30 @@ shows no background.
   * The synthetic C 1s peak has a dashed red-brown background along its flat base.
 * `xps_card_14b_1280_subtracted.png`: Linear and Subtracted are active, and the line reads "Linear background · 276.00–296.00 eV.".
   The plot shows the peak minus its background, with the base at 0.
+
+### 17.7 Review of 14b (2026-11-16): the user's answers, as built
+
+* **Shirley may not lie above the data** (answer 1; the 20 % rule stays). The data minus the background, smoothed over 5 points, may
+  not fall below −4 noise units anywhere in the range. A noise unit is σ·√(1/5 + 1/n), with n the points averaged at each end, so
+  the noise of the end levels is counted too. σ is the robust scatter of the region's second differences, never below 0.1 % of
+  the mean intensity. A Shirley that fails says "The Shirley background lies above the data at … eV (k× the noise): narrow the
+  range … or use Linear or Tougaard". Linear and Tougaard are still drawn, with "Warning: the background lies above the data at …".
+  The factor 4 is a **proposal**: on a synthetic Shirley step with √counts noise, 2 of 1000 noise draws are rejected over the full
+  window and 0 of 300 over the automatic range (computed in this session).
+* **Automatic range** (answer 2). Empty From / To place each end at the lowest point of the 5-point smoothed data between the main
+  peak and the window edge on that side. The main peak is the highest point above the straight line between the window edges, so a
+  flank rising to an edge is not taken for it. For a doublet line the high-BE search starts beyond the partner (main peak + largest
+  splitting of the line's doublet default, `core/xps/doublets.py`). Without this, 149 Ti 2p ended at 459.6 eV, in the valley between
+  2p3/2 and 2p1/2; it now ends at 468.7 eV. Each end level is the mean of the **n nearest measured points** (`avg_points`, default 5,
+  editable as "Average (points)"; it replaces the ±0.3 eV window). The placeholders of the empty boxes show the values used
+  ("auto · 155.00"). The status line says "auto range", "typed range" or "auto / typed range". The message only appears when even
+  the automatic range fails.
+* **On the user's files** (`test_xps_golden_local.py`, computed in this session):
+  * Shirley on the automatic range fits **all 28** narrow regions and nowhere lies above the data.
+  * Over the full windows Shirley now fits **9 of 28**: 149 Li 1s, P 2p, C 1s, Ti 2p, O 1s; 151 P 2p; 155 C 1s; 162 C 1s; 172 C 1s.
+    Seven that fitted before are now refused because the background passes above the data: 120 C 1s, 149 S 2p, 151 C 1s, 155 P 2p
+    and O 1s, 162 P 2p and O 1s.
+  * On the automatic range, Tougaard fails on 151 Li 1s and 155 Li 1s; Linear fits all 28. Linear warns on 149 C 1s and Ti 2p, and
+    Tougaard on none.
+  * The B21 O1s windows still take one joint background: 507.0–535.1 eV (155) and 508.5–533.9 eV (162).
+* A spec stored by the first 14b build keeps its method and range; its `avg_eV` is ignored and the default 5 points are used.
