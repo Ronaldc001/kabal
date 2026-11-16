@@ -10,6 +10,7 @@ import math
 import time
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,7 @@ from kabal.ui.app import KabalApp
 from tests import visual_wait
 from tests.visual_smoke_common import (  # noqa: F401  (fixtures are used by name / autouse)
     _ZOOM_JS,
+    FIRST_PAGE_TIMEOUT_MS,
     _import_first_local_peis_experiment,
     _wait_for_annotations,
     _wait_until,
@@ -41,14 +43,14 @@ CARDS_OPEN = True
 
 
 @pytest.fixture(scope="module")
-def app_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None, None]:
-    """The smoke app of this file (its own server and project, see ``visual_smoke_common.serve_smoke_app``)."""
-    yield from serve_smoke_app(tmp_path_factory)
+def app_server(tmp_path_factory: pytest.TempPathFactory, browser: Any) -> Generator[str, None, None]:
+    """The smoke app of this file (its own server and project, warmed up once: ``visual_smoke_common.serve_smoke_app``)."""
+    yield from serve_smoke_app(tmp_path_factory, browser)
 
 
 def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(page: Page, app_server: str) -> None:
     """Verify Profiles tab renders plot and exports 100% vector SVG (<path> and no <image>)."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
     # Switch to Compare mode
@@ -73,7 +75,7 @@ def test_visual_smoke_profiles_tab_renders_and_exports_vector_svg(page: Page, ap
 
 def test_visual_smoke_quick_buttons_fit_and_toggles_styled(page: Page, app_server: str) -> None:
     """Verify shared toggles have distinct active and inactive styles with filled accent and checkmark."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
     # Assert toggle styling: distinct active and inactive states on header mode switch
@@ -115,7 +117,7 @@ def test_visual_smoke_quick_buttons_fit_and_toggles_styled(page: Page, app_serve
 
 def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(page: Page, app_server: str) -> None:
     """Verify dQ/dV plot renders in One plot mode and exports 100% vector SVG."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
     # Switch to Compare mode
@@ -151,7 +153,7 @@ def test_visual_smoke_dqdv_tab_renders_peaks_and_exports_vector_svg(page: Page, 
 
 def test_visual_smoke_efficiency_tab_renders_and_exports_vector_svg(page: Page, app_server: str) -> None:
     """Verify Capacity & CE plot renders in One plot mode and provides CSV export."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
     # Switch to Compare mode
@@ -216,7 +218,7 @@ def test_visual_smoke_toggling_experiment_updates_traces_without_navigation(page
 
 def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(page: Page, app_server: str) -> None:
     """Verify Experiment mode renders summary card, shared controls, and all 3 plots together."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
     ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
@@ -243,7 +245,7 @@ def test_visual_smoke_experiment_mode_renders_summary_and_three_plots(page: Page
 def test_visual_smoke_plot_bounding_box_constant_across_regenerations(page: Page, app_server: str) -> None:
     """Verify plot aspect ratio is 4/3 +- 5%, constant across 5 unit toggles, and fully inside card across views."""
     page.set_viewport_size({"width": 1440, "height": 900})
-    page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
     ses_btn = page.locator(".kabal-exp-row:has-text('XCL08') button").first
@@ -356,7 +358,7 @@ def test_visual_smoke_plot_bounding_box_constant_across_regenerations(page: Page
 
 def test_visual_smoke_direction_mode_selector_in_experiment_bar(page: Page, app_server: str) -> None:
     """Verify Experiment mode control bar contains Charge / Discharge / Both selector and switches modes."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
     ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
@@ -388,7 +390,7 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(page: Page, a
     - Every card title is visible.
     - Expand is clickable (elementFromPoint at its center returns the Expand button).
     """
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -533,7 +535,7 @@ def test_visual_smoke_compare_layout_and_sizing(page: Page, app_server: str) -> 
     - The side panel with the controls and the plot area sit side by side.
     - One plot 4:3 ±3 % fits without page scroll.
     """
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -595,7 +597,7 @@ def test_visual_smoke_compare_layout_and_sizing(page: Page, app_server: str) -> 
 def test_visual_smoke_compare_one_plot_with_one_and_three_experiments(page: Page, app_server: str) -> None:
     """Verify the Compare plot with 1 and 3 experiments at 1903x960 and 1280x720: the plot is 4:3 ±3 %, the side panel and
     the plot area do not overlap and the page does not scroll sideways."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -650,7 +652,7 @@ def test_visual_smoke_auto_legend_placement(page: Page, app_server: str) -> None
     """Verify that auto legend placement prevents legends from covering curves
     and tick labels in Experiment and Compare One plot."""
     visual_wait.install(page)
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -805,7 +807,7 @@ def test_visual_smoke_auto_legend_placement(page: Page, app_server: str) -> None
 def test_visual_compare_selection_sync_and_toggle_fit(page: Page, app_server: str) -> None:
     """Verify selection sync, checkbox visibility only in Compare, selection kept on leave (Phase 10e), and the side panel fit."""
     page.set_viewport_size({"width": 1903, "height": 960})
-    page.goto(app_server, wait_until="domcontentloaded", timeout=20000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)

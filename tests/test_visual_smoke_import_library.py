@@ -9,6 +9,7 @@ import contextlib
 import time
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import panel as pn
@@ -20,6 +21,7 @@ from kabal.storage.service import ImportService
 from kabal.ui.app import KabalApp
 from tests.visual_smoke_common import (  # noqa: F401  (fixtures are used by name / autouse)
     DATA_DIR,
+    FIRST_PAGE_TIMEOUT_MS,
     LOCAL_MPR_DIR,
     configure_page_timeouts,
     enforce_test_timeout,
@@ -34,14 +36,14 @@ CARDS_OPEN = True
 
 
 @pytest.fixture(scope="module")
-def app_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None, None]:
-    """The smoke app of this file (its own server and project, see ``visual_smoke_common.serve_smoke_app``)."""
-    yield from serve_smoke_app(tmp_path_factory)
+def app_server(tmp_path_factory: pytest.TempPathFactory, browser: Any) -> Generator[str, None, None]:
+    """The smoke app of this file (its own server and project, warmed up once: ``visual_smoke_common.serve_smoke_app``)."""
+    yield from serve_smoke_app(tmp_path_factory, browser)
 
 
 def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None:
     """Verify panels render with real widths: Data >= 280px, Properties >= 250px."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
     # 1. Check Data panel width
@@ -62,7 +64,7 @@ def test_visual_smoke_panels_and_dimensions(page: Page, app_server: str) -> None
 
 def test_visual_smoke_no_overlapping_text_in_data_rows(page: Page, app_server: str) -> None:
     """Verify that text and icons in Data panel experiment rows stack cleanly without overlapping."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
 
     rows = page.locator(".kabal-exp-row").all()
@@ -87,7 +89,7 @@ def test_visual_smoke_no_overlapping_text_in_data_rows(page: Page, app_server: s
 
 def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(page: Page, app_server: str) -> None:
     """Verify Metadata fields render for an experiment even without metadata."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
 
@@ -120,7 +122,7 @@ def test_visual_smoke_metadata_tab_shows_all_fields_for_empty_experiment(page: P
 
 def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> None:
     """Verify import modal opens with real height > 500 px."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector("button:has-text('Import')", timeout=10000)
 
     # Click Import in the header
@@ -140,7 +142,7 @@ def test_visual_smoke_import_modal_dimensions(page: Page, app_server: str) -> No
 
 def test_visual_smoke_collapsing_library_increases_plot_width(page: Page, app_server: str) -> None:
     """Verify collapsing library keeps plot card height > 350px and canvas width expands."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)

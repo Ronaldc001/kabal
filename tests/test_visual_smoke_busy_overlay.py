@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -15,6 +16,7 @@ from playwright.sync_api import Page, expect
 from kabal.ui.busy import get_busy_controller, run_busy
 from tests import visual_wait
 from tests.visual_smoke_common import (  # noqa: F401  (fixtures are used by name / autouse)
+    FIRST_PAGE_TIMEOUT_MS,
     configure_page_timeouts,
     enforce_test_timeout,
     mock_dialog_layer,
@@ -27,14 +29,14 @@ CARDS_OPEN = True
 
 
 @pytest.fixture(scope="module")
-def app_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None, None]:
-    """The smoke app of this file (its own server and project, see ``visual_smoke_common.serve_smoke_app``)."""
-    yield from serve_smoke_app(tmp_path_factory)
+def app_server(tmp_path_factory: pytest.TempPathFactory, browser: Any) -> Generator[str, None, None]:
+    """The smoke app of this file (its own server and project, warmed up once: ``visual_smoke_common.serve_smoke_app``)."""
+    yield from serve_smoke_app(tmp_path_factory, browser)
 
 
 def test_visual_smoke_controls_bar_and_busy_indicator(page: Page, app_server: str) -> None:
     """Verify controls bar never scrolls away (2-row flex layout) and busy overlay exists in DOM."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
 
     # 1. Verify global page body does not scroll
@@ -198,7 +200,7 @@ def test_visual_smoke_busy_sequence_select_units_compare(page: Page, app_server:
     - busy flag False
     - plot data changed to expected experiment / unit / comparison state.
     """
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -371,7 +373,7 @@ def test_visual_smoke_busy_sequence_select_units_compare(page: Page, app_server:
 
 def test_visual_smoke_expand_fullscreen_aspect_ratio_and_controls(page: Page, app_server: str) -> None:
     """Test (d): Expand = full screen: largest 4:3 area fitting viewport, side panel controls, Esc returns."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -480,7 +482,7 @@ def test_visual_smoke_view_switching_and_plot_resizing(page: Page, app_server: s
     - Only one view is in the DOM
     - Controls strip is visible
     """
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -636,7 +638,7 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
 
     for width, height in viewports:
         page.set_viewport_size({"width": width, "height": height})
-        page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+        page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
         page.wait_for_selector(".kabal-exp-row", timeout=10000)
 
         # -------------------------------------------------------------
@@ -847,7 +849,7 @@ def test_visual_smoke_plots_region_scroll_and_no_clipping(page: Page, app_server
 
 def test_visual_smoke_experiment_mode_expand_and_restore(page: Page, app_server: str) -> None:
     """Verify clicking Expand switches to fullscreen overlay and Close restores normal view."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.wait_for_selector(".kabal-data-panel", timeout=10000)
     page.wait_for_selector(".kabal-exp-row", timeout=10000)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
@@ -877,7 +879,7 @@ def test_visual_smoke_experiment_mode_expand_and_restore(page: Page, app_server:
 
 def test_visual_smoke_cycle_table_modal_shows_visible_rows(page: Page, app_server: str) -> None:
     """Verify 'View cycle table' button opens modal with visible Tabulator rows."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
     ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first
@@ -908,7 +910,7 @@ def test_visual_smoke_cycle_table_modal_shows_visible_rows(page: Page, app_serve
 
 def test_visual_smoke_edit_side_sheet_no_horizontal_overflow(page: Page, app_server: str) -> None:
     """Verify that clicking 'Edit experiment info' opens the overlay drawer (~420 px wide) with no horizontal overflow."""
-    page.goto(app_server, wait_until="domcontentloaded", timeout=10000)
+    page.goto(app_server, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
     page.locator("button:has-text('Experiment')").first.click()
     page.wait_for_timeout(300)
     ses_row = page.locator(".kabal-exp-row:has-text('XCL08') button").first

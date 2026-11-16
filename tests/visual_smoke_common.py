@@ -36,6 +36,7 @@ from unittest.mock import patch
 import numpy as np
 import panel as pn
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
 from kabal.storage.catalog import CatalogManager
@@ -94,16 +95,45 @@ def mock_dialog_layer() -> Generator[None, None, None]:
             p.stop()
 
 
+#: the first page of a test may load a cold server: 30 s (user's request of 2026-11-16); actions keep 10 s
+FIRST_PAGE_TIMEOUT_MS = 30000
+
+
 @pytest.fixture(autouse=True)
 def configure_page_timeouts(page: Page) -> None:
-    """Ensure every Playwright page has strict 10s default timeouts."""
+    """Strict 10 s default timeouts for actions; navigation (the first page of a test) gets ``FIRST_PAGE_TIMEOUT_MS``."""
     page.set_default_timeout(10000)
-    page.set_default_navigation_timeout(10000)
+    page.set_default_navigation_timeout(FIRST_PAGE_TIMEOUT_MS)
 
 
-def serve_smoke_app(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, None, None]:
+def warm_up(url: str, browser: Any) -> None:
+    """Load the app's first page once and wait until it is idle, before the first test (review of 2026-11-16).
+
+    Each smoke file starts its own server since the split; its first page used to pay the cold start (imports, the first KabalApp,
+    the first plots) inside a test with a 10 s navigation timeout. The warm-up pays it here, in its own browser context that is closed
+    afterwards. A failed warm-up is logged by pytest's output and does not stop the tests (they keep their own timeouts)."""
+    from tests import visual_wait
+
+    context = browser.new_context(viewport={"width": 1600, "height": 900})
+    try:
+        page = context.new_page()
+        page.set_default_timeout(FIRST_PAGE_TIMEOUT_MS)
+        t0 = time.monotonic()
+        page.goto(url, wait_until="domcontentloaded", timeout=FIRST_PAGE_TIMEOUT_MS)
+        with contextlib.suppress(Exception):  # an empty project has no plot: idle is enough
+            page.wait_for_selector(".js-plotly-plot", timeout=FIRST_PAGE_TIMEOUT_MS)
+        visual_wait.idle(page, start_timeout_ms=1000)
+        print(f"[smoke warm-up] first page ready in {time.monotonic() - t0:.1f} s")
+    except PlaywrightError as exc:  # TimeoutError included
+        print(f"[smoke warm-up] failed: {exc}")
+    finally:
+        with contextlib.suppress(Exception):
+            context.close()
+
+
+def serve_smoke_app(tmp_path_factory: pytest.TempPathFactory, browser: Any = None) -> Generator[str, None, None]:
     """Start threaded Panel app server with pre-populated test data (each smoke file wraps it in its own module-scoped
-    ``app_server`` fixture)."""
+    ``app_server`` fixture). With ``browser`` (the session browser) the first page is loaded once before any test (``warm_up``)."""
     tmp_dir = tmp_path_factory.mktemp("smoke_app")
     db_file = tmp_dir / "smoke_test.batdb"
 
@@ -147,7 +177,10 @@ def serve_smoke_app(tmp_path_factory: pytest.TempPathFactory) -> Generator[str, 
     time.sleep(1.0)  # Allow server to bind and start
 
     try:
-        yield f"http://127.0.0.1:{port}"
+        url = f"http://127.0.0.1:{port}"
+        if browser is not None:
+            warm_up(url, browser)
+        yield url
     finally:
         with contextlib.suppress(Exception):
             server.stop()
