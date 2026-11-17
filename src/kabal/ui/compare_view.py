@@ -535,6 +535,8 @@ class CompareView:
         self.selected_experiment_ids: list[str] = []
         #: sample-only XRD entries ticked in the Library (they have no experiment): drawn by the XRD plot types only
         self.selected_scan_ids: list[str] = []
+        #: the XPS sample entries ticked in the Library (the XPS plots take their samples from these)
+        self.selected_xps_ids: list[str] = []
         self.layout_mode: str = (
             "One plot"  # Compare is one plot area; the attribute stays for the code that asks (figure keys, DRT)
         )
@@ -793,6 +795,28 @@ class CompareView:
             finally:
                 self._applying_spec = before
             self._xrd.on_type_changed()
+            self._update_advanced_settings_visibility()
+        self._update_chips_bar()
+        self.refresh()
+
+    def set_selected_xps(self, xps_ids: list[str]) -> None:
+        """The XPS sample entries ticked in the Library. With nothing else ticked they are shown as the XPS overlay."""
+        ids = list(xps_ids)
+        if ids == self.selected_xps_ids:
+            return
+        self.selected_xps_ids = ids
+        if ids and not self.selected_experiment_ids and not self.selected_scan_ids and not self._xps.is_active() and self._xps.available():
+            label = self._xps.last_type
+            opts = list(self._one_plot_selector.options)
+            if label not in opts:
+                self._one_plot_selector.options = opts + [k for k in self._xps.plot_types() if k not in opts]
+            self.active_one_plot_type = label
+            before, self._applying_spec = self._applying_spec, True
+            try:
+                self._one_plot_selector.value = label
+            finally:
+                self._applying_spec = before
+            self._xps.on_type_changed()
             self._update_advanced_settings_visibility()
         self._update_chips_bar()
         self.refresh()
@@ -1094,10 +1118,11 @@ class CompareView:
 
         if not self.selected_experiment_ids:
             n_scans = len(self.selected_scan_ids)
+            n_xps = len(self.selected_xps_ids)
             none_text = (
                 f"{n_scans} XRD sample entr{'y' if n_scans == 1 else 'ies'} (no experiment)."
                 if n_scans
-                else "No experiments selected."
+                else (f"{n_xps} XPS sample entr{'y' if n_xps == 1 else 'ies'} (no experiment)." if n_xps else "No experiments selected.")
             )
             placeholder = pn.pane.HTML(
                 "<span style='color: #64748b; font-size: 14px; font-style: italic; margin-right: 6px;'>"

@@ -63,7 +63,7 @@ def test_selection_survives_a_restart(tmp_path: Path) -> None:
     app.sidebar.toggle_comparison(exp1, True)
     app.mode_switch.value = "Experiment"  # the restart happens away from Compare
     stored = json.loads(app.catalog.get_meta(COMPARE_SELECTION_META_KEY))
-    assert stored == {"experiments": [exp2, exp1], "scans": []}
+    assert stored == {"experiments": [exp2, exp1], "scans": [], "xps": []}
     app.db.close()
 
     app2 = KabalApp(initial_db_path=db_path)

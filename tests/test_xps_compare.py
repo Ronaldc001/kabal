@@ -167,7 +167,7 @@ def test_spec_round_trip_and_dashboard_panel(samples, app: KabalApp) -> None:  #
         display={"show_grid": False},
     )  # fmt: skip
     back = ps.parse(ps.to_json(spec))
-    assert back.ok and back.spec.analysis == spec.analysis and back.spec.kind == "xps_overlay"
+    assert back.ok and back.spec.analysis == {**spec.analysis, "snapshot": {}} and back.spec.kind == "xps_overlay"  # no snapshot: follows the samples
     res = panel_render.render_spec(back.spec, app.catalog)
     assert res.figure is not None and len(res.figure.data) == 3 and res.title.startswith("XPS overlay · S 2p")
     assert "aligned" in res.subtitle
@@ -186,7 +186,9 @@ def test_the_compare_view_offers_xps(samples, app: KabalApp) -> None:  # noqa: F
     cv._plot_buttons.value = XPS_BUTTON
     assert cv.active_one_plot_type == "XPS overlay" and cv._xps.box.visible
     x = cv._xps
-    assert x.samples.value and x.line.value in ("S 2p", "C 1s")  # no experiment compared: the first entries of the project
+    assert not x.samples.value and "No XPS sample ticked" in x.samples_note.object  # the samples are the Library ticks (2026-11-17)
+    cv.set_selected_xps(ids)
+    assert list(x.samples.value) == ids and x.line.value in ("S 2p", "C 1s")
     x.samples.value = ids
     x.norm.value = "Maximum = 1"
     fig = cv._one_plot_pane.object

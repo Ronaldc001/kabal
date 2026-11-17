@@ -236,6 +236,7 @@ class KabalApp:
         # Wire callbacks
         self.sidebar.on_selection_changed = self._on_dataset_selection_changed
         self.sidebar.on_scan_comparison_changed = self._on_scan_comparison_changed
+        self.sidebar.on_xps_comparison_changed = self._on_xps_comparison_changed
         self.sidebar.on_library_edited = self._on_library_edited
         self.sidebar.on_inspector_changed = self._on_item_inspected
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
@@ -825,6 +826,7 @@ class KabalApp:
             return
         self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
         self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
+        self.compare_view.set_selected_xps(self.sidebar.selected_comparison_xps_ids)
 
     def _store_compare_selection(self) -> None:
         """Keep the Compare selection in the project (``app_meta``), so it survives a restart and a project switch (Phase 10e)."""
@@ -834,6 +836,7 @@ class KabalApp:
             {
                 "experiments": list(self.sidebar.compared_experiment_ids),
                 "scans": list(self.sidebar.compared_scan_ids),
+                "xps": list(self.sidebar.compared_xps_ids),
             }
         )
         if value == getattr(self, "_stored_compare_selection", None):
@@ -855,12 +858,20 @@ class KabalApp:
             data = json.loads(raw)
             exps = [str(x) for x in data.get("experiments") or []]
             scans = [str(x) for x in data.get("scans") or []]
+            xps = [str(x) for x in data.get("xps") or []]
         except (ValueError, AttributeError, TypeError):
             logger.warning("Stored Compare selection is not readable: %r", raw)
             self.sidebar.restore_comparison([], [])
             return False
-        self.sidebar.restore_comparison(exps, scans)
+        self.sidebar.restore_comparison(exps, scans, xps)
         return True
+
+    def _on_xps_comparison_changed(self, ids: list[str]) -> None:
+        """An XPS sample entry was ticked / unticked in the Library: Compare follows and the session keeps the ticks."""
+        if self._in_compare_mode():
+            self.compare_view.set_selected_xps(ids)
+        self._store_compare_selection()
+        self._save_current_session()
 
     def _on_scan_comparison_changed(self, ids: list[str]) -> None:
         """A sample-only XRD entry was ticked / unticked in the Library: Compare follows and the session keeps the ticks."""
@@ -915,6 +926,7 @@ class KabalApp:
             self.properties_sidebar.panel().visible = False
             self._show_in_canvas(self.compare_view.panel())
             self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
+            self.compare_view.set_selected_xps(self.sidebar.selected_comparison_xps_ids)
             self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
             self.compare_view.refresh()
         elif new_mode == "Dashboard":
@@ -1393,6 +1405,7 @@ class KabalApp:
                 "active_experiment_id": self.sidebar.active_experiment_id or None,
                 "compared_experiment_ids": list(self.sidebar.compared_experiment_ids),
                 "compared_scan_ids": list(self.sidebar.compared_scan_ids),
+                "compared_xps_ids": list(self.sidebar.compared_xps_ids),
                 "active_xrd_scan_id": self.experiment_view.active_sample_scan_id,
                 "active_xps_id": self.experiment_view.active_sample_xps_id,
                 "mode": str(mode_val).lower(),
@@ -1454,6 +1467,7 @@ class KabalApp:
                 self.sidebar.restore_comparison(
                     [str(x) for x in state.get("compared_experiment_ids") or []],
                     [str(x) for x in state.get("compared_scan_ids") or []],
+                    [str(x) for x in state.get("compared_xps_ids") or []],
                 )
             if is_compare_mode:
                 self.sidebar.set_checkboxes_visible(True)

@@ -364,6 +364,9 @@ class CatalogSidebar(param.Parameterized):
     active_xps_id = param.String(default="", allow_None=True)
     #: Sample-only XRD entries ticked for Compare (experiments with XRD are compared through their experiment)
     compared_scan_ids = param.List(default=[])
+    #: XPS sample entries ticked in the Library for Compare (user's request of 2026-11-17: like every other technique)
+    compared_xps_ids = param.List(default=[])
+    on_xps_comparison_changed = param.Parameter(default=None)
     on_scan_comparison_changed = param.Parameter(default=None)
     #: Called with a message after the action bar changed items (batch, reference electrode, state): the app refreshes the views
     on_library_edited = param.Parameter(default=None)
@@ -388,6 +391,8 @@ class CatalogSidebar(param.Parameterized):
         self._checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._row_trash: dict[str, pn.widgets.Button] = {}  # experiment id -> its trash button (Phase 10f)
         self._scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._xps_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._regroup_confirming = False
         self._delete_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
         self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | none (amber marker of a scan row)
@@ -742,6 +747,22 @@ class CatalogSidebar(param.Parameterized):
             },
         )
         self._refresh_selection_bar()
+        # "Regroup XPS entries" (user's request of 2026-11-17): shown only while entries share a batch and name; two steps (the plan, then Yes)
+        self.xps_regroup_note = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-regroup-note"])
+        self.xps_regroup_btn = pn.widgets.Button(
+            name="Regroup XPS entries", button_type="default", height=28, margin=(4, 6, 0, 0), css_classes=["kabal-xps-regroup"],
+            description="Merge XPS entries that share a batch and name (a depth profile and the surface spectra imported separately)",
+        )  # fmt: skip
+        self.xps_regroup_cancel = pn.widgets.Button(
+            name="Cancel", button_type="default", height=28, margin=(4, 0, 0, 0), visible=False, css_classes=["kabal-xps-regroup-cancel"]
+        )  # fmt: skip
+        self.xps_regroup_btn.on_click(lambda _e: self._on_regroup_clicked())
+        self.xps_regroup_cancel.on_click(lambda _e: self._cancel_regroup())
+        self.xps_regroup_box = pn.Column(
+            self.xps_regroup_note, pn.Row(self.xps_regroup_btn, self.xps_regroup_cancel, margin=0),
+            sizing_mode="stretch_width", visible=False, margin=(0, 0, 8, 0), css_classes=["kabal-xps-regroup-box"],
+            styles={"background": "#fffbeb", "border": "1px solid #fde68a", "border-radius": "6px", "padding": "6px 8px"},
+        )  # fmt: skip
         controls = pn.Column(
             header_row,
             self.search_input,
@@ -750,6 +771,7 @@ class CatalogSidebar(param.Parameterized):
                 styles={"gap": "8px", "align-items": "flex-start"}, css_classes=["kabal-library-fields"],
             ),
             filters_card,
+            self.xps_regroup_box,
             self.action_bar.panel,
             margin=0,
             sizing_mode="stretch_width",
@@ -928,6 +950,8 @@ class CatalogSidebar(param.Parameterized):
             chk.visible = shown
         for chk in self._scan_checkbox_map.values():
             chk.visible = shown
+        for chk in self._xps_checkbox_map.values():
+            chk.visible = shown
         self._refresh_action_bar()
 
     def _compare_ticks_shown(self) -> bool:
@@ -1001,6 +1025,67 @@ class CatalogSidebar(param.Parameterized):
             return [], []
         return list(self.compared_experiment_ids), list(self.compared_scan_ids)
 
+    # ------------------------------------------------------------------------------------------ regroup XPS entries
+
+    def refresh_xps_regroup(self) -> None:
+        """Show the Regroup box while two XPS entries share a batch and name (or such a group is held back by contradicting values)."""
+        self._regroup_confirming = False
+        self.xps_regroup_cancel.visible = False
+        self.xps_regroup_btn.name = "Regroup XPS entries"
+        plan = None
+        if self.catalog:
+            try:
+                plan = XpsStore(self.catalog).regroup_plan()
+            except Exception:
+                logger.exception("Could not check the XPS entries for regrouping")
+        if plan is None or not (plan.steps or plan.skipped):
+            self.xps_regroup_box.visible = False
+            return
+        parts = []
+        if plan.steps:
+            n = plan.n_merged
+            parts.append(f"{n} XPS entr{'y' if n == 1 else 'ies'} share a batch and name with another one (a profile and surface spectra "
+                         "imported separately?).")  # fmt: skip
+        if plan.skipped:
+            parts.append(f"{len(plan.skipped)} group{'s' if len(plan.skipped) != 1 else ''} cannot be merged: their values differ.")
+        self.xps_regroup_note.object = (
+            "<div style='font-size:12px; color:#92400e; line-height:1.4;'>" + html.escape(" ".join(parts)) + "</div>"
+        )
+        self.xps_regroup_btn.visible = bool(plan.steps)
+        self.xps_regroup_box.visible = True
+
+    def _on_regroup_clicked(self) -> None:
+        if not self.catalog:
+            return
+        store = XpsStore(self.catalog)
+        plan = store.regroup_plan()
+        if not plan.steps:
+            self.refresh_xps_regroup()
+            return
+        if not self._regroup_confirming:  # step 1: say exactly what will be merged
+            self._regroup_confirming = True
+            self.xps_regroup_note.object = (
+                "<div style='font-size:12px; color:#92400e; line-height:1.4;'>"
+                + "<br>".join(html.escape(ln) for ln in plan.summary().splitlines())
+                + "<br>The files and spectra are kept; the first entry keeps its own settings. Merge?</div>"
+            )
+            self.xps_regroup_btn.name = f"Yes, merge {plan.n_merged}"
+            self.xps_regroup_cancel.visible = True
+            return
+        try:  # step 2
+            done = store.regroup_entries(plan)
+        except Exception as exc:
+            logger.exception("Regroup XPS entries failed")
+            self.xps_regroup_note.object = f"<div style='font-size:12px; color:#b91c1c;'>Regroup failed: {html.escape(str(exc))}</div>"
+            return
+        self.rebuild_tree()
+        if self.on_library_edited:
+            n = done.n_merged
+            self.on_library_edited(f"{n} XPS entr{'y' if n == 1 else 'ies'} merged into {len(done.steps)}")
+
+    def _cancel_regroup(self) -> None:
+        self.refresh_xps_regroup()
+
     def prune_missing(self) -> bool:
         """Drop deleted experiments / scans from the Compare ticks, silently (no callback). True when any was dropped."""
         if not self.catalog:
@@ -1013,21 +1098,32 @@ class CatalogSidebar(param.Parameterized):
                 scans = [s for s in scans if (sc := store.get_scan(s)) is not None and not sc.experiment_id]
             except Exception:
                 logger.exception("Could not check the ticked XRD scans")
+        xps = list(self.compared_xps_ids)
+        if xps:
+            try:
+                store_x = XpsStore(self.catalog)
+                xps = [x for x in xps if (a := store_x.get(x)) is not None and a.is_entry]
+            except Exception:
+                logger.exception("Could not check the ticked XPS samples")
         dels = [e for e in self.delete_selected_ids if self.catalog.get_experiment(e)]
-        changed = exps != list(self.compared_experiment_ids) or scans != list(self.compared_scan_ids)
+        changed = exps != list(self.compared_experiment_ids) or scans != list(self.compared_scan_ids) or xps != list(self.compared_xps_ids)
         if changed:
             self.compared_experiment_ids = exps
             self.compared_scan_ids = scans
+            self.compared_xps_ids = xps
             self._update_selected_dataset_ids(notify=False)
         if dels != list(self.delete_selected_ids):
             self.delete_selected_ids = dels
             self._refresh_selection_bar()
         return changed
 
-    def restore_comparison(self, exp_ids: list[str], scan_ids: list[str]) -> None:
-        """Set the Compare ticks from a stored selection without calling back (startup / project open); missing ids are dropped."""
+    def restore_comparison(self, exp_ids: list[str], scan_ids: list[str], xps_ids: list[str] | None = None) -> None:
+        """Set the Compare ticks from a stored selection without calling back (startup / project open); missing ids are dropped.
+        ``xps_ids`` ``None`` keeps the XPS ticks as they are."""
         self.compared_experiment_ids = list(dict.fromkeys(exp_ids))
         self.compared_scan_ids = list(dict.fromkeys(scan_ids))
+        if xps_ids is not None:
+            self.compared_xps_ids = list(dict.fromkeys(xps_ids))
         self.prune_missing()
         self._update_selected_dataset_ids(notify=False)
         self.rebuild_tree()
@@ -1055,6 +1151,28 @@ class CatalogSidebar(param.Parameterized):
         if self.on_scan_comparison_changed:
             self.on_scan_comparison_changed(list(curr))
 
+    @property
+    def selected_comparison_xps_ids(self) -> list[str]:
+        """XPS sample entries currently ticked for the comparison."""
+        return list(self.compared_xps_ids)
+
+    def toggle_xps_comparison(self, acq_id: str, is_compared: bool) -> None:
+        """Add or remove an XPS sample entry from the comparison."""
+        curr = list(self.compared_xps_ids)
+        if is_compared and acq_id not in curr:
+            curr.append(acq_id)
+        elif not is_compared and acq_id in curr:
+            curr.remove(acq_id)
+        else:
+            return
+        self.compared_xps_ids = curr
+        chk = self._xps_checkbox_map.get(acq_id)
+        if chk is not None and chk.value != is_compared:
+            chk.value = is_compared
+        self._refresh_action_bar()
+        if self.on_xps_comparison_changed:
+            self.on_xps_comparison_changed(list(curr))
+
     def set_scan_comparison(self, scan_ids: list[str]) -> None:
         """Set the ticked sample-only XRD entries directly (no callback)."""
         self.compared_scan_ids = list(scan_ids)
@@ -1074,9 +1192,12 @@ class CatalogSidebar(param.Parameterized):
         """Clear all experiments (and sample-only XRD entries) from comparison."""
         self.compared_experiment_ids = []
         self.compared_scan_ids = []
+        self.compared_xps_ids = []
         for chk in self._checkbox_map.values():
             chk.value = False
         for chk in self._scan_checkbox_map.values():
+            chk.value = False
+        for chk in self._xps_checkbox_map.values():
             chk.value = False
         self._update_selected_dataset_ids()
         self._refresh_action_bar()
@@ -1109,8 +1230,10 @@ class CatalogSidebar(param.Parameterized):
         self.tree_container.clear()
         self._checkbox_map.clear()
         self._scan_checkbox_map.clear()
+        self._xps_checkbox_map.clear()
         self._delete_checkbox_map.clear()
         self.prune_missing()  # a deleted experiment leaves the Compare selection silently (Phase 10e)
+        self.refresh_xps_regroup()
         self._row_trash.clear()
         self.refresh_technique_options()
 
@@ -1652,8 +1775,20 @@ class CatalogSidebar(param.Parameterized):
         content = pn.Column(
             label_btn, sub_btn, *chips, *amber, sizing_mode="stretch_width", margin=0, styles={"gap": "1px", "overflow": "hidden"}
         )
+        chk = pn.widgets.Checkbox(
+            value=acq.acq_id in self.compared_xps_ids, width=20, margin=(0, 8, 0, 0), visible=self._compare_ticks_shown(),
+            css_classes=["kabal-exp-checkbox", "kabal-xps-checkbox"],
+        )  # fmt: skip
+        self._xps_checkbox_map[acq.acq_id] = chk
+
+        def on_chk(event: Any, aid=acq.acq_id) -> None:
+            if (aid in self.compared_xps_ids) == event.new:
+                return
+            run_busy(lambda: self.toggle_xps_comparison(aid, event.new), label="Updating the comparison…")
+
+        chk.param.watch(on_chk, "value")
         return pn.Row(
-            tag, content, sizing_mode="stretch_width",
+            chk, tag, content, sizing_mode="stretch_width",
             css_classes=["kabal-exp-row", "kabal-xps-row"] + (["kabal-exp-row-active"] if is_active else []),
             styles={
                 "align-items": "center", "cursor": "pointer", "background": "#ecfeff" if is_active else "#f3f6f9", "border": "none",

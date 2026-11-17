@@ -70,6 +70,7 @@ from kabal.core.xps.quant import (
     state_shares,
     validate_sensitivity_factors,
 )
+from kabal.core.xps.regroup import RegroupItem, RegroupPlan, RegroupStep, plan_regroup
 from kabal.core.xps.samples import (
     SCOPE_PROFILE,
     SCOPE_SURFACE,
@@ -1374,6 +1375,53 @@ class XpsStore:
         with self.catalog.lock:
             self._con.execute("DELETE FROM app_meta WHERE key = 'xps_line_defaults'")
         return list(FACTORY_DEFAULTS)
+
+    def regroup_plan(self) -> RegroupPlan:
+        """The merges :meth:`regroup_entries` would make: sample entries sharing a batch and name (a depth profile and the surface
+        spectra of one position imported separately), and the groups left alone because their values contradict each other."""
+        return plan_regroup(
+            RegroupItem(e.acq_id, e.batch, e.name, e.experiment_id, e.state, e.potential_V, e.composition)
+            for e in self.list_acquisitions()
+        )
+
+    def regroup_entries(self, plan: RegroupPlan | None = None) -> RegroupPlan:
+        """Merge the entries of ``plan`` (default: :meth:`regroup_plan`): each absorbed entry and its files become files of the target,
+        which keeps its own settings and takes the values it lacked (experiment link, state, potential, composition), the absorbed
+        entry's backgrounds / fits / region choices (the target's win on a clash) and its calibration when the target has none. The
+        points and files are never changed; :meth:`detach_file` undoes one merge."""
+        plan = plan or self.regroup_plan()
+        for step in plan.steps:
+            target = self.require_entry(step.target)
+            sample = dict(target.sample_settings)
+            cal = target.calibration
+            for aid in step.absorbed:
+                old = self.require_entry(aid)
+                for k, v in old.sample_settings.items():
+                    if isinstance(v, dict) and isinstance(sample.get(k), dict):
+                        sample[k] = {**v, **sample[k]}
+                    elif k not in sample:
+                        sample[k] = v
+                if cal.reference == "none" and old.calibration.reference != "none":
+                    cal = old.calibration
+            meta = {**target.meta, "sample": sample}
+
+            def _do(step: RegroupStep = step, meta: dict[str, Any] = meta, cal: Calibration = cal) -> None:
+                now = _now()
+                for aid in step.absorbed:  # the entry's own row and the files that had joined it
+                    self._con.execute(
+                        "UPDATE xps_acquisitions SET sample_id = ?, calibration_json = ?, updated_at = ? WHERE coalesce(sample_id, acq_id) = ?",
+                        [step.target, Calibration().to_json(), now, aid],
+                    )
+                self._con.execute(
+                    "UPDATE xps_acquisitions SET meta_json = ?, calibration_json = ?, updated_at = ? WHERE acq_id = ?",
+                    [json.dumps(meta, default=str), cal.to_json(), now, step.target],
+                )
+
+            self._tx(_do)
+            if step.fill:
+                self.update_acquisition(step.target, **step.fill)
+            logger.info("XPS regroup: %s absorbed into %s", ", ".join(step.absorbed), step.target)
+        return plan
 
     def detach_file(self, acq_id: str) -> XpsAcquisition:
         """Make a file that is not the first of its sample an entry of its own (two samples grouped by mistake). It keeps the batch /
