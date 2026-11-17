@@ -62,7 +62,7 @@ READ_PANEL_JS = """
       const el = n;
       if (!visible(el)) return;
       const cls = el.classList;
-      if (cls.contains('kabal-compare-only-section') || cls.contains('kabal-expanded-actions') || cls.contains('kabal-expanded-edit-box')) return;
+      if (cls.contains('kabal-compare-only-section') || cls.contains('kabal-expanded-actions') || cls.contains('kabal-expanded-edit-box') || cls.contains('kabal-ret-exp')) return;  // kabal-ret-exp: the Experiment-only reference box
       if (cls.contains('kabal-xrd-section-toggle')) {  // the title of a collapsible card (the cards are all opened before reading)
         const btn = el.shadowRoot ? el.shadowRoot.querySelector('button') : el.querySelector('button');
         const title = (btn ? btn.textContent : el.textContent).replace(/[▸▾]/g, '').replace(/\\s+/g, ' ').trim();

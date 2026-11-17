@@ -115,8 +115,8 @@ def server_empty(tmp_path: Path) -> Generator[str, None, None]:
 
 def _open_app(page: Page, url: str, size: tuple[int, int] = (1903, 960)) -> None:
     page.set_viewport_size({"width": size[0], "height": size[1]})
-    page.goto(url, wait_until="domcontentloaded", timeout=10000)
-    page.wait_for_selector(".kabal-exp-row", timeout=10000)
+    page.goto(url, wait_until="domcontentloaded", timeout=30000)  # the app takes 8-10 s to build a session on this machine
+    page.wait_for_selector(".kabal-exp-row", timeout=30000)
     visual_wait.idle(page, start_timeout_ms=1000)
 
 

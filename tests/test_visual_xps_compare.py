@@ -78,6 +78,12 @@ def test_visual_xps_compare_views(page: Page, xps_cmp_server: str) -> None:
     page.wait_for_selector(".kabal-xps-row", timeout=30000)
     visual_wait.idle(page, start_timeout_ms=1000)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-xps-checkbox input", state="attached", timeout=10000)
+    visual_wait.idle(page)
+    boxes = page.locator(".kabal-xps-checkbox input")  # the XPS samples are the Library ticks (2026-11-17)
+    for i in range(boxes.count()):
+        boxes.nth(i).check()
+        visual_wait.idle(page)
     page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
     visual_wait.idle(page)
     visual_wait.compare_plot(page, "XPS")
