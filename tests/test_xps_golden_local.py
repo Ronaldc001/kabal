@@ -312,7 +312,8 @@ def test_imported_files_are_grouped_by_sample_and_every_region_is_offered(tmp_pa
             assert sec.ref_region.options == narrow, e.name  # every narrow region can hold the calibration peak, never the survey
             for label, key in every.items():  # every region (every copy) draws
                 sec.select_region_label(label)
-                assert sec.current_region == key and len(sec.plot.object.data) == 1
+                traces = [d for d in sec.plot.object.data if d.name != "Peak labels"]  # the survey also carries its labels (17.13)
+                assert sec.current_region == key and len(traces) == 1
         sec.set_acquisition(store.find_entry("B25", "B25_035V_Dch_01").acq_id)
         opts = list(region_options(sec.regions))
         assert "C 1s · file 120 · PE 55 eV" in opts and "C 1s · file 151 · PE 27 eV" in opts  # the copy keeps its file and pass energy
