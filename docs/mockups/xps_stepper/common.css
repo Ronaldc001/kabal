@@ -1,0 +1,38 @@
+/* Static mockups of the XPS guided-workflow area (review of 2026-11-17, D). Not app code: the app's tokens copied for the look. */
+:root { --accent: #1f3a5f; --border: #e3e1dc; --muted: #5b5e64; --ok: #15803d; --amber: #b45309; --grey: #9aa0a6; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: #f4f3f0; font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #1c1d1f; }
+.card { width: 884px; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px 14px; }
+.title { display: flex; justify-content: space-between; align-items: center; }
+.title h1 { font-size: 18px; font-weight: 700; margin: 0; }
+.btn-outline { height: 32px; padding: 0 12px; border: 1px solid #8a8f98; border-radius: 6px; background: #fff; font: 600 13px inherit;
+  color: var(--accent); display: inline-flex; align-items: center; gap: 6px; font-family: inherit; }
+.chips { display: flex; gap: 6px; margin-top: 8px; }
+.chip { font-size: 12px; height: 20px; line-height: 20px; padding: 0 8px; border-radius: 10px; background: #edf1f6; color: var(--accent); }
+.chip.plain { background: none; color: var(--muted); }
+.pills { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.pill { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid #c9ccd1; font: 600 13px inherit; display: inline-flex;
+  align-items: center; color: #3f4247; font-family: inherit; }
+.pill.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.help { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; font-size: 13px;
+  color: var(--muted); line-height: 1.4; }
+.info { flex: 0 0 auto; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #c9ccd1; font-size: 12.5px;
+  color: var(--accent); display: inline-flex; align-items: center; }
+.status { margin-top: 6px; font-size: 13px; color: var(--ok); }
+.primary { height: 40px; padding: 0 22px; border-radius: 8px; background: var(--accent); color: #fff; font: 700 15px inherit;
+  border: none; display: inline-flex; align-items: center; font-family: inherit; }
+.seg { display: inline-flex; border: 1px solid #c9ccd1; border-radius: 6px; overflow: hidden; height: 30px; }
+.seg span { padding: 0 12px; display: flex; align-items: center; font-size: 13px; color: var(--muted); background: #fff; }
+.seg span.on { background: var(--accent); color: #fff; font-weight: 700; }
+.calchip { height: 28px; padding: 0 12px; border-radius: 14px; background: #edf1f6; color: var(--accent); font-weight: 600; font-size: 13px;
+  display: inline-flex; align-items: center; white-space: nowrap; }
+.select { height: 30px; padding: 0 30px 0 10px; border: 1px solid #c9ccd1; border-radius: 6px; font-size: 13px; display: inline-flex;
+  align-items: center; position: relative; background: #fff; white-space: nowrap; }
+.select::after { content: "▾"; position: absolute; right: 10px; color: var(--muted); }
+.glabel { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.plot { margin-top: 12px; border-top: 1px solid #f0efec; padding-top: 8px; }
+.plot-title { font-size: 13px; color: #1c1d1f; }
+.caption { position: absolute; }
+.variant-tag { font-size: 12px; font-weight: 700; color: #7c4a03; background: #fef3c7; padding: 3px 8px; border-radius: 6px; display: inline-block;
+  margin-bottom: 10px; }
