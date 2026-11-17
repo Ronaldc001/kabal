@@ -23,6 +23,7 @@ from kabal.core.xps.fit import (
     DEFAULT_SHAPE,
     FitLimits,
     FitModel,
+    close_components,
     component_curve,
     envelope,
     suggest_components,
@@ -372,8 +373,8 @@ class FitStep:
     # ------------------------------------------------------------------------------------------------------------ actions
 
     def _warn_axis(self) -> None:
-        store, aid, _key = self._ctx
-        warn = store.fit_axis(aid)[1]
+        store, aid, key = self._ctx
+        warn = store.fit_axis(aid, key)[1]
         if warn:
             self.s._notify("warning", warn)
 
@@ -821,7 +822,7 @@ class FitStep:
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
-        self._fill_metrics(bg.message, store.fit_axis(aid)[1])
+        self._fill_metrics(bg.message, store.fit_axis(aid, key)[1])
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
         env = envelope(self.model, e) if self.model.components else None
         stale = self.stale or (self.result is None and bool(self.model.components))
@@ -960,7 +961,11 @@ class FitStep:
             f"(≈ 1: random residuals; towards 0: structure left) · BIC {_fmt(b, 1)} · {n_free} free values on {n_pts} points · "
             f"{weights}"
         )
-        warns = self.result.get("warnings") or []
+        warns = list(self.result.get("warnings") or [])
+        store = self._ctx[0]
+        for w in close_components(self.model, store.fit_limits().fwhm_min):  # also for fits stored before this check existed
+            if w not in warns:
+                warns.append(w)
         warn_html = "".join(f"<div style='color:#b45309;'>⚠ {html.escape(w)}</div>" for w in warns)
         self.metrics.object = (
             f"<div style='font-size:12.5px; line-height:1.45; color:#3f4247;'>{html.escape(text)}{warn_html}"

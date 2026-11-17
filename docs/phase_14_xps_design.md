@@ -1302,3 +1302,37 @@ fitted with the template of cycle 0."; the three S 2p component shares (about 70
 **Open for review.** (1) A profile and surface spectra of the same position: separate entries (as built) or one? (2) The template is
 cycle 0; should it be selectable (e.g. the last cycle when a species appears only after sputtering)? (3) The reference switch along
 the series (design 5) and whether an internal S 2p reference should replace C 1s after cycle 0 for 163. (4) Heatmap, global fits.
+
+### 17.20 Review of 14e (2026-11-17): the user's answers, as built (unattended run)
+
+1. **One entry, two views.** A `.pro` joins the surface spectra of the same batch and position (in either import order;
+   `find_entry` no longer skips profiles). The store has two region scopes (`sample_regions(entry, "surface" | "profile")`,
+   `scope_of`, `main_scope`); the card shows `[Surface spectra | Depth profile]` when both exist. The Library row and the card's
+   kind chip say "Surface + sputtered profile" (or "Surface + profile (no sputtering)"). Step ④ quantifies the surface spectra; the
+   profile has its own areas per cycle.
+2. **Template cycle** (sample setting `template_cycle`, default 0): a "Template" selector in the This region row of the Depth
+   profile view. The guided steps (Depth profile → "Guided steps on the template cycle") show, background-correct and fit that cycle
+   (`key_cycle`); a fit made on another cycle is outdated ("the template cycle changed"). "Fit every cycle" starts at the template
+   and walks forward, then back (`fit_cycles(start=…)`).
+3. **Calibration by cycle**: rules "from cycle N use reference X" (`meta.sample.profile_calibration`; `calibration_rules`,
+   `cycle_calibration`). Cycle 0 and every cycle before the first rule use the sample's calibration (the chip). A rule is C 1s at a
+   typed value, one of the project's presets (its region = the profile's region of the preset's line), or none. Shown in the cycles
+   plot (annotation "Calibration: cycle 0: C 1s → 284.8 eV · from cycle 1: preset “…” → … eV"), in the Cycles table (Reference
+   column) and under the rule editor. Screenshot `xps_profile_1280_fitted.png` (163 with a test preset "S 2p3/2 (test value)" =
+   161.6 eV, typed for the test, not a literature value): shifts −0.71 eV (cycle 0, C 1s) and +0.08 eV (cycles 1–3, the preset).
+4. **Fit sanity**: two components of one region whose centres are closer than the smallest FWHM allowed (0.5 eV by default) get the
+   amber warning "… are 0.30 eV apart, closer than the smallest FWHM (0.5 eV): likely over-fitting (remove one, or fix their
+   offset)." (`core.xps.fit.close_components`; added to every fit, and shown for fits stored before the check).
+
+**Decisions taken unattended.**
+* An entry with more than one `.pro` uses the first one (by id) as its profile; the others stay members (listed in Edit info). No
+  sample of the user's has two.
+* Profiles imported as separate entries by the first 14e build (today) are **not merged automatically**: delete the separate profile
+  entry and import the `.pro` again to group it (a silent merge of stored settings was judged riskier).
+* In the Depth profile view the calibration chip still edits the sample's calibration (the cycle-0 reference); rules live in the
+  series part ("Calibration by cycle").
+* The over-fitting check compares 2p3/2 centres of doublets; the threshold is the project's smallest FWHM (one setting, no new one).
+* Screenshots: `xps_profile_1280_grouped_surface.png`, `xps_profile_1280_grouped_template_steps.png` (synthetic grouped entry: chips
+  "Surface + sputtered profile · B21 · Discharged", `[Surface spectra | Depth profile]` with Depth profile active, pills C 1s · S 2p,
+  `[Guided steps on the template cycle | Series over the cycles]`, the stepper on step ①, the box row "C 1s from file XPS-0002 ·
+  PE 27 eV · Template [0 · 90 s (unverified)] · [Calibrated | As measured]", the C 1s plot); `xps_profile_1280_fitted.png` (real 163).

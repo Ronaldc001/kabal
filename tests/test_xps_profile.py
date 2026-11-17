@@ -14,9 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from kabal.core.xps.calibration import Calibration
+from kabal.core.xps.calibration import Calibration, measure_peak
 from kabal.core.xps.doublets import FACTORY_DEFAULTS
-from kabal.core.xps.fit import Component, FitModel, envelope, poisson_sigma
+from kabal.core.xps.fit import Component, FitLimits, FitModel, envelope, fit_region, poisson_sigma
 from kabal.core.xps.formats_phi import parse_phi_bytes
 from kabal.core.xps.profile import MONATOMIC_AR_NOTE, fit_cycles, relative_to_first
 from kabal.core.xps.quant import SensitivityFactor
@@ -25,7 +25,7 @@ from kabal.storage.database import ProjectDatabase
 from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui.app import KabalApp
 from kabal.ui.xps_profile_view import TREND_ATOMIC
-from kabal.ui.xps_section import VIEW_PROFILE, VIEW_STEPS
+from kabal.ui.xps_section import PART_SERIES, PART_STEPS, VIEW_PROFILE, VIEW_SURFACE
 from tests.test_xps_ui import app  # noqa: F401  (the app fixture is used by name)
 from tests.xps_fixtures import Region, axis, build_phi, c1s_survey_spectrum, gaussian
 
@@ -69,7 +69,7 @@ def store(tmp_path: Path) -> XpsStore:
 
 
 def _add(store: XpsStore, data: bytes, name: str = "x.pro", batch: str = "B21") -> str:
-    return store.add_acquisition(parse_phi_bytes(data, name), data, batch=batch, group=False).acq_id
+    return store.add_acquisition(parse_phi_bytes(data, name), data, batch=batch).acq_id
 
 
 def _key(store: XpsStore, aid: str, line: str) -> str:
@@ -106,18 +106,99 @@ def test_fit_cycles_follows_a_fading_component() -> None:
 # ---------------------------------------------------------------------------------------------------------------- storage
 
 
-def test_a_profile_is_its_own_entry_with_every_cycle(store: XpsStore) -> None:
+def _spe(position: str = "B21_05V_Dch_02") -> bytes:
+    return c1s_survey_spectrum(282.0, s2p_centre=159.5).replace(b"DefectPosName: B25_035V_Dch_01", f"DefectPosName: {position}".encode())
+
+
+def test_a_profile_and_the_surface_spectra_of_one_position_are_one_entry(store: XpsStore) -> None:
+    """Answer 1 of the 14e review: the .pro joins the .spe files of the same batch and position (in either import order); the
+    entry has two scopes, surface spectra and depth profile."""
     aid = _add(store, profile_bytes())
     acq = store.require(aid)
-    assert store.is_profile(aid) and acq.n_cycles == 4 and acq.sample_kind == "sputtered"
+    assert store.is_profile(aid) and not store.has_surface(aid) and acq.n_cycles == 4 and acq.sample_kind == "sputtered"
+    assert store.main_scope(aid) == "profile"
     for c in range(4):
         _be, y = store.key_data(_key(store, aid, "C 1s"), c)
         assert y.max() == pytest.approx(1000.0 + C1S_HEIGHT[c], rel=1e-4)
-    # a spectrum with the same batch and name never joins the profile (and a second profile never joins either)
-    spe = c1s_survey_spectrum(282.0).replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B21_05V_Dch_02")
-    joined = store.add_acquisition(parse_phi_bytes(spe, "a.spe"), spe, batch="B21")
-    assert joined.is_entry and joined.acq_id != aid
-    assert store.find_entry("B21", "B21_05V_Dch_02").acq_id == joined.acq_id
+    data = _spe()
+    joined = store.add_acquisition(parse_phi_bytes(data, "a.spe"), data, batch="B21")
+    assert not joined.is_entry and joined.entry_id == aid and store.has_surface(aid) and store.main_scope(aid) == "surface"
+    surface = store.sample_regions(aid, "surface")
+    profile = store.sample_regions(aid, "profile")
+    assert {r.acq_id for r in surface} == {joined.acq_id} and {r.acq_id for r in profile} == {aid}
+    assert [r.line for r in surface] == ["Survey", "C 1s", "S 2p"] and [r.line for r in profile] == ["C 1s", "S 2p"]
+    assert store.scope_of(aid, profile[0].key) == "profile" and store.scope_of(aid, surface[1].key) == "surface"
+    # step ④ quantifies the surface spectra; the profile has its own areas per cycle
+    assert {r["key"] for r in store.quantify(aid)["lines"]} <= {r.key for r in surface}
+    assert {r["key"] for r in store.profile_areas(aid)["lines"]} <= {r.key for r in profile}
+    # the calibration of the sample: C 1s of the surface spectrum; of a profile cycle: C 1s of that cycle
+    store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+    assert store.calibration_result(aid).shift_eV == pytest.approx(2.8, abs=0.01)
+    assert store.cycle_calibrations(aid)[3].shift_eV == pytest.approx(284.8 - C1S_MEASURED[3], abs=0.01)
+
+
+def test_the_template_cycle_is_selectable(store: XpsStore) -> None:
+    """Answer 2: the guided steps work on the template cycle (default 0); changing it outdates the fit of a profile region."""
+    aid = _add(store, profile_bytes(noise=3))
+    key = _key(store, aid, "S 2p")
+    assert store.template_cycle(aid) == 0 and store.key_cycle(aid, key) == 0
+    _template(store, aid)
+    assert store.fit_status(aid, key)[2] is None
+    store.set_template_cycle(aid, 2)
+    assert store.template_cycle(aid) == 2 and store.key_cycle(aid, key) == 2
+    _e, y, _bg = store.subtracted(aid, key)
+    _e3, y3, _ = store.subtracted(aid, key, 2)
+    assert np.array_equal(y, y3)  # the background and fit data are those of cycle 2
+    assert "template cycle changed" in (store.fit_status(aid, key)[2] or "")
+    store.run_fit(aid, key)
+    results = store.fit_profile(aid, key)  # starts at cycle 2, then 3, then back to 1 and 0
+    assert len(results) == 4 and all(r.ok for r in results)
+    with pytest.raises(XpsStoreError):
+        store.set_template_cycle(aid, 4)
+
+
+def test_calibration_rules_by_cycle(store: XpsStore) -> None:
+    """Answer 3: "C 1s for cycle 0, my S 2p preset from cycle 1 on", stored with the profile; each cycle uses its rule."""
+    aid = _add(store, profile_bytes())
+    store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+    preset = store.save_preset("S 2p3/2 test", "S 2p", 161.0, "synthetic test value")
+    store.set_calibration_rules(aid, [(1, preset.calibration(None))])
+    assert [c for c, _ in store.calibration_rules(aid)] == [1]
+    assert store.cycle_calibration(aid, 0).reference == "c1s" and store.cycle_calibration(aid, 3).reference == "preset"
+    shifts = [r.shift_eV for r in store.cycle_calibrations(aid)]
+    key = _key(store, aid, "S 2p")
+    s_meas = [measure_peak(*store.key_data(key, c)) for c in range(4)]  # the S 2p maximum of each cycle (A, then B grows)
+    assert shifts[0] == pytest.approx(284.8 - C1S_MEASURED[0], abs=0.01)
+    assert shifts[1:] == pytest.approx([161.0 - m for m in s_meas[1:]], abs=1e-6)
+    assert s_meas[1] == pytest.approx(161.5, abs=0.05)
+    assert "preset “S 2p3/2 test” → 161 eV" == store.calibration_label(store.cycle_calibration(aid, 2))
+    with pytest.raises(XpsStoreError):
+        store.set_calibration_rules(aid, [(0, Calibration())])  # cycle 0 is the sample's calibration
+    with pytest.raises(XpsStoreError):
+        store.set_calibration_rules(aid, [(1, Calibration()), (1, Calibration())])
+    store.set_calibration_rules(aid, [])
+    assert store.calibration_rules(aid) == []
+
+
+def test_components_closer_than_the_smallest_fwhm_are_flagged() -> None:
+    """Answer 4: two components of one line 0.3 eV apart (163 S 2p #1 and #3) → "likely over-fitting"."""
+    from kabal.core.xps.fit import close_components
+
+    model = FitModel([Component("a", "S 2p #1", 161.47, 1.0), Component("b", "S 2p #2", 162.73, 1.0), Component("c", "S 2p #3", 161.17, 1.0)])
+    warns = close_components(model, 0.5)
+    assert warns == [
+        (
+            "S 2p #1 and S 2p #3 are 0.30 eV apart, closer than the smallest FWHM (0.5 eV): likely over-fitting (remove one, or fix "
+            "their offset)."
+        )
+    ]
+    assert close_components(model, 0.2) == []
+    e = np.linspace(155.0, 170.0, 301)
+    y = envelope(FitModel([Component("a", "A", 161.5, 1.0, area=3000.0)]), e)
+    res = fit_region(e, y, FitModel([Component("a", "A", 161.4, 1.0, area=1000.0), Component("b", "B", 161.6, 1.0, area=1000.0)]),
+                     limits=FitLimits(0.5, 6.0))  # fmt: skip
+    if res.ok and abs(res.model.components[0].center - res.model.components[1].center) < 0.5:
+        assert any("likely over-fitting" in w for w in res.warnings)
 
 
 def test_profile_info_says_what_the_header_says(store: XpsStore) -> None:
@@ -204,13 +285,14 @@ def test_fit_every_cycle_gives_the_shares_of_each_cycle(store: XpsStore) -> None
 def test_the_card_of_a_profile_shows_the_series_view(app: KabalApp) -> None:  # noqa: F811
     store = XpsStore(app.catalog)
     data = profile_bytes(noise=11)
-    aid = store.add_acquisition(parse_phi_bytes(data, "p.pro"), data, batch="B21", group=False).acq_id
+    aid = store.add_acquisition(parse_phi_bytes(data, "p.pro"), data, batch="B21").acq_id
     app._open_xps(aid)
     sec = app.experiment_view._xps
-    assert sec.view_select.visible and sec.view_select.value == VIEW_STEPS and not sec.profile_view.panel.visible
-    assert "cycle 0 of 4 (the template)" in sec.source_note.object  # the guided steps work on cycle 0
+    # a profile-only entry: no Surface / Depth choice; the Depth profile view with its two parts and the template cycle
+    assert not sec.view_select.visible and sec.scope == "profile" and sec.part_select.visible
+    assert sec.template_select.visible and sec.template_select.value == 0
     sec.select_region_label("S 2p")
-    sec.view_select.value = VIEW_PROFILE
+    sec.part_select.value = PART_SERIES
     pv = sec.profile_view
     assert pv.panel.visible and not sec.steps_box.visible and not sec.plot_box.visible and sec.context_box.visible
     assert "Ar+ &#x27;2kV2x2_1myA&#x27;" in pv.header.object or "Ar+ '2kV2x2_1myA'" in pv.header.object
@@ -226,11 +308,46 @@ def test_the_card_of_a_profile_shows_the_series_view(app: KabalApp) -> None:  # 
     assert "No atomic %" in pv.trend_note.object and not pv.trend_plot.object.data
     # no template yet: the button is off and says why; with a fit of cycle 0, Fit every cycle fills the shares plot
     assert pv.fit_btn.disabled and "no components yet" in pv.fit_status.object and not pv.shares_box.visible
-    sec.view_select.value = VIEW_STEPS
+    sec.part_select.value = PART_STEPS
+    assert sec.steps_box.visible and not pv.panel.visible
     key = _template(store, aid)
-    sec.view_select.value = VIEW_PROFILE
+    sec.part_select.value = PART_SERIES
     assert not pv.fit_btn.disabled and "Fit every cycle" in pv.fit_status.object
     pv.fit_btn.clicks += 1
     assert pv.shares_box.visible and [d.name for d in pv.shares_plot.object.data] == ["Li2S", "polysulfide"]
     assert "✓ 4 cycles fitted" in pv.fit_status.object and "χ²/dof" in pv.table.object
     assert store.profile_shares(aid, key)["stale"] is None
+
+
+def test_the_card_of_a_sample_with_spectra_and_a_profile_has_two_views(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    data = profile_bytes()
+    aid = store.add_acquisition(parse_phi_bytes(data, "p.pro"), data, batch="B21").acq_id
+    spe = _spe()
+    store.add_acquisition(parse_phi_bytes(spe, "a.spe"), spe, batch="B21")
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    assert sec.view_select.visible and sec.view_select.value == VIEW_SURFACE and sec.scope == "surface"
+    assert list(sec.region_select.options) == ["Survey", "C 1s", "S 2p"] and not sec.part_select.visible
+    assert not sec.template_select.visible
+    sec.view_select.value = VIEW_PROFILE
+    assert sec.scope == "profile" and list(sec.region_select.options) == ["C 1s", "S 2p"] and sec.part_select.visible
+    assert sec.template_select.visible and len(sec.template_select.options) == 4
+    sec.template_select.value = 1
+    assert store.template_cycle(aid) == 1
+    pv = sec.profile_view
+    sec.part_select.value = PART_SERIES
+    # a rule "from cycle 2 use C 1s at 285.0 eV" shows in the table and on the cycles plot
+    store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+    sec._refresh_record()
+    pv.draw()
+    pv.rule_cycle.value = 2
+    pv.rule_ref.value = "c1s"
+    pv.rule_value.value = "285.0"
+    pv.rule_add.clicks += 1
+    assert [c for c, _ in store.calibration_rules(aid)] == [2]
+    assert "from cycle 2: C 1s → 285 eV" in pv.schedule_text() and "cycles 0–1: C 1s → 284.8 eV" in pv.schedule_text()
+    assert any("from cycle 2" in (a.text or "") for a in pv.cycles_plot.object.layout.annotations)
+    assert "C 1s → 285 eV" in pv.table.object and "template" in pv.table.object
+    pv.rule_remove.clicks += 1
+    assert store.calibration_rules(aid) == []

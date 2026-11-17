@@ -18,6 +18,9 @@ from kabal.core.xps.lines import region_line
 
 #: the order of the Library's region chips (user's list), then any other element alphabetically
 ELEMENT_CHIP_ORDER = ("Survey", "C", "O", "S", "P", "Cl", "V", "Ti", "Li")
+#: the two views of a sample entry that holds surface spectra and a depth profile (answer 1 of the 14e review)
+SCOPE_SURFACE = "surface"
+SCOPE_PROFILE = "profile"
 
 
 def group_key(batch: str | None, name: str | None) -> tuple[str, str]:
@@ -151,6 +154,8 @@ def joint_window_suggested(region: SampleRegion, regions: list[SampleRegion]) ->
 
 __all__ = [
     "ELEMENT_CHIP_ORDER",
+    "SCOPE_PROFILE",
+    "SCOPE_SURFACE",
     "SampleRegion",
     "chosen_regions",
     "file_number",

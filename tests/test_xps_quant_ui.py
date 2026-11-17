@@ -104,7 +104,7 @@ def test_atomic_percent_is_refused_across_pass_energies(app: KabalApp, monkeypat
     regions = store.sample_regions(aid)
     assert {r.line: r.pass_energy_eV for r in regions}["S 2p"] != 55.0
     changed = [replace(r, pass_energy_eV=55.0) if r.line == "C 1s" else r for r in regions]  # as file 120's C 1s at 55 eV
-    monkeypatch.setattr(store, "sample_regions", lambda _e: changed)
+    monkeypatch.setattr(store, "sample_regions", lambda _e, _scope=None: changed)
     q = store.quantify(aid)
     assert q["atomic_lines"] == [] and "different pass energies" in q["atomic_blocked"] and "55" in q["atomic_blocked"]
 

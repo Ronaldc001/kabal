@@ -71,6 +71,8 @@ from kabal.core.xps.quant import (
     validate_sensitivity_factors,
 )
 from kabal.core.xps.samples import (
+    SCOPE_PROFILE,
+    SCOPE_SURFACE,
     SampleRegion,
     chosen_regions,
     file_number,
@@ -221,6 +223,19 @@ def _row_to_acq(row: tuple[Any, ...]) -> XpsAcquisition:
 def _clean(text: str | None) -> str | None:
     s = " ".join((text or "").split())
     return s or None
+
+
+def entry_kind_label(files: list[tuple[str, str | None]]) -> str:
+    """The kind of a sample entry from its files ``(file type, SputterMode)``: ``Surface-only``, ``Sputtered`` (a profile only),
+    ``Surface + sputtered profile`` or ``Surface + profile (no sputtering)`` (answer 1 of the 14e review: one entry, two views)."""
+    surface = any(t != PHI_DEPTH_PROFILE for t, _m in files)
+    profiles = [sample_kind(t, m) for t, m in files if t == PHI_DEPTH_PROFILE]
+    if not profiles:
+        return KIND_LABELS["surface-only"]
+    sputtered = profiles[0] == SPUTTERED
+    if not surface:
+        return KIND_LABELS[profiles[0]]
+    return "Surface + sputtered profile" if sputtered else "Surface + profile (no sputtering)"
 
 
 def atomic_rule(lines: list[dict[str, Any]]) -> tuple[dict[str, float], str | None, list[str]]:
@@ -553,8 +568,11 @@ class XpsStore:
         backgrounds[key] = json.loads(spec.to_json())
         return self.set_sample_setting(entry_id, "backgrounds", backgrounds)
 
-    def background_result(self, entry_id: str, key: str, cycle_index: int = 0) -> BackgroundResult:
-        """The stored background of one region computed on its points (as-measured axis)."""
+    def background_result(self, entry_id: str, key: str, cycle_index: int | None = None) -> BackgroundResult:
+        """The stored background of one region computed on its points (as-measured axis). ``cycle_index`` ``None`` = the region's
+        cycle (:meth:`key_cycle`: the template cycle of a depth-profile region, else 0)."""
+        if cycle_index is None:
+            cycle_index = self.key_cycle(entry_id, key)
         be, y = self.key_data(key, cycle_index)
         partner = self.region_doublet(entry_id, key)
         return compute_background(self.background_spec(entry_id, key), be, y, partner.search_offset_eV if partner else None)
@@ -582,9 +600,18 @@ class XpsStore:
         model, result, why = self.fit_status(entry_id, key)
         return model, result, why is not None
 
-    def fit_axis(self, entry_id: str) -> tuple[float, str | None]:
+    def fit_axis(self, entry_id: str, key: str | None = None) -> tuple[float, str | None]:
         """``(shift, warning)``: fits use the CALIBRATED axis (user's answer of 2026-11-16), i.e. the sample's calibration shift; the
-        warning says when the sample is not calibrated (or its calibration cannot be computed), so the centres are as measured."""
+        warning says when the sample is not calibrated (or its calibration cannot be computed), so the centres are as measured. With
+        ``key`` the shift of that region's scope and cycle (a depth-profile region: the template cycle and its calibration rule)."""
+        if key is not None and self.scope_of(entry_id, key) == SCOPE_PROFILE:
+            used = self.cycle_calibration(entry_id, self.template_cycle(entry_id))
+            if used.reference == "none":
+                return 0.0, "This cycle is not calibrated: the centres are on the axis as measured (step ① Calibrate)."
+            res = self.region_calibration(entry_id, key)
+            if not res.ok:
+                return 0.0, f"The calibration cannot be computed ({res.message}): the centres are on the axis as measured."
+            return float(res.shift_eV), None
         entry = self.require_entry(entry_id)
         if entry.calibration.reference == "none":
             return 0.0, "This sample is not calibrated: the centres are on the axis as measured (step ① Calibrate)."
@@ -596,11 +623,14 @@ class XpsStore:
     def _fit_context(self, entry_id: str, key: str) -> dict[str, Any]:
         """What a fit depends on besides its components (compared to tell an outdated fit): the background, the FWHM limits and the
         calibration shift of the axis it was made on."""
-        shift, warn = self.fit_axis(entry_id)
-        return {
+        shift, warn = self.fit_axis(entry_id, key)
+        ctx = {
             "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
             "shift_eV": round(shift, 6), "calibrated": warn is None, "weighting": WEIGHTING,
         }  # fmt: skip
+        if self.scope_of(entry_id, key) == SCOPE_PROFILE:
+            ctx["cycle"] = self.template_cycle(entry_id)  # a fit of a profile region is a fit of the template cycle
+        return ctx
 
     def _context_change(self, entry_id: str, key: str, stored: dict[str, Any]) -> str | None:
         now = self._fit_context(entry_id, key)
@@ -610,6 +640,8 @@ class XpsStore:
             return "the FWHM limits changed"
         if stored.get("weighting") != now["weighting"]:
             return "made without the counting-noise weights (refit to use them)"
+        if stored.get("cycle", now.get("cycle")) != now.get("cycle"):
+            return f"the template cycle changed (now cycle {now.get('cycle')})"
         old = stored.get("shift_eV")
         if isinstance(old, int | float) and abs(float(old) - now["shift_eV"]) > 1e-6:
             moved = now["shift_eV"] - float(old)
@@ -679,13 +711,15 @@ class XpsStore:
     def clear_fit(self, entry_id: str, key: str) -> XpsAcquisition:
         return self._write_fit(entry_id, key, None)
 
-    def subtracted(self, entry_id: str, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:
+    def subtracted(self, entry_id: str, key: str, cycle_index: int | None = None) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:
         """``(binding energy as measured, data − background)`` inside the background range, ascending, and the background. Raises
         ``XpsStoreError`` when there is no background to fit on.
 
         The components are stored on this as-measured axis and every centre shown or reported is the stored one + the calibration
         shift (``fit_axis``): a fit is translation-invariant, so this IS the fit on the calibrated axis, and a later calibration
         moves the centres with it (the fit then shows as outdated, ``fit_status``)."""
+        if cycle_index is None:
+            cycle_index = self.key_cycle(entry_id, key)
         be, y = self.key_data(key, cycle_index)
         bg = self.background_result(entry_id, key, cycle_index)
         if not bg.ok:
@@ -701,9 +735,11 @@ class XpsStore:
         order = np.argsort(be[m])
         return be[m][order], sub[m][order], bg
 
-    def fit_data(self, entry_id: str, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def fit_data(self, entry_id: str, key: str, cycle_index: int | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(binding energy as measured, data − background, σ per point)`` for a weighted fit: σ from the counting noise of the
         measured data before the background is removed (``core.xps.fit.poisson_sigma``). ``cycle_index``: one cycle of a profile."""
+        if cycle_index is None:
+            cycle_index = self.key_cycle(entry_id, key)
         e, sub, _bg = self.subtracted(entry_id, key, cycle_index)
         be, y = self.key_data(key, cycle_index)
         order = np.argsort(np.asarray(be, dtype=float))
@@ -979,7 +1015,7 @@ class XpsStore:
         excluded = set(self.excluded_lines(entry_id))
         rsf = {r.line.casefold(): r for r in self.list_sensitivity_factors()}
         lines = []
-        for line, region in chosen_regions(self.sample_regions(entry_id), entry.region_choice).items():
+        for line, region in chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice).items():
             if region.is_survey:
                 continue
             row: dict[str, Any] = {
@@ -1016,42 +1052,151 @@ class XpsStore:
 
     # ---- depth profiles (Phase 14e): every cycle of a .pro is stored (14a); cycle 0 is the template of the guided steps
 
+    def profile_file(self, entry_id: str) -> XpsAcquisition | None:
+        """The depth-profile file of a sample entry (the first ``DEPTHPRO`` member; a second one stays a member, listed in Edit info),
+        or ``None``."""
+        return next((m for m in self.members(entry_id) if m.file_type == PHI_DEPTH_PROFILE), None)
+
     def is_profile(self, entry_id: str) -> bool:
-        """A sample entry made from a PHI depth-profile file (``FileType: DEPTHPRO``), sputtered or not."""
-        return self.require_entry(entry_id).file_type == PHI_DEPTH_PROFILE
+        """The sample entry holds a PHI depth-profile file (``FileType: DEPTHPRO``), sputtered or not."""
+        return self.profile_file(entry_id) is not None
+
+    def kind_label(self, entry_id: str) -> str:
+        """``Surface-only`` / ``Sputtered`` / ``Surface + sputtered profile`` / ``Surface + profile (no sputtering)``."""
+        return entry_kind_label([(m.file_type, m.meta.get("sputter_mode")) for m in self.members(entry_id)])
+
+    def has_surface(self, entry_id: str) -> bool:
+        """The sample entry holds at least one surface spectrum (``FileType: SPECTRUM``)."""
+        return any(m.file_type != PHI_DEPTH_PROFILE for m in self.members(entry_id))
+
+    def main_scope(self, entry_id: str) -> str:
+        """``surface`` when the entry has surface spectra, else ``profile`` (a profile-only entry)."""
+        return SCOPE_SURFACE if self.has_surface(entry_id) else SCOPE_PROFILE
+
+    def scope_of(self, entry_id: str, key: str) -> str:
+        """``profile`` for a region of the entry's depth-profile file, else ``surface``."""
+        prof = self.profile_file(entry_id)
+        return SCOPE_PROFILE if (prof is not None and split_region_key(key)[0] == prof.acq_id) else SCOPE_SURFACE
+
+    def template_cycle(self, entry_id: str) -> int:
+        """The cycle the guided steps work on in the Depth profile view (a sample setting, default 0; clamped to the cycles)."""
+        prof = self.profile_file(entry_id)
+        if prof is None:
+            return 0
+        raw = self.require_entry(entry_id).sample_settings.get("template_cycle", 0)
+        try:
+            c = int(raw)
+        except (TypeError, ValueError):
+            c = 0
+        return min(max(c, 0), int(prof.n_cycles) - 1)
+
+    def set_template_cycle(self, entry_id: str, cycle: int) -> XpsAcquisition:
+        prof = self.profile_file(entry_id)
+        if prof is None:
+            raise XpsStoreError(f"{entry_id} has no depth profile.")
+        if not 0 <= int(cycle) < int(prof.n_cycles):
+            raise XpsStoreError(f"The template cycle must be from 0 to {int(prof.n_cycles) - 1}.")
+        return self.set_sample_setting(entry_id, "template_cycle", int(cycle) or None)
+
+    def key_cycle(self, entry_id: str, key: str) -> int:
+        """The cycle a region is shown and fitted on: the template cycle for a depth-profile region, else 0."""
+        return self.template_cycle(entry_id) if self.scope_of(entry_id, key) == SCOPE_PROFILE else 0
+
+    # ---- per-cycle calibration of a profile (answer 3 of the 14e review): "from cycle N use reference X"
+
+    def calibration_rules(self, entry_id: str) -> list[tuple[int, Calibration]]:
+        """The profile's rules ``(from cycle, calibration)``, sorted; cycles before the first rule use the sample's calibration."""
+        raw = self.require_entry(entry_id).sample_settings.get("profile_calibration") or []
+        out = []
+        for r in raw if isinstance(raw, list) else []:
+            try:
+                out.append((int(r["from_cycle"]), Calibration.from_json(json.dumps(r["calibration"]))))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return sorted(out, key=lambda t: t[0])
+
+    def set_calibration_rules(self, entry_id: str, rules: list[tuple[int, Calibration]]) -> XpsAcquisition:
+        """Store the per-cycle rules (validated: cycles 1 … n − 1, one rule per cycle)."""
+        prof = self.profile_file(entry_id)
+        if prof is None:
+            raise XpsStoreError(f"{entry_id} has no depth profile.")
+        seen = set()
+        for c, _cal in rules:
+            if not 1 <= int(c) < int(prof.n_cycles):
+                raise XpsStoreError(f"A rule starts at cycle 1 to {int(prof.n_cycles) - 1} (cycle 0 uses the sample's calibration).")
+            if c in seen:
+                raise XpsStoreError(f"Two rules start at cycle {c}.")
+            seen.add(c)
+        payload = [{"from_cycle": int(c), "calibration": json.loads(cal.to_json())} for c, cal in sorted(rules, key=lambda t: t[0])]
+        return self.set_sample_setting(entry_id, "profile_calibration", payload or None)
+
+    def cycle_calibration(self, entry_id: str, cycle: int) -> Calibration:
+        """The calibration that applies to one cycle of the profile: the last rule starting at or before it, else the sample's."""
+        use = self.require_entry(entry_id).calibration
+        for c, cal in self.calibration_rules(entry_id):
+            if c <= cycle:
+                use = cal
+        return use
+
+    def calibration_label(self, cal: Calibration) -> str:
+        """``C 1s → 284.8 eV`` / ``preset “S 2p3/2 (LPSCl)” → 161.6 eV`` / ``none`` (for plots and tables)."""
+        if cal.reference == "none":
+            return "none (as measured)"
+        if cal.reference == "c1s":
+            return f"C 1s → {cal.reference_eV if cal.reference_eV is not None else 284.8:g} eV"
+        if cal.reference == "preset":
+            return f"preset “{cal.preset_name}” → {cal.reference_eV:g} eV" if cal.reference_eV is not None else "preset"
+        if cal.reference == "internal":
+            return f"internal peak → {cal.reference_eV:g} eV" if cal.reference_eV is not None else "internal peak"
+        return f"shift {cal.manual_shift_eV or 0:+g} eV"
+
+    def region_calibration(self, entry_id: str, key: str) -> CalibrationResult:
+        """The calibration shift that applies to the region shown: the profile's (template cycle, its rule) for a profile region,
+        else the sample's calibration on the surface spectra."""
+        if self.scope_of(entry_id, key) == SCOPE_PROFILE:
+            c = self.template_cycle(entry_id)
+            return self.calibration_result(entry_id, c, self.cycle_calibration(entry_id, c), scope=SCOPE_PROFILE)
+        return self.calibration_result(entry_id)
 
     def profile_info(self, entry_id: str) -> dict[str, Any]:
         """What the header says about the series: cycles, the decoded times per cycle (UNVERIFIED, ``None`` when the table does not
         give one time per cycle or the series was not sputtered), the tick labels of the "Sputter cycle" axis, the ion source
         exactly as written, ``SputterMode``, sputtered or not, and the monatomic Ar⁺ note (sputtered series only)."""
-        entry = self.require_entry(entry_id)
-        mode = entry.meta.get("sputter_mode")
-        tables = entry.meta.get("tables") or {}
+        prof = self.profile_file(entry_id)
+        if prof is None:
+            raise XpsStoreError(f"{entry_id} has no depth profile.")
+        mode = prof.meta.get("sputter_mode")
+        tables = prof.meta.get("tables") or {}
         times = cycle_times({k: np.asarray(v, dtype=float) for k, v in tables.items()}, mode)
-        info = sputter_info(entry.meta.get("header") or {})
-        sputtered = entry.sample_kind == SPUTTERED
+        info = sputter_info(prof.meta.get("header") or {})
+        sputtered = prof.sample_kind == SPUTTERED
         return {
-            "n_cycles": int(entry.n_cycles), "times_s": times, "tick_labels": cycle_tick_labels(int(entry.n_cycles), times),
-            "source_text": info.source_text, "sputter_mode": mode, "sputtered": sputtered, "kind_label": entry.sample_kind_label,
+            "profile_id": prof.acq_id, "file_number": prof.file_number, "template_cycle": self.template_cycle(entry_id),
+            "n_cycles": int(prof.n_cycles), "times_s": times, "tick_labels": cycle_tick_labels(int(prof.n_cycles), times),
+            "source_text": info.source_text, "sputter_mode": mode, "sputtered": sputtered, "kind_label": prof.sample_kind_label,
             "note": profile_note(info, sputtered),
         }  # fmt: skip
 
     def cycle_calibrations(self, entry_id: str) -> list[CalibrationResult]:
         """The sample's calibration computed on EACH cycle (design section 5: one shift per cycle; neutralisation can drift). A cycle
         whose reference cannot be measured keeps no shift and says why; it is never interpolated."""
-        n = int(self.require_entry(entry_id).n_cycles)
-        return [self.calibration_result(entry_id, c) for c in range(n)]
+        prof = self.profile_file(entry_id)
+        n = int(prof.n_cycles) if prof is not None else 1
+        return [self.calibration_result(entry_id, c, self.cycle_calibration(entry_id, c), scope=SCOPE_PROFILE) for c in range(n)]
 
     def profile_areas(self, entry_id: str) -> dict[str, Any]:
         """Per line in use (survey left out): the area of every cycle (data − the region's background, computed on that cycle,
         integrated over the background range), the areas relative to cycle 0, and the atomic % of every cycle under the rule of
         :func:`atomic_rule` (the same RSFs, pass-energy and Include settings as step ④)."""
         entry = self.require_entry(entry_id)
-        n = int(entry.n_cycles)
+        prof = self.profile_file(entry_id)
+        if prof is None:
+            raise XpsStoreError(f"{entry_id} has no depth profile.")
+        n = int(prof.n_cycles)
         excluded = set(self.excluded_lines(entry_id))
         rsf = {r.line.casefold(): r for r in self.list_sensitivity_factors()}
         lines = []
-        for line, region in chosen_regions(self.sample_regions(entry_id), entry.region_choice).items():
+        for line, region in chosen_regions(self.sample_regions(entry_id, SCOPE_PROFILE), entry.region_choice).items():
             if region.is_survey:
                 continue
             areas: list[float | None] = []
@@ -1091,7 +1236,7 @@ class XpsStore:
         return {
             "template_digest": self.fit_model(entry_id, key).digest(),
             "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
-            "weighting": WEIGHTING,
+            "weighting": WEIGHTING, "template_cycle": self.template_cycle(entry_id),
             "shifts": [round(r.shift_eV, 6) if r.ok else None for r in self.cycle_calibrations(entry_id)],
         }  # fmt: skip
 
@@ -1107,14 +1252,18 @@ class XpsStore:
                 f"{self.region_line(entry_id, key) or key} has no components yet: fit cycle 0 in step ③ first; its components are "
                 "the template for every cycle."
             )
-        n = int(self.require_entry(entry_id).n_cycles)
+        prof = self.profile_file(entry_id)
+        if prof is None or self.scope_of(entry_id, key) != SCOPE_PROFILE:
+            raise XpsStoreError(f"{self.region_line(entry_id, key) or key} is not a region of the depth profile.")
+        n = int(prof.n_cycles)
+        t0 = self.template_cycle(entry_id)
         cycles = []
         for c in range(n):
             try:
                 cycles.append(self.fit_data(entry_id, key, c))
             except XpsStoreError as exc:
                 raise XpsStoreError(f"Cycle {c}: {exc}") from exc
-        results = fit_cycles(cycles, template, self.fit_limits())
+        results = fit_cycles(cycles, template, self.fit_limits(), start=t0)
         fits = dict(self.require_entry(entry_id).sample_settings.get("profile_fits") or {})
         fits[key] = {"context": self._profile_context(entry_id, key), "cycles": [r.to_dict() for r in results], "fitted_at": _now()}
         self.set_sample_setting(entry_id, "profile_fits", fits)
@@ -1134,6 +1283,8 @@ class XpsStore:
             why = "the background changed"
         elif FitLimits.from_dict(old.get("limits")) != FitLimits.from_dict(now["limits"]) or old.get("weighting") != now["weighting"]:
             why = "the fit settings changed"
+        elif old.get("template_cycle", 0) != now["template_cycle"]:
+            why = "the template cycle changed"
         elif old.get("shifts") != now["shifts"]:
             why = "the calibration changed"
         return [c for c in cycles if isinstance(c, dict)], why
@@ -1276,12 +1427,10 @@ class XpsStore:
         return acq
 
     def find_entry(self, batch: str | None, name: str | None) -> XpsAcquisition | None:
-        """The sample entry of SPECTRA with this batch and name (case and spacing ignored), or ``None``. A depth-profile entry is never
-        offered: a profile is a sample entry of its own (Phase 14e)."""
+        """The sample entry with this batch and name (case and spacing ignored), or ``None``. Surface spectra and a depth profile of
+        one position are ONE entry (answer 1 of the 14e review), shown in two views."""
         key = group_key(batch, name)
-        return next(
-            (e for e in self.list_acquisitions() if e.file_type != PHI_DEPTH_PROFILE and group_key(e.batch, e.name) == key), None
-        )
+        return next((e for e in self.list_acquisitions() if group_key(e.batch, e.name) == key), None)
 
     def members(self, entry_id: str) -> list[XpsAcquisition]:
         """Every file of a sample entry: the entry's own file first, then import (id) order."""
@@ -1292,10 +1441,17 @@ class XpsStore:
             ).fetchall()
         return [_row_to_acq(r) for r in rows]
 
-    def sample_regions(self, entry_id: str) -> list[SampleRegion]:
-        """Every region of every file of a sample: the survey(s) first, then file order (``core.xps.samples.order_regions``)."""
+    def sample_regions(self, entry_id: str, scope: str | None = None) -> list[SampleRegion]:
+        """Every region of every file of a sample: the survey(s) first, then file order (``core.xps.samples.order_regions``). With
+        ``scope`` only the surface spectra (``surface``) or only the depth-profile file (``profile``)."""
         out: list[SampleRegion] = []
-        for order, m in enumerate(self.members(entry_id)):
+        members = self.members(entry_id)
+        prof = next((m for m in members if m.file_type == PHI_DEPTH_PROFILE), None)
+        for order, m in enumerate(members):
+            if scope == SCOPE_PROFILE and (prof is None or m.acq_id != prof.acq_id):
+                continue
+            if scope == SCOPE_SURFACE and m.file_type == PHI_DEPTH_PROFILE:
+                continue
             source = m.file_number or m.acq_id
             for r in self.regions(m.acq_id):
                 out.append(
@@ -1316,18 +1472,22 @@ class XpsStore:
         atomic number), ...]}}`` over every file of each entry."""
         with self.catalog.lock:
             files = self._con.execute(
-                "SELECT coalesce(sample_id, acq_id), acq_id, source_filename, json_extract_string(meta_json, '$.header.FileDesc') "
-                "FROM xps_acquisitions ORDER BY acq_id"
+                "SELECT coalesce(sample_id, acq_id), acq_id, source_filename, json_extract_string(meta_json, '$.header.FileDesc'), "
+                "file_type, json_extract_string(meta_json, '$.sputter_mode') FROM xps_acquisitions ORDER BY acq_id"
             ).fetchall()
             regs = self._con.execute(
                 "SELECT coalesce(a.sample_id, a.acq_id), r.name, r.atomic_number FROM xps_regions r "
                 "JOIN xps_acquisitions a USING (acq_id) ORDER BY a.acq_id, r.region_index"
             ).fetchall()
         out: dict[str, dict[str, Any]] = {}
-        for entry, acq_id, filename, desc in files:
+        kinds: dict[str, list[tuple[str, str | None]]] = {}
+        for entry, acq_id, filename, desc, ftype, mode in files:
             d = out.setdefault(entry, {"files": [], "filenames": [], "regions": []})
             d["files"].append(file_number(filename, desc) or acq_id)
             d["filenames"].append(filename or acq_id)
+            kinds.setdefault(entry, []).append((ftype, mode))
+        for entry, ks in kinds.items():
+            out[entry]["kind_label"] = entry_kind_label(ks)
         for entry, name, z in regs:
             out.setdefault(entry, {"files": [], "filenames": [], "regions": []})["regions"].append((name, z))
         return out
@@ -1393,14 +1553,24 @@ class XpsStore:
             raise XpsStoreError(f"Region {region_index} (cycle {cycle_index}) of {acq_id} has no data points.")
         return np.asarray(rows["be_eV"], dtype=float), np.asarray(rows["intensity_cps"], dtype=float)
 
-    def calibration_result(self, acq_id: str, cycle_index: int = 0, cal: Calibration | None = None) -> CalibrationResult:
+    def calibration_result(
+        self, acq_id: str, cycle_index: int = 0, cal: Calibration | None = None, scope: str | None = None
+    ) -> CalibrationResult:
         """The shift of the stored calibration (or of ``cal``) of a sample entry, for one cycle. Regions are named by key; a peak region
-        stored by index (a calibration made before v18) is a region of the entry's own file. For C 1s the copy in use counts."""
+        stored by index (a calibration made before v18) is a region of the entry's own file. For C 1s the copy in use counts.
+
+        ``scope``: the regions the peak is measured in (``None`` = the entry's main scope: its surface spectra, or its profile when it
+        has no spectra). In the profile scope a peak region of a surface file is replaced by the profile's region of the same line."""
         entry = self.require_entry(acq_id)
         use = cal if cal is not None else entry.calibration
         if use.region_key is None and use.region_index is not None:
             use = replace(use, region_key=region_key(entry.acq_id, use.region_index))
-        regs = self.sample_regions(acq_id)
+        scope = scope or self.main_scope(acq_id)
+        regs = self.sample_regions(acq_id, scope)
+        if scope == SCOPE_PROFILE and use.reference in ("internal", "preset") and use.region_key not in {r.key for r in regs}:
+            line = next((r.line for r in self.sample_regions(acq_id) if r.key == use.region_key), use.preset_line)
+            same = next((r.key for r in regs if line and r.line.split(" (")[0] == str(line).split(" (")[0]), None)
+            use = replace(use, region_key=same)
         in_use = {r.key for r in chosen_regions(regs, entry.region_choice).values()}
         ordered = [r for r in regs if r.key in in_use] + [r for r in regs if r.key not in in_use]
         if use.reference == "c1s":

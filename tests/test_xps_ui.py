@@ -241,7 +241,7 @@ def test_the_import_dialog_recognises_xps_by_content_and_shows_values_amber(app:
     text = _texts(card)
     assert "XPS acquisitions (4)" in card.title  # the depth profile is imported too (Phase 14e)
     assert "cannot be read" in text and "035V" in text
-    assert "Depth profile: one sample entry with all its cycles" in text and "Sputter cycles: 0 · 90 s (unverified)" in text
+    assert "Depth profile: all its cycles are stored" in text and "Sputter cycles: 0 · 90 s (unverified)" in text
     dch = items[paths["dch"].name]
     assert dch.pot_input.value == pytest.approx(-0.13) and dch.state_select.value == "discharged" and dch.batch_input.value == "B21"
     assert dch.pot_input.stylesheets and not dch.confirm_chk.value  # amber until confirmed

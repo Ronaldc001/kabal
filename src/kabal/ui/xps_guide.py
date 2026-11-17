@@ -53,13 +53,18 @@ def _plural(n: int, word: str) -> str:
 def step_state(store: XpsStore, entry_id: str, key: str) -> StepState:
     """Done flags and status lines of the four steps for one region of a sample."""
     entry = store.require_entry(entry_id)
-    cal = entry.calibration
-    regions = store.sample_regions(entry_id)
+    in_profile = store.scope_of(entry_id, key) == "profile"
+    cycle = store.template_cycle(entry_id) if in_profile else 0
+    cal = store.cycle_calibration(entry_id, cycle) if in_profile else entry.calibration
+    regions = store.sample_regions(entry_id, store.scope_of(entry_id, key))
     files = len({r.acq_id for r in regions})
-    scope = f"every region of this sample ({_plural(len(regions), 'region')} in {_plural(files, 'file')})"
+    scope = (
+        f"every region of cycle {cycle} of the profile ({_plural(len(regions), 'region')})" if in_profile
+        else f"every region of this sample ({_plural(len(regions), 'region')} in {_plural(files, 'file')})"
+    )  # fmt: skip
     skipped = bool(entry.sample_settings.get("calibration_skipped"))
     if cal.reference != "none":
-        res = store.calibration_result(entry_id)
+        res = store.region_calibration(entry_id, key)
         if res.ok:
             s1 = (True, True, f"✓ Calibrated with {cal.label}: a shift of {res.shift_eV:+.2f} eV moves {scope}.")
             k1 = f"shift {res.shift_eV:+.2f} eV".replace("-", "−")

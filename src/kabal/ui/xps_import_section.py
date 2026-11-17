@@ -4,8 +4,8 @@
 optional experiment link (default: a sample entry under its batch, design section 0 item 4) and the values read from its stage-position
 name (batch, composition, state, potential in the XPS convention ``035V`` = 0.35 V), **amber until the user confirms them**. The
 potential field has a ± button (a name may lack its minus: ``013V`` for −0.13 V) and a discharged sample with a small positive potential
-gets an amber "check sign" hint. A depth profile (``.pro``, Phase 14e) is reviewed the same way and stored with all its cycles as a
-sample entry of its own (never grouped with spectra). Nothing is stored before the dialog's confirm button; ``ingest`` then stores the
+gets an amber "check sign" hint. A depth profile (``.pro``, Phase 14e) is reviewed the same way and stored with all its cycles; it
+joins the surface spectra of the same position (one entry, two views: answer 1 of the 14e review). Nothing is stored before the dialog's confirm button; ``ingest`` then stores the
 acquisitions. Spectra of the same sample (same batch and position name, ``core.xps.samples``) become ONE sample entry: each row says
 which entry or which other file of the import it joins.
 """
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 TARGET_SAMPLE = "sample"
 AMBER_CSS = ":host input, :host select { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
-PROFILE_NOTE = "Depth profile: one sample entry with all its cycles (never grouped with spectra)."
+PROFILE_NOTE = "Depth profile: all its cycles are stored; it joins the surface spectra of the same position."
 CHECK_SIGN_HTML = (
     "<span class='kabal-status-badge kabal-badge-amber kabal-xps-check-sign' title='A discharged sample with a positive potential near 0 V: "
     "the minus may be missing from the name (013V for −0.13 V). Use ± to flip the sign.'>check sign</span>"
@@ -209,8 +209,6 @@ class XpsImportSection:
         batch and name read from the file; the Name / Batch typed in the row before importing decide in the end."""
         if not it.importable:
             return ""
-        if it.is_profile:
-            return PROFILE_NOTE
         store = self._store()
         name = it.parsed.position_name or it.path.stem if it.parsed else ""
         entry = store.find_entry(it.tokens.batch, name) if store is not None else None
@@ -218,7 +216,7 @@ class XpsImportSection:
             n = len(store.members(entry.acq_id)) if store is not None else 1
             return f"Joins the sample entry {entry.name} ({entry.acq_id}, {n} file{'s' if n != 1 else ''} so far)."
         key = self._key(it)
-        first = next((o for o in self.items if o is not it and o.importable and not o.is_profile and self._key(o) == key), None)
+        first = next((o for o in self.items if o is not it and o.importable and self._key(o) == key), None)
         if first is not None and self.items.index(first) < self.items.index(it):
             return f"Same sample as {first.path.name}: imported as one entry."
         return ""
@@ -291,7 +289,8 @@ class XpsImportSection:
         it.sign_btn.on_click(_flip)
         _paint(bool(it.confirm_chk.value))
         profile = (
-            f"<br><span class='kabal-xps-import-profile' style='font-size:12px; color:#475569;'>{self.profile_summary(it.parsed)}</span>"
+            f"<br><span class='kabal-xps-import-profile' style='font-size:12px; color:#475569;'>{self.profile_summary(it.parsed)}"
+            f"<br>{PROFILE_NOTE}</span>"
             if it.is_profile else ""
         )  # fmt: skip
         return pn.Column(
@@ -396,7 +395,6 @@ class XpsImportSection:
                     it.parsed, it.data, name=it.name_input.value, batch=batch, composition=comp,
                     experiment_id=None if target == TARGET_SAMPLE else target, state=state, potential_V=pot,
                     potential_from_filename=bool(flags.get("potential")) and not confirmed, filename_tokens=flags or None,
-                    group=not it.is_profile,  # a depth profile is a sample entry of its own (Phase 14e)
                 )  # fmt: skip
                 imported.append(acq.acq_id)
                 if not acq.is_entry:

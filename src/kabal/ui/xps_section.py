@@ -78,9 +78,14 @@ STEP_HELP = {
 }
 #: steps not built yet: their help line says when they come (all four built since 14d)
 STEP_COMING: dict[str, str] = {}
-#: a depth-profile entry (Phase 14e): the guided steps on cycle 0, or the series
-VIEW_STEPS = "Guided steps (cycle 0)"
+#: a sample with surface spectra and a depth profile is ONE entry with two views (answer 1 of the 14e review)
+VIEW_SURFACE = "Surface spectra"
 VIEW_PROFILE = "Depth profile"
+#: inside the Depth profile view: the guided steps on the template cycle, or the series over every cycle
+PART_STEPS = "Guided steps on the template cycle"
+PART_SERIES = "Series over the cycles"
+#: kept for older imports of the name
+VIEW_STEPS = VIEW_SURFACE
 VIEW_WITH_BG = "Data + background"
 VIEW_SUBTRACTED = "Subtracted"
 
@@ -363,6 +368,16 @@ class XpsSection:
             visible=False, margin=0, styles=dict(POPOVER_STYLES), css_classes=["kabal-xps-cal-popover"],
             stylesheets=[":host { height: auto !important; min-height: 0 !important; }"],
         )  # fmt: skip
+        #: the template cycle of the depth profile (stored with the sample; answer 2 of the 14e review)
+        self.template_select = pn.widgets.Select(
+            name="Template cycle", options={}, width=180, margin=(0, 0, 0, 8), align="center", visible=False,
+            css_classes=["kabal-xps-template-cycle"], stylesheets=[HIDE_FIELD_LABEL_CSS],
+            description="The cycle the guided steps work on (its background and fit are the template of every cycle)",
+        )  # fmt: skip
+        self.template_label = pn.pane.HTML(
+            f"<span style='font-size:12px; color:{MUTED}; margin-left:12px; white-space:nowrap;'>Template</span>", margin=0,
+            align="center", visible=False,
+        )  # fmt: skip
         # ---- the Sample / This region box (variant C): what applies to the whole sample, and to the region shown
         def box_label(text: str) -> pn.pane.HTML:
             return pn.pane.HTML(BOX_LABEL.format(text), width=BOX_LABEL_WIDTH, margin=0, align="center", css_classes=["kabal-xps-box-label"])
@@ -378,7 +393,8 @@ class XpsSection:
             css_classes=["kabal-xps-sample-row"], styles={"align-items": "center", "flex-wrap": "wrap", "overflow": "visible"},
         )  # fmt: skip
         self.region_row = pn.Row(
-            box_label("This region"), self.source_text, self.source_select, self.source_note, self.axis_toggle, margin=0,
+            box_label("This region"), self.source_text, self.source_select, self.source_note, self.template_label,
+            self.template_select, self.axis_toggle, margin=0,
             sizing_mode="stretch_width", css_classes=["kabal-xps-region-row"], styles={"align-items": "center", "flex-wrap": "wrap"},
         )  # fmt: skip
         self.context_box = pn.Column(
@@ -443,9 +459,14 @@ class XpsSection:
         self.quant_step = QuantStep(self)
         # ---- depth profiles (Phase 14e): a view of the whole series, chosen here (shown only for a .pro entry)
         self._is_profile = False
+        self._has_surface = True
         self.view_select = pn.widgets.RadioButtonGroup(
-            name="View", options=[VIEW_STEPS, VIEW_PROFILE], value=VIEW_STEPS, button_type="default", margin=(16, 0, 0, 0),
+            name="View", options=[VIEW_SURFACE, VIEW_PROFILE], value=VIEW_SURFACE, button_type="default", margin=(16, 0, 0, 0),
             stylesheets=[SEGMENTED_CSS], css_classes=["kabal-xps-view"], visible=False,
+        )  # fmt: skip
+        self.part_select = pn.widgets.RadioButtonGroup(
+            name="Profile part", options=[PART_STEPS, PART_SERIES], value=PART_SERIES, button_type="default", margin=(8, 0, 0, 0),
+            stylesheets=[SEGMENTED_CSS], css_classes=["kabal-xps-profile-part"], visible=False,
         )  # fmt: skip
         self.profile_view = ProfileView(self)
         self.step_panel = pn.Column(self.step_calibrate, margin=0, sizing_mode="stretch_width", styles={"overflow": "visible"})
@@ -558,7 +579,8 @@ class XpsSection:
             styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto", "gap": "8px"},
         )  # fmt: skip
         self.card = pn.Column(
-            header, self.header_chips, self.acq_select, self.region_select, self.view_select, self.steps_box, self.step_help_row,
+            header, self.header_chips, self.acq_select, self.view_select, self.region_select, self.part_select, self.steps_box,
+            self.step_help_row,
             self.step_status, self.context_box, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
             self.profile_view.panel,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
@@ -584,6 +606,8 @@ class XpsSection:
         self.bg_view.param.watch(lambda _e: self._safe(self._draw), "value")
         self.axis_toggle.param.watch(lambda _e: self._safe(self._draw), "value")
         self.view_select.param.watch(lambda _e: self._safe(self._apply_view), "value")
+        self.part_select.param.watch(lambda _e: self._safe(self._apply_part), "value")
+        self.template_select.param.watch(lambda e: self._safe(lambda: self._on_template(e)), "value")
         self.cal_chip.on_click(lambda _e: self._toggle_popover())
         self.popover_done.on_click(lambda _e: self._close_popover())
         self.presets_btn.on_click(lambda _e: setattr(self.preset_editor, "visible", not self.preset_editor.visible))
@@ -686,15 +710,22 @@ class XpsSection:
         if store is None or acq is None:
             return
         self.members = store.members(acq.acq_id)
-        self.regions = store.sample_regions(acq.acq_id)
         self._is_profile = store.is_profile(acq.acq_id)
+        self._has_surface = store.has_surface(acq.acq_id)
         self._loading = True
         try:
-            self.view_select.visible = self._is_profile
+            self.view_select.visible = self._is_profile and self._has_surface
             if not self._is_profile:
-                self.view_select.value = VIEW_STEPS
+                self.view_select.value = VIEW_SURFACE
+            elif not self._has_surface:
+                self.view_select.value = VIEW_PROFILE
+            if self._is_profile:
+                info = store.profile_info(acq.acq_id)
+                self.template_select.options = {f"{t}": i for i, t in enumerate(info["tick_labels"])}
+                self.template_select.value = info["template_cycle"]
         finally:
             self._loading = False
+        self.regions = store.sample_regions(acq.acq_id, self.scope)
         self._show_view_parts()
         in_use = self._in_use()
         keys = {r.key for r in self.regions}
@@ -752,6 +783,7 @@ class XpsSection:
         when the line is held by more than one file (or measured twice), plain text otherwise."""
         groups = line_groups(self.regions)
         current = next((r for r in self.regions if r.key == self.current_region), None)
+        self.region_select.value = None  # the pill highlight follows the INDEX of the value: reset it when the options change
         self.region_select.options = list(groups)
         self.region_select.value = current.line if current else None
         copies = groups.get(current.line, []) if current else []
@@ -772,11 +804,8 @@ class XpsSection:
                 f"{html.escape(current.line)}</b> from {html.escape(current.source_text)}</span>"
             )
             self.source_note.object = ""
-        if self._is_profile and self.acquisition is not None:  # the guided steps show cycle 0, the template of the series
-            n = self.acquisition.n_cycles
-            self.source_note.object = str(self.source_note.object or "") + (
-                f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap; margin-left:8px;'>cycle 0 of {n} (the template)</span>"
-            )
+        in_profile = self.scope == "profile"
+        self.template_label.visible = self.template_select.visible = in_profile
 
     def _files_html(self) -> str:
         rows = "".join(
@@ -1148,7 +1177,8 @@ class XpsSection:
         self.confirm_btn.visible = bool(pending)
         check = store.needs_sign_check(acq)
         amber = "<div style='font-size:12px; line-height:1.4; color:#7c4a03;'>{}</div>"
-        bits = [f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(acq.sample_kind_label)} sample</div>"]
+        kind = store.kind_label(acq.acq_id)
+        bits = [f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(kind)} sample</div>"]
         if pending:
             bits.append(amber.format(f"Values from name, unconfirmed: {html.escape(', '.join(sorted(pending)))}. Confirm or change them above."))
         if check:
@@ -1163,7 +1193,7 @@ class XpsSection:
             title = tip or ("Read from the name, not confirmed: Edit info to confirm or change it" if amber else "")
             return f"<span class='kx-chip{amber}{extra}' title='{html.escape(title, quote=True)}'>{html.escape(text)}</span>"
 
-        chips = [chip(acq.sample_kind_label, tip="Surface-only = no sputtering; sputtered = a depth profile")]
+        chips = [chip(kind, tip="Surface-only = no sputtering; sputtered = a depth profile; both = one position measured both ways")]
         if acq.batch:
             chips.append(chip(acq.batch, "batch"))
         if acq.composition:
@@ -1194,9 +1224,9 @@ class XpsSection:
         if region is None:
             self.plot.object = message_figure("Choose a region")
             return
-        result = store.calibration_result(acq.acq_id)
+        result = store.region_calibration(acq.acq_id, region.key)
         self.last_result = result
-        be, y = store.key_data(region.key)
+        be, y = store.key_data(region.key, store.key_cycle(acq.acq_id, region.key))
         calibrated = self.axis_toggle.value == AXIS_CALIBRATED
         shift = result.shift_eV if result.ok else 0.0
         marker = None
@@ -1255,12 +1285,22 @@ class XpsSection:
 
     @property
     def profile_mode(self) -> bool:
-        """The depth-profile view of a ``.pro`` entry is shown (Phase 14e)."""
-        return self._is_profile and self.view_select.value == VIEW_PROFILE
+        """The series over the cycles of the depth profile is shown (Phase 14e)."""
+        return self.scope == "profile" and self.part_select.value == PART_SERIES
+
+    @property
+    def scope(self) -> str:
+        """``profile`` in the Depth profile view (or for a profile-only entry), else ``surface``."""
+        if not self._is_profile:
+            return "surface"
+        if not self._has_surface:
+            return "profile"
+        return "profile" if self.view_select.value == VIEW_PROFILE else "surface"
 
     def _show_view_parts(self) -> None:
         """Guided steps or the series: the region pills and the Sample / This region box stay; the rest is one or the other."""
         profile = self.profile_mode
+        self.part_select.visible = self.scope == "profile"
         for part in (self.steps_box, self.step_help_row, self.step_status, self.step_panel, self.plot_box, self.cal_line):
             part.visible = not profile
         if profile:
@@ -1270,9 +1310,26 @@ class XpsSection:
         self.profile_view.panel.visible = profile
 
     def _apply_view(self) -> None:
+        """Surface spectra / Depth profile: other regions (each view has its own region pills)."""
+        if self._loading:
+            return
+        self.current_region = None
+        self._load_acquisition()
+
+    def _apply_part(self) -> None:
         if self._loading:
             return
         self._show_view_parts()
+        self._draw()
+
+    def _on_template(self, event: Any) -> None:
+        """A new template cycle: stored with the sample; the fits of the profile regions become outdated (they were made on the old
+        cycle) and the plots show the new cycle."""
+        store, acq = self.store, self.acquisition
+        if self._loading or store is None or acq is None or event.new is None:
+            return
+        store.set_template_cycle(acq.acq_id, int(event.new))
+        self._refresh_record()
         self._draw()
 
     def _scope_html(self, cal: Calibration, result: CalibrationResult) -> str:

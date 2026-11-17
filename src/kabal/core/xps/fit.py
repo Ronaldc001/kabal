@@ -506,6 +506,7 @@ def _fit_once(
     out = _quality(
         fitted, free, e, y, res, f"Fitted {len(model.components)} component{'s' if len(model.components) != 1 else ''}{note}.", w
     )
+    out.warnings.extend(close_components(out.model, (limits or FitLimits()).fwhm_min))
     return out
 
 
@@ -580,6 +581,23 @@ def _quality(
             not_significant.append(c.cid)
             warnings.append(f"{c.name}: area below {SIGNIFICANCE_SIGMA:g}σ of itself (not significant).")
     return FitResult(True, message, fitted, sigma, metrics, warnings, not_significant, e, y, area_cov=area_cov)
+
+
+def close_components(model: FitModel, min_separation_eV: float) -> list[str]:
+    """A warning for every pair of components of the region whose centres are closer than ``min_separation_eV`` (the smallest FWHM
+    allowed, 0.5 eV by default): two peaks that close cannot be told apart at this resolution (answer 4 of the 14e review). For
+    doublets the 2p3/2 centres are compared (their partners follow at the same splitting)."""
+    out = []
+    comps = model.components
+    for i, a in enumerate(comps):
+        for b in comps[i + 1 :]:
+            d = abs(a.center - b.center)
+            if d < min_separation_eV:
+                out.append(
+                    f"{a.name} and {b.name} are {d:.2f} eV apart, closer than the smallest FWHM ({min_separation_eV:g} eV): "
+                    "likely over-fitting (remove one, or fix their offset)."
+                )
+    return out
 
 
 def _total_area_cov(fitted: FitModel, free: list[_Free], cov: np.ndarray) -> list[list[float]]:
@@ -950,6 +968,7 @@ __all__ = [
     "FitResult",
     "abbe",
     "bic",
+    "close_components",
     "component_curve",
     "components_table",
     "detect_and_fit",

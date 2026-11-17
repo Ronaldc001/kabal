@@ -118,18 +118,24 @@ def fit_cycles(
     cycles: list[tuple[np.ndarray, np.ndarray, np.ndarray | None]],
     template: FitModel,
     limits: FitLimits | None = None,
+    start: int = 0,
 ) -> list[FitResult]:
-    """Sequential fit of a series (design 7.3, the default first pass): cycle 0 starts from ``template``, every next cycle from the
-    result of the one before (the template again when that one failed). Each cycle is ``(e, y, sigma)``: the as-measured energies,
-    the data minus its background and the counting-noise σ (``None`` = unweighted). The template's fixed values, links and doublet
-    rules hold in every cycle; areas are free, so a component may fade (it is then flagged "not significant", never removed)."""
-    out: list[FitResult] = []
-    start = template
-    for e, y, sigma in cycles:
-        res = fit_region(e, y, start, limits=limits, sigma=sigma)
-        out.append(res)
-        start = res.model if res.ok else template
-    return out
+    """Sequential fit of a series (design 7.3, the default first pass). The template cycle ``start`` is fitted from ``template``;
+    then the later cycles one after the other, each from the result of the one before, and the earlier cycles the same way going
+    back (a failed cycle hands the template on). Each cycle is ``(e, y, sigma)``: the as-measured energies, the data minus its
+    background and the counting-noise σ (``None`` = unweighted). The template's fixed values, links and doublet rules hold in every
+    cycle; areas are free, so a component may fade (it is then flagged "not significant", never removed). Results in cycle order."""
+    n = len(cycles)
+    start = min(max(int(start), 0), max(n - 1, 0))
+    out: list[FitResult | None] = [None] * n
+    for order in (range(start, n), range(start - 1, -1, -1)):
+        prev = out[start].model if (out[start] is not None and out[start].ok) else template
+        for c in order:
+            e, y, sigma = cycles[c]
+            res = fit_region(e, y, prev, limits=limits, sigma=sigma)
+            out[c] = res
+            prev = res.model if res.ok else template
+    return [r for r in out if r is not None]
 
 
 __all__ = [

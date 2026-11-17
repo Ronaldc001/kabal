@@ -1606,7 +1606,8 @@ class CatalogSidebar(param.Parameterized):
         name are unconfirmed. A click shows its card in the Experiment area."""
         is_active = acq.acq_id == self.active_xps_id
         pot = f"{acq.potential_V:+.2f} V" if acq.potential_V is not None else ""
-        sub = " · ".join(b for b in (acq.sample_kind_label, acq.state_label if acq.state else "", pot, acq.acquired_date or "") if b)
+        kind = ((getattr(self, "_xps_summaries", None) or {}).get(acq.acq_id) or {}).get("kind_label") or acq.sample_kind_label
+        sub = " · ".join(b for b in (kind, acq.state_label if acq.state else "", pot, acq.acquired_date or "") if b)
 
         def on_click(_event: Any, aid=acq.acq_id) -> None:
             def _open() -> None:
