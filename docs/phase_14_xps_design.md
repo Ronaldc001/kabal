@@ -1363,12 +1363,12 @@ the series (design 5) and whether an internal S 2p reference should replace C 1s
 
 **Decisions taken unattended.**
 * XPS samples are picked in the XPS controls, not by Library ticks (XPS rows have no Compare tick; adding one would change the
-  Library for every technique).
+  Library for every technique). **Superseded 2026-11-17 (17.22): the Library ticks choose them.**
 * Labels in the legend leave "surface-only" out (line style + note say it) to keep the legend short; the sample list keeps it.
 * The notes and the legend sit **above** the plot (in the top margin): under the plot they collided with the x title in the small
   Compare figure at 1280 px (first screenshots).
 * The panel recipe does not snapshot the fits or calibrations (a panel follows the samples' current settings), unlike the XRD panels'
-  processing snapshot; the subtitle says what is shown. To be reviewed.
+  processing snapshot; the subtitle says what is shown. To be reviewed. **Superseded 2026-11-17 (17.22): a ☆ panel stores a snapshot.**
 * No "Profile overlay" (atomic % vs cycle of several profiles) yet: only two profiles exist and they are of different batches.
 
 **Screenshots at 1280 px** (`test_visual_xps_compare.py`, synthetic samples, read in this session):
@@ -1381,3 +1381,32 @@ the series (design 5) and whether an internal S 2p reference should replace C 1s
 * `xps_compare_1280_shares.png`: bars per sample (Li₂S, PS₄³⁻ typeset), the note "B21_05V_Dch_02: not fitted (step ③ Fit)".
 * `xps_compare_1280_dashboard.png`: the "XPS board" with one panel "XPS chemical states · S 2p · B21_p…", subtitle "shares by
   chemical-state name", the same bars.
+
+### 17.22 Answers to the open questions of the unattended run (2026-11-17), as built
+
+* **☆ panels render as saved.** The PlotSpec of `xps_overlay`, `xps_stack` and `xps_shares` has `analysis.snapshot` (a free object,
+  new field type `json`; no spec version change: a spec without it follows the samples as before). Per sample entry it holds the
+  region `key` and, for the spectra, the calibration `shift` (and `be` / `y`, the background-subtracted data, when the plot shows
+  "subtracted"); for the shares the list `[state name, fraction, 1σ]` and the fit's warning. Only what can change is stored: the
+  raw spectra never change. The Compare view's ☆ takes the snapshot (`XpsCompare.to_spec`); the Dashboard draws from it.
+* **"fit updated since saved · Refresh".** On every render the live values are computed again and compared with the snapshot
+  (`snapshot_changes`, values rounded to 7 significant figures so equality is exact). A difference gives the badge "fit updated since
+  saved" (the tooltip names the samples) and the panel shows a **Refresh** button: it takes the snapshot again from the samples'
+  current calibration / background / fit, saves it with the panel and redraws. Align, normalisation and offsets are settings of the
+  panel and are never part of the snapshot.
+* **Regroup XPS entries (Library).** An amber box under the filters appears while two XPS entries share a batch and name (the import
+  rule, case and spacing ignored; `core/xps/regroup.py`, `XpsStore.regroup_plan` / `regroup_entries`). It is two steps: the button
+  lists exactly what will be merged, then "Yes, merge N". The entry with the lowest id stays; the other entries and their files
+  become files of it. The target keeps its own settings and takes what it lacked (experiment link, state, potential, composition;
+  the absorbed entry's backgrounds, fits, region choices and, when the target has none, its calibration). A group whose values
+  **contradict** each other (two different potentials, ...) is never merged: the box says so. Points and files are untouched;
+  **Detach file** undoes one merge. An old panel that holds an absorbed id shows the entry it joined.
+* **XPS samples in Compare come from the Library ticks.** Every XPS row has the Compare tick (project selection stored with the
+  experiments' and scans'); ticking XPS samples with nothing else ticked opens the XPS overlay, like the XRD cascade. The XPS box
+  names the plotted samples ("2 samples ticked in the Library: ..."); with nothing ticked it falls back to the entries linked to
+  the compared experiments (or their batches) and says so, else it says "No XPS sample ticked". The old sample list is hidden.
+
+**Decisions taken unattended.** The snapshot is per panel, not per project; a panel without one (saved before) keeps following the
+samples and never shows the badge. Refresh takes the whole panel's samples at once (not one sample). The fallback to the experiments'
+linked entries was kept so that comparing an experiment still brings its XPS along. A Compare plot opened from a Dashboard panel
+shows the current fit (the snapshot is a Dashboard property); its next ☆ saves the current one.

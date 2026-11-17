@@ -950,3 +950,12 @@ footer in amber "B22 · ZQ6: retention vs cycle 2 (first full cycle, suggested):
 full cycle 2", then "Active: discharge" and "Current: 1 mA". `retention_ref_1280_analyze.png` — the Analyze view with the Retention box:
 "Each experiment's own reference cycle" ticked, the same amber line, "This experiment's reference cycle [2]", "✓ Confirm".
 `retention_ref_1280_confirmed.png` — after ✓ Confirm the line reads "retention vs cycle 2 (chosen)".
+
+### 22.1 The thresholds are editable (2026-11-17)
+
+The user accepted 50 % (a first cycle below it is "partial") and 110 % (the warning) and asked to make them editable. They are
+**project settings** (`app_meta` keys `retention_partial_pct`, `retention_high_pct`; no schema change; `get_thresholds` /
+`set_thresholds` in `core/analysis/retention_ref.py`; defaults 50 and 110, invalid or out-of-range stored values give the defaults).
+The Retention box (Experiment, Analyze and Compare) has two fields, "Partial cycle below (% of the median capacity)" (1–99) and
+"Warn when retention exceeds (%)" (100–1000); a change is stored and the plot is drawn again, so the suggested cycle and the amber
+warning follow. The warning text quotes the threshold in force.
