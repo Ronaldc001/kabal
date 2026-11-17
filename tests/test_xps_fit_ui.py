@@ -389,7 +389,7 @@ def test_fix_splitting_from_another_fit_records_the_source(app: KabalApp) -> Non
     key = sec.current_region
     srcs = store.splitting_sources(other, key)
     assert srcs and srcs[0]["value"] == pytest.approx(fitted) and "B25_prist_01" in srcs[0]["label"]
-    assert fs.split_row.visible and list(fs.split_from.options)[0] == srcs[0]["label"]
+    assert fs.split_row.visible and next(iter(fs.split_from.options)) == srcs[0]["label"]
     fs.split_from.value = srcs[0]["label"]
     store.save_line_defaults([])  # (the value must not come from the table)
     fs.split_fix.clicks += 1

@@ -22,3 +22,12 @@ chemical-state energy comes from them.
 
 For chemical states, the user's own library (line, name, binding energy, source) and the NIST X-ray Photoelectron Spectroscopy
 Database (SRD 20, <https://srdata.nist.gov/xps/>, DOI 10.18434/T4T88K) are used; no chemical-state energy is built in.
+
+## Auger lines: no table shipped
+
+Asked for on 2026-11-17: label Auger peaks only from a published, citable Auger kinetic-energy table available offline. None could
+be included: XrayDB has no Auger table; the NIST XPS Database (SRD 20) holds Auger energies but as an online service with no
+downloadable file whose licence could be checked; a Mendeley dataset of K-MM transition energies (DOI 10.17632/m36ync4yjs, its
+licence not shown in the search result) covers only K-MM lines of Z ≥ 18, whose K shells Al Kα cannot ionise for these elements;
+the classic compilations (e.g. Chen, Crasemann and Mark 1979) are copyrighted journal tables. So a survey peak above 900 eV binding
+energy that no narrow region explains is labelled "Auger?" with its kinetic energy (1486.6 eV − BE for Al Kα), never with a line.

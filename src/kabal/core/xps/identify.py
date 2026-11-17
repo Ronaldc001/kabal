@@ -44,6 +44,11 @@ MIN_LEVEL_EV = 20.0
 AL_KA_EV = 1486.6
 #: spin-orbit partners closer than this are one label ("2p" for 2p1/2 + 2p3/2) at their mean energy
 MERGE_PARTNERS_EV = 2.0
+#: Auger peaks (answer of 2026-11-17): no published Auger kinetic-energy table with a licence that allows shipping it was found
+#: (XrayDB has none; see data/README.md), so a survey peak above this binding energy that no narrow region explains is labelled
+#: "Auger?" (with Al Kα, KE = 1486.6 − BE < 587 eV there: the O KLL and transition-metal LMM range of the user's surveys)
+AUGER_BE_EV = 900.0
+AUGER_NOTE = "no citable Auger table is shipped, so the line is not named"
 
 
 @dataclass(frozen=True)
@@ -100,15 +105,20 @@ class SurveyPeak:
         if self.region_line:
             return self.region_line
         best = self.candidates[0][0] if self.candidates else None
-        return f"{best.label}?" if best is not None and best.element in self.sample_elements else "?"
+        if best is not None and best.element in self.sample_elements:
+            return f"{best.label}?"
+        return "Auger?" if self.energy_eV > AUGER_BE_EV else "?"
 
     @property
     def hover(self) -> str:
         head = f"{self.energy_eV:.1f} eV · " + (f"in your {self.region_line} region" if self.region_line else "not in a narrow region")
         if self.below_threshold:
             head += " (the survey maximum in that window; below the detection threshold)"
+        if self.energy_eV > AUGER_BE_EV and not self.region_line:
+            head += (f" · above {AUGER_BE_EV:g} eV: probably an Auger peak (kinetic energy {AL_KA_EV - self.energy_eV:.1f} eV with "
+                     f"Al Kα; {AUGER_NOTE})")
         if not self.candidates:
-            return head + " · no tabulated level within reach (an Auger peak?)"
+            return head + ("" if self.energy_eV > AUGER_BE_EV else " · no tabulated level within reach")
         cands = ", ".join(f"{c.label} ({d:+.1f} eV)" for c, d in self.candidates[:4])
         return f"{head} · nearest tabulated levels: {cands}"
 
@@ -191,6 +201,7 @@ def identify_peaks(
 
 __all__ = [
     "AL_KA_EV",
+    "AUGER_BE_EV",
     "MATCH_TOLERANCE_EV",
     "NIST_XPS_LABEL",
     "NIST_XPS_URL",

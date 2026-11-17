@@ -1179,3 +1179,12 @@ Element"). No chemical-state energy is built in.
    model, splitting **5.930 eV** (unweighted 5.947). 151 Ti 2p with it fixed: Weak signal R² 0.710, χ²/dof 1.51, Abbe 0.72; with a
    peak placed at 452.6 eV R² 0.801, χ²/dof 1.07, Abbe 1.04 (no splitting at a bound any more; some 2p1/2 FWHM ratios at 2).
 4. The 4 / 8 eV reach of table candidates and the 0.5 eV suggestion tolerance are approved as they are.
+
+### 17.16 Auger peaks (B), as built
+
+No published Auger kinetic-energy table could be shipped (searched 2026-11-17; details in `src/kabal/core/xps/data/README.md`):
+XrayDB has none; NIST SRD 20 is an online service with no downloadable file whose licence could be checked; the Mendeley K-MM
+dataset (DOI 10.17632/m36ync4yjs) covers only K-MM lines of Z ≥ 18 (K shells that Al Kα cannot ionise here) and shows no licence in
+the search result; classic compilations are copyrighted. So, as asked, a survey peak above **900 eV** binding energy that no
+narrow region explains is labelled **"Auger?"**, its hover giving the kinetic energy (1486.6 eV − BE). On the user's surveys: 120
+975.2, 151 973.6, 155 974.4, 162 972.8, 172 974.4 eV (KE 511.4–513.8 eV), as measured.

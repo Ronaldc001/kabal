@@ -101,3 +101,17 @@ def test_every_measured_line_is_labelled_even_below_the_threshold() -> None:
     cl = [p for p in every if p.region_line == "Cl 2p"]
     assert len(every) == 2 and len(cl) == 1 and cl[0].below_threshold and cl[0].energy_eV == pytest.approx(200.0, abs=0.6)
     assert "below the detection threshold" in cl[0].hover and cl[0].label == "Cl 2p"
+
+
+def test_high_binding_energy_peaks_are_auger_question_marks_without_a_table() -> None:
+    """Answer of 2026-11-17 (B): no citable Auger table can be shipped (data/README.md), so a peak above 900 eV that no region
+    explains is "Auger?" with its kinetic energy for Al Kα, never a named line."""
+    from kabal.core.xps.identify import AUGER_BE_EV
+
+    p = identify_peaks([(974.4, 100.0)], set())[0]
+    assert AUGER_BE_EV == 900.0 and p.label == "Auger?" and "kinetic energy 512.2 eV" in p.hover and "no citable Auger table" in p.hover
+    below = identify_peaks([(850.0, 100.0)], set())[0]
+    assert below.label == "?" and "Auger" not in below.hover
+    inside = identify_peaks([(974.4, 100.0)], set(), regions=[("X 1s", 960.0, 990.0)])[0]
+    assert inside.label == "X 1s"
+    assert "Auger lines: no table shipped" in (DATA_FILE.parent / "README.md").read_text(encoding="utf-8")
