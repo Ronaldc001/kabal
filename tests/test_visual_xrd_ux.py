@@ -201,6 +201,7 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
         "Heatmap vs potential",
         "Difference",
         "Phase evolution",
+        "Peak windows",
     ], views  # B2
     # B3: one row for the experiment: its label above one full-width dropdown, aligned; saved patterns are offered by name
     rows = page.locator(".kabal-xrd-cmp-pattern-row")
