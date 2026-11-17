@@ -18,7 +18,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from kabal.core.analysis.retention_ref import HIGH_RETENTION_PCT, apply_reference, high_retention, suggest_reference
+from kabal.core.analysis.retention_ref import apply_reference, get_thresholds, high_retention, suggest_reference
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,8 @@ class ResolvedReference:
     amber: bool
     reason: str = ""
     high_pct: float | None = None
+    #: the project's high-retention threshold (%) the warning was judged against
+    high_limit: float = 110.0
 
     def text(self) -> str:
         if self.cycle is None:
@@ -51,7 +53,7 @@ class ResolvedReference:
         if self.source == "suggested" and self.reason:
             bits += f": {self.reason}"
         if self.high_pct is not None:
-            bits += f". Retention reaches {self.high_pct:.0f} % (> {HIGH_RETENTION_PCT:.0f} %): check the reference cycle"
+            bits += f". Retention reaches {self.high_pct:.0f} % (> {self.high_limit:.0f} %): check the reference cycle"
         return bits
 
 
@@ -83,6 +85,7 @@ def resolve(
     """The rows with retention against the experiment's reference, and that reference (see the module doc)."""
     amber = False
     reason = ""
+    partial_pct, high_limit = get_thresholds(catalog)
     if forced and int(forced) > 0:
         cycle, source = int(forced), "plot"
     elif panel_map and exp_id in panel_map and _cycle_of(panel_map[exp_id]):
@@ -92,12 +95,12 @@ def resolve(
         if stored is not None:
             cycle, source, amber = int(stored), "stored", not confirmed
         else:
-            sug = suggest_reference(rows, basis)
+            sug = suggest_reference(rows, basis, partial_pct / 100.0)
             cycle = sug.cycle or 1
             source = "suggested" if sug.partial_first else "default"
             amber, reason = sug.partial_first, sug.reason
     out, used = apply_reference(rows, cycle, basis)
-    return out, ResolvedReference(exp_id, name, used, source, amber, reason, high_retention(out))
+    return out, ResolvedReference(exp_id, name, used, source, amber, reason, high_retention(out, high_limit), high_limit)
 
 
 def _cycle_of(v: Any) -> int | None:

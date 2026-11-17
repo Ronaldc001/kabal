@@ -15,6 +15,7 @@ attribute and calls ``on_change(key)``, and the view reacts (render, mirror in i
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -30,7 +31,9 @@ from kabal.ui.section_card import SectionCard, section_card
 #: Label of the "pick cycles" mode (the state value in both views).
 PICK = "Pick..."
 #: five segments in the 300 px side panel (All | First | Last | One | Pick…): tighter padding so none is cut (docs/ui_style.md)
-NARROW_SEGMENTS_CSS = ".bk-btn-group .bk-btn { padding-left: 4px !important; padding-right: 4px !important; font-size: 0.8rem !important; }"
+logger = logging.getLogger(__name__)
+
+NARROW_SEGMENTS_CSS =".bk-btn-group .bk-btn { padding-left: 4px !important; padding-right: 4px !important; font-size: 0.8rem !important; }"
 #: the Experiment view's Rate capability card (Phase 12b; not a dashboard kind yet)
 RATE_SUMMARY_KIND = "rate_summary"
 CYCLE_MODES = ["All", "First", "Last", "One", PICK]  # Phase 12b round 2: one Cycles control (within each step for a rate series)
@@ -365,6 +368,17 @@ class CyclingControls:
             self.exp_ref_note, self.exp_ref_input, pn.Row(self.exp_ref_confirm, self.exp_ref_auto, margin=0),
             margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-ret-exp"],
         )  # fmt: skip
+        # the project's two warning thresholds (user's request 2026-11-17: editable; defaults 50 and 110 %)
+        self.ret_partial_input = pn.widgets.FloatInput(
+            name="Partial cycle below (% of the median capacity)", value=50.0, start=1, end=99, step=5, sizing_mode="stretch_width",
+            margin=(4, 0, 0, 0), css_classes=["kabal-ret-partial"],
+            description="A first cycle with less capacity than this share of the median is treated as partial; the first full cycle is suggested.",
+        )  # fmt: skip
+        self.ret_high_input = pn.widgets.FloatInput(
+            name="Warn when retention exceeds (%)", value=110.0, start=100, end=1000, step=5, sizing_mode="stretch_width",
+            margin=(4, 0, 0, 0), css_classes=["kabal-ret-high"],
+            description="Retention above this value shows the 'check the reference cycle' warning.",
+        )  # fmt: skip
         self.ret_basis_select = pn.widgets.Select(
             name="Retention basis", options=["discharge", "charge"], value=host.retention_basis, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
@@ -376,6 +390,8 @@ class CyclingControls:
             self.ret_own_chk,
             self.ret_ref_input,
             self.exp_ref_box,
+            self.ret_partial_input,
+            self.ret_high_input,
             self.ret_basis_select,
             self.ret_incomplete_chk,
             css="kabal-retention-options",
@@ -511,10 +527,44 @@ class CyclingControls:
             if setter is not None:
                 setter(int(self.exp_ref_input.value or 1) if confirm else None, confirm)
 
+        def on_thresholds(_e: Any) -> None:
+            if self._locked():
+                return
+            catalog = getattr(h, "catalog", None)
+            if catalog is None:
+                return
+            from kabal.core.analysis.retention_ref import set_thresholds
+
+            try:
+                set_thresholds(catalog, float(self.ret_partial_input.value or 50.0), float(self.ret_high_input.value or 110.0))
+            except ValueError as exc:
+                logger.warning("Retention thresholds not stored: %s", exc)
+                notify = getattr(h, "notify_warning", None)
+                if notify is not None:
+                    notify(str(exc))
+                return
+            self._on_change("retention")
+
+        self.ret_partial_input.param.watch(on_thresholds, "value")
+        self.ret_high_input.param.watch(on_thresholds, "value")
         self.ret_own_chk.param.watch(on_own, "value")
         self.exp_ref_confirm.on_click(lambda _e: on_exp_ref(True))
         self.exp_ref_auto.on_click(lambda _e: on_exp_ref(False))
         self.ret_basis_select.param.watch(attr("retention_basis", "retention", str), "value")
+
+    def _sync_thresholds(self) -> None:
+        """Show the project's retention thresholds (50 / 110 % when nothing is stored or there is no project)."""
+        from kabal.core.analysis.retention_ref import get_thresholds
+
+        partial, high = get_thresholds(getattr(self.host, "catalog", None))
+        was, self._syncing = self._syncing, True
+        try:
+            if self.ret_partial_input.value != partial:
+                self.ret_partial_input.value = partial
+            if self.ret_high_input.value != high:
+                self.ret_high_input.value = high
+        finally:
+            self._syncing = was
 
     def sync_reference(self, ref: Any) -> None:
         """Show the experiment's reference (Experiment view): amber note while suggested / unconfirmed, the cycle in the box."""
@@ -605,6 +655,7 @@ class CyclingControls:
         finally:
             self._syncing = False
         self.ret_ref_input.visible = int(h.retention_ref_cycle or 0) != 0
+        self._sync_thresholds()
         self.sync_reference(getattr(h, "retention_ref", None))
         self.sync_cycle_visibility()
         self.sync_peaks_visibility()

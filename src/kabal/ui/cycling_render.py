@@ -640,5 +640,5 @@ def build_cycling_figure(
             is_dashboard=is_dashboard,
         )
 
-    refs_key = tuple((r.exp_id, r.cycle, r.source, r.amber) for r in data.retention_refs)  # a new reference cycle draws again
+    refs_key = tuple((r.exp_id, r.cycle, r.source, r.amber, r.high_pct, r.high_limit) for r in data.retention_refs)  # a new reference cycle draws again
     return figure_cache.cached(cache_kind, (*cache_ctx, display.compare_color, refs_key), _build)

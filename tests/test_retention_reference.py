@@ -164,3 +164,47 @@ def test_compare_and_the_dashboard_use_each_experiments_reference(partial_catalo
     fixed = replace(spec, analysis={**spec.analysis, "reference_cycle": 1})
     res1 = panel_render.render_spec(fixed, partial_catalog)
     assert any("check the reference cycle" in n for n in res1.notes)
+
+
+# ------------------------------------------------------------------------------------------- editable thresholds (2026-11-17)
+
+
+class _MetaCat(_Cat):
+    def __init__(self) -> None:
+        super().__init__()
+        self.meta: dict[str, str] = {}
+
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        return self.meta.get(key, default)
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.meta[key] = value
+
+
+def test_the_thresholds_default_to_50_and_110_and_are_editable() -> None:
+    from kabal.core.analysis.retention_ref import get_thresholds, set_thresholds
+
+    cat = _MetaCat()
+    assert get_thresholds(cat) == (50.0, 110.0) and get_thresholds(None) == (50.0, 110.0)
+    set_thresholds(cat, 2.0, 200.0)
+    assert get_thresholds(cat) == (2.0, 200.0)
+    with pytest.raises(ValueError):
+        set_thresholds(cat, 0.0, 110.0)
+    with pytest.raises(ValueError):
+        set_thresholds(cat, 50.0, 99.0)
+    cat.meta["retention_high_pct"] = "abc"
+    assert get_thresholds(cat) == (2.0, 110.0)  # an invalid stored value gives the default
+
+
+def test_the_thresholds_change_the_suggestion_and_the_warning() -> None:
+    from kabal.core.analysis.retention_ref import set_thresholds
+
+    cat = _MetaCat()
+    assert resolve(cat, "E1", "x", PARTIAL, "discharge")[1].cycle == 2  # 3 % < 50 %
+    set_thresholds(cat, 2.0, 110.0)  # 3 % is no longer partial
+    assert resolve(cat, "E1", "x", PARTIAL, "discharge")[1].cycle == 1
+    set_thresholds(cat, 50.0, 500.0)
+    _r, fixed = resolve(cat, "E1", "x", PARTIAL, "discharge", forced=1)
+    assert fixed.high_limit == 500.0 and fixed.high_pct is not None and "> 500 %" in fixed.text()
+    set_thresholds(cat, 50.0, 1000.0)
+    assert resolve(cat, "E1", "x", PARTIAL, "discharge", forced=1)[1].high_pct is not None  # 3333 % > 1000 %
