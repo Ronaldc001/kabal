@@ -147,6 +147,7 @@ class PanelCard:
         on_expand: Callable[[str], None] | None = None,
         on_compute: Callable[[str], None] | None = None,
         on_export: Callable[[str], None] | None = None,
+        on_refresh_snapshot: Callable[[str], None] | None = None,
     ) -> None:
         self.record = record
         self.columns = columns
@@ -228,8 +229,15 @@ class PanelCard:
         self.footer = pn.pane.HTML(
             "", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-dash-footer"]
         )
+        # an XPS panel draws the fit it was saved with: when the samples' fit changed since, Refresh takes the current one
+        self.refresh_fit_btn = pn.widgets.Button(
+            name="Refresh", button_type="default", visible=False, width=80, height=28, margin=(2, 0, 0, 0),
+            css_classes=["kabal-dash-refresh-fit"],
+            description="Take the samples' current calibration, background and fit for this panel (the panel is then saved with them)",
+        )  # fmt: skip
+        self.refresh_fit_btn.on_click(lambda _e: on_refresh_snapshot(self.record.panel_id) if on_refresh_snapshot else None)
         self.card = pn.Column(
-            header, self.subtitle_pane, self.recipe_pane, self.wrapper, self.compute_btn, self.footer,
+            header, self.subtitle_pane, self.recipe_pane, self.wrapper, self.compute_btn, self.footer, self.refresh_fit_btn,
             sizing_mode="stretch_width", css_classes=["kabal-dash-panel", "kabal-plot-card", f"kabal-dash-kind-{record.kind}"],
             stylesheets=[_CARD_CSS], styles=self._card_styles(), margin=0,
         )  # fmt: skip
@@ -306,6 +314,7 @@ class PanelCard:
             for n in result.notes
         )
         self.footer.object = _badge_html(result.badges) + notes + _footnotes_html(result.footnotes)
+        self.refresh_fit_btn.visible = bool(getattr(result, "snapshot_stale", False))
         self.compute_request = result.compute
         self.compute_btn.visible = result.compute is not None
         if result.compute is not None:
@@ -480,6 +489,7 @@ class DashboardView:
                 self._expand_panel,
                 self._compute_panel,
                 self._export_panel if self.export_hook is not None else None,
+                self._refresh_snapshot,
             )
             for p in panels
         ]
@@ -565,6 +575,27 @@ class DashboardView:
         rec = card.record
         result = panel_render.render_record(rec.spec_json, self.catalog, title=rec.title)
         _safe_execute(lambda: card.show_result(result))
+
+    def _refresh_snapshot(self, panel_id: str) -> None:
+        """Refresh of an XPS panel: its snapshot is taken again from the samples' current fit, saved with the panel, and it is redrawn."""
+        card = self.cards.get(panel_id)
+        if card is None or self.catalog is None or self.store is None or get_busy_controller().is_busy:
+            return
+        from kabal.storage.xps import XpsStore
+        from kabal.ui.xps_compare_render import with_fresh_snapshot
+
+        parsed = ps.parse(card.record.spec_json)
+        if not parsed.ok or parsed.spec is None or parsed.spec.kind not in ps.XPS_KINDS:
+            return
+        try:
+            fresh = with_fresh_snapshot(parsed.spec, XpsStore(self.catalog))
+            card.record = self.store.update_panel(panel_id, spec=fresh)
+        except Exception as exc:
+            logger.exception("Could not refresh the XPS panel %s", panel_id)
+            card.show_note(f"Could not refresh this panel: {exc}", "#b91c1c")
+            return
+        self._render_card(card, self._render_token)
+        self._changed()
 
     # ------------------------------------------------------------------------------------------------ DRT computation
 

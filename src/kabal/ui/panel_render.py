@@ -120,6 +120,8 @@ class RenderResult:
     compute: ComputeRequest | None = (
         None  # set when the panel waits for a computation (never started by opening a dashboard)
     )
+    #: an XPS panel drawn from its saved snapshot while the samples' calibration / background / fit changed since: the panel offers Refresh
+    snapshot_stale: bool = False
 
 
 # --------------------------------------------------------------------------------------------------------------- titles

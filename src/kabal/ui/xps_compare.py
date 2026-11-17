@@ -53,7 +53,9 @@ class XpsCompare:
             css_classes=["kabal-xps-cmp-view"],
         )  # fmt: skip
         self.view.param.watch(self._on_view, "value")
-        self.samples = pn.widgets.MultiChoice(name="XPS samples", options={}, value=[], css_classes=["kabal-xps-cmp-samples"], **w)
+        #: the chosen samples: the entries ticked in the Library (a hidden holder of the ids; the note below names them)
+        self.samples = pn.widgets.MultiChoice(name="XPS samples", options={}, value=[], visible=False, css_classes=["kabal-xps-cmp-samples"], **w)
+        self.samples_note = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-ticked"])
         self.line = pn.widgets.Select(name="Region", options=[], css_classes=["kabal-xps-cmp-line"], **w)
         self.show = pn.widgets.RadioButtonGroup(
             name="Show", options=list(SHOW), value="Data", stylesheets=[SEGMENTED_CSS], css_classes=["kabal-xps-cmp-show"],
@@ -92,9 +94,9 @@ class XpsCompare:
         self.box = pn.Column(
             self.view,
             pn.pane.HTML(HEAD.format("XPS samples and region"), margin=0),
-            pn.pane.HTML(HELP.format("Sample entries are chosen here (they have no experiment); each keeps its own calibration, "
-                                     "background and fit. Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
-            self.samples, self.line, self._spectra_part, self.shares_x, self.grid, self.notes,
+            pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
+                                     "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
+            self.samples_note, self.samples, self.line, self._spectra_part, self.shares_x, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
         for wd in (self.samples, self.line, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
@@ -175,24 +177,38 @@ class XpsCompare:
         entries = xr.ordered_entries(store, [a.acq_id for a in store.list_acquisitions()])
         opts = {xr.sample_label(store, e, store.main_scope(e.acq_id) == "profile") + f" ({e.acq_id})": e.acq_id for e in entries}
         exps = tuple(getattr(self.host, "selected_experiment_ids", []) or [])
-        key = (tuple(opts.values()), exps)
+        ticked = [x for x in (getattr(self.host, "selected_xps_ids", []) or []) if x in opts.values()]
+        key = (tuple(opts.values()), exps, tuple(ticked))
         if key == self._synced_for:
             return
         self._silent = True
         try:
             self.samples.options = opts
-            keep = [v for v in self.samples.value if v in opts.values()]
-            if not keep:
+            keep = list(ticked)
+            if not keep:  # nothing ticked: the entries linked to the compared experiments, else those of their batches
                 linked = [e.acq_id for e in entries if e.experiment_id and e.experiment_id in exps]
                 if not linked and exps and getattr(self.host, "catalog", None) is not None:
                     batches = {(self.host.catalog.get_experiment(x) or {}).get("batch") for x in exps}
                     linked = [e.acq_id for e in entries if e.batch and e.batch in batches]
-                keep = linked or [e.acq_id for e in entries][:4]
+                keep = linked
             self.samples.value = keep
+            self.samples_note.object = self._ticked_note(keep, opts, bool(ticked))
             self._fill_lines()
         finally:
             self._silent = False
         self._synced_for = key
+
+    @staticmethod
+    def _ticked_note(keep: list[str], opts: dict[str, str], from_ticks: bool) -> str:
+        """Which samples are plotted (names), and where they come from."""
+        if not keep:
+            return "<div class='kabal-xps-cmp-ticked-text' style='font-size:12px; color:#92400e;'>No XPS sample ticked: tick some in the Library.</div>"
+        names = {v: k.rsplit(" (", 1)[0] for k, v in opts.items()}
+        src = "ticked in the Library" if from_ticks else "linked to the compared experiments (nothing ticked)"
+        return (
+            f"<div class='kabal-xps-cmp-ticked-text' style='font-size:12px; color:#475569;'>{len(keep)} sample{'s' if len(keep) != 1 else ''} "
+            f"{src}: {html.escape(', '.join(names.get(k, k) for k in keep))}</div>"
+        )
 
     def _fill_lines(self) -> None:
         store = self.store
@@ -263,20 +279,25 @@ class XpsCompare:
         if not self.line.value:
             raise SpecCaptureError("Choose a region first.")
         refs = tuple(ExperimentRef(e.acq_id, e.name) for e in xr.ordered_entries(store, ids))
-        return PlotSpec(kind=self.kind, experiments=refs, analysis=self.analysis(), display=self.display())
+        analysis = self.analysis()
+        analysis["snapshot"] = xr.capture_snapshot(store, self.kind, analysis)  # the panel renders as saved, not as the fits are later
+        return PlotSpec(kind=self.kind, experiments=refs, analysis=analysis, display=self.display())
 
     def apply_spec(self, spec: PlotSpec) -> list[str]:
         """Show an XPS spec: its samples, region and settings (samples that no longer exist are noted)."""
         store = self.store
         notes = []
+        present = [r.id for r in spec.experiments if store is not None and store.get(r.id) is not None]
+        self.host.selected_xps_ids = list(present)  # the plot's samples are the spec's (as if ticked)
         self._synced_for = None
         self.ensure_synced()
         a, d = spec.analysis, spec.display
-        present = [r.id for r in spec.experiments if store is not None and store.get(r.id) is not None]
         notes += [f"XPS sample {r.id} no longer exists" for r in spec.experiments if r.id not in present]
         self._silent = True
         try:
             self.samples.value = present
+            self.host.selected_xps_ids = list(present)
+            self.samples_note.object = self._ticked_note(present, {f"{r.name or r.id} ({r.id})": r.id for r in spec.experiments}, True)
             self._fill_lines()
             if a.get("line") in self.line.options:
                 self.line.value = a["line"]

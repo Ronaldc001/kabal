@@ -65,7 +65,12 @@ def sample_label(store: XpsStore, entry: XpsAcquisition, sputtered: bool, cycle:
 
 def ordered_entries(store: XpsStore, ids: list[str]) -> list[XpsAcquisition]:
     """The sample entries in reaction-path order (pristine, discharge by falling potential, charge by rising potential)."""
-    entries = [e for e in (store.get(i) for i in ids) if e is not None and e.is_entry]
+    entries: list[XpsAcquisition] = []
+    for i in ids:  # a file that was merged into another entry (Regroup) stands for that entry
+        e = store.get(i)
+        e = store.get(e.entry_id) if (e is not None and not e.is_entry) else e
+        if e is not None and e.is_entry and e.acq_id not in {x.acq_id for x in entries}:
+            entries.append(e)
     order = path_order([e.state or "unknown" for e in entries], [1] * len(entries), [e.potential_V for e in entries])
     return [entries[i] for i in order]
 
@@ -93,8 +98,73 @@ def _region_key(store: XpsStore, entry: XpsAcquisition, line: str) -> str | None
     return r.key if r is not None else None
 
 
-def spectra(store: XpsStore, ids: list[str], line: str, show: str = "data") -> tuple[list[SampleSpectrum], list[str]]:
-    """The spectrum of ``line`` of every sample on its calibrated axis (``show`` = ``subtracted``: data − its step ② background)."""
+def _sig(v: float | None) -> float | None:
+    """A value rounded to 7 significant figures (the snapshot compares what it stored with what is computed now)."""
+    return None if v is None or not np.isfinite(v) else float(f"{float(v):.7g}")
+
+
+def capture_snapshot(store: XpsStore, kind: str, analysis: dict[str, Any]) -> dict[str, Any]:
+    """What each chosen sample contributes to the plot NOW, to keep with a ☆ panel so it renders as saved (user's request of 2026-11-17).
+
+    Per sample entry: ``key`` (the region), and for the spectra kinds the calibration ``shift`` (and, when the plot shows
+    ``subtracted``, the background-subtracted ``be`` / ``y``); for the shares the list ``shares`` of ``[state name, fraction, 1σ]``
+    and ``why`` (the fit's warning). The raw spectrum never changes, so it is not stored.
+    """
+    ids = list(analysis.get("samples") or [])
+    line = str(analysis.get("line") or "")
+    out: dict[str, Any] = {}
+    if not ids or not line:
+        return out
+    for e in ordered_entries(store, ids):
+        key = _region_key(store, e, line)
+        if key is None:
+            continue
+        item: dict[str, Any] = {"key": key}
+        if kind == "xps_shares":
+            shares, why = store.region_shares(e.acq_id, key)
+            item["shares"] = [[s.state if s.named else f"{s.state} (no name)", _sig(s.fraction), _sig(s.sigma)] for s in shares]
+            item["why"] = why or ""
+        else:
+            cal = store.region_calibration(e.acq_id, key)
+            item["shift"] = _sig(cal.shift_eV) if cal.ok else 0.0
+            if str(analysis.get("show") or "data") == "subtracted":
+                try:
+                    be, y, _bg = store.subtracted(e.acq_id, key)
+                    item["be"] = [_sig(v) for v in be]
+                    item["y"] = [_sig(v) for v in y]
+                except XpsStoreError as exc:
+                    item["error"] = str(exc)
+        out[e.acq_id] = item
+    return out
+
+
+def with_fresh_snapshot(spec: Any, store: XpsStore) -> Any:
+    """``spec`` with its snapshot taken again from the samples' current calibration / background / fit (the panel's Refresh)."""
+    from dataclasses import replace
+
+    ids = [r.id for r in spec.experiments if store.get(r.id) is not None]
+    analysis = {**spec.analysis, "samples": ids}
+    return replace(spec, analysis={**spec.analysis, "snapshot": capture_snapshot(store, spec.kind, analysis)})
+
+
+def snapshot_changes(store: XpsStore, kind: str, analysis: dict[str, Any], snapshot: dict[str, Any]) -> list[str]:
+    """The names of the samples whose calibration / background / fit differs from the saved ``snapshot`` (empty = it is current)."""
+    if not snapshot:
+        return []
+    live = capture_snapshot(store, kind, {**analysis, "samples": list(snapshot)})
+    names = []
+    for sid, saved in snapshot.items():
+        if live.get(sid) != saved:
+            entry = store.get(sid)
+            names.append(entry.name if entry is not None else sid)
+    return names
+
+
+def spectra(
+    store: XpsStore, ids: list[str], line: str, show: str = "data", snapshot: dict[str, Any] | None = None
+) -> tuple[list[SampleSpectrum], list[str]]:
+    """The spectrum of ``line`` of every sample on its calibrated axis (``show`` = ``subtracted``: data − its step ② background).
+    ``snapshot`` (a ☆ panel): the saved shift / subtracted data of the samples it holds are used instead of the current ones."""
     out: list[SampleSpectrum] = []
     notes: list[str] = []
     for e in ordered_entries(store, ids):
@@ -102,6 +172,7 @@ def spectra(store: XpsStore, ids: list[str], line: str, show: str = "data") -> t
         if key is None:
             notes.append(f"{e.name} has no {line} region.")
             continue
+        saved = (snapshot or {}).get(e.acq_id)
         sputtered = store.main_scope(e.acq_id) == "profile"
         cycle = store.key_cycle(e.acq_id, key)
         cal = store.region_calibration(e.acq_id, key)
@@ -113,7 +184,11 @@ def spectra(store: XpsStore, ids: list[str], line: str, show: str = "data") -> t
         elif used.reference == "none":
             sn.append(f"{e.name}: not calibrated (as measured)")
         try:
-            if show == "subtracted":
+            if saved is not None and "shift" in saved:
+                shift = float(saved["shift"] or 0.0)
+            if saved is not None and show == "subtracted" and saved.get("be") is not None:
+                be, y = np.asarray(saved["be"], dtype=float), np.asarray(saved["y"], dtype=float)
+            elif show == "subtracted":
                 be, y, _bg = store.subtracted(e.acq_id, key)
             else:
                 be, y = store.key_data(key, cycle)
@@ -136,14 +211,16 @@ def reference_warning(items: list[SampleSpectrum]) -> str | None:
     return mixed_references_warning({s.entry.name: s.calibration for s in items}) if len(items) > 1 else None
 
 
-def figure_regions(store: XpsStore, analysis: dict[str, Any], display: dict[str, Any], stacked: bool) -> tuple[go.Figure, list[str]]:
+def figure_regions(
+    store: XpsStore, analysis: dict[str, Any], display: dict[str, Any], stacked: bool, snapshot: dict[str, Any] | None = None
+) -> tuple[go.Figure, list[str]]:
     """Overlay or stack of one region across samples, with the normalisation, the alignment and the reference warning."""
     ids = list(analysis.get("samples") or [])
     line = str(analysis.get("line") or "")
     fig = go.Figure()
     if not ids or not line:
         return _message("Choose the XPS samples and a region."), []
-    items, notes = spectra(store, ids, line, str(analysis.get("show") or "data"))
+    items, notes = spectra(store, ids, line, str(analysis.get("show") or "data"), snapshot)
     if not items:
         return _message(f"None of the chosen samples has {line}."), notes
     align = analysis.get("align") or {}
@@ -197,7 +274,9 @@ def figure_regions(store: XpsStore, analysis: dict[str, Any], display: dict[str,
     return fig, notes
 
 
-def figure_shares(store: XpsStore, analysis: dict[str, Any], display: dict[str, Any]) -> tuple[go.Figure, list[str]]:
+def figure_shares(
+    store: XpsStore, analysis: dict[str, Any], display: dict[str, Any], snapshot: dict[str, Any] | None = None
+) -> tuple[go.Figure, list[str]]:
     """The chemical-state shares of one region across samples, matched by chemical-state NAME (an unnamed component stays its own
     group, "S 2p #2 (no name)"): grouped bars per sample, or shares vs potential."""
     ids = list(analysis.get("samples") or [])
@@ -212,16 +291,21 @@ def figure_shares(store: XpsStore, analysis: dict[str, Any], display: dict[str, 
         if key is None:
             notes.append(f"{e.name} has no {line} region.")
             continue
-        shares, why = store.region_shares(e.acq_id, key)
-        if not shares:
+        saved = (snapshot or {}).get(e.acq_id)
+        if saved is not None and "shares" in saved:  # the fit as saved with the panel
+            pairs = [(str(n), f, sg) for n, f, sg in saved["shares"]]
+            why = saved.get("why") or None
+        else:
+            live, why = store.region_shares(e.acq_id, key)
+            pairs = [(s.state if s.named else f"{s.state} (no name)", s.fraction, s.sigma) for s in live]
+        if not pairs:
             notes.append(f"{e.name}: {why or 'no fit'}")
             continue
         if why:
             notes.append(f"{e.name}: {why}")
         d = {}
-        for s in shares:
-            name = s.state if s.named else f"{s.state} (no name)"
-            d[name] = (s.fraction, s.sigma)
+        for name, fraction, sigma in pairs:
+            d[name] = (fraction, sigma)
             if name not in states:
                 states.append(name)
         sputtered = store.main_scope(e.acq_id) == "profile"
@@ -299,10 +383,13 @@ def _message(text: str) -> go.Figure:
     return fig
 
 
-def build(store: XpsStore, kind: str, analysis: dict[str, Any], display: dict[str, Any]) -> tuple[go.Figure, list[str]]:
+def build(
+    store: XpsStore, kind: str, analysis: dict[str, Any], display: dict[str, Any], snapshot: dict[str, Any] | None = None
+) -> tuple[go.Figure, list[str]]:
+    """The figure of an XPS kind; ``snapshot`` (a ☆ panel) makes it render from what was saved instead of the current fits."""
     if kind == "xps_shares":
-        return figure_shares(store, analysis, display)
-    return figure_regions(store, analysis, display, stacked=kind == "xps_stack")
+        return figure_shares(store, analysis, display, snapshot)
+    return figure_regions(store, analysis, display, stacked=kind == "xps_stack", snapshot=snapshot)
 
 
 def auto_title(spec: Any) -> str:
@@ -334,9 +421,19 @@ def render_xps_spec(spec: Any, catalog: Any, result: Any) -> None:
     if not present:
         result.message = "The XPS samples of this plot no longer exist."
         return
+    snapshot = {sid: v for sid, v in (spec.analysis.get("snapshot") or {}).items() if sid in present}
     analysis = {**spec.analysis, "samples": present}
     try:
-        fig, notes = build(store, spec.kind, analysis, spec.display)
+        fig, notes = build(store, spec.kind, analysis, spec.display, snapshot or None)
+        changed = snapshot_changes(store, spec.kind, analysis, snapshot)
+        if changed:
+            from kabal.core.plotspec import Badge
+
+            result.snapshot_stale = True
+            result.badges.append(
+                Badge("fit_updated", "fit updated since saved", "calibration, background or fit of " + ", ".join(changed)
+                      + " changed since this panel was saved; it shows the saved one. Refresh takes the current values.")
+            )  # fmt: skip
     except Exception as exc:  # a panel never breaks the dashboard: the message says what failed
         logger.exception("XPS panel failed")
         result.message = f"This XPS panel could not be drawn: {exc}"
@@ -354,11 +451,14 @@ __all__ = [
     "auto_subtitle",
     "auto_title",
     "build",
+    "capture_snapshot",
     "figure_regions",
     "figure_shares",
     "line_options",
     "ordered_entries",
     "reference_warning",
     "render_xps_spec",
+    "snapshot_changes",
     "spectra",
+    "with_fresh_snapshot",
 ]

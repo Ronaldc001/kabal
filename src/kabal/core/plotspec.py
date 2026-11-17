@@ -173,7 +173,7 @@ def to_view_enum(table: str, spec_value: str) -> str:
 class Field:
     """One validated field of ``analysis`` / ``display``: type, default and limits."""
 
-    type: str  # bool | int | float | str | enum | pair | strlist | group | scanmap (a dict of groups keyed by scan id)
+    type: str  # bool | int | float | str | enum | pair | strlist | json (a free object) | group | scanmap (a dict of groups keyed by scan id)
     default: Any = None
     choices: tuple[str, ...] | None = None
     lo: float | None = None
@@ -309,7 +309,10 @@ XPS_ALIGN_FIELDS: dict[str, Field] = {
     "target": _f("enum", "first", choices=XPS_ALIGN_TARGETS),
     "target_eV": _f("float", None, nullable=True),
 }
+#: what each XPS sample contributed when the panel was saved (``ui/xps_compare_render.capture_snapshot``); empty = follow the samples
+_XPS_SNAPSHOT = {"snapshot": _f("json", {})}
 _XPS_REGION = {
+    **_XPS_SNAPSHOT,
     "samples": _f("strlist", []),
     "line": _f("str", ""),
     "show": _f("enum", "data", choices=XPS_SHOW),
@@ -331,7 +334,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES)},
     "xps_overlay": dict(_XPS_REGION),
     "xps_stack": dict(_XPS_REGION),
-    "xps_shares": {"samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
+    "xps_shares": {**_XPS_SNAPSHOT, "samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
     "retention": {
         **_RATE,
         # 0 = each experiment's own reference (2026-11-17); ``reference_cycles`` = the cycle used for each experiment when saved
@@ -626,6 +629,8 @@ def _check_value(fd: Field, value: Any, path: str, issues: list[Issue]) -> Any:
     elif fd.type == "strlist":
         ok = isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value)
         out = [str(v) for v in value] if ok else value
+    elif fd.type == "json":
+        ok = isinstance(value, dict)
     if ok and fd.type in ("int", "float"):
         if fd.lo is not None and out < fd.lo:
             ok = False
