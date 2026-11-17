@@ -26,6 +26,7 @@ def build_region_figure(
     background_label: str = "Background",
     subtract: bool = False,
     peak_labels: list[tuple[float, str, str]] | None = None,
+    hover_info: list[str] | None = None,
 ) -> go.Figure:
     """One region. ``background`` (on the stored axis order, NaN outside its range; Phase 14b) is drawn as a dashed line, or, with
     ``subtract``, the data minus the background is drawn instead (inside the range only). ``shift_eV`` is added to the stored axis when ``calibrated``; ``marker_eV`` (on the axis shown) marks the
@@ -37,10 +38,11 @@ def build_region_figure(
     if bg is not None and subtract:
         yy = yy - bg  # NaN outside the background's range: not drawn
     fig = go.Figure()
+    hover = "%{x:.2f} eV<br>%{y:.0f} c/s" + ("<br>%{customdata}" if hover_info is not None else "") + "<extra>" + label + "</extra>"
     fig.add_trace(
         go.Scatter(
             x=x, y=yy, mode="lines", name=label + (" − background" if bg is not None and subtract else ""),
-            line={"color": get_dataset_color(0), "width": 1.5}, hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + label + "</extra>",
+            line={"color": get_dataset_color(0), "width": 1.5}, hovertemplate=hover, customdata=hover_info,
         )
     )  # fmt: skip
     if bg is not None and not subtract and np.isfinite(bg).any():
@@ -106,6 +108,7 @@ def build_fit_figure(
     calibrated: bool = True,
     note: str | None = None,
     stale: bool = False,
+    hover_info: list[str] | None = None,
 ) -> go.Figure:
     """Step ③ Fit: the background-subtracted data (points), each component (filled), the envelope (sum) and, under it, the residuals
     (data − envelope) on the same energy axis. ``e`` = as-measured binding energies of the fit range; ``components`` = ``(name, curve
@@ -119,8 +122,9 @@ def build_fit_figure(
     kw = {"row": 1, "col": 1} if has_fit else {}
     fig.add_trace(
         go.Scatter(
-            x=x, y=yy, mode="markers", name="Data − background", marker={"color": "#334155", "size": 3.5},
-            hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>data − background</extra>",
+            x=x, y=yy, mode="markers", name="Data − background", marker={"color": "#334155", "size": 3.5}, customdata=hover_info,
+            hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s" + ("<br>%{customdata}" if hover_info is not None else "")
+            + "<extra>data − background</extra>",
         ),
         **kw,
     )  # fmt: skip

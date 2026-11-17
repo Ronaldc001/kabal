@@ -1170,7 +1170,7 @@ class XpsSection:
                 labels = [(p.energy_eV, p.label, p.hover) for p in self.survey_peaks]
             self.plot.object = build_region_figure(
                 be, y, f"{region.line} · {acq.name}{src}{pe}", shift, calibrated, marker, note, background, bg_label, subtract,
-                labels,
+                labels, store.hover_info(acq.acq_id, be),  # identification on hover only (answer of 2026-11-17, C)
             )
         self.cal_chip.name = calibration_chip_text(cal, self.regions)
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])

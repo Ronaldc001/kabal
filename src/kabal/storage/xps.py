@@ -41,7 +41,13 @@ from kabal.core.xps.fit import (
     poisson_sigma,
     transfer_names,
 )
-from kabal.core.xps.identify import SurveyPeak, find_survey_peaks, identify_peaks, label_measured_lines
+from kabal.core.xps.identify import (
+    SurveyPeak,
+    find_survey_peaks,
+    hover_candidates,
+    identify_peaks,
+    label_measured_lines,
+)
 from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -1233,6 +1239,16 @@ class XpsStore:
         peaks = [(e + shift_eV, h) for e, h in find_survey_peaks(be, y)]
         found = identify_peaks(peaks, elements, regions=windows)
         return label_measured_lines(found, np.asarray(be, dtype=float) + shift_eV, y, windows, elements)
+
+    def hover_info(self, entry_id: str, be_stored: np.ndarray) -> list[str]:
+        """The identification hover of each point (``core.xps.identify.hover_candidates``): energies compared on the calibrated
+        axis (the stored axis + the sample's calibration shift; as measured when the sample is not calibrated)."""
+        shift = self.fit_axis(entry_id)[0]
+        regs = [r for r in self.sample_regions(entry_id) if not r.is_survey]
+        windows = [(r.line, min(r.start_eV, r.end_eV) + shift, max(r.start_eV, r.end_eV) + shift) for r in regs]
+        elements = {e for r in regs if (e := region_line(r.name, r.atomic_number).element)}
+        library = [(s.name, s.line, float(s.be_eV), s.source) for s in self.list_state_names() if s.be_eV is not None]
+        return hover_candidates(np.asarray(be_stored, dtype=float) + shift, windows, library, elements)
 
     def composition_names(self) -> list[str]:
         """Compositions in use by experiments, XRD scans and XPS acquisitions (for the autocomplete)."""

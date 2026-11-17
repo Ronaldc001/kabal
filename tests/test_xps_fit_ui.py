@@ -404,3 +404,16 @@ def test_fix_splitting_from_another_fit_records_the_source(app: KabalApp) -> Non
     store.reset_line_defaults()
     fs.split_table.clicks += 1
     assert store.fit_model(other, key).components[0].splitting_source is None
+
+
+def test_identification_shows_on_hover_of_region_and_fit_plots(app: KabalApp) -> None:  # noqa: F811
+    _aid, sec, fs = _to_fit(app)
+    fs.detect_btn.clicks += 1
+    data = sec.plot.object.data[0]
+    assert data.name == "Data − background" and "%{customdata}" in data.hovertemplate
+    assert len(data.customdata) == len(data.x) and "in your S 2p region" in data.customdata[0]
+    sec.steps.value = STEPS[0]
+    sec.select_region_label("Survey")
+    trace = sec.plot.object.data[0]
+    assert "%{customdata}" in trace.hovertemplate and len(trace.customdata) == len(trace.x)
+    assert any("element-level candidate (± several eV)" in h for h in trace.customdata)

@@ -115,3 +115,22 @@ def test_high_binding_energy_peaks_are_auger_question_marks_without_a_table() ->
     inside = identify_peaks([(974.4, 100.0)], set(), regions=[("X 1s", 960.0, 990.0)])[0]
     assert inside.label == "X 1s"
     assert "Auger lines: no table shipped" in (DATA_FILE.parent / "README.md").read_text(encoding="utf-8")
+
+
+def test_hover_lists_regions_and_library_then_element_levels_then_auger() -> None:
+    import time
+
+    from kabal.core.xps.identify import hover_candidates
+
+    tab = _table()
+    s = tab[("S", "2p3/2")]
+    lib = [("Li2S-test", "S 2p", s - 2.0, "test value")]
+    texts = hover_candidates(np.array([s - 2.1, s + 30.0, 980.0]), [("S 2p", s - 10, s + 10)], lib, {"S"})
+    first = texts[0].split("<br>")
+    assert first[0] == "in your S 2p region" and first[1].startswith("library: Li2S-test (S 2p,") and "Δ -0.10 eV" in first[1]
+    assert first[2].startswith("element-level candidate (± several eV): S 2p")  # the measured element first
+    assert "library" not in texts[1] and "in your" not in texts[1]
+    assert texts[2].split("<br>")[-1].startswith("Auger? (kinetic energy 506.6 eV")
+    t0 = time.perf_counter()
+    assert len(hover_candidates(np.linspace(0.0, 1100.0, 1376), [], lib, {"S"})) == 1376  # a survey
+    assert time.perf_counter() - t0 < 2.0

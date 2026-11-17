@@ -824,7 +824,7 @@ class FitStep:
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
         env = envelope(self.model, e) if self.model.components else None
         stale = self.stale or (self.result is None and bool(self.model.components))
-        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale)
+        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale, store.hover_info(aid, e))
 
     def _fill_table(self) -> None:
         sigma = (self.result or {}).get("sigma") or {} if not self.stale else {}

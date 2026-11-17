@@ -145,6 +145,55 @@ def find_survey_peaks(be: np.ndarray, y: np.ndarray, min_sigma: float = 5.0, min
     return sorted(pairs, key=lambda p: -p[1])
 
 
+#: library entries named on hover within this distance of the point (eV, calibrated axis; the approved suggestion tolerance)
+HOVER_LIBRARY_EV = 0.5
+#: how many element-level candidates a hover lists
+HOVER_LEVELS = 3
+
+
+def hover_candidates(
+    be_cal: np.ndarray,
+    regions: list[tuple[str, float, float]],
+    library: list[tuple[str, str, float, str]],
+    sample_elements: set[str],
+    photon_eV: float = AL_KA_EV,
+) -> list[str]:
+    """One hover text per point (answer of 2026-11-17, C), on the calibrated axis ``be_cal``, in this order:
+
+    1. the sample's measured narrow regions whose window holds the point, and the user's chemical-state library entries
+       ``(name, line, BE, source)`` within ``HOVER_LIBRARY_EV``;
+    2. core levels of the Elam table within reach (8 eV for a measured element, 4 eV otherwise), marked "element-level candidate
+       (± several eV)", measured elements first, then by distance;
+    3. "Auger?" above ``AUGER_BE_EV`` (no Auger table is shipped).
+    Lines are joined with ``<br>`` (Plotly hover text)."""
+    import html as _html
+
+    e = np.asarray(be_cal, dtype=float)
+    levels = core_levels(photon_eV)
+    lev_e = np.array([lv.energy_eV for lv in levels])
+    measured = np.array([lv.element in sample_elements for lv in levels])
+    reach = np.where(measured, max(MATCH_TOLERANCE_EV, SAMPLE_TOLERANCE_EV), MATCH_TOLERANCE_EV)
+    out = []
+    for x in e:
+        parts = []
+        regs = [line for line, lo, hi in regions if lo <= x <= hi]
+        if regs:
+            parts.append("in your " + ", ".join(dict.fromkeys(regs)) + " region")
+        libs = sorted(((abs(x - be), name, line, be, src) for name, line, be, src in library if abs(x - be) <= HOVER_LIBRARY_EV))
+        for _d, name, line, be, src in libs[:3]:
+            parts.append(f"library: {_html.escape(name)} ({_html.escape(line)}, {be:g} eV, {_html.escape(src)}; Δ {x - be:+.2f} eV)")
+        d = x - lev_e
+        idx = np.nonzero(np.abs(d) <= reach)[0]
+        if idx.size:
+            order = sorted(idx, key=lambda i: (not measured[i], abs(d[i])))[:HOVER_LEVELS]
+            cands = ", ".join(f"{levels[i].label} ({d[i]:+.1f} eV)" for i in order)
+            parts.append(f"element-level candidate (± several eV): {cands}")
+        if x > AUGER_BE_EV:
+            parts.append(f"Auger? (kinetic energy {photon_eV - x:.1f} eV; no Auger table shipped)")
+        out.append("<br>".join(parts) if parts else "no candidate")
+    return out
+
+
 def label_measured_lines(
     found: list[SurveyPeak], be: np.ndarray, y: np.ndarray, regions: list[tuple[str, float, float]], sample_elements: set[str]
 ) -> list[SurveyPeak]:
@@ -211,6 +260,7 @@ __all__ = [
     "SurveyPeak",
     "core_levels",
     "find_survey_peaks",
+    "hover_candidates",
     "identify_peaks",
     "label_measured_lines",
 ]

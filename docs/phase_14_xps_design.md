@@ -1188,3 +1188,15 @@ dataset (DOI 10.17632/m36ync4yjs) covers only K-MM lines of Z ≥ 18 (K shells t
 the search result; classic compilations are copyrighted. So, as asked, a survey peak above **900 eV** binding energy that no
 narrow region explains is labelled **"Auger?"**, its hover giving the kinetic energy (1486.6 eV − BE). On the user's surveys: 120
 975.2, 151 973.6, 155 974.4, 162 972.8, 172 974.4 eV (KE 511.4–513.8 eV), as measured.
+
+### 17.17 Identification on hover (C), as built
+
+Every XPS plot of the card (region plots of steps ①–②, the survey, the fit plot of steps ③–④) carries, **only in the hover** of
+its data points, the candidates at that binding energy (`core/xps/identify.hover_candidates`, `XpsStore.hover_info`), compared on
+the calibrated axis (as measured when the sample is not calibrated), in this order:
+1. "in your S 2p region" for each measured narrow region whose window holds the point; "library: <name> (<line>, <BE> eV,
+   <source>; Δ …)" for chemical-state library entries within 0.5 eV;
+2. "element-level candidate (± several eV): …": up to 3 levels of the Elam table within 8 eV (measured elements, listed first) or
+   4 eV (others);
+3. "Auger? (kinetic energy … eV; no Auger table shipped)" above 900 eV.
+Nothing is drawn on the plots for this (the survey labels of 17.13 / 17.15 stay).
