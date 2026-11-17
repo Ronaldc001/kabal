@@ -304,7 +304,10 @@ RATE_SELECTION_FIELDS: dict[str, Field] = {
     "cycles_per_step": _f("enum", "all", choices=RATE_CYCLES_PER_STEP),  # deprecated (see RATE_CYCLES_PER_STEP)
     "pick": _f("str", ""),  # deprecated, with cycles_per_step
 }
-_RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS)}
+#: "Treat cycle N as cycle 1" as saved with a panel (``core.analysis.cycle_origin``): ``{experiment id: {"cycle": N}}``, only for the
+#: experiments that are renumbered, so a panel keeps its look when the experiment's own setting changes later
+_ORIGINS = {"cycle_origins": _f("scanmap", fields={"cycle": _f("int", 1, lo=1)})}
+_RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS), **_ORIGINS}
 _LEGEND = {"legend_position": _f("enum", "auto", choices=LEGEND_POSITIONS)}
 _KK = {"kk": _f("group", fields=KK_FIELDS)}
 _DRT = {"drt": _f("group", fields=DRT_FIELDS)}
@@ -344,7 +347,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
         "max_peaks": _f("int", 3, lo=0, hi=50),
     },
     "capacity_ce": dict(_RATE),
-    "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES)},
+    "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES), **_ORIGINS},
     "xps_overlay": dict(_XPS_REGION),
     "xps_stack": dict(_XPS_REGION),
     "xps_shares": {**_XPS_SNAPSHOT, "samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
@@ -353,6 +356,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
         # 0 = each experiment's own reference (2026-11-17); ``reference_cycles`` = the cycle used for each experiment when saved
         "reference_cycle": _f("int", 1, lo=0),
         "retention_basis": _f("enum", "discharge", choices=RETENTION_BASES),
+        "skip_partial_first": _f("bool", True),  # skip a partial cycle 1 when choosing each experiment's own reference (2026-11-17)
         "reference_cycles": _f("scanmap", fields={"cycle": _f("int", 1, lo=1)}),
     },
     "nyquist": dict(_KK),

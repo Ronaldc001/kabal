@@ -1853,8 +1853,41 @@ class CatalogManager:
         finally:
             self.con.unregister(view_name)
 
-    def get_timeseries(self, dataset_id: str) -> pd.DataFrame:
-        """Fetch timeseries as canonical DataFrame ordered by row_index."""
+    def get_timeseries(self, dataset_id: str, *, apply_origin: bool = True) -> pd.DataFrame:
+        """Fetch timeseries as canonical DataFrame ordered by row_index. When the dataset belongs to an experiment whose first cycle is
+        set ("Treat cycle N as cycle 1", ``core.analysis.cycle_origin``) the cycles are renumbered and the earlier ones hidden;
+        ``apply_origin=False`` gives the file's own numbering (what the XRD / EIS code needs: every row, in time)."""
+        df = self._get_timeseries_raw(dataset_id)
+        if not apply_origin or df is None or df.empty:
+            return df
+        return self._with_origin(df, self._experiment_of_dataset(dataset_id))
+
+    def _experiment_of_dataset(self, dataset_id: str) -> str | None:
+        """The experiment a dataset (or a ``..._merged`` virtual dataset) belongs to."""
+        row = self.con.execute(
+            "SELECT experiment_id FROM experiments WHERE merged_dataset_id = ? OR experiment_id = ?",
+            [dataset_id, dataset_id.removesuffix("_merged")],
+        ).fetchone()
+        if row:
+            return str(row[0])
+        row = self.con.execute("SELECT experiment_id FROM experiment_members WHERE dataset_id = ? LIMIT 1", [dataset_id]).fetchone()
+        return str(row[0]) if row else None
+
+    def _with_origin(self, df: pd.DataFrame, experiment_id: str | None) -> pd.DataFrame:
+        """``df`` renumbered by the experiment's stored first cycle (unchanged when it is 1)."""
+        if not experiment_id:
+            return df
+        from kabal.core.analysis.cycle_origin import renumber
+
+        try:
+            first = self.rate_settings(experiment_id).first_cycle
+        except Exception:  # an unreadable setting must never hide the data; logged
+            logger.exception("Could not read the first cycle of %s", experiment_id)
+            return df
+        out = renumber(df, first)
+        return df if out is None else out
+
+    def _get_timeseries_raw(self, dataset_id: str) -> pd.DataFrame:
         # 1. Check in-memory cache
         if dataset_id in self._timeseries_cache:
             return self._timeseries_cache[dataset_id].copy()
@@ -1869,10 +1902,10 @@ class CatalogManager:
                 [dataset_id, dataset_id.removesuffix("_merged")],
             ).fetchone()
             if exp_row:
-                return self.get_experiment_timeseries(exp_row[0])
+                return self.get_experiment_timeseries(exp_row[0], apply_origin=False)
             if dataset_id.endswith("_merged"):
                 exp_id = dataset_id.replace("ds_", "").replace("_merged", "")
-                return self.get_experiment_timeseries(exp_id)
+                return self.get_experiment_timeseries(exp_id, apply_origin=False)
 
         # 3. Query DuckDB for core measurement columns
         df = self.con.execute(
@@ -1941,8 +1974,15 @@ class CatalogManager:
         self._timeseries_cache[dataset_id] = df
         return df.copy()
 
-    def get_experiment_timeseries(self, experiment_id: str) -> pd.DataFrame:
-        """Fetch unified cycling timeseries for an experiment, merged on read from canonical members."""
+    def get_experiment_timeseries(self, experiment_id: str, *, apply_origin: bool = True) -> pd.DataFrame:
+        """Fetch unified cycling timeseries for an experiment, merged on read from canonical members (cycles renumbered by the
+        experiment's first cycle unless ``apply_origin`` is False, see :meth:`get_timeseries`)."""
+        df = self._get_experiment_timeseries_raw(experiment_id)
+        if not apply_origin or df is None or df.empty:
+            return df
+        return self._with_origin(df, experiment_id)
+
+    def _get_experiment_timeseries_raw(self, experiment_id: str) -> pd.DataFrame:
         cache_key = f"exp_{experiment_id}"
         if cache_key in self._timeseries_cache:
             return self._timeseries_cache[cache_key].copy()
@@ -1972,7 +2012,7 @@ class CatalogManager:
                 [experiment_id],
             ).fetchall()
             if len(all_canonical) == 1:
-                return self.get_timeseries(all_canonical[0][0])
+                return self._get_timeseries_raw(all_canonical[0][0])
             exp = self.get_experiment(experiment_id)
             if exp:
                 m_id = exp.get("merged_dataset_id")
@@ -1981,11 +2021,11 @@ class CatalogManager:
                         "SELECT 1 FROM timeseries WHERE dataset_id = ? LIMIT 1", [m_id]
                     ).fetchone()
                     if has_rows:
-                        return self.get_timeseries(m_id)
+                        return self._get_timeseries_raw(m_id)
             return pd.DataFrame()
 
         if len(members) == 1:
-            res = self.get_timeseries(members[0][0])
+            res = self._get_timeseries_raw(members[0][0])
             self._timeseries_cache[cache_key] = res
             return res.copy()
 

@@ -213,6 +213,7 @@ class CyclingHost(Protocol):
     ce_range_max: float
     show_incomplete_cycles: bool
     retention_ref_cycle: int
+    retention_skip_partial: bool
     retention_basis: str
     delta_v_mv: float
     smoothing_window_mv: float
@@ -379,6 +380,18 @@ class CyclingControls:
             margin=(4, 0, 0, 0), css_classes=["kabal-ret-high"],
             description="Retention above this value shows the 'check the reference cycle' warning.",
         )  # fmt: skip
+        # the obvious pair (2026-11-17): "Reference cycle [ Auto ▾ ]" and "☐ Skip partial first cycle"; they drive the two older widgets
+        self.ref_cycle_select = pn.widgets.Select(
+            name="Reference cycle", options=self._ref_options(host), value=int(host.retention_ref_cycle or 0), sizing_mode="stretch_width",
+            margin=0, css_classes=["kabal-ref-cycle"],
+            description="The cycle the retention is relative to (100 %). Auto: each experiment's own (a partial first cycle is skipped when 'Skip partial first cycle' is on).",
+        )  # fmt: skip
+        self.skip_partial_chk = pn.widgets.Checkbox(
+            name="Skip partial first cycle", value=bool(getattr(host, "retention_skip_partial", True)), margin=0,
+            css_classes=["kabal-skip-partial"],
+        )  # fmt: skip
+        self.ret_own_chk.visible = False  # replaced by the Reference cycle selector (kept: it holds the Auto state)
+        self.ret_ref_input.visible = False
         self.ret_basis_select = pn.widgets.Select(
             name="Retention basis", options=["discharge", "charge"], value=host.retention_basis, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
@@ -387,6 +400,8 @@ class CyclingControls:
         )
         self.ret_box = section_card(
             "Retention",
+            self.ref_cycle_select,
+            self.skip_partial_chk,
             self.ret_own_chk,
             self.ret_ref_input,
             self.exp_ref_box,
@@ -400,8 +415,12 @@ class CyclingControls:
 
         # section boxes, in order
         # collapsible cards (ui/section_card.py): Cycles is open by default, the others show a one-line summary of their values
+        from kabal.ui.cycle_numbering import CycleNumbering
+
+        self.numbering = CycleNumbering(host)
         self.cycles_section = section_card(
-            "Cycles", self.cycle_mode_btn, self.stepper_box, self.pick_input, css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
+            "Cycles", self.cycle_mode_btn, self.stepper_box, self.pick_input, self.numbering.box, css="kabal-sec-cycles", open=True,
+            summary=self._cycles_summary,
         )  # fmt: skip
         self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
         # Phase 12b: Current (rate steps), shown only when there are two or more steps
@@ -518,8 +537,30 @@ class CyclingControls:
         def on_own(e: Any) -> None:
             if self._locked():
                 return
-            self.ret_ref_input.visible = not e.new
+            self.ret_ref_input.visible = False
             h.retention_ref_cycle = 0 if e.new else max(1, int(self.ret_ref_input.value or 1))
+            self._on_change("retention")
+
+        def on_ref_select(e: Any) -> None:
+            if self._locked():
+                return
+            n = int(e.new or 0)
+            h.retention_ref_cycle = n
+            self._syncing = True
+            try:
+                self.ret_own_chk.value = n == 0
+                if n:
+                    self.ret_ref_input.value = n
+            finally:
+                self._syncing = False
+            self.skip_partial_chk.disabled = n != 0  # a fixed cycle is never skipped
+            self.sync_reference(getattr(h, "retention_ref", None))
+            self._on_change("retention")
+
+        def on_skip_partial(e: Any) -> None:
+            if self._locked():
+                return
+            h.retention_skip_partial = bool(e.new)
             self._on_change("retention")
 
         def on_exp_ref(confirm: bool) -> None:
@@ -548,9 +589,33 @@ class CyclingControls:
         self.ret_partial_input.param.watch(on_thresholds, "value")
         self.ret_high_input.param.watch(on_thresholds, "value")
         self.ret_own_chk.param.watch(on_own, "value")
+        self.ref_cycle_select.param.watch(on_ref_select, "value")
+        self.skip_partial_chk.param.watch(on_skip_partial, "value")
         self.exp_ref_confirm.on_click(lambda _e: on_exp_ref(True))
         self.exp_ref_auto.on_click(lambda _e: on_exp_ref(False))
         self.ret_basis_select.param.watch(attr("retention_basis", "retention", str), "value")
+
+    @staticmethod
+    def _ref_options(host: Any) -> dict[str, int]:
+        """``Auto`` plus cycles 1 … the highest cycle of the plotted experiments (at most 60 entries)."""
+        top = max(1, min(int(getattr(host, "max_available_cycle", 1) or 1), 60))
+        return {"Auto (each experiment)": 0, **{str(c): c for c in range(1, top + 1)}}
+
+    def _sync_ref_select(self) -> None:
+        h = self.host
+        opts = self._ref_options(h)
+        cur = int(h.retention_ref_cycle or 0)
+        if cur and str(cur) not in opts:
+            opts[str(cur)] = cur
+        was, self._syncing = self._syncing, True
+        try:
+            if dict(self.ref_cycle_select.options) != opts:
+                self.ref_cycle_select.options = opts
+            if self.ref_cycle_select.value != cur:
+                self.ref_cycle_select.value = cur
+            self.skip_partial_chk.disabled = cur != 0
+        finally:
+            self._syncing = was
 
     def _sync_thresholds(self) -> None:
         """Show the project's retention thresholds (50 / 110 % when nothing is stored or there is no project)."""
@@ -645,6 +710,7 @@ class CyclingControls:
                 (self.incomplete_chk, h.show_incomplete_cycles),
                 (self.ret_incomplete_chk, h.show_incomplete_cycles),
                 (self.ret_own_chk, int(h.retention_ref_cycle or 0) == 0),
+                (self.skip_partial_chk, bool(getattr(h, "retention_skip_partial", True))),
                 (self.ret_ref_input, max(1, int(h.retention_ref_cycle or 1))),
                 (self.ret_basis_select, h.retention_basis),
             ):
@@ -654,7 +720,9 @@ class CyclingControls:
             self.current.sync_from_host()
         finally:
             self._syncing = False
-        self.ret_ref_input.visible = int(h.retention_ref_cycle or 0) != 0
+        self.ret_ref_input.visible = False
+        self._sync_ref_select()
+        self.numbering.sync()
         self._sync_thresholds()
         self.sync_reference(getattr(h, "retention_ref", None))
         self.sync_cycle_visibility()
@@ -676,6 +744,9 @@ class CyclingControls:
         self.sync_current_visibility()
         self.sync_peaks_visibility()
         self.ranges.sync()
+        self.numbering.box.visible = cycling and self.numbering.box.visible
+        if cycling:
+            self.numbering.sync()
 
     def set_rate_options(self, options: list[tuple[str, ...]], basis: str | None = None) -> None:
         """The steps the Current chips offer ((label, key, tooltip)); the section shows only with two or more."""

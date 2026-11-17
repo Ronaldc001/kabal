@@ -74,6 +74,8 @@ class CyclingInputs:
     retention_basis: str = "discharge"
     #: a dashboard panel's saved reference per experiment: ``((experiment id, cycle), ...)``
     reference_cycles: tuple[tuple[str, int], ...] = ()
+    #: "Skip partial first cycle" (2026-11-17): when on (the default) a partial cycle 1 is skipped by the suggested reference cycle
+    skip_partial_first: bool = True
     #: What to prepare: "profile", "dqdv", "summary" (cycle summary for capacity & CE and retention). A single dashboard
     #: panel asks for the one part it plots; the Compare view prepares all three.
     parts: tuple[str, ...] = ("profile", "dqdv", "summary")
@@ -129,25 +131,75 @@ class CyclingData:
     shown_steps: dict[str, list[RateStep]] = field(default_factory=dict)
     #: the retention reference of each experiment (``ui/retention_reference.ResolvedReference``), in experiment order
     retention_refs: list[Any] = field(default_factory=list)
+    #: "Treat cycle N as cycle 1": ``{experiment display name: N - 1}`` for the renumbered experiments (the tooltips say "File cycle = cycle + k")
+    cycle_shifts: dict[str, int] = field(default_factory=dict)
 
 
-def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.DataFrame | None:
-    """The timeseries of an experiment: its merged dataset, else the first member that has data."""
+FILE_CYCLE_MARK = "File cycle = cycle + "
+
+
+def file_cycle_shift(df: pd.DataFrame | None) -> int:
+    """``N - 1`` of a renumbered frame (``cycle_original`` minus ``cycle``), 0 for the file's own numbering."""
+    if df is None or df.empty or "cycle_original" not in df.columns or CYCLE_COL not in df.columns:
+        return 0
+    m = df[CYCLE_COL] > 0
+    if not m.any():
+        return 0
+    return int((df.loc[m, "cycle_original"] - df.loc[m, CYCLE_COL]).iloc[0])
+
+
+def add_file_cycle_hint(fig: Any, shifts: dict[str, int] | int) -> None:
+    """Add "File cycle = cycle + k" to the hover of the cycle traces of a renumbered experiment (idempotent; the number shown stays the
+    experiment's cycle, the file's number is one addition away). ``shifts`` = ``{experiment display name: k}`` (a trace belongs to the
+    name its hover text or its first customdata carries), or one ``k`` for a figure of a single experiment."""
+    if fig is None or not shifts:
+        return
+    meta = dict(fig.layout.meta) if isinstance(fig.layout.meta, dict) else {}
+    meta["file_cycle_shifts"] = {"": int(shifts)} if isinstance(shifts, int) else {str(k): int(v) for k, v in shifts.items()}
+    fig.layout.meta = meta  # the exports read it: the source CSV says how the cycle numbers map to the file's
+    for tr in fig.data:
+        tmpl = getattr(tr, "hovertemplate", None)
+        if not isinstance(tmpl, str) or "Cycle" not in tmpl or FILE_CYCLE_MARK in tmpl:
+            continue
+        if isinstance(shifts, int):
+            k = shifts
+        else:
+            cd = getattr(tr, "customdata", None)
+            first = str(cd[0][0]) if cd is not None and len(cd) and hasattr(cd[0], "__len__") and not isinstance(cd[0], str) else ""
+            k = next((v for n, v in shifts.items() if f"<b>{n}</b>" in tmpl or n == first), 0)
+        if not k:
+            continue
+        line = f"<br><i>{FILE_CYCLE_MARK}{k}</i>"
+        tr.hovertemplate = tmpl.replace("<extra", line + "<extra", 1) if "<extra" in tmpl else tmpl + line
+
+
+def experiment_timeseries(catalog: CatalogManager | None, exp_id: str, origin: int | None = None) -> pd.DataFrame | None:
+    """The timeseries of an experiment: its merged dataset, else the first member that has data. Cycles are numbered by the
+    experiment's stored first cycle ("Treat cycle N as cycle 1"); ``origin`` (a dashboard panel's own, ``analysis.cycle_origins``)
+    replaces the stored one, applied to the file's own numbering."""
     if not catalog:
         return None
     exp = catalog.get_experiment(exp_id)
     if not exp:
         return None
+    raw = origin is not None
     merged_id = exp.get("merged_dataset_id")
+    df: pd.DataFrame | None = None
     if merged_id:
-        return catalog.get_timeseries(merged_id)
-    for m in catalog.get_experiment_members(exp_id):
-        ds_id = m.get("dataset_id")
-        if ds_id:
-            df = catalog.get_timeseries(ds_id)
-            if df is not None and not df.empty:
-                return df
-    return None
+        df = catalog.get_timeseries(merged_id, apply_origin=not raw)
+    else:
+        for m in catalog.get_experiment_members(exp_id):
+            ds_id = m.get("dataset_id")
+            if ds_id:
+                got = catalog.get_timeseries(ds_id, apply_origin=not raw)
+                if got is not None and not got.empty:
+                    df = got
+                    break
+    if raw and df is not None:
+        from kabal.core.analysis.cycle_origin import renumber
+
+        df = renumber(df, origin)
+    return df
 
 
 #: detected steps per (data SHA, 1C, programmed protocol): detection reads every half-cycle, the views ask for it on every redraw
@@ -385,6 +437,9 @@ def prepare_cycling_data(
             out.bundle_keys.append(("excluded-area", exp_id, exp_name))
             continue
 
+        k_shift = file_cycle_shift(df)
+        if k_shift:
+            out.cycle_shifts[exp_name] = k_shift
         # Phase 12b: the Current selection narrows this experiment's cycles (and its rate blocks) before anything is prepared
         all_steps = rate_steps_for(catalog, exp_id, exp, df)
         out.rate_steps[exp_id] = all_steps
@@ -479,7 +534,8 @@ def prepare_cycling_data(
             from kabal.ui.retention_reference import resolve as resolve_reference
 
             rows, ref = resolve_reference(
-                catalog, exp_id, exp_name, rows, inputs.retention_basis, inputs.reference_cycle, dict(inputs.reference_cycles)
+                catalog, exp_id, exp_name, rows, inputs.retention_basis, inputs.reference_cycle, dict(inputs.reference_cycles),
+                inputs.skip_partial_first,
             )
             out.retention_refs.append(ref)
             out.datasets_summary.append((exp_id, exp_name, rows, blocks))
@@ -641,4 +697,12 @@ def build_cycling_figure(
         )
 
     refs_key = tuple((r.exp_id, r.cycle, r.source, r.amber, r.high_pct, r.high_limit) for r in data.retention_refs)  # a new reference cycle draws again
-    return figure_cache.cached(cache_kind, (*cache_ctx, display.compare_color, refs_key), _build)
+
+    def _build_with_hint() -> go.Figure:
+        fig = _build()
+        add_file_cycle_hint(fig, data.cycle_shifts)
+        return fig
+
+    return figure_cache.cached(
+        cache_kind, (*cache_ctx, display.compare_color, refs_key, tuple(sorted(data.cycle_shifts.items()))), _build_with_hint
+    )

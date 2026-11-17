@@ -416,6 +416,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         max_peaks=ana["max_peaks"],
         reference_cycle=ret["reference_cycle"],
         retention_basis=ret["retention_basis"],
+        skip_partial_first=bool(ret.get("skip_partial_first", True)),
         reference_cycles=tuple((str(k), int(v.get("cycle", 1))) for k, v in (ret.get("reference_cycles") or {}).items()),
         parts=_PARTS_OF_KIND[spec.kind],
         rate_keys=tuple(rate.get("steps") or ()),
@@ -440,6 +441,13 @@ def cycling_display_from_spec(spec: PlotSpec) -> CyclingDisplay:
     )
 
 
+def _origin_of(origins: dict[str, Any], exp_id: str) -> int | None:
+    """The first cycle a panel saved for an experiment (``{"cycle": n}`` or ``n``); ``None`` = the experiment's stored one."""
+    v = origins.get(exp_id)
+    v = v.get("cycle") if isinstance(v, dict) else v
+    return int(v) if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None
+
+
 def _compare_color(spec: PlotSpec) -> str:
     """Compare's colour mode of a cycling spec (``experiment`` unless it says ``current`` / ``experiment_current``; a one-experiment
     profile / dQ/dV coloured by current is the Experiment view's own colouring, not this)."""
@@ -456,7 +464,9 @@ def _render_cycling(
 ) -> None:
     inputs = cycling_inputs_from_spec(spec, catalog, ids)
     display = cycling_display_from_spec(spec)
-    data = prepare_cycling_data(catalog, ids, inputs)
+    origins = spec.analysis.get("cycle_origins") or {}  # "Treat cycle N as cycle 1" as saved with the panel (it keeps its look)
+    get_ts = (lambda eid: experiment_timeseries(catalog, eid, _origin_of(origins, eid))) if origins else None
+    data = prepare_cycling_data(catalog, ids, inputs, get_timeseries=get_ts)
     result.excluded = list(data.excluded_names)
     if data.excluded_names:
         result.notes.append(f"Excluded from {spec.capacity_mode} display: " + ", ".join(data.excluded_names))
@@ -511,7 +521,8 @@ def _render_rate_summary(
         if not exp:
             continue
         name = format_base_experiment_label(exp, eid)
-        df = experiment_timeseries(catalog, eid)
+        _origins = spec.analysis.get("cycle_origins") or {}
+        df = experiment_timeseries(catalog, eid, _origin_of(_origins, eid) if _origins else None)
         if df is None or df.empty:
             result.notes.append(f"{name}: no cycling data")
             continue

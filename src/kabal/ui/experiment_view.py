@@ -559,6 +559,7 @@ class ExperimentView:
         self.show_incomplete_cycles: bool = False
         #: 0 = the experiment's own reference cycle (stored, or the "first full cycle" suggestion; ``ui/retention_reference``)
         self.retention_ref_cycle: int = 0
+        self.retention_skip_partial: bool = True  # "Skip partial first cycle" (2026-11-17)
         self.retention_basis: str = "discharge"
         #: the reference the retention card was drawn against (its footer, and the ✓ Confirm of a suggestion)
         self.retention_ref: Any = None
@@ -2634,6 +2635,19 @@ class ExperimentView:
         if cyc is not None:
             cyc.sync_reference(self.retention_ref)
 
+    def numbering_experiments(self) -> list[tuple[str, str]]:
+        """The experiment whose cycles the "Treat cycle N as cycle 1" row numbers (the one shown)."""
+        from kabal.core.linking import format_base_experiment_label
+
+        eid = self.active_experiment_id
+        exp = self.catalog.get_experiment(eid) if (eid and self.catalog is not None) else None
+        return [(eid, format_base_experiment_label(exp, eid))] if (eid and exp) else []
+
+    def set_first_cycle(self, exp_id: str, cycle: int, confirmed: bool) -> None:
+        """The first cycle of ``exp_id`` was stored (``ui/cycle_numbering``): every plot is drawn again with the new numbering."""
+        logger.info("Cycle numbering of %s changed: first cycle %s", exp_id, cycle)
+        run_busy(lambda: self.refresh(), label="Renumbering cycles…")
+
     def set_experiment_reference(self, cycle: int | None, confirmed: bool) -> None:
         """Store the experiment's retention reference cycle (``None``: forget it, the suggestion applies again) and redraw."""
         from kabal.ui.retention_reference import set_stored_reference
@@ -3878,7 +3892,8 @@ class ExperimentView:
                 from kabal.ui.retention_reference import resolve as resolve_reference
 
                 eff_rows, ret_ref = resolve_reference(
-                    self.catalog, exp_id, dname, eff_rows, self.retention_basis, self.retention_ref_cycle
+                    self.catalog, exp_id, dname, eff_rows, self.retention_basis, self.retention_ref_cycle,
+                    skip_partial=self.retention_skip_partial,
                 )
                 summary_fig, summary_rows = None, []
                 if has_rates:
@@ -3933,6 +3948,7 @@ class ExperimentView:
                         self.ce_range_max,
                         self.show_incomplete_cycles,
                         self.retention_ref_cycle,
+                        self.retention_skip_partial,
                         self.retention_basis,
                         self.rate_retention_mode,
                         rate_settings,
@@ -3944,6 +3960,14 @@ class ExperimentView:
                 fig_eff = None
                 fig_ret = None
                 fig_rate = None
+
+        # "Treat cycle N as cycle 1": the tooltips say how the numbers map to the file's cycles (idempotent on cached figures)
+        from kabal.ui.cycling_render import add_file_cycle_hint, file_cycle_shift
+
+        k_shift = file_cycle_shift(df)
+        if k_shift:
+            for _fig in (fig_p, fig_dq, fig_eff, fig_ret):
+                add_file_cycle_hint(_fig, k_shift)
 
         # Safely assign objects on the event loop
         rate_unit = {"nominal": "mAh", "specific": "mAh/g", "areal": "mAh/cm²"}.get(cap_mode, "mAh")

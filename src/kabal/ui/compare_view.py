@@ -581,6 +581,7 @@ class CompareView:
         self.retention_basis: str = "discharge"
         #: 0 = each experiment's own reference cycle (``ui/retention_reference``); a number = that cycle for every experiment
         self.retention_ref_cycle: int = 0
+        self.retention_skip_partial: bool = True  # "Skip partial first cycle" (2026-11-17)
         self._retention_refs: list[Any] = []
         self.show_grid: bool = False
 
@@ -1431,6 +1432,21 @@ class CompareView:
     def dqdv_peak_prominence(self, value: float) -> None:
         self.peak_prominence = float(value)
 
+    def numbering_experiments(self) -> list[tuple[str, str]]:
+        """The compared experiments, for the "Treat cycle N as cycle 1" rows of the side panel."""
+        out: list[tuple[str, str]] = []
+        for eid in self.selected_experiment_ids:
+            exp = self.catalog.get_experiment(eid) if self.catalog is not None else None
+            if exp:
+                out.append((eid, self._format_experiment_name(exp, eid)))
+        return out
+
+    def set_first_cycle(self, exp_id: str, cycle: int, confirmed: bool) -> None:
+        """The first cycle of ``exp_id`` was stored (``ui/cycle_numbering``): cycle range and every plot follow."""
+        logger.info("Cycle numbering of %s changed: first cycle %s", exp_id, cycle)
+        self._detect_max_available_cycle()
+        run_busy(lambda: self.refresh(), label="Renumbering cycles…")
+
     def _on_shared_change(self, key: str) -> None:
         """A control of the side panel changed (the panel already set the state): redraw."""
         labels = {
@@ -1830,6 +1846,7 @@ class CompareView:
             peak_prominence=self.peak_prominence,
             max_peaks=self.dqdv_max_peaks,
             reference_cycle=self.retention_ref_cycle,
+            skip_partial_first=self.retention_skip_partial,
             retention_basis=self.retention_basis,
             rate_keys=tuple(self.rate_selected_keys),
             rate_match_by=self._rate_basis(),
@@ -1999,7 +2016,7 @@ class CompareView:
         return (
             tuple(self._bundle_keys), ref_el, cycle_lbl, uirevision, self.capacity_mode, self.direction_mode, self.show_grid,
             self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
-            self.retention_ref_cycle, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
+            self.retention_ref_cycle, self.retention_skip_partial, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
             tuple(sorted(experiment_references(self.catalog, self.selected_experiment_ids).items())),
         )  # fmt: skip
 

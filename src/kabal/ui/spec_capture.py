@@ -15,6 +15,7 @@ edited, without changing the project's.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from kabal.core import plotspec as ps
@@ -23,6 +24,8 @@ from kabal.core.plotspec import PlotSpec, to_spec_enum, to_view_enum
 from kabal.storage.catalog import CatalogManager
 from kabal.ui import panel_render
 from kabal.ui import potential_scale as pscale
+
+logger = logging.getLogger(__name__)
 
 #: Cycling kinds <-> the plot-type labels of the Compare One-plot selector.
 ONE_PLOT_LABEL = {"profile": "Profile", "dqdv": "dQ/dV", "capacity_ce": "Capacity & CE", "retention": "Retention"}
@@ -100,6 +103,21 @@ def _defaults_for(kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return ps.default_analysis(kind), ps.default_display(kind)
 
 
+def _origins_map(catalog: Any, ids: list[str]) -> dict[str, dict[str, int]]:
+    """``{experiment id: {"cycle": N}}`` for the experiments whose cycles are renumbered ("Treat cycle N as cycle 1"), so a panel
+    keeps its numbering when the experiment's own setting changes later."""
+    out: dict[str, dict[str, int]] = {}
+    for eid in ids:
+        try:
+            first = catalog.rate_settings(eid).first_cycle if catalog else 1
+        except Exception:  # an unreadable setting never blocks a panel; the cause is logged
+            logger.exception("Could not read the first cycle of %s", eid)
+            continue
+        if first > 1:
+            out[eid] = {"cycle": int(first)}
+    return out
+
+
 def _rate_analysis(view: Any) -> dict[str, Any]:
     """The Current section of a view as the spec's ``analysis.rate`` group (Phase 12b)."""
     return {
@@ -165,10 +183,12 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         ret_refs = getattr(view, "_retention_refs", None) or ([view.retention_ref] if getattr(view, "retention_ref", None) else [])
         analysis.update(
             reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis), reference_cycles=panel_map(ret_refs) if int(view.retention_ref_cycle) == 0 else {},
+            skip_partial_first=bool(getattr(view, "retention_skip_partial", True)),
         )
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
     analysis["rate"] = _rate_analysis(view)
+    analysis["cycle_origins"] = _origins_map(catalog, [eid])
     if kind in ("profile", "dqdv"):
         # the Experiment cards colour one experiment by cycle (colour bar) or, for a rate series, by current (Phase 12b)
         display["color_by"] = "current" if (getattr(view, "rate_color_by", "cycle") == "current" and len(getattr(view, "_rate_steps", [])) >= 2) else "cycle"
@@ -349,6 +369,7 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
         view.show_incomplete_cycles = bool(d.get("show_incomplete_cycles", False))
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
+        view.retention_skip_partial = bool(a.get("skip_partial_first", True))
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
     _apply_rate(view, spec)
     if hasattr(view, "_cycling"):
@@ -425,9 +446,11 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
         ret_refs = getattr(view, "_retention_refs", None) or ([view.retention_ref] if getattr(view, "retention_ref", None) else [])
         analysis.update(
             reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis), reference_cycles=panel_map(ret_refs) if int(view.retention_ref_cycle) == 0 else {},
+            skip_partial_first=bool(getattr(view, "retention_skip_partial", True)),
         )
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
+    analysis["cycle_origins"] = _origins_map(catalog, [r.id for r in refs])
     display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)
     analysis["rate"] = _rate_analysis(view)
     spec = PlotSpec(
@@ -481,6 +504,7 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
         view.show_incomplete_cycles = bool(d.get("show_incomplete_cycles", False))
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
+        view.retention_skip_partial = bool(a.get("skip_partial_first", True))
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
     mode = spec.display.get("color_by")
     if spec.kind in ("profile", "dqdv") and len(spec.experiments) == 1 and mode == "current":

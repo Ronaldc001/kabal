@@ -1866,7 +1866,7 @@ class KabalApp:
             datasets: list[tuple[pd.DataFrame, DatasetMetadata]] = []
             for sid in selected_ids:
                 meta = self.catalog.get_dataset_metadata(sid)
-                df = self.catalog.get_timeseries(sid)
+                df = self.catalog.get_timeseries(sid, apply_origin=False)
                 if meta is not None:
                     datasets.append((df, meta))
 
@@ -2137,7 +2137,7 @@ class KabalApp:
                 return
 
             meta = self.catalog.get_dataset_metadata(dataset_id)
-            df = self.catalog.get_timeseries(dataset_id)
+            df = self.catalog.get_timeseries(dataset_id, apply_origin=False)
             if df.empty:
                 self._data_raw_table_pane.append(
                     pn.pane.Markdown(

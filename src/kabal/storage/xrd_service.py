@@ -260,7 +260,7 @@ class XrdService:
         when = parse_datetime_flexible(scan.acquired_at)
         assert when is not None
         t = (when - start).total_seconds()
-        df = self.catalog.get_experiment_timeseries(scan.experiment_id)
+        df = self.catalog.get_experiment_timeseries(scan.experiment_id, apply_origin=False)
         if df.empty or "time_s" not in df.columns or "voltage_V" not in df.columns:
             return PotentialInfo(None, "none", "the linked experiment has no cycling data")
         ts = df["time_s"].to_numpy(dtype=float)
@@ -298,7 +298,7 @@ class XrdService:
         when = parse_datetime_flexible(scan.acquired_at)
         if start is None or when is None:
             return False
-        df = self.catalog.get_experiment_timeseries(scan.experiment_id)
+        df = self.catalog.get_experiment_timeseries(scan.experiment_id, apply_origin=False)
         if df.empty or "time_s" not in df.columns:
             return False
         t = (when - start).total_seconds()

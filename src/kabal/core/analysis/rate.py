@@ -821,6 +821,10 @@ class RateSettings:
     retention_ref_cycle: int | None = None
     #: the user confirmed it (a stored suggestion stays amber until then)
     retention_ref_confirmed: bool = False
+    #: "Treat cycle N as cycle 1" (2026-11-17, ``core.analysis.cycle_origin``): 1 = the file's own numbering; N > 1 renumbers every
+    #: cycling plot of the experiment and hides the earlier cycles
+    first_cycle: int = 1
+    first_cycle_confirmed: bool = False
 
     @property
     def is_default(self) -> bool:
@@ -838,6 +842,8 @@ class RateSettings:
         }
         if self.retention_ref_cycle is not None:
             d.update(retention_ref_cycle=int(self.retention_ref_cycle), retention_ref_confirmed=bool(self.retention_ref_confirmed))
+        if self.first_cycle > 1:
+            d.update(first_cycle=int(self.first_cycle), first_cycle_confirmed=bool(self.first_cycle_confirmed))
         return json.dumps(d, separators=(",", ":"))
 
     @classmethod
@@ -861,9 +867,12 @@ class RateSettings:
             cycles = tuple(sorted(ok))
         ref = d.get("retention_ref_cycle")
         ref_ok = isinstance(ref, int) and not isinstance(ref, bool) and ref >= 1
+        first = d.get("first_cycle")
+        first_ok = isinstance(first, int) and not isinstance(first, bool) and first > 1
         return cls(
             formation=str(formation), excluded_cycles=cycles, exclude_first_per_step=d.get("exclude_first_per_step") is True,
             retention_ref_cycle=int(ref) if ref_ok else None, retention_ref_confirmed=ref_ok and d.get("retention_ref_confirmed") is True,
+            first_cycle=int(first) if first_ok else 1, first_cycle_confirmed=first_ok and d.get("first_cycle_confirmed") is True,
         )  # fmt: skip
 
 

@@ -202,5 +202,8 @@ def source_csv(fig: go.Figure, layout: str = "wide", *, look: Any = None, spec: 
     head = [f"Kabal {__version__} · source data of '{title or 'plot'}'", "the points as plotted (after the analysis options of the plot)"]
     if spec is not None:
         head.append(f"plot: {spec.kind} · experiments: {', '.join(e.id for e in spec.experiments)}")
+    meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
+    for name, k in (meta.get("file_cycle_shifts") or {}).items():  # "Treat cycle N as cycle 1": the file's cycle number stays recoverable
+        head.append(f"cycle numbering{' of ' + name if name else ''}: file cycle = cycle + {k} (earlier cycles hidden)")
     text = fr.series_csv(source_series(shown), layout, head)
     return ("﻿" + text).encode("utf-8")

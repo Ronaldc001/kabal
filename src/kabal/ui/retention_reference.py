@@ -81,6 +81,7 @@ def set_stored_reference(catalog: Any, exp_id: str, cycle: int | None, confirmed
 
 def resolve(
     catalog: Any, exp_id: str, name: str, rows: list[Any], basis: str, forced: int = 0, panel_map: dict[str, Any] | None = None,
+    skip_partial: bool = True,
 ) -> tuple[list[Any], ResolvedReference]:
     """The rows with retention against the experiment's reference, and that reference (see the module doc)."""
     amber = False
@@ -96,9 +97,13 @@ def resolve(
             cycle, source, amber = int(stored), "stored", not confirmed
         else:
             sug = suggest_reference(rows, basis, partial_pct / 100.0)
-            cycle = sug.cycle or 1
-            source = "suggested" if sug.partial_first else "default"
-            amber, reason = sug.partial_first, sug.reason
+            if sug.partial_first and not skip_partial:  # "Skip partial first cycle" is off: the first cycle with a capacity, as it is
+                cycle = next((int(r.cycle) for r in sorted(rows, key=lambda r: r.cycle) if r.q_discharge_Ah > 0 or r.q_charge_Ah > 0), 1)
+                source = "default"
+            else:
+                cycle = sug.cycle or 1
+                source = "suggested" if sug.partial_first else "default"
+                amber, reason = sug.partial_first, sug.reason
     out, used = apply_reference(rows, cycle, basis)
     return out, ResolvedReference(exp_id, name, used, source, amber, reason, high_retention(out, high_limit), high_limit)
 

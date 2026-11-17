@@ -600,7 +600,7 @@ def profile_curve(
     exp = svc.catalog.get_experiment(experiment_id)
     if exp is None:
         return None, [f"experiment {experiment_id} no longer exists, so there is no voltage profile"]
-    df = svc.catalog.get_experiment_timeseries(experiment_id)
+    df = svc.catalog.get_experiment_timeseries(experiment_id, apply_origin=False)
     if df is None or df.empty:
         return None, [f"experiment {experiment_id} has no cycling data, so there is no voltage profile"]
     traces = prepare_profile_series(df, exp, "nominal", cycle_filter=[int(cycle)], step_types=(direction,))
@@ -939,7 +939,7 @@ def _voltage_profile(svc: XrdService, series: list[Any]) -> tuple[np.ndarray, np
     start = svc.experiment_start(first.experiment_id)  # type: ignore[arg-type]
     if start is None:
         return None
-    df = svc.catalog.get_experiment_timeseries(first.experiment_id)  # type: ignore[arg-type]
+    df = svc.catalog.get_experiment_timeseries(first.experiment_id, apply_origin=False)  # type: ignore[arg-type]
     if df.empty:
         return None
     t0 = parse_datetime_flexible(t0_scan.acquired_at)

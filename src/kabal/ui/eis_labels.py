@@ -65,7 +65,7 @@ def experiment_eis_labels(
     eid = exp_meta.get("experiment_id") or exp_meta.get("id")
     members = exp_meta.get("members") or (catalog.get_experiment_members(eid) if catalog is not None else [])
     if ts_df is None and catalog is not None:
-        ts_df = catalog.get_experiment_timeseries(eid)
+        ts_df = catalog.get_experiment_timeseries(eid, apply_origin=False)
     cycle_end_times = _cycle_end_times(ts_df)
     return derive_eis_spectrum_labels(
         spectra=specs,

@@ -230,7 +230,7 @@ class ImportService:
                 continue
 
             # 5. Full value comparison on candidate
-            ex_df = self.catalog.get_timeseries(ex_id)
+            ex_df = self.catalog.get_timeseries(ex_id, apply_origin=False)
             if ex_df is None or ex_df.empty:
                 continue
 
@@ -359,7 +359,7 @@ class ImportService:
                 continue
 
             # 4. First N points value comparison
-            ex_df = self.catalog.get_timeseries(ex_id)
+            ex_df = self.catalog.get_timeseries(ex_id, apply_origin=False)
             if ex_df is None or ex_df.empty:
                 continue
 
@@ -683,7 +683,7 @@ class ImportService:
                                 d_meta.header_extra = {}
                             d_meta.header_extra["loop_start_rows"] = loop_indices
                             d_meta.header_extra["loop_filename"] = loop_path.name
-                            d_df = self.catalog.get_timeseries(d_id)
+                            d_df = self.catalog.get_timeseries(d_id, apply_origin=False)
                             loop_warns = validate_loop_indexes(d_df, loop_indices)
                             if loop_warns:
                                 d_meta.parser_warnings.extend(loop_warns)
@@ -984,7 +984,7 @@ class ImportService:
         now_iso = datetime.now(UTC).isoformat()
 
         # Capture old timeseries row count
-        old_df = self.catalog.get_timeseries(dataset_id)
+        old_df = self.catalog.get_timeseries(dataset_id, apply_origin=False)
         old_rows = len(old_df)
 
         # Get parent experiment if present

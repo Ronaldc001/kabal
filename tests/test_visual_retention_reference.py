@@ -63,10 +63,45 @@ def test_visual_retention_reference(page: Page, ret_server: str) -> None:
     visual_wait.idle(page)
     page.locator(".kabal-ret-exp:visible").first.wait_for(state="visible", timeout=20000)
     assert "first full cycle, suggested" in _deep_text(page, ".kabal-ret-exp:visible")
-    assert page.locator(".kabal-ret-own:visible input").first.is_checked()
+    # the obvious controls (2026-11-17): "Reference cycle [ Auto ▾ ]" and "Skip partial first cycle" (ticked)
+    assert page.locator(".kabal-ref-cycle:visible select").first.evaluate("e => e.options[e.selectedIndex].text") == "Auto (each experiment)"
+    assert page.locator(".kabal-skip-partial:visible input").first.is_checked()
+    assert not page.locator(".kabal-ret-own:visible").count()  # the older checkbox is replaced by the selector
     page.screenshot(path=str(ARTIFACTS / "retention_ref_1280_analyze.png"))
     page.locator(".kabal-ret-exp-confirm:visible button").first.click()
     visual_wait.idle(page)
     _until(page, lambda: "(chosen)" in _deep_text(page, ".kabal-ret-exp:visible"), tries=100)
     assert "retention vs cycle 2 (chosen)" in _deep_text(page, ".kabal-ret-exp:visible")
     page.screenshot(path=str(ARTIFACTS / "retention_ref_1280_confirmed.png"))
+
+
+def test_visual_cycle_numbering_controls(page: Page, ret_server: str) -> None:
+    """"Treat cycle N as cycle 1" in the Analyze view of the Capacity & CE card: amber suggestion, then the numbering is applied to the
+    plot (x axis from 1) and the tooltip carries the file's cycle. Screenshots ``cycle_numbering_1280_*.png``."""
+    _open_app(page, ret_server, (1280, 1000))
+    page.locator(".kabal-exp-row:has-text('B22')").first.locator("button").first.click()
+    visual_wait.idle(page)
+    card = page.locator(".kabal-plot-card:has-text('Capacity & efficiency')").first
+    card.wait_for(state="visible", timeout=20000)
+    card.locator(".kabal-expand-btn button").first.click()
+    visual_wait.idle(page)
+    page.locator(".kabal-cycle-numbering:visible").first.wait_for(state="visible", timeout=20000)
+    text = _deep_text(page, ".kabal-cycle-numbering:visible")
+    assert "Suggestion: treat cycle 2 as cycle 1" in text, text
+    page.screenshot(path=str(ARTIFACTS / "cycle_numbering_1280_suggestion.png"))
+    page.locator(".kabal-cycle-first-use:visible button").first.click()
+    visual_wait.idle(page)
+    _until(page, lambda: "Not confirmed yet" in _deep_text(page, ".kabal-cycle-numbering:visible"), tries=150)
+    xs = page.locator(".js-plotly-plot").evaluate_all(
+        """els => { const gd = els.find(g => g.offsetParent !== null && g.layout && g.layout.xaxis && g.layout.xaxis.title
+                                            && g.layout.xaxis.title.text === 'Cycle');
+            return gd ? gd.data.filter(t => t.x && t.x.length).flatMap(t => Array.from(t.x)).filter(v => v !== null) : []; }"""
+    )
+    assert xs, "no visible plot with a Cycle axis"
+    assert min(xs) == 1 and max(xs) == 5, (min(xs), max(xs))  # file cycles 2-6 are shown as 1-5
+    page.screenshot(path=str(ARTIFACTS / "cycle_numbering_1280_applied.png"))
+    page.locator(".kabal-cycle-first-confirm:visible button").first.click()
+    visual_wait.idle(page)
+    _until(page, lambda: "Not confirmed yet" not in _deep_text(page, ".kabal-cycle-numbering:visible"), tries=150)
+    assert "Cycle 2 of the file is cycle 1" in _deep_text(page, ".kabal-cycle-numbering:visible")
+    page.screenshot(path=str(ARTIFACTS / "cycle_numbering_1280_confirmed.png"))
