@@ -263,7 +263,7 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
             [70.0, 99.0],
         )
     if kind == "retention":
-        assert spec.analysis == {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 2, "retention_basis": "charge"}
+        assert spec.analysis == {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 2, "retention_basis": "charge", "reference_cycles": {}}
     if kind in ("profile", "dqdv"):
         assert spec.display["color_by"] == "experiment"
     # the plot the Compare view shows (its One plot) and the panel built from the spec plot the same data

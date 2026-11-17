@@ -102,7 +102,7 @@ CYCLING = {
     "profile": ("Voltage profile", "Profile"),
     "dqdv": ("dQ/dV", "dQ/dV"),
     "capacity": ("Capacity & efficiency", "Capacity & CE"),
-    "retention": ("Retention vs cycle 1", "Retention"),
+    "retention": ("Retention", "Retention"),
 }
 
 

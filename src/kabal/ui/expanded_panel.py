@@ -102,6 +102,10 @@ def set_visible(box: Any, show: bool) -> None:
 # --------------------------------------------------------------------------------------------------------------- chrome
 
 
+#: a small (S, 28 px) outline button: the retention reference's ✓ Confirm / Use the suggestion
+_SMALL_BTN = ".bk-btn { height: 28px !important; background: #ffffff !important; border: 1px solid #8a8f98 !important; }"
+
+
 class ExpandedChrome:
     """Close / ☆ row, edit box (Update panel / Cancel), title and dividers of an expanded plot's side panel."""
 
@@ -332,10 +336,35 @@ class CyclingControls:
         )  # fmt: skip
         self.ce_box.visible = False
 
-        # Retention
+        # Retention: each experiment's own reference cycle (default), or one cycle for every experiment of the plot (2026-11-17)
+        self.ret_own_chk = pn.widgets.Checkbox(
+            name="Each experiment's own reference cycle", value=int(host.retention_ref_cycle or 0) == 0, margin=0,
+            css_classes=["kabal-ret-own"],
+        )  # fmt: skip
         self.ret_ref_input = pn.widgets.IntInput(
-            name="Reference cycle", value=host.retention_ref_cycle, start=1, sizing_mode="stretch_width", margin=0
-        )
+            name="Reference cycle (every experiment)", value=max(1, int(host.retention_ref_cycle or 1)), start=1,
+            sizing_mode="stretch_width", margin=0, visible=int(host.retention_ref_cycle or 0) != 0, css_classes=["kabal-ret-fixed"],
+        )  # fmt: skip
+        # the Experiment view only: this experiment's stored reference, ✓ Confirm of a suggestion, back to the suggestion
+        self.exp_ref_note = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-ret-exp-note"])
+        self.exp_ref_input = pn.widgets.IntInput(
+            name="This experiment's reference cycle", value=1, start=1, sizing_mode="stretch_width", margin=(4, 0, 0, 0),
+            css_classes=["kabal-ret-exp-cycle"],
+        )  # fmt: skip
+        self.exp_ref_confirm = pn.widgets.Button(
+            name="✓ Confirm", margin=(4, 8, 0, 0), css_classes=["kabal-ret-exp-confirm"],
+            stylesheets=[_SMALL_BTN + ".bk-btn { color: #7c4a03 !important; font-weight: 600 !important; }"],
+            description="Store this cycle as the experiment's reference (confirmed)",
+        )  # fmt: skip
+        self.exp_ref_auto = pn.widgets.Button(
+            name="Use the suggestion", margin=(4, 0, 0, 0), css_classes=["kabal-ret-exp-auto"],
+            stylesheets=[_SMALL_BTN + ".bk-btn { color: #1f3a5f !important; }"],
+            description="Forget the stored cycle: the first full cycle is suggested again",
+        )  # fmt: skip
+        self.exp_ref_box = pn.Column(
+            self.exp_ref_note, self.exp_ref_input, pn.Row(self.exp_ref_confirm, self.exp_ref_auto, margin=0),
+            margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-ret-exp"],
+        )  # fmt: skip
         self.ret_basis_select = pn.widgets.Select(
             name="Retention basis", options=["discharge", "charge"], value=host.retention_basis, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
@@ -344,7 +373,9 @@ class CyclingControls:
         )
         self.ret_box = section_card(
             "Retention",
+            self.ret_own_chk,
             self.ret_ref_input,
+            self.exp_ref_box,
             self.ret_basis_select,
             self.ret_incomplete_chk,
             css="kabal-retention-options",
@@ -467,7 +498,41 @@ class CyclingControls:
         self.incomplete_chk.param.watch(on_incomplete, "value")
         self.ret_incomplete_chk.param.watch(on_incomplete, "value")
         self.ret_ref_input.param.watch(attr("retention_ref_cycle", "retention", int, 1), "value")
+
+        def on_own(e: Any) -> None:
+            if self._locked():
+                return
+            self.ret_ref_input.visible = not e.new
+            h.retention_ref_cycle = 0 if e.new else max(1, int(self.ret_ref_input.value or 1))
+            self._on_change("retention")
+
+        def on_exp_ref(confirm: bool) -> None:
+            setter = getattr(h, "set_experiment_reference", None)
+            if setter is not None:
+                setter(int(self.exp_ref_input.value or 1) if confirm else None, confirm)
+
+        self.ret_own_chk.param.watch(on_own, "value")
+        self.exp_ref_confirm.on_click(lambda _e: on_exp_ref(True))
+        self.exp_ref_auto.on_click(lambda _e: on_exp_ref(False))
         self.ret_basis_select.param.watch(attr("retention_basis", "retention", str), "value")
+
+    def sync_reference(self, ref: Any) -> None:
+        """Show the experiment's reference (Experiment view): amber note while suggested / unconfirmed, the cycle in the box."""
+        has = ref is not None and getattr(self.host, "set_experiment_reference", None) is not None
+        self.exp_ref_box.visible = has and int(self.host.retention_ref_cycle or 0) == 0
+        if not has:
+            return
+        from kabal.ui.retention_reference import notes_html
+
+        self.exp_ref_note.object = notes_html([ref])
+        was, self._syncing = self._syncing, True
+        try:
+            if ref.cycle is not None:
+                self.exp_ref_input.value = int(ref.cycle)
+        finally:
+            self._syncing = was
+        self.exp_ref_confirm.visible = ref.amber or ref.source != "stored"
+        self.exp_ref_auto.visible = ref.source == "stored"
 
     # ---- state -> widgets
 
@@ -529,7 +594,8 @@ class CyclingControls:
                 (self.ce_max_input, h.ce_range_max),
                 (self.incomplete_chk, h.show_incomplete_cycles),
                 (self.ret_incomplete_chk, h.show_incomplete_cycles),
-                (self.ret_ref_input, h.retention_ref_cycle),
+                (self.ret_own_chk, int(h.retention_ref_cycle or 0) == 0),
+                (self.ret_ref_input, max(1, int(h.retention_ref_cycle or 1))),
                 (self.ret_basis_select, h.retention_basis),
             ):
                 if widget.value != value:
@@ -538,6 +604,8 @@ class CyclingControls:
             self.current.sync_from_host()
         finally:
             self._syncing = False
+        self.ret_ref_input.visible = int(h.retention_ref_cycle or 0) != 0
+        self.sync_reference(getattr(h, "retention_ref", None))
         self.sync_cycle_visibility()
         self.sync_peaks_visibility()
         self.refresh_cycle_label()

@@ -389,7 +389,7 @@ _CARD_TITLES = {
     "profiles": "Voltage profile",
     "dqdv": "dQ/dV",
     "efficiency": "Capacity & efficiency",
-    "retention": "Retention vs cycle 1",
+    "retention": "Retention",  # the reference cycle of the experiment is named in the footer (2026-11-17)
     "rate": "Rate capability",
 }
 
@@ -557,8 +557,11 @@ class ExperimentView:
         self.ce_range_min: float = 80.0
         self.ce_range_max: float = 102.0
         self.show_incomplete_cycles: bool = False
-        self.retention_ref_cycle: int = 1
+        #: 0 = the experiment's own reference cycle (stored, or the "first full cycle" suggestion; ``ui/retention_reference``)
+        self.retention_ref_cycle: int = 0
         self.retention_basis: str = "discharge"
+        #: the reference the retention card was drawn against (its footer, and the ✓ Confirm of a suggestion)
+        self.retention_ref: Any = None
         # the project's dQ/dV settings (one value per project, shared with Compare and the Properties panel)
         self.delta_v_mv: float = DEFAULT_DELTA_V_MV
         self.smoothing_window_mv: float = DEFAULT_SMOOTHING_WINDOW_MV
@@ -712,7 +715,7 @@ class ExperimentView:
             loading_pane=self._efficiency_loading,
         )
         retention_card = self._build_plot_card(
-            title="Retention vs cycle 1",
+            title="Retention",
             plot_key="retention",
             plot_pane=self._retention_pane,
             missing_mass_pane=self._retention_missing_mass,
@@ -2625,6 +2628,23 @@ class ExperimentView:
         finally:
             self._updating_view_controls = before
 
+    def _sync_reference_controls(self) -> None:
+        """The Retention box of the expanded panel shows this experiment's reference (amber while suggested / unconfirmed)."""
+        cyc = getattr(self, "_cycling", None)
+        if cyc is not None:
+            cyc.sync_reference(self.retention_ref)
+
+    def set_experiment_reference(self, cycle: int | None, confirmed: bool) -> None:
+        """Store the experiment's retention reference cycle (``None``: forget it, the suggestion applies again) and redraw."""
+        from kabal.ui.retention_reference import set_stored_reference
+
+        eid = self.active_experiment_id
+        if not eid or self.catalog is None:
+            return
+        set_stored_reference(self.catalog, eid, cycle, confirmed)
+        logger.info("Retention reference of %s: %s (%s)", eid, cycle or "suggestion", "confirmed" if confirmed else "cleared")
+        self._on_expanded_change("retention")
+
     def _on_expanded_change(self, key: str) -> None:
         """A control of the expanded side panel changed (the panel already set the state): mirror it in the cards, redraw."""
         if key == "cycle_mode":
@@ -3603,11 +3623,19 @@ class ExperimentView:
             "profiles": f"Active: {cycles} · {direction} · {units}",
             "dqdv": f"Active: ΔV {self.delta_v_mv:g} mV · SG {self.smoothing_window_mv:g}/{self.savgol_order} · peaks {'on' if self.show_dqdv_peaks else 'off'}",
             "efficiency": f"Active: {units} · {direction} · CE {'on' if self.show_ce else 'off'}",
-            "retention": f"Active: reference cycle {self.retention_ref_cycle} · {self.retention_basis}",
+            "retention": f"Active: {self.retention_basis}",
         }
         for key, line in self._card_active_lines.items():
             if key in texts:
                 line.object = f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(texts[key])}</div>"
+        ref = self.retention_ref
+        if "retention" in self._card_active_lines and ref is not None:
+            from kabal.ui.retention_reference import notes_html
+
+            self._card_active_lines["retention"].object = notes_html([ref]) + (
+                f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(texts['retention'])}</div>"
+            )
+        self._sync_reference_controls()
         note = (
             f"<div class='kabal-current-note' style='font-size:12px; color:#5b5e64;'>{html.escape(self._current_note_text)}</div>"
             if self._current_note_text
@@ -3822,6 +3850,7 @@ class ExperimentView:
             eff_req_mode, dataset_tuples, reference_mass_g=active_ref_mass
         )
         fig_eff = None
+        self.retention_ref = None
         fig_ret = None
         fig_rate = None
         rate_rows: list[Any] = []
@@ -3845,6 +3874,12 @@ class ExperimentView:
                     keep = set(rate_cycles)
                     eff_rows = [r for r in eff_rows if r.cycle in keep]
                 step_blocks = steps_to_blocks(shown_steps) if has_rates else []
+                # retention against the experiment's own reference cycle (or the plot's fixed one): the rows are copies
+                from kabal.ui.retention_reference import resolve as resolve_reference
+
+                eff_rows, ret_ref = resolve_reference(
+                    self.catalog, exp_id, dname, eff_rows, self.retention_basis, self.retention_ref_cycle
+                )
                 summary_fig, summary_rows = None, []
                 if has_rates:
                     summary_rows = rate_summary(
@@ -3881,10 +3916,12 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
-                return capacity_ce, retention, summary_fig, summary_rows
+                return capacity_ce, retention, summary_fig, summary_rows, ret_ref
 
             try:
-                fig_eff, fig_ret, fig_rate, rate_rows = figure_cache.cached(
+                from kabal.ui.retention_reference import stored_reference
+
+                fig_eff, fig_ret, fig_rate, rate_rows, self.retention_ref = figure_cache.cached(
                     "efficiency",
                     (
                         *base_key,
@@ -3899,6 +3936,7 @@ class ExperimentView:
                         self.retention_basis,
                         self.rate_retention_mode,
                         rate_settings,
+                        stored_reference(self.catalog, exp_id),
                     ),
                     _build_efficiency,
                 )

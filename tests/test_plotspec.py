@@ -87,7 +87,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""},
         "direction": "discharge",
         "units": {"capacity_mode": "nominal"},
-        "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 1, "retention_basis": "discharge"},
+        "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}, "reference_cycle": 1, "retention_basis": "discharge",
+                     "reference_cycles": {"EXP-0001": {"cycle": 2}}},
         "display": {"show_incomplete_cycles": False, "color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "rate_summary": {  # Phase 12e (spec v3): the Rate capability card

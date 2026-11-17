@@ -69,8 +69,11 @@ class CyclingInputs:
     show_peaks: bool = False
     peak_prominence: float = 0.05
     max_peaks: int = 3
+    #: the retention reference: a cycle for every experiment of the plot, or 0 = each experiment's own (``ui/retention_reference``)
     reference_cycle: int = 1
     retention_basis: str = "discharge"
+    #: a dashboard panel's saved reference per experiment: ``((experiment id, cycle), ...)``
+    reference_cycles: tuple[tuple[str, int], ...] = ()
     #: What to prepare: "profile", "dqdv", "summary" (cycle summary for capacity & CE and retention). A single dashboard
     #: panel asks for the one part it plots; the Compare view prepares all three.
     parts: tuple[str, ...] = ("profile", "dqdv", "summary")
@@ -124,6 +127,8 @@ class CyclingData:
     rate_steps: dict[str, list[RateStep]] = field(default_factory=dict)
     #: the steps of each plotted experiment after the Current selection (what the "Current: ..." footer note names)
     shown_steps: dict[str, list[RateStep]] = field(default_factory=dict)
+    #: the retention reference of each experiment (``ui/retention_reference.ResolvedReference``), in experiment order
+    retention_refs: list[Any] = field(default_factory=list)
 
 
 def experiment_timeseries(catalog: CatalogManager | None, exp_id: str) -> pd.DataFrame | None:
@@ -470,6 +475,13 @@ def prepare_cycling_data(
         out.dqdv_traces.extend(dq_traces)
         if bundle["summary"] is not None:
             sum_df, rows, blocks = bundle["summary"]
+            # the retention of each experiment against its own reference cycle (copies: the cached rows are never changed)
+            from kabal.ui.retention_reference import resolve as resolve_reference
+
+            rows, ref = resolve_reference(
+                catalog, exp_id, exp_name, rows, inputs.retention_basis, inputs.reference_cycle, dict(inputs.reference_cycles)
+            )
+            out.retention_refs.append(ref)
             out.datasets_summary.append((exp_id, exp_name, rows, blocks))
             out.cycle_summaries.append((exp_name, sum_df.copy()))
         out.bundle_keys.append(bundle_key)
@@ -628,4 +640,5 @@ def build_cycling_figure(
             is_dashboard=is_dashboard,
         )
 
-    return figure_cache.cached(cache_kind, (*cache_ctx, display.compare_color), _build)
+    refs_key = tuple((r.exp_id, r.cycle, r.source, r.amber) for r in data.retention_refs)  # a new reference cycle draws again
+    return figure_cache.cached(cache_kind, (*cache_ctx, display.compare_color, refs_key), _build)

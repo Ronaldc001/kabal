@@ -160,7 +160,12 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
             show_incomplete_cycles=bool(view.show_incomplete_cycles),
         )  # fmt: skip
     if kind == "retention":
-        analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
+        from kabal.ui.retention_reference import panel_map
+
+        ret_refs = getattr(view, "_retention_refs", None) or ([view.retention_ref] if getattr(view, "retention_ref", None) else [])
+        analysis.update(
+            reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis), reference_cycles=panel_map(ret_refs) if int(view.retention_ref_cycle) == 0 else {},
+        )
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
     analysis["rate"] = _rate_analysis(view)
@@ -415,7 +420,12 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
             show_incomplete_cycles=bool(view.show_incomplete_cycles),
         )  # fmt: skip
     if kind == "retention":
-        analysis.update(reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis))
+        from kabal.ui.retention_reference import panel_map
+
+        ret_refs = getattr(view, "_retention_refs", None) or ([view.retention_ref] if getattr(view, "retention_ref", None) else [])
+        analysis.update(
+            reference_cycle=int(view.retention_ref_cycle), retention_basis=str(view.retention_basis), reference_cycles=panel_map(ret_refs) if int(view.retention_ref_cycle) == 0 else {},
+        )
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
     display["show_grid"] = bool(view.show_grid)
     display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)

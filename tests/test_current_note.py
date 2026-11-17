@@ -162,8 +162,12 @@ def test_dashboard_panels_carry_the_note_too(project) -> None:
     for kind in ("profile", "dqdv", "capacity_ce", "retention"):
         spec = ps.default_spec(kind, [rate_id])
         res = panel_render.render_spec(spec, catalog)
-        assert res.figure is not None and res.footnotes == [ALL_STEPS], (kind, res.footnotes, res.message)
-        assert res.notes == []  # it is information, not a warning
+        assert res.figure is not None and res.footnotes[0] == ALL_STEPS, (kind, res.footnotes, res.message)
+        if kind == "retention":  # 2026-11-17: the reference cycle of each experiment follows (and > 110 % is a warning)
+            assert len(res.footnotes) == 2 and "retention vs cycle 1" in res.footnotes[1]
+            assert all("check the reference cycle" in n for n in res.notes)
+        else:
+            assert res.footnotes == [ALL_STEPS] and res.notes == []  # it is information, not a warning
     # a saved Current selection is what the note names
     spec = ps.default_spec("capacity_ce", [rate_id])
     keys = ps.to_dict(spec)["analysis"]["rate"]

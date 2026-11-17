@@ -916,3 +916,37 @@ Add `tests/data/rate_bcd/` (and `tests/data/rateb_bcd/`) to `.gitignore` before 
 13. **Separate BCD runs:** does each BCD file restart time at 0, and are the files of one series run back-to-back on the same channel
     (or could a cell be moved between channels mid-series)?
 14. **Recovery:** is a return to the lowest rate always the last step, or can there be several recoveries (e.g. after 1C and after 2C)?
+
+## 22. Retention reference cycle per experiment (2026-11-17, unattended run)
+
+User's request: a partial first cycle made retention read 3000 %. Built:
+
+* **Rule** (`ui/retention_reference.py`, core `core/analysis/retention_ref.py`), per experiment, in this order: the plot's fixed
+  cycle (Retention box: untick "Each experiment's own reference cycle" and type one cycle for every experiment) → the cycle a
+  dashboard panel saved for that experiment → the experiment's stored reference → the suggestion.
+* **Suggestion**: cycle 1 is *partial* when its capacity (on the retention basis) is below **50 %** of the median capacity of the
+  experiment's cycles (proposal, `PARTIAL_FRACTION`); then the first cycle that is not partial ("first full cycle"). Amber until
+  confirmed; nothing is stored silently. Otherwise cycle 1, not amber.
+* **Warning**: retention above **110 %** (`HIGH_RETENTION_PCT`) adds "Retention reaches … % (> 110 %): check the reference cycle".
+* **Stored per experiment** in `experiments.rate_settings_json` (`RateSettings.retention_ref_cycle`, `retention_ref_confirmed`;
+  no schema change). The Experiment view's Analyze ▸ Retention box shows the experiment's reference, a cycle box, "✓ Confirm" and
+  "Use the suggestion" (forget the stored cycle).
+* **PlotSpec** (v4): `analysis.reference_cycle` 0 = each experiment's own; `analysis.reference_cycles` = `{experiment id: {"cycle"}}`
+  saved with a panel when the plot uses each experiment's own reference, so the panel keeps its look.
+* **Where**: the Experiment card (footer: one line per experiment, amber while suggested / unconfirmed or > 110 %), Compare (the same
+  lines under the Retention plot), the Dashboard (the lines as footnotes, the amber ones also as notes).
+* **Bug found on the way**: the Experiment card computed its retention against cycle 1 whatever the Reference cycle box said (the
+  rows were computed with the default and the figure only plots `retention_pct`); the reference now goes into the rows.
+* The card title "Retention vs cycle 1" became "Retention" (the footer names each experiment's reference).
+
+**Decisions taken unattended.** 50 % of the median as "partial" and 110 % as the warning are proposals. The views' default is now
+"each experiment's own reference" (was: cycle 1 for every experiment); a dashboard panel saved before keeps its fixed cycle
+(`reference_cycle` stays as stored). Retention is the only relative cycling plot (the rate card's retention has its own
+`retention_mode`, unchanged). The legacy Properties ▸ Efficiency tab keeps its own reference box (not changed).
+
+**Screenshots at 1280 px** (`test_visual_retention_reference.py`, synthetic cell: cycle 1 = 3 % of a full discharge, cycles 2–6 fading
+1 % per cycle; read in this session): `retention_ref_1280_card.png` — the Retention card from cycle 2 at 100 % down to 96 % at cycle 6,
+footer in amber "B22 · ZQ6: retention vs cycle 2 (first full cycle, suggested): cycle 1 is partial (3 % of the median capacity): first
+full cycle 2", then "Active: discharge" and "Current: 1 mA". `retention_ref_1280_analyze.png` — the Analyze view with the Retention box:
+"Each experiment's own reference cycle" ticked, the same amber line, "This experiment's reference cycle [2]", "✓ Confirm".
+`retention_ref_1280_confirmed.png` — after ✓ Confirm the line reads "retention vs cycle 2 (chosen)".

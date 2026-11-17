@@ -577,7 +577,9 @@ class CompareView:
         self.show_ce: bool = True
         self.show_incomplete_cycles: bool = False
         self.retention_basis: str = "discharge"
-        self.retention_ref_cycle: int = 1
+        #: 0 = each experiment's own reference cycle (``ui/retention_reference``); a number = that cycle for every experiment
+        self.retention_ref_cycle: int = 0
+        self._retention_refs: list[Any] = []
         self.show_grid: bool = False
 
         # EIS State
@@ -1778,6 +1780,7 @@ class CompareView:
         self._label_map = data.label_map
         self._last_rate_steps = dict(data.rate_steps)
         self._current_note_lines = current_note_lines(data)
+        self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
         # Phase 12b: the Current chips list the union of the rate steps of the selected experiments (those with two or more steps),
@@ -1879,10 +1882,13 @@ class CompareView:
     def _update_current_note(self) -> None:
         """The current(s) of the plotted cells as muted lines under the One plot: the cycling plots only, one line per cell."""
         lines = self._current_note_lines if self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT else []
+        refs = self._retention_refs if self.active_one_plot_type == "Retention" else []
+        from kabal.ui.retention_reference import notes_html
+
         self._current_note_pane.object = "".join(
             f"<div class='kabal-current-note' style='font-size:12px; color:#5b5e64;'>{html.escape(line)}</div>" for line in lines
-        )
-        self._current_note_pane.visible = bool(lines)
+        ) + (f"<div class='kabal-retention-refs'>{notes_html(refs)}</div>" if refs else "")
+        self._current_note_pane.visible = bool(lines or refs)
 
     def _update_exclusion_banner(self, excluded_names: list[str], no_data: list[str] | None = None) -> None:
         """Update exclusion banner warning when experiments are skipped (no mass for the display, or no data for the plot)."""

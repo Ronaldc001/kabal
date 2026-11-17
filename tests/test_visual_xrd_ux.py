@@ -40,7 +40,7 @@ CARD_TITLES = [
     "Voltage profile",
     "dQ/dV",
     "Capacity & efficiency",
-    "Retention vs cycle 1",
+    "Retention",
     "Electrochemical Impedance (EIS)",
     "X-ray diffraction (XRD)",
 ]
@@ -140,7 +140,7 @@ def _visible_cards(page: Page) -> list[str]:
 def test_visual_cards_follow_the_current_experiment(page: Page, ux_server: str) -> None:
     _open_app(page, ux_server)
     ARTIFACTS.mkdir(exist_ok=True)
-    cyc = ["Voltage profile", "dQ/dV", "Capacity & efficiency", "Retention vs cycle 1"]
+    cyc = ["Voltage profile", "dQ/dV", "Capacity & efficiency", "Retention"]
     _open_row(page, "AAA1")
     _wait_count(page, ".js-plotly-plot", 4)
     got = _visible_cards(page)

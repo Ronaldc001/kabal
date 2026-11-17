@@ -413,6 +413,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         max_peaks=ana["max_peaks"],
         reference_cycle=ret["reference_cycle"],
         retention_basis=ret["retention_basis"],
+        reference_cycles=tuple((str(k), int(v.get("cycle", 1))) for k, v in (ret.get("reference_cycles") or {}).items()),
         parts=_PARTS_OF_KIND[spec.kind],
         rate_keys=tuple(rate.get("steps") or ()),
         rate_match_by=str(rate.get("match_by") or "current"),
@@ -478,6 +479,9 @@ def _render_cycling(
             result.message = "No complete cycles to summarise for this selection."
         return
     result.footnotes = current_note_lines(data)
+    if spec.kind == "retention":  # the reference cycle of each experiment; amber ones (suggested / > 110 %) also as notes
+        result.footnotes += [r.text() for r in data.retention_refs]
+        result.notes += [r.text() for r in data.retention_refs if r.amber or r.high_pct is not None]
     ex_refs = experiment_references(catalog, ids)
     ctx = (tuple(data.bundle_keys), ref_el, cycle_label, uirevision, inputs, display, pscale.get_scale(), tuple(sorted(ex_refs.items())))
     result.figure = build_cycling_figure(

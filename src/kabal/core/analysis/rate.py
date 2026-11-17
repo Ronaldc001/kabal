@@ -817,6 +817,10 @@ class RateSettings:
     formation: str = "suggested"
     excluded_cycles: tuple[int, ...] = ()
     exclude_first_per_step: bool = False
+    #: the reference cycle of the retention plot (2026-11-17, ``core.analysis.retention_ref``); ``None`` = the suggestion
+    retention_ref_cycle: int | None = None
+    #: the user confirmed it (a stored suggestion stays amber until then)
+    retention_ref_confirmed: bool = False
 
     @property
     def is_default(self) -> bool:
@@ -827,14 +831,14 @@ class RateSettings:
 
         if self.is_default:
             return ""
-        return json.dumps(
-            {
-                "formation": self.formation,
-                "excluded_cycles": list(self.excluded_cycles),
-                "exclude_first_per_step": self.exclude_first_per_step,
-            },
-            separators=(",", ":"),
-        )
+        d: dict = {
+            "formation": self.formation,
+            "excluded_cycles": list(self.excluded_cycles),
+            "exclude_first_per_step": self.exclude_first_per_step,
+        }
+        if self.retention_ref_cycle is not None:
+            d.update(retention_ref_cycle=int(self.retention_ref_cycle), retention_ref_confirmed=bool(self.retention_ref_confirmed))
+        return json.dumps(d, separators=(",", ":"))
 
     @classmethod
     def from_json(cls, text: str | None) -> RateSettings:
@@ -855,7 +859,12 @@ class RateSettings:
         if isinstance(raw, list):
             ok = {int(c) for c in raw if isinstance(c, (int, float)) and not isinstance(c, bool) and int(c) >= 0}
             cycles = tuple(sorted(ok))
-        return cls(formation=str(formation), excluded_cycles=cycles, exclude_first_per_step=d.get("exclude_first_per_step") is True)
+        ref = d.get("retention_ref_cycle")
+        ref_ok = isinstance(ref, int) and not isinstance(ref, bool) and ref >= 1
+        return cls(
+            formation=str(formation), excluded_cycles=cycles, exclude_first_per_step=d.get("exclude_first_per_step") is True,
+            retention_ref_cycle=int(ref) if ref_ok else None, retention_ref_confirmed=ref_ok and d.get("retention_ref_confirmed") is True,
+        )  # fmt: skip
 
 
 def parse_cycle_list(text: str) -> tuple[int, ...]:

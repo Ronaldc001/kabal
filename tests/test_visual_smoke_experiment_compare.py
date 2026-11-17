@@ -429,7 +429,7 @@ def test_visual_smoke_experiment_view_card_headers_and_no_overlaps(page: Page, a
                 "dQ/dV",
                 "Capacity & efficiency",
                 "Capacity retention",
-                "Retention vs cycle 1",
+                "Retention",
             ), f"Unexpected card title: '{title_text}'"
             t_box = title.bounding_box()
             assert t_box is not None and t_box["width"] > 20 and t_box["height"] > 10

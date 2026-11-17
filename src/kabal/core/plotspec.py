@@ -334,8 +334,10 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "xps_shares": {"samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
     "retention": {
         **_RATE,
+        # 0 = each experiment's own reference (2026-11-17); ``reference_cycles`` = the cycle used for each experiment when saved
         "reference_cycle": _f("int", 1, lo=0),
         "retention_basis": _f("enum", "discharge", choices=RETENTION_BASES),
+        "reference_cycles": _f("scanmap", fields={"cycle": _f("int", 1, lo=1)}),
     },
     "nyquist": dict(_KK),
     "bode": dict(_KK),
