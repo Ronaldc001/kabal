@@ -6,7 +6,10 @@ Pure functions on arrays: no Panel, DuckDB or storage imports.
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import savgol_filter
+
+from kabal.core._lazy import lazy_func
+
+savgol_filter = lazy_func("scipy.signal", "savgol_filter")  # imported on first use
 
 #: Largest 2θ shift (degrees) the alignment looks for; a bigger offset is not a sample displacement and is left alone.
 MAX_SHIFT_DEG = 1.0

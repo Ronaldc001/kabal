@@ -24,7 +24,10 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
+
+from kabal.core._lazy import lazy_func
+
+linear_sum_assignment = lazy_func("scipy.optimize", "linear_sum_assignment")  # imported on first use
 
 from kabal.core.analysis.drt import DRTPeak
 

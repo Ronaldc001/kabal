@@ -20,9 +20,11 @@ import math
 from dataclasses import asdict, dataclass
 
 import numpy as np
-from scipy.signal import savgol_filter
 
+from kabal.core._lazy import lazy_func
 from kabal.core.xps.lines import region_line
+
+savgol_filter = lazy_func("scipy.signal", "savgol_filter")  # imported on first use (scipy.signal costs ~2 s at start)
 
 REFERENCES = ("none", "c1s", "internal", "preset", "manual")
 REFERENCE_LABELS = {

@@ -959,3 +959,27 @@ The user accepted 50 % (a first cycle below it is "partial") and 110 % (the warn
 The Retention box (Experiment, Analyze and Compare) has two fields, "Partial cycle below (% of the median capacity)" (1–99) and
 "Warn when retention exceeds (%)" (100–1000); a change is stored and the plot is drawn again, so the suggested cycle and the amber
 warning follow. The warning text quotes the threshold in force.
+
+## 23. Cycle numbering and the reference-cycle controls (2026-11-17, second unattended run)
+
+**Treat cycle N as cycle 1** (`core/analysis/cycle_origin.py`, `ui/cycle_numbering.py`). Per experiment, N = 1 is the file's numbering.
+* **Stored** in `rate_settings_json` (`RateSettings.first_cycle`, `first_cycle_confirmed`; no schema change). **PlotSpec**:
+  `analysis.cycle_origins` = `{experiment id: {"cycle": N}}` on profile, dQ/dV, capacity & CE, retention and the rate card (only the
+  renumbered ones), so a ☆ panel keeps its numbering; the panel's value replaces the experiment's own (applied to the file's cycles).
+* **Where it acts**: at the catalog. `get_timeseries` / `get_experiment_timeseries` return the frame renumbered (`cycle = original −
+  (N − 1)`, rows of earlier cycles dropped, rests with `cycle ≤ 0` kept, the file's number in `cycle_original`), so every cycling plot,
+  the rate steps and the retention follow with no change of their own. **XRD and EIS read the file's own numbering and every row**
+  (`apply_origin=False`): scan potentials are interpolated from the cycling rows by time. Storage operations (merge, dedup) are raw too.
+* **Tooltips and exports**: the hover of a renumbered experiment's curves says "File cycle = cycle + k" (`add_file_cycle_hint`,
+  idempotent on cached figures); the figure carries `meta.file_cycle_shifts` and the source CSV header names the shift.
+* **Controls**: a "Cycle numbering" box in the Cycles section of Analyze and Compare, one row per plotted experiment: "Treat cycle […]
+  as cycle 1"; amber suggestion when cycle 1 is partial (below the project's partial threshold of the median capacity, computed on the
+  file's own cycles), "Use cycle N", "✓ Confirm" (unconfirmed stays amber), "Reset to the file's numbering".
+* **Not built:** the **greyed earlier cycles option** (earlier cycles are hidden only). Rate settings keyed by cycle (excluded cycles,
+  the stored retention reference) count the cycles as numbered now: changing N moves them.
+
+**The reference-cycle controls were hard to find** (the old Retention box showed a checkbox and a number box only when unticked). The
+Retention options now start with **"Reference cycle [Auto (each experiment) ▾ / 1 … N]"** and **"☐ Skip partial first cycle"**
+(`retention_skip_partial`, PlotSpec `analysis.skip_partial_first`, default on = the suggestion of §22; off = the first cycle with a
+capacity, with the > 110 % warning). They drive the older widgets (kept, hidden). Capacity & CE and the Rate card have no reference
+cycle; their options carry the Cycle numbering box (it sits in the Cycles section shown for every cycling plot).

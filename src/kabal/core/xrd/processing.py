@@ -12,9 +12,12 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
 import numpy as np
-from scipy import sparse
-from scipy.signal import savgol_filter
-from scipy.sparse.linalg import spsolve
+
+from kabal.core._lazy import lazy_func, lazy_module
+
+sparse = lazy_module("scipy.sparse")  # scipy is imported on first use
+savgol_filter = lazy_func("scipy.signal", "savgol_filter")
+spsolve = lazy_func("scipy.sparse.linalg", "spsolve")
 
 from kabal.core.xrd.model import DEFAULT_KA2_KA1_RATIO, Wavelength, require_wavelength
 

@@ -60,8 +60,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from scipy import optimize, signal
-from scipy.linalg import toeplitz
+
+from kabal.core._lazy import lazy_func, lazy_module
+
+optimize = lazy_module("scipy.optimize")  # imported on first use
+signal = lazy_module("scipy.signal")
+toeplitz = lazy_func("scipy.linalg", "toeplitz")
 
 LAMBDA_MIN = 1e-10
 LAMBDA_MAX = 1e2

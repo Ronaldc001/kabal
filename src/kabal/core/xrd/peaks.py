@@ -5,8 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.signal import find_peaks, peak_widths, savgol_filter
+
+from kabal.core._lazy import lazy_func
+
+least_squares = lazy_func("scipy.optimize", "least_squares")  # scipy is imported on first use
+find_peaks = lazy_func("scipy.signal", "find_peaks")
+peak_widths = lazy_func("scipy.signal", "peak_widths")
+savgol_filter = lazy_func("scipy.signal", "savgol_filter")
 
 from kabal.core.xrd.model import Wavelength, require_wavelength
 

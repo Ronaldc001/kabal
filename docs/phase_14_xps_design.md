@@ -1410,3 +1410,32 @@ the series (design 5) and whether an internal S 2p reference should replace C 1s
 samples and never shows the badge. Refresh takes the whole panel's samples at once (not one sample). The fallback to the experiments'
 linked entries was kept so that comparing an experiment still brings its XPS along. A Compare plot opened from a Dashboard panel
 shows the current fit (the snapshot is a Dashboard property); its next ☆ saves the current one.
+
+### 17.23 Compare ▸ XPS fixes (2026-11-17, second unattended run), as built
+
+* **"Compare shows at most 3 samples" was not reproduced.** Checked and found no cap: the data layer (`figure_regions`), the Library
+  ticks → `set_selected_xps` → `XpsCompare` chain and a real browser all drew every ticked sample (tests `test_xps_compare_many.py`,
+  `test_visual_xps_compare_many.py`: seven synthetic samples ticked one by one, seven traces in the Plotly figure; the same with the
+  user's real PHI files imported through `add_acquisition`: 5–7 spectra per line). Two real defects that look like it were fixed: (1) the
+  legend was one row per curve above the plot, so with many samples it ate the plot area (about 120 px high at 1280 px) — more than four
+  curves now use the **short sample names in wrapped rows** (the full label is in the hover), sized for the narrow Compare card; (2) a
+  sample without the chosen region is only a note, so the title now says "N of M ticked samples (the others have no S 2p)". If the
+  report was about a different symptom, the sample set that shows it is needed.
+* **Align spectra.** The window is order-agnostic (typed in any order it is shown low → high; `align_shifts` takes `min` / `max`).
+  Turning Align on with no window fills it **around the dominant peak of every selected spectrum** (`core/xps/compare.dominant_peak` /
+  `default_window`: lowest to highest peak, ± 2 eV) until the user types or drags one. **A window is dragged on the plot** (box select,
+  horizontal): box selection reports a range only when there are points to select, so an invisible row of markers (`meta =
+  align-select-helper`, no legend entry) lies along the bottom of the data; the range goes to the From / To boxes. The window is shaded
+  on the plot and **the spectra without a peak in it are named in an amber box at the window** ("No peak in this window: …", or "none of
+  the 7 spectra"), besides the "not aligned" tag in the legend.
+* **Calibrate all ticked samples** (`core/xps/calibrate_many.py`, `XpsStore.plan_calibration` / `apply_calibration_plan`): choose C 1s
+  (typed energy, 284.8 eV default) or one of the project's presets (the app ships none); **Preview…** measures each sample's own peak of
+  the line in the copy in use (the calibration's own smoothed-maximum method) and shows sample / peak / shift / current calibration;
+  samples without that line (or whose peak cannot be measured) are listed under "Skipped" with the reason and are not touched;
+  **Apply to N samples** stores the calibration (a real one: background, fit and quantification use it; Align stays display-only).
+  **Undo per sample:** `set_calibration` keeps the calibration it replaces (`meta.sample.calibration_previous`, one level); the
+  calibration chip's popover has "↶ Undo last calibration" (a second undo redoes it).
+
+**Decisions taken unattended.** The preset's line is matched on the element line (`S 2p`), so the peak measured is the strongest of the
+doublet (2p3/2 for S, Cl, P); one level of undo only; the preview is never stored and is dropped when the ticked samples or the region
+change.

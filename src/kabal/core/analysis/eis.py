@@ -16,7 +16,10 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
-import scipy.signal
+
+from kabal.core._lazy import lazy_module
+
+scipy_signal = lazy_module("scipy.signal")  # imported on first use
 
 
 def format_measured_freq(f: float) -> str:
@@ -218,7 +221,7 @@ def detect_semicircle_apexes(
         return []
 
     prom = max(0.05, span * prominence_fraction)
-    peaks, props = scipy.signal.find_peaks(im_sorted, prominence=prom)
+    peaks, props = scipy_signal.find_peaks(im_sorted, prominence=prom)
     if len(peaks) == 0:
         return []
 

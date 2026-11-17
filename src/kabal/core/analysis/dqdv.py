@@ -23,7 +23,11 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.signal import find_peaks, savgol_filter
+
+from kabal.core._lazy import lazy_func
+
+find_peaks = lazy_func("scipy.signal", "find_peaks")  # imported on first use (scipy.signal costs ~2 s at start)
+savgol_filter = lazy_func("scipy.signal", "savgol_filter")
 
 from kabal.core.analysis.filter import compute_active_current_mask
 from kabal.core.model import (

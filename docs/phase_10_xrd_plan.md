@@ -227,3 +227,27 @@ records removed but source files untouched.
   one table in both places), `test_style_panel.py`, `test_visual_series_table.py` (new; real rate cell, 1280 x 800; screenshots
   `review1115_style_table.png`, `review1115_series_editor_table.png`, values `review1115_values.txt`), selectors scoped in
   `test_visual_series_editor.py`, `test_visual_style_f2.py`, `test_visual_review_1110.py`.
+
+## 10D as built (2026-11-17, second unattended run): reference peak, heatmap options, peak windows
+
+* **Area tooltip.** The "Normalise patterns to" selector (Compare, Experiment card) and the Processing tab's "Normalise to" say: the
+  normalisation is the END of each scan's processing; Area = trapezoid ∫I d2θ over the **whole measured 2θ range of that scan**, not
+  the window shown (`ui/xrd_reference_peak.NORM_TIP`, `xrd_widgets.PROC_NORM_TIP`).
+* **Reference peak (area)** (`core/xrd/windows.py`): the pattern is divided by the baseline-corrected area of a 2θ window around an
+  internal standard (local straight baseline through the mean of 3 points at each end; σ from the counts when known). The window is a
+  **project setting** (`XrdStore.reference_window`, `app_meta`): typed in Compare ▸ "Reference peak" (shown when the choice needs it) or
+  next to the Experiment card's selector; it is shaded on the pattern plots and stored in the PlotSpec (`display.norm_window`,
+  `heatmap.ref_window`, `analysis.ref_window`). `ProcessingParams.norm_window`, `normalise = ref_area`. **Warnings** on every figure that
+  uses it (`reference_warnings`): peak missing (area ≤ 0 or below 3σ), **shifted** (centre farther than a quarter of the window from the
+  median) or **broadened** (FWHM above 1.5 × the median); a pattern without the peak is not judged for shift / width.
+* **Heatmap**: the colour limits are the (100 − p)- and p-th percentiles of the values in the 2θ window shown (p = 99 by default,
+  editable); **Difference to a reference scan** (diverging blue–white–red, centred at 0, linear, symmetric); colour scale Linear / √ /
+  Log where √ and Log have a **noise gate**: values below k × noise (k = 3 by default; noise = robust scatter of the second differences)
+  are gaps drawn **black**; **Normalise each 2θ column** divides each column by its own maximum over the scans (0–1, linear), columns
+  whose maximum is below the gate are black; not combined with Difference. PlotSpec `heatmap.{clip_pct, mode, ref_scan_id, column_norm,
+  noise_k}`. The colour scale follows the 2θ window of the navigator (a Plotly drag-zoom does not re-fit it).
+* **Peak windows** (view "Peak windows", kind `xrd_window_track`, ☆-able): named windows `name: from–to` (one per line, project setting)
+  → baseline-corrected area (÷ the reference peak's area when set), centre and FWHM (pseudo-Voigt fit) with ±1σ against potential, path,
+  time or scan index; measured on each scan's processed pattern before any normalisation.
+* **Not done:** dragging the reference window on the pattern plot (typed only); an asymmetric reference-peak check; the column mode with
+  the √ / log scales (it is linear 0–1).
