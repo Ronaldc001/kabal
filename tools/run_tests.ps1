@@ -3,7 +3,8 @@
     Full Kabal test run in small pieces: never one giant pytest run (GEMINI.md, "Commands").
 
 .DESCRIPTION
-    The non-visual suite is split alphabetically into -Chunks chunks (default 6, about 25 files each). Each chunk runs in its OWN
+    The non-visual suite is split alphabetically into -Chunks chunks (default 8, about 20 files each; 6 until 2026-11-17, when
+    chunk 1 was stopped twice for low system memory). -Part N runs only chunk N of that split. Each chunk runs in its OWN
     pytest process, one after another, so the memory a long run accumulates (DESIGN_BACKLOG.md section 15) is given back between
     chunks. With -Visual the visual files (tests/test_visual_*.py) run one file per process instead.
 
@@ -16,11 +17,13 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1
     powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1 -Visual
+    powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1 -Part 3
     powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1 -Visual -Only test_visual_xps.py,test_visual_smoke_busy_overlay.py
 #>
 param(
     [switch]$Visual,
-    [int]$Chunks = 6,
+    [int]$Chunks = 8,
+    [int]$Part = 0,
     [int]$TimeoutMin = 20,
     [string[]]$Only = @()
 )
@@ -65,6 +68,15 @@ if ($Visual) {
         $groups += , @($files[$i..$end])
     }
 }
+$firstIndex = 0
+if ($Part -gt 0) {
+    if ($Visual -or $Part -gt $groups.Count) {
+        Write-Host ("-Part {0}: there are {1} chunk(s); -Part is for the non-visual chunks only." -f $Part, $groups.Count)
+        exit 1
+    }
+    $firstIndex = $Part - 1
+    $groups = , $groups[$firstIndex]
+}
 
 $stamp = Get-Date -Format "yyyy-MM-dd"
 $logDir = Join-Path $repo "test-artifacts\logs\$stamp"
@@ -79,7 +91,7 @@ $rows = @()
 $bad = $false
 for ($k = 0; $k -lt $groups.Count; $k++) {
     $group = $groups[$k]
-    $label = "{0}{1:D2}" -f $kind, ($k + 1)
+    $label = "{0}{1:D2}" -f $kind, ($k + 1 + $firstIndex)
     if ($Visual) { $label = "visual_" + [IO.Path]::GetFileNameWithoutExtension($group[0].Name) }
     $log = Join-Path $logDir ("{0}_{1}.log" -f $runId, $label)
     $outFile = "$log.stdout"

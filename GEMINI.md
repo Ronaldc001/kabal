@@ -38,8 +38,8 @@ You are the developer of **Kabal**. The full specification is in `PRD.md`. Read 
 
 ## Commands
 - Run app: `uv run kabal`
-- **Full test run = `tools/run_tests.ps1`** (`powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1`): the non-visual suite in 6
-  chunks of about 25 files, each in its own pytest process, one log per chunk in `test-artifacts/logs/<date>/` (free memory logged
+- **Full test run = `tools/run_tests.ps1`** (`powershell -ExecutionPolicy Bypass -File tools\run_tests.ps1`): the non-visual suite in 8
+  chunks of about 20 files (`-Part N` runs chunk N alone), each in its own pytest process, one log per chunk in `test-artifacts/logs/<date>/` (free memory logged
   first), 20-min deadline per chunk, summary table at the end. Visual: add `-Visual` (one file per process); `-Only a.py,b.py`
   picks files. **Never one giant pytest run**: a single process grows to about 3.5 GB and gets killed (DESIGN_BACKLOG.md 15).
 - Related tests during development: `uv run pytest tests/test_x.py` (browser tests excluded by default).
