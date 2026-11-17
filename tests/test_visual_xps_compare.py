@@ -100,7 +100,7 @@ def test_visual_xps_compare_views(page: Page, xps_cmp_server: str) -> None:
     visual_wait.idle(page)
     _until(page, lambda: any("align" in n for n in _plot_info(page, ".kabal-compare-main-container")["names"]), tries=100)
     names = _plot_info(page, ".kabal-compare-main-container")["names"]
-    assert names[0].startswith("B21_prist_01") and all("align" in n for n in names)
+    assert names[0].startswith("B21_prist_01") and all("align" in n for n in names if n)
     notes = page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate(
         "gd => (gd.layout.annotations || []).map(a => a.text).join(' | ')"
     )

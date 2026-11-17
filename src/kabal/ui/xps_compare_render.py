@@ -247,17 +247,19 @@ def figure_regions(
         a = shifts[i]
         tag = ""
         if a is not None:
-            tag = f" · align {a.shift_eV:+.2f} eV" if a.ok else " · not aligned (no peak in window)"
-        name = s.label + tag
+            tag = f" · align {a.shift_eV:+.2f} eV" if a.ok else " · not aligned"
+        name = (s.label if len(items) <= LEGEND_ROWS_MAX else s.entry.name) + tag
         fig.add_trace(
             go.Scatter(
                 x=s.x, y=y + off, mode="lines", name=name,
                 line={"color": get_dataset_color(i), "width": 1.6, "dash": "dash" if s.sputtered else "solid"},
-                hovertemplate="%{x:.2f} eV<br>%{customdata:.4g}<extra>" + html.escape(s.entry.name) + "</extra>",
+                hovertemplate="%{x:.2f} eV<br>%{customdata:.4g}<extra>" + html.escape(s.label) + "</extra>",
                 customdata=y,
             )
         )  # fmt: skip
     apply_plotly_publication_theme(fig)
+    if align.get("mode") == "peak" and align.get("window"):
+        _draw_align_window(fig, items, shifts, tuple(float(v) for v in align["window"]))
     lo = min(float(np.min(s.x)) for s in items)
     hi = max(float(np.max(s.x)) for s in items)
     y_title = {"none": "Intensity (counts/s)", "max": "Intensity (max = 1)", "area": "Intensity (area = 1)"}[mode]
@@ -266,12 +268,33 @@ def figure_regions(
     fig.update_xaxes(title_text=X_TITLE, range=[hi, lo], showgrid=bool(display.get("show_grid")))
     fig.update_yaxes(title_text=y_title, showgrid=bool(display.get("show_grid")), showticklabels=not stacked or mode != "none")
     head = [w for w in (reference_warning(items), aligned_note) if w]
-    _layout(fig, f"{line} · {len(items)} sample{'s' if len(items) != 1 else ''}", head)
+    n_chosen = len(ordered_entries(store, ids))
+    count = f"{len(items)} sample{'s' if len(items) != 1 else ''}"
+    if len(items) < n_chosen:  # never silent: the samples without this region are named in the notes and counted in the title
+        count = f"{len(items)} of {n_chosen} ticked samples (the others have no {line})"
+    _layout(fig, f"{line} · {count}", head)
     notes.append(
         "Solid: surface-only spectra; dashed: a sputtered depth profile (its template cycle)." if any(s.sputtered for s in items)
         else "All spectra are surface-only (no sputtering)."
     )
     return fig, notes
+
+
+def _draw_align_window(fig: go.Figure, items: list[SampleSpectrum], shifts: list[Any], window: tuple[float, float]) -> None:
+    """The Align window shaded on the plot; the spectra that have no peak in it are named right at the window (not only in the legend)."""
+    lo, hi = min(window), max(window)
+    fig.add_vrect(x0=lo, x1=hi, fillcolor="#2563eb", opacity=0.08, line_width=0, layer="below")
+    missing = [s.entry.name for s, r in zip(items, shifts, strict=True) if r is not None and not r.ok]
+    if missing:
+        if len(missing) == len(items):
+            text = f"No peak in this window<br>(none of the {len(items)} spectra)"
+        else:
+            shown = missing[:3] + ([f"and {len(missing) - 3} more"] if len(missing) > 3 else [])
+            text = "No peak in this window:<br>" + "<br>".join(html.escape(n) for n in shown)
+        fig.add_annotation(
+            x=0.5 * (lo + hi), xref="x", y=0.98, yref="paper", text=text, showarrow=False, xanchor="center", yanchor="top",
+            font={"size": 11, "color": "#7c4a03"}, bgcolor="rgba(254,243,199,0.92)", bordercolor="#d9b45a", borderwidth=1, borderpad=3,
+        )  # fmt: skip
 
 
 def figure_shares(
@@ -351,20 +374,36 @@ def _wrap(text: str, width: int = 70) -> list[str]:
     return textwrap.wrap(text, width) or [""]
 
 
-def _layout(fig: go.Figure, title: str, head: list[str]) -> None:
-    """Title, then the notes (wrapped, one annotation per line), then the legend (one row per curve), all above the plot area so
-    nothing collides with the x-axis title whatever the figure size."""
+#: up to this many curves the legend is one row per curve above the plot; with more, the legend entries are the short sample names in
+#: wrapped rows (the full label is in the hover), so every ticked sample is drawn and the plot area keeps its height
+LEGEND_ROWS_MAX = 4
+
+
+def _layout(fig: go.Figure, title: str, head: list[str], width_px: int = 330) -> None:
+    """Title, then the notes (wrapped, one annotation per line), then the legend, all above the plot area so nothing collides with the
+    x-axis title whatever the figure size."""
     lines: list[tuple[str, str]] = []
     for text in head:
         color = "#92400e" if "different energy references" in text else "#475569"
         lines += [(ln, color) for ln in _wrap(text)]
     n = max(len(fig.data), 1)
-    legend_h = 22 * n
+    if n <= LEGEND_ROWS_MAX:
+        legend_h = 22 * n
+        legend = {"orientation": "v"}
+    else:  # wrapped rows: about 6.4 px per character + the line sample, packed into the usual card width
+        item_px = [6.4 * len(str(t.name or "")) + 44 for t in fig.data]
+        rows, used = 1, 0.0
+        for w in item_px:
+            if used and used + w > width_px:
+                rows, used = rows + 1, 0.0
+            used += w
+        legend_h = 20 * rows
+        legend = {"orientation": "h"}
     top = 40 + 15 * len(lines) + legend_h
     fig.update_layout(
         title={"text": title, "font": {"size": 13}, "x": 0.02, "y": 0.995, "yanchor": "top"},
         margin={"l": 70, "r": 20, "t": top, "b": 56},
-        legend={"orientation": "v", "x": 0, "y": 1.0, "yanchor": "bottom", "font": {"size": 11}, "bgcolor": "rgba(255,255,255,0)",
+        legend={**legend, "x": 0, "y": 1.0, "yanchor": "bottom", "font": {"size": 11}, "bgcolor": "rgba(255,255,255,0)",
                 "tracegroupgap": 0, "itemsizing": "constant"},
     )  # fmt: skip
     for k, (ln, color) in enumerate(lines):

@@ -23,6 +23,7 @@ import pandas as pd
 from kabal.core.xps import XPS_PARSER_VERSION
 from kabal.core.xps.background import METHODS as BG_METHODS
 from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_background
+from kabal.core.xps.calibrate_many import CalibrationSource, PlanRow
 from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_shift
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
@@ -487,17 +488,73 @@ class XpsStore:
         return self.require(acq_id)
 
     def set_calibration(self, acq_id: str, cal: Calibration) -> XpsAcquisition:
-        """Store the calibration of a sample entry (one shift for every region of every file of the sample)."""
-        self.require_entry(acq_id)
+        """Store the calibration of a sample entry (one shift for every region of every file of the sample). The calibration it
+        replaces is kept as ``meta.sample.calibration_previous`` (one level of undo, see :meth:`undo_calibration`)."""
+        entry = self.require_entry(acq_id)
+        meta = dict(entry.meta)
+        sample = dict(entry.sample_settings)
+        if entry.calibration.to_json() != cal.to_json():
+            sample["calibration_previous"] = json.loads(entry.calibration.to_json())
+            meta["sample"] = sample
 
         def _do() -> None:
             self._con.execute(
-                "UPDATE xps_acquisitions SET calibration_json = ?, updated_at = ? WHERE acq_id = ?",
-                [cal.to_json(), _now(), acq_id],
+                "UPDATE xps_acquisitions SET calibration_json = ?, meta_json = ?, updated_at = ? WHERE acq_id = ?",
+                [cal.to_json(), json.dumps(meta, default=str), _now(), acq_id],
             )
 
         self._tx(_do)
         return self.require(acq_id)
+
+    def previous_calibration(self, acq_id: str) -> Calibration | None:
+        """The calibration the sample had before its last change, or ``None`` (nothing to undo)."""
+        raw = self.require_entry(acq_id).sample_settings.get("calibration_previous")
+        return Calibration.from_json(json.dumps(raw)) if isinstance(raw, dict) else None
+
+    def undo_calibration(self, acq_id: str) -> XpsAcquisition:
+        """Go back to the calibration the sample had before its last change (one level; the undone one becomes the new "previous", so
+        a second undo redoes it). Raises ``XpsStoreError`` when there is nothing to undo."""
+        prev = self.previous_calibration(acq_id)
+        if prev is None:
+            raise XpsStoreError("There is no earlier calibration of this sample to go back to.")
+        return self.set_calibration(acq_id, prev)
+
+    def plan_calibration(self, acq_ids: list[str], source: CalibrationSource) -> list[PlanRow]:
+        """What calibrating each sample with ``source`` would do, without storing anything: the peak of the source's line is measured in
+        the copy of that line in use on the sample and the shift that puts it at the reference is computed (one row per sample entry;
+        a sample without that line, or whose peak cannot be measured, is listed with the reason and skipped when applied)."""
+        rows: list[PlanRow] = []
+        seen: set[str] = set()
+        for i in acq_ids:
+            e = self.get(i)
+            e = self.get(e.entry_id) if (e is not None and not e.is_entry) else e
+            if e is None or not e.is_entry or e.acq_id in seen:
+                continue
+            seen.add(e.acq_id)
+            current = self.calibration_label(e.calibration)
+            regs = self.sample_regions(e.acq_id, self.main_scope(e.acq_id))
+            chosen = chosen_regions(regs, e.region_choice)
+            reg = chosen.get(source.line) or next((v for k, v in chosen.items() if k.split(" (")[0] == source.line), None)
+            if reg is None:
+                rows.append(PlanRow(e.acq_id, e.name, False, current=current, reason=f"no {source.line} region"))
+                continue
+            cal = source.calibration(reg.key)
+            res = self.calibration_result(e.acq_id, 0, cal)
+            if not res.ok or res.measured_eV is None:
+                rows.append(PlanRow(e.acq_id, e.name, False, current=current, reason=res.message))
+                continue
+            rows.append(PlanRow(e.acq_id, e.name, True, res.measured_eV, res.shift_eV, current, "", cal))
+        return rows
+
+    def apply_calibration_plan(self, rows: list[PlanRow]) -> list[str]:
+        """Store the calibration of every ``ok`` row (one transaction each); returns the ids calibrated."""
+        done: list[str] = []
+        for r in rows:
+            if r.ok and r.calibration is not None:
+                self.set_calibration(r.acq_id, r.calibration)
+                done.append(r.acq_id)
+        logger.info("Calibrated %d XPS sample(s)", len(done))
+        return done
 
     def delete_acquisition(self, acq_id: str) -> bool:
         """Delete a sample entry with EVERY file of it (regions and points; one transaction), or one file that is not the entry.

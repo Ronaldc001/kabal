@@ -195,7 +195,7 @@ def test_the_compare_view_offers_xps(samples, app: KabalApp) -> None:  # noqa: F
     assert len(fig.data) == 3 and all(np.nanmax(t.y) == pytest.approx(1.0) for t in fig.data)
     x.align_lo.value, x.align_hi.value = "162", "164.5"
     x.align_on.value = True
-    assert all("align " in t.name for t in cv._one_plot_pane.object.data)
+    assert all("align " in t.name for t in cv._one_plot_pane.object.data if t.meta != "align-select-helper")
     spec = cv.to_plot_spec("xps_overlay")
     assert spec.kind == "xps_overlay" and spec.analysis["align"]["mode"] == "peak" and spec.analysis["normalise"] == "max"
     x.align_on.value = False

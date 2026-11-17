@@ -68,12 +68,43 @@ def peak_in_window(x: np.ndarray, y: np.ndarray, lo: float, hi: float) -> float 
     return float(p) if (p is not None and math.isfinite(p) and lo <= p <= hi) else None
 
 
+#: the default Align window reaches this far (eV) beyond the lowest and the highest dominant peak
+DEFAULT_WINDOW_PAD_EV = 2.0
+
+
+def dominant_peak(x: np.ndarray, y: np.ndarray) -> float | None:
+    """The position of the strongest peak of a spectrum over its whole range (smoothed maximum, parabola-refined), or ``None`` when the
+    maximum sits at an end of the range (a flank, no peak)."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    if ok.sum() < 7:
+        return None
+    xs, ys = x[ok], y[ok]
+    order = np.argsort(xs)
+    xs, ys = xs[order], ys[order]
+    try:
+        p = measure_peak(xs, ys)
+    except (ValueError, IndexError):
+        return None
+    return float(p) if math.isfinite(p) else None
+
+
+def default_window(spectra: list[tuple[np.ndarray, np.ndarray]], pad_eV: float = DEFAULT_WINDOW_PAD_EV) -> tuple[float, float] | None:
+    """The Align window to start from: around the dominant peak of every spectrum, from the lowest to the highest of them, ``pad_eV``
+    beyond each side (the user can drag it on the plot). ``None`` when no spectrum has a dominant peak."""
+    peaks = [p for p in (dominant_peak(x, y) for x, y in spectra) if p is not None]
+    if not peaks:
+        return None
+    return float(min(peaks) - pad_eV), float(max(peaks) + pad_eV)
+
+
 def align_shifts(
     spectra: list[tuple[np.ndarray, np.ndarray]], window: tuple[float, float], target_eV: float | None = None
 ) -> tuple[list[AlignResult], float | None]:
     """The alignment shift of every spectrum (on its calibrated axis) and the target used. ``target_eV`` ``None`` = the peak of the
     first spectrum that has one in the window."""
-    lo, hi = window
+    lo, hi = min(window), max(window)  # the window is order-agnostic: from / to in any order
     peaks = [peak_in_window(x, y, lo, hi) for x, y in spectra]
     target = target_eV if target_eV is not None else next((p for p in peaks if p is not None), None)
     out = []
@@ -93,4 +124,15 @@ def stack_offsets(maxima: list[float], fraction: float) -> list[float]:
     return [i * float(fraction) * top for i in range(len(maxima))]
 
 
-__all__ = ["NORMALISATIONS", "NORM_LABELS", "AlignResult", "align_shifts", "normalise", "peak_in_window", "stack_offsets"]
+__all__ = [
+    "DEFAULT_WINDOW_PAD_EV",
+    "NORMALISATIONS",
+    "NORM_LABELS",
+    "AlignResult",
+    "align_shifts",
+    "default_window",
+    "dominant_peak",
+    "normalise",
+    "peak_in_window",
+    "stack_offsets",
+]

@@ -358,12 +358,16 @@ class XpsSection:
         self.presets_btn = pn.widgets.Button(
             name="Manage presets…", margin=(0, 8, 0, 0), css_classes=["kabal-xps-presets-btn"], stylesheets=[OUTLINE_BUTTON_CSS]
         )
+        #: goes back to the calibration the sample had before its last change (also after "Calibrate all ticked samples" in Compare)
+        self.cal_undo = pn.widgets.Button(
+            name="↶ Undo last calibration", margin=(0, 8, 0, 0), visible=False, css_classes=["kabal-xps-cal-undo"], stylesheets=[OUTLINE_BUTTON_CSS]
+        )
         self.popover_done = pn.widgets.Button(name="Done", margin=0, css_classes=["kabal-xps-cal-done"], stylesheets=[OUTLINE_BUTTON_CSS])
         self.cal_popover = pn.Column(
             pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f; margin-bottom:8px;'>Energy calibration</div>", margin=0),
             pn.FlexBox(self.ref_select, self.preset_select, self.ref_region, self.ref_value, self.manual_shift, **wrap),
             self.cal_source,
-            pn.Row(self.presets_btn, pn.layout.HSpacer(), self.popover_done, margin=0, sizing_mode="stretch_width"),
+            pn.Row(self.presets_btn, self.cal_undo, pn.layout.HSpacer(), self.popover_done, margin=0, sizing_mode="stretch_width"),
             self.preset_editor,
             visible=False, margin=0, styles=dict(POPOVER_STYLES), css_classes=["kabal-xps-cal-popover"],
             stylesheets=[":host { height: auto !important; min-height: 0 !important; }"],
@@ -611,6 +615,7 @@ class XpsSection:
         self.cal_chip.on_click(lambda _e: self._toggle_popover())
         self.popover_done.on_click(lambda _e: self._close_popover())
         self.presets_btn.on_click(lambda _e: setattr(self.preset_editor, "visible", not self.preset_editor.visible))
+        self.cal_undo.on_click(lambda _e: self._safe(self._undo_calibration))
         self.edit_btn.on_click(lambda _e: self.edit_drawer.open())
         self.detach_btn.on_click(lambda _e: self._ask_detach())
         self.detach_cancel.on_click(lambda _e: setattr(self.detach_ask, "visible", False))
@@ -1088,6 +1093,16 @@ class XpsSection:
         self._load_presets(store)
         self._notify("info", "Preset deleted. Calibrations made with it keep their own copy.")
 
+    def _undo_calibration(self) -> None:
+        """Back to the calibration the sample had before its last change; the popover and the plots follow."""
+        store, acq = self.store, self.acquisition
+        if store is None or acq is None:
+            return
+        store.undo_calibration(acq.acq_id)
+        self._refresh_record()
+        self._load_acquisition()
+        self._notify("info", f"Calibration of {acq.name} restored: {store.calibration_label(store.require(acq.acq_id).calibration)}.")
+
     def save_calibration(self) -> None:
         """Store the calibration of the widgets with the sample entry and redraw."""
         store, acq = self.store, self.acquisition
@@ -1268,6 +1283,10 @@ class XpsSection:
                 labels, store.hover_info(acq.acq_id, be),  # identification on hover only (answer of 2026-11-17, C)
             )
         self.cal_chip.name = calibration_chip_text(cal, self.regions)
+        prev = store.previous_calibration(acq.acq_id)
+        self.cal_undo.visible = prev is not None
+        if prev is not None:
+            self.cal_undo.description = f"Go back to: {store.calibration_label(prev)}"
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])
         self.cal_source.object = self._source_html(cal)
         self.sample_scope.object = self._scope_html(cal, result)

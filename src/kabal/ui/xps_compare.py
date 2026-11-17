@@ -16,7 +16,10 @@ from typing import Any
 import panel as pn
 
 from kabal.core.plotspec import ExperimentRef, PlotSpec
-from kabal.storage.xps import XpsStore
+from kabal.core.xps.calibrate_many import C1S_SOURCE_ID, CalibrationSource, PlanRow, c1s_source, preset_source
+from kabal.core.xps.calibration import DEFAULT_C1S_EV
+from kabal.core.xps.compare import default_window
+from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui import xps_compare_render as xr
 from kabal.ui.style import SEGMENTED_CSS
 
@@ -29,7 +32,18 @@ NORMS = {"None (counts/s)": "none", "Maximum = 1": "max", "Area = 1": "area"}
 TARGETS = {"First sample's peak": "first", "Typed energy": "typed"}
 SHARES_X = {"By sample": "samples", "Vs potential": "potential"}
 VIEWS = {"Overlay": "XPS overlay", "Stacked": "XPS stacked", "Chemical states": "XPS chemical states"}
+SELECT_HELPER = "align-select-helper"
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64;'>{}</div>"
+OUTLINE = """
+.bk-btn { height: 32px !important; padding: 0 12px !important; font-size: 13px !important; font-weight: 600 !important; background: #ffffff !important;
+  color: #1f3a5f !important; border: 1px solid #8a8f98 !important; border-radius: 6px !important; box-shadow: none !important; }
+.bk-btn:hover { background: #f1f5f9 !important; }
+"""
+PRIMARY = """
+.bk-btn { height: 32px !important; padding: 0 12px !important; font-size: 13px !important; font-weight: 700 !important; background: #1f3a5f !important;
+  color: #ffffff !important; border: 1px solid #1f3a5f !important; border-radius: 6px !important; box-shadow: none !important; }
+.bk-btn:hover { background: #2a4a75 !important; }
+"""
 HEAD = "<div style='font-size:13px; font-weight:700; color:#1f3a5f; margin-top:8px;'>{}</div>"
 
 
@@ -76,11 +90,38 @@ class XpsCompare:
                                              css_classes=["kabal-xps-cmp-align-ev"])  # fmt: skip
         self.align_box = pn.Column(
             pn.Row(self.align_lo, self.align_hi, margin=0), self.align_target, self.align_eV,
-            pn.pane.HTML(HELP.format("Each spectrum's peak in the window (smoothed maximum) is moved onto the target. The shifts are "
-                                     "shown in the legend; switching Align off gives back the calibrated spectra. Calibrations, fits "
-                                     "and quantification never use these shifts."), margin=(4, 0, 0, 0)),
+            pn.pane.HTML(HELP.format("Each spectrum's peak in the window (smoothed maximum) is moved onto the target. The window starts "
+                                     "around the strongest peak of the spectra (± 2 eV); type it in any order, or drag a window on the "
+                                     "plot. The shifts are shown in the legend; switching Align off gives back the calibrated spectra. "
+                                     "Align only changes this plot: for a real calibration use Calibrate all ticked samples."), margin=(4, 0, 0, 0)),
             margin=0, sizing_mode="stretch_width", visible=False,
         )  # fmt: skip
+        # ---- Calibrate all ticked samples: a real, stored calibration (preview first, then apply)
+        self.cal_source = pn.widgets.Select(name="Reference", options={}, css_classes=["kabal-xps-cmp-cal-source"], **w)
+        self.cal_c1s_ev = pn.widgets.TextInput(name="C 1s reference (eV)", value=f"{DEFAULT_C1S_EV:g}", width=140, margin=(4, 0, 0, 0),
+                                               css_classes=["kabal-xps-cmp-cal-c1s"])  # fmt: skip
+        self.cal_preview_btn = pn.widgets.Button(name="Preview…", margin=(8, 8, 0, 0), stylesheets=[OUTLINE], css_classes=["kabal-xps-cmp-cal-preview"])
+        self.cal_apply_btn = pn.widgets.Button(name="Apply", margin=(8, 8, 0, 0), visible=False, stylesheets=[PRIMARY],
+                                               css_classes=["kabal-xps-cmp-cal-apply"])  # fmt: skip
+        self.cal_cancel_btn = pn.widgets.Button(name="Cancel", margin=(8, 0, 0, 0), visible=False, stylesheets=[OUTLINE],
+                                                css_classes=["kabal-xps-cmp-cal-cancel"])  # fmt: skip
+        self.cal_table = pn.pane.HTML("", margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-cal-table"])
+        self.cal_box = pn.Column(
+            pn.pane.HTML(HEAD.format("Calibrate all ticked samples"), margin=0),
+            pn.pane.HTML(HELP.format("A real calibration of each ticked sample (it changes backgrounds, fits and quantification), unlike "
+                                     "Align spectra. Each sample's own peak of the reference line is moved to the reference energy. "
+                                     "Undo a sample from its calibration chip (Experiment view ▸ XPS ▸ Undo last calibration)."),
+                         margin=(2, 0, 0, 0)),
+            self.cal_source, self.cal_c1s_ev, pn.FlexBox(self.cal_preview_btn, self.cal_apply_btn, self.cal_cancel_btn, margin=0, flex_wrap="wrap"), self.cal_table,
+            margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-cal-box"],
+        )  # fmt: skip
+        self._plan: list[PlanRow] = []
+        self._plan_source: CalibrationSource | None = None
+        self.cal_preview_btn.on_click(lambda _e: self._preview_calibration())
+        self.cal_apply_btn.on_click(lambda _e: self._apply_calibration())
+        self.cal_cancel_btn.on_click(lambda _e: self._clear_plan())
+        self.cal_source.param.watch(lambda _e: self._clear_plan(), "value")
+        self.cal_source.param.watch(lambda _e: self._sync_boxes(), "value")
         self.shares_x = pn.widgets.RadioButtonGroup(
             name="Shares", options=list(SHARES_X), value="By sample", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
             css_classes=["kabal-xps-cmp-shares-x"],
@@ -96,13 +137,16 @@ class XpsCompare:
             pn.pane.HTML(HEAD.format("XPS samples and region"), margin=0),
             pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
-            self.samples_note, self.samples, self.line, self._spectra_part, self.shares_x, self.grid, self.notes,
+            self.samples_note, self.samples, self.line, self._spectra_part, self.cal_box, self.shares_x, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
         for wd in (self.samples, self.line, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
                    self.align_target, self.align_eV, self.shares_x, self.grid):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self._synced_for: tuple | None = None
+        #: True while the Align window is the one suggested from the spectra (not typed or dragged by the user)
+        self._auto_window = True
+        self._watched_pane: Any = None
 
     # ------------------------------------------------------------------------------------------------------------ host contract
 
@@ -167,6 +211,8 @@ class XpsCompare:
         self.offset.visible = k == "xps_stack"
         self.align_box.visible = bool(self.align_on.value) and k != "xps_shares"
         self.align_eV.visible = self.align_target.value == "Typed energy"
+        self.cal_box.visible = True
+        self.cal_c1s_ev.visible = self.cal_source.value == C1S_SOURCE_ID
 
     def ensure_synced(self) -> None:
         """Fill the sample list (every XPS entry of the project, in reaction-path order) and choose the entries linked to the compared
@@ -174,6 +220,7 @@ class XpsCompare:
         store = self.store
         if store is None:
             return
+        self._fill_cal_sources(store)
         entries = xr.ordered_entries(store, [a.acq_id for a in store.list_acquisitions()])
         opts = {xr.sample_label(store, e, store.main_scope(e.acq_id) == "profile") + f" ({e.acq_id})": e.acq_id for e in entries}
         exps = tuple(getattr(self.host, "selected_experiment_ids", []) or [])
@@ -228,7 +275,187 @@ class XpsCompare:
                 self._fill_lines()
             finally:
                 self._silent = False
+        if event.obj in (self.samples, self.line):
+            self._clear_plan()  # a preview belongs to the samples it was made for
+        if event.obj in (self.align_lo, self.align_hi):
+            self._auto_window = False  # typed by the user: keep it
+            self._order_window()
+        if self.align_on.value and (
+            (event.obj is self.align_on and not self._window_typed())
+            or (self._auto_window and event.obj in (self.samples, self.line, self.show))
+        ):
+            self._suggest_window()
         self._sync_boxes()
+        self.host.refresh()
+
+    # ------------------------------------------------------------------------------------------------------------ align window
+
+    def _window_typed(self) -> bool:
+        return _num(self.align_lo.value) is not None and _num(self.align_hi.value) is not None
+
+    def _order_window(self) -> None:
+        """From / to may be typed in any order: show them low to high."""
+        lo, hi = _num(self.align_lo.value), _num(self.align_hi.value)
+        if lo is not None and hi is not None and lo > hi:
+            self._silent = True
+            try:
+                self.align_lo.value, self.align_hi.value = self.align_hi.value, self.align_lo.value
+            finally:
+                self._silent = False
+
+    def _suggest_window(self) -> None:
+        """Start the Align window around the strongest peak of the chosen spectra (lowest to highest, +-2 eV)."""
+        store = self.store
+        if store is None or not self.line.value or not self.samples.value:
+            return
+        items, _notes = xr.spectra(store, list(self.samples.value), self.line.value, SHOW[self.show.value])
+        w = default_window([(s.x, s.y) for s in items])
+        if w is None:
+            return
+        self._silent = True
+        try:
+            self.align_lo.value, self.align_hi.value = f"{w[0]:.1f}", f"{w[1]:.1f}"
+        finally:
+            self._silent = False
+        self._auto_window = True
+
+    def _on_selected(self, event: Any) -> None:
+        """A window dragged on the plot (box select, horizontal) becomes the Align window."""
+        if not (self.is_active() and self.align_on.value and self.kind != "xps_shares"):
+            return
+        rng = ((event.new or {}).get("range") or {}).get("x") if isinstance(event.new, dict) else None
+        if not rng or len(rng) != 2:
+            return
+        lo, hi = sorted(float(v) for v in rng)
+        if hi - lo < 0.05:
+            return
+        self._silent = True
+        try:
+            self.align_lo.value, self.align_hi.value = f"{lo:.2f}", f"{hi:.2f}"
+        finally:
+            self._silent = False
+        self._auto_window = False
+        self.host.refresh()
+
+    def _add_select_helper(self, fig: Any) -> None:
+        """Make the plot accept a dragged window: box selection only reports a range when there are points to select, and the spectra
+        are lines, so an invisible row of markers along the bottom of the data is added (``meta = SELECT_HELPER``; never in a legend)."""
+        import numpy as np
+        import plotly.graph_objects as go
+
+        xs = [np.asarray(t.x, dtype=float) for t in fig.data if t.x is not None and len(t.x)]
+        ys = [np.asarray(t.y, dtype=float) for t in fig.data if t.y is not None and len(t.y)]
+        if not xs:
+            return
+        lo, hi = min(float(a.min()) for a in xs), max(float(a.max()) for a in xs)
+        floor = min(float(np.nanmin(a)) for a in ys)
+        grid = np.linspace(lo, hi, 240)
+        helper = go.Scatter(
+            x=grid, y=np.full(grid.shape, floor), mode="markers", marker={"size": 6, "opacity": 0}, showlegend=False,
+            hoverinfo="skip", name="", meta=SELECT_HELPER,
+        )
+        fig.add_trace(helper)
+        fig.update_layout(dragmode="select", selectdirection="h")  # drag a window on the plot to set the Align window
+
+    def _watch_pane(self) -> None:
+        pane = getattr(self.host, "_one_plot_pane", None)
+        if pane is not None and pane is not self._watched_pane:
+            pane.param.watch(self._on_selected, "selected_data")
+            self._watched_pane = pane
+
+    # ------------------------------------------------------------------------------------------------------------ calibrate all
+
+    def _fill_cal_sources(self, store: XpsStore) -> None:
+        opts = {"C 1s (adventitious carbon)": C1S_SOURCE_ID}
+        for p in store.list_presets():
+            opts[f"{p.name} · {p.line} {p.reference_eV:g} eV"] = p.preset_id
+        if opts == dict(self.cal_source.options):
+            return
+        cur = self.cal_source.value
+        was, self._silent = self._silent, True
+        try:
+            self.cal_source.options = opts
+            self.cal_source.value = cur if cur in opts.values() else C1S_SOURCE_ID
+        finally:
+            self._silent = was
+
+    def _source(self, store: XpsStore) -> CalibrationSource:
+        if self.cal_source.value == C1S_SOURCE_ID:
+            ev = _num(self.cal_c1s_ev.value)
+            if ev is None:
+                raise XpsStoreError("Type the binding energy of C 1s in eV (e.g. 284.8).")
+            return c1s_source(ev)
+        preset = next((p for p in store.list_presets() if p.preset_id == self.cal_source.value), None)
+        if preset is None:
+            raise XpsStoreError("Choose a reference (add presets under Calibration presets in the Experiment view).")
+        return preset_source(preset)
+
+    def _clear_plan(self) -> None:
+        self._plan, self._plan_source = [], None
+        self.cal_apply_btn.visible = self.cal_cancel_btn.visible = False
+        self.cal_table.object = ""
+
+    def _preview_calibration(self) -> None:
+        store = self.store
+        if store is None:
+            return
+        try:
+            ids = list(self.samples.value)
+            if not ids:
+                raise XpsStoreError("Tick XPS samples in the Library first.")
+            src = self._source(store)
+            rows = store.plan_calibration(ids, src)
+        except XpsStoreError as exc:
+            self.cal_table.object = f"<div style='font-size:12px; color:#b91c1c;'>{html.escape(str(exc))}</div>"
+            return
+        except Exception as exc:
+            logger.exception("Calibrate all: preview failed")
+            self.cal_table.object = f"<div style='font-size:12px; color:#b91c1c;'>Could not measure the peaks: {html.escape(str(exc))}</div>"
+            return
+        self._plan, self._plan_source = rows, src
+        ok = [r for r in rows if r.ok]
+        skipped = [r for r in rows if not r.ok]
+        body = "".join(
+            f"<tr><td>{html.escape(r.name)}</td><td style='text-align:right; font-family:monospace;'>{r.measured_eV:.2f}</td>"
+            f"<td style='text-align:right; font-family:monospace;'>{r.shift_eV:+.2f}</td><td style='color:#5b5e64;'>{html.escape(r.current)}</td></tr>"
+            for r in ok
+        )
+        table = (
+            f"<table class='kabal-xps-cmp-cal-rows' style='font-size:12px; border-collapse:collapse; width:100%;' cellpadding='3'>"
+            f"<tr style='color:#5b5e64; text-align:left;'><th>Sample</th><th>Peak eV</th><th>Shift eV</th><th>Now</th></tr>{body}</table>"
+            if ok else ""
+        )
+        skip = (
+            "<div class='kabal-xps-cmp-cal-skipped' style='font-size:12px; color:#92400e; margin-top:6px;'>Skipped: "
+            + "; ".join(f"{html.escape(r.name)} ({html.escape(r.reason)})" for r in skipped) + "</div>"
+            if skipped else ""
+        )
+        head = f"<div style='font-size:12px; color:#475569; margin-bottom:4px;'>Peak of {html.escape(src.line)} to {src.reference_eV:g} eV:</div>"
+        self.cal_table.object = (
+            head + table + skip if ok else head + skip + "<div style='font-size:12px; color:#92400e;'>Nothing to apply.</div>"
+        )
+        self.cal_apply_btn.name = f"Apply to {len(ok)} sample{'s' if len(ok) != 1 else ''}"
+        self.cal_apply_btn.visible = bool(ok)
+        self.cal_cancel_btn.visible = True
+
+    def _apply_calibration(self) -> None:
+        store, rows, src = self.store, self._plan, self._plan_source
+        if store is None or not rows or src is None:
+            return
+        try:
+            done = store.apply_calibration_plan(rows)
+        except Exception as exc:
+            logger.exception("Calibrate all: apply failed")
+            self.cal_table.object = f"<div style='font-size:12px; color:#b91c1c;'>Could not store the calibration: {html.escape(str(exc))}</div>"
+            return
+        skipped = [r.name for r in rows if not r.ok]
+        self._clear_plan()
+        self.cal_table.object = (
+            f"<div class='kabal-xps-cmp-cal-done' style='font-size:12px; color:#15803d;'>✓ Calibrated {len(done)} sample"
+            f"{'s' if len(done) != 1 else ''} with {html.escape(src.label)}."
+            + (f" <span style='color:#92400e;'>Not changed: {html.escape(', '.join(skipped))}.</span>" if skipped else "")
+            + "</div>"
+        )
         self.host.refresh()
 
     # ------------------------------------------------------------------------------------------------------------ settings
@@ -262,6 +489,9 @@ class XpsCompare:
         else:
             extra = []
         fig, notes = xr.build(store, self.kind, a, self.display())
+        if self.align_on.value and self.kind != "xps_shares":
+            self._add_select_helper(fig)
+            self._watch_pane()
         all_notes = extra + notes
         self.notes.object = (
             "<div style='font-size:12px; line-height:1.4; color:#92400e;'>" + "<br>".join(html.escape(n) for n in all_notes) + "</div>"
@@ -307,6 +537,7 @@ class XpsCompare:
             al = a.get("align") or {}
             self.align_on.value = al.get("mode") == "peak"
             win = al.get("window") or [None, None]
+            self._auto_window = win[0] is None
             self.align_lo.value = "" if win[0] is None else f"{win[0]:g}"
             self.align_hi.value = "" if win[1] is None else f"{win[1]:g}"
             self.align_target.value = {v: k for k, v in TARGETS.items()}.get(al.get("target", "first"), "First sample's peak")
