@@ -486,7 +486,7 @@ def test_weighted_detect_and_weak_signal_on_the_real_s2p_and_ti2p() -> None:
 def test_survey_labels_on_the_real_149_survey() -> None:
     """E: on the 149 survey (as measured) the peaks inside its narrow regions take their lines; the others are candidates ("S 2s?",
     "Ti 2s?" for measured elements) or "?" (computed in this session, design 17.13)."""
-    from kabal.core.xps.identify import find_survey_peaks, identify_peaks
+    from kabal.core.xps.identify import find_survey_peaks, identify_peaks, label_measured_lines
     from kabal.core.xps.lines import region_line
 
     x = _read("Ronal_01_149_12_B25_prist_01.spe")
@@ -497,3 +497,7 @@ def test_survey_labels_on_the_real_149_survey() -> None:
     found = identify_peaks(find_survey_peaks(sv.binding_energy, sv.intensity[0]), elements, regions=windows)
     labels = {round(p.energy_eV, 1): p.label for p in found}
     assert labels == {161.6: "S 2p", 225.6: "S 2s?", 284.8: "C 1s", 456.8: "Ti 2p", 530.4: "O 1s", 562.4: "Ti 2s?"}
+    # answer of 2026-11-17: every measured line is labelled, below the threshold too (at the survey maximum in its window)
+    every = label_measured_lines(found, sv.binding_energy, sv.intensity[0], windows, elements)
+    extra = {p.label: round(p.energy_eV, 1) for p in every if p.below_threshold}
+    assert extra == {"Li 1s": 60.0, "P 2p": 132.0, "Cl 2p": 199.2}

@@ -1162,3 +1162,20 @@ Element"). No chemical-state energy is built in.
   every region of the sample, with the count of regions and files, and the test checks that every region is drawn shifted.
 * Screenshots at 1280 px on 149 (`test_visual_xps_guide.py`): `xps_guide_1280_survey.png`, `…_step1.png` … `…_step4.png`.
 * The style rules are in `docs/ui_style.md` "The guided XPS workflow".
+
+### 17.15 Review of 17.11–17.14 (2026-11-17): the user's answers (A), as built
+
+1. **Never keep a component on ΔBIC alone.** The peak threshold is the gate: Detect peaks adds a component only where a peak stands
+   out (5σ, or 3σ with Weak signal) AND the BIC goes down. The extra model fitted where no peak stands out is `info_only`: shown in
+   grey under the models list as information, never selectable (`use_candidate` refuses it); an extra component comes only from
+   Place peak.
+2. **Survey: every measured line is labelled**, whatever the threshold (`identify.label_measured_lines`): a narrow-region window
+   with no labelled peak gets its label at the survey's smoothed maximum inside it, hover "below the detection threshold". On 149
+   (as measured): Li 1s 60.0, P 2p 132.0, Cl 2p 199.2 eV added to the six labels of 17.13.
+3. **Fix splitting from another fit**: in the details of a doublet, "Splitting from another fit" lists the doublets of the same
+   line fitted elsewhere in the project (stored fits and the models their Detect peaks tried); "Fix splitting" fixes it (this
+   doublet or all doublets of the region) and records the source in `Component.splitting_source` (shown in the details and as
+   "(from another fit)" in the table); "Back to the doublet table" undoes it. On the user's files (weighted): 149 Ti 2p, 1-doublet
+   model, splitting **5.930 eV** (unweighted 5.947). 151 Ti 2p with it fixed: Weak signal R² 0.710, χ²/dof 1.51, Abbe 0.72; with a
+   peak placed at 452.6 eV R² 0.801, χ²/dof 1.07, Abbe 1.04 (no splitting at a bound any more; some 2p1/2 FWHM ratios at 2).
+4. The 4 / 8 eV reach of table candidates and the 0.5 eV suggestion tolerance are approved as they are.

@@ -90,8 +90,9 @@ class SurveyPeak:
     height: float
     candidates: tuple[tuple[CoreLevel, float], ...]  # (level, peak − level in eV)
     region_line: str | None = None
-
     sample_elements: frozenset[str] = frozenset()
+    #: placed at the survey maximum inside a measured narrow region although no peak passed the threshold (answer of 2026-11-17)
+    below_threshold: bool = False
 
     @property
     def label(self) -> str:
@@ -104,6 +105,8 @@ class SurveyPeak:
     @property
     def hover(self) -> str:
         head = f"{self.energy_eV:.1f} eV · " + (f"in your {self.region_line} region" if self.region_line else "not in a narrow region")
+        if self.below_threshold:
+            head += " (the survey maximum in that window; below the detection threshold)"
         if not self.candidates:
             return head + " · no tabulated level within reach (an Auger peak?)"
         cands = ", ".join(f"{c.label} ({d:+.1f} eV)" for c, d in self.candidates[:4])
@@ -130,6 +133,32 @@ def find_survey_peaks(be: np.ndarray, y: np.ndarray, min_sigma: float = 5.0, min
     keep = prom >= min_fraction * float(prom.max())
     pairs = [(float(e[i]), float(p)) for i, p in zip(idx[keep], prom[keep], strict=True)]
     return sorted(pairs, key=lambda p: -p[1])
+
+
+def label_measured_lines(
+    found: list[SurveyPeak], be: np.ndarray, y: np.ndarray, regions: list[tuple[str, float, float]], sample_elements: set[str]
+) -> list[SurveyPeak]:
+    """Every line with a measured narrow region gets a label on the survey, whatever the threshold (answer of 2026-11-17): a
+    window that holds no labelled peak gets one at the survey's smoothed maximum inside it (``be`` on the same axis as the windows)."""
+    e = np.asarray(be, dtype=float)
+    order = np.argsort(e)
+    s = moving_mean(np.asarray(y, dtype=float)[order], 5)
+    e = e[order]
+    have = {p.region_line for p in found if p.region_line}
+    out = list(found)
+    by_line: dict[str, tuple[float, float]] = {}
+    for line, lo, hi in regions:  # copies of a line: the union of their windows
+        a, b = by_line.get(line, (lo, hi))
+        by_line[line] = (min(a, lo), max(b, hi))
+    for line, (lo, hi) in by_line.items():
+        if line in have:
+            continue
+        m = (e >= lo) & (e <= hi)
+        if m.sum() < 3:
+            continue
+        i = int(np.argmax(np.where(m, s, -np.inf)))
+        out.append(SurveyPeak(float(e[i]), float(s[i] - s[m].min()), (), line, frozenset(sample_elements), below_threshold=True))
+    return out
 
 
 def identify_peaks(
@@ -172,4 +201,5 @@ __all__ = [
     "core_levels",
     "find_survey_peaks",
     "identify_peaks",
+    "label_measured_lines",
 ]

@@ -128,6 +128,7 @@ def test_detect_finds_two_sulfur_species_and_stops_at_the_noise() -> None:
     assert [c.n for c in cands[:2]] == [1, 2] and cands[0].dbic is None and cands[1].dbic < 0 and cands[0].kept and cands[1].kept
     assert cands[1].bic == pytest.approx(res.metrics["bic"]) and cands[1].dbic == pytest.approx(cands[1].bic - cands[0].bic)
     assert all(not c.kept and c.note for c in cands[2:]) and len(cands) <= 3
+    assert all(c.info_only for c in cands[2:] if "no peak stands out" in c.note)  # never kept on ΔBIC alone
     assert centres == [pytest.approx(160.0, abs=0.05), pytest.approx(162.2, abs=0.05)]
     assert all(c.doublet and c.splitting == 1.18 for c in res.model.components)
     assert [c.name for c in res.model.components] == ["S 2p #1", "S 2p #2"]

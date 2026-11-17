@@ -41,7 +41,7 @@ from kabal.core.xps.fit import (
     poisson_sigma,
     transfer_names,
 )
-from kabal.core.xps.identify import SurveyPeak, find_survey_peaks, identify_peaks
+from kabal.core.xps.identify import SurveyPeak, find_survey_peaks, identify_peaks, label_measured_lines
 from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -606,6 +606,11 @@ class XpsStore:
         cand = next((c for c in self.fit_candidates(entry_id, key) if c.get("n") == n), None)
         if cand is None:
             raise XpsStoreError(f"No detected model with {n} components to use: press Detect peaks again.")
+        if cand.get("info_only") or "comparison only" in str(cand.get("note") or ""):
+            raise XpsStoreError(
+                f"The model with {n} components adds a component where no peak stands out; its ΔBIC is information only. "
+                "Add a component there with Place peak."
+            )
         rec = dict(self._fit_record(entry_id, key))
         model = FitModel.from_dict(cand["result"].get("model"))
         rec.update(
@@ -702,6 +707,54 @@ class XpsStore:
             for cand in res.candidates:
                 transfer_names(old, cand.result.model.components, line)
         return self._store_result(entry_id, key, res, detected=True)
+
+    def splitting_sources(self, entry_id: str, key: str) -> list[dict[str, Any]]:
+        """The splittings of the same line fitted elsewhere in the project (other regions or samples), to fix this region's doublets
+        at one of them (answer of 2026-11-17: 151 Ti 2p ← 149 Ti 2p). From each stored fit and from the models its "Detect peaks"
+        tried (a 1-doublet model can hold the value wanted). Each row: ``label``, ``value``, ``source`` (the text recorded)."""
+        line = self.region_line(entry_id, key).split(" (")[0]
+        out: list[dict[str, Any]] = []
+        for entry in self.list_acquisitions():
+            regs = {r.key: r for r in self.sample_regions(entry.acq_id)}
+            for rkey, rec in (entry.sample_settings.get("fits") or {}).items():
+                region = regs.get(rkey)
+                if region is None or region.line.split(" (")[0] != line or (entry.acq_id == entry_id and rkey == key):
+                    continue
+                file = region.source
+                models: list[tuple[str, dict]] = []
+                if isinstance(rec.get("result"), dict) and rec["result"].get("ok"):
+                    models.append(("fit", rec["result"].get("model") or {}))
+                for cand in rec.get("candidates") or []:
+                    if isinstance(cand, dict) and not cand.get("info_only") and isinstance(cand.get("result"), dict):
+                        n = cand.get("n")
+                        models.append((f"{n}-component model tried by Detect peaks", cand["result"].get("model") or {}))
+                seen: set[tuple[str, float]] = set()
+                for kind, m in models:
+                    for c in FitModel.from_dict(m).components:
+                        if not c.doublet or (kind, round(c.splitting, 4)) in seen:
+                            continue
+                        seen.add((kind, round(c.splitting, 4)))
+                        where = f"{entry.name} (file {file}) · {c.name}"
+                        out.append({
+                            "label": f"{where} · {c.splitting:.3f} eV" + ("" if kind == "fit" else f" · {kind}"),
+                            "value": float(c.splitting),
+                            "source": f"{where}, {'its fit' if kind == 'fit' else 'the ' + kind} ({entry.acq_id}, {rkey})",
+                        })  # fmt: skip
+        return out
+
+    def fix_splitting(self, entry_id: str, key: str, value: float, source: str, cids: list[str] | None = None) -> XpsAcquisition:
+        """Fix the splitting of the doublets ``cids`` (all doublets of the region when ``None``) at ``value``, recording ``source``.
+        The fit becomes outdated until refitted."""
+        model = self.fit_model(entry_id, key)
+        targets = [c for c in model.components if c.doublet and (cids is None or c.cid in cids)]
+        if not targets:
+            raise XpsStoreError("No doublet to fix the splitting of.")
+        try:
+            new = {c.cid: c.with_fixed_splitting(value, source) for c in targets}
+        except FitError as exc:
+            raise XpsStoreError(str(exc)) from exc
+        model.components = [new.get(c.cid, c) for c in model.components]
+        return self.set_fit_model(entry_id, key, model)
 
     def place_peak(self, entry_id: str, key: str, at_eV: float) -> tuple[FitResult, str]:
         """"Place peak": add a component (a doublet on a doublet line) at ``at_eV`` on the STORED axis, then fit everything.
@@ -1178,7 +1231,8 @@ class XpsStore:
         windows = [(r.line, min(r.start_eV, r.end_eV) + shift_eV, max(r.start_eV, r.end_eV) + shift_eV) for r in regs]
         elements = {e for r in regs if (e := region_line(r.name, r.atomic_number).element)}
         peaks = [(e + shift_eV, h) for e, h in find_survey_peaks(be, y)]
-        return identify_peaks(peaks, elements, regions=windows)
+        found = identify_peaks(peaks, elements, regions=windows)
+        return label_measured_lines(found, np.asarray(be, dtype=float) + shift_eV, y, windows, elements)
 
     def composition_names(self) -> list[str]:
         """Compositions in use by experiments, XRD scans and XPS acquisitions (for the autocomplete)."""

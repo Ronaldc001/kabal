@@ -88,3 +88,16 @@ def test_library_rows_need_line_and_source_with_an_energy_and_suggest_names() ->
     assert [s.name for s in suggest_states("S 2p (2)", 160.9, lib)] == ["B-test"]  # a copy's suffix is ignored; A-test is 0.9 eV away
     assert suggest_states("Ti 2p", 160.0, lib) == [] and math.isclose(suggest_states("S 2p", 161.6, lib)[0].delta_eV, 0.4)
     assert StateName.from_dict(lib[0].to_dict()) == lib[0] and StateName.from_dict({"name": "y", "be_eV": "bad"}).be_eV is None
+
+
+def test_every_measured_line_is_labelled_even_below_the_threshold() -> None:
+    from kabal.core.xps.identify import label_measured_lines
+
+    be = np.arange(300.0, 150.0, -0.5)
+    y = 1000.0 + 50.0 * np.exp(-0.5 * ((be - 200.0) / 1.0) ** 2) + 9000.0 * np.exp(-0.5 * ((be - 285.0) / 1.0) ** 2)
+    regions = [("C 1s", 276.0, 296.0), ("Cl 2p", 193.0, 213.0), ("Cl 2p", 190.0, 210.0)]  # two copies of Cl 2p
+    found = identify_peaks([(285.0, 9000.0)], {"C", "Cl"}, regions=regions)
+    every = label_measured_lines(found, be, y, regions, {"C", "Cl"})
+    cl = [p for p in every if p.region_line == "Cl 2p"]
+    assert len(every) == 2 and len(cl) == 1 and cl[0].below_threshold and cl[0].energy_eV == pytest.approx(200.0, abs=0.6)
+    assert "below the detection threshold" in cl[0].hover and cl[0].label == "Cl 2p"

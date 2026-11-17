@@ -194,14 +194,14 @@ def test_detect_keeps_the_models_it_tried_and_the_user_can_pick_one(app: KabalAp
     fs.detect_btn.clicks += 1
     cands = store.fit_candidates(aid, key)
     assert cands and cands[0]["n"] == 1 and cands[0]["in_use"] and fs.models_box.visible
-    assert fs.models.value.startswith("1 doublet · BIC ") and "kept by the rule" in fs.models.value
+    assert fs.models.value.startswith("1 doublet · BIC ") and "kept: a peak stands out and the BIC is lower" in fs.models.value
     assert "BIC " in fs.metrics.object
-    assert len(cands) == 2  # a model with one more doublet, tried for comparison only: picking it uses its fitted values
-    other = fs.models.options[1]
-    assert "ΔBIC" in other and "not kept" in other
-    fs.models.value = other
-    model, result, stale = store.fit_record(aid, key)
-    assert len(model.components) == 2 and result is not None and not stale and store.fit_candidates(aid, key)[1]["in_use"]
+    # a model with one more doublet where no peak stands out: its ΔBIC is information only, never selectable (answer of 2026-11-17)
+    assert len(cands) == 2 and cands[1]["info_only"] and fs.models.options == [fs.models.value]
+    assert "ΔBIC" in fs.models_info.object and "information only" in fs.models_info.object and "Place peak" in fs.models_info.object
+    with pytest.raises(XpsStoreError, match="information only"):
+        store.use_candidate(aid, key, 2)
+    assert len(store.fit_model(aid, key).components) == 1
     with pytest.raises(XpsStoreError, match="No detected model with 7"):
         store.use_candidate(aid, key, 7)
     fs.fit_btn.clicks += 1  # a plain fit keeps the models tried
@@ -284,7 +284,8 @@ def test_state_names_do_not_change_the_fit_digest_and_14c_fits_stay_current() ->
     m = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0)])
     named = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0, state="Li2S")])
     assert m.digest() == named.digest()
-    comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in m.components]
+    old_fields = {"state", "splitting_source"}  # a 14c-1 record has neither field
+    comps = [{k: v for k, v in c.to_dict().items() if k not in old_fields} for c in m.components]
     legacy = hashlib.sha256(json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()).hexdigest()[:16]
     assert m.matches_digest(legacy) and not m.matches_digest("0" * 16)
 
@@ -368,3 +369,38 @@ def test_survey_peaks_are_labelled_and_the_library_suggests_names(app: KabalApp)
     fs.states_btn.clicks += 1
     assert list(fs.state_table.value.columns) == ["Name", "Line", "BE (eV)", "Source", "Note"]
     assert "srdata.nist.gov/xps" in fs.nist_link.object
+
+
+def test_fix_splitting_from_another_fit_records_the_source(app: KabalApp) -> None:  # noqa: F811
+    """Answer of 2026-11-17: a weak region's doublets take the splitting fitted on another sample (151 Ti 2p ← 149 Ti 2p)."""
+    store = XpsStore(app.catalog)
+    first = _by_name(app, "B25_prist_01")
+    other = _by_name(app, "B25_035V_Dch_01")
+    key_first = next(r.key for r in store.sample_regions(first) if r.line == "S 2p")
+    store.detect_fit(first, key_first)
+    fitted = store.fit_model(first, key_first).components[0].splitting
+    app._open_xps(other)
+    sec = app.experiment_view._xps
+    sec.select_region_label("S 2p")
+    sec.continue_as_measured()
+    sec.steps.value = STEPS[2]
+    fs = sec.fit_step
+    fs.detect_btn.clicks += 1
+    key = sec.current_region
+    srcs = store.splitting_sources(other, key)
+    assert srcs and srcs[0]["value"] == pytest.approx(fitted) and "B25_prist_01" in srcs[0]["label"]
+    assert fs.split_row.visible and list(fs.split_from.options)[0] == srcs[0]["label"]
+    fs.split_from.value = srcs[0]["label"]
+    store.save_line_defaults([])  # (the value must not come from the table)
+    fs.split_fix.clicks += 1
+    c = store.fit_model(other, key).components[0]
+    assert c.splitting == pytest.approx(fitted) and c.splitting_min is None and "B25_prist_01" in c.splitting_source
+    assert store.fit_status(other, key)[2] == "the components changed"
+    assert "fixed from B25_prist_01" in fs.doublet_info.object and "(from another fit)" in fs.table.value.iloc[0]["Doublet"]
+    fs.fit_btn.clicks += 1
+    assert store.fit_model(other, key).components[0].splitting == pytest.approx(fitted)  # fixed: the fit keeps it
+    with pytest.raises(XpsStoreError, match="positive"):
+        store.fix_splitting(other, key, -1.0, "x")
+    store.reset_line_defaults()
+    fs.split_table.clicks += 1
+    assert store.fit_model(other, key).components[0].splitting_source is None

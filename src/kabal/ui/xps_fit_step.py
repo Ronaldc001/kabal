@@ -72,8 +72,11 @@ CONTROL_HELP = {
     "doublet": "Doublet: draws both spin–orbit partners; the 2p1/2 sits at + splitting with the area ratio of the doublet table. "
     "Ti 2p and V 2p let the 2p1/2 be broader, up to the largest FWHM ratio.",
     "remove": "Remove: deletes this component.",
-    "models": "Models tried by Detect peaks: BIC weighs the fit against the number of free values (lower is better); a component "
-    "was added only when ΔBIC < 0. Pick another model to use it instead.",
+    "split_from": "Splitting from another fit: fixes the splitting at the value fitted for the same line elsewhere (e.g. a stronger "
+    "sample); the source is recorded. Back to the doublet table undoes it.",
+    "models": "Models tried by Detect peaks: a component is added only where a peak stands out of the noise and lowers the BIC "
+    "(ΔBIC < 0). Pick another of these models to use it. The grey lines below are information only: their extra component sits "
+    "where no peak stands out; to add one there, use Place peak.",
     "limits": "FWHM limits: a free width stays between these values in every fit of this project (below the instrument resolution "
     "a width is unphysical).",
     "doublet_table": "One row per line. Fixed splitting: leave Min and Max empty. FWHM 'separate' lets the high-BE partner be broader, "
@@ -186,6 +189,19 @@ class FitStep:
         self.area_ratio = pn.widgets.FloatInput(name="× ratio", value=1.0, step=0.1, start=0.0, width=90, margin=(4, 0, 0, 0))
         self.doublet = pn.widgets.Checkbox(name="Doublet", margin=(8, 12, 0, 0), css_classes=["kabal-xps-fit-doublet"])
         self.doublet_info = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-doublet-info"])
+        # "Fix splitting from another fit" (answer of 2026-11-17)
+        self.split_from = pn.widgets.Select(name="Splitting from another fit", options={}, width=420, margin=(4, 8, 0, 0),
+                                            css_classes=["kabal-xps-fit-split-from"])  # fmt: skip
+        self.split_all = pn.widgets.Checkbox(name="all doublets of this region", value=True, margin=(30, 8, 0, 0))
+        self.split_fix = pn.widgets.Button(name="Fix splitting", button_type="light", margin=(22, 8, 0, 0),
+                                           css_classes=["kabal-xps-fit-split-fix"])  # fmt: skip
+        self.split_table = pn.widgets.Button(name="Back to the doublet table", button_type="light", margin=(22, 0, 0, 0),
+                                             css_classes=["kabal-xps-fit-split-table"])  # fmt: skip
+        self.split_row = pn.Column(
+            pn.Row(self.split_from, self.split_all, self.split_fix, self.split_table, margin=0, styles={"flex-wrap": "wrap"}),
+            _help("split_from"), margin=0, sizing_mode="stretch_width", visible=False,
+        )  # fmt: skip
+        self._split_sources: dict[str, dict] = {}
         self.remove_btn = pn.widgets.Button(name="Remove", button_type="light", margin=(4, 0, 0, 0), css_classes=["kabal-xps-fit-remove"])
         self.advanced = pn.Card(
             pn.Row(pn.pane.HTML("<b style='font-size:12.5px;'>Keep fixed:</b>", margin=(10, 8, 0, 0)), self.fix_center, self.fix_fwhm,
@@ -203,7 +219,7 @@ class FitStep:
             pn.Row(self.state_select, self.suggest_text, self.suggest_use, margin=0), _help("state"),
             pn.Row(self.shape, margin=0), _help("shape"),
             self.advanced,
-            pn.Row(self.doublet, self.doublet_info, margin=0), _help("doublet"),
+            pn.Row(self.doublet, self.doublet_info, margin=0), _help("doublet"), self.split_row,
             pn.Row(self.remove_btn, margin=0), _help("remove"),
             margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-details"],
             styles={"border-top": "1px solid #e3e1dc", "padding-top": "4px"},
@@ -212,9 +228,10 @@ class FitStep:
         self.models = pn.widgets.RadioBoxGroup(
             name="Models tried", options=[], inline=False, margin=(2, 0, 0, 0), css_classes=["kabal-xps-fit-models"]
         )
+        self.models_info = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-models-info"])
         self.models_box = pn.Column(
             pn.pane.HTML("<b style='font-size:12.5px;'>Models tried by Detect peaks</b>", margin=(8, 0, 0, 0)), self.models,
-            _help("models"), margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-models-box"],
+            self.models_info, _help("models"), margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-models-box"],
         )  # fmt: skip
         self._model_n: dict[str, int] = {}
         lim = FitLimits()
@@ -323,6 +340,8 @@ class FitStep:
         self.state_close.on_click(lambda _e: setattr(self.state_popover, "visible", False))
         self.state_select.param.watch(lambda _e: self.s._safe(self._on_state_select), "value")
         self.suggest_use.on_click(lambda _e: self.s._safe(self.use_suggestion))
+        self.split_fix.on_click(lambda _e: self.s._safe(self.fix_splitting))
+        self.split_table.on_click(lambda _e: self.s._safe(self.splitting_from_table))
         self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
         for w in (self.fwhm_min, self.fwhm_max):
             w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
@@ -562,6 +581,27 @@ class FitStep:
         store.set_fit_model(aid, key, model)
         self.s._draw()
 
+    def fix_splitting(self) -> None:
+        if self.selected is None or self.split_from.value not in self._split_sources:
+            raise XpsStoreError("Choose a fit to take the splitting from.")
+        store, aid, key = self._ctx
+        src = self._split_sources[self.split_from.value]
+        store.fix_splitting(aid, key, src["value"], src["source"], None if self.split_all.value else [self.selected])
+        self.s._notify("info", f"Splitting fixed at {src['value']:.3f} eV (from {src['source']}): press Fit.")
+        self.s._draw()
+
+    def splitting_from_table(self) -> None:
+        if self.selected is None:
+            return
+        store, aid, key = self._ctx
+        d = store.region_doublet(aid, key)
+        if d is None:
+            raise XpsStoreError("No doublet-table row for this line.")
+        model = store.fit_model(aid, key)
+        model.components = [c.apply_doublet(d) if c.cid == self.selected else c for c in model.components]
+        store.set_fit_model(aid, key, model)
+        self.s._draw()
+
     def use_suggestion(self) -> None:
         if self.selected is None or not self._suggested:
             return
@@ -663,18 +703,24 @@ class FitStep:
     def _fill_models(self, candidates: list[dict[str, Any]], doublet: bool) -> None:
         """One radio option per model "Detect peaks" tried: components, BIC, ΔBIC and why a model was not kept."""
         noun = "doublet" if doublet else "component"
-        labels, in_use = [], None
+        labels, in_use, info = [], None, []
         self._model_n = {}
         for c in candidates:
             n = int(c.get("n", 0))
             text = f"{n} {noun}{'s' if n != 1 else ''} · BIC {_fmt(c.get('bic'), 1)}"
             if c.get("dbic") is not None:
                 text += f" · ΔBIC {c['dbic']:+.1f}"
-            text += " · kept by the rule" if c.get("kept") else f" · not kept: {c.get('note') or 'does not lower the BIC'}"
+            if c.get("info_only") or "comparison only" in str(c.get("note") or ""):
+                info.append(f"{text} · information only: no peak stands out there (add one with Place peak)")
+                continue
+            text += " · kept: a peak stands out and the BIC is lower" if c.get("kept") else f" · not kept: {c.get('note') or 'does not lower the BIC'}"
             labels.append(text)
             self._model_n[text] = n
             if c.get("in_use"):
                 in_use = text
+        self.models_info.object = "".join(
+            f"<div style='font-size:12.5px; color:#8a8f98; padding-left:22px;'>{html.escape(s)}</div>" for s in info
+        )
         self._loading = True
         try:
             self.models.options = labels
@@ -805,7 +851,8 @@ class FitStep:
             if c.cid in not_sig:
                 status.append("not significant")
             dbl = (
-                f"Δ {c.splitting:.2f} eV · {1 / c.ratio:.0f}:1" + (f" · FWHM ×{c.fwhm_ratio:.2f}" if c.fwhm_ratio_max > 1 else "")
+                f"Δ {c.splitting:.2f} eV{' (from another fit)' if c.splitting_source else ''} · {1 / c.ratio:.0f}:1"
+                + (f" · FWHM ×{c.fwhm_ratio:.2f}" if c.fwhm_ratio_max > 1 else "")
                 if c.doublet and c.ratio > 0
                 else "—"
             )
@@ -860,12 +907,21 @@ class FitStep:
                     "fixed" if comp.splitting_min is None or comp.splitting_max is None
                     else f"fitted in {comp.splitting_min:g}–{comp.splitting_max:g} eV"
                 )  # fmt: skip
+                if comp.splitting_source:
+                    bounds = f"fixed from {html.escape(comp.splitting_source)}"
                 fw = "same FWHM" if comp.fwhm_ratio_max <= 1 else f"2p1/2 FWHM up to ×{comp.fwhm_ratio_max:g}"
                 self.doublet_info.object = HELP.format(
                     f"Splitting {comp.splitting:.3f} eV ({bounds}) · area ratio {comp.ratio:g} · {fw}"
                 )
+                store, aid, key = self._ctx
+                srcs = store.splitting_sources(aid, key)
+                self._split_sources = {s["label"]: s for s in srcs}
+                self.split_from.options = list(self._split_sources)
+                self.split_row.visible = bool(srcs) or bool(comp.splitting_source)
+                self.split_table.visible = bool(comp.splitting_source)
             else:
                 self.doublet_info.object = ""
+                self.split_row.visible = False
         finally:
             self._loading = False
 

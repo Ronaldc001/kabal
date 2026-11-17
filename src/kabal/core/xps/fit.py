@@ -129,6 +129,9 @@ class Component:
     ratio: float = 0.5
     fwhm_ratio: float = 1.0
     fwhm_ratio_max: float = 1.0
+    #: where a fixed splitting comes from when it was taken from another fit (answer of 2026-11-17), e.g. "149 Ti 2p #1, 5.947 eV";
+    #: ``None`` = the doublet table's value
+    splitting_source: str | None = None
     #: the project's chemical-state name given to this component (``core/xps/states.py``); a label, not part of the fit
     state: str | None = None
 
@@ -147,9 +150,18 @@ class Component:
         separate = d.fwhm_policy == "separate"
         return replace(
             self, doublet=True, splitting=d.splitting_eV, splitting_min=d.splitting_min, splitting_max=d.splitting_max, ratio=d.ratio,
+            splitting_source=None,
             fwhm_ratio=1.0 if not separate else max(1.0, min(self.fwhm_ratio, d.fwhm_ratio_max)),
             fwhm_ratio_max=d.fwhm_ratio_max if separate else 1.0,
         )  # fmt: skip
+
+    def with_fixed_splitting(self, value: float, source: str) -> Component:
+        """This doublet with its splitting fixed at ``value`` (eV), taken from another fit; ``source`` says which."""
+        if not self.doublet:
+            raise FitError(f"{self.name} is not a doublet.")
+        if not (math.isfinite(value) and value > 0):
+            raise FitError("The splitting must be a positive number of eV.")
+        return replace(self, splitting=float(value), splitting_min=None, splitting_max=None, splitting_source=source)
 
     def peaks(self) -> list[tuple[float, float, float]]:
         """``(centre, fwhm, area)`` of each peak this component draws (two for a doublet)."""
@@ -196,15 +208,21 @@ class FitModel:
 
     def digest(self) -> str:
         """Fingerprint of what the fit depends on (the chemical-state names are labels and do not count)."""
-        comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in self.components]
-        return hashlib.sha256(json.dumps({"components": comps}, sort_keys=True).encode()).hexdigest()[:16]
+        return hashlib.sha256(json.dumps({"components": self._digest_comps()}, sort_keys=True).encode()).hexdigest()[:16]
+
+    def _digest_comps(self) -> list[dict]:
+        """The components as the digest sees them: without the chemical-state name (a label), and without fields added later while
+        they hold their default (``splitting_source`` None), so fits stored before those fields keep matching."""
+        return [
+            {k: v for k, v in c.to_dict().items() if k != "state" and not (k == "splitting_source" and v is None)}
+            for c in self.components
+        ]
 
     def matches_digest(self, stored: object) -> bool:
         """``stored`` is this model's digest, or the digest a 14c-1 fit stored for the same components (before the names)."""
         if stored == self.digest():
             return True
-        comps = [{k: v for k, v in c.to_dict().items() if k != "state"} for c in self.components]
-        legacy = json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()
+        legacy = json.dumps({"components": self._digest_comps(), "engine": "14c-1"}, sort_keys=True).encode()
         return stored == hashlib.sha256(legacy).hexdigest()[:16]
 
 
@@ -357,10 +375,14 @@ class Candidate:
     kept: bool
     result: FitResult
     note: str = ""
+    #: a component where no peak stands out, fitted only to show its ΔBIC: never kept, never selectable (user's answer of
+    #: 2026-11-17: the peak threshold is the gate, ΔBIC is information, an extra component comes only from Place peak)
+    info_only: bool = False
 
     def to_dict(self) -> dict:
         return {
-            "n": self.n, "bic": self.bic, "dbic": self.dbic, "kept": self.kept, "note": self.note, "result": self.result.to_dict(),
+            "n": self.n, "bic": self.bic, "dbic": self.dbic, "kept": self.kept, "note": self.note, "info_only": self.info_only,
+            "result": self.result.to_dict(),
         }  # fmt: skip
 
 
@@ -832,8 +854,10 @@ def detect_and_fit(
                     trial = trial_of(FitModel([*model.components, *extra]))[1] if extra else None
                     if trial is not None and trial.ok:
                         b = trial.metrics["bic"]
-                        note = "no peak stands out of the noise there (tried for comparison only)"
-                        candidates.append(Candidate(len(trial.model.components), b, b - best.metrics["bic"], False, trial, note))
+                        note = "no peak stands out of the noise there: ΔBIC for information only (add a component with Place peak)"
+                        candidates.append(
+                            Candidate(len(trial.model.components), b, b - best.metrics["bic"], False, trial, note, info_only=True)
+                        )
                 break
             start = FitModel([*model.components, *new])
         plain, trial = trial_of(start)
