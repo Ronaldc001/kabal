@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import plotly.graph_objects as go
 
@@ -211,17 +213,25 @@ def build_profile_region_figure(
     source_text: str | None,
     note: str | None,
     times_s: list[float] | None = None,
-    shift_eV: float = 0.0,
+    shift_eV: float | list[float] = 0.0,
+    calibrated: bool = True,
 ) -> go.Figure:
     """One region of a depth profile: one curve per sputter cycle (legend ``Sputter cycle 0 · 90 s (unverified)``), the ion source as the
-    header gives it in the title, and ``note`` (the monatomic Ar⁺ caution) written in the figure under the plot."""
+    header gives it in the title, and ``note`` (the monatomic Ar⁺ caution) written in the figure under the plot. ``shift_eV``: one
+    shift for every cycle, or one per cycle (the calibration of each cycle, Phase 14e); ignored when not ``calibrated``."""
     from kabal.core.xps.profile import SPUTTER_CYCLE_TITLE, cycle_tick_labels
 
     y = np.atleast_2d(np.asarray(cycles_y, dtype=float))
-    x = np.asarray(be, dtype=float) + float(shift_eV)
+    shifts = list(shift_eV) if isinstance(shift_eV, list | tuple) else [float(shift_eV)] * y.shape[0]
+    if not calibrated:
+        shifts = [0.0] * y.shape[0]
+    base = np.asarray(be, dtype=float)
     ticks = cycle_tick_labels(y.shape[0], times_s)
     fig = go.Figure()
+    lo, hi = math.inf, -math.inf
     for i, (row, tick) in enumerate(zip(y, ticks, strict=True)):
+        x = base + float(shifts[i] if i < len(shifts) else 0.0)
+        lo, hi = min(lo, float(np.min(x))), max(hi, float(np.max(x)))
         fig.add_trace(
             go.Scatter(
                 x=x, y=row, mode="lines", name=f"{SPUTTER_CYCLE_TITLE} {tick}", line={"color": get_dataset_color(i), "width": 1.5},
@@ -230,16 +240,98 @@ def build_profile_region_figure(
         )  # fmt: skip
     apply_plotly_publication_theme(fig)
     title = label + (f" · sputtered with {source_text}" if source_text else "")
-    fig.update_layout(title={"text": title, "font": {"size": 13}, "x": 0.02}, margin={"l": 70, "r": 20, "t": 30, "b": 90 if note else 50})
-    if note:
-        fig.add_annotation(
-            text=note, xref="paper", yref="paper", x=0, y=-0.22, xanchor="left", yanchor="top", showarrow=False,
-            font={"size": 11, "color": "#92400e"}, align="left",
-        )  # fmt: skip
-    lo, hi = float(np.min(x)), float(np.max(x))
-    fig.update_xaxes(title_text=X_TITLE_CAL, range=[hi, lo])
+    _profile_layout(fig, title, note)
+    fig.update_xaxes(title_text=X_TITLE_CAL if calibrated else X_TITLE_RAW, range=[hi, lo])
     fig.update_yaxes(title_text=Y_TITLE, rangemode="tozero")
     return fig
 
 
-__all__ = ["X_TITLE_CAL", "X_TITLE_RAW", "Y_TITLE", "build_fit_figure", "build_profile_region_figure", "build_region_figure"]
+def _profile_layout(fig: go.Figure, title: str, note: str | None) -> None:
+    """Title, legend under the plot and the monatomic Ar⁺ note written in the figure (so an exported figure keeps it)."""
+    fig.update_layout(
+        title={"text": title, "font": {"size": 13}, "x": 0.02}, margin={"l": 70, "r": 20, "t": 34, "b": 120 if note else 90},
+        legend={"orientation": "h", "x": 0, "y": -0.2, "yanchor": "top", "font": {"size": 11}},
+    )  # fmt: skip
+    if note:
+        fig.add_annotation(
+            text=note, xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom", showarrow=False,
+            font={"size": 10.5, "color": "#92400e"}, align="left",
+        )  # fmt: skip
+        fig.update_layout(margin={"t": 52})
+
+
+def _cycle_axis(fig: go.Figure, tick_labels: list[str]) -> None:
+    """The "Sputter cycle" axis: one tick per cycle, labelled ``0 · 90 s (unverified)`` when a time was decoded."""
+    from kabal.core.xps.profile import SPUTTER_CYCLE_TITLE
+
+    n = len(tick_labels)
+    fig.update_xaxes(
+        title_text=SPUTTER_CYCLE_TITLE, tickmode="array", tickvals=list(range(n)), ticktext=tick_labels, range=[-0.3, n - 0.7],
+    )  # fmt: skip
+
+
+def build_profile_trend_figure(
+    tick_labels: list[str],
+    series: list[tuple[str, list[float | None]]],
+    y_title: str,
+    title: str,
+    note: str | None = None,
+) -> go.Figure:
+    """One line per element line over the sputter cycles (areas, areas ÷ cycle 0, or atomic %); a missing value is a gap."""
+    fig = go.Figure()
+    for i, (name, values) in enumerate(series):
+        y = [np.nan if v is None else float(v) for v in values]
+        fig.add_trace(
+            go.Scatter(
+                x=list(range(len(y))), y=y, mode="lines+markers", name=name, customdata=tick_labels,
+                line={"color": get_dataset_color(i), "width": 1.8}, marker={"size": 7},
+                hovertemplate="cycle %{customdata}<br>%{y:.4g}<extra>" + name + "</extra>",
+            )
+        )  # fmt: skip
+    apply_plotly_publication_theme(fig)
+    _profile_layout(fig, title, note)
+    _cycle_axis(fig, tick_labels)
+    fig.update_yaxes(title_text=y_title, rangemode="tozero")
+    return fig
+
+
+def build_profile_shares_figure(
+    tick_labels: list[str],
+    states: list[str],
+    cycles: list[dict[str, tuple[float, float | None]] | None],
+    title: str,
+    note: str | None = None,
+) -> go.Figure:
+    """The chemical-state shares of one region over the sputter cycles, in % with ±1σ error bars (a cycle without a fit is a gap)."""
+    fig = go.Figure()
+    x = list(range(len(cycles)))
+    for i, state in enumerate(states):
+        y, err = [], []
+        for row in cycles:
+            v = (row or {}).get(state)
+            y.append(np.nan if v is None else 100.0 * v[0])
+            err.append(np.nan if (v is None or v[1] is None) else 100.0 * v[1])
+        fig.add_trace(
+            go.Scatter(
+                x=x, y=y, mode="lines+markers", name=state, customdata=tick_labels, line={"color": get_dataset_color(i), "width": 1.8},
+                marker={"size": 7}, error_y={"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4},
+                hovertemplate="cycle %{customdata}<br>%{y:.1f} %<extra>" + state + "</extra>",
+            )
+        )  # fmt: skip
+    apply_plotly_publication_theme(fig)
+    _profile_layout(fig, title, note)
+    _cycle_axis(fig, tick_labels)
+    fig.update_yaxes(title_text="Share of the region (%)", range=[0, 105])
+    return fig
+
+
+__all__ = [
+    "X_TITLE_CAL",
+    "X_TITLE_RAW",
+    "Y_TITLE",
+    "build_fit_figure",
+    "build_profile_region_figure",
+    "build_profile_shares_figure",
+    "build_profile_trend_figure",
+    "build_region_figure",
+]

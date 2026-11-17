@@ -46,6 +46,7 @@ from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, 
 from kabal.ui.xps_fit_step import FitStep
 from kabal.ui.xps_guide import StepState, status_html, step_state, stepper_items
 from kabal.ui.xps_plots import build_region_figure
+from kabal.ui.xps_profile_view import ProfileView
 from kabal.ui.xps_quant_step import QuantStep
 from kabal.ui.xps_stepper import Stepper
 from kabal.ui.xrd_plots import message_figure
@@ -77,6 +78,9 @@ STEP_HELP = {
 }
 #: steps not built yet: their help line says when they come (all four built since 14d)
 STEP_COMING: dict[str, str] = {}
+#: a depth-profile entry (Phase 14e): the guided steps on cycle 0, or the series
+VIEW_STEPS = "Guided steps (cycle 0)"
+VIEW_PROFILE = "Depth profile"
 VIEW_WITH_BG = "Data + background"
 VIEW_SUBTRACTED = "Subtracted"
 
@@ -279,9 +283,11 @@ class XpsSection:
         # ---------------------------------------------------------------------------------------------------------- steps
         #: variant C (chosen 2026-11-17): circles with the titles and a one-line summary beside them, joined by a line
         self.steps = Stepper(
-            value=STEPS[0], items=stepper_items(STEPS, None), margin=(16, 0, 0, 0), sizing_mode="stretch_width", height=44,
+            value=STEPS[0], items=stepper_items(STEPS, None), margin=0, sizing_mode="stretch_width", height=44,
             css_classes=["kabal-xps-steps"],
         )  # fmt: skip
+        #: a plain layout around the stepper: hiding it hides the stepper (a ReactiveHTML model's own ``visible`` did not reach the page)
+        self.steps_box = pn.Column(self.steps, margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-steps-box"])
         self.step_help = pn.pane.HTML("", margin=(0, 8, 0, 0), css_classes=["kabal-xps-step-help"], sizing_mode="stretch_width")
         # the guided workflow (D): one friendly status line, the longer explanations behind ⓘ
         self.guide: StepState | None = None
@@ -435,6 +441,13 @@ class XpsSection:
         self._fit_shift = 0.0
         self.fit_step = FitStep(self)
         self.quant_step = QuantStep(self)
+        # ---- depth profiles (Phase 14e): a view of the whole series, chosen here (shown only for a .pro entry)
+        self._is_profile = False
+        self.view_select = pn.widgets.RadioButtonGroup(
+            name="View", options=[VIEW_STEPS, VIEW_PROFILE], value=VIEW_STEPS, button_type="default", margin=(16, 0, 0, 0),
+            stylesheets=[SEGMENTED_CSS], css_classes=["kabal-xps-view"], visible=False,
+        )  # fmt: skip
+        self.profile_view = ProfileView(self)
         self.step_panel = pn.Column(self.step_calibrate, margin=0, sizing_mode="stretch_width", styles={"overflow": "visible"})
 
         # ---------------------------------------------------------------------------------------------------------- plot + status
@@ -545,8 +558,9 @@ class XpsSection:
             styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto", "gap": "8px"},
         )  # fmt: skip
         self.card = pn.Column(
-            header, self.header_chips, self.acq_select, self.region_select, self.steps, self.step_help_row, self.step_status,
-            self.context_box, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
+            header, self.header_chips, self.acq_select, self.region_select, self.view_select, self.steps_box, self.step_help_row,
+            self.step_status, self.context_box, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
+            self.profile_view.panel,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -569,6 +583,7 @@ class XpsSection:
             w.param.watch(self._on_background_edit, "value")
         self.bg_view.param.watch(lambda _e: self._safe(self._draw), "value")
         self.axis_toggle.param.watch(lambda _e: self._safe(self._draw), "value")
+        self.view_select.param.watch(lambda _e: self._safe(self._apply_view), "value")
         self.cal_chip.on_click(lambda _e: self._toggle_popover())
         self.popover_done.on_click(lambda _e: self._close_popover())
         self.presets_btn.on_click(lambda _e: setattr(self.preset_editor, "visible", not self.preset_editor.visible))
@@ -672,6 +687,15 @@ class XpsSection:
             return
         self.members = store.members(acq.acq_id)
         self.regions = store.sample_regions(acq.acq_id)
+        self._is_profile = store.is_profile(acq.acq_id)
+        self._loading = True
+        try:
+            self.view_select.visible = self._is_profile
+            if not self._is_profile:
+                self.view_select.value = VIEW_STEPS
+        finally:
+            self._loading = False
+        self._show_view_parts()
         in_use = self._in_use()
         keys = {r.key for r in self.regions}
         self._loading = True
@@ -748,6 +772,11 @@ class XpsSection:
                 f"{html.escape(current.line)}</b> from {html.escape(current.source_text)}</span>"
             )
             self.source_note.object = ""
+        if self._is_profile and self.acquisition is not None:  # the guided steps show cycle 0, the template of the series
+            n = self.acquisition.n_cycles
+            self.source_note.object = str(self.source_note.object or "") + (
+                f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap; margin-left:8px;'>cycle 0 of {n} (the template)</span>"
+            )
 
     def _files_html(self) -> str:
         rows = "".join(
@@ -1179,7 +1208,9 @@ class XpsSection:
         note = cal.label if (calibrated and cal.reference != "none" and result.ok) else None
         background, bg_label, subtract = None, "Background", False
         self.survey_note.visible = False
-        if self.steps.value in (STEPS[2], STEPS[3]):  # steps 3 and 4: the fit on the data minus the background
+        if self.profile_mode:  # Phase 14e: the series instead of the guided steps
+            self.profile_view.draw()
+        elif self.steps.value in (STEPS[2], STEPS[3]):  # steps 3 and 4: the fit on the data minus the background
             title = f"{region.line} · {acq.name}{src}{pe}"
             self.plot.object = self.fit_step.figure(title, shift, calibrated, note)
             if self.steps.value == STEPS[3]:
@@ -1195,7 +1226,7 @@ class XpsSection:
             if bg.ok and spec.method != "none":
                 background, bg_label = bg.background, f"{spec.label} background"
                 subtract = self.bg_view.value == VIEW_SUBTRACTED
-        if self.steps.value not in (STEPS[2], STEPS[3]):
+        if not self.profile_mode and self.steps.value not in (STEPS[2], STEPS[3]):
             labels = None
             self.survey_peaks = []
             self.survey_note.visible = region.is_survey
@@ -1210,7 +1241,9 @@ class XpsSection:
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])
         self.cal_source.object = self._source_html(cal)
         self.sample_scope.object = self._scope_html(cal, result)
-        self.residual_help.visible = self.steps.value in (STEPS[2], STEPS[3]) and bool(self.fit_step.model.components)
+        self.residual_help.visible = (
+            not self.profile_mode and self.steps.value in (STEPS[2], STEPS[3]) and bool(self.fit_step.model.components)
+        )
         color = "#15803d" if result.ok else "#b45309"
         axis_note = "" if calibrated or cal.reference == "none" else " (plot shows the axis as measured)"
         scope = "every region of the sample" + (f" ({len(self.members)} files)" if len(self.members) > 1 else "")
@@ -1219,6 +1252,28 @@ class XpsSection:
             f"<span style='color:#64748b;'> · applies to {scope}</span></div>"
         )
         self.refresh_guide()
+
+    @property
+    def profile_mode(self) -> bool:
+        """The depth-profile view of a ``.pro`` entry is shown (Phase 14e)."""
+        return self._is_profile and self.view_select.value == VIEW_PROFILE
+
+    def _show_view_parts(self) -> None:
+        """Guided steps or the series: the region pills and the Sample / This region box stay; the rest is one or the other."""
+        profile = self.profile_mode
+        for part in (self.steps_box, self.step_help_row, self.step_status, self.step_panel, self.plot_box, self.cal_line):
+            part.visible = not profile
+        if profile:
+            self.residual_help.visible = False
+            self.survey_note.visible = False
+            self._close_popover()
+        self.profile_view.panel.visible = profile
+
+    def _apply_view(self) -> None:
+        if self._loading:
+            return
+        self._show_view_parts()
+        self._draw()
 
     def _scope_html(self, cal: Calibration, result: CalibrationResult) -> str:
         """Beside the calibration chip: what the one shift of the sample does ("moves all 8 regions by +0.75 eV")."""

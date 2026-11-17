@@ -4,9 +4,10 @@
 optional experiment link (default: a sample entry under its batch, design section 0 item 4) and the values read from its stage-position
 name (batch, composition, state, potential in the XPS convention ``035V`` = 0.35 V), **amber until the user confirms them**. The
 potential field has a ± button (a name may lack its minus: ``013V`` for −0.13 V) and a discharged sample with a small positive potential
-gets an amber "check sign" hint. Depth profiles (``.pro``) are recognised and listed but stored only from step 14e. Nothing is stored
-before the dialog's confirm button; ``ingest`` then stores the acquisitions. Files of the same sample (same batch and position name,
-``core.xps.samples``) become ONE sample entry: each row says which entry or which other file of the import it joins.
+gets an amber "check sign" hint. A depth profile (``.pro``, Phase 14e) is reviewed the same way and stored with all its cycles as a
+sample entry of its own (never grouped with spectra). Nothing is stored before the dialog's confirm button; ``ingest`` then stores the
+acquisitions. Spectra of the same sample (same batch and position name, ``core.xps.samples``) become ONE sample entry: each row says
+which entry or which other file of the import it joins.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from kabal.core.xps.filename import (
 )
 from kabal.core.xps.formats_phi import parse_phi_bytes
 from kabal.core.xps.lines import region_labels
-from kabal.core.xps.model import PHI_DEPTH_PROFILE, STATE_LABELS, ParsedXps, XpsParseError
+from kabal.core.xps.model import STATE_LABELS, ParsedXps, XpsParseError
 from kabal.core.xps.profile import (
     KIND_LABELS,
     SPUTTER_CYCLE_TITLE,
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 TARGET_SAMPLE = "sample"
 AMBER_CSS = ":host input, :host select { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
-PROFILE_NOTE = "Depth profile: recognised, imported from step 14e on (not stored now)."
+PROFILE_NOTE = "Depth profile: one sample entry with all its cycles (never grouped with spectra)."
 CHECK_SIGN_HTML = (
     "<span class='kabal-status-badge kabal-badge-amber kabal-xps-check-sign' title='A discharged sample with a positive potential near 0 V: "
     "the minus may be missing from the name (013V for −0.13 V). Use ± to flip the sign.'>check sign</span>"
@@ -79,7 +80,11 @@ class XpsCandidate:
 
     @property
     def importable(self) -> bool:
-        return self.parsed is not None and not self.parsed.is_depth_profile
+        return self.parsed is not None
+
+    @property
+    def is_profile(self) -> bool:
+        return self.parsed is not None and self.parsed.is_depth_profile
 
 
 class XpsImportSection:
@@ -204,6 +209,8 @@ class XpsImportSection:
         batch and name read from the file; the Name / Batch typed in the row before importing decide in the end."""
         if not it.importable:
             return ""
+        if it.is_profile:
+            return PROFILE_NOTE
         store = self._store()
         name = it.parsed.position_name or it.path.stem if it.parsed else ""
         entry = store.find_entry(it.tokens.batch, name) if store is not None else None
@@ -211,7 +218,7 @@ class XpsImportSection:
             n = len(store.members(entry.acq_id)) if store is not None else 1
             return f"Joins the sample entry {entry.name} ({entry.acq_id}, {n} file{'s' if n != 1 else ''} so far)."
         key = self._key(it)
-        first = next((o for o in self.items if o is not it and o.importable and self._key(o) == key), None)
+        first = next((o for o in self.items if o is not it and o.importable and not o.is_profile and self._key(o) == key), None)
         if first is not None and self.items.index(first) < self.items.index(it):
             return f"Same sample as {first.path.name}: imported as one entry."
         return ""
@@ -221,14 +228,6 @@ class XpsImportSection:
             return pn.Row(
                 pn.pane.HTML(f"<b>{html.escape(it.path.name)}</b><br><span style='color:#b91c1c; font-size:12px;'>{html.escape(it.error or '')}</span>", margin=0),
                 margin=(2, 0), css_classes=["kabal-xps-import-row", "kabal-xps-import-error"], styles={"border-bottom": "1px solid #e3e1dc"},
-            )  # fmt: skip
-        if it.parsed.file_type == PHI_DEPTH_PROFILE:
-            return pn.pane.HTML(
-                f"<b>{html.escape(it.path.name)}</b><br><span style='font-size:12px; color:#475569;'>{self._info(it)}</span>"
-                f"<br><span style='font-size:12px; color:#475569;'>{self.profile_summary(it.parsed)}</span>"
-                f"<br><span style='font-size:12px; color:#9a3412;'>{PROFILE_NOTE}</span>",
-                margin=(2, 0), css_classes=["kabal-xps-import-row", "kabal-xps-import-profile"],
-                styles={"border-bottom": "1px solid #e3e1dc", "padding-bottom": "6px"},
             )  # fmt: skip
         t = it.tokens
         w = {"margin": (0, 6)}
@@ -291,8 +290,15 @@ class XpsImportSection:
             wd.param.watch(_on_edit, "value")
         it.sign_btn.on_click(_flip)
         _paint(bool(it.confirm_chk.value))
+        profile = (
+            f"<br><span class='kabal-xps-import-profile' style='font-size:12px; color:#475569;'>{self.profile_summary(it.parsed)}</span>"
+            if it.is_profile else ""
+        )  # fmt: skip
         return pn.Column(
-            pn.pane.HTML(f"<b>{html.escape(it.path.name)}</b><br><span style='font-size:12px; color:#475569;'>{self._info(it)}</span>", margin=(0, 0, 2, 0)),
+            pn.pane.HTML(
+                f"<b>{html.escape(it.path.name)}</b><br><span style='font-size:12px; color:#475569;'>{self._info(it)}</span>{profile}",
+                margin=(0, 0, 2, 0),
+            ),
             pn.FlexBox(it.name_input, it.target_select, margin=0, align_items="flex-end"),
             pn.FlexBox(
                 it.batch_input, it.composition_input, it.state_select, it.pot_input, it.sign_btn, it.sign_hint, it.confirm_chk, note,
@@ -318,7 +324,7 @@ class XpsImportSection:
             bits.append(f"ion source (as in the header): <code>{html.escape(info.source_text, quote=False)}</code>")
         bits.append(f"{SPUTTER_CYCLE_TITLE}s: " + ", ".join(html.escape(t) for t in ticks))
         out = " · ".join(bits)
-        note = profile_note(info) if kind == KIND_LABELS["sputtered"] else None
+        note = profile_note(info, kind == KIND_LABELS["sputtered"])
         if note:
             out += f"<br><span class='kabal-xps-sputter-note' style='color:#92400e;'>{html.escape(note)}</span>"
         return out
@@ -330,12 +336,9 @@ class XpsImportSection:
         for it in self.items:
             it.row = self._row(it)
         bad = [it for it in self.items if it.parsed is None]
-        profiles = [it for it in self.items if it.parsed is not None and it.parsed.is_depth_profile]
         msgs = []
         if bad:
             msgs.append(f"{len(bad)} XPS file(s) cannot be read and will be skipped.")
-        if profiles:
-            msgs.append(f"{len(profiles)} depth profile(s): imported from step 14e on, skipped now.")
         return pn.Card(
             pn.Column(
                 pn.pane.HTML(
@@ -367,12 +370,9 @@ class XpsImportSection:
         imported: list[str] = []
         errors: list[str] = []
         notes: list[str] = []
-        skipped = profiles = 0
+        skipped = 0
         for it in self.items:
             if it.parsed is None:
-                continue
-            if it.parsed.is_depth_profile:
-                profiles += 1
                 continue
             if it.duplicate_of and not self.dupes.value:
                 skipped += 1
@@ -396,6 +396,7 @@ class XpsImportSection:
                     it.parsed, it.data, name=it.name_input.value, batch=batch, composition=comp,
                     experiment_id=None if target == TARGET_SAMPLE else target, state=state, potential_V=pot,
                     potential_from_filename=bool(flags.get("potential")) and not confirmed, filename_tokens=flags or None,
+                    group=not it.is_profile,  # a depth profile is a sample entry of its own (Phase 14e)
                 )  # fmt: skip
                 imported.append(acq.acq_id)
                 if not acq.is_entry:
@@ -410,8 +411,6 @@ class XpsImportSection:
                 errors.append(f"{it.path.name}: {exc}")
         if skipped:
             notes.append(f"{skipped} XPS file(s) already in the project (skipped).")
-        if profiles:
-            notes.append(f"{profiles} XPS depth profile(s) not imported (step 14e).")
         return imported, errors, notes
 
 

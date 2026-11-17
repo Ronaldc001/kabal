@@ -239,8 +239,9 @@ def test_the_import_dialog_recognises_xps_by_content_and_shows_values_amber(app:
     assert len(items) == 5 and not dlg.xrd.items  # all recognised as XPS, none went to the electrochemistry parsers
     card = dlg.xps.card()
     text = _texts(card)
-    assert "XPS acquisitions (3)" in card.title
-    assert "cannot be read" in text and "depth profile(s)" in text and "035V" in text
+    assert "XPS acquisitions (4)" in card.title  # the depth profile is imported too (Phase 14e)
+    assert "cannot be read" in text and "035V" in text
+    assert "Depth profile: one sample entry with all its cycles" in text and "Sputter cycles: 0 · 90 s (unverified)" in text
     dch = items[paths["dch"].name]
     assert dch.pot_input.value == pytest.approx(-0.13) and dch.state_select.value == "discharged" and dch.batch_input.value == "B21"
     assert dch.pot_input.stylesheets and not dch.confirm_chk.value  # amber until confirmed
@@ -252,7 +253,7 @@ def test_the_import_dialog_recognises_xps_by_content_and_shows_values_amber(app:
     assert items[paths["ch"].name].pot_input.value == pytest.approx(2.1)
 
 
-def test_ingest_stores_spectra_skips_profiles_and_duplicates(app: KabalApp, tmp_path: Path) -> None:
+def test_ingest_stores_spectra_and_profiles_and_skips_duplicates(app: KabalApp, tmp_path: Path) -> None:
     paths = _write(tmp_path)
     dlg = _dialog(app)
     dlg.import_service = ImportService(app.db, app.catalog)
@@ -260,10 +261,12 @@ def test_ingest_stores_spectra_skips_profiles_and_duplicates(app: KabalApp, tmp_
     dlg.on_import_finished = lambda res, msg: finished.append((res, msg))
     dlg.open_for_files([paths["dch"], paths["nominus"], paths["pro"]])
     dlg._ingest_worker()
-    assert finished and "2 XPS acquisitions" in finished[0][1] and len(dlg.last_xps_ids) == 2
-    assert "depth profile" in finished[0][1] and "check the sign" in finished[0][1]
+    assert finished and "3 XPS acquisitions" in finished[0][1] and len(dlg.last_xps_ids) == 3
+    assert "check the sign" in finished[0][1]
     store = XpsStore(app.catalog)
     stored = {store.require(i).name: store.require(i) for i in dlg.last_xps_ids}
+    prof = stored["B21_05V_Dch_02"]  # Phase 14e: the profile is a sample entry of its own with both cycles
+    assert prof.is_entry and prof.n_cycles == 2 and store.is_profile(prof.acq_id) and prof.batch == "B21"
     a = stored["B21_-013V_Dch_03"]
     assert a.batch == "B21" and a.state == "discharged" and a.potential_V == pytest.approx(-0.13)
     assert a.potential_source == "filename" and set(a.unconfirmed_tokens) == {"batch", "state", "potential"}

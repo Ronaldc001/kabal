@@ -502,3 +502,37 @@ def test_survey_labels_on_the_real_149_survey() -> None:
     every = label_measured_lines(found, sv.binding_energy, sv.intensity[0], windows, elements)
     extra = {p.label: round(p.energy_eV, 1) for p in every if p.below_threshold}
     assert extra == {"Li 1s": 60.0, "P 2p": 132.0, "Cl 2p": 199.2}
+
+
+def test_profiles_imported_as_series_entries(tmp_path: Path) -> None:
+    """Phase 14e on the user's two .pro files (values computed 2026-11-17, design 17.19): each is ONE sample entry with every cycle;
+    the line areas over the cycles (Shirley on the automatic range of each cycle) and one C 1s shift per cycle."""
+    from kabal.core.xps.profile import MONATOMIC_AR_NOTE
+    from kabal.storage.catalog import CatalogManager
+    from kabal.storage.database import ProjectDatabase
+    from kabal.storage.xps import XpsStore
+
+    db = ProjectDatabase.create_new(tmp_path / "p.batdb")
+    try:
+        store = XpsStore(CatalogManager(db))
+        ids = {}
+        for name, batch in (("Ronal_01_163_17_B21_05V_Dch_02_1.pro", "B21"), ("Ronal_01_164_13_B25_05V_Dch_01_1.pro", "B25")):
+            f = DATA / name
+            ids[name[9:12]] = store.add_acquisition(parse_phi_file(f), f.read_bytes(), batch=batch, group=False).acq_id
+        a, b = ids["163"], ids["164"]
+        ia, ib = store.profile_info(a), store.profile_info(b)
+        assert ia["n_cycles"] == 4 and ia["sputtered"] and ia["note"] == MONATOMIC_AR_NOTE and ia["times_s"] == [90, 180, 270, 360]
+        assert ib["n_cycles"] == 3 and not ib["sputtered"] and ib["note"] is None and ib["tick_labels"] == ["0", "1", "2"]
+        rel = {r["line"]: r["relative"] for r in store.profile_areas(a)["lines"]}
+        assert list(rel) == ["C 1s", "O 1s", "S 2p", "Cl 2p", "P 2p"] and all(None not in v for v in rel.values())
+        assert np.all(np.diff(rel["C 1s"]) < 0) and rel["C 1s"][-1] == pytest.approx(0.745, abs=0.005)  # adventitious C sputtered away
+        assert rel["S 2p"] == pytest.approx([1.0, 1.071, 1.132, 1.021], abs=0.005)
+        rel_b = {r["line"]: r["relative"] for r in store.profile_areas(b)["lines"]}
+        assert rel_b["C 1s"] == pytest.approx([1.0, 1.074, 1.106], abs=0.005)  # no sputtering: no drop
+        for aid in (a, b):
+            store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+        sa = [r.shift_eV for r in store.cycle_calibrations(a)]
+        assert sa == pytest.approx([-0.71, 0.25, 0.29, 0.27], abs=0.01)  # the C 1s maximum moves after cycle 0 (design 1.6)
+        assert [r.shift_eV for r in store.cycle_calibrations(b)] == pytest.approx([3.10, 3.11, 3.12], abs=0.01)
+    finally:
+        db.close()

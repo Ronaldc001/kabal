@@ -49,9 +49,19 @@ from kabal.core.xps.identify import (
     label_measured_lines,
 )
 from kabal.core.xps.lines import region_labels, region_line
-from kabal.core.xps.model import STATES, ParsedXps
+from kabal.core.xps.model import PHI_DEPTH_PROFILE, STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
-from kabal.core.xps.profile import KIND_LABELS, sample_kind, sputter_info
+from kabal.core.xps.profile import (
+    KIND_LABELS,
+    SPUTTERED,
+    cycle_tick_labels,
+    cycle_times,
+    fit_cycles,
+    profile_note,
+    relative_to_first,
+    sample_kind,
+    sputter_info,
+)
 from kabal.core.xps.quant import (
     SensitivityFactor,
     StateShare,
@@ -211,6 +221,31 @@ def _row_to_acq(row: tuple[Any, ...]) -> XpsAcquisition:
 def _clean(text: str | None) -> str | None:
     s = " ".join((text or "").split())
     return s or None
+
+
+def atomic_rule(lines: list[dict[str, Any]]) -> tuple[dict[str, float], str | None, list[str]]:
+    """Atomic % of the rows ``{"line", "area", "rsf", "pass_energy", "included"}`` under the rule of design section 8:
+    ``(atomic % per line, why there is none, the included lines without an RSF)``. An RSF for EVERY included line that has an
+    area, all at ONE pass energy; otherwise no atomic % at all (no RSF is ever assumed)."""
+    with_area = [r for r in lines if r["area"] is not None and r["included"]]
+    missing = [r["line"] for r in with_area if r["rsf"] is None]
+    energies = sorted({r["pass_energy"] for r in with_area if r["pass_energy"] is not None})
+    blocked = None
+    if not any(r["included"] for r in lines):
+        blocked = "every line is excluded (tick Include for the lines to quantify)"
+    elif not with_area:
+        blocked = "no included line has an area (step ② Background)"
+    elif len(missing) == len(with_area):
+        blocked = "no sensitivity factor entered yet (Sensitivity factors…); the app assumes none"
+    elif missing:
+        blocked = f"no sensitivity factor for {', '.join(missing)}"
+    elif len(energies) > 1:
+        blocked = (
+            f"the lines were measured at different pass energies ({' / '.join(f'{v:g}' for v in energies)} eV); choose copies "
+            "measured at one pass energy"
+        )
+    pct = {} if blocked else atomic_percent({r["line"]: (r["area"], r["rsf"]) for r in with_area})
+    return pct, blocked, missing
 
 
 class XpsStore:
@@ -666,11 +701,11 @@ class XpsStore:
         order = np.argsort(be[m])
         return be[m][order], sub[m][order], bg
 
-    def fit_data(self, entry_id: str, key: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def fit_data(self, entry_id: str, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """``(binding energy as measured, data − background, σ per point)`` for a weighted fit: σ from the counting noise of the
-        measured data before the background is removed (``core.xps.fit.poisson_sigma``)."""
-        e, sub, _bg = self.subtracted(entry_id, key)
-        be, y = self.key_data(key)
+        measured data before the background is removed (``core.xps.fit.poisson_sigma``). ``cycle_index``: one cycle of a profile."""
+        e, sub, _bg = self.subtracted(entry_id, key, cycle_index)
+        be, y = self.key_data(key, cycle_index)
         order = np.argsort(np.asarray(be, dtype=float))
         sig_all = poisson_sigma(np.asarray(y, dtype=float)[order])
         sig = np.interp(e, np.asarray(be, dtype=float)[order], sig_all)
@@ -961,24 +996,7 @@ class XpsStore:
             shares, status = self.region_shares(entry_id, region.key)
             row["shares"], row["fit_status"] = [s.to_dict() for s in shares], status
             lines.append(row)
-        with_area = [r for r in lines if r["area"] is not None and r["included"]]
-        missing = [r["line"] for r in with_area if r["rsf"] is None]
-        energies = sorted({r["pass_energy"] for r in with_area if r["pass_energy"] is not None})
-        blocked = None
-        if not any(r["included"] for r in lines):
-            blocked = "every line is excluded (tick Include for the lines to quantify)"
-        elif not with_area:
-            blocked = "no included line has an area (step ② Background)"
-        elif len(missing) == len(with_area):
-            blocked = "no sensitivity factor entered yet (Sensitivity factors…); the app assumes none"
-        elif missing:
-            blocked = f"no sensitivity factor for {', '.join(missing)}"
-        elif len(energies) > 1:
-            blocked = (
-                f"the lines were measured at different pass energies ({' / '.join(f'{v:g}' for v in energies)} eV); choose copies "
-                "measured at one pass energy"
-            )
-        pct = {} if blocked else atomic_percent({r["line"]: (r["area"], r["rsf"]) for r in with_area})
+        pct, blocked, missing = atomic_rule(lines)
         for r in lines:
             r["atomic_pct"] = pct.get(r["line"])
         species = []
@@ -995,6 +1013,168 @@ class XpsStore:
             "lines": lines, "species": species, "atomic_lines": used, "lines_without_rsf": missing, "atomic_blocked": blocked,
             "excluded_lines": [r["line"] for r in lines if not r["included"]],
         }  # fmt: skip
+
+    # ---- depth profiles (Phase 14e): every cycle of a .pro is stored (14a); cycle 0 is the template of the guided steps
+
+    def is_profile(self, entry_id: str) -> bool:
+        """A sample entry made from a PHI depth-profile file (``FileType: DEPTHPRO``), sputtered or not."""
+        return self.require_entry(entry_id).file_type == PHI_DEPTH_PROFILE
+
+    def profile_info(self, entry_id: str) -> dict[str, Any]:
+        """What the header says about the series: cycles, the decoded times per cycle (UNVERIFIED, ``None`` when the table does not
+        give one time per cycle or the series was not sputtered), the tick labels of the "Sputter cycle" axis, the ion source
+        exactly as written, ``SputterMode``, sputtered or not, and the monatomic Ar⁺ note (sputtered series only)."""
+        entry = self.require_entry(entry_id)
+        mode = entry.meta.get("sputter_mode")
+        tables = entry.meta.get("tables") or {}
+        times = cycle_times({k: np.asarray(v, dtype=float) for k, v in tables.items()}, mode)
+        info = sputter_info(entry.meta.get("header") or {})
+        sputtered = entry.sample_kind == SPUTTERED
+        return {
+            "n_cycles": int(entry.n_cycles), "times_s": times, "tick_labels": cycle_tick_labels(int(entry.n_cycles), times),
+            "source_text": info.source_text, "sputter_mode": mode, "sputtered": sputtered, "kind_label": entry.sample_kind_label,
+            "note": profile_note(info, sputtered),
+        }  # fmt: skip
+
+    def cycle_calibrations(self, entry_id: str) -> list[CalibrationResult]:
+        """The sample's calibration computed on EACH cycle (design section 5: one shift per cycle; neutralisation can drift). A cycle
+        whose reference cannot be measured keeps no shift and says why; it is never interpolated."""
+        n = int(self.require_entry(entry_id).n_cycles)
+        return [self.calibration_result(entry_id, c) for c in range(n)]
+
+    def profile_areas(self, entry_id: str) -> dict[str, Any]:
+        """Per line in use (survey left out): the area of every cycle (data − the region's background, computed on that cycle,
+        integrated over the background range), the areas relative to cycle 0, and the atomic % of every cycle under the rule of
+        :func:`atomic_rule` (the same RSFs, pass-energy and Include settings as step ④)."""
+        entry = self.require_entry(entry_id)
+        n = int(entry.n_cycles)
+        excluded = set(self.excluded_lines(entry_id))
+        rsf = {r.line.casefold(): r for r in self.list_sensitivity_factors()}
+        lines = []
+        for line, region in chosen_regions(self.sample_regions(entry_id), entry.region_choice).items():
+            if region.is_survey:
+                continue
+            areas: list[float | None] = []
+            notes: list[str] = []
+            for c in range(n):
+                try:
+                    e, y, _bg = self.subtracted(entry_id, region.key, c)
+                    areas.append(integrated_area(e, y))
+                except XpsStoreError as exc:
+                    areas.append(None)
+                    notes.append(f"cycle {c}: {exc}")
+            f = rsf.get(line.casefold())
+            lines.append({
+                "line": line, "key": region.key, "pass_energy": region.pass_energy_eV, "areas": areas,
+                "relative": relative_to_first(areas), "notes": notes, "included": line not in excluded,
+                "rsf": f.rsf if f else None,
+            })  # fmt: skip
+        atomic: list[dict[str, float]] = []
+        blocked: list[str | None] = []
+        for c in range(n):
+            rows = [{**r, "area": r["areas"][c]} for r in lines]
+            pct, why, _missing = atomic_rule(rows)
+            atomic.append(pct)
+            blocked.append(why)
+        for r in lines:
+            r["atomic_pct"] = [atomic[c].get(r["line"]) for c in range(n)]
+        first_block = next((b for b in blocked if b), None)
+        return {"n_cycles": n, "lines": lines, "atomic_blocked": first_block}
+
+    def _profile_fit_record(self, entry_id: str, key: str) -> dict[str, Any]:
+        rec = (self.require_entry(entry_id).sample_settings.get("profile_fits") or {}).get(key)
+        return rec if isinstance(rec, dict) else {}
+
+    def _profile_context(self, entry_id: str, key: str) -> dict[str, Any]:
+        """What a fit of every cycle depends on: the template (the region's fit model), the background, the FWHM limits, the
+        weighting and the shift of every cycle."""
+        return {
+            "template_digest": self.fit_model(entry_id, key).digest(),
+            "background": json.loads(self.background_spec(entry_id, key).to_json()), "limits": self.fit_limits().to_dict(),
+            "weighting": WEIGHTING,
+            "shifts": [round(r.shift_eV, 6) if r.ok else None for r in self.cycle_calibrations(entry_id)],
+        }  # fmt: skip
+
+    def fit_profile(self, entry_id: str, key: str) -> list[FitResult]:
+        """Fit every cycle of one region with the region's fit model as the template (design 7.3, sequential first pass,
+        ``core.xps.profile.fit_cycles``), weighted like step ③, and store the results with the sample (``meta.sample.profile_fits``).
+        Raises when the region has no components yet (fit cycle 0 in step ③ first)."""
+        if not self.is_profile(entry_id):
+            raise XpsStoreError(f"{entry_id} is not a depth profile.")
+        template = self.fit_model(entry_id, key)
+        if not template.components:
+            raise XpsStoreError(
+                f"{self.region_line(entry_id, key) or key} has no components yet: fit cycle 0 in step ③ first; its components are "
+                "the template for every cycle."
+            )
+        n = int(self.require_entry(entry_id).n_cycles)
+        cycles = []
+        for c in range(n):
+            try:
+                cycles.append(self.fit_data(entry_id, key, c))
+            except XpsStoreError as exc:
+                raise XpsStoreError(f"Cycle {c}: {exc}") from exc
+        results = fit_cycles(cycles, template, self.fit_limits())
+        fits = dict(self.require_entry(entry_id).sample_settings.get("profile_fits") or {})
+        fits[key] = {"context": self._profile_context(entry_id, key), "cycles": [r.to_dict() for r in results], "fitted_at": _now()}
+        self.set_sample_setting(entry_id, "profile_fits", fits)
+        return results
+
+    def profile_fit_status(self, entry_id: str, key: str) -> tuple[list[dict[str, Any]], str | None]:
+        """``(stored result of every cycle, why they are outdated or None)``; ``([], None)`` when the cycles were never fitted."""
+        rec = self._profile_fit_record(entry_id, key)
+        cycles = rec.get("cycles")
+        if not isinstance(cycles, list) or not cycles:
+            return [], None
+        old, now = rec.get("context") or {}, self._profile_context(entry_id, key)
+        why = None
+        if old.get("template_digest") != now["template_digest"]:
+            why = "the template (the fit of cycle 0) changed"
+        elif old.get("background") != now["background"]:
+            why = "the background changed"
+        elif FitLimits.from_dict(old.get("limits")) != FitLimits.from_dict(now["limits"]) or old.get("weighting") != now["weighting"]:
+            why = "the fit settings changed"
+        elif old.get("shifts") != now["shifts"]:
+            why = "the calibration changed"
+        return [c for c in cycles if isinstance(c, dict)], why
+
+    def profile_shares(self, entry_id: str, key: str) -> dict[str, Any]:
+        """The chemical-state shares of one region in every cycle, from the stored fits of every cycle (names from the template:
+        a name given in step ③ applies to every cycle). ``{"states": [names], "cycles": [{state: (fraction, σ)} or None],
+        "centres": [{component: centre on the calibrated axis of that cycle}], "not_significant": [[names]], "stale": why}``."""
+        results, why = self.profile_fit_status(entry_id, key)
+        names = {c.cid: c.state for c in self.fit_model(entry_id, key).components}
+        shifts = [r.shift_eV if r.ok else 0.0 for r in self.cycle_calibrations(entry_id)] if results else []
+        order: list[str] = []
+        per_cycle: list[dict[str, tuple[float, float | None]] | None] = []
+        centres: list[dict[str, float]] = []
+        flagged: list[list[str]] = []
+        for c, res in enumerate(results):
+            if not res.get("ok"):
+                per_cycle.append(None)
+                centres.append({})
+                flagged.append([])
+                continue
+            fitted = FitModel.from_dict(res.get("model"))
+            for comp in fitted.components:
+                comp.state = names.get(comp.cid, comp.state)
+            sigma = res.get("sigma") or {}
+            area_sigma = {
+                comp.cid: float(sigma[f"{comp.cid}.area"]) * ((1.0 + comp.ratio) if comp.doublet else 1.0)
+                for comp in fitted.components if f"{comp.cid}.area" in sigma
+            }  # fmt: skip
+            shares = state_shares(fitted.components, res.get("area_cov"), area_sigma)
+            row = {}
+            for s in shares:
+                row[s.state] = (s.fraction, s.sigma)
+                if s.state not in order:
+                    order.append(s.state)
+            per_cycle.append(row)
+            shift = shifts[c] if c < len(shifts) else 0.0
+            centres.append({comp.name: comp.center + shift for comp in fitted.components})
+            not_sig = set(res.get("not_significant") or [])
+            flagged.append([comp.name for comp in fitted.components if comp.cid in not_sig])
+        return {"states": order, "cycles": per_cycle, "centres": centres, "not_significant": flagged, "stale": why}
 
     def excluded_lines(self, entry_id: str) -> list[str]:
         """The lines of a sample the user left out of atomic % (a sample setting; every line is included by default)."""
@@ -1096,9 +1276,12 @@ class XpsStore:
         return acq
 
     def find_entry(self, batch: str | None, name: str | None) -> XpsAcquisition | None:
-        """The sample entry with this batch and name (case and spacing ignored), or ``None``."""
+        """The sample entry of SPECTRA with this batch and name (case and spacing ignored), or ``None``. A depth-profile entry is never
+        offered: a profile is a sample entry of its own (Phase 14e)."""
         key = group_key(batch, name)
-        return next((e for e in self.list_acquisitions() if group_key(e.batch, e.name) == key), None)
+        return next(
+            (e for e in self.list_acquisitions() if e.file_type != PHI_DEPTH_PROFILE and group_key(e.batch, e.name) == key), None
+        )
 
     def members(self, entry_id: str) -> list[XpsAcquisition]:
         """Every file of a sample entry: the entry's own file first, then import (id) order."""

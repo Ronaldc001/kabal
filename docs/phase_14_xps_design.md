@@ -1240,3 +1240,65 @@ the points inside the band (±2σ ≈ 95 %).
 * `xps_guide_1280_step3.png`: three ✓ circles, "3 doublets · χ²/dof 1.33"; 4 "Quantify · 3 without a name". Under the fit, the
   residual strip with its grey band, wider under the peak; the legend has "Expected noise ±2σ"; the help line under the plot.
 * `xps_guide_1280_step4.png`: circle 4 ringed ("2 without a name" after Li2S was given to #1), the Quantify tables, the fit and band.
+
+### 17.19 Step 14e as built: depth profiles (2026-11-17)
+
+Scope as asked: the user's `.pro` files, the monatomic Ar⁺ note, the "Sputter cycle" axis with the decoded times marked unverified
+(answers 11–13). No schema change: the 14a storage already keeps every cycle (`xps_points.cycle_index`) and the two tables
+(`meta.tables`); everything new lives in `meta.sample` like 14b–14d.
+
+* **Import.** A `DEPTHPRO` file is reviewed like a spectrum (name, batch, state, potential amber until confirmed) plus its profile
+  line (sputtered / surface-only, `SputterMode`, the ion source as written, the cycles with unverified times, the Ar⁺ note), and is
+  stored with every cycle as **a sample entry of its own**: it never joins a spectra entry and spectra never join it
+  (`find_entry` skips profiles). *Decision to confirm (rule 10):* a profile of the same position as surface spectra stays a separate
+  entry.
+* **Cycle 0 is the template.** The guided steps ①–④ work on cycle 0 (the "This region" row says "cycle 0 of 4 (the template)").
+  The card of a profile gets a view choice `[Guided steps (cycle 0) | Depth profile]` under the region pills.
+* **Depth profile view** (`ui/xps_profile_view.py`), for the region chosen in the pills:
+  * a header: kind, cycles, `SputterMode`, the ion source exactly as the header gives it, "times decoded from the file are
+    unverified" (or "no time per cycle: the axis is the cycle number"), and the Ar⁺ note in an amber box (sputtered series only:
+    164 names `Ar+ 'PREVIOUS'` but is `NoSputter`, so it gets no note);
+  * **Cycles of the region shown**: one curve per cycle, each on its own calibrated axis;
+  * **Every line over the cycles**: `[Area ÷ cycle 0 | Area | Atomic %]`. The area of a cycle = data − the region's step ②
+    background computed on that cycle (automatic range per cycle), integrated over its range. Atomic % per cycle uses
+    `storage.xps.atomic_rule` (extracted from `quantify`: an RSF for every included line, one pass energy), so step ④'s RSFs and
+    Include ticks apply;
+  * **Chemical states over the cycles**: "Fit every cycle" fits each cycle with the region's step ③ model as the template, each
+    cycle starting from the one before (design 7.3, sequential first pass; `core.xps.profile.fit_cycles`), weighted like step ③.
+    Shares per chemical state with ±1σ; names given in step ③ apply to every cycle; components below 3σ are listed per cycle. The
+    stored fits (`meta.sample.profile_fits`) are outdated when the template, the background, the fit settings or a cycle's shift
+    change;
+  * a **Cycles** table: cycle, time (as decoded, unverified), the calibration shift of that cycle, the fit quality of the region shown.
+* **Every profile figure** has "Sputter cycle" ticks `0 · 90 s (unverified)` (or `0, 1, 2`) and, for a sputtered series, the Ar⁺ note
+  written in the figure (so an exported figure keeps it) and "sputtered with Ar+ '2kV2x2_1myA'" in its title.
+* **Calibration per cycle** (design section 5): the sample's calibration is measured again on every cycle; a cycle whose reference
+  cannot be measured keeps no shift and says why (never interpolated). Not built: switching the reference along the series
+  ("C 1s for cycles 0–1, S 2p from 2 on"), global fits with shared parameters, the heatmap, a depth axis, Compare / Dashboard (14f).
+
+**On the user's files** (`test_xps_golden_local.py::test_profiles_imported_as_series_entries`, computed in this session; Shirley on the
+automatic range of every cycle, no RSF, as measured unless said):
+
+| profile | cycles · kind | line areas ÷ cycle 0, cycles 0 → last | C 1s shift per cycle (C 1s → 284.8 eV) |
+|---|---|---|---|
+| 163 `B21_05V_Dch_02` | 4 · sputtered, `Ar+ '2kV2x2_1myA'`, 90 / 180 / 270 / 360 s (unverified) | C 1s 1 · 0.950 · 0.893 · 0.745; O 1s 1 · 1.136 · 1.181 · 1.067; S 2p 1 · 1.071 · 1.132 · 1.021; Cl 2p 1 · 1.009 · 1.039 · 0.846; P 2p 1 · 1.171 · 1.262 · 1.018 | −0.71 · +0.25 · +0.29 · +0.27 eV |
+| 164 `B25_05V_Dch_01` | 3 · surface-only (`NoSputter`), no times | Ti 2p (first copy) 1 · 1.203 · 1.186; C 1s 1 · 1.074 · 1.106; Cl 2p 1 · 1.078 · 1.057 | +3.10 · +3.11 · +3.12 eV |
+
+* 163 C 1s falls by 25.5 % over the four cycles (design 1.6: MultiPak's table −23 %, a straight-line estimate −24 %). Its maximum
+  moves after cycle 0 (shift −0.71 eV, then about +0.27 eV), as in 1.6: C 1s as the reference after sputtering is questionable,
+  which is why the reference switch along the series is listed as not built.
+* **163 S 2p, Fit every cycle** (template = Detect peaks on cycle 0: 3 doublets, χ²/dof 0.95; scratch run, not a regression test):
+  χ²/dof 0.95 / 0.96 / 0.81 / 1.07; shares (%) #1 (161.47 eV) 69.2 · 70.8 · 70.9 · 69.4, #2 (162.7 eV) 18.7 · 18.6 · 21.2 · 23.1, #3
+  12.1 · 10.6 · 7.9 · 7.5, each ±1–2. Component #3 sits 0.3 eV from #1 and its centre wanders between cycles (161.14 / 161.62 /
+  161.04 / 161.57 eV): fixing its offset from #1 (step ③, Advanced) would be the user's call.
+
+**Screenshot at 1280 px** (`test-artifacts/xps_profile_1280_fitted.png`, `test_visual_xps_profile.py` on 163, read in this session):
+chips "Sputtered · B21 · Discharged · 2026-11-10"; pills Survey · C 1s · O 1s · S 2p · Cl 2p · P 2p with S 2p active; the segments
+"Guided steps (cycle 0)" | "Depth profile" (active); the Sample / This region box with "S 2p from file 163 · PE 55 eV · cycle 0 of 4
+(the template)"; the header line with the ion source in code type and "unverified", the amber Ar⁺ box; the four S 2p cycles
+(legend "Sputter cycle 0 · 90 s (unverified)" …); the five line trends ÷ cycle 0 with C 1s the only one falling steadily; "✓ 4 cycles
+fitted with the template of cycle 0."; the three S 2p component shares (about 70 / 20 / 10 %) with error bars; the Cycles table
+(not calibrated, χ²/dof 0.95 / 0.96 / 0.81 / 1.07).
+
+**Open for review.** (1) A profile and surface spectra of the same position: separate entries (as built) or one? (2) The template is
+cycle 0; should it be selectable (e.g. the last cycle when a species appears only after sputtering)? (3) The reference switch along
+the series (design 5) and whether an internal S 2p reference should replace C 1s after cycle 0 for 163. (4) Heatmap, global fits.

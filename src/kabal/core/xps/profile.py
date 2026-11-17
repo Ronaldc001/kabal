@@ -11,12 +11,14 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
+from kabal.core.xps.fit import FitLimits, FitModel, FitResult, fit_region
 from kabal.core.xps.model import PHI_DEPTH_PROFILE
 
 SPUTTER_CYCLE_TITLE = "Sputter cycle"
@@ -98,9 +100,36 @@ def cycle_tick_labels(n_cycles: int, times_s: list[float] | None) -> list[str]:
     return [f"{i} · {t:g} s ({UNVERIFIED})" for i, t in enumerate(times_s)]
 
 
-def profile_note(info: SputterInfo) -> str | None:
-    """The note shown on profile plots (monatomic Ar⁺ only)."""
-    return MONATOMIC_AR_NOTE if info.is_monatomic_ar else None
+def profile_note(info: SputterInfo, sputtered: bool = True) -> str | None:
+    """The note shown on profile plots: monatomic Ar⁺ only, and only when the series was sputtered (a ``NoSputter`` series names
+    ``Ar+`` in its ``DepthCalDef`` too, but no beam touched the sample)."""
+    return MONATOMIC_AR_NOTE if (sputtered and info.is_monatomic_ar) else None
+
+
+def relative_to_first(values: list[float | None]) -> list[float | None]:
+    """Each value divided by the first one (``None`` where a value, or the first, is missing or not positive)."""
+    first = values[0] if values else None
+    if first is None or not (math.isfinite(first) and first > 0):
+        return [None for _ in values]
+    return [None if (v is None or not math.isfinite(v)) else v / first for v in values]
+
+
+def fit_cycles(
+    cycles: list[tuple[np.ndarray, np.ndarray, np.ndarray | None]],
+    template: FitModel,
+    limits: FitLimits | None = None,
+) -> list[FitResult]:
+    """Sequential fit of a series (design 7.3, the default first pass): cycle 0 starts from ``template``, every next cycle from the
+    result of the one before (the template again when that one failed). Each cycle is ``(e, y, sigma)``: the as-measured energies,
+    the data minus its background and the counting-noise σ (``None`` = unweighted). The template's fixed values, links and doublet
+    rules hold in every cycle; areas are free, so a component may fade (it is then flagged "not significant", never removed)."""
+    out: list[FitResult] = []
+    start = template
+    for e, y, sigma in cycles:
+        res = fit_region(e, y, start, limits=limits, sigma=sigma)
+        out.append(res)
+        start = res.model if res.ok else template
+    return out
 
 
 __all__ = [
@@ -113,7 +142,9 @@ __all__ = [
     "SputterInfo",
     "cycle_tick_labels",
     "cycle_times",
+    "fit_cycles",
     "profile_note",
+    "relative_to_first",
     "sample_kind",
     "sputter_info",
 ]
