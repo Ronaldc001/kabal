@@ -1336,3 +1336,48 @@ the series (design 5) and whether an internal S 2p reference should replace C 1s
   "Surface + sputtered profile · B21 · Discharged", `[Surface spectra | Depth profile]` with Depth profile active, pills C 1s · S 2p,
   `[Guided steps on the template cycle | Series over the cycles]`, the stepper on step ①, the box row "C 1s from file XPS-0002 ·
   PE 27 eV · Template [0 · 90 s (unverified)] · [Calibrated | As measured]", the C 1s plot); `xps_profile_1280_fitted.png` (real 163).
+
+### 17.21 Step 14f as built: XPS in Compare and the Dashboard (unattended run, 2026-11-17)
+
+* **Compare ▸ XPS** (`ui/xps_compare.py`; figures in `ui/xps_compare_render.py`, shared with the Dashboard). An "XPS" plot button
+  whenever the project has XPS entries; inside, `[Overlay | Stacked | Chemical states]`.
+  * **Samples** are chosen in the XPS controls (a MultiChoice of every sample entry in reaction-path order, `core/xrd/path.path_order`:
+    pristine, discharge by falling potential, charge by rising potential). The first time: the entries linked to the compared
+    experiments, else those of their batches, else the first four of the project.
+  * **Region**: the lines the chosen samples measured. Each sample uses its own calibration, background and fit (the copy of the line
+    in use on its surface spectra; a profile-only sample shows its template cycle).
+  * **Spectra**: `[Data | Data − background]`, normalisation None / Maximum = 1 / Area = 1, stack offset (× the largest maximum).
+  * **Surface-only vs sputtered**: solid vs dashed lines, "sputtered (cycle N)" in the legend, a note under the plot.
+  * **Calibration-reference warning** (`calibration.mixed_references_warning`) written in the figure when the samples use different
+    references (e.g. C 1s = 284.8 eV for two samples, none for the others).
+  * **Align spectra** (design 17.5, `core/xps/compare.py`): a window on the calibrated axis; each spectrum's peak in it (the calibration's
+    smoothed maximum) goes onto the target (the first sample's peak, or a typed energy); "align +0.12 eV" in each legend entry; a
+    spectrum with no peak in the window (maximum on the window edge) is left unshifted and marked "not aligned (no peak in window)".
+    Switching Align off gives back the calibrated spectra; the sample's calibration, fits and quantification never see the shifts. The
+    figure says "Aligned on S 2p 162–164.5 eV → 163.31 eV: … energies read off this plot are relative."
+  * **Chemical states**: the shares of the region in every sample, matched by chemical-state NAME, as grouped bars or vs potential,
+    ±1σ error bars; unnamed components stay their own group ("S 2p #2 (no name)") with a note.
+* **PlotSpec v4** (`xps_overlay`, `xps_stack`, `xps_shares`; `experiments` = the sample entries; migration v3 → v4 is a no-op). ☆ in
+  Compare stores the recipe; the Dashboard renders it through the same functions (a missing sample is a note); **Edit** of an XPS
+  panel opens Compare with its samples and settings.
+
+**Decisions taken unattended.**
+* XPS samples are picked in the XPS controls, not by Library ticks (XPS rows have no Compare tick; adding one would change the
+  Library for every technique).
+* Labels in the legend leave "surface-only" out (line style + note say it) to keep the legend short; the sample list keeps it.
+* The notes and the legend sit **above** the plot (in the top margin): under the plot they collided with the x title in the small
+  Compare figure at 1280 px (first screenshots).
+* The panel recipe does not snapshot the fits or calibrations (a panel follows the samples' current settings), unlike the XRD panels'
+  processing snapshot; the subtitle says what is shown. To be reviewed.
+* No "Profile overlay" (atomic % vs cycle of several profiles) yet: only two profiles exist and they are of different batches.
+
+**Screenshots at 1280 px** (`test_visual_xps_compare.py`, synthetic samples, read in this session):
+* `xps_compare_1280_overlay_aligned.png`: Compare with `[Overlay | Stacked | Chemical states]` (Overlay active), the four samples
+  listed, Region S 2p, "Align spectra on a peak" ticked with 162 / 164.5 eV. The plot: the amber two-line reference warning (C 1s =
+  284.8 eV for B21_prist_01 and B21_-013V_Dch_03; none for B21_05V_Dch_02 and B21_21V_Ch_01), the alignment note, the legend
+  (B21_prist_01 · Pristine · align +0.00 eV; B21_05V_Dch_02 · … · sputtered (cycle 0) · not aligned (no peak in window); …
+  align −0.10 eV; … align +1.23 eV), then the S 2p curves with the profile dashed.
+* `xps_compare_1280_stacked.png`: the same, stacked, with the "Stack offset" slider.
+* `xps_compare_1280_shares.png`: bars per sample (Li₂S, PS₄³⁻ typeset), the note "B21_05V_Dch_02: not fitted (step ③ Fit)".
+* `xps_compare_1280_dashboard.png`: the "XPS board" with one panel "XPS chemical states · S 2p · B21_p…", subtitle "shares by
+  chemical-state name", the same bars.

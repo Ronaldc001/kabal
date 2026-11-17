@@ -129,13 +129,13 @@ def test_retention_vs_first_step_and_within_each_step() -> None:
 
 
 def test_plotspec_v3_has_the_rate_summary_kind_and_v2_specs_still_parse() -> None:
-    assert ps.SPEC_VERSION == 3 and "rate_summary" in ps.KINDS and "rate_summary" not in ps.CYCLING_KINDS
+    assert ps.SPEC_VERSION >= 3 and "rate_summary" in ps.KINDS and "rate_summary" not in ps.CYCLING_KINDS
     spec = ps.default_spec("rate_summary", ["EXP-1"])
     assert spec.analysis == {"retention_mode": "first_step"} and spec.display == {"show_retention": True, "show_grid": False}
     back = ps.parse(ps.to_json(spec))
     assert back.ok and back.spec == spec
     old = ps.parse({"spec_version": 2, "kind": "capacity_ce", "experiments": [{"id": "A"}]})
-    assert old.ok and old.spec.spec_version == 3 and [i.code for i in old.issues if i.code == "migrated"] == ["migrated"]
+    assert old.ok and old.spec.spec_version == ps.SPEC_VERSION and [i.code for i in old.issues if i.code == "migrated"] == ["migrated"] * (ps.SPEC_VERSION - 2)
     bad = ps.parse({"spec_version": 3, "kind": "rate_summary", "experiments": [{"id": "A"}], "analysis": {"retention_mode": "x"}})
     assert ps.bad_paths(bad) == ["analysis.retention_mode"]
 

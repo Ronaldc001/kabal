@@ -70,6 +70,9 @@ KIND_LABELS = {
     "xrd_peak_track": "XRD peak tracking",
     "xrd_diff": "XRD difference",
     "xrd_phase_evol": "XRD phase evolution",
+    "xps_overlay": "XPS overlay",
+    "xps_stack": "XPS stacked",
+    "xps_shares": "XPS chemical states",
 }
 _PARTS_OF_KIND = {"profile": ("profile",), "dqdv": ("dqdv",), "capacity_ce": ("summary",), "retention": ("summary",)}
 _CYCLE_MODE_VIEW = {
@@ -138,6 +141,10 @@ def auto_title(spec: PlotSpec, catalog: CatalogManager) -> str:
         from kabal.ui import xrd_render
 
         return xrd_render.auto_title(spec, catalog)
+    if spec.kind in ps.XPS_KINDS:
+        from kabal.ui import xps_compare_render
+
+        return xps_compare_render.auto_title(spec)
     names = _experiment_names(spec, catalog)
     shown = ", ".join(names[:3]) + (f" + {len(names) - 3} more" if len(names) > 3 else "")
     return f"{KIND_LABELS.get(spec.kind, spec.kind)} · {shown}"
@@ -149,6 +156,10 @@ def auto_subtitle(spec: PlotSpec) -> str:
         from kabal.ui import xrd_render
 
         return xrd_render.auto_subtitle(spec)
+    if spec.kind in ps.XPS_KINDS:
+        from kabal.ui import xps_compare_render
+
+        return xps_compare_render.auto_subtitle(spec)
     c = spec.cycles
     cycles = "all cycles" if c.mode == "all" else f"cycle {c.one}" if c.mode == "one" else f"cycles {c.pick or 'all'}"
     if spec.kind in ps.EIS_KINDS:
@@ -330,6 +341,11 @@ def _render_spec(spec: PlotSpec, catalog: CatalogManager, *, is_dashboard: bool 
             from kabal.ui import xrd_render
 
             xrd_render.render_xrd_spec(spec, catalog, result)
+            return result
+        if spec.kind in ps.XPS_KINDS:  # Phase 14f
+            from kabal.ui import xps_compare_render
+
+            xps_compare_render.render_xps_spec(spec, catalog, result)
             return result
         result.title = auto_title(spec, catalog)
         issues = ps.validate_against(spec, lambda eid: catalog.get_experiment(eid) is not None)

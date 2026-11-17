@@ -41,7 +41,7 @@ from kabal.core.curve_colors import clean_overrides
 from kabal.core.plot_look import clean_gradient, clean_line_styles, clean_ranges
 from kabal.core.reference_electrode import SCALES
 
-SPEC_VERSION = 3  # v3 (Phase 12e): the rate_summary kind (Rate capability card)
+SPEC_VERSION = 4  # v4 (Phase 14f, 2026-11-17): the XPS kinds and the retention reference cycle; v3 (Phase 12e): rate_summary
 
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
 EIS_KINDS = ("nyquist", "bode", "kk", "drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
@@ -58,7 +58,10 @@ XRD_KINDS = (
 )
 #: Phase 12e: capacity vs rate of a rate series (the Experiment view's Rate capability card)
 RATE_KINDS = ("rate_summary",)
-KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS + RATE_KINDS
+#: Phase 14f: one XPS region across sample entries (overlay, stacked) and the chemical-state shares by name; ``experiments`` holds the
+#: XPS sample-entry ids (``XPS-0003``) with their names
+XPS_KINDS = ("xps_overlay", "xps_stack", "xps_shares")
+KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS + RATE_KINDS + XPS_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 #: the kinds with a potential axis: only these depend on the potential scale
 POTENTIAL_KINDS = ("profile", "dqdv", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_phase_evol")
@@ -294,6 +297,26 @@ _KK = {"kk": _f("group", fields=KK_FIELDS)}
 _DRT = {"drt": _f("group", fields=DRT_FIELDS)}
 _TAU = {"tau_min": _f("float", None, lo=0.0, nullable=True), "tau_max": _f("float", None, lo=0.0, nullable=True)}
 
+#: Phase 14f: the region compared across samples and how (``ui/xps_compare_render``)
+XPS_SHOW = ("data", "subtracted")
+XPS_NORMS = ("none", "max", "area")
+XPS_ALIGN_MODES = ("off", "peak")
+XPS_ALIGN_TARGETS = ("first", "typed")
+XPS_SHARES_X = ("samples", "potential")
+XPS_ALIGN_FIELDS: dict[str, Field] = {
+    "mode": _f("enum", "off", choices=XPS_ALIGN_MODES),
+    "window": _f("pair", None, nullable=True),
+    "target": _f("enum", "first", choices=XPS_ALIGN_TARGETS),
+    "target_eV": _f("float", None, nullable=True),
+}
+_XPS_REGION = {
+    "samples": _f("strlist", []),
+    "line": _f("str", ""),
+    "show": _f("enum", "data", choices=XPS_SHOW),
+    "normalise": _f("enum", "none", choices=XPS_NORMS),
+    "align": _f("group", fields=XPS_ALIGN_FIELDS),
+}
+
 ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "profile": dict(_RATE),
     "dqdv": {
@@ -306,6 +329,9 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     },
     "capacity_ce": dict(_RATE),
     "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES)},
+    "xps_overlay": dict(_XPS_REGION),
+    "xps_stack": dict(_XPS_REGION),
+    "xps_shares": {"samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
     "retention": {
         **_RATE,
         "reference_cycle": _f("int", 1, lo=0),
@@ -354,6 +380,9 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "show_incomplete_cycles": _f("bool", False), "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY), **_GRID, **_LEGEND,
     },
     "rate_summary": {"show_retention": _f("bool", True), **_GRID},
+    "xps_overlay": dict(_GRID),
+    "xps_stack": {"offset": _f("float", 0.3, lo=0.0, hi=5.0), **_GRID},
+    "xps_shares": dict(_GRID),
     "nyquist": {
         "normalize_area": _f("bool", False),
         "equal_axes": _f("bool", True),
@@ -765,7 +794,14 @@ def _migrate_v2_to_v3(raw: dict[str, Any]) -> dict[str, Any]:
     return raw
 
 
-SPEC_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
+def _migrate_v3_to_v4(raw: dict[str, Any]) -> dict[str, Any]:
+    """Spec v4 adds the XPS kinds and the retention reference cycle (defaults = the old behaviour): nothing to change."""
+    return raw
+
+
+SPEC_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4,
+}  # fmt: skip
 
 
 def migrate(raw: dict[str, Any]) -> tuple[dict[str, Any], list[Issue]]:

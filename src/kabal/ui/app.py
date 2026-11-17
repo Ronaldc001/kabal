@@ -1053,6 +1053,9 @@ class KabalApp:
         if spec.kind in ps.XRD_KINDS:
             self._begin_edit_xrd_panel(record, spec, store)
             return
+        if spec.kind in ps.XPS_KINDS:
+            self._begin_edit_xps_panel(record, spec, store)
+            return
         if spec.kind not in ps.CYCLING_KINDS and spec.kind not in ps.RATE_KINDS:
             self.notify_info("Editing is available for the cycling plots; the other kinds follow in a later step.")
             return
@@ -1111,6 +1114,34 @@ class KabalApp:
             if target == "Experiment":
                 # the plot opens in the expanded view of its card (side panel with its own controls), not on the cards page
                 self.experiment_view.expand_plot_for_edit(_CARD_OF_KIND[spec.kind])
+
+        run_busy(_do_edit, label="Opening the plot to edit…")
+
+    def _begin_edit_xps_panel(self, record: Any, spec: Any, store: Any) -> None:
+        """Edit an XPS panel (Phase 14f): Compare shows its samples, region and settings; Update panel stores the new recipe."""
+        from kabal.storage.xps import XpsStore
+
+        xs = XpsStore(self.catalog)
+        present = [e for e in spec.experiments if xs.get(e.id) is not None]
+        if not present:
+            self.notify_error("The XPS samples of this panel no longer exist.")
+            return
+        spec = replace(spec, experiments=tuple(present))
+        dashboard = store.get_dashboard(record.dashboard_id)
+        session = _EditSession(
+            record.panel_id, record.dashboard_id, dashboard.name if dashboard else "",
+            record.title or panel_render.auto_title(spec, self.catalog), spec.kind, "Compare",
+        )  # fmt: skip
+
+        def _do_edit() -> None:
+            self._edit_session = session
+            session.look_before = app_style.view_look("compare", session.kind)
+            notes = self.compare_view.apply_plot_spec(spec)
+            self._show_edit_banner(session, None, notes)
+            if self.mode_switch.value == "Compare":
+                self._on_mode_switched("Compare")
+            else:
+                self.mode_switch.value = "Compare"
 
         run_busy(_do_edit, label="Opening the plot to edit…")
 

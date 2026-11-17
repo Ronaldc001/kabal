@@ -416,6 +416,36 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         },
         "display": {"x_mode": "potential", "references": ["REF-ab12cd34"], "show_grid": False},
     },
+    "xps_overlay": {  # Phase 14f (spec v4): one XPS region across sample entries
+        "experiments": [{"id": "XPS-0001", "name": "B21_prist_01"}, {"id": "XPS-0002", "name": "B21_21V_Ch_01"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "samples": ["XPS-0001", "XPS-0002"], "line": "S 2p", "show": "data", "normalise": "max",
+            "align": {"mode": "peak", "window": [160.0, 163.0], "target": "first", "target_eV": None},
+        },
+        "display": {"show_grid": False},
+    },
+    "xps_stack": {
+        "experiments": [{"id": "XPS-0001", "name": "a"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "samples": ["XPS-0001"], "line": "C 1s", "show": "subtracted", "normalise": "area",
+            "align": {"mode": "off", "window": None, "target": "typed", "target_eV": 284.8},
+        },
+        "display": {"offset": 0.5, "show_grid": True},
+    },
+    "xps_shares": {
+        "experiments": [{"id": "XPS-0001", "name": "a"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {"samples": ["XPS-0001"], "line": "S 2p", "x_mode": "potential"},
+        "display": {"show_grid": False},
+    },
 }
 
 
@@ -785,11 +815,11 @@ def test_color_by_cycle_needs_exactly_one_experiment() -> None:
 
 
 def test_spec_v2_stores_the_potential_scale_and_a_v1_spec_defaults_to_the_reference() -> None:
-    assert ps.SPEC_VERSION == 3  # v3 = rate_summary (Phase 12e)
+    assert ps.SPEC_VERSION == 4  # v3 = rate_summary (Phase 12e), v4 = XPS kinds and the retention reference
     old = ps.parse({"spec_version": 1, "kind": "profile", "experiments": [{"id": "A"}]})
     assert old.ok and old.spec is not None
     assert old.spec.spec_version == ps.SPEC_VERSION and old.spec.potential_scale == "reference"
-    assert [i.code for i in old.issues if i.code == "migrated"] == ["migrated"] * (ps.SPEC_VERSION - 1)  # v1 -> v2 -> v3
+    assert [i.code for i in old.issues if i.code == "migrated"] == ["migrated"] * (ps.SPEC_VERSION - 1)  # v1 -> v2 -> v3 -> v4
     new = ps.parse({"spec_version": 2, "kind": "xrd_soc", "experiments": [{"id": "S1"}], "potential_scale": "li"})
     assert new.spec is not None and new.spec.potential_scale == "li"
     assert ps.parse(ps.to_json(new.spec)).spec == new.spec  # round trip keeps it
