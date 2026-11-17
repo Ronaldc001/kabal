@@ -1200,3 +1200,43 @@ the calibrated axis (as measured when the sample is not calibrated), in this ord
    4 eV (others);
 3. "Auger? (kinetic energy … eV; no Auger table shipped)" above 900 eV.
 Nothing is drawn on the plots for this (the survey labels of 17.13 / 17.15 stay).
+
+### 17.18 Guided workflow as variant C, and the residual noise band (2026-11-17), as built
+
+**Stepper (variant C of `docs/mockups/xps_stepper/`).** `ui/xps_stepper.Stepper` (a small ReactiveHTML component: four real
+`<button>`s, `value` = the step shown) replaces the text tabs with arrows and the 4-segment progress bar. Each step is a 28 px circle
+with its title (14 px / 700) and a one-line summary beside it; 2 px lines join the steps. Done = navy circle with ✓, green summary
+("shift +0.75 eV", "Shirley", "3 doublets · χ²/dof 1.33", "every state named"); the step shown has a navy ring and a pale halo;
+locked steps are pale, `aria-disabled`, and say "opens after Calibrate" (words: a circled ① at 12 px read like ⓘ in the first
+screenshot). The full status line is each item's tooltip. Summaries come from `xps_guide.step_state(...).short`.
+
+**Sample / This region box.** One hairline box with two 32 px rows under the status line, at the same place in every step:
+*Sample* = the calibration chip (opens the popover, which now floats under the chip) and what its one shift does ("moves all 8
+regions by +0.75 eV", "binding energies as measured", amber when it cannot be computed); *This region* = the copy shown ("S 2p from
+file 149 · PE 27 eV", a selector with "in 2 files" when the line has copies; this replaces the separate "C 1s is in 2 files: use …"
+line) and Calibrated / As measured. The row labels share one 104 px column, so both rows' controls start at one x (checked by
+bounding boxes). The box sits **before** the step's own actions (the mockup put the primary button first) so it does not move between
+steps whose action areas differ in height.
+
+**Polish.** The large primary buttons are navy (they rendered in the framework blue); the card's segmented controls (axis, background
+method and view, line shape) use `style.SEGMENTED_CSS` (navy active segment; the page rule does not reach into their shadow roots);
+spacing on the 8 px grid (16 px between pills, stepper, box, actions and plot).
+
+**Residual noise band.** Under every fit (steps ③ and ④) the residual strip shows the expected counting noise as a shaded band,
+±2σᵢ with σᵢ = `core.xps.fit.poisson_sigma` of the measured data before the background is removed (the σ of the weighted fit, ∝
+√intensity), from `XpsStore.fit_data`. One help line under the plot: "A good fit: residual inside the band, no pattern, χ²/dof ≈ 1."
+Synthetic check (`tests/test_xps_stepper.py`): Poisson noise on a known peak, residual of the true model → between 90 and 99 % of
+the points inside the band (±2σ ≈ 95 %).
+
+**Screenshots at 1280 px (`test-artifacts/`, from `test_visual_xps_guide.py` on file 149, read in this session).**
+* `xps_guide_1280_step1_start.png`: circle 1 navy-ringed "Calibrate · choose a reference"; 2–4 pale "opens after Calibrate". Amber
+  status "Not calibrated yet …". Box: SAMPLE "Calibration: none (as measured) ✎ · binding energies as measured"; THIS REGION
+  "**S 2p** from file 149 · PE 27 eV" and [Calibrated | As measured] with Calibrated navy. Navy "Calibrate…" (40 px) beside the
+  outline "Continue as measured", then the S 2p plot.
+* `xps_guide_1280_step1_popover.png`: the "Energy calibration" popover under the chip, over the primary button and the plot top.
+* `xps_guide_1280_step2.png`: ✓ Calibrate "shift +0.75 eV" and ✓ Background "Shirley" (navy line between them), 3 "Fit · detect
+  peaks", 4 locked. SAMPLE row "moves all 8 regions by +0.75 eV". Navy "Next: ③ Fit →", the Shirley / Tougaard / Linear / None and
+  Data + background / Subtracted segments, the From / To / Split / Average boxes, the dashed background on the plot.
+* `xps_guide_1280_step3.png`: three ✓ circles, "3 doublets · χ²/dof 1.33"; 4 "Quantify · 3 without a name". Under the fit, the
+  residual strip with its grey band, wider under the peak; the legend has "Expected noise ±2σ"; the help line under the plot.
+* `xps_guide_1280_step4.png`: circle 4 ringed ("2 without a name" after Li2S was given to #1), the Quantify tables, the fit and band.

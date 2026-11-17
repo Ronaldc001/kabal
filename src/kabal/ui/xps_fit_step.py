@@ -32,6 +32,7 @@ from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
 from kabal.core.xps.lineshapes import SHAPE_LABELS
 from kabal.core.xps.states import StateName, unique_names
 from kabal.storage.xps import XpsStoreError
+from kabal.ui.style import SEGMENTED_CSS
 from kabal.ui.xps_plots import build_fit_figure
 from kabal.ui.xrd_plots import message_figure
 
@@ -176,7 +177,7 @@ class FitStep:
         self._suggested: str | None = None
         self.shape = pn.widgets.RadioButtonGroup(
             name="Shape", options={v: k for k, v in SHAPE_LABELS.items()}, value=DEFAULT_SHAPE, margin=(4, 8, 0, 0),
-            css_classes=["kabal-xps-fit-shape"],
+            css_classes=["kabal-xps-fit-shape"], stylesheets=[SEGMENTED_CSS],
         )  # fmt: skip
         self.fix_center = pn.widgets.Checkbox(name="Centre", margin=(8, 12, 0, 0))
         self.fix_fwhm = pn.widgets.Checkbox(name="FWHM", margin=(8, 12, 0, 0))
@@ -824,7 +825,8 @@ class FitStep:
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
         env = envelope(self.model, e) if self.model.components else None
         stale = self.stale or (self.result is None and bool(self.model.components))
-        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale, store.hover_info(aid, e))
+        sigma = store.fit_data(aid, key)[2] if env is not None else None  # the expected noise band of the residual strip
+        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale, store.hover_info(aid, e), sigma)
 
     def _fill_table(self) -> None:
         sigma = (self.result or {}).get("sigma") or {} if not self.stale else {}

@@ -88,6 +88,10 @@ def build_region_figure(
 
 ENVELOPE_COLOR = "#1f2937"
 RESIDUAL_COLOR = "#64748b"
+#: the expected-noise band of the residual strip (±2σ of the counting noise): a pale blue-grey fill, no outline
+NOISE_BAND_FILL = "rgba(100, 116, 139, 0.16)"
+NOISE_BAND_K = 2.0
+NOISE_BAND_NAME = "Expected noise ±2σ"
 #: component fills: the dataset palette, light (the envelope and data stay dark)
 FILL_ALPHA = 0.28
 
@@ -109,10 +113,15 @@ def build_fit_figure(
     note: str | None = None,
     stale: bool = False,
     hover_info: list[str] | None = None,
+    sigma: np.ndarray | None = None,
 ) -> go.Figure:
     """Step ③ Fit: the background-subtracted data (points), each component (filled), the envelope (sum) and, under it, the residuals
     (data − envelope) on the same energy axis. ``e`` = as-measured binding energies of the fit range; ``components`` = ``(name, curve
-    on e)``. ``stale``: the curves are the current start / edited values, not a fit result (the title says so)."""
+    on e)``. ``stale``: the curves are the current start / edited values, not a fit result (the title says so).
+
+    ``sigma`` (one value per point of ``e``): the expected counting noise of each point (``core.xps.fit.poisson_sigma``, the σ of the
+    weighted fit). The residual strip then shows ±2σ as a shaded band behind the residual: a residual outside it, or a pattern inside
+    it, is structure the model does not describe."""
     from plotly.subplots import make_subplots
 
     x = np.asarray(e, dtype=float) + (float(shift_eV) if calibrated else 0.0)
@@ -146,6 +155,22 @@ def build_fit_figure(
             ),
             row=1, col=1,
         )  # fmt: skip
+        if sigma is not None and np.size(sigma) == x.size:
+            band = NOISE_BAND_K * np.asarray(sigma, dtype=float)
+            fig.add_trace(
+                go.Scatter(
+                    x=x, y=band, mode="lines", line={"width": 0, "color": NOISE_BAND_FILL}, showlegend=False, hoverinfo="skip",
+                    name=NOISE_BAND_NAME + " (upper)",
+                ),
+                row=2, col=1,
+            )  # fmt: skip
+            fig.add_trace(
+                go.Scatter(
+                    x=x, y=-band, mode="lines", line={"width": 0, "color": NOISE_BAND_FILL}, fill="tonexty", fillcolor=NOISE_BAND_FILL,
+                    name=NOISE_BAND_NAME, customdata=band, hovertemplate="%{x:.2f} eV<br>±%{customdata:.0f} c/s<extra>expected noise ±2σ</extra>",
+                ),
+                row=2, col=1,
+            )  # fmt: skip
         fig.add_trace(
             go.Scatter(
                 x=x, y=yy - env, mode="lines", name="Residual", line={"color": RESIDUAL_COLOR, "width": 1.0},

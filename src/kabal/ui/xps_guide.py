@@ -6,7 +6,8 @@ status line of each step. UI-independent helpers; ``XpsSection`` owns the widget
 * ③ Fit is done when the region has a fit that is not outdated.
 * ④ Quantify is done when every component of that fit carries a chemical-state name (so 14f can follow it across samples).
 
-A step opens only when every step before it is done (for the region shown); a step that is done shows a ✓.
+A step opens only when every step before it is done (for the region shown); a step that is done shows a ✓ in its circle
+(``ui/xps_stepper.Stepper``, variant C), with a short summary beside its title.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ class StepState:
     done: tuple[bool, bool, bool, bool]
     status: tuple[str, str, str, str]  # one friendly line per step (plain text; ✓ / ⚠ prefixed)
     ok: tuple[bool, bool, bool, bool]  # colour of the status line: green when True, amber otherwise
+    #: the summary beside each step title ("shift +0.75 eV", "3 doublets · χ²/dof 1.33")
+    short: tuple[str, str, str, str] = ("", "", "", "")
 
     def unlocked(self, i: int) -> bool:
         return all(self.done[:i])
@@ -59,31 +62,40 @@ def step_state(store: XpsStore, entry_id: str, key: str) -> StepState:
         res = store.calibration_result(entry_id)
         if res.ok:
             s1 = (True, True, f"✓ Calibrated with {cal.label}: a shift of {res.shift_eV:+.2f} eV moves {scope}.")
+            k1 = f"shift {res.shift_eV:+.2f} eV".replace("-", "−")
         else:
             s1 = (False, False, f"⚠ The calibration cannot be computed: {res.message}")
+            k1 = "cannot be computed"
     elif skipped:
         s1 = (True, True, f"✓ Kept as measured (no calibration): {scope} stays on the axis as measured.")
+        k1 = "kept as measured"
     else:
         s1 = (False, False, "Not calibrated yet: press Calibrate… to choose a reference peak, or Continue as measured.")
+        k1 = "choose a reference"
     line = store.region_line(entry_id, key) or "this region"
     bg = store.background_result(entry_id, key)
     spec = store.background_spec(entry_id, key)
     if bg.ok:
         how = "No background (data used as they are)" if spec.method == "none" else f"{spec.label} background ready"
         s2 = (True, True, f"✓ {how} for {line}: its range is in From / To. Next: fit the peaks.")
+        k2 = "no background" if spec.method == "none" else spec.label
     else:
         s2 = (False, False, f"⚠ {bg.message}: change the range or the method.")
+        k2 = "no background fits"
     model, result, why = store.fit_status(entry_id, key)
     if result is None or not result.get("ok"):
         s3 = (False, False, f"No fit of {line} yet: press Detect peaks.")
+        k3 = "detect peaks"
     elif why:
         s3 = (False, False, f"⚠ The fit is outdated ({why}): press Fit.")
+        k3 = "outdated: press Fit"
     else:
         m = result.get("metrics") or {}
         n = len(model.components)
         noun = "doublet" if any(c.doublet for c in model.components) else "component"
         chi = m.get("chi2_red")
         quality = f" · χ²/dof {chi:.2f}" if isinstance(chi, int | float) else ""
+        k3 = f"{_plural(n, noun)}{quality}"
         r2 = m.get("r2")
         if isinstance(r2, int | float) and r2 < 0.9:
             s3 = (True, False, f"✓ Fitted {_plural(n, noun)}{quality}. Weak region (R² {r2:.2f}): try Weak signal or Place peak.")
@@ -93,24 +105,16 @@ def step_state(store: XpsStore, entry_id: str, key: str) -> StepState:
         unnamed = [c.name for c in model.components if not c.state]
         if unnamed:
             s4 = (False, False, f"Give each component a chemical-state name (③ Fit, State) to follow it across samples: {', '.join(unnamed)}.")
+            k4 = f"{len(unnamed)} without a name"
         else:
             s4 = (True, True, f"✓ Every component of {line} has a chemical-state name.")
+            k4 = "every state named"
     else:
         s4 = (False, False, "Shares appear once the region is fitted.")
+        k4 = "after the fit"
     rows = (s1, s2, s3, s4)
-    return StepState(tuple(r[0] for r in rows), tuple(r[2] for r in rows), tuple(r[1] for r in rows))  # type: ignore[arg-type]
-
-
-def progress_html(state: StepState, line: str) -> str:
-    """A 4-segment progress bar (done = accent) with "2 of 4 steps done · S 2p"."""
-    n = sum(state.completed)
-    segs = "".join(
-        f"<span style='flex:1; height:6px; border-radius:3px; background:{ACCENT if d else '#e3e1dc'};'></span>" for d in state.completed
-    )
-    return (
-        "<div class='kabal-xps-progress' style='display:flex; align-items:center; gap:8px;'>"
-        f"<div style='display:flex; gap:4px; flex:1; max-width:320px;'>{segs}</div>"
-        f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap;'>{n} of 4 steps done · {html.escape(line)}</span></div>"
+    return StepState(
+        tuple(r[0] for r in rows), tuple(r[2] for r in rows), tuple(r[1] for r in rows), (k1, k2, k3, k4)  # type: ignore[arg-type]
     )
 
 
@@ -119,23 +123,38 @@ def status_html(state: StepState, step: int) -> str:
     return f"<div style='font-size:13px; line-height:1.4; color:{color};'>{html.escape(state.status[step])}</div>"
 
 
-def step_labels(steps: tuple[str, ...], state: StepState | None) -> dict[str, str]:
-    """The labels of the step bar: "✓ ① Calibrate" for a done step (values stay the step names)."""
-    if state is None:
-        return {s: s for s in steps}
-    return {(f"✓ {s}" if state.completed[i] else s): s for i, s in enumerate(steps)}
+CIRCLED = ("①", "②", "③", "④")
 
 
-def lock_css(state: StepState | None) -> str:
-    """Grey out the steps that are not open yet (nth-child of the step bar's buttons)."""
-    if state is None:
-        return ""
-    rules = [
-        f".bk-btn-group .bk-btn:nth-child({i + 1}) {{ opacity: 0.45; cursor: not-allowed !important; }}"
-        for i in range(4)
-        if not state.unlocked(i)
-    ]
-    return "\n".join(rules)
+def _title(step: str) -> str:
+    """``"② Background"`` → ``"Background"`` (the stepper's circle carries the number; a circled digit at 12 px reads like ⓘ)."""
+    return step.split(" ", 1)[1] if " " in step else step
 
 
-__all__ = ["StepState", "lock_css", "progress_html", "status_html", "step_labels", "step_state"]
+def stepper_items(steps: tuple[str, ...], state: StepState | None) -> list[dict]:
+    """The items of ``ui/xps_stepper.Stepper``: number, title (the step name without its circled number), summary and state.
+
+    ``done`` = done in order from ① (``StepState.completed``); a locked step names the step that opens it ("opens after Background"); the summary
+    of a step whose status reports a problem (⚠) is amber. The tooltip of each item is its full status line."""
+    items = []
+    for i, step in enumerate(steps):
+        title = _title(step)
+        if state is None:
+            items.append({"value": step, "num": str(i + 1), "title": title, "sub": "", "state": "todo", "warn": False, "tip": ""})
+            continue
+        if not state.unlocked(i):
+            missing = next(k for k in range(i) if not state.done[k])
+            kind, sub, warn = "locked", f"opens after {_title(steps[missing])}", False
+        else:
+            kind = "done" if state.completed[i] else "todo"
+            sub, warn = state.short[i], state.status[i].startswith("⚠")
+        items.append({"value": step, "num": str(i + 1), "title": title, "sub": sub, "state": kind, "warn": warn, "tip": state.status[i]})
+    return items
+
+
+def done_count(state: StepState | None) -> int:
+    """Steps done in order from ① (the stepper's accessible summary, "2 of 4 steps done")."""
+    return 0 if state is None else sum(state.completed)
+
+
+__all__ = ["CIRCLED", "StepState", "done_count", "status_html", "step_state", "stepper_items"]

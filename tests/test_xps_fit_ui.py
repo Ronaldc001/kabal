@@ -50,7 +50,15 @@ def test_detect_then_edit_then_fit(app: KabalApp) -> None:  # noqa: F811
     assert "Δ 1.18 eV · 2:1" in fs.table.value.iloc[0]["Doublet"]
     assert "R² " in fs.metrics.object and "Abbe" in fs.metrics.object and "weighted for counting noise" in fs.metrics.object
     names = [d.name for d in sec.plot.object.data]
-    assert names == ["Data − background", "S 2p #1 (2p3/2 + 2p1/2)", "Envelope", "Residual"]
+    assert names == [
+        "Data − background", "S 2p #1 (2p3/2 + 2p1/2)", "Envelope", "Expected noise ±2σ (upper)", "Expected noise ±2σ", "Residual"
+    ]  # fmt: skip
+    # the residual strip carries the expected noise band: ±2σ of the weighted fit's counting noise, point by point
+    _e, _y, sig = store.fit_data(aid, key)
+    upper, lower = sec.plot.object.data[3], sec.plot.object.data[4]
+    assert np.asarray(upper.y, dtype=float) == pytest.approx(2 * sig) and np.asarray(lower.y, dtype=float) == pytest.approx(-2 * sig)
+    assert lower.fill == "tonexty" and upper.yaxis == lower.yaxis == sec.plot.object.data[5].yaxis == "y2"
+    assert sec.residual_help.visible and "A good fit: residual inside the band, no pattern, χ²/dof ≈ 1." in sec.residual_help.object
     # an edit in the table (on the axis shown) makes the result stale; Fit refreshes it
     fs.on_table_edit("Centre (eV)", 0, "159.0")
     model, _result, stale = store.fit_record(aid, key)

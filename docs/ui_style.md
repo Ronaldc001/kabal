@@ -103,10 +103,7 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 ┌ X-ray photoelectron spectroscopy (XPS)                                              [✎ Edit info]
 │ chips: Surface-only · B21 · V2S3 · Charged · 2.10 V · 2026-11-10 · XPS-0004 · 2 files     (read-only; amber = from the name)
 │ region pills: (Survey) (C 1s) (Li 1s) (P 2p) (S 2p) (Cl 2p) (O 1s)                         (single choice, active = navy fill)
-│ C 1s is in 2 files: use [file 151 · PE 27 eV ▾]                                             (only when a line has copies)
-│ ① Calibrate → ② Background → ③ Fit → ④ Quantify                                             (text tabs, arrows between)
-│ one muted help sentence for the active step
-│ (Calibration: C 1s → 284.8 eV ✎)  [Calibrated | As measured]                                (the chip opens a popover)
+│ stepper, help sentence, status line, Sample / This region box             (see "The guided XPS workflow" below)
 │ plot
 └ muted status line
 ```
@@ -114,8 +111,8 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * **Read-only chips** are 20 px pills, pale navy `#edf1f6` with accent text; amber (`#fef3c7` / `#7c4a03`) while a value comes from the
   name and is unconfirmed. Editing happens in the **Edit info** drawer, never in the chips.
 * **Region pills** are 28 px, radius 14, grey outline; the active pill is filled accent with white text. They wrap by pill.
-* **A step bar** for a guided workflow: 14 px / 600 grey labels, the active step 700 accent with a 2 px underline, a grey "→" between
-  steps, a hairline under the bar. A step that is not built yet says when it comes ("Coming in step 14b"; all four built since 14d).
+* **The step indicator** is the variant-C stepper of "The guided XPS workflow" below (it replaced the text tabs with arrows,
+  2026-11-17). A step that is not built yet says when it comes (all four built since 14d).
 * **A popover** is a small floating card (white, 1 px `#e3e1dc`, radius 8, shadow) under the control that opens it, out of the page
   flow (nothing under it moves). It ends with "Done" (outline). Panel layouts cap their height at 100 % of the parent: a popover sets
   `max-height: none`.
@@ -132,15 +129,34 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * **Results that need user input** (④ Quantify) are read-only tables with an amber line saying what is missing ("No atomic %: no
   sensitivity factor for C 1s."); a value is never filled in by the app.
 
-## The guided XPS workflow (review of 2026-11-16, D)
+## The guided XPS workflow (review of 2026-11-16, D; stepper = variant C, 2026-11-17)
 
 ```
-① Calibrate → ✓ ② Background → ③ Fit → ④ Quantify        (✓ on a done step; a locked step is greyed, 45 % opacity)
-▬▬▬▬ ▬▬▬▬ ▭▭▭▭ ▭▭▭▭  2 of 4 steps done · S 2p              (4 segments, 6 px, accent when done; counted in order from ①)
-one muted sentence for the step                    [ⓘ How this step works]
+(✓) Calibrate ───── (✓) Background ───── (3) Fit ───────── (4) Quantify
+    shift +0.75 eV      Shirley              detect peaks       opens after Fit
+one muted sentence for the step                                       [ⓘ How this step works]
 ✓ friendly status (green when done, amber when something is missing)
+┌ SAMPLE       (Calibration: C 1s → 284.8 eV ✎)  moves all 8 regions by +0.75 eV
+└ THIS REGION  S 2p from file 149 · PE 27 eV  [Calibrated | As measured]
 [  Large primary action  ]  secondary outline actions
+plot (step ③ / ④: residual strip with the ±2σ noise band, and one help line under it)
 ```
+
+* **Stepper** (`ui/xps_stepper.Stepper`): four 28 px circles (2 px ring), each followed by its title (14 px / 700) and a one-line summary
+  (12 px), joined by 2 px lines that fill the width. Done = filled accent circle with ✓, accent title, green summary, the line after it
+  accent. The step shown = accent ring with a 4 px pale halo (`#e3e9f1`). Open, not done = grey ring, dark title. Locked = pale ring and
+  text, `aria-disabled`, summary "opens after <step>" (words: a circled digit at 12 px reads like ⓘ). A summary that reports a problem is
+  amber. The full status line is the item's tooltip. No separate progress bar: the circles are the progress. Below 600 px of width the
+  summaries hide; below 420 px only the shown step keeps its title.
+* **Sample / This region box**: one 1 px hairline box (radius 8, padding 8 × 12, a barely warm `#fcfcfb` fill), two 32 px rows.
+  The row labels are 12 px / 600 uppercase muted in one 104 px column, so the controls of both rows start at one x. *Sample* holds what
+  applies to every region (the calibration chip, 32 px, and what its one shift does); *This region* names the copy shown (a selector
+  when the line is in several files, with "in 2 files" after it) and the Calibrated / As measured segmented control. It sits at the
+  same place in all four steps; the step's own actions come after it.
+* The large primary button is the accent navy (`#1f3a5f`, hover `#2a4a75`), never the framework blue. Segmented controls of the card
+  use `style.SEGMENTED_CSS` (the global rule does not reach into the card's shadow roots).
+* Spacing on the 8 px grid: 16 px between the region pills, the stepper, the box, the step's actions and the plot; 12 px above the
+  help sentence, 8 px above the status line.
 
 * **Steps open in order**: a step opens when every step before it is done for the region shown; clicking a locked step keeps the
   current one and says what is missing ("④ Quantify opens once ③ Fit is done."). ① is done by calibrating or by "Continue as

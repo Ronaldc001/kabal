@@ -127,7 +127,8 @@ def test_a_sample_entry_opens_its_card_with_c1s_shown_and_no_calibration(app: Ka
     sec = ev._xps
     assert list(sec.region_select.options) == ["Survey", "C 1s", "S 2p"]
     assert sec.region_select.value == "C 1s" and sec.current_region == f"{aid}:2"  # C 1s first (regions are named file id : index)
-    assert not sec.source_row.visible  # one copy of every line: no copy selector
+    assert not sec.source_select.visible and sec.source_text.visible  # one copy of every line: the copy is named, no selector
+    assert "C 1s</b> from file" in sec.source_text.object and "PE 27 eV" in sec.source_text.object
     assert "Surface-only" in sec.header_chips.object and "B25" in sec.header_chips.object and aid in sec.header_chips.object
     assert np.asarray(sec.plot.object.data[0].x)[0] == pytest.approx(296.0)  # no calibration yet
     assert "as measured" in sec.cal_line.object
@@ -359,7 +360,8 @@ def test_files_of_the_same_sample_are_one_entry_with_every_region(app: KabalApp)
     ]  # fmt: skip
     assert "2 files" in sec.regions_line.object and "3 regions: Survey, C 1s, S 2p" in sec.regions_line.object
     assert sec.region_select.value == "C 1s" and sec.current_region == f"{first}:2"  # the first copy is in use until the user chooses
-    assert sec.source_row.visible and list(sec.source_select.options) == [f"file {first} · PE 27 eV", f"file {dup.acq_id} · PE 27 eV"]
+    assert sec.source_select.visible and not sec.source_text.visible and "in 2 files" in sec.source_note.object
+    assert list(sec.source_select.options) == [f"C 1s from file {first} · PE 27 eV", f"C 1s from file {dup.acq_id} · PE 27 eV"]
     sec.ref_select.value = "c1s"
     assert sec.last_result.shift_eV == pytest.approx(2.8, abs=0.01)  # C 1s of the first file (282 eV)
     sec.source_select.value = f"{dup.acq_id}:2"  # the user prefers the second copy: stored with the sample
@@ -423,13 +425,16 @@ def test_redesigned_card_steps_calibration_chip_and_edit_drawer(app: KabalApp) -
     aid = _by_name(app, "B25_prist_01")
     app._open_xps(aid)
     sec = app.experiment_view._xps
-    assert list(sec.steps.options.values()) == list(STEPS) and sec.steps.value == STEPS[0]
+    assert [it["value"] for it in sec.steps.items] == list(STEPS) and sec.steps.value == STEPS[0]
+    assert [it["title"] for it in sec.steps.items] == ["Calibrate", "Background", "Fit", "Quantify"]
+    assert [it["state"] for it in sec.steps.items] == ["todo", "locked", "locked", "locked"]
+    assert sec.steps.items[1]["sub"] == "opens after Calibrate" and sec.steps.items[3]["sub"] == "opens after Calibrate"
     assert "corrects charging" in sec.step_help.object and sec.step_panel.objects == [sec.step_calibrate]
     sec.steps.value = STEPS[1]  # guided workflow (D): ② opens once ① is done
     assert sec.steps.value == STEPS[0] and "Not calibrated yet" in sec.step_status.object
     sec.continue_as_measured()
     assert sec.steps.value == STEPS[1] and sec.step_panel.objects == [sec.step_background]
-    assert next(iter(sec.steps.options)) == "✓ ① Calibrate"
+    assert sec.steps.items[0]["state"] == "done" and sec.steps.items[0]["sub"] == "kept as measured"
     sec.steps.value = STEPS[2]  # built in 14c (tests/test_xps_fit_ui.py)
     assert "Coming in step" not in sec.step_help.object and sec.step_panel.objects == [sec.fit_step.panel]
     sec.steps.value = STEPS[3]  # locked until ③ is done
@@ -492,13 +497,15 @@ def test_edit_info_detaches_a_file_grouped_by_mistake(app: KabalApp) -> None:
 def test_guided_workflow_progress_status_help_and_one_shift_for_every_region(app: KabalApp) -> None:
     """Review of 2026-11-16 (D): progress bar, a friendly status per step, the long explanations behind ⓘ, the constraints in a
     collapsed Advanced section, and the calibration moving every region of the sample (not only the survey)."""
+    from kabal.ui.xps_guide import done_count
     from kabal.ui.xps_section import STEPS
 
     aid = _by_name(app, "B25_prist_01")
     app._open_xps(aid)
     sec = app.experiment_view._xps
     store = XpsStore(app.catalog)
-    assert "0 of 4 steps done" in sec.progress.object and sec.cal_primary.name == "Calibrate…" and sec.cal_skip.visible
+    assert done_count(sec.guide) == 0 and sec.cal_primary.name == "Calibrate…" and sec.cal_skip.visible
+    assert "binding energies as measured" in sec.sample_scope.object
     assert not any(p.visible for p in sec._help_panes) and sec.info_btn.name == "ⓘ How this step works"
     sec.info_btn.value = True
     assert all(p.visible for p in sec._help_panes) and sec.info_btn.name == "ⓘ Hide explanations"
@@ -509,7 +516,10 @@ def test_guided_workflow_progress_status_help_and_one_shift_for_every_region(app
     status = sec.step_status.object
     n = len(store.sample_regions(aid))
     assert "✓ Calibrated with C 1s = 284.8 eV: a shift of +2.80 eV moves every region of this sample" in status
-    assert f"({n} regions in 1 file)" in status and "2 of 4 steps done" in sec.progress.object  # ② computes already
+    assert f"({n} regions in 1 file)" in status and done_count(sec.guide) == 2  # ② computes already
+    assert f"moves all {n} regions by +2.80 eV" in sec.sample_scope.object  # the Sample row of the box
+    assert [it["state"] for it in sec.steps.items] == ["done", "done", "todo", "locked"]
+    assert sec.steps.items[0]["sub"] == "shift +2.80 eV" and sec.steps.items[3]["sub"] == "opens after Fit"
     assert sec.cal_primary.name == "Next: ② Background →" and not sec.cal_skip.visible
     for r in sec.regions:  # every region is drawn on the shifted axis, not only the survey
         sec.select_region_label(r.line)
@@ -524,7 +534,7 @@ def test_guided_workflow_progress_status_help_and_one_shift_for_every_region(app
     assert fs.advanced.collapsed and "kabal-xps-fit-advanced" in fs.advanced.css_classes and not fs.next_btn.visible
     assert any("height: 40px" in s for s in fs.detect_btn.stylesheets)
     fs.detect_btn.clicks += 1
-    assert "✓ Fitted 1 doublet · χ²/dof" in sec.step_status.object and "3 of 4 steps done" in sec.progress.object
-    assert fs.next_btn.visible and list(sec.steps.options)[2] == "✓ ③ Fit"
+    assert "✓ Fitted 1 doublet · χ²/dof" in sec.step_status.object and done_count(sec.guide) == 3
+    assert fs.next_btn.visible and sec.steps.items[2]["state"] == "done" and sec.steps.items[2]["sub"].startswith("1 doublet · χ²/dof")
     fs.next_btn.clicks += 1
     assert sec.steps.value == STEPS[3] and "Give each component a chemical-state name" in sec.step_status.object

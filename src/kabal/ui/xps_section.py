@@ -4,9 +4,13 @@ One card shows one XPS **sample** (every file of it, ``core.xps.samples``), mini
 
     ┌ X-ray photoelectron spectroscopy (XPS)                                           [✎ Edit info]
     │ chips: Surface-only · B21 · V2S3 · Charged · 2.10 V · 2026-11-10 · XPS-0004 · 2 files
-    │ region chips: [Survey] [Li 1s] [P 2p] [S 2p] [Cl 2p] [C 1s] [O 1s]      (a line in two files: "use [file 151 · PE 27 eV ▾]")
-    │ steps: ① Calibrate → ② Background → ③ Fit → ④ Quantify                 (one short help sentence for the active step)
-    │ step controls: [Calibration: C 1s → 284.8 eV ✎]  [Calibrated | As measured]     (the chip opens a small popover)
+    │ region chips: [Survey] [Li 1s] [P 2p] [S 2p] [Cl 2p] [C 1s] [O 1s]
+    │ stepper: (✓) Calibrate ── (2) Background ── (3) Fit ── (4) Quantify       (variant C: circles, titles, one-line summaries)
+    │ one short help sentence for the step shown                                         [ⓘ How this step works]
+    │ friendly status line
+    │ ┌ SAMPLE       [Calibration: C 1s → 284.8 eV ✎]  moves all 8 regions by +0.75 eV   (the chip opens a small popover)
+    │ └ THIS REGION  [S 2p from file 151 · PE 27 eV ▾]  [Calibrated | As measured]
+    │ the step's own actions (one large primary button, outline buttons beside it)
     │ plot
     └ muted status line: what the calibration measured and the shift it applies
 
@@ -38,11 +42,12 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.drawer import Drawer
-from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED
+from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED, SEGMENTED_CSS
 from kabal.ui.xps_fit_step import FitStep
-from kabal.ui.xps_guide import StepState, lock_css, progress_html, status_html, step_labels, step_state
+from kabal.ui.xps_guide import StepState, status_html, step_state, stepper_items
 from kabal.ui.xps_plots import build_region_figure
 from kabal.ui.xps_quant_step import QuantStep
+from kabal.ui.xps_stepper import Stepper
 from kabal.ui.xrd_plots import message_figure
 from kabal.ui.xrd_widgets import HIDE_FIELD_LABEL_CSS
 
@@ -94,23 +99,14 @@ REGION_CHIPS_CSS = f"""
 .bk-btn-group .bk-btn:hover:not(.bk-active) {{ background: #f1f5f9 !important; }}
 .bk-btn-group .bk-btn.bk-active {{ background: {ACCENT} !important; border-color: {ACCENT} !important; color: #ffffff !important; }}
 """
-#: the step bar: text tabs joined by arrows, the active step bold accent with an underline
-STEPPER_CSS = f"""
-.bk-btn-group {{ display: flex !important; flex-wrap: wrap !important; gap: 0 !important; border-radius: 0 !important; overflow: visible !important;
-  border-bottom: 1px solid #e3e1dc !important; }}
-.bk-btn-group .bk-btn, .bk-btn-group button {{
-  flex: 0 0 auto !important; background: transparent !important; border: none !important; border-bottom: 2px solid transparent !important;
-  border-radius: 0 !important; color: {MUTED} !important; font-size: 14px !important; font-weight: 600 !important; padding: 6px 4px 5px 4px !important;
-  margin: 0 0 -1px 0 !important; box-shadow: none !important; min-height: 32px !important;
-}}
-.bk-btn-group .bk-btn:not(:last-child)::after {{ content: "→"; color: #9aa0a6; font-weight: 400; margin: 0 4px 0 14px; }}
-.bk-btn-group .bk-btn:hover:not(.bk-active) {{ color: #1c1d1f !important; }}
-.bk-btn-group .bk-btn.bk-active {{ color: {ACCENT} !important; border-bottom: 2px solid {ACCENT} !important; font-weight: 700 !important; }}
-"""
 #: the one large primary action of a step (size L, 40 px; docs/ui_style.md "The guided XPS workflow")
-LARGE_BUTTON_CSS = """
-.bk-btn { height: 40px !important; min-height: 40px !important; font-size: 15px !important; font-weight: 700 !important;
-  padding: 0 22px !important; border-radius: 8px !important; }
+LARGE_BUTTON_CSS = f"""
+.bk-btn {{ height: 40px !important; min-height: 40px !important; font-size: 15px !important; font-weight: 700 !important;
+  padding: 0 22px !important; border-radius: 8px !important; background: {ACCENT} !important; border: 1px solid {ACCENT} !important;
+  color: #ffffff !important; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12) !important; }}
+.bk-btn:hover:not(:disabled) {{ background: #2a4a75 !important; border-color: #2a4a75 !important; }}
+.bk-btn:focus-visible {{ outline: 2px solid {ACCENT} !important; outline-offset: 2px !important; }}
+.bk-btn:disabled {{ opacity: 0.45 !important; }}
 """
 #: the ⓘ toggle: a small round text button
 INFO_BUTTON_CSS = f"""
@@ -120,7 +116,7 @@ INFO_BUTTON_CSS = f"""
 """
 #: the calibration chip: a pill button with the active reference; amber when the calibration cannot be computed
 CAL_CHIP_CSS = f"""
-.bk-btn {{ height: 28px !important; min-height: 28px !important; padding: 0 12px !important; border-radius: 14px !important;
+.bk-btn {{ height: 32px !important; min-height: 32px !important; padding: 0 14px !important; border-radius: 16px !important;
   background: #edf1f6 !important; color: {ACCENT} !important; border: 1px solid #edf1f6 !important; font-size: 13px !important;
   font-weight: 600 !important; box-shadow: none !important; white-space: nowrap !important; }}
 .bk-btn:hover {{ background: #dfe6ee !important; }}
@@ -137,6 +133,18 @@ OUTLINE_BUTTON_CSS = """
   color: #1f3a5f !important; border: 1px solid #8a8f98 !important; border-radius: 6px !important; box-shadow: none !important; }
 .bk-btn:hover { background: #f1f5f9 !important; }
 """
+#: the left label of a row of the Sample / This region box: small caps, muted, one width so both rows' controls line up
+BOX_LABEL = (
+    "<span style='display:inline-block; font-size:12px; font-weight:600; letter-spacing:0.04em; text-transform:uppercase; "
+    "color:#5b5e64; line-height:32px; white-space:nowrap;'>{}</span>"
+)
+BOX_LABEL_WIDTH = 104
+CONTEXT_BOX_STYLES = {
+    "border": "1px solid #e3e1dc", "border-radius": "8px", "padding": "8px 12px", "background": "#fcfcfb", "box-sizing": "border-box",
+    "overflow": "visible", "gap": "8px",
+}  # fmt: skip
+#: the one help line under a fit (step ③ / ④): how to read the residual strip and its noise band
+RESIDUAL_HELP = "A good fit: residual inside the band, no pattern, χ²/dof ≈ 1."
 FORM_HEADING = "<div style='font-size:15px; font-weight:700; color:#1f3a5f; border-bottom:1px solid #e3e1dc; padding:0 0 4px 0; margin-top:16px;'>{}</div>"
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
 
@@ -256,36 +264,35 @@ class XpsSection:
 
         # ---------------------------------------------------------------------------------------------------------- regions
         self.region_select = pn.widgets.RadioButtonGroup(
-            name="Region", options=[], button_type="default", margin=(12, 0, 0, 0), stylesheets=[REGION_CHIPS_CSS],
+            name="Region", options=[], button_type="default", margin=(16, 0, 0, 0), stylesheets=[REGION_CHIPS_CSS],
             css_classes=["kabal-xps-region"], sizing_mode="stretch_width",
         )  # fmt: skip
-        #: a line held by more than one file (or measured twice): which copy is used (stored with the sample)
+        #: a line held by more than one file (or measured twice): which copy is used (stored with the sample); the "This region" row of
+        #: the Sample / This region box. One copy: the same text, read-only.
         self.source_select = pn.widgets.Select(
-            name="Copy in use", options={}, width=220, margin=0, css_classes=["kabal-xps-source"], stylesheets=[HIDE_FIELD_LABEL_CSS]
-        )
-        self.source_label = pn.pane.HTML("", margin=(0, 8, 0, 0), css_classes=["kabal-xps-source-label"])
-        self.source_row = pn.Row(
-            self.source_label, self.source_select, margin=(8, 0, 0, 0), visible=False, css_classes=["kabal-xps-source-row"],
-            styles={"align-items": "center"},
+            name="Copy in use", options={}, width=260, margin=0, css_classes=["kabal-xps-source"], stylesheets=[HIDE_FIELD_LABEL_CSS],
+            align="center",
         )  # fmt: skip
+        self.source_text = pn.pane.HTML("", margin=0, align="center", css_classes=["kabal-xps-source-text"])
+        self.source_note = pn.pane.HTML("", margin=(0, 0, 0, 8), align="center", css_classes=["kabal-xps-source-label"])
 
         # ---------------------------------------------------------------------------------------------------------- steps
-        self.steps = pn.widgets.RadioButtonGroup(
-            name="Step", options=step_labels(STEPS, None), value=STEPS[0], button_type="default", margin=(12, 0, 0, 0),
-            stylesheets=[STEPPER_CSS], css_classes=["kabal-xps-steps"], sizing_mode="stretch_width",
+        #: variant C (chosen 2026-11-17): circles with the titles and a one-line summary beside them, joined by a line
+        self.steps = Stepper(
+            value=STEPS[0], items=stepper_items(STEPS, None), margin=(16, 0, 0, 0), sizing_mode="stretch_width", height=44,
+            css_classes=["kabal-xps-steps"],
         )  # fmt: skip
         self.step_help = pn.pane.HTML("", margin=(0, 8, 0, 0), css_classes=["kabal-xps-step-help"], sizing_mode="stretch_width")
-        # the guided workflow (D): progress, one friendly status line, the longer explanations behind ⓘ
+        # the guided workflow (D): one friendly status line, the longer explanations behind ⓘ
         self.guide: StepState | None = None
         self._step_guard = False
-        self.progress = pn.pane.HTML("", margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-progress-bar"])
-        self.step_status = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-status"])
+        self.step_status = pn.pane.HTML("", margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-status"])
         self.info_btn = pn.widgets.Toggle(
             name="ⓘ How this step works", value=False, margin=(0, 0, 0, 0), stylesheets=[INFO_BUTTON_CSS],
             css_classes=["kabal-xps-info"], width=170,
         )  # fmt: skip
         self.step_help_row = pn.Row(
-            self.step_help, self.info_btn, margin=(8, 0, 0, 0), sizing_mode="stretch_width", styles={"align-items": "center"}
+            self.step_help, self.info_btn, margin=(12, 0, 0, 0), sizing_mode="stretch_width", styles={"align-items": "center"}
         )
 
         # ---- step 1: calibration (a chip that opens a small popover) and the axis toggle
@@ -294,7 +301,7 @@ class XpsSection:
         )  # fmt: skip
         self.axis_toggle = pn.widgets.RadioButtonGroup(
             name="Axis", options=[AXIS_CALIBRATED, AXIS_MEASURED], value=AXIS_CALIBRATED, button_type="default",
-            margin=(0, 0, 0, 12), css_classes=["kabal-xps-axis"],
+            margin=(0, 0, 0, 16), css_classes=["kabal-xps-axis"], align="center", stylesheets=[SEGMENTED_CSS],
         )  # fmt: skip
         sel = {"margin": (0, 8, 8, 0)}
         self.ref_select = pn.widgets.Select(
@@ -350,30 +357,48 @@ class XpsSection:
             visible=False, margin=0, styles=dict(POPOVER_STYLES), css_classes=["kabal-xps-cal-popover"],
             stylesheets=[":host { height: auto !important; min-height: 0 !important; }"],
         )  # fmt: skip
-        self.cal_controls = pn.Row(
-            self.cal_chip, self.axis_toggle, margin=0, css_classes=["kabal-xps-cal-controls"], styles={"align-items": "center", "flex-wrap": "wrap"}
-        )
+        # ---- the Sample / This region box (variant C): what applies to the whole sample, and to the region shown
+        def box_label(text: str) -> pn.pane.HTML:
+            return pn.pane.HTML(BOX_LABEL.format(text), width=BOX_LABEL_WIDTH, margin=0, align="center", css_classes=["kabal-xps-box-label"])
+
+        #: the chip and its popover: the popover floats under the chip, out of the page flow
+        self.cal_anchor = pn.Column(
+            self.cal_chip, self.cal_popover, margin=0, css_classes=["kabal-xps-cal-anchor"], align="center",
+            styles={"position": "relative", "overflow": "visible", "flex": "0 0 auto", "width": "fit-content"},
+        )  # fmt: skip
+        self.sample_scope = pn.pane.HTML("", margin=(0, 0, 0, 12), align="center", css_classes=["kabal-xps-sample-scope"])
+        self.sample_row = pn.Row(
+            box_label("Sample"), self.cal_anchor, self.sample_scope, margin=0, sizing_mode="stretch_width",
+            css_classes=["kabal-xps-sample-row"], styles={"align-items": "center", "flex-wrap": "wrap", "overflow": "visible"},
+        )  # fmt: skip
+        self.region_row = pn.Row(
+            box_label("This region"), self.source_text, self.source_select, self.source_note, self.axis_toggle, margin=0,
+            sizing_mode="stretch_width", css_classes=["kabal-xps-region-row"], styles={"align-items": "center", "flex-wrap": "wrap"},
+        )  # fmt: skip
+        self.context_box = pn.Column(
+            self.sample_row, self.region_row, margin=(16, 0, 0, 0), sizing_mode="stretch_width", styles=dict(CONTEXT_BOX_STYLES),
+            css_classes=["kabal-xps-context"],
+        )  # fmt: skip
         self.cal_primary = pn.widgets.Button(
-            name="Calibrate…", button_type="primary", margin=(0, 12, 0, 0), stylesheets=[LARGE_BUTTON_CSS],
+            name="Calibrate…", button_type="primary", margin=(0, 16, 0, 0), stylesheets=[LARGE_BUTTON_CSS],
             css_classes=["kabal-xps-cal-primary"],
         )  # fmt: skip
         self.cal_skip = pn.widgets.Button(
-            name="Continue as measured", margin=(4, 0, 0, 0), stylesheets=[OUTLINE_BUTTON_CSS], css_classes=["kabal-xps-cal-skip"],
+            name="Continue as measured", margin=0, stylesheets=[OUTLINE_BUTTON_CSS], css_classes=["kabal-xps-cal-skip"],
             description="Keep the axis as measured (no calibration) and go on to the background",
         )  # fmt: skip
         self.step_calibrate = pn.Column(
-            pn.Row(self.cal_primary, self.cal_skip, margin=(0, 0, 8, 0), styles={"align-items": "center", "flex-wrap": "wrap"}),
-            self.cal_controls, self.cal_popover, margin=(8, 0, 0, 0), sizing_mode="stretch_width",
-            styles={"position": "relative", "overflow": "visible"}, css_classes=["kabal-xps-step-calibrate"],
+            pn.Row(self.cal_primary, self.cal_skip, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
+            margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-calibrate"],
         )  # fmt: skip
         # ---- step 2: background (Phase 14b): method, range (on the axis shown), an optional split, data + background or subtracted
         self.bg_method = pn.widgets.RadioButtonGroup(
             name="Background", options=[BG_LABELS[m] for m in ("shirley", "tougaard", "linear", "none")], value=BG_LABELS["shirley"],
-            button_type="default", margin=0, css_classes=["kabal-xps-bg-method"],
+            button_type="default", margin=0, css_classes=["kabal-xps-bg-method"], stylesheets=[SEGMENTED_CSS],
         )  # fmt: skip
         self.bg_view = pn.widgets.RadioButtonGroup(
-            name="Show", options=[VIEW_WITH_BG, VIEW_SUBTRACTED], value=VIEW_WITH_BG, button_type="default", margin=(0, 0, 0, 12),
-            css_classes=["kabal-xps-bg-view"],
+            name="Show", options=[VIEW_WITH_BG, VIEW_SUBTRACTED], value=VIEW_WITH_BG, button_type="default", margin=(0, 0, 0, 16),
+            css_classes=["kabal-xps-bg-view"], stylesheets=[SEGMENTED_CSS],
         )  # fmt: skip
         bg_in = {"margin": (8, 8, 0, 0)}
         self.bg_lo = pn.widgets.TextInput(name="From (eV)", placeholder="auto", width=120, css_classes=["kabal-xps-bg-lo"], **bg_in)
@@ -399,11 +424,11 @@ class XpsSection:
         )  # fmt: skip
         self.bg_range_help.css_classes = [*self.bg_range_help.css_classes, "kabal-help"]
         self.step_background = pn.Column(
-            pn.Row(self.bg_next, margin=0),
+            pn.Row(self.bg_next, margin=(0, 0, 8, 0)),
             pn.Row(self.bg_method, self.bg_view, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
             pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
             self.bg_range_help, self.bg_joint_note, self.bg_line,
-            margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-background"],
+            margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-background"],
         )  # fmt: skip
         self.last_background: BackgroundResult | None = None
         # ---- step 3: fit (Phase 14c), its own module
@@ -420,10 +445,16 @@ class XpsSection:
         # "Place peak" (step ③): a click on the plot places a component there
         self.plot.param.watch(lambda e: self._safe(lambda: self.fit_step.on_plot_click(e.new)), "click_data")
         self.plot_box = pn.Column(
-            self.plot, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=(8, 0, 0, 0),
+            self.plot, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=(16, 0, 0, 0),
             styles={"flex": "0 0 auto", "width": "100%", "overflow": "hidden"},
         )  # fmt: skip
         self.cal_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-cal-line"], sizing_mode="stretch_width")
+        #: how to read the residual strip and its ±2σ noise band (steps ③ and ④, when there is a fit)
+        self.residual_help = pn.pane.HTML(
+            f"<div style='font-size:12px; line-height:1.35; color:{MUTED};'>{html.escape(RESIDUAL_HELP)} The band is the expected "
+            "counting noise (±2σ, σ ∝ √intensity, as in the weighted fit).</div>",
+            margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-residual-help"],
+        )  # fmt: skip
         self.survey_peaks: list = []
         self.survey_note = pn.pane.HTML(
             f"<div style='font-size:12px; line-height:1.35; color:{MUTED};'>Peak labels: a peak inside one of this sample's narrow "
@@ -514,9 +545,8 @@ class XpsSection:
             styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto", "gap": "8px"},
         )  # fmt: skip
         self.card = pn.Column(
-            header, self.header_chips, self.acq_select, self.region_select, self.source_row, self.steps, self.progress,
-            self.step_help_row, self.step_status, self.step_panel,
-            self.plot_box, self.survey_note, self.cal_line,
+            header, self.header_chips, self.acq_select, self.region_select, self.steps, self.step_help_row, self.step_status,
+            self.context_box, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
         self.set_card_width(card_width)
@@ -694,20 +724,30 @@ class XpsSection:
         self._draw()
 
     def _fill_region_chips(self) -> None:
-        """One chip per line (survey first); the copy selector shows when the current line is held by more than one file."""
+        """One chip per line (survey first). The "This region" row names the copy shown (``S 2p from file 151 · PE 27 eV``): a selector
+        when the line is held by more than one file (or measured twice), plain text otherwise."""
         groups = line_groups(self.regions)
         current = next((r for r in self.regions if r.key == self.current_region), None)
         self.region_select.options = list(groups)
         self.region_select.value = current.line if current else None
         copies = groups.get(current.line, []) if current else []
-        self.source_row.visible = len(copies) > 1
-        if len(copies) > 1:
-            self.source_select.options = copy_options(copies)
+        several = len(copies) > 1
+        self.source_select.visible = several
+        self.source_text.visible = not several
+        if current is None:
+            self.source_text.object, self.source_note.object = "", ""
+            return
+        if several:
+            self.source_select.options = {f"{current.line} from {label}": key for label, key in copy_options(copies).items()}
             self.source_select.value = current.key
             where = "files" if len({c.acq_id for c in copies}) > 1 else "regions of one file"
-            self.source_label.object = (
-                f"<span style='font-size:13px; color:{MUTED};'>{html.escape(current.line)} is in {len(copies)} {where}: use</span>"
+            self.source_note.object = f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap;'>in {len(copies)} {where}</span>"
+        else:
+            self.source_text.object = (
+                f"<span style='font-size:13px; line-height:32px; color:#3f4247; white-space:nowrap;'><b style='color:{ACCENT};'>"
+                f"{html.escape(current.line)}</b> from {html.escape(current.source_text)}</span>"
             )
+            self.source_note.object = ""
 
     def _files_html(self) -> str:
         rows = "".join(
@@ -798,21 +838,15 @@ class XpsSection:
             return None
 
     def refresh_guide(self) -> None:
-        """Step labels (✓), locks, the progress bar and the status line of the step shown."""
+        """The stepper (✓, summaries, locks) and the status line of the step shown."""
         state = self._guide_state()
         self.guide = state
-        self._step_guard = True
-        try:
-            self.steps.options = step_labels(STEPS, state)
-        finally:
-            self._step_guard = False
-        self.steps.stylesheets = [STEPPER_CSS, lock_css(state)]
+        items = stepper_items(STEPS, state)
+        if items != self.steps.items:
+            self.steps.items = items
         if state is None:
-            self.progress.object = ""
             self.step_status.object = ""
             return
-        line = next((r.line for r in self.regions if r.key == self.current_region), "")
-        self.progress.object = progress_html(state, line)
         i = STEPS.index(self.steps.value)
         self.step_status.object = status_html(state, i)
         if i == 0:
@@ -1175,6 +1209,8 @@ class XpsSection:
         self.cal_chip.name = calibration_chip_text(cal, self.regions)
         self.cal_chip.stylesheets = [CAL_CHIP_CSS] + ([] if result.ok else [CAL_CHIP_WARN_CSS])
         self.cal_source.object = self._source_html(cal)
+        self.sample_scope.object = self._scope_html(cal, result)
+        self.residual_help.visible = self.steps.value in (STEPS[2], STEPS[3]) and bool(self.fit_step.model.components)
         color = "#15803d" if result.ok else "#b45309"
         axis_note = "" if calibrated or cal.reference == "none" else " (plot shows the axis as measured)"
         scope = "every region of the sample" + (f" ({len(self.members)} files)" if len(self.members) > 1 else "")
@@ -1183,6 +1219,20 @@ class XpsSection:
             f"<span style='color:#64748b;'> · applies to {scope}</span></div>"
         )
         self.refresh_guide()
+
+    def _scope_html(self, cal: Calibration, result: CalibrationResult) -> str:
+        """Beside the calibration chip: what the one shift of the sample does ("moves all 8 regions by +0.75 eV")."""
+        n = len(self.regions)
+        files = len(self.members)
+        where = f"all {n} region{'s' if n != 1 else ''}" + (f" in {files} files" if files > 1 else "")
+        if cal.reference == "none":
+            skipped = bool(self.acquisition and self.acquisition.sample_settings.get("calibration_skipped"))
+            text, color = (f"{where} kept as measured", MUTED) if skipped else ("binding energies as measured", MUTED)
+        elif result.ok:
+            text, color = f"moves {where} by {result.shift_eV:+.2f} eV".replace("-", "−"), MUTED
+        else:
+            text, color = "no shift: open the chip to finish the calibration", "#b45309"
+        return f"<span style='font-size:13px; line-height:32px; color:{color}; white-space:nowrap;'>{html.escape(text)}</span>"
 
     def _fill_background(self, spec: BackgroundSpec, region: SampleRegion, shown_shift: float, result: BackgroundResult) -> None:
         """The background widgets of the region shown; energies on the axis shown (stored as measured). An empty end shows the

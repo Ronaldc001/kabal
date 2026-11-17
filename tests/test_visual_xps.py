@@ -7,7 +7,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Locator, Page
 
 from kabal.core.xps.formats_phi import parse_phi_bytes
 from kabal.storage.catalog import CatalogManager
@@ -82,11 +82,20 @@ def _continue_as_measured(page: Page) -> None:
     """Step ① of the guided workflow (D): keep the axis as measured, which opens ② Background."""
     page.locator(".kabal-xps-cal-skip .bk-btn").first.click()
     visual_wait.idle(page)
-    _until(page, lambda: "✓ ① Calibrate" in _chips(page, ".kabal-xps-steps"))
+    _until(page, lambda: "done" in (_step(page, "① Calibrate").get_attribute("class") or ""))
 
 
 def _chips(page: Page, selector: str) -> list[str]:
     return [t.strip() for t in page.locator(f"{selector} .bk-btn").all_inner_texts()]
+
+
+def _step(page: Page, value: str) -> Locator:
+    """One item of the variant-C stepper (in the shadow root of ``ui/xps_stepper.Stepper``), by its step value."""
+    return page.locator(f".kabal-xps-steps .kx-step[data-step='{value}']").first
+
+
+def _step_titles(page: Page) -> list[str]:
+    return [t.strip() for t in page.locator(".kabal-xps-steps .kx-step .t").all_inner_texts()]
 
 
 def _until(page: Page, check, tries: int = 60) -> None:
@@ -110,9 +119,11 @@ def test_visual_xps_card_calibration(page: Page, xps_server: str, size: tuple[in
     chips = _deep_text(page, ".kabal-xps-header-chips")
     assert all(t in chips for t in ("Surface-only", "B25", "V2S3", "Pristine", "XPS-0001 · 2 files"))
     assert _chips(page, ".kabal-xps-region") == ["Survey", "C 1s", "S 2p"]
-    assert _chips(page, ".kabal-xps-steps") == ["① Calibrate", "② Background", "③ Fit", "④ Quantify"]
+    _until(page, lambda: len(_step_titles(page)) == 4)
+    assert _step_titles(page) == ["Calibrate", "Background", "Fit", "Quantify"]
     assert "corrects charging" in _deep_text(page, ".kabal-xps-step-help")
-    assert "C 1s is in 2 files" in _deep_text(page, ".kabal-xps-source-row")  # the copy in use can be chosen
+    assert "in 2 files" in _deep_text(page, ".kabal-xps-region-row")  # the copy in use can be chosen in the "This region" row
+    assert "SAMPLE" in _deep_text(page, ".kabal-xps-sample-row").upper() and "as measured" in _deep_text(page, ".kabal-xps-sample-scope")
     info = _plot_info(page, ".kabal-xps-card")
     assert info["traces"] == 1 and info["xr"] is not None and info["xr"][0] > info["xr"][1]  # binding energy high -> low
     assert info["xr"] == pytest.approx([296.0, 276.0], abs=0.01) and "as measured" not in (info["xtitle"] or "").lower()

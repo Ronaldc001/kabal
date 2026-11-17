@@ -18,7 +18,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.xps import XpsStore
 from tests import visual_wait
-from tests.test_visual_xps import _continue_as_measured, _open_xps_row, _until
+from tests.test_visual_xps import _continue_as_measured, _open_xps_row, _step, _until
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
     _deep_text,
@@ -63,7 +63,7 @@ def test_visual_xps_fit_step_on_real_s2p_and_ti2p(page: Page, real_xps_server: s
     page.set_viewport_size({"width": 1280, "height": 2100})
     visual_wait.idle(page)
     _continue_as_measured(page)
-    page.locator(".kabal-xps-steps .bk-btn").filter(has_text="Fit").first.click()
+    _step(page, "③ Fit").click()
     visual_wait.idle(page)
     assert "Coming in step" not in _deep_text(page, ".kabal-xps-step-help")
     page.locator(".kabal-xps-info .bk-btn").first.click()  # the longer explanations sit behind ⓘ (D)
@@ -74,9 +74,10 @@ def test_visual_xps_fit_step_on_real_s2p_and_ti2p(page: Page, real_xps_server: s
     visual_wait.idle(page)
 
     info = _fit_region(page, "S 2p")
-    assert info["names"][0] == "Data − background" and info["names"][-2:] == ["Envelope", "Residual"]
-    n_s = len(info["names"]) - 3
-    assert n_s == 3 and all("(2p3/2 + 2p1/2)" in n for n in info["names"][1:-2])  # 3 sulfur doublets (golden test)
+    assert info["names"][0] == "Data − background" and info["names"][-1] == "Residual" and "Envelope" in info["names"]
+    assert "Expected noise ±2σ" in info["names"]  # the residual strip's noise band
+    n_s = sum("(2p3/2 + 2p1/2)" in n for n in info["names"])
+    assert n_s == 3  # 3 sulfur doublets (golden test)
     metrics = _deep_text(page, ".kabal-xps-fit-metrics")
     assert "R² 0.999" in metrics and "Abbe" in metrics and "weighted for counting noise" in metrics
     table = _deep_text(page, ".kabal-xps-fit-table")
@@ -85,7 +86,7 @@ def test_visual_xps_fit_step_on_real_s2p_and_ti2p(page: Page, real_xps_server: s
     page.locator(".kabal-xps-card").first.screenshot(path=str(ARTIFACTS / "xps_fit_1280_s2p.png"))
 
     info = _fit_region(page, "Ti 2p")
-    assert len(info["names"]) - 3 == 2  # two Ti 2p doublets (golden test)
+    assert sum("(2p3/2 + 2p1/2)" in n for n in info["names"]) == 2  # two Ti 2p doublets (golden test)
     assert "Ti 2p #1" in _deep_text(page, ".kabal-xps-fit-table") and "FWHM ×" in _deep_text(page, ".kabal-xps-fit-table")
     models = _deep_text(page, ".kabal-xps-fit-models-box")
     assert "1 doublet · BIC" in models and "2 doublets · BIC" in models and "ΔBIC" in models  # the user's 1-or-2 question
@@ -107,14 +108,14 @@ def test_visual_xps_quantify_step_on_real_ti2p(page: Page, real_xps_server: str)
     page.set_viewport_size({"width": 1280, "height": 2100})
     visual_wait.idle(page)
     _continue_as_measured(page)
-    page.locator(".kabal-xps-steps .bk-btn").filter(has_text="Fit").first.click()
+    _step(page, "③ Fit").click()
     visual_wait.idle(page)
     _fit_region(page, "Ti 2p")
     # name the selected component (Ti 2p #1) in its details, then step ④
     page.locator(".kabal-xps-fit-state select").first.select_option("Ti–S")
     visual_wait.idle(page)
     _until(page, lambda: "Ti–S" in _deep_text(page, ".kabal-xps-fit-table"))
-    page.locator(".kabal-xps-steps .bk-btn").filter(has_text="Quantify").first.click()
+    _step(page, "④ Quantify").click()
     visual_wait.idle(page)
     _until(page, lambda: "Ti–S" in _deep_text(page, ".kabal-xps-quant-region"))
     region = _deep_text(page, ".kabal-xps-quant-region")

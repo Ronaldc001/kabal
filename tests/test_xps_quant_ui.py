@@ -34,7 +34,8 @@ def test_quantify_shows_shares_and_waits_for_sensitivity_factors(app: KabalApp) 
     sec.steps.value = STEPS[3]
     qs = sec.quant_step
     assert sec.step_panel.objects == [qs.panel] and "Coming in step" not in sec.step_help.object
-    assert [d.name for d in sec.plot.object.data][-2:] == ["Envelope", "Residual"]  # the fit the shares come from
+    names = [d.name for d in sec.plot.object.data]
+    assert "Envelope" in names and names[-1] == "Residual" and "Expected noise ±2σ" in names  # the fit the shares come from
     region = qs.region_table.value
     assert list(region["Chemical state"]) == ["Li2S"] and region.iloc[0]["Share (%)"] == "100.0"
     assert "Shares of this region (S 2p)" in qs.region_title.object and qs.region_note.object == ""
