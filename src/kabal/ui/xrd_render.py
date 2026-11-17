@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 KIND_LABELS = {
     "xrd_pattern": "XRD pattern", "xrd_compare": "XRD comparison", "xrd_cascade": "XRD cascade",
     "xrd_operando": "XRD operando", "xrd_peak_track": "XRD peak tracking", "xrd_phase_evol": "XRD phase evolution",
+    "xrd_window_track": "XRD peak windows",
     "xrd_soc": "Ex-situ XRD at selected states of charge", "xrd_heatmap": "XRD heatmap vs potential",
     "xrd_diff": "XRD difference",
 }  # fmt: skip
@@ -98,7 +99,8 @@ def pick(sel: ProcSel, scan_id: str) -> ProcessingParams:
 
 #: "Normalise patterns to" of Compare and of the Experiment card (``scan`` = each scan's own active normalisation)
 NORMALISE_CHOICES = {
-    "Maximum": "max", "Area": "area", "Counts per second": "cps", "None": "none", "As processed in each scan": "scan",
+    "Maximum": "max", "Area": "area", "Reference peak (area)": "ref_area", "Counts per second": "cps", "None": "none",
+    "As processed in each scan": "scan",
 }  # fmt: skip
 CPS_DISABLED_TIP = (
     "Counts per second needs the counting time (s per point) of every scan shown: set it in the scan's properties, "
@@ -202,6 +204,7 @@ def scan_selection(
     normalise: str = "scan",
     from_stored: bool = False,
     versions: dict[str, str] | None = None,
+    norm_window: tuple[float, float] | list[float] | None = None,
 ) -> dict[str, ProcessingParams]:
     """``{scan_id: ProcessingParams}`` of a comparison.
 
@@ -223,7 +226,10 @@ def scan_selection(
         else:
             prm = fallback
         if normalise != "scan":
-            prm = replace(prm, normalise=normalise, norm_peak_two_theta=None)
+            prm = replace(
+                prm, normalise=normalise, norm_peak_two_theta=None,
+                norm_window=tuple(norm_window) if (normalise == "ref_area" and norm_window) else None,
+            )  # fmt: skip
         out[sid] = prm
     return out
 
@@ -820,6 +826,7 @@ def figure_heatmap(
             n.get("normalise") or DEFAULT_NORMALISATION,
             n.get("range"),
             n.get("ref_two_theta"),
+            ref_window=n.get("ref_window"),
         )
         good = [k for k in range(len(rows)) if k not in res.skipped]
         if len(good) < 2:
@@ -828,10 +835,35 @@ def figure_heatmap(
         notes.append(res.note)
         if any(r[2] for r in rows):
             notes.append("Some potentials are interpolated from the cycling data at the scan time (open markers).")
+        from kabal.core.xrd.heatmap import difference_rows, noise_floor
+
+        mat_good = res.matrix[good]
+        mode = n.get("mode") or "intensity"
+        ref_label = ""
+        if mode == "difference":
+            ref_sid = n.get("ref_scan_id")
+            ids_good = [series[rows[k][0]].scan.scan_id for k in good]
+            ref_pos = ids_good.index(ref_sid) if ref_sid in ids_good else 0
+            if ref_sid not in ids_good:
+                notes.append("Difference: the reference scan is not among the rows; the first row (lowest potential) is used.")
+            ref_label = series[rows[good[ref_pos]][0]].scan.name
+            mat_good = difference_rows(np.nan_to_num(mat_good), ref_pos)
+            notes.append(f"Difference to {ref_label}: red = grows, blue = shrinks (relative intensities, linear colour scale).")
+        column_norm = bool(n.get("column_norm")) and mode != "difference"
+        k_noise = float(n.get("noise_k") or 3.0)
+        sigma = noise_floor(np.nan_to_num(res.matrix[good]))
         fig = xp.build_potential_heatmap_figure(
-            grid, res.matrix[good], [rows[k][1] for k in good], window, color_scale, res.note, show_grid, [rows[k][2] for k in good],
-            pot_label,
+            grid, mat_good, [rows[k][1] for k in good], window, color_scale, res.note, show_grid, [rows[k][2] for k in good],
+            pot_label, clip_pct=float(n.get("clip_pct") or 99.0), mode=mode, fit_range=n.get("fit_range"),
+            noise=sigma if mode != "difference" else None, reference_label=ref_label, column_norm=column_norm, noise_k=k_noise,
         )  # fmt: skip
+        if column_norm:
+            notes.append(
+                f"Each 2θ column is divided by its own maximum over the scans (0–1, linear scale): the colour shows how each peak "
+                f"changes with potential, not how strong it is. Columns whose maximum is below {k_noise:g} × noise are black."
+            )
+        elif color_scale in ("sqrt", "log") and mode != "difference":
+            notes.append(f"{'√' if color_scale == 'sqrt' else 'Log'} colour scale: values below {k_noise:g} × the noise of the rows are black.")
         return FigureOut(fig, notes)
 
     return _guard(_do)
@@ -1205,6 +1237,79 @@ def figure_peak_track(
     return _guard(_do)
 
 
+def figure_window_track(
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, windows: list[Any], ref_window: tuple[float, float] | list[float] | None,
+    relative_to_ref: bool = True, x_mode: str = "potential", show_grid: bool = False,
+) -> FigureOut:  # fmt: skip
+    """Peak-window tracking (2026-11-17; no CIF needed): for each named 2θ window the baseline-corrected integrated area (÷ the
+    reference peak's area when one is set and ``relative_to_ref``), the centre and the FWHM of every scan, ±1σ, against potential,
+    reaction path, time or scan index. Measured on each scan's processed pattern before any normalisation; the counting noise of
+    its raw counts gives the 1σ (``core.xrd.windows``)."""
+    from dataclasses import replace
+
+    from kabal.core.xrd.windows import WindowMetrics, window_area, window_metrics
+
+    def _do() -> FigureOut:
+        if not windows:
+            msg = "Type a peak window (name: from–to) in the controls."
+            return FigureOut(xp.message_figure(msg), [msg])
+        if len(scan_ids) < 2:
+            return FigureOut(xp.message_figure("Choose at least two scans to track windows."), ["Choose at least two scans."])
+        notes: list[str] = []
+        ids = list(scan_ids)
+        ticks: list[str] | None = None
+        if x_mode == "path":
+            ids, ticks, path_notes = path_sequence(svc, ids)
+            notes.extend(path_notes)
+        params = (
+            {k: replace(v, normalise="none", norm_window=None, smooth=False) for k, v in processing.items()}
+            if isinstance(processing, dict) else replace(processing, normalise="none", norm_window=None, smooth=False)
+        )  # fmt: skip
+        series = svc.series(ids, params)
+        scans = [p.scan for p in series]
+        if ticks is not None:
+            xs: list[float] = [float(i) for i in range(len(series))]
+            x_title = "Reaction path"
+        else:
+            got = _x_axis(scans, series, x_mode, notes)
+            if isinstance(got, str):
+                return FigureOut(xp.message_figure(got), [got])
+            xs, x_title = got
+        refs: list[float | None] = [None] * len(series)
+        use_ref = bool(ref_window) and relative_to_ref
+        if use_ref:
+            lo, hi = float(ref_window[0]), float(ref_window[1])
+            for i, p in enumerate(series):
+                a = window_area(p.pattern.two_theta, p.pattern.final, lo, hi).area
+                refs[i] = a if (np.isfinite(a) and a > 0) else None
+                if refs[i] is None:
+                    notes.append(f"{p.scan.name}: no reference peak in {lo:g}–{hi:g}°: its areas are not drawn")
+        out_series = []
+        for w in windows:
+            mets = []
+            for i, p in enumerate(series):
+                m = window_metrics(p.pattern.two_theta, p.pattern.final, w, p.pattern.raw)
+                if m.note:
+                    notes.append(f"{w.name}, {p.scan.name}: {m.note}")
+                if use_ref:
+                    r = refs[i]
+                    m = WindowMetrics(
+                        m.area / r if r else float("nan"), (m.area_err / r) if (r and m.area_err is not None) else None,
+                        m.centre, m.centre_err, m.fwhm, m.fwhm_err, m.note,
+                    )  # fmt: skip
+                mets.append(m)
+            out_series.append((w.name, mets))
+        area_title = "Area ÷ reference peak area" if use_ref else "Area (deg × intensity)"
+        if use_ref:
+            notes.append(f"Areas relative to the reference peak ({float(ref_window[0]):g}–{float(ref_window[1]):g}° 2θ); 1σ of the "
+                         "window's counts only.")  # fmt: skip
+        notes.append("Area: integral above a straight line through the window ends; centre and FWHM: pseudo-Voigt fit; ±1σ.")
+        fig = xp.build_window_track_figure(list(xs), x_title, out_series, area_title, show_grid, ticks)
+        return FigureOut(fig, notes)
+
+    return _guard(_do)
+
+
 # ------------------------------------------------------------------------------------------------------------------ specs
 
 
@@ -1267,7 +1372,7 @@ def auto_subtitle(spec: PlotSpec) -> str:
     d = spec.display
     prm = processing_from_dict(spec.analysis.get("processing"))
     bits: list[str] = []
-    if spec.kind not in ("xrd_operando", "xrd_peak_track", "xrd_phase_evol"):
+    if spec.kind not in ("xrd_operando", "xrd_peak_track", "xrd_phase_evol", "xrd_window_track"):
         bits.append({"2theta": "2θ", "d": "d", "Q": "Q"}[d.get("axis", "2theta")])
     win = d.get("window")
     bits.append(f"window {win[0]:g}–{win[1]:g}°" if win else "full range")
@@ -1422,6 +1527,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             prm,
             spec.analysis.get("raw_scans"),
             d.get("normalise", "scan"),
+            norm_window=d.get("norm_window"),
         )
     if spec.kind == "xrd_pattern":
         if spec.analysis.get("data") == "raw":
@@ -1493,10 +1599,26 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         )
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])
+    elif spec.kind == "xrd_window_track":
+        from kabal.core.xrd.windows import parse_windows
+
+        a = spec.analysis
+        try:
+            wins = parse_windows("\n".join(a.get("windows") or []))
+        except ValueError as exc:
+            wins = []
+            result.notes.append(str(exc))
+        out = figure_window_track(
+            svc, present, prm, wins, a.get("ref_window"), bool(a.get("relative_to_ref", True)), d["x_mode"], d["show_grid"]
+        )
     else:
         t = spec.analysis["tracking"]
         out = figure_peak_track(
             svc, present, prm, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], d["x_mode"], d["show_grid"]
         )
+    if d.get("normalise") == "ref_area" and d.get("norm_window"):  # the reference window drawn on the panel too
+        from kabal.ui.xrd_reference_peak import decorate
+
+        decorate(out.figure, d.get("norm_window"), d.get("axis", "2theta"))
     result.figure = out.figure
     result.notes += out.notes

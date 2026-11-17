@@ -104,13 +104,14 @@ def test_xrd_types_are_in_the_plot_dropdown_only_when_the_project_has_xrd(app: K
     opts = list(cv._one_plot_selector.options)
     assert opts[:4] == ["Profile", "dQ/dV", "Capacity & CE", "Retention"]
     # operando is not offered: the scans have no timestamp inside the cycling
-    assert opts[-6:] == [
+    assert opts[-7:] == [
         "XRD cascade",
         "XRD overlay",
         "XRD vs state of charge",
         "XRD heatmap vs potential",
         "XRD difference",
         "XRD phase evolution",
+        "XRD peak windows",
     ]
     # a project without XRD does not offer them
     for s in XrdStore(app.catalog).list_scans():
@@ -666,3 +667,38 @@ def test_the_highlighted_plot_button_always_matches_the_active_plot(app: KabalAp
     cv.refresh()
     assert cv.active_one_plot_type not in XRD_PLOT_TYPES
     _highlight_matches_the_plot(cv)
+
+
+def test_reference_window_heatmap_options_and_peak_windows_in_the_controls(app: KabalApp) -> None:
+    """Part D (2026-11-17): the reference window is a project setting, the heatmap modes are in the spec, windows are saved."""
+    from kabal.core import plotspec as ps
+
+    cv = _to_compare(app, ["EXP-0001"])
+    x = cv._xrd
+    cv._one_plot_selector.value = "XRD heatmap vs potential"
+    assert x.hm_mode.visible and x.hm_clip.value == 99.0 and not x._sec_ref.visible
+    x.hm_norm.value = "ref_area"
+    assert x._sec_ref.visible  # the window card shows when it is needed
+    x.ref_lo.value, x.ref_hi.value = 28.0, 29.2
+    assert XrdStore(app.catalog).reference_window() == (28.0, 29.2)
+    x.hm_column.value = True
+    x.hm_noise_k.value = 4.0
+    spec = x.to_spec(with_provenance=False)
+    h = spec.analysis["heatmap"]
+    assert h["ref_window"] == [28.0, 29.2] and h["column_norm"] is True and h["noise_k"] == 4.0 and h["mode"] == "intensity"
+    parsed = ps.parse(ps.to_dict(spec))
+    assert parsed.ok, parsed.issues
+    out = x.figure()
+    assert out.figure.data and any("own maximum" in n for n in out.notes)
+    x.hm_mode.value = "difference"
+    assert x.hm_ref.visible and x.hm_column.disabled and x.heatmap_norm()["column_norm"] is False
+    # peak windows are validated and saved with the project
+    cv._one_plot_selector.value = "XRD peak windows"
+    x.win_text.value = "Main: 28.0-29.2\nOther: 47-48"
+    assert XrdStore(app.catalog).peak_windows_text() == "Main: 28–29.2\nOther: 47–48"
+    out = x.figure()
+    assert out.figure.data and not any("Line" in n for n in out.notes)
+    spec = x.to_spec(with_provenance=False)
+    assert spec.kind == "xrd_window_track" and spec.analysis["windows"] == ["Main: 28–29.2", "Other: 47–48"]
+    x.win_text.value = "garbage"
+    assert any("Line 1" in n for n in x.figure().notes)  # never silently dropped

@@ -55,6 +55,7 @@ XRD_KINDS = (
     "xrd_heatmap",
     "xrd_diff",
     "xrd_phase_evol",
+    "xrd_window_track",
 )
 #: Phase 12e: capacity vs rate of a rate series (the Experiment view's Rate capability card)
 RATE_KINDS = ("rate_summary",)
@@ -64,7 +65,9 @@ XPS_KINDS = ("xps_overlay", "xps_stack", "xps_shares")
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS + RATE_KINDS + XPS_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 #: the kinds with a potential axis: only these depend on the potential scale
-POTENTIAL_KINDS = ("profile", "dqdv", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_phase_evol")
+POTENTIAL_KINDS = (
+    "profile", "dqdv", "xrd_operando", "xrd_peak_track", "xrd_soc", "xrd_heatmap", "xrd_phase_evol", "xrd_window_track",
+)  # fmt: skip
 
 CYCLE_MODES = ("all", "first", "last", "one", "pick")  # first / last: Phase 12b round 2 (one Cycles control)
 DIRECTIONS = ("both", "charge", "discharge")
@@ -102,15 +105,16 @@ COLOR_SCALES = ("linear", "sqrt", "log")
 TRACK_MATCH = ("by_name", "per_experiment")
 XRD_AXES = ("2theta", "d", "Q")
 XRD_BASELINES = ("none", "poly", "snip", "arpls")
-XRD_NORMALISATIONS = ("none", "max", "area", "peak", "cps")
+XRD_NORMALISATIONS = ("none", "max", "area", "peak", "cps", "ref_area")
 XRD_TRACK_X = ("potential", "path", "time", "index")
 XRD_EVOL_NORMS = ("max", "first", "none")
 XRD_OPERANDO_Y = ("time", "index")
-XRD_HEATMAP_NORMS = ("area", "max", "peak")  # required: a heatmap of relative intensities has no "none"
+XRD_HEATMAP_NORMS = ("area", "max", "peak", "ref_area")
+XRD_HEATMAP_MODES = ("intensity", "difference")  # required: a heatmap of relative intensities has no "none"
 XRD_PROFILE_DIRECTIONS = ("charge", "discharge")
 XRD_DATA = ("processed", "raw")  # which intensities a panel shows: the processed pattern, or the counts as measured
 #: How the patterns of a comparison are put on one scale: ``scan`` = as each scan's own processing says (the default of old specs)
-XRD_COMPARE_NORMS = ("scan", "max", "area", "none", "cps")
+XRD_COMPARE_NORMS = ("scan", "max", "area", "none", "cps", "ref_area")
 COLOR_BY = (
     "experiment",
     "cycle",
@@ -229,6 +233,7 @@ XRD_PROCESSING_FIELDS: dict[str, Field] = {
     "smooth_order": _f("int", 3, lo=1),
     "normalise": _f("enum", "none", choices=XRD_NORMALISATIONS),
     "norm_peak_two_theta": _f("float", None, lo=0.0, nullable=True),
+    "norm_window": _f("pair", None, nullable=True),
 }
 XRD_TRACKING_FIELDS: dict[str, Field] = {
     "center": _f("float", 28.0, lo=0.0, hi=180.0),
@@ -247,6 +252,13 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
     "normalise": _f("enum", "area", choices=XRD_HEATMAP_NORMS),
     "ref_two_theta": _f("float", None, lo=0.0, hi=180.0, nullable=True),
     "range": _f("pair", None, nullable=True),
+    # 2026-11-17: the reference-peak window, the colour clip percentile, intensity or difference to a reference scan
+    "ref_window": _f("pair", None, nullable=True),
+    "clip_pct": _f("float", 99.0, lo=50.0, hi=100.0),
+    "mode": _f("enum", "intensity", choices=XRD_HEATMAP_MODES),
+    "ref_scan_id": _f("str", None, nullable=True),
+    "column_norm": _f("bool", False),  # every 2θ column scaled to its own maximum over the scans (not with "difference")
+    "noise_k": _f("float", 3.0, lo=0.0, hi=100.0),  # √ / log scales and column mode: values below k × noise are black
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.
@@ -278,6 +290,7 @@ _XRD_SCANS = {
 _XRD_VIEW = {
     "axis": _f("enum", "2theta", choices=XRD_AXES),
     "window": _f("pair", None, nullable=True),  # [low, high] in degrees 2θ; null = the full range
+    "norm_window": _f("pair", None, nullable=True),  # the reference-peak window of "Reference peak (area)" (2026-11-17)
     "log_y": _f("bool", False),
 }
 
@@ -360,6 +373,11 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_peak_track": {**_XRD_PROC, **_XRD_SCANS, "tracking": _f("group", fields=XRD_TRACKING_FIELDS)},
     "xrd_soc": {**_XRD_PROC, **_XRD_SCANS, "profile": _f("group", fields=XRD_PROFILE_FIELDS)},
     "xrd_heatmap": {**_XRD_PROC, **_XRD_SCANS, "heatmap": _f("group", fields=XRD_HEATMAP_FIELDS)},
+    # 2026-11-17: named 2θ windows ("name: from–to" per line), the reference-peak window and whether areas are relative to it
+    "xrd_window_track": {
+        **_XRD_PROC, **_XRD_SCANS, "windows": _f("strlist", []), "ref_window": _f("pair", None, nullable=True),
+        "relative_to_ref": _f("bool", True),
+    },
     "xrd_diff": {**_XRD_PROC, **_XRD_SCANS, "diff": _f("group", fields=XRD_DIFF_FIELDS)},
     "xrd_phase_evol": {**_XRD_PROC, **_XRD_SCANS, "evolution": _f("group", fields=XRD_EVOL_FIELDS)},
 }
@@ -476,6 +494,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_GRID,
     },
     "xrd_peak_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
+    "xrd_window_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
     "xrd_phase_evol": {
         "x_mode": _f("enum", "potential", choices=XRD_TRACK_X),
         "references": _f("strlist", []),

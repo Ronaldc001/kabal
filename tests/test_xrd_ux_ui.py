@@ -135,6 +135,7 @@ def test_plot_buttons_show_only_the_plots_that_have_data(app_cmp) -> None:
         "Heatmap vs potential",
         "Difference",
         "Phase evolution",
+        "Peak windows",
     ]
     cv._xrd.view.value = "Heatmap vs potential"
     assert cv.active_one_plot_type == "XRD heatmap vs potential" and cv._plot_buttons.value == "XRD"

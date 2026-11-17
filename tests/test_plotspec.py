@@ -39,6 +39,7 @@ XRD_PROC = {
     "smooth_order": 3,
     "normalise": "none",
     "norm_peak_two_theta": None,
+    "norm_window": None,
 }
 
 EXAMPLES: dict[str, dict[str, Any]] = {
@@ -249,7 +250,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "version": {"id": "V1", "name": "SNIP 60", "created_at": "2026-10-27T10:00:00"},
         },
         "display": {
-            "axis": "d",
+            "axis": "d", "norm_window": None,
             "window": [20.0, 30.0],
             "log_y": False,
             "show_peaks": True,
@@ -277,7 +278,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip"), "XRD-0002": dict(XRD_PROC)},
         },
         "display": {
-            "axis": "2theta",
+            "axis": "2theta", "norm_window": None,
             "window": None,
             "log_y": True,
             "normalise": "max",
@@ -299,7 +300,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip")},
         },
         "display": {
-            "axis": "Q",
+            "axis": "Q", "norm_window": None,
             "window": None,
             "log_y": False,
             "normalise": "scan",
@@ -321,7 +322,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "scan_processing": {},
             "diff": {"reference_scan_id": "XRD-0001", "align": False, "smooth": 0},
         },
-        "display": {"axis": "2theta", "window": [20.0, 40.0], "log_y": False, "normalise": "max", "show_grid": False},
+        "display": {"axis": "2theta", "norm_window": None, "window": [20.0, 40.0], "log_y": False, "normalise": "max", "show_grid": False},
     },
     "xrd_soc": {
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
@@ -336,7 +337,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"},
         },
         "display": {
-            "axis": "2theta",
+            "axis": "2theta", "norm_window": None,
             "window": [15.0, 35.0],
             "normalise": "max",
             "references": ["REF-ab12cd34"],
@@ -354,7 +355,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "raw_scans": [],
             "patterns": [],
             "scan_processing": {},
-            "heatmap": {"normalise": "peak", "ref_two_theta": 28.4, "range": None},
+            "heatmap": {"normalise": "peak", "ref_two_theta": 28.4, "range": None, "ref_window": None, "clip_pct": 99.0,
+                        "mode": "intensity", "ref_scan_id": None, "column_norm": False, "noise_k": 3.0},
         },
         "display": {"window": None, "color_scale": "sqrt", "show_grid": False},
     },
@@ -416,6 +418,17 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "evolution": {"window_deg": 0.8, "normalise": "first"},
         },
         "display": {"x_mode": "potential", "references": ["REF-ab12cd34"], "show_grid": False},
+    },
+    "xrd_window_track": {  # 2026-11-17: named 2θ windows tracked across a series
+        "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],
+        "cycles": {"mode": "all", "one": 1, "pick": ""},
+        "direction": "both",
+        "units": {"capacity_mode": "nominal"},
+        "analysis": {
+            "processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": [], "scan_processing": {},
+            "windows": ["LPSCl: 29.5–30.5", "V2S3: 15.0–16.0"], "ref_window": [29.5, 30.5], "relative_to_ref": True,
+        },
+        "display": {"x_mode": "path", "show_grid": False},
     },
     "xps_overlay": {  # Phase 14f (spec v4): one XPS region across sample entries
         "experiments": [{"id": "XPS-0001", "name": "B21_prist_01"}, {"id": "XPS-0002", "name": "B21_21V_Ch_01"}],

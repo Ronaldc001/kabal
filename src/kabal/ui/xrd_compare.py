@@ -33,6 +33,7 @@ from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.search_combo import SearchCombo
+from kabal.ui.xrd_reference_peak import NORM_TIP
 from kabal.ui.xrd_widgets import AXIS_OPTIONS, RefPicker, WindowNavigator, section_card
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ logger = logging.getLogger(__name__)
 XRD_PLOT_TYPES = {
     "XRD cascade": "xrd_cascade", "XRD overlay": "xrd_compare", "XRD vs state of charge": "xrd_soc",
     "XRD heatmap vs potential": "xrd_heatmap", "XRD difference": "xrd_diff", "XRD phase evolution": "xrd_phase_evol",
-    "XRD operando": "xrd_operando", "XRD reflection tracking": "xrd_peak_track",
+    "XRD operando": "xrd_operando", "XRD reflection tracking": "xrd_peak_track", "XRD peak windows": "xrd_window_track",
 }  # fmt: skip
 #: Offered only when the compared experiments have scans taken during the cycling (see :meth:`XrdCompare.operando_available`)
 CONDITIONAL_TYPES = ("XRD operando",)
@@ -55,6 +56,7 @@ VIEW_LABELS = {
     "Heatmap vs potential": "XRD heatmap vs potential",
     "Difference": "XRD difference",
     "Phase evolution": "XRD phase evolution",
+    "Peak windows": "XRD peak windows",
     "Operando": "XRD operando",
 }
 EVOL_NORMS = {"Relative to the largest area": "max", "Relative to the first scan": "first", "Integrated area": "none"}
@@ -62,15 +64,32 @@ RAW_CHOICE, ACTIVE_CHOICE = "raw", "active"
 VERSION_PREFIX = "v:"  # a saved processed pattern chosen by NAME (a name can exist on several scans of an experiment)
 LABEL_OF_KIND = {v: k for k, v in XRD_PLOT_TYPES.items()}
 NORMALISE_CHOICES = xr.NORMALISE_CHOICES
-COMPARE_NORM_TIP = "Put every pattern on one scale (None = counts as measured; As processed = each scan's own normalisation)"
-HEATMAP_NORM_CHOICES = {"Area over a common 2θ range": "area", "Maximum": "max", "Internal reference peak": "peak"}
+COMPARE_NORM_TIP = NORM_TIP
+HEATMAP_NORM_CHOICES = {
+    "Area over a common 2θ range": "area", "Maximum": "max", "Internal reference peak": "peak", "Reference peak (area)": "ref_area",
+}  # fmt: skip
 COLOR_SCALES = {"Square root": "sqrt", "Linear": "linear", "Logarithmic": "log"}
+HEATMAP_MODES = {"Intensity": "intensity", "Difference to a reference scan": "difference"}
+CLIP_TIP = (
+    "The colour scale runs from the (100 − p)-th to the p-th percentile of the values shown, so one hot pixel does not wash out "
+    "the weak peaks. 100 = the full range. The scale follows the 2θ window shown."
+)
+NOISE_TIP = (
+    "√ and logarithmic scales stretch small values, and with them the noise. Values below k × the noise level of the patterns "
+    "(estimated from the point-to-point scatter) are drawn black. k = 0 turns the gate off."
+)
+COLUMN_TIP = (
+    "Every 2θ column is divided by its own maximum over the scans, so a weak and a strong reflection are equally bright and the "
+    "colour shows how each one changes with potential. Columns whose maximum is below the noise gate are black. "
+    "Use baseline-subtracted patterns: a pedestal under the peaks counts as signal in every column. "
+    "Not available with 'Difference to a reference scan'."
+)
 TRACK_X = {"Potential (V)": "potential", "Reaction path": "path", "Time (h)": "time", "Scan index": "index"}
 OPERANDO_Y = {"Time (h)": "time", "Scan index": "index"}
 DATA_CHOICES = {"Processed": "processed", "Raw": "raw"}
 SOC_TITLE = "Ex-situ XRD at selected states of charge"
 
-_NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput)
+_NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput, pn.widgets.TextAreaInput)
 
 
 class XrdCompare:
@@ -197,6 +216,43 @@ class XrdCompare:
             name="Colour scale", options=COLOR_SCALES, value="sqrt", css_classes=["kabal-xrd-hm-scale"], **w
         )
         self.hm_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-hm-note"], sizing_mode="stretch_width")
+        self.hm_mode = pn.widgets.RadioButtonGroup(
+            name="Heatmap shows", options=HEATMAP_MODES, value="intensity", button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-hm-mode"], margin=0, sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.hm_ref = pn.widgets.Select(
+            name="Reference scan (subtracted from every row)", options={}, css_classes=["kabal-xrd-hm-ref"], **w
+        )
+        self.hm_clip = pn.widgets.FloatInput(
+            name="Colour clip percentile", value=99.0, start=50.0, end=100.0, step=0.5, description=CLIP_TIP,
+            css_classes=["kabal-xrd-hm-clip"], **w,
+        )  # fmt: skip
+        self.hm_noise_k = pn.widgets.FloatInput(
+            name="Noise gate k (√ / log scales)", value=3.0, start=0.0, end=100.0, step=0.5, description=NOISE_TIP,
+            css_classes=["kabal-xrd-hm-noisek"], **w,
+        )  # fmt: skip
+        self.hm_column = pn.widgets.Checkbox(
+            name="Normalise each 2θ column", value=False, margin=0, css_classes=["kabal-xrd-hm-column"]
+        )
+        # the reference peak of "Reference peak (area)": a project setting shared by Display, the heatmap and peak windows
+        self.ref_lo = pn.widgets.FloatInput(
+            name="Reference peak from (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-ref-lo"], **w
+        )
+        self.ref_hi = pn.widgets.FloatInput(
+            name="Reference peak to (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-ref-hi"], **w
+        )
+        self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-ref-msg"], sizing_mode="stretch_width")
+        # peak windows (no CIF needed)
+        self.win_text = pn.widgets.TextAreaInput(
+            name="Peak windows (one per line: name: from–to)", value="", rows=4, placeholder="LPSCl (220): 29.5–30.5\nV2S3: 15.0–16.0",
+            css_classes=["kabal-xrd-win-text"], **w,
+        )  # fmt: skip
+        self.win_rel = pn.widgets.Checkbox(
+            name="Areas relative to the reference peak", value=True, margin=0, css_classes=["kabal-xrd-win-rel"]
+        )
+        self.win_x = pn.widgets.Select(
+            name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-win-x"], **w
+        )
         # difference
         self.diff_ref = pn.widgets.Select(
             name="Reference scan (subtracted from the others)", options={}, css_classes=["kabal-xrd-diff-ref"], **w
@@ -270,7 +326,8 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
-                   self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
+                   self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.ref_lo, self.ref_hi, self.win_text,
+                   self.win_rel, self.win_x, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
                    self.trk_x, self.op_y, self.op_voltage, self.evol_window, self.evol_norm, self.evol_x):  # fmt: skip
             wd.param.watch(self._widget_changed, "value")
 
@@ -298,9 +355,20 @@ class XrdCompare:
         self._sec_soc = section_card(
             SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc"
         )
+        self._sec_ref = section_card(
+            "Reference peak", self.ref_lo, self.ref_hi, self.ref_msg, css="kabal-xrd-cmp-sec-ref", open=True,
+            note="An internal standard (for example an isolated LPSCl reflection): every pattern is divided by the area of this window above "
+                 "a straight local baseline. The window is a project setting; it is shaded on the plot.",
+        )  # fmt: skip
         self._sec_heatmap = section_card(
-            "Heatmap", self.hm_norm, self.hm_peak, self.hm_scale, self.hm_note, css="kabal-xrd-cmp-sec-heatmap"
-        )
+            "Heatmap", self.hm_mode, self.hm_ref, self.hm_norm, self.hm_peak, self.hm_scale, self.hm_column, self.hm_clip, self.hm_noise_k,
+            self.hm_note, css="kabal-xrd-cmp-sec-heatmap", open=True,
+        )  # fmt: skip
+        self._sec_wtrack = section_card(
+            "Peak windows", self.win_text, self.win_rel, self.win_x, css="kabal-xrd-cmp-sec-wtrack", open=True,
+            note="Area, centre and FWHM of each window (±1σ) across the scans, without a CIF. Area = integral above a straight line through "
+                 "the window ends; centre and FWHM from a pseudo-Voigt fit; 1σ of the area from the counts. Windows are saved with the project.",
+        )  # fmt: skip
         self._sec_diff = section_card("Difference", self.diff_ref, self.diff_align, self.diff_smooth, css="kabal-xrd-cmp-sec-diff",
                                       note="One pair per scan: the scan and the reference overlaid (same scale), and their difference below with a zero line. "
                                            "Aligning shifts the scan in 2θ by the cross-correlation with the reference (the shift is shown in the label).")  # fmt: skip
@@ -310,8 +378,8 @@ class XrdCompare:
         self._sec_evol = section_card("Phase evolution", self.evol_window, self.evol_norm, self.evol_x, css="kabal-xrd-cmp-sec-evol",
                                       note="Area of each chosen phase's strongest reflection (window around its calculated position) against the potential, one line per phase. Each scan's state (▲ charged, ▼ discharged, ■ pristine, ? unknown) is set in the Experiment view.")  # fmt: skip
         self.box = pn.Column(
-            heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_refs, self._sec_soc, self._sec_heatmap, self._sec_diff,
-            self._sec_track, self._sec_evol, self._sec_operando, self.notes,
+            heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_ref, self._sec_refs, self._sec_soc, self._sec_heatmap, self._sec_diff,
+            self._sec_wtrack, self._sec_track, self._sec_evol, self._sec_operando, self.notes,
             sizing_mode="stretch_width", margin=0, visible=False, styles=dict(FLEX_COLUMN), css_classes=["kabal-xrd-compare-controls"],
         )  # fmt: skip
         self._sync_boxes()
@@ -385,7 +453,7 @@ class XrdCompare:
         self.box.visible = active
         k = XRD_PLOT_TYPES.get(getattr(self.host, "active_one_plot_type", ""), "")
         patterns = k in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff")
-        series_only = k in ("xrd_peak_track", "xrd_phase_evol")
+        series_only = k in ("xrd_peak_track", "xrd_phase_evol", "xrd_window_track")
         self._sec_axis.visible = not series_only
         self.axis.visible = patterns
         self.navigator.row.visible = not series_only
@@ -405,9 +473,21 @@ class XrdCompare:
         self._sec_track.visible = k == "xrd_peak_track"
         self._sec_operando.visible = k == "xrd_operando"
         self.hm_peak.visible = self.hm_norm.value == "peak"
+        diff_mode = self.hm_mode.value == "difference"
+        self.hm_ref.visible = diff_mode
+        self.hm_column.disabled = diff_mode
+        self.hm_noise_k.visible = diff_mode is False and (self.hm_column.value or self.hm_scale.value in ("sqrt", "log"))
+        self._sec_wtrack.visible = k == "xrd_window_track"
+        need_ref = (
+            (patterns and self.norm.value == "ref_area")
+            or (k == "xrd_heatmap" and self.hm_norm.value == "ref_area")
+            or (k == "xrd_window_track" and bool(self.win_rel.value))
+        )
+        self._sec_ref.visible = need_ref
         self.hm_note.object = (
             "<div style='font-size:12px; color:#9a3412;'>Intensities in the heatmap are <b>relative</b>: every pattern is normalised before "
             "the rows are compared (" + html.escape(NORM_LABELS[self.hm_norm.value]) + "). Rows are ordered by potential; scans without one are left out.</div>"
+            + (f"<div style='font-size:12px; color:#475569; margin-top:4px;'>{html.escape(COLUMN_TIP)}</div>" if k == "xrd_heatmap" and self.hm_column.value else "")
         )  # fmt: skip
 
     def _set_view_silently(self, short: str) -> None:
@@ -610,7 +690,15 @@ class XrdCompare:
             self.diff_ref.value = next(
                 iter(ref_opts.values()), None
             )  # the first scan (the order of the Library: pristine first)
+        self.hm_ref.options = ref_opts
+        if self.hm_ref.value not in ref_opts.values():
+            self.hm_ref.value = next(iter(ref_opts.values()), None)
         svc = self.svc
+        if svc is not None:
+            win = svc.store.reference_window()
+            self.ref_lo.value, self.ref_hi.value = (win if win else (None, None))
+            if not self.win_text.value:
+                self.win_text.value = svc.store.peak_windows_text()
         if svc is not None and ids:
             scans = [s for s in (svc.store.get_scan(i) for i in ids) if s is not None]
             if scans:
@@ -768,6 +856,39 @@ class XrdCompare:
                 out.append(f"{sid}|active")
         return out
 
+    def reference_window(self) -> tuple[float, float] | None:
+        """The reference-peak window typed in the controls (both ends, from < to), else ``None``."""
+        lo, hi = self.ref_lo.value, self.ref_hi.value
+        return (float(lo), float(hi)) if (lo is not None and hi is not None and hi > lo) else None
+
+    def _store_reference_window(self) -> None:
+        svc = self.svc
+        lo, hi = self.ref_lo.value, self.ref_hi.value
+        if lo is None and hi is None:
+            self.ref_msg.object = ""
+        elif lo is None or hi is None or not hi > lo:
+            self.ref_msg.object = "<div style='font-size:12px; color:#b91c1c;'>Enter both ends, with from &lt; to.</div>"
+            return
+        if svc is None:
+            return
+        try:
+            win = svc.store.set_reference_window(lo, hi) if lo is not None and hi is not None else svc.store.set_reference_window(None, None)
+            self.ref_msg.object = (
+                f"<div style='font-size:12px; color:#475569;'>Saved: {win[0]:g}–{win[1]:g}° 2θ.</div>" if win else ""
+            )
+        except XrdStoreError as exc:
+            logger.warning("Reference window rejected: %s", exc)
+            self.ref_msg.object = f"<div style='font-size:12px; color:#b91c1c;'>{html.escape(str(exc))}</div>"
+
+    def _store_windows_text(self) -> None:
+        svc = self.svc
+        if svc is None:
+            return
+        try:
+            svc.store.set_peak_windows_text(self.win_text.value or "")
+        except XrdStoreError as exc:  # shown with the figure's notes (figure() parses the same text)
+            logger.info("Peak windows not saved: %s", exc)
+
     def _widget_changed(self, event: Any) -> None:
         if self._silent or getattr(self.host, "_applying_spec", False):
             return
@@ -790,6 +911,10 @@ class XrdCompare:
             self.navigator.set_axis(
                 self.axis.value, self._first_wavelength()
             )  # the window width is shown in the unit of the x axis
+        if event.obj in (self.ref_lo, self.ref_hi):
+            self._store_reference_window()
+        if event.obj is self.win_text:
+            self._store_windows_text()
         self._sync_boxes()
         if isinstance(event.obj, _NUMERIC):
             self.updating.show()
@@ -826,6 +951,7 @@ class XrdCompare:
         return xr.scan_selection(
             svc, list(self.scans.value), None, ProcessingParams(), sorted(self.raw_scans),
             self.norm.value if with_display_norm and self.norm.visible else "scan", from_stored=True, versions=vmap,
+            norm_window=self.reference_window(),
         )  # fmt: skip
 
     def profile(self) -> dict[str, Any]:
@@ -836,7 +962,14 @@ class XrdCompare:
         }
 
     def heatmap_norm(self) -> dict[str, Any]:
-        return {"normalise": self.hm_norm.value, "ref_two_theta": self.hm_peak.value, "range": None}
+        return {
+            "normalise": self.hm_norm.value, "ref_two_theta": self.hm_peak.value, "range": None,
+            "ref_window": list(self.reference_window()) if (self.hm_norm.value == "ref_area" and self.reference_window()) else None,
+            "clip_pct": float(self.hm_clip.value if self.hm_clip.value is not None else 99.0),
+            "mode": self.hm_mode.value, "ref_scan_id": self.hm_ref.value if self.hm_mode.value == "difference" else None,
+            "column_norm": bool(self.hm_column.value) and self.hm_mode.value != "difference",
+            "noise_k": float(self.hm_noise_k.value if self.hm_noise_k.value is not None else 3.0),
+        }  # fmt: skip
 
     def tracking(self) -> dict[str, Any]:
         return {"center": float(self.trk_center.value or 28.0), "window_deg": float(self.trk_window.value or 1.0),
@@ -887,6 +1020,8 @@ class XrdCompare:
             out = xr.figure_peak_track(
                 svc, ids, sel, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], self.trk_x.value, grid
             )
+        elif k == "xrd_window_track":
+            out = self._figure_window_track(svc, ids, sel, grid)
         elif k == "xrd_phase_evol":
             out = xr.figure_phase_evolution(
                 svc,
@@ -903,6 +1038,7 @@ class XrdCompare:
                 svc, ids, sel, win, self.op_y.value, self.hm_scale.value, bool(self.op_voltage.value), grid
             )
         out.notes.extend(self.version_map()[1])
+        self._reference_peak_notes(svc, ids, sel, k, out)
         have = set(self.experiments_with_xrd())
         lacking = [
             self.host._format_experiment_name(self.host.catalog.get_experiment(e), e)
@@ -916,6 +1052,45 @@ class XrdCompare:
             if out.notes else ""
         )  # fmt: skip
         return out
+
+    def _windows(self) -> tuple[list[Any], str | None]:
+        """The typed peak windows, or ``([], message)`` when a line cannot be read."""
+        from kabal.core.xrd.windows import parse_windows
+
+        try:
+            return parse_windows(self.win_text.value or ""), None
+        except ValueError as exc:
+            return [], str(exc)
+
+    def _figure_window_track(self, svc: XrdService, ids: list[str], sel: Any, grid: bool) -> xr.FigureOut:
+        wins, err = self._windows()
+        out = xr.figure_window_track(
+            svc, ids, sel, wins, self.reference_window(), bool(self.win_rel.value), self.win_x.value, grid
+        )
+        if err:
+            out.notes.insert(0, err)
+        return out
+
+    def _reference_peak_notes(self, svc: XrdService, ids: list[str], sel: Any, kind: str, out: xr.FigureOut) -> None:
+        """Shade the reference window on the patterns and warn when the reference peak is missing, shifted or broadened."""
+        from kabal.ui import xrd_reference_peak as rp
+
+        using = (
+            (kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff") and self.norm.value == "ref_area")
+            or (kind == "xrd_heatmap" and self.hm_norm.value == "ref_area")
+            or (kind == "xrd_window_track" and bool(self.win_rel.value))
+        )
+        win = self.reference_window()
+        if not using:
+            return
+        if win is None:
+            out.notes.append("Reference peak: enter its 2θ window (Reference peak card) to normalise to it.")
+            return
+        if kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff"):
+            rp.decorate(out.figure, win, self.axis.value)
+            if self.axis.value != "2theta":
+                out.notes.append(f"Reference peak window: {rp.ref_window_label(win)} (shading only on the 2θ axis).")
+        out.notes.extend(rp.checks(svc, ids, sel, win))
 
     # ----------------------------------------------------------------------------------------------------------- specs
 
@@ -934,6 +1109,7 @@ class XrdCompare:
             "window": self.navigator.window,
             "show_grid": bool(self.grid.value),
             "normalise": norm,
+            "norm_window": list(self.reference_window()) if (norm == "ref_area" and self.reference_window()) else None,
         }
         extra: dict[str, Any] = {
             "raw_scans": [i for i in ids if i in self.raw_scans],
@@ -963,6 +1139,15 @@ class XrdCompare:
         elif k == "xrd_peak_track":
             display = {"x_mode": self.trk_x.value, "show_grid": bool(self.grid.value)}
             extra["tracking"] = self.tracking()
+        elif k == "xrd_window_track":
+            wins, err = self._windows()
+            if err or not wins:
+                raise SpecCaptureError(err or "Type at least one peak window (name: from–to) first.")
+            display = {"x_mode": self.win_x.value, "show_grid": bool(self.grid.value)}
+            extra.update(
+                windows=[w.to_text() for w in wins], ref_window=list(self.reference_window()) if self.reference_window() else None,
+                relative_to_ref=bool(self.win_rel.value),
+            )  # fmt: skip
         elif k == "xrd_phase_evol":
             display = {"x_mode": self.evol_x.value, "references": self.all_refs(), "show_grid": bool(self.grid.value)}
             extra["evolution"] = {"window_deg": float(self.evol_window.value or 1.0), "normalise": self.evol_norm.value}
@@ -1026,11 +1211,24 @@ class XrdCompare:
                     self.prof_exp.value = p["experiment_id"]
                 self.prof_cycle.value = int(p.get("cycle") or 1)
                 self.prof_dir.value = p.get("direction") or "charge"
+            rw = d.get("norm_window") or (a.get("heatmap") or {}).get("ref_window") or a.get("ref_window")
+            if rw:  # a panel's own reference window is shown in the controls (the project's stored window is not changed)
+                self.ref_lo.value, self.ref_hi.value = float(rw[0]), float(rw[1])
             if spec.kind == "xrd_heatmap":
                 h = a.get("heatmap") or {}
                 self.hm_norm.value = h.get("normalise") or "area"
                 self.hm_peak.value = h.get("ref_two_theta")
                 self.hm_scale.value = d.get("color_scale", "sqrt")
+                self.hm_mode.value = h.get("mode") or "intensity"
+                if h.get("ref_scan_id") in self.hm_ref.options.values():
+                    self.hm_ref.value = h["ref_scan_id"]
+                self.hm_clip.value = float(h.get("clip_pct") or 99.0)
+                self.hm_column.value = bool(h.get("column_norm"))
+                self.hm_noise_k.value = float(h.get("noise_k") if h.get("noise_k") is not None else 3.0)
+            if spec.kind == "xrd_window_track":
+                self.win_text.value = "\n".join(a.get("windows") or [])
+                self.win_rel.value = bool(a.get("relative_to_ref", True))
+                self.win_x.value = d.get("x_mode", "potential")
             if spec.kind == "xrd_diff":
                 dd = a.get("diff") or {}
                 ref = dd.get("reference_scan_id")

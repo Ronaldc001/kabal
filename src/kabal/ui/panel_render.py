@@ -70,6 +70,7 @@ KIND_LABELS = {
     "xrd_peak_track": "XRD peak tracking",
     "xrd_diff": "XRD difference",
     "xrd_phase_evol": "XRD phase evolution",
+    "xrd_window_track": "XRD peak windows",
     "xps_overlay": "XPS overlay",
     "xps_stack": "XPS stacked",
     "xps_shares": "XPS chemical states",

@@ -19,19 +19,20 @@ from typing import Any
 import panel as pn
 
 from kabal.core.xrd.processing import ProcessingParams
-from kabal.storage.xrd import XrdScan
+from kabal.storage.xrd import XrdScan, XrdStoreError
 from kabal.ui import xrd_render as xr
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.expanded_panel import ExpandedChrome
 from kabal.ui.style import ANALYZE_CSS, CARD_CONTAINER, CARD_HEIGHT_PX, COMPACT_CARD_MAX_PX
+from kabal.ui.xrd_reference_peak import NORM_TIP
 from kabal.ui.xrd_view import XrdContext, XrdScanView
 from kabal.ui.xrd_widgets import active_processing_line
 
 logger = logging.getLogger(__name__)
 
 ALL_SCANS = "__all__"
-CARD_NORM_TIP = "Normalise patterns to (Maximum, Area, Counts per second, None = counts as measured, or each scan's own processing)"
+CARD_NORM_TIP = NORM_TIP
 CARD_HEIGHT = 330
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
@@ -93,6 +94,17 @@ class XrdSection:
             css_classes=["kabal-xrd-card-norm"],
         )  # fmt: skip
         self.norm_select.param.watch(self._card_norm_changed, "value")
+        #: the window of "Reference peak (area)": the project's setting (also edited in Compare); shown only for that choice
+        self.ref_lo = pn.widgets.FloatInput(
+            name="", placeholder="from °", width=70, margin=0, align="center", start=0.0, end=180.0, step=0.1, visible=False,
+            description="Reference peak window, from (° 2θ)", css_classes=["kabal-xrd-card-ref-lo"],
+        )  # fmt: skip
+        self.ref_hi = pn.widgets.FloatInput(
+            name="", placeholder="to °", width=70, margin=0, align="center", start=0.0, end=180.0, step=0.1, visible=False,
+            description="Reference peak window, to (° 2θ)", css_classes=["kabal-xrd-card-ref-hi"],
+        )  # fmt: skip
+        self.ref_lo.param.watch(self._card_ref_changed, "value")
+        self.ref_hi.param.watch(self._card_ref_changed, "value")
         self.card_star = StarButton(self._card_spec, ctx.get_hooks)
         self.card_star.with_export(lambda: self.card_plot, "XRD pattern")
         self.expand_btn = pn.widgets.Button(
@@ -115,7 +127,7 @@ class XrdSection:
             self.card_plot, sizing_mode="stretch_both", margin=0, styles={"flex": "1 1 0", "min-height": "0", "width": "100%", "overflow": "hidden"}
         )
         header = pn.Row(
-            self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.norm_select, self.card_star.widget, self.card_star.export.widget, self.expand_btn,
+            self.title, pn.Spacer(sizing_mode="stretch_width", min_width=0), self.norm_select, self.ref_lo, self.ref_hi, self.card_star.widget, self.card_star.export.widget, self.expand_btn,
             sizing_mode="stretch_width", margin=(0, 0, 8, 0), css_classes=["kabal-plot-card-header"],
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap", "min-width": "0", "min-height": "36px", "flex": "0 0 auto"},
         )  # fmt: skip
@@ -231,12 +243,50 @@ class XrdSection:
     def _card_norm_changed(self, _event: Any) -> None:
         if self._loading:
             return
+        self._sync_ref_inputs()
         self.render_card()
         self.card_star.refresh()
 
+    def _sync_ref_inputs(self) -> None:
+        """Show the reference-peak window inputs for "Reference peak (area)", filled from the project setting."""
+        on = self.norm_select.value == "ref_area"
+        if on and self.svc is not None and self.ref_lo.value is None and self.ref_hi.value is None:
+            win = self.svc.store.reference_window()
+            if win:
+                self._loading, was = True, self._loading
+                try:
+                    self.ref_lo.value, self.ref_hi.value = win
+                finally:
+                    self._loading = was
+        self.ref_lo.visible = self.ref_hi.visible = on
+
+    def _card_ref_changed(self, _event: Any) -> None:
+        if self._loading:
+            return
+        lo, hi = self.ref_lo.value, self.ref_hi.value
+        if self.svc is not None and lo is not None and hi is not None:
+            try:
+                self.svc.store.set_reference_window(lo, hi)
+            except XrdStoreError as exc:
+                self.ctx.notify("error", str(exc))
+                return
+        self.render_card()
+        self.card_star.refresh()
+
+    def _norm_args(self) -> tuple[str, tuple[float, float] | None, str | None]:
+        """``(normalise, window, note)``: "Reference peak (area)" without a valid window falls back to each scan's own processing."""
+        norm = self.norm_select.value
+        if norm != "ref_area":
+            return norm, None, None
+        lo, hi = self.ref_lo.value, self.ref_hi.value
+        if lo is not None and hi is not None and hi > lo:
+            return norm, (float(lo), float(hi)), None
+        return "scan", None, "Reference peak (area): enter the from / to 2θ of the reference reflection next to the selector."
+
     def _single_processing(self, scan_id: str) -> ProcessingParams:
         """The processing of the one-scan card: the scan's own, with the card's normalisation unless "As processed"."""
-        return xr.scan_selection(self.svc, [scan_id], None, ProcessingParams(), None, self.norm_select.value, from_stored=True)[scan_id]
+        norm, win, _note = self._norm_args()
+        return xr.scan_selection(self.svc, [scan_id], None, ProcessingParams(), None, norm, from_stored=True, norm_window=win)[scan_id]
 
     def _scan_ids(self) -> list[str]:
         return [s.scan_id for s in self.scans] if self.current == ALL_SCANS else [self.current]
@@ -273,6 +323,14 @@ class XrdSection:
                 for a in out.figure.layout.annotations:
                     if a.xref == "paper" and a.x is not None and a.x > 1:
                         a.update(x=0.995, xanchor="right", yanchor="bottom", text=a.text if len(a.text) <= 14 else a.text[:13] + "…")
+            _norm, win, ref_note = self._norm_args()
+            if win is not None:
+                from kabal.ui.xrd_reference_peak import checks, decorate
+
+                decorate(out.figure, win)
+                out.notes.extend(checks(svc, ids, self._cascade_selection(ids), win) if len(ids) > 1 else [])
+            if ref_note:
+                out.notes.insert(0, ref_note)
             self.card_plot.object = out.figure
             self.info.object = self._info_html(ids, out.notes)
         except Exception as exc:
@@ -322,8 +380,10 @@ class XrdSection:
                     svc, "xrd_pattern", ids, self._single_processing(ids[0]), {}, with_provenance=with_provenance
                 )
             own = {i: xr.processing_to_dict(svc.store.require_scan(i).processing) for i in ids}
+            norm, win, _note = self._norm_args()
             return xr.make_spec(
-                svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": self.norm_select.value}, {"scan_processing": own},
+                svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": norm, "norm_window": list(win) if win else None},
+                {"scan_processing": own},
                 with_provenance=with_provenance,
             )  # fmt: skip
         except ValueError as exc:
@@ -332,7 +392,8 @@ class XrdSection:
     def _cascade_selection(self, ids: list[str]) -> dict[str, ProcessingParams]:
         """The card's cascade: each scan with its OWN active processing, put on one scale by the card's "Normalise patterns to"
         (the same rule as in Compare; "As processed in each scan" keeps each scan's own normalisation)."""
-        return xr.scan_selection(self.svc, ids, None, ProcessingParams(), None, self.norm_select.value, from_stored=True)
+        norm, win, _note = self._norm_args()
+        return xr.scan_selection(self.svc, ids, None, ProcessingParams(), None, norm, from_stored=True, norm_window=win)
 
     # ------------------------------------------------------------------------------------------------------- workspace
 

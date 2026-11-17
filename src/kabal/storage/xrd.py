@@ -205,6 +205,60 @@ class XrdStore:
                     logger.exception("Rollback of an XRD change failed")
                 raise
 
+    # ------------------------------------------------------------------- project settings: reference peak and peak windows (2026-11-17)
+
+    def _meta(self, key: str) -> str | None:
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = ?", [key]).fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    def _set_meta(self, key: str, value: str | None) -> None:
+        with self.catalog.lock:
+            if value is None:
+                self._con.execute("DELETE FROM app_meta WHERE key = ?", [key])
+            else:
+                self._con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value])
+
+    def reference_window(self) -> tuple[float, float] | None:
+        """The 2θ window of the "Reference peak (area)" normalisation (a project setting), or ``None``."""
+        import json
+
+        raw = self._meta("xrd_reference_window")
+        try:
+            lo, hi = (float(v) for v in json.loads(raw)) if raw else (None, None)
+        except (TypeError, ValueError):
+            return None
+        return (lo, hi) if (lo is not None and hi is not None and hi > lo) else None
+
+    def set_reference_window(self, lo: float | None, hi: float | None) -> tuple[float, float] | None:
+        """Store the reference window (``None`` clears it); validated: two finite angles with from < to."""
+        import json
+        import math
+
+        if lo is None or hi is None:
+            self._set_meta("xrd_reference_window", None)
+            return None
+        if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo < hi < 180):
+            raise XrdStoreError("The reference window needs two angles in degrees 2θ with from < to.")
+        self._set_meta("xrd_reference_window", json.dumps([float(lo), float(hi)]))
+        logger.info("XRD reference window set to %.3f–%.3f°", lo, hi)
+        return float(lo), float(hi)
+
+    def peak_windows_text(self) -> str:
+        """The project's named peak windows (``name: from–to`` per line) for peak-window tracking."""
+        return self._meta("xrd_peak_windows") or ""
+
+    def set_peak_windows_text(self, text: str) -> str:
+        """Store the named windows (validated by ``core.xrd.windows.parse_windows``; raises ``XrdStoreError`` with its message)."""
+        from kabal.core.xrd.windows import parse_windows, windows_text
+
+        try:
+            clean = windows_text(parse_windows(text))
+        except ValueError as exc:
+            raise XrdStoreError(str(exc)) from exc
+        self._set_meta("xrd_peak_windows", clean or None)
+        return clean
+
     # ------------------------------------------------------------------------------------------------------- scans
 
     def _next_id(self) -> str:

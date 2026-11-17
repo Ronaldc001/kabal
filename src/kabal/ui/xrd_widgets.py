@@ -31,7 +31,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_WINDOW_WIDTH = 10.0
 BASELINE_LABELS = {"None": "none", "Polynomial": "poly", "SNIP": "snip", "arPLS": "arpls"}
 NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen peak": "peak", "Counts per second": "cps"}
-PROC_NORM_TIP = "Normalise the pattern (Counts per second divides by the scan's counting time)"
+PROC_NORM_TIP = (
+    "Normalise the pattern at the END of this processing (after background, Kα2, baseline and smoothing). Maximum: divided by the highest "
+    "point. Area: divided by the trapezoid integral ∫I d2θ over the WHOLE measured 2θ range of this scan (not the window shown). "
+    "Peak: divided by the height of the reflection you name. Counts per second: divided by the scan's counting time."
+)
 AXIS_OPTIONS = {"2θ": "2theta", "d (Å)": "d", "Q (Å⁻¹)": "Q"}
 #: the Savitzky–Golay fields: the window takes odd values from 5 to 301 (its arrows step by 2), the order 1 to min(window − 2, 9)
 SMOOTH_WINDOW_MIN, SMOOTH_WINDOW_MAX = 5, 301

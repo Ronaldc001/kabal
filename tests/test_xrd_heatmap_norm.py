@@ -23,7 +23,7 @@ def _matrix() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def test_normalisation_is_required_and_there_is_no_none() -> None:
-    assert NORMALISATIONS == ("area", "max", "peak")
+    assert NORMALISATIONS == ("area", "max", "peak", "ref_area")
     grid, m, _ = _matrix()
     with pytest.raises(ValueError, match="Choose how to normalise"):
         normalise_rows(grid, m, "none")

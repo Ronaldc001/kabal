@@ -19,7 +19,8 @@ from scipy.sparse.linalg import spsolve
 from kabal.core.xrd.model import DEFAULT_KA2_KA1_RATIO, Wavelength, require_wavelength
 
 BASELINE_METHODS = ("none", "poly", "snip", "arpls")
-NORMALISATIONS = ("none", "max", "area", "peak", "cps")
+#: ``ref_area`` (2026-11-17): divided by the baseline-corrected integrated area of a 2θ window around an internal standard's reflection
+NORMALISATIONS = ("none", "max", "area", "peak", "cps", "ref_area")
 #: "cps" = counts per second: the counts divided by the scan's counting time (seconds per point / step, entered by the user)
 
 PROCESSING_VERSION = "1"
@@ -44,7 +45,15 @@ class ProcessingParams:
     smooth_order: int = 3
     normalise: str = "none"
     norm_peak_two_theta: float | None = None
+    #: the 2θ window of "Reference peak (area)" (``ref_area``): [from, to] in degrees
+    norm_window: tuple[float, float] | None = None
     extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    def __post_init__(self) -> None:
+        # stored JSON gives a list: kept as a tuple of floats so the parameters stay hashable (cache keys)
+        w = self.norm_window
+        if w is not None and not isinstance(w, tuple):
+            object.__setattr__(self, "norm_window", tuple(float(v) for v in w))
 
     def validate(self) -> None:
         """Raise ``ValueError`` (message for the user) when a parameter is out of range."""
@@ -66,6 +75,10 @@ class ProcessingParams:
             )
         if self.normalise == "peak" and self.norm_peak_two_theta is None:
             raise ValueError("Normalising to a peak needs the peak's 2θ.")
+        if self.normalise == "ref_area" and not (
+            self.norm_window is not None and len(self.norm_window) == 2 and float(self.norm_window[1]) > float(self.norm_window[0])
+        ):
+            raise ValueError("Reference peak (area) needs a 2θ window (from < to) around the reference reflection.")
         if self.background_scale < 0:
             raise ValueError("The holder background scale cannot be negative.")
         if self.ka2_ratio is not None and not 0 <= self.ka2_ratio <= 1:
@@ -256,6 +269,7 @@ def normalise(
     how: str,
     peak_two_theta: float | None = None,
     count_time_s: float | None = None,
+    window: tuple[float, float] | list[float] | None = None,
 ) -> tuple[np.ndarray, float]:
     """``(y / factor, factor)``; ``factor`` is 1 for "none" and the counting time (s per point) for "cps".
 
@@ -270,6 +284,12 @@ def normalise(
         f = float(np.max(y))
     elif how == "area":
         f = float(np.trapezoid(y, two_theta))
+    elif how == "ref_area":
+        if window is None or len(window) != 2:
+            raise ValueError("Reference peak (area) needs a 2θ window around the reference reflection.")
+        from kabal.core.xrd.windows import reference_area
+
+        f = reference_area(two_theta, y, float(window[0]), float(window[1]))
     elif how == "peak":
         if peak_two_theta is None:
             raise ValueError("Normalising to a peak needs the peak's 2θ.")
@@ -342,7 +362,7 @@ def process(
     base = compute_baseline(tt, y, params)
     corrected = y - base if base is not None else y
     smoothed = smooth_savgol(corrected, params.smooth_window, params.smooth_order) if params.smooth else corrected
-    final, factor = normalise(tt, smoothed, params.normalise, params.norm_peak_two_theta, count_time_s)
+    final, factor = normalise(tt, smoothed, params.normalise, params.norm_peak_two_theta, count_time_s, params.norm_window)
     return ProcessedPattern(tt, raw, after_bg, after_ka2, base, corrected, smoothed, final, factor, params, notes)
 
 

@@ -558,15 +558,21 @@ def _short(label: str, n: int = 26) -> str:
     return label if len(label) <= n else label[: n - 1] + "…"
 
 
-def _transform(z: np.ndarray, scale: str) -> tuple[np.ndarray, str]:
+def _transform(z: np.ndarray, scale: str, floor: float | None = None) -> tuple[np.ndarray, str]:
+    """``linear`` / ``sqrt`` / ``log``. ``floor`` (log only): the noise level, below which every value shows the same colour (else the
+    smallest positive value, which stretches the noise over half the colours)."""
     zz = np.clip(z, 0.0, None)
     if scale == "sqrt":
         return np.sqrt(zz), "√ intensity"
     if scale == "log":
         pos = zz[zz > 0]
-        floor = float(pos.min()) if pos.size else 1.0
-        return np.log10(np.maximum(zz, floor)), "log10 intensity"
+        low = float(floor) if (floor is not None and floor > 0) else (float(pos.min()) if pos.size else 1.0)
+        return np.log10(np.maximum(zz, low)), "log10 intensity"
     return zz, "intensity"
+
+
+#: the difference heatmap: blue = shrinks, white = unchanged, red = grows (centred at 0)
+DIVERGING = [[0.0, "#2166ac"], [0.25, "#67a9cf"], [0.5, "#f7f7f7"], [0.75, "#ef8a62"], [1.0, "#b2182b"]]
 
 
 def build_operando_figure(
@@ -1073,32 +1079,58 @@ def build_potential_heatmap_figure(
     show_grid: bool = False,
     flagged: list[bool] | None = None,
     potential_label: str = "",
+    clip_pct: float = 99.0,
+    mode: str = "intensity",
+    fit_range: tuple[float, float] | list[float] | None = None,
+    noise: float | None = None,
+    reference_label: str = "",
+    column_norm: bool = False,
+    noise_k: float = 3.0,
 ) -> go.Figure:
     """Heatmap of normalised patterns (rows) against the potential of each scan (vertical axis, rows sorted by potential).
 
     ``note`` (what the rows were normalised to) is always drawn above the plot: the intensities are relative. ``flagged`` marks the
     scans whose potential was interpolated from the cycling data (open markers at the left edge).
+
+    Colour limits (2026-11-17): the ``100 − clip_pct`` / ``clip_pct`` percentiles of the values in the 2θ range shown (``fit_range``,
+    the zoom; else ``window``), so weak peaks keep their contrast. ``mode = "difference"``: ``matrix`` holds each row minus the
+    reference scan; a diverging map centred at 0 (red grows, blue shrinks), always linear.
+
+    ``noise`` is the noise level σ of the rows. On the √ and log scales every value below ``noise_k · σ`` is a gap drawn black, so
+    the noise is not amplified. ``column_norm``: every 2θ column is divided by its own maximum over the scans (0–1, linear), and a
+    column whose maximum is below ``noise_k · σ`` is black.
     """
+    from kabal.core.xrd.heatmap import colour_limits, column_normalise, noise_gate
+
+    diff = mode == "difference"
     order = np.argsort(np.asarray(potentials, dtype=float), kind="stable")
     pots = np.asarray(potentials, dtype=float)[order]
-    z, ztitle = _transform(np.nan_to_num(np.asarray(matrix, dtype=float)[order]), color_scale)
+    raw = np.nan_to_num(np.asarray(matrix, dtype=float)[order])
+    gated = False
+    fixed01 = False
+    if diff:
+        z, ztitle = raw, "Δ relative intensity" + (f" (vs {reference_label})" if reference_label else "")
+    elif column_norm:
+        z, _masked = column_normalise(raw, noise, noise_k)
+        ztitle, fixed01, gated = "intensity ÷ column maximum", True, True
+    else:
+        if color_scale in ("sqrt", "log") and noise:
+            raw, gated = noise_gate(raw, noise, noise_k), True
+        z, ztitle = _transform(raw, color_scale)
+        ztitle = ztitle.replace("intensity", "relative intensity")
     m = window_mask(grid, window) if window is not None else np.ones(grid.shape, dtype=bool)
-    fig = go.Figure(
-        go.Heatmap(
-            x=grid[m],
-            y=pots,
-            z=z[:, m],
-            colorscale="Viridis",
-            zsmooth=False,
-            colorbar={
-                "title": {"text": ztitle.replace("intensity", "relative intensity"), "side": "right"},
-                "len": 0.9,
-                "x": 1.02,
-                "thickness": 12,
-            },
-            hovertemplate="2θ %{x:.3f}<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
-        )
-    )
+    vis = window_mask(grid, fit_range) & m if fit_range is not None else m
+    lim = (0.0, 1.0) if fixed01 else colour_limits(z[:, vis] if vis.any() else z[:, m], clip_pct, symmetric=diff)
+    hm: dict = {
+        "x": grid[m], "y": pots, "z": z[:, m], "colorscale": DIVERGING if diff else "Viridis", "zsmooth": False,
+        "colorbar": {"title": {"text": ztitle, "side": "right"}, "len": 0.9, "x": 1.02, "thickness": 12},
+        "hovertemplate": "2θ %{x:.3f}<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
+    }  # fmt: skip
+    if lim is not None:
+        hm.update(zmin=lim[0], zmax=lim[1])
+    if diff:
+        hm["zmid"] = 0.0
+    fig = go.Figure(go.Heatmap(**hm))
     fig.add_trace(go.Scatter(x=[float(grid[m][0])] * len(pots) if m.any() else [], y=pots, mode="markers", showlegend=False, name="scan potentials",
                              marker={"size": 7, "color": ["#ffffff" if (flagged and flagged[int(i)]) else "#dc2626" for i in order],
                                      "line": {"color": "#dc2626", "width": 1.4}, "symbol": "triangle-right"},
@@ -1118,4 +1150,56 @@ def build_potential_heatmap_figure(
             font={"size": 11, "color": "#9a3412"},
         )
     fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": 70, "r": 110, "t": 50, "b": 55})
+    if gated:
+        fig.update_layout(plot_bgcolor="#000000")  # the gated values are gaps: black
+    return fig
+
+
+def build_window_track_figure(
+    xs: list[float],
+    x_title: str,
+    series: list[tuple[str, list[Any]]],
+    area_title: str,
+    show_grid: bool = False,
+    x_ticks: list[str] | None = None,
+) -> go.Figure:
+    """Peak-window tracking (2026-11-17): three stacked panels sharing the horizontal axis: the baseline-corrected area, the centre and
+    the FWHM of every named window, with ±1σ error bars. ``series`` = ``[(window name, [WindowMetrics per x])]``; a missing value
+    (no fit, no potential) is a gap."""
+    from plotly.subplots import make_subplots
+
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.4, 0.3, 0.3])
+
+    def val(v: float | None) -> float:
+        return float(v) if v is not None and np.isfinite(v) else np.nan
+
+    for i, (name, mets) in enumerate(series):
+        color = get_dataset_color(i)
+        for row, getter, err in (
+            (1, lambda m: m.area, lambda m: m.area_err),
+            (2, lambda m: m.centre, lambda m: m.centre_err),
+            (3, lambda m: m.fwhm, lambda m: m.fwhm_err),
+        ):
+            ys = [val(getter(m)) for m in mets]
+            es = [val(err(m)) if err(m) is not None else 0.0 for m in mets]
+            fig.add_trace(
+                go.Scatter(
+                    x=xs, y=ys, mode="lines+markers", name=name, legendgroup=name, showlegend=row == 1,
+                    line={"color": color, "width": 1.6}, marker={"size": 7, "color": color},
+                    error_y={"type": "data", "array": es, "visible": True, "thickness": 1.2, "width": 4},
+                    hovertemplate="%{x}<br>%{y:.4g}<extra>" + name + "</extra>",
+                ),
+                row=row, col=1,
+            )  # fmt: skip
+    apply_plotly_publication_theme(fig, show_grid)
+    fig.update_yaxes(title_text=area_title, row=1, col=1, rangemode="tozero")
+    fig.update_yaxes(title_text="Centre (° 2θ)", row=2, col=1)
+    fig.update_yaxes(title_text="FWHM (° 2θ)", row=3, col=1, rangemode="tozero")
+    fig.update_xaxes(title_text=x_title, row=3, col=1)
+    if x_ticks is not None:
+        fig.update_xaxes(tickmode="array", tickvals=list(range(len(x_ticks))), ticktext=x_ticks, row=3, col=1)
+    fig.update_layout(
+        legend={"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom", "font": {"size": 11}},
+        margin={"l": 80, "r": 20, "t": 50, "b": 60}, uirevision=f"{UIREVISION}-wtrack",
+    )  # fmt: skip
     return fig
