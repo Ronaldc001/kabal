@@ -232,7 +232,10 @@ class XpsSection:
         notify: Callable[[str, str], None] = lambda _lv, _m: None,
         library_changed: Callable[[], None] = lambda: None,
         card_width: str = "half",
+        edit_shell: tuple[Drawer, pn.Column] | None = None,
     ) -> None:
+        """``edit_shell``: an existing edit drawer and its (empty) body column, so the page can mount the drawer before this section
+        is built (the lazy card of the Experiment view); the form is then put into that body."""
         self._get_catalog = get_catalog
         self._notify = notify
         self._library_changed = library_changed
@@ -575,7 +578,12 @@ class XpsSection:
             self.regions_line, self.files_list, self.detach_row,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-edit-form"],
         )  # fmt: skip
-        self.edit_drawer = Drawer("Edit XPS sample info", drawer_body, key="edit-xps")
+        if edit_shell is not None:
+            self.edit_drawer, shell_body = edit_shell
+            shell_body.css_classes = list(drawer_body.css_classes)
+            shell_body.objects = list(drawer_body.objects)
+        else:
+            self.edit_drawer = Drawer("Edit XPS sample info", drawer_body, key="edit-xps")
 
         # ---------------------------------------------------------------------------------------------------------- the card
         header = pn.Row(

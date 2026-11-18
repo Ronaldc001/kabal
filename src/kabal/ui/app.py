@@ -1309,7 +1309,7 @@ class KabalApp:
     def _xrd_references_changed(self, origin: str) -> None:
         """The reference library (CIFs, peak lists) changed in the Experiment XRD tab or in Compare: the other one lists it again."""
         try:
-            if origin != "experiment":
+            if origin != "experiment" and self.experiment_view._xrd.built:  # an unbuilt card loads the references when it is built
                 self.experiment_view._xrd.scan_view._load_references()
             if origin != "compare":
                 self.compare_view._xrd.reload_references()

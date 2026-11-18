@@ -731,3 +731,20 @@ def test_a_window_dragged_on_the_pattern_sets_the_reference_peak(app: KabalApp) 
     cv._one_plot_pane.selected_data = {"range": {"x": [40.0, 41.0]}}
     assert x.reference_window() == (28.0, 29.23)
     assert x.figure().figure.layout.dragmode != "select"
+
+
+def test_the_xrd_and_xps_cards_are_built_only_for_an_experiment_that_has_the_technique(app: KabalApp) -> None:
+    """2026-11-18: the Experiment view builds its XRD / XPS cards lazily (EXP-0002 has no XRD)."""
+    ev = app.experiment_view
+    assert not ev._xrd.built and not ev._xps.built  # nothing built at start-up
+    assert ev._xps.edit_drawer is not None  # but the page already has the XPS edit drawer to mount
+    ev.set_active_experiment("EXP-0002")
+    assert not ev._xrd.built and not ev._xps.built and ev._grid_row_xrd.visible is False
+    ev.refresh_stars()  # a refresh that runs for every experiment does not build them either
+    ev.show_edit_box(None)
+    ev.collapse_expanded_quiet()
+    assert not ev._xrd.built
+    ev.set_active_experiment("EXP-0001")
+    assert ev._xrd.built and ev._grid_row_xrd.visible is True and ev._xrd.card in ev._grid_row_xrd.objects
+    ev.set_active_experiment("EXP-0002")  # a built card hides again for an experiment without scans
+    assert ev._grid_row_xrd.visible is False
