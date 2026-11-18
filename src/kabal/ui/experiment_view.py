@@ -455,6 +455,13 @@ class ExpandBridge(pn.reactive.ReactiveHTML):
         self.close_trigger += 1
 
 
+#: Build the XRD / XPS cards only when an experiment with that technique is first shown (user's request of 2026-11-18). OFF: a card
+#: built at that moment, while the browser is already showing the page, was flaky in the real app (the card stayed hidden or blank
+#: and the Analyze click did nothing in about half of the visual runs of test_visual_xrd / test_visual_xps), for a gain of about
+#: 0.3 s at start-up. The machinery (``LazyPart``, ``.built`` guards) stays; the flag builds both cards at start-up as before.
+LAZY_CARDS = False
+
+
 class ExperimentView:
     """Experiment mode view component coordinating summary card, shared controls, and 3-plot grid."""
 
@@ -775,6 +782,9 @@ class ExperimentView:
             ),
             has_data=self._experiment_has_xps, on_build=self._xps_built, extra={"edit_drawer": xps_shell[0]},
         )  # fmt: skip
+        if not LAZY_CARDS:
+            self._xrd.real()
+            self._xps.real()
 
         self._grid_row_top = pn.Row(
             profiles_card,

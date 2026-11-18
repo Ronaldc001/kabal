@@ -61,7 +61,9 @@ def _cycling(cat: CatalogManager, exp_id: str, ds: str) -> None:
 
 
 @pytest.fixture()
-def app(tmp_path: Path):
+def app(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    if "built_only_for" in request.node.name:  # the lazy-card test needs the switch on (it is off in the app, see LAZY_CARDS)
+        monkeypatch.setattr("kabal.ui.experiment_view.LAZY_CARDS", True)
     figure_cache.clear()
     os.environ["KABAL_SESSION_FILE"] = str(tmp_path / "session.json")
     db_path = tmp_path / "cmp_ui.batdb"
