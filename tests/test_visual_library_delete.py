@@ -179,3 +179,49 @@ def test_visual_library_header_trash_dialog_and_selection(page: Page, delete_ser
     page.locator(".kabal-selection-cancel button").first.click()
     visual_wait.idle(page, start_timeout_ms=300)
     page.locator(".kabal-selection-bar").first.wait_for(state="hidden", timeout=5000)
+
+
+def test_visual_library_select_all_box(page: Page, delete_server: str) -> None:
+    """2026-11-18: the tri-state select-all box in the Library header and the batch group header (selection mode here)."""
+    _open_app(page, delete_server, SIZE)
+    ARTIFACTS.mkdir(exist_ok=True)
+    assert _rows(page) == 4
+    lib_box = page.locator(".kabal-tick-all-library")
+    group_box = page.locator(".kabal-tick-all-group")
+    assert not lib_box.first.is_visible() and not group_box.first.is_visible()  # Experiment mode, outside selection mode
+
+    page.locator(".kabal-library-select-btn button").first.click()
+    visual_wait.idle(page, start_timeout_ms=300)
+    bar = page.locator(".kabal-selection-bar").first
+    bar.wait_for(state="visible", timeout=5000)
+    lib_box.first.wait_for(state="visible", timeout=5000)
+    assert group_box.first.is_visible()
+    assert "kabal-tri-none" in (lib_box.first.get_attribute("class") or "")
+    b = _box(page, ".kabal-tick-all-library button")
+    assert round(b["width"]) == round(b["height"]) == 20, b
+
+    lib_box.locator("button").first.click()  # empty -> select all
+    visual_wait.idle(page, start_timeout_ms=300)
+    expect(bar).to_contain_text("4 selected")
+    assert "kabal-tri-all" in (lib_box.first.get_attribute("class") or "")
+    assert "kabal-tri-all" in (group_box.first.get_attribute("class") or "")
+    assert lib_box.locator("button").first.inner_text().strip() == "✓"
+    assert page.locator(".kabal-select-checkbox input:checked").count() == 4
+
+    page.locator(".kabal-select-checkbox input").nth(1).uncheck()  # one row off -> the dash
+    visual_wait.idle(page, start_timeout_ms=300)
+    expect(bar).to_contain_text("3 selected")
+    assert "kabal-tri-part" in (lib_box.first.get_attribute("class") or "")
+    assert lib_box.locator("button").first.inner_text().strip() == "–"
+    page.mouse.move(900, 600)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(ARTIFACTS / "select_all_partial.png"), clip={"x": 0, "y": 0, "width": 520, "height": 520})
+
+    group_box.locator("button").first.click()  # partial -> all (the group holds every row here)
+    visual_wait.idle(page, start_timeout_ms=300)
+    expect(bar).to_contain_text("4 selected")
+    group_box.locator("button").first.click()  # all -> none
+    visual_wait.idle(page, start_timeout_ms=300)
+    expect(bar).to_contain_text("0 selected")
+    assert "kabal-tri-none" in (lib_box.first.get_attribute("class") or "")
+    assert _rows(page) == 4  # nothing was deleted
