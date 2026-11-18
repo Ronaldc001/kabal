@@ -748,3 +748,60 @@ def test_the_xrd_and_xps_cards_are_built_only_for_an_experiment_that_has_the_tec
     assert ev._xrd.built and ev._grid_row_xrd.visible is True and ev._xrd.card in ev._grid_row_xrd.objects
     ev.set_active_experiment("EXP-0002")  # a built card hides again for an experiment without scans
     assert ev._grid_row_xrd.visible is False
+
+
+def test_the_heatmap_and_peak_windows_x_axis_can_be_q_or_d_with_each_scans_own_wavelength(app: KabalApp) -> None:
+    """2026-11-18: heatmap x axis 2θ / Q / d; with Cu and Mo scans mixed only Q and d work; Peak windows report centre / FWHM per axis."""
+    import numpy as np
+
+    from kabal.core import plotspec as ps
+    from kabal.core.xrd.model import Wavelength
+
+    cv = _to_compare(app, ["EXP-0001"])
+    x = cv._xrd
+    store = XrdStore(app.catalog)
+    cv._one_plot_selector.value = "XRD cascade"  # the scans of the experiment are listed once an XRD view is active
+    ids = list(x.scans.value)
+    assert len(ids) >= 2
+    store.set_wavelength([ids[0]], Wavelength(ka1=0.7093, ka2=0.7136, ratio=0.5, source="user"))  # one Mo scan among Cu ones
+    cv._one_plot_selector.value = "XRD heatmap vs potential"
+    assert x.axis.visible  # the selector is there for the heatmap
+    x.hm_norm.value = "area"
+    x.axis.value = "2theta"
+    out = x.figure()
+    assert not out.figure.data and any("Q or d" in n for n in out.notes)  # mixed wavelengths: 2θ is refused, and says what to do
+    x.axis.value = "Q"
+    out = x.figure()
+    hm = next(t for t in out.figure.data if t.type == "heatmap")
+    q = np.asarray(hm.x, dtype=float)
+    assert out.figure.layout.xaxis.title.text == "Q (Å⁻¹)" and np.all(np.diff(q) > 0) and "Q %{x" in hm.hovertemplate
+    from kabal.core.xrd.geometry import two_theta_to_q
+
+    scans = [store.require_scan(i) for i in ids]
+    lams = [float(s_.wavelength.ka1) for s_ in scans]
+    assert abs(lams[0] - 0.7093) < 1e-9 and any(abs(lam - 0.7093) > 0.1 for lam in lams[1:])  # Mo among Cu: really mixed
+    lo = max(float(two_theta_to_q(s_.two_theta_min, lam)) for s_, lam in zip(scans, lams, strict=True))
+    hi = min(float(two_theta_to_q(s_.two_theta_max, lam)) for s_, lam in zip(scans, lams, strict=True))
+    assert abs(q[0] - lo) < 1e-9 and q[-1] <= hi + 1e-9  # the Q range every scan covers, whatever its radiation
+    assert any("each is converted to Q" in n for n in out.notes) and "Å⁻¹ (Q)" in out.notes[-1] + " ".join(out.notes)
+    x.axis.value = "d"
+    out = x.figure()
+    hm = next(t for t in out.figure.data if t.type == "heatmap")
+    d = np.asarray(hm.x, dtype=float)
+    assert out.figure.layout.xaxis.title.text == "d (Å)" and np.all(np.diff(d) > 0)  # increasing d
+    assert abs(d[0] - 2 * np.pi / q[-1]) < 1e-9 and "non-linear" in hm.hovertemplate
+    assert any("not linear" in n for n in out.notes)
+    # the axis is part of the ☆ panel and survives the round trip
+    spec = x.to_spec(with_provenance=False)
+    assert spec.display["axis"] == "d"
+    parsed = ps.parse(ps.to_dict(spec))
+    assert parsed.ok, parsed.issues
+    # peak windows: centre and FWHM in the chosen unit (the windows stay in 2θ)
+    cv._one_plot_selector.value = "XRD peak windows"
+    x.win_text.value = "Main: 27.5-29.5"
+    assert x.figure().figure.layout.yaxis2.title.text == "Centre (° 2θ)"
+    x.wt_axis.value = "Q"
+    qf = x.figure()
+    assert qf.figure.layout.yaxis2.title.text == "Centre (Å⁻¹ (Q))" and qf.figure.layout.yaxis3.title.text == "FWHM (Å⁻¹ (Q))"
+    assert qf.figure.data and any("converted with each scan's own wavelength" in n for n in qf.notes)
+    assert x.to_spec(with_provenance=False).display["axis"] == "Q"

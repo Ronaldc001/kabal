@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from kabal.core.xrd.geometry import two_theta_to_d
+from kabal.core.xrd.geometry import two_theta_to_d, two_theta_to_q
 from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.peaks import fit_peaks
 
@@ -37,6 +37,23 @@ def common_grid(patterns: list[tuple[np.ndarray, np.ndarray]], step: float | Non
 def heatmap_matrix(patterns: list[tuple[np.ndarray, np.ndarray]], grid: np.ndarray) -> np.ndarray:
     """Rows = scans (in the given order), columns = ``grid``; linear interpolation of each pattern."""
     return np.vstack([np.interp(grid, tt, y) for tt, y in patterns])
+
+
+def q_grid(patterns: list[tuple[np.ndarray, np.ndarray]], wavelengths_A: list[float]) -> tuple[np.ndarray, np.ndarray]:
+    """``(Q grid, matrix)`` of patterns measured with DIFFERENT wavelengths (2026-11-18): each 2θ axis is converted to Q (Å⁻¹) with
+    its own wavelength, a uniform Q grid is laid over the range every pattern covers (step = the coarsest median step), and every
+    pattern is interpolated onto it (rows in the given order). Q grows with 2θ, so every converted axis stays increasing."""
+    if not patterns or len(patterns) != len(wavelengths_A):
+        raise ValueError("There are no scans to put on a grid.")
+    qs = [np.asarray(two_theta_to_q(tt, lam), dtype=float) for (tt, _y), lam in zip(patterns, wavelengths_A, strict=True)]
+    lo = max(float(q[0]) for q in qs)
+    hi = min(float(q[-1]) for q in qs)
+    if not hi > lo:
+        raise ValueError("The scans of the series have no Q range in common.")
+    step = max(float(np.median(np.diff(q))) for q in qs)
+    n = int(np.floor((hi - lo) / step + 1e-9)) + 1
+    grid = lo + step * np.arange(n)
+    return grid, np.vstack([np.interp(grid, q, y) for q, (_tt, y) in zip(qs, patterns, strict=True)])
 
 
 @dataclass

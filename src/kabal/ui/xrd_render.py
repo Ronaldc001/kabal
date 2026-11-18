@@ -789,11 +789,18 @@ def figure_diff(
 
 def figure_heatmap(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, window: list[float] | None = None, norm: dict[str, Any] | None = None,
-    color_scale: str = "sqrt", show_grid: bool = False,
+    color_scale: str = "sqrt", show_grid: bool = False, axis: str = "2theta",
 ) -> FigureOut:  # fmt: skip
     """Heatmap of the scans against their potential. The rows are normalised (REQUIRED: area / maximum / internal reference peak)
-    and the figure says that the intensities are relative."""
-    from kabal.core.xrd.heatmap import DEFAULT_NORMALISATION, normalise_rows
+    and the figure says that the intensities are relative.
+
+    ``axis`` (2026-11-18): ``2theta`` (the scans must share one wavelength), or ``Q`` / ``d``: every scan is converted with its OWN
+    wavelength, so Cu and Mo scans can share one map. Then ``window`` (degrees 2θ, as the navigator keeps it) is converted with the first
+    scan's wavelength, and the peak / reference-peak normalisations (typed in 2θ) are measured on each scan's own 2θ axis before it is
+    resampled."""
+    from kabal.core.xrd.geometry import two_theta_to_q
+    from kabal.core.xrd.heatmap import DEFAULT_NORMALISATION, NormalisedRows, normalise_rows
+    from kabal.core.xrd.operando import q_grid
 
     def _do() -> FigureOut:
         scans = [svc.store.require_scan(s) for s in scan_ids]
@@ -801,14 +808,29 @@ def figure_heatmap(
             return FigureOut(
                 xp.message_figure("Choose at least two scans for the heatmap."), ["Choose at least two scans."]
             )
-        plan_axis, _inc, notes = comparison_plan([s.wavelength if s.has_wavelength else None for s in scans])
-        if plan_axis == "d":
-            msg = "The heatmap needs scans with the same wavelength."
+        wls = [s.wavelength if s.has_wavelength else None for s in scans]
+        plan_axis, _inc, notes = comparison_plan(wls)
+        by_wavelength = axis in ("Q", "d")
+        if plan_axis == "d" and not by_wavelength:
+            msg = "The scans use different wavelengths: choose the Q or d x axis (each scan is converted with its own wavelength)."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
         n = norm or {}
-        grid, mat, series = svc.operando_grid(
-            scan_ids, without_normalisation(processing)
-        )  # the heatmap does its own normalisation
+        if by_wavelength:
+            if any(w is None or not w.known for w in wls):
+                msg = "The Q and d axes need the wavelength of every scan (set it in the scan's properties)."
+                return FigureOut(xp.message_figure(msg), [msg, *notes])
+            series = svc.series(scan_ids, without_normalisation(processing))  # the heatmap does its own normalisation
+            pats = [(p.pattern.two_theta, p.pattern.final) for p in series]
+            lams = [float(w.ka1) for w in wls]  # type: ignore[union-attr,arg-type]
+            grid, mat = q_grid(pats, lams)
+            if plan_axis == "d":
+                notes[:] = [t for t in notes if "different wavelengths" not in t]
+                notes.append("The scans use different wavelengths: each is converted to Q with its own wavelength.")
+            if axis == "d":
+                notes.append("d = 2π / Q is not linear: the columns are uniform in Q, so they widen towards large d.")
+        else:
+            grid, mat, series = svc.operando_grid(scan_ids, without_normalisation(processing))
+            pats, lams = [], []
         pot_values, pot_label = scaled_potentials([p.potential for p in series], notes)
         rows = [(i, pot_values[i], p.potential.flagged) for i, p in enumerate(series) if pot_values[i] is not None]
         for p in series:
@@ -820,14 +842,40 @@ def figure_heatmap(
         rows.sort(
             key=lambda r: r[1]
         )  # ordered by potential (the vertical axis), whatever the order the scans were chosen in
-        res = normalise_rows(
-            grid,
-            mat[[r[0] for r in rows]],
-            n.get("normalise") or DEFAULT_NORMALISATION,
-            n.get("range"),
-            n.get("ref_two_theta"),
-            ref_window=n.get("ref_window"),
-        )
+        method = n.get("normalise") or DEFAULT_NORMALISATION
+        sel_rows = [r[0] for r in rows]
+        if by_wavelength and method in ("peak", "ref_area"):
+            # these are typed in 2θ: measured on each scan's own 2θ axis, then the resampled row is divided by it
+            factors = np.full(len(sel_rows), np.nan)
+            base_note, errors = "", []
+            for j, i in enumerate(sel_rows):
+                tt, y = pats[i]
+                try:
+                    one = normalise_rows(
+                        np.asarray(tt, dtype=float), np.asarray(y, dtype=float)[None, :], method, None, n.get("ref_two_theta"),
+                        ref_window=n.get("ref_window"),
+                    )  # fmt: skip
+                except ValueError as exc:
+                    errors.append(f"{series[i].scan.name}: {exc}")
+                    continue
+                factors[j], base_note = one.factors[0], one.note
+            if not base_note:
+                raise ValueError(errors[0] if errors else "No pattern could be normalised.")
+            ok = np.isfinite(factors) & (factors > 0)
+            matrix = np.full((len(sel_rows), mat.shape[1]), np.nan)
+            matrix[ok] = mat[sel_rows][ok] / factors[ok, None]
+            skipped = [int(j) for j in np.flatnonzero(~ok)]
+            note = base_note + " Measured on each scan's own 2θ axis."
+            if skipped:
+                note += f" {len(skipped)} pattern(s) could not be normalised and are left out."
+            notes.extend(errors)
+            res = NormalisedRows(matrix, np.where(ok, factors, np.nan), note, skipped)
+        else:
+            res = normalise_rows(
+                grid, mat[sel_rows], method, n.get("range"), n.get("ref_two_theta"), ref_window=n.get("ref_window"),
+            )  # fmt: skip
+            if by_wavelength:  # area / maximum were taken over the Q range, not over degrees
+                res.note = res.note.replace(f"{float(grid[0]):.1f}–{float(grid[-1]):.1f}° 2θ", f"{float(grid[0]):.2f}–{float(grid[-1]):.2f} Å⁻¹ (Q)")
         good = [k for k in range(len(rows)) if k not in res.skipped]
         if len(good) < 2:
             msg = "Fewer than two patterns could be normalised: " + res.note
@@ -852,10 +900,26 @@ def figure_heatmap(
         column_norm = bool(n.get("column_norm")) and mode != "difference"
         k_noise = float(n.get("noise_k") or 3.0)
         sigma = noise_floor(np.nan_to_num(res.matrix[good]))
+        win_x, fit_x = window, n.get("fit_range")
+        if by_wavelength:  # the navigator keeps degrees 2θ: convert them with the first scan's wavelength, as it shows them
+            lam0 = lams[0]
+
+            def _to_axis(pair: Any) -> list[float] | None:
+                if not pair:
+                    return None
+                vals = two_theta_to_q(np.asarray(pair, dtype=float), lam0)
+                if axis == "d":
+                    vals = 2.0 * np.pi / vals
+                return sorted(float(v) for v in vals if np.isfinite(v)) or None
+
+            win_x, fit_x = _to_axis(window), _to_axis(fit_x)
+            if len(set(lams)) > 1 and window:
+                notes.append(f"The 2θ window is converted with the wavelength of the first scan ({lam0:.5g} Å).")
         fig = xp.build_potential_heatmap_figure(
-            grid, mat_good, [rows[k][1] for k in good], window, color_scale, res.note, show_grid, [rows[k][2] for k in good],
-            pot_label, clip_pct=float(n.get("clip_pct") or 99.0), mode=mode, fit_range=n.get("fit_range"),
+            grid, mat_good, [rows[k][1] for k in good], win_x, color_scale, res.note, show_grid, [rows[k][2] for k in good],
+            pot_label, clip_pct=float(n.get("clip_pct") or 99.0), mode=mode, fit_range=fit_x,
             noise=sigma if mode != "difference" else None, reference_label=ref_label, column_norm=column_norm, noise_k=k_noise,
+            axis=axis if by_wavelength else "2theta",
         )  # fmt: skip
         if column_norm:
             notes.append(
@@ -1239,14 +1303,19 @@ def figure_peak_track(
 
 def figure_window_track(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, windows: list[Any], ref_window: tuple[float, float] | list[float] | None,
-    relative_to_ref: bool = True, x_mode: str = "potential", show_grid: bool = False,
+    relative_to_ref: bool = True, x_mode: str = "potential", show_grid: bool = False, axis: str = "2theta",
 ) -> FigureOut:  # fmt: skip
     """Peak-window tracking (2026-11-17; no CIF needed): for each named 2θ window the baseline-corrected integrated area (÷ the
     reference peak's area when one is set and ``relative_to_ref``), the centre and the FWHM of every scan, ±1σ, against potential,
     reaction path, time or scan index. Measured on each scan's processed pattern before any normalisation; the counting noise of
-    its raw counts gives the 1σ (``core.xrd.windows``)."""
+    its raw counts gives the 1σ (``core.xrd.windows``).
+
+    ``axis`` (2026-11-18): the unit of the centre and the FWHM, ``2theta``, ``Q`` or ``d``. The windows themselves stay typed in
+    degrees 2θ; each scan's fitted centre and width are converted with that scan's own wavelength (``geometry.peak_in_axis``), which
+    is what makes Cu and Mo scans comparable. A scan without a wavelength has no Q / d value."""
     from dataclasses import replace
 
+    from kabal.core.xrd.geometry import peak_in_axis
     from kabal.core.xrd.windows import WindowMetrics, window_area, window_metrics
 
     def _do() -> FigureOut:
@@ -1285,6 +1354,7 @@ def figure_window_track(
                 if refs[i] is None:
                     notes.append(f"{p.scan.name}: no reference peak in {lo:g}–{hi:g}°: its areas are not drawn")
         out_series = []
+        no_wl: list[str] = []
         for w in windows:
             mets = []
             for i, p in enumerate(series):
@@ -1297,6 +1367,15 @@ def figure_window_track(
                         m.area / r if r else float("nan"), (m.area_err / r) if (r and m.area_err is not None) else None,
                         m.centre, m.centre_err, m.fwhm, m.fwhm_err, m.note,
                     )  # fmt: skip
+                if axis != "2theta":
+                    wl = p.scan.wavelength if p.scan.has_wavelength else None
+                    if wl is None or not wl.known:
+                        c = (float("nan"), None, float("nan"), None)
+                        if p.scan.name not in no_wl:
+                            no_wl.append(p.scan.name)
+                    else:
+                        c = peak_in_axis(float(m.centre), m.centre_err, float(m.fwhm), m.fwhm_err, axis, float(wl.ka1))  # type: ignore[arg-type]
+                    m = WindowMetrics(m.area, m.area_err, c[0], c[1], c[2], c[3], m.note)
                 mets.append(m)
             out_series.append((w.name, mets))
         area_title = "Area ÷ reference peak area" if use_ref else "Area (deg × intensity)"
@@ -1304,7 +1383,15 @@ def figure_window_track(
             notes.append(f"Areas relative to the reference peak ({float(ref_window[0]):g}–{float(ref_window[1]):g}° 2θ); 1σ of the "
                          "window's counts only.")  # fmt: skip
         notes.append("Area: integral above a straight line through the window ends; centre and FWHM: pseudo-Voigt fit; ±1σ.")
-        fig = xp.build_window_track_figure(list(xs), x_title, out_series, area_title, show_grid, ticks)
+        if axis != "2theta":
+            notes.append(
+                f"Centre and FWHM are shown as {'Q (Å⁻¹)' if axis == 'Q' else 'd (Å)'}, converted with each scan's own wavelength; the "
+                "windows are still typed in degrees 2θ."
+                + (" d is not linear in 2θ: a width is exact at the centre only." if axis == "d" else "")
+            )
+            if no_wl:
+                notes.append(f"No wavelength, so no {axis} value for: {', '.join(no_wl)}.")
+        fig = xp.build_window_track_figure(list(xs), x_title, out_series, area_title, show_grid, ticks, axis)
         return FigureOut(fig, notes)
 
     return _guard(_do)
@@ -1576,7 +1663,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d.get("measured_mode", "sticks"),
         )
     elif spec.kind == "xrd_heatmap":
-        out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"])
+        out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"))
     elif spec.kind == "xrd_diff":
         df_ = spec.analysis.get("diff") or {}
         out = figure_diff(
@@ -1609,7 +1696,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             wins = []
             result.notes.append(str(exc))
         out = figure_window_track(
-            svc, present, prm, wins, a.get("ref_window"), bool(a.get("relative_to_ref", True)), d["x_mode"], d["show_grid"]
+            svc, present, prm, wins, a.get("ref_window"), bool(a.get("relative_to_ref", True)), d["x_mode"], d["show_grid"], d.get("axis", "2theta")
         )
     else:
         t = spec.analysis["tracking"]

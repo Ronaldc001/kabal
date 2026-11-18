@@ -253,6 +253,10 @@ class XrdCompare:
         self.win_x = pn.widgets.Select(
             name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-win-x"], **w
         )
+        #: the unit of the centre and FWHM (each scan converted with its own wavelength; the windows stay typed in 2θ)
+        self.wt_axis = pn.widgets.Select(
+            name="Centre and FWHM in", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-wt-axis"], **w
+        )
         # difference
         self.diff_ref = pn.widgets.Select(
             name="Reference scan (subtracted from the others)", options={}, css_classes=["kabal-xrd-diff-ref"], **w
@@ -327,7 +331,7 @@ class XrdCompare:
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
                    self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.ref_lo, self.ref_hi, self.win_text,
-                   self.win_rel, self.win_x, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
+                   self.win_rel, self.win_x, self.wt_axis, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
                    self.trk_x, self.op_y, self.op_voltage, self.evol_window, self.evol_norm, self.evol_x):  # fmt: skip
             wd.param.watch(self._widget_changed, "value")
 
@@ -365,7 +369,7 @@ class XrdCompare:
             self.hm_note, css="kabal-xrd-cmp-sec-heatmap", open=True,
         )  # fmt: skip
         self._sec_wtrack = section_card(
-            "Peak windows", self.win_text, self.win_rel, self.win_x, css="kabal-xrd-cmp-sec-wtrack", open=True,
+            "Peak windows", self.win_text, self.win_rel, self.win_x, self.wt_axis, css="kabal-xrd-cmp-sec-wtrack", open=True,
             note="Area, centre and FWHM of each window (±1σ) across the scans, without a CIF. Area = integral above a straight line through "
                  "the window ends; centre and FWHM from a pseudo-Voigt fit; 1σ of the area from the counts. Windows are saved with the project.",
         )  # fmt: skip
@@ -455,7 +459,7 @@ class XrdCompare:
         patterns = k in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff")
         series_only = k in ("xrd_peak_track", "xrd_phase_evol", "xrd_window_track")
         self._sec_axis.visible = not series_only
-        self.axis.visible = patterns
+        self.axis.visible = patterns or k == "xrd_heatmap"  # the heatmap's x axis: 2θ / Q / d (each scan's own wavelength)
         self.navigator.row.visible = not series_only
         self._sec_evol.visible = k == "xrd_phase_evol"
         self._sec_refs.visible = k in ("xrd_compare", "xrd_cascade", "xrd_soc", "xrd_phase_evol")
@@ -1029,7 +1033,7 @@ class XrdCompare:
         elif k == "xrd_soc":
             out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value)
         elif k == "xrd_heatmap":
-            out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid)
+            out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis)
         elif k == "xrd_diff":
             out = xr.figure_diff(
                 svc,
@@ -1093,7 +1097,7 @@ class XrdCompare:
     def _figure_window_track(self, svc: XrdService, ids: list[str], sel: Any, grid: bool) -> xr.FigureOut:
         wins, err = self._windows()
         out = xr.figure_window_track(
-            svc, ids, sel, wins, self.reference_window(), bool(self.win_rel.value), self.win_x.value, grid
+            svc, ids, sel, wins, self.reference_window(), bool(self.win_rel.value), self.win_x.value, grid, self.wt_axis.value
         )
         if err:
             out.notes.insert(0, err)
@@ -1168,6 +1172,7 @@ class XrdCompare:
                 "window": self.navigator.window,
                 "color_scale": self.hm_scale.value,
                 "show_grid": bool(self.grid.value),
+                "axis": self.axis.value,
             }
             extra["heatmap"] = self.heatmap_norm()
         elif k == "xrd_peak_track":
@@ -1177,7 +1182,7 @@ class XrdCompare:
             wins, err = self._windows()
             if err or not wins:
                 raise SpecCaptureError(err or "Type at least one peak window (name: from–to) first.")
-            display = {"x_mode": self.win_x.value, "show_grid": bool(self.grid.value)}
+            display = {"x_mode": self.win_x.value, "show_grid": bool(self.grid.value), "axis": self.wt_axis.value}
             extra.update(
                 windows=[w.to_text() for w in wins], ref_window=list(self.reference_window()) if self.reference_window() else None,
                 relative_to_ref=bool(self.win_rel.value),
@@ -1263,6 +1268,7 @@ class XrdCompare:
                 self.win_text.value = "\n".join(a.get("windows") or [])
                 self.win_rel.value = bool(a.get("relative_to_ref", True))
                 self.win_x.value = d.get("x_mode", "potential")
+                self.wt_axis.value = d.get("axis", "2theta")
             if spec.kind == "xrd_diff":
                 dd = a.get("diff") or {}
                 ref = dd.get("reference_scan_id")

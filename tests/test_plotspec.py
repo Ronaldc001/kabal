@@ -359,7 +359,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "heatmap": {"normalise": "peak", "ref_two_theta": 28.4, "range": None, "ref_window": None, "clip_pct": 99.0,
                         "mode": "intensity", "ref_scan_id": None, "column_norm": False, "noise_k": 3.0},
         },
-        "display": {"window": None, "color_scale": "sqrt", "show_grid": False},
+        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "show_grid": False},
     },
     "xrd_operando": {
         "experiments": [
@@ -429,7 +429,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "processing": dict(XRD_PROC, baseline="snip"), "raw_scans": [], "patterns": [], "scan_processing": {},
             "windows": ["LPSCl: 29.5–30.5", "V2S3: 15.0–16.0"], "ref_window": [29.5, 30.5], "relative_to_ref": True,
         },
-        "display": {"x_mode": "path", "show_grid": False},
+        "display": {"x_mode": "path", "axis": "2theta", "show_grid": False},
     },
     "xps_overlay": {  # Phase 14f (spec v4): one XPS region across sample entries
         "experiments": [{"id": "XPS-0001", "name": "B21_prist_01"}, {"id": "XPS-0002", "name": "B21_21V_Ch_01"}],

@@ -1086,8 +1086,13 @@ def build_potential_heatmap_figure(
     reference_label: str = "",
     column_norm: bool = False,
     noise_k: float = 3.0,
+    axis: str = "2theta",
 ) -> go.Figure:
     """Heatmap of normalised patterns (rows) against the potential of each scan (vertical axis, rows sorted by potential).
+
+    ``axis`` (2026-11-18): ``2theta`` (``grid`` in degrees), ``Q`` (``grid`` in Å⁻¹) or ``d`` (``grid`` is Q; the columns are drawn at
+    d = 2π / Q, in increasing d). d is not linear in Q: the columns widen towards large d, and the hover says so. ``window`` and
+    ``fit_range`` are in the units of ``axis``.
 
     ``note`` (what the rows were normalised to) is always drawn above the plot: the intensities are relative. ``flagged`` marks the
     scans whose potential was interpolated from the cycling data (open markers at the left edge).
@@ -1103,6 +1108,9 @@ def build_potential_heatmap_figure(
     from kabal.core.xrd.heatmap import colour_limits, column_normalise, noise_gate
 
     diff = mode == "difference"
+    if axis == "d":  # the columns are uniform in Q: draw them at d = 2π / Q, increasing
+        grid = (2.0 * np.pi / np.asarray(grid, dtype=float))[::-1]
+        matrix = np.asarray(matrix, dtype=float)[:, ::-1]
     order = np.argsort(np.asarray(potentials, dtype=float), kind="stable")
     pots = np.asarray(potentials, dtype=float)[order]
     raw = np.nan_to_num(np.asarray(matrix, dtype=float)[order])
@@ -1124,7 +1132,11 @@ def build_potential_heatmap_figure(
     hm: dict = {
         "x": grid[m], "y": pots, "z": z[:, m], "colorscale": DIVERGING if diff else "Viridis", "zsmooth": False,
         "colorbar": {"title": {"text": ztitle, "side": "right"}, "len": 0.9, "x": 1.02, "thickness": 12},
-        "hovertemplate": "2θ %{x:.3f}<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
+        "hovertemplate": {
+            "2theta": "2θ %{x:.3f}°<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
+            "Q": "Q %{x:.4f} Å⁻¹<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
+            "d": "d %{x:.4f} Å (d is non-linear: the columns are uniform in Q)<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
+        }.get(axis, "%{x}<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>"),
     }  # fmt: skip
     if lim is not None:
         hm.update(zmin=lim[0], zmax=lim[1])
@@ -1136,7 +1148,7 @@ def build_potential_heatmap_figure(
                                      "line": {"color": "#dc2626", "width": 1.4}, "symbol": "triangle-right"},
                              hovertemplate="%{y:.3f} V<extra>scan</extra>"))  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
-    fig.update_xaxes(title_text=AXIS_LABELS["2theta"])
+    fig.update_xaxes(title_text=AXIS_LABELS.get(axis, AXIS_LABELS["2theta"]))
     fig.update_yaxes(title_text=axis_title("Potential (V)", potential_label), range=data_y_range(pots))
     if note:
         fig.add_annotation(
@@ -1162,10 +1174,11 @@ def build_window_track_figure(
     area_title: str,
     show_grid: bool = False,
     x_ticks: list[str] | None = None,
+    axis: str = "2theta",
 ) -> go.Figure:
     """Peak-window tracking (2026-11-17): three stacked panels sharing the horizontal axis: the baseline-corrected area, the centre and
     the FWHM of every named window, with ±1σ error bars. ``series`` = ``[(window name, [WindowMetrics per x])]``; a missing value
-    (no fit, no potential) is a gap."""
+    (no fit, no potential) is a gap. ``axis`` (2026-11-18) names the unit of the centre and the FWHM, already converted by the caller."""
     from plotly.subplots import make_subplots
 
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.4, 0.3, 0.3])
@@ -1193,8 +1206,9 @@ def build_window_track_figure(
             )  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_yaxes(title_text=area_title, row=1, col=1, rangemode="tozero")
-    fig.update_yaxes(title_text="Centre (° 2θ)", row=2, col=1)
-    fig.update_yaxes(title_text="FWHM (° 2θ)", row=3, col=1, rangemode="tozero")
+    unit = {"2theta": "° 2θ", "Q": "Å⁻¹ (Q)", "d": "Å (d)"}.get(axis, "° 2θ")
+    fig.update_yaxes(title_text=f"Centre ({unit})", row=2, col=1)
+    fig.update_yaxes(title_text=f"FWHM ({unit})", row=3, col=1, rangemode="tozero")
     fig.update_xaxes(title_text=x_title, row=3, col=1)
     if x_ticks is not None:
         fig.update_xaxes(tickmode="array", tickvals=list(range(len(x_ticks))), ticktext=x_ticks, row=3, col=1)

@@ -486,6 +486,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_GRID,
     },
     "xrd_heatmap": {
+        "axis": _f("enum", "2theta", choices=XRD_AXES),  # 2026-11-18: Q / d use each scan's own wavelength
         "window": _f("pair", None, nullable=True),
         "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES),
         **_GRID,
@@ -498,7 +499,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_GRID,
     },
     "xrd_peak_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
-    "xrd_window_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), **_GRID},
+    "xrd_window_track": {"x_mode": _f("enum", "potential", choices=XRD_TRACK_X), "axis": _f("enum", "2theta", choices=XRD_AXES), **_GRID},
     "xrd_phase_evol": {
         "x_mode": _f("enum", "potential", choices=XRD_TRACK_X),
         "references": _f("strlist", []),

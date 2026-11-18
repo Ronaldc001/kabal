@@ -87,3 +87,26 @@ def comparison_plan(wavelengths: list[Wavelength | None]) -> tuple[str, list[int
         return "2theta", known, notes
     notes.append("The scans use different wavelengths: drawn against d (or Q), not 2θ.")
     return "d", known, notes
+
+
+def peak_in_axis(
+    centre_tt: float, centre_err: float | None, fwhm_tt: float, fwhm_err: float | None, axis: str, wavelength_A: float,
+) -> tuple[float, float | None, float, float | None]:
+    """A fitted peak (centre, FWHM and their 1σ, all in degrees 2θ) expressed on ``axis`` with the scan's own wavelength.
+
+    The centre is converted point-wise. Widths are the span of the converted edges (``centre ± half width``), and an error is half
+    the span of ``centre ± error``, i.e. a first-order propagation. d (and Q at large angles) are non-linear in 2θ, so a width
+    is only exact at the centre. ``"2theta"`` returns the input unchanged; ``nan`` in gives ``nan`` out.
+    """
+    if axis == "2theta":
+        return centre_tt, centre_err, fwhm_tt, fwhm_err
+    fn = two_theta_to_d if axis == "d" else two_theta_to_q
+
+    def span(half: float) -> float:
+        return abs(float(fn(centre_tt + half, wavelength_A)) - float(fn(centre_tt - half, wavelength_A)))
+
+    c = float(fn(centre_tt, wavelength_A))
+    c_err = span(float(centre_err)) / 2.0 if centre_err is not None else None
+    w = span(fwhm_tt / 2.0) if np.isfinite(fwhm_tt) else float("nan")
+    w_err = (float(fwhm_err) * (w / fwhm_tt)) if (fwhm_err is not None and fwhm_tt and np.isfinite(w)) else None
+    return c, c_err, w, w_err
