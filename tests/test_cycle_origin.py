@@ -119,14 +119,14 @@ def test_a_panel_keeps_its_own_numbering_and_the_spec_round_trips(cat: CatalogMa
     parsed = ps.parse(ps.to_dict(spec))
     assert parsed.ok, parsed.issues
     res = panel_render.render_spec(parsed.spec, cat)
-    xs = sorted({int(x) for t in res.figure.data if t.x is not None for x in t.x if x is not None})
+    xs = sorted({int(x) for t in res.figure.data if t.x is not None and t.name != "Earlier cycles" for x in t.x if x is not None})
     assert xs and xs[0] == 1 and xs[-1] == 4  # file cycles 3-6 shown as 1-4, whatever the experiment's own setting says
     assert any("File cycle = cycle + 2" in (t.hovertemplate or "") for t in res.figure.data)
     # without the saved map the panel follows the experiment's stored numbering
     store_first_cycle(cat, "EXP-P", 2, True)
     own = ps.PlotSpec(kind="capacity_ce", experiments=spec.experiments, analysis={**spec.analysis, "cycle_origins": {}}, display=spec.display)
     res2 = panel_render.render_spec(own, cat)
-    xs2 = sorted({int(x) for t in res2.figure.data if t.x is not None for x in t.x if x is not None})
+    xs2 = sorted({int(x) for t in res2.figure.data if t.x is not None and t.name != "Earlier cycles" for x in t.x if x is not None})
     assert xs2[0] == 1 and xs2[-1] == 5
 
 

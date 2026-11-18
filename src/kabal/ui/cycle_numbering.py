@@ -77,6 +77,47 @@ def suggestion_for(catalog: Any, exp_id: str) -> tuple[int | None, str]:
         return None, ""
 
 
+def earlier_rows(
+    catalog: Any, exp_id: str, exp: dict[str, Any], *, first: int, mode: str, active_mass_g: float | None, area_cm2: float | None,
+    reference_mass_g: float | None, basis: str, ref_cycle: int | None, shown_rows: list[Any],
+) -> list[Any]:
+    """Summary rows of the cycles that "Treat cycle N as cycle 1" hides, for the grey ✕ of Capacity & CE and Retention (2026-11-18).
+
+    The rows carry the shown numbers (``file cycle − (N − 1)``, so zero and below) and a retention against the experiment's
+    reference cycle (``ref_cycle``, in the shown numbering, found in ``shown_rows``). Empty when nothing is hidden or on any error
+    (logged): the plot then simply has no grey points. ``first`` is the numbering in force (the experiment's stored one, or the one a
+    dashboard panel saved).
+    """
+    if first <= 1:
+        return []
+    try:
+        from kabal.core.analysis.efficiency import compute_cycle_summary_cached
+        from kabal.core.analysis.retention_ref import _q
+
+        raw = catalog.get_experiment_timeseries(exp_id, apply_origin=False)
+        if raw is None or raw.empty or "cycle" not in raw.columns:
+            return []
+        sub = raw[(raw["cycle"] > 0) & (raw["cycle"] < first)]
+        if sub.empty:
+            return []
+        _sum, rows = compute_cycle_summary_cached(
+            df=sub, first_half_cycle=exp.get("first_half_cycle") or "discharge", mode=mode, active_mass_g=active_mass_g,
+            area_cm2=area_cm2, reference_mass_g=reference_mass_g,
+        )  # fmt: skip
+        ref = next((r for r in shown_rows if ref_cycle is not None and int(r.cycle) == int(ref_cycle)), None)
+        q_ref = _q(ref, basis) if ref is not None else 0.0
+        k = first - 1
+        out = []
+        for r in rows:
+            q = _q(r, basis)
+            pct = q / q_ref * 100.0 if q_ref > 1e-9 and q > 1e-9 else None
+            out.append(replace(r, cycle=int(r.cycle) - k, retention_pct=pct))
+        return out
+    except Exception:  # the grey points are decoration; logged
+        logger.exception("Could not summarise the cycles hidden before cycle 1 of %s", exp_id)
+        return []
+
+
 class CycleNumbering:
     """The "Treat cycle N as cycle 1" rows of one side panel."""
 

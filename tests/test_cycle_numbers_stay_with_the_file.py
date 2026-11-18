@@ -39,3 +39,35 @@ def test_changing_n_keeps_the_same_physical_cycle() -> None:
     assert stored_reference(cat, "e") == (4, True)
     cat.rs = replace(cat.rs, first_cycle=6)  # now hidden: no stored reference, the suggestion applies
     assert stored_reference(cat, "e") == (None, False)
+
+
+def test_earlier_cycles_are_grey_crosses_in_capacity_and_retention_only(tmp_path) -> None:
+    import kabal.core.plotspec as ps
+    from kabal.storage.catalog import CatalogManager
+    from kabal.storage.database import ProjectDatabase
+    from kabal.ui import panel_render
+    from tests.retention_fixtures import create_partial_first_cycle_experiment
+
+    db = ProjectDatabase.create_new(tmp_path / "grey.batdb")
+    try:
+        cat = CatalogManager(db)
+        create_partial_first_cycle_experiment(cat)  # file cycles 1-6
+        for kind in ("capacity_ce", "retention", "profile"):
+            spec = ps.default_spec(kind, ["EXP-P"])
+            spec = ps.PlotSpec(
+                kind=kind, experiments=spec.experiments, display=spec.display,
+                analysis={**spec.analysis, "cycle_origins": {"EXP-P": {"cycle": 3}}},
+            )  # fmt: skip
+            fig = panel_render.render_spec(spec, cat).figure
+            grey = [t for t in fig.data if t.name == "Earlier cycles" and t.x is not None and len([x for x in t.x if x is not None])]
+            if kind == "profile":
+                assert not grey  # hidden, not greyed, outside the two summary plots
+                continue
+            assert grey, kind
+            xs = sorted({int(x) for t in grey for x in t.x if x is not None})
+            assert xs == [-1, 0]  # file cycles 1 and 2 shown at 1 - 2 and 2 - 2
+            assert all(t.marker.symbol == "x" and t.marker.color == "#94a3b8" for t in grey)
+            main = [t for t in fig.data if t.name != "Earlier cycles" and t.x is not None]
+            assert min(int(x) for t in main for x in t.x if x is not None) >= 1
+    finally:
+        db.close()

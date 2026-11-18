@@ -3899,6 +3899,14 @@ class ExperimentView:
                     self.catalog, exp_id, dname, eff_rows, self.retention_basis, self.retention_ref_cycle,
                     skip_partial=self.retention_skip_partial,
                 )
+                from kabal.ui.cycle_numbering import earlier_rows
+
+                earlier = {
+                    exp_id: earlier_rows(
+                        self.catalog, exp_id, exp, first=rate_settings.first_cycle, mode=cap_mode, active_mass_g=exp.get("active_mass_g"), area_cm2=exp.get("area_cm2"),
+                        reference_mass_g=active_ref_mass, basis=self.retention_basis, ref_cycle=ret_ref.cycle, shown_rows=eff_rows,
+                    )
+                }  # fmt: skip
                 summary_fig, summary_rows = None, []
                 if has_rates:
                     summary_rows = rate_summary(
@@ -3922,9 +3930,11 @@ class ExperimentView:
                     show_grid=self.show_grid,
                     is_export=False,
                     uirevision=uirevision,
+                    earlier_rows=earlier,
                 )
                 retention = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
+                    earlier_rows=earlier,
                     view_type="retention",
                     mode=cap_mode,
                     capacity_direction=self.direction_mode,

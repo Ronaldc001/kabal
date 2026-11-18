@@ -1550,8 +1550,12 @@ def build_efficiency_figure(
     uirevision: Any = None,
     is_dashboard: bool = False,
     legend_position: str = "auto",
+    earlier_rows: dict[str, list[CycleSummaryRow]] | None = None,
 ) -> go.Figure:
     """Build a publication-standard Plotly figure for Efficiency and Cycle Summary.
+
+    ``earlier_rows`` (experiment id → rows, ``ui.cycle_numbering.earlier_rows``): the cycles hidden by "Treat cycle N as cycle 1",
+    drawn as grey ✕ at their shown numbers (zero and below), only in these two plots.
 
     Per PRD Section 9.3 and Phase 7 Specifications:
     1. View A (Capacity & CE vs cycle):
@@ -1610,6 +1614,8 @@ def build_efficiency_figure(
         else:
             all_cycles.extend(r.cycle for r in rows if r.is_complete)
 
+    earlier = {k: v for k, v in (earlier_rows or {}).items() if v}
+    all_cycles.extend(r.cycle for rows_ in earlier.values() for r in rows_)
     min_cyc = min(all_cycles) if all_cycles else 1
     max_cyc = max(all_cycles) if all_cycles else 1
     # Phase 12b: cycles of a step with no usable capacity are drawn as measured, with hollow markers
@@ -1628,7 +1634,44 @@ def build_efficiency_figure(
         if not hollow_cycles:
             return {"symbol": base, "size": 7, "color": color}
         return {"symbol": _symbols(xs, base), "size": 7, "color": color, "line": {"width": 1.5, "color": color}}
-    x_range = [max(0.5, min_cyc - 0.5), max_cyc + 0.5] if all_cycles else [0.5, 10.5]
+    x_range = [(min_cyc - 0.5) if earlier else max(0.5, min_cyc - 0.5), max_cyc + 0.5] if all_cycles else [0.5, 10.5]
+
+    def _earlier_traces(kind: str, direction: str) -> list[tuple[list[int], list[float]]]:
+        """Grey ✕ for the cycles hidden by the renumbering (one trace per experiment and quantity); the points are returned for the
+        legend placement. ``kind``: ``retention`` or ``capacity``."""
+        pts: list[tuple[list[int], list[float]]] = []
+        for eid, name, _rows, _blocks in datasets_summary:
+            hidden = earlier.get(eid) or []
+            quantities = [("Retention", [(r.cycle, r.retention_pct) for r in hidden], "%")] if kind == "retention" else []
+            if kind == "capacity":
+                if direction in ("Discharge", "Both"):
+                    quantities.append(("Discharge", [(r.cycle, r.q_discharge_disp) for r in hidden if r.q_discharge_Ah > 1e-9], unit_str))
+                if direction in ("Charge", "Both"):
+                    quantities.append(("Charge", [(r.cycle, r.q_charge_disp) for r in hidden if r.q_charge_Ah > 1e-9], unit_str))
+            for label, xy, unit in quantities:
+                xy = [(x, y) for x, y in xy if y is not None and math.isfinite(y)]
+                if not xy:
+                    continue
+                xs, ys = [x for x, _ in xy], [float(y) for _, y in xy]
+                pts.append((xs, ys))
+                fig.add_trace(
+                    go.Scatter(
+                        x=xs, y=ys, mode="markers", name="Earlier cycles", legendgroup=f"exp_{eid}", showlegend=False,
+                        marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}},
+                        hovertemplate=(
+                            f"<b>{html.escape(name)} (before cycle 1, hidden elsewhere)</b><br>Cycle %{{x}} ({label})<br>"
+                            f"%{{y:.4g}} {unit}<extra></extra>"
+                        ),
+                    )
+                )
+        if pts:  # one neutral legend entry for the style
+            fig.add_trace(
+                go.Scatter(
+                    x=[None], y=[None], mode="markers", name="Earlier cycles", legendgroup="__style_earlier", showlegend=True,
+                    marker={"symbol": "x", "size": 8, "color": "#94a3b8", "line": {"width": 1.5, "color": "#94a3b8"}}, hoverinfo="none",
+                )
+            )
+        return pts
 
     rate_labels_drawn = False
     # 1. Rate capability (Phase 12a): one block per detected rate step, a dotted separator between steps and the step's rate written
@@ -1768,6 +1811,7 @@ def build_efficiency_figure(
                         )
                     )
 
+        all_ret_pts.extend(_earlier_traces("retention", ""))
         all_ret_ys = [float(y) for _, ys in all_ret_pts for y in ys if math.isfinite(y)]
         if all_ret_ys:
             min_r = min(all_ret_ys)
@@ -1875,6 +1919,11 @@ def build_efficiency_figure(
                 if r.q_charge_Ah > 1e-9 and r.q_charge_disp is not None and not math.isnan(r.q_charge_disp)
             )
 
+    for rows_ in earlier.values():
+        if cap_dir_clean in ("Discharge", "Both"):
+            all_caps.extend(r.q_discharge_disp for r in rows_ if r.q_discharge_Ah > 1e-9)
+        if cap_dir_clean in ("Charge", "Both"):
+            all_caps.extend(r.q_charge_disp for r in rows_ if r.q_charge_Ah > 1e-9)
     finite_caps = [float(c) for c in all_caps if math.isfinite(c)]
     if finite_caps:
         min_c = min(finite_caps)
@@ -2202,6 +2251,7 @@ def build_efficiency_figure(
                     )
                 )
 
+    all_cap_pts.extend(_earlier_traces("capacity", cap_dir_clean))
     legend_traces = [tr for tr in fig.data if getattr(tr, "showlegend", False)]
     n_entries = len(legend_traces)
     longest_label = max((len(str(getattr(tr, "name", ""))) for tr in legend_traces), default=0)

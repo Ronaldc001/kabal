@@ -133,6 +133,9 @@ class CyclingData:
     retention_refs: list[Any] = field(default_factory=list)
     #: "Treat cycle N as cycle 1": ``{experiment display name: N - 1}`` for the renumbered experiments (the tooltips say "File cycle = cycle + k")
     cycle_shifts: dict[str, int] = field(default_factory=dict)
+    #: the cycles hidden by that renumbering, as summary rows at their shown numbers (zero and below), drawn grey in Capacity & CE and
+    #: Retention only: ``{experiment id: rows}``
+    earlier_rows: dict[str, list[CycleSummaryRow]] = field(default_factory=dict)
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -538,6 +541,13 @@ def prepare_cycling_data(
                 inputs.skip_partial_first,
             )
             out.retention_refs.append(ref)
+            if k_shift:
+                from kabal.ui.cycle_numbering import earlier_rows
+
+                out.earlier_rows[exp_id] = earlier_rows(
+                    catalog, exp_id, exp, first=k_shift + 1, mode=inputs.capacity_mode, active_mass_g=active_m, area_cm2=area_cm2, reference_mass_g=ref_m,
+                    basis=inputs.retention_basis, ref_cycle=ref.cycle, shown_rows=rows,
+                )  # fmt: skip
             out.datasets_summary.append((exp_id, exp_name, rows, blocks))
             out.cycle_summaries.append((exp_name, sum_df.copy()))
         out.bundle_keys.append(bundle_key)
@@ -682,9 +692,11 @@ def build_cycling_figure(
                 is_export=False,
                 uirevision=uirevision,
                 is_dashboard=is_dashboard,
+                earlier_rows=data.earlier_rows,
             )
         return build_efficiency_figure(
             datasets_summary=data.datasets_summary,
+            earlier_rows=data.earlier_rows,
             view_type="retention",
             mode=inputs.capacity_mode,
             reference_cycle=inputs.reference_cycle,

@@ -560,6 +560,7 @@ class CompareView:
         #: one choice per plot kind (``compare_color_by`` is the one of the plot shown)
         self._color_by_kind: dict[str, str] = {}
         self._last_rate_steps: dict[str, Any] = {}
+        self._last_earlier_rows: dict[str, Any] = {}  # cycles hidden by "Treat cycle N as cycle 1" (grey ✕ in capacity / retention)
 
         # Advanced settings state (Savitzky-Golay smoothing only)
         # the project's dQ/dV settings (PRD 9.2: step default 1 mV; one value per project, shared with Experiment and Properties)
@@ -1820,6 +1821,7 @@ class CompareView:
         )
         self._label_map = data.label_map
         self._last_rate_steps = dict(data.rate_steps)
+        self._last_earlier_rows = dict(data.earlier_rows)
         self._current_note_lines = current_note_lines(data)
         self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
@@ -1897,6 +1899,7 @@ class CompareView:
             dqdv_traces=dqdv_traces,
             datasets_summary=eff_summaries,
             rate_steps=dict(self._last_rate_steps),
+            earlier_rows=dict(self._last_earlier_rows),
         )
         return build_cycling_figure(
             kind, data, self._cycling_inputs(), self._cycling_display(),
