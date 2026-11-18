@@ -235,6 +235,10 @@ class XrdCompare:
             name="Normalise each 2θ column", value=False, margin=0, css_classes=["kabal-xrd-hm-column"]
         )
         # the reference peak of "Reference peak (area)": a project setting shared by Display, the heatmap and peak windows
+        #: the reference window and the peak windows are stored in Q (Å⁻¹); these controls show them in the axis chosen next
+        self.ref_axis = pn.widgets.Select(
+            name="Type the windows in", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-ref-axis"], **w
+        )
         self.ref_lo = pn.widgets.FloatInput(
             name="Reference peak from (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-ref-lo"], **w
         )
@@ -245,6 +249,7 @@ class XrdCompare:
         # peak windows (no CIF needed)
         self.win_text = pn.widgets.TextAreaInput(
             name="Peak windows (one per line: name: from–to)", value="", rows=4, placeholder="LPSCl (220): 29.5–30.5\nV2S3: 15.0–16.0",
+            description="Typed in the axis chosen below (2θ in degrees, Q in Å⁻¹, d in Å); stored in Q and converted for each scan with its own wavelength.",
             css_classes=["kabal-xrd-win-text"], **w,
         )  # fmt: skip
         self.win_rel = pn.widgets.Checkbox(
@@ -253,10 +258,12 @@ class XrdCompare:
         self.win_x = pn.widgets.Select(
             name="Horizontal axis", options=TRACK_X, value="potential", css_classes=["kabal-xrd-win-x"], **w
         )
-        #: the unit of the centre and FWHM (each scan converted with its own wavelength; the windows stay typed in 2θ)
+        #: the unit of the windows, the centre and the FWHM (each scan converted with its own wavelength); the same choice as
+        #: ``ref_axis`` (the two selectors are kept equal: the setting appears in two cards)
         self.wt_axis = pn.widgets.Select(
-            name="Centre and FWHM in", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-wt-axis"], **w
+            name="Windows, centre and FWHM in", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-wt-axis"], **w
         )
+        self._typed_key: tuple[str, float] | None = None  # (axis, wavelength) the typed windows are shown in
         # difference
         self.diff_ref = pn.widgets.Select(
             name="Reference scan (subtracted from the others)", options={}, css_classes=["kabal-xrd-diff-ref"], **w
@@ -330,7 +337,7 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
-                   self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.ref_lo, self.ref_hi, self.win_text,
+                   self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
                    self.win_rel, self.win_x, self.wt_axis, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
                    self.trk_x, self.op_y, self.op_voltage, self.evol_window, self.evol_norm, self.evol_x):  # fmt: skip
             wd.param.watch(self._widget_changed, "value")
@@ -360,9 +367,10 @@ class XrdCompare:
             SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc"
         )
         self._sec_ref = section_card(
-            "Reference peak", self.ref_lo, self.ref_hi, self.ref_msg, css="kabal-xrd-cmp-sec-ref", open=True,
+            "Reference peak", self.ref_axis, self.ref_lo, self.ref_hi, self.ref_msg, css="kabal-xrd-cmp-sec-ref", open=True,
             note="An internal standard (for example an isolated LPSCl reflection): every pattern is divided by the area of this window above "
-                 "a straight local baseline. The window is a project setting; it is shaded on the plot.",
+                 "a straight local baseline. The window is a project setting stored in Q (Å⁻¹), so it means the same reflection for every "
+                 "radiation: type it in 2θ, Q or d (each scan converts it with its own wavelength); it is shaded on the plot.",
         )  # fmt: skip
         self._sec_heatmap = section_card(
             "Heatmap", self.hm_mode, self.hm_ref, self.hm_norm, self.hm_peak, self.hm_scale, self.hm_column, self.hm_clip, self.hm_noise_k,
@@ -699,10 +707,7 @@ class XrdCompare:
             self.hm_ref.value = next(iter(ref_opts.values()), None)
         svc = self.svc
         if svc is not None:
-            win = svc.store.reference_window()
-            self.ref_lo.value, self.ref_hi.value = (win if win else (None, None))
-            if not self.win_text.value:
-                self.win_text.value = svc.store.peak_windows_text()
+            self._show_stored_windows(svc, force=not self.win_text.value)
         if svc is not None and ids:
             scans = [s for s in (svc.store.get_scan(i) for i in ids) if s is not None]
             if scans:
@@ -860,10 +865,65 @@ class XrdCompare:
                 out.append(f"{sid}|active")
         return out
 
-    def reference_window(self) -> tuple[float, float] | None:
-        """The reference-peak window typed in the controls (both ends, from < to), else ``None``."""
+    # ------------------------------------------------------------------ windows: stored in Q, typed in the chosen axis
+
+    def _window_unit(self) -> tuple[str, float]:
+        """The axis the windows are typed in and the wavelength (Å) that converts them: the first selected scan with one, else Cu Kα1."""
+        from kabal.core.xrd.geometry import DEFAULT_WAVELENGTH_A
+
+        wl = self._first_wavelength()
+        lam = float(wl.ka1) if (wl is not None and getattr(wl, "ka1", None)) else DEFAULT_WAVELENGTH_A
+        return str(self.wt_axis.value), lam
+
+    def _apply_unit_labels(self) -> None:
+        axis, _lam = self._window_unit()
+        unit, step = {"2theta": ("°2θ", 0.1), "Q": ("Å⁻¹", 0.01), "d": ("Å", 0.01)}[axis]
+        self.ref_lo.name, self.ref_hi.name = f"Reference peak from ({unit})", f"Reference peak to ({unit})"
+        self.ref_lo.step = self.ref_hi.step = step
+        self.ref_lo.end = self.ref_hi.end = 180.0 if axis == "2theta" else 100.0
+
+    def _show_stored_windows(self, svc: XrdService, force: bool = True) -> None:
+        """Show the project's reference and peak windows (stored in Q) in the chosen axis. ``force`` False keeps the typed peak text
+        (a line being typed) unless the axis or the wavelength changed."""
+        from kabal.core.xrd.geometry import window_from_q
+        from kabal.core.xrd.windows import parse_windows, windows_from_q, windows_text
+
+        axis, lam = self._window_unit()
+        changed = self._typed_key != (axis, lam)
+        self._typed_key = (axis, lam)
+        self._apply_unit_labels()
+        was = self._silent
+        self._silent = True
+        try:
+            q = svc.store.reference_window_q()
+            got = window_from_q(q[0], q[1], axis, lam) if q else None
+            if got is not None or changed or (self.ref_lo.value is None and self.ref_hi.value is None):
+                self.ref_lo.value, self.ref_hi.value = (round(got[0], 4), round(got[1], 4)) if got else (None, None)
+            # else: nothing saved yet and the user is typing the first end: keep what they typed
+            if force or changed:
+                self.win_text.value = windows_text(windows_from_q(parse_windows(svc.store.peak_windows_q_text()), axis, lam))
+        finally:
+            self._silent = was
+
+    def reference_window_q(self) -> tuple[float, float] | None:
+        """The reference-peak window typed in the controls (both ends, from < to) as Q (Å⁻¹), else ``None``."""
+        from kabal.core.xrd.geometry import window_to_q
+
         lo, hi = self.ref_lo.value, self.ref_hi.value
-        return (float(lo), float(hi)) if (lo is not None and hi is not None and hi > lo) else None
+        if lo is None or hi is None or not hi > lo:
+            return None
+        axis, lam = self._window_unit()
+        try:
+            return window_to_q(float(lo), float(hi), axis, lam)
+        except ValueError:
+            return None
+
+    def _reference_window_axis(self, axis: str) -> tuple[float, float] | None:
+        """The reference window on ``axis`` (for the first selected scan's wavelength), for the shading of a plot."""
+        from kabal.core.xrd.geometry import window_from_q
+
+        q = self.reference_window_q()
+        return window_from_q(q[0], q[1], axis, self._window_unit()[1]) if q else None
 
     def _store_reference_window(self) -> None:
         svc = self.svc
@@ -876,13 +936,20 @@ class XrdCompare:
         if svc is None:
             return
         try:
-            win = svc.store.set_reference_window(lo, hi) if lo is not None and hi is not None else svc.store.set_reference_window(None, None)
+            q = self.reference_window_q()
+            if lo is not None and hi is not None and q is None:
+                raise XrdStoreError("That window does not exist for this radiation.")
+            win = svc.store.set_reference_window_q(*q) if q else svc.store.set_reference_window_q(None, None)
             self.ref_msg.object = (
-                f"<div style='font-size:12px; color:#475569;'>Saved: {win[0]:g}–{win[1]:g}° 2θ.</div>" if win else ""
+                f"<div style='font-size:12px; color:#475569;'>Saved: {lo:g}–{hi:g} {self._unit_text()} (= {win[0]:.4g}–{win[1]:.4g} Å⁻¹ in Q).</div>"
+                if win else ""
             )
         except XrdStoreError as exc:
             logger.warning("Reference window rejected: %s", exc)
             self.ref_msg.object = f"<div style='font-size:12px; color:#b91c1c;'>{html.escape(str(exc))}</div>"
+
+    def _unit_text(self) -> str:
+        return {"2theta": "° 2θ", "Q": "Å⁻¹", "d": "Å"}[self._window_unit()[0]]
 
     def _watch_pane(self) -> None:
         pane = getattr(self.host, "_one_plot_pane", None)
@@ -892,18 +959,27 @@ class XrdCompare:
 
     def _on_selected(self, event: Any) -> None:
         """A window dragged on a pattern becomes the reference-peak window (a project setting, stored like a typed one)."""
+        from kabal.core.xrd.geometry import window_from_q, window_to_q
         from kabal.ui import window_drag
 
-        if not self.is_active() or self.kind not in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff") or self.axis.value != "2theta":
+        if not self.is_active() or self.kind not in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff"):
             return
         if self.norm.value != "ref_area":
             return
-        rng = window_drag.dragged_range(event.new)
+        rng = window_drag.dragged_range(event.new, window_drag.MIN_WIDTH if self.axis.value == "2theta" else 0.005)
         if rng is None:
+            return
+        typed_axis, lam = self._window_unit()
+        try:
+            q = window_to_q(rng[0], rng[1], self.axis.value, lam)  # dragged on the plot's axis, kept in Q
+        except ValueError:
+            return
+        got = window_from_q(q[0], q[1], typed_axis, lam)
+        if got is None:
             return
         self._silent = True
         try:
-            self.ref_lo.value, self.ref_hi.value = round(rng[0], 2), round(rng[1], 2)
+            self.ref_lo.value, self.ref_hi.value = round(got[0], 4), round(got[1], 4)
         finally:
             self._silent = False
         self._store_reference_window()
@@ -915,7 +991,12 @@ class XrdCompare:
         if svc is None:
             return
         try:
-            svc.store.set_peak_windows_text(self.win_text.value or "")
+            wins, err = self._windows()
+            if err:
+                raise XrdStoreError(err)
+            from kabal.core.xrd.windows import windows_text
+
+            svc.store.set_peak_windows_q_text(windows_text(wins))
         except XrdStoreError as exc:  # shown with the figure's notes (figure() parses the same text)
             logger.info("Peak windows not saved: %s", exc)
 
@@ -941,6 +1022,19 @@ class XrdCompare:
             self.navigator.set_axis(
                 self.axis.value, self._first_wavelength()
             )  # the window width is shown in the unit of the x axis
+        if event.obj in (self.ref_axis, self.wt_axis) and not self._syncing_axis:
+            self._syncing_axis = True
+            try:
+                other = self.wt_axis if event.obj is self.ref_axis else self.ref_axis
+                if other.value != event.new:
+                    self._silent = True
+                    try:
+                        other.value = event.new
+                    finally:
+                        self._silent = False
+            finally:
+                self._syncing_axis = False
+            self._convert_typed(event.old)
         if event.obj in (self.ref_lo, self.ref_hi):
             self._store_reference_window()
         if event.obj is self.win_text:
@@ -952,6 +1046,37 @@ class XrdCompare:
             return
         self._deb.cancel()
         self._changed()
+
+    _syncing_axis = False
+
+    def _convert_typed(self, old_axis: str) -> None:
+        """The windows typed in ``old_axis`` are shown in the new one (through Q, so nothing is lost)."""
+        from kabal.core.xrd.geometry import window_from_q, window_to_q
+        from kabal.core.xrd.windows import parse_windows, windows_from_q, windows_text, windows_to_q
+
+        svc = self.svc
+        axis, lam = self._window_unit()
+        self._typed_key = (axis, lam)
+        self._apply_unit_labels()
+        self._silent = True
+        try:
+            lo, hi = self.ref_lo.value, self.ref_hi.value
+            if lo is not None and hi is not None and hi > lo:
+                try:
+                    q = window_to_q(float(lo), float(hi), old_axis, lam)
+                    got = window_from_q(q[0], q[1], axis, lam)
+                except ValueError:
+                    got = None
+                self.ref_lo.value, self.ref_hi.value = (round(got[0], 4), round(got[1], 4)) if got else (None, None)
+            try:
+                self.win_text.value = windows_text(
+                    windows_from_q(windows_to_q(parse_windows(self.win_text.value or ""), old_axis, lam), axis, lam)
+                )
+            except ValueError:
+                if svc is not None:  # a line that cannot be read: show the saved windows instead
+                    self.win_text.value = windows_text(windows_from_q(parse_windows(svc.store.peak_windows_q_text()), axis, lam))
+        finally:
+            self._silent = False
 
     def _first_wavelength(self) -> Any:
         svc = self.svc
@@ -979,11 +1104,11 @@ class XrdCompare:
         vmap, _notes = self.version_map()
         xr.set_cps_availability(self.norm, svc, list(self.scans.value), COMPARE_NORM_TIP)
         norm = self.norm.value if with_display_norm and self.norm.visible else "scan"
-        if norm == "ref_area" and self.reference_window() is None:
+        if norm == "ref_area" and self.reference_window_q() is None:
             norm = "none"  # no window yet: draw the counts as measured so a window can be dragged on them (the note says so)
         return xr.scan_selection(
             svc, list(self.scans.value), None, ProcessingParams(), sorted(self.raw_scans), norm, from_stored=True, versions=vmap,
-            norm_window=self.reference_window(),
+            norm_window_q=self.reference_window_q(),
         )  # fmt: skip
 
     def profile(self) -> dict[str, Any]:
@@ -996,7 +1121,7 @@ class XrdCompare:
     def heatmap_norm(self) -> dict[str, Any]:
         return {
             "normalise": self.hm_norm.value, "ref_two_theta": self.hm_peak.value, "range": None,
-            "ref_window": list(self.reference_window()) if (self.hm_norm.value == "ref_area" and self.reference_window()) else None,
+            "ref_window_q": list(self.reference_window_q()) if (self.hm_norm.value == "ref_area" and self.reference_window_q()) else None,
             "clip_pct": float(self.hm_clip.value if self.hm_clip.value is not None else 99.0),
             "mode": self.hm_mode.value, "ref_scan_id": self.hm_ref.value if self.hm_mode.value == "difference" else None,
             "column_norm": bool(self.hm_column.value) and self.hm_mode.value != "difference",
@@ -1086,18 +1211,19 @@ class XrdCompare:
         return out
 
     def _windows(self) -> tuple[list[Any], str | None]:
-        """The typed peak windows, or ``([], message)`` when a line cannot be read."""
-        from kabal.core.xrd.windows import parse_windows
+        """The typed peak windows as windows in Q (Å⁻¹), or ``([], message)`` when a line cannot be read."""
+        from kabal.core.xrd.windows import parse_windows, windows_to_q
 
+        axis, lam = self._window_unit()
         try:
-            return parse_windows(self.win_text.value or ""), None
+            return windows_to_q(parse_windows(self.win_text.value or ""), axis, lam), None
         except ValueError as exc:
             return [], str(exc)
 
     def _figure_window_track(self, svc: XrdService, ids: list[str], sel: Any, grid: bool) -> xr.FigureOut:
         wins, err = self._windows()
         out = xr.figure_window_track(
-            svc, ids, sel, wins, self.reference_window(), bool(self.win_rel.value), self.win_x.value, grid, self.wt_axis.value
+            svc, ids, sel, wins, self.reference_window_q(), bool(self.win_rel.value), self.win_x.value, grid, self.wt_axis.value
         )
         if err:
             out.notes.insert(0, err)
@@ -1112,22 +1238,20 @@ class XrdCompare:
             or (kind == "xrd_heatmap" and self.hm_norm.value == "ref_area")
             or (kind == "xrd_window_track" and bool(self.win_rel.value))
         )
-        win = self.reference_window()
+        win = self.reference_window_q()
         if not using:
             return
-        if kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff") and self.axis.value == "2theta":
+        if kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff"):
             from kabal.ui import window_drag
 
-            if window_drag.make_draggable(out.figure):  # drag a window on the pattern to set the reference peak (2θ axis only)
+            if window_drag.make_draggable(out.figure):  # drag a window on the pattern to set the reference peak
                 self._watch_pane()
                 out.notes.append("Drag a window on the pattern to set the reference peak (use the modebar's zoom to zoom).")
         if win is None:
-            out.notes.append("Reference peak: enter its 2θ window (Reference peak card) or drag it on the pattern.")
+            out.notes.append("Reference peak: enter its window (Reference peak card) or drag it on the pattern.")
             return
         if kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff"):
-            rp.decorate(out.figure, win, self.axis.value)
-            if self.axis.value != "2theta":
-                out.notes.append(f"Reference peak window: {rp.ref_window_label(win)} (shading only on the 2θ axis).")
+            rp.decorate(out.figure, self._reference_window_axis(self.axis.value), self.axis.value)
         out.notes.extend(rp.checks(svc, ids, sel, win))
 
     # ----------------------------------------------------------------------------------------------------------- specs
@@ -1147,7 +1271,7 @@ class XrdCompare:
             "window": self.navigator.window,
             "show_grid": bool(self.grid.value),
             "normalise": norm,
-            "norm_window": list(self.reference_window()) if (norm == "ref_area" and self.reference_window()) else None,
+            "norm_window_q": list(self.reference_window_q()) if (norm == "ref_area" and self.reference_window_q()) else None,
         }
         extra: dict[str, Any] = {
             "raw_scans": [i for i in ids if i in self.raw_scans],
@@ -1184,7 +1308,7 @@ class XrdCompare:
                 raise SpecCaptureError(err or "Type at least one peak window (name: from–to) first.")
             display = {"x_mode": self.win_x.value, "show_grid": bool(self.grid.value), "axis": self.wt_axis.value}
             extra.update(
-                windows=[w.to_text() for w in wins], ref_window=list(self.reference_window()) if self.reference_window() else None,
+                windows_q=[w.to_text() for w in wins], ref_window_q=list(self.reference_window_q()) if self.reference_window_q() else None,
                 relative_to_ref=bool(self.win_rel.value),
             )  # fmt: skip
         elif k == "xrd_phase_evol":
@@ -1250,9 +1374,20 @@ class XrdCompare:
                     self.prof_exp.value = p["experiment_id"]
                 self.prof_cycle.value = int(p.get("cycle") or 1)
                 self.prof_dir.value = p.get("direction") or "charge"
-            rw = d.get("norm_window") or (a.get("heatmap") or {}).get("ref_window") or a.get("ref_window")
-            if rw:  # a panel's own reference window is shown in the controls (the project's stored window is not changed)
-                self.ref_lo.value, self.ref_hi.value = float(rw[0]), float(rw[1])
+            if spec.kind == "xrd_window_track":
+                self.wt_axis.value = self.ref_axis.value = d.get("axis", "2theta")
+            self._typed_key = None
+            axis, lam = self._window_unit()
+            from kabal.core.xrd.geometry import window_from_q, window_to_q
+
+            rq = d.get("norm_window_q") or (a.get("heatmap") or {}).get("ref_window_q") or a.get("ref_window_q")
+            if not rq:  # a panel saved before 2026-11-18 holds the window in degrees 2θ (the same for every scan)
+                old = d.get("norm_window") or (a.get("heatmap") or {}).get("ref_window") or a.get("ref_window")
+                rq = window_to_q(float(old[0]), float(old[1]), "2theta", lam) if old else None
+            if rq:  # a panel's own reference window is shown in the controls (the project's stored window is not changed)
+                got = window_from_q(float(rq[0]), float(rq[1]), axis, lam)
+                if got:
+                    self.ref_lo.value, self.ref_hi.value = round(got[0], 4), round(got[1], 4)
             if spec.kind == "xrd_heatmap":
                 h = a.get("heatmap") or {}
                 self.hm_norm.value = h.get("normalise") or "area"
@@ -1265,10 +1400,18 @@ class XrdCompare:
                 self.hm_column.value = bool(h.get("column_norm"))
                 self.hm_noise_k.value = float(h.get("noise_k") if h.get("noise_k") is not None else 3.0)
             if spec.kind == "xrd_window_track":
-                self.win_text.value = "\n".join(a.get("windows") or [])
+                from kabal.core.xrd.windows import parse_windows, windows_from_q, windows_text, windows_to_q
+
+                try:
+                    if a.get("windows_q"):
+                        wq = parse_windows("\n".join(a["windows_q"]))
+                    else:  # a panel saved before 2026-11-18: degrees 2θ
+                        wq = windows_to_q(parse_windows("\n".join(a.get("windows") or [])), "2theta", lam)
+                    self.win_text.value = windows_text(windows_from_q(wq, axis, lam))
+                except ValueError:
+                    self.win_text.value = ""
                 self.win_rel.value = bool(a.get("relative_to_ref", True))
                 self.win_x.value = d.get("x_mode", "potential")
-                self.wt_axis.value = d.get("axis", "2theta")
             if spec.kind == "xrd_diff":
                 dd = a.get("diff") or {}
                 ref = dd.get("reference_scan_id")

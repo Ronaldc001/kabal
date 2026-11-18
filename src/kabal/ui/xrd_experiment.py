@@ -18,6 +18,7 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.xrd.geometry import DEFAULT_WAVELENGTH_A, window_from_q, window_to_q
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdScan, XrdStoreError
 from kabal.ui import xrd_render as xr
@@ -251,11 +252,12 @@ class XrdSection:
         """Show the reference-peak window inputs for "Reference peak (area)", filled from the project setting."""
         on = self.norm_select.value == "ref_area"
         if on and self.svc is not None and self.ref_lo.value is None and self.ref_hi.value is None:
-            win = self.svc.store.reference_window()
+            q = self.svc.store.reference_window_q()
+            win = window_from_q(q[0], q[1], "2theta", self._wavelength_A()) if q else None
             if win:
                 self._loading, was = True, self._loading
                 try:
-                    self.ref_lo.value, self.ref_hi.value = win
+                    self.ref_lo.value, self.ref_hi.value = (round(win[0], 3), round(win[1], 3))
                 finally:
                     self._loading = was
         self.ref_lo.visible = self.ref_hi.visible = on
@@ -266,8 +268,9 @@ class XrdSection:
         lo, hi = self.ref_lo.value, self.ref_hi.value
         if self.svc is not None and lo is not None and hi is not None:
             try:
-                self.svc.store.set_reference_window(lo, hi)
-            except XrdStoreError as exc:
+                q = window_to_q(float(lo), float(hi), "2theta", self._wavelength_A())  # stored in Q: the radiation does not matter
+                self.svc.store.set_reference_window_q(*q)
+            except (XrdStoreError, ValueError) as exc:
                 self.ctx.notify("error", str(exc))
                 return
         self.render_card()
@@ -289,20 +292,32 @@ class XrdSection:
             self._loading = was
         self._card_ref_changed(None)
 
+    def _wavelength_A(self) -> float:
+        """The wavelength that converts the card's typed 2θ window: the first scan of the card with one, else Cu Kα1."""
+        shown = set(self._scan_ids())
+        for s in self.scans:
+            if s.scan_id in shown and s.has_wavelength and s.wavelength.ka1:
+                return float(s.wavelength.ka1)
+        return DEFAULT_WAVELENGTH_A
+
     def _norm_args(self) -> tuple[str, tuple[float, float] | None, str | None]:
-        """``(normalise, window, note)``: "Reference peak (area)" without a valid window falls back to each scan's own processing."""
+        """``(normalise, window in Q, note)``: "Reference peak (area)" without a valid window falls back to each scan's own processing.
+        The window is typed in degrees 2θ and kept in Q (Å⁻¹); each scan converts it with its own wavelength."""
         norm = self.norm_select.value
         if norm != "ref_area":
             return norm, None, None
         lo, hi = self.ref_lo.value, self.ref_hi.value
         if lo is not None and hi is not None and hi > lo:
-            return norm, (float(lo), float(hi)), None
+            try:
+                return norm, window_to_q(float(lo), float(hi), "2theta", self._wavelength_A()), None
+            except ValueError:
+                pass
         return "scan", None, "Reference peak (area): enter the from / to 2θ of the reference reflection next to the selector."
 
     def _single_processing(self, scan_id: str) -> ProcessingParams:
         """The processing of the one-scan card: the scan's own, with the card's normalisation unless "As processed"."""
         norm, win, _note = self._norm_args()
-        return xr.scan_selection(self.svc, [scan_id], None, ProcessingParams(), None, norm, from_stored=True, norm_window=win)[scan_id]
+        return xr.scan_selection(self.svc, [scan_id], None, ProcessingParams(), None, norm, from_stored=True, norm_window_q=win)[scan_id]
 
     def _scan_ids(self) -> list[str]:
         return [s.scan_id for s in self.scans] if self.current == ALL_SCANS else [self.current]
@@ -349,7 +364,7 @@ class XrdSection:
             if win is not None:
                 from kabal.ui.xrd_reference_peak import checks, decorate
 
-                decorate(out.figure, win)
+                decorate(out.figure, window_from_q(win[0], win[1], "2theta", self._wavelength_A()))
                 out.notes.extend(checks(svc, ids, self._cascade_selection(ids), win) if len(ids) > 1 else [])
             if ref_note:
                 out.notes.insert(0, ref_note)
@@ -404,7 +419,7 @@ class XrdSection:
             own = {i: xr.processing_to_dict(svc.store.require_scan(i).processing) for i in ids}
             norm, win, _note = self._norm_args()
             return xr.make_spec(
-                svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": norm, "norm_window": list(win) if win else None},
+                svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": norm, "norm_window_q": list(win) if win else None},
                 {"scan_processing": own},
                 with_provenance=with_provenance,
             )  # fmt: skip
@@ -415,7 +430,7 @@ class XrdSection:
         """The card's cascade: each scan with its OWN active processing, put on one scale by the card's "Normalise patterns to"
         (the same rule as in Compare; "As processed in each scan" keeps each scan's own normalisation)."""
         norm, win, _note = self._norm_args()
-        return xr.scan_selection(self.svc, ids, None, ProcessingParams(), None, norm, from_stored=True, norm_window=win)
+        return xr.scan_selection(self.svc, ids, None, ProcessingParams(), None, norm, from_stored=True, norm_window_q=win)
 
     # ------------------------------------------------------------------------------------------------------- workspace
 

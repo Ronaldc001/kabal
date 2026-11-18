@@ -219,44 +219,89 @@ class XrdStore:
             else:
                 self._con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [key, value])
 
-    def reference_window(self) -> tuple[float, float] | None:
-        """The 2θ window of the "Reference peak (area)" normalisation (a project setting), or ``None``."""
+    def _default_wavelength_A(self) -> float:
+        """The wavelength used to migrate a window stored in 2θ: the first scan that has one, else Cu Kα1."""
+        from kabal.core.xrd.geometry import DEFAULT_WAVELENGTH_A
+
+        for scan in self.list_scans():
+            if scan.has_wavelength and scan.wavelength.ka1:
+                return float(scan.wavelength.ka1)
+        return DEFAULT_WAVELENGTH_A
+
+    def _migrate_windows_to_q(self) -> None:
+        """One-off, idempotent (2026-11-18): windows stored in degrees 2θ (``xrd_reference_window``, ``xrd_peak_windows``) become Q
+        windows (``*_q``) with the first known wavelength of the project (Cu Kα1 when none), then the old keys are removed."""
         import json
 
-        raw = self._meta("xrd_reference_window")
+        from kabal.core.xrd.geometry import window_to_q
+        from kabal.core.xrd.windows import parse_windows, windows_text, windows_to_q
+
+        old_ref, old_wins = self._meta("xrd_reference_window"), self._meta("xrd_peak_windows")
+        if old_ref is None and old_wins is None:
+            return
+        lam = self._default_wavelength_A()
+        if old_ref is not None:
+            try:
+                lo, hi = (float(v) for v in json.loads(old_ref))
+                if self._meta("xrd_reference_window_q") is None:
+                    q = window_to_q(lo, hi, "2theta", lam)
+                    self._set_meta("xrd_reference_window_q", json.dumps([round(q[0], 7), round(q[1], 7)]))
+                    logger.info("XRD reference window %.3f–%.3f° 2θ migrated to Q with λ = %.5f Å", lo, hi, lam)
+            except (TypeError, ValueError):
+                logger.warning("The stored XRD reference window %r could not be migrated to Q; dropped", old_ref)
+            self._set_meta("xrd_reference_window", None)
+        if old_wins is not None:
+            try:
+                if self._meta("xrd_peak_windows_q") is None:
+                    self._set_meta("xrd_peak_windows_q", windows_text(windows_to_q(parse_windows(old_wins), "2theta", lam)) or None)
+                    logger.info("XRD peak windows migrated from 2θ to Q with λ = %.5f Å", lam)
+            except ValueError:
+                logger.warning("The stored XRD peak windows could not be migrated to Q; dropped")
+            self._set_meta("xrd_peak_windows", None)
+
+    def reference_window_q(self) -> tuple[float, float] | None:
+        """The window of the "Reference peak (area)" normalisation in Q (Å⁻¹), a project setting, or ``None``. Stored in Q so that
+        it means the same reflection whatever the radiation of a scan; each scan converts it with its own wavelength."""
+        import json
+
+        self._migrate_windows_to_q()
+        raw = self._meta("xrd_reference_window_q")
         try:
             lo, hi = (float(v) for v in json.loads(raw)) if raw else (None, None)
         except (TypeError, ValueError):
             return None
         return (lo, hi) if (lo is not None and hi is not None and hi > lo) else None
 
-    def set_reference_window(self, lo: float | None, hi: float | None) -> tuple[float, float] | None:
-        """Store the reference window (``None`` clears it); validated: two finite angles with from < to."""
+    def set_reference_window_q(self, lo: float | None, hi: float | None) -> tuple[float, float] | None:
+        """Store the reference window in Q (``None`` clears it); validated: two finite values with 0 < from < to."""
         import json
         import math
 
+        self._migrate_windows_to_q()
         if lo is None or hi is None:
-            self._set_meta("xrd_reference_window", None)
+            self._set_meta("xrd_reference_window_q", None)
             return None
-        if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo < hi < 180):
-            raise XrdStoreError("The reference window needs two angles in degrees 2θ with from < to.")
-        self._set_meta("xrd_reference_window", json.dumps([float(lo), float(hi)]))
-        logger.info("XRD reference window set to %.3f–%.3f°", lo, hi)
-        return float(lo), float(hi)
+        if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo < hi < 40):
+            raise XrdStoreError("The reference window needs two values with from < to.")
+        self._set_meta("xrd_reference_window_q", json.dumps([round(float(lo), 7), round(float(hi), 7)]))
+        logger.info("XRD reference window set to %.4f–%.4f Å⁻¹ (Q)", lo, hi)
+        return round(float(lo), 7), round(float(hi), 7)
 
-    def peak_windows_text(self) -> str:
-        """The project's named peak windows (``name: from–to`` per line) for peak-window tracking."""
-        return self._meta("xrd_peak_windows") or ""
+    def peak_windows_q_text(self) -> str:
+        """The project's named peak windows in Q (``name: from–to`` per line, Å⁻¹) for peak-window tracking."""
+        self._migrate_windows_to_q()
+        return self._meta("xrd_peak_windows_q") or ""
 
-    def set_peak_windows_text(self, text: str) -> str:
-        """Store the named windows (validated by ``core.xrd.windows.parse_windows``; raises ``XrdStoreError`` with its message)."""
+    def set_peak_windows_q_text(self, text: str) -> str:
+        """Store the named windows given in Q (validated by ``core.xrd.windows.parse_windows``; raises ``XrdStoreError``)."""
         from kabal.core.xrd.windows import parse_windows, windows_text
 
+        self._migrate_windows_to_q()
         try:
             clean = windows_text(parse_windows(text))
         except ValueError as exc:
             raise XrdStoreError(str(exc)) from exc
-        self._set_meta("xrd_peak_windows", clean or None)
+        self._set_meta("xrd_peak_windows_q", clean or None)
         return clean
 
     # ------------------------------------------------------------------------------------------------------- scans

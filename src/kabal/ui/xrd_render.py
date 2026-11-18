@@ -195,6 +195,17 @@ def without_normalisation(sel: ProcSel) -> ProcSel:
     return replace(sel, normalise="none")
 
 
+def window_for_scan(scan: XrdScan | None, q_window: tuple[float, float] | list[float] | None) -> tuple[float, float] | None:
+    """A project window stored in Q (Å⁻¹) as degrees 2θ for ONE scan, with that scan's own wavelength (Cu Kα1 when the scan has none,
+    which is what the controls show a window in then). ``None`` when there is no window or it does not exist for this radiation."""
+    from kabal.core.xrd.geometry import DEFAULT_WAVELENGTH_A, window_from_q
+
+    if not q_window:
+        return None
+    lam = float(scan.wavelength.ka1) if (scan is not None and scan.has_wavelength and scan.wavelength.ka1) else DEFAULT_WAVELENGTH_A
+    return window_from_q(float(q_window[0]), float(q_window[1]), "2theta", lam)
+
+
 def scan_selection(
     svc: XrdService,
     scan_ids: list[str],
@@ -205,12 +216,16 @@ def scan_selection(
     from_stored: bool = False,
     versions: dict[str, str] | None = None,
     norm_window: tuple[float, float] | list[float] | None = None,
+    norm_window_q: tuple[float, float] | list[float] | None = None,
 ) -> dict[str, ProcessingParams]:
     """``{scan_id: ProcessingParams}`` of a comparison.
 
     Each scan takes, in this order: the processing captured with the panel (``per_scan``), else its own stored processing when
     ``from_stored`` (a live Compare view), else ``fallback`` (the single setting of a spec made before Phase 11c). Scans listed in
     ``raw`` are used as measured. ``normalise`` other than ``scan`` puts every pattern on the same scale (``max`` / ``area`` / ``none``).
+
+    The "Reference peak (area)" window comes as ``norm_window_q`` (Q, Å⁻¹; each scan converts it with its own wavelength) or, for a
+    panel saved before 2026-11-18, as ``norm_window`` (degrees 2θ, the same for every scan).
     """
     out: dict[str, ProcessingParams] = {}
     for sid in scan_ids:
@@ -226,10 +241,10 @@ def scan_selection(
         else:
             prm = fallback
         if normalise != "scan":
-            prm = replace(
-                prm, normalise=normalise, norm_peak_two_theta=None,
-                norm_window=tuple(norm_window) if (normalise == "ref_area" and norm_window) else None,
-            )  # fmt: skip
+            win = None
+            if normalise == "ref_area":
+                win = window_for_scan(svc.store.get_scan(sid), norm_window_q) if norm_window_q else (tuple(norm_window) if norm_window else None)
+            prm = replace(prm, normalise=normalise, norm_peak_two_theta=None, norm_window=win)
         out[sid] = prm
     return out
 
@@ -815,6 +830,8 @@ def figure_heatmap(
             msg = "The scans use different wavelengths: choose the Q or d x axis (each scan is converted with its own wavelength)."
             return FigureOut(xp.message_figure(msg), [msg, *notes])
         n = norm or {}
+        q_ref = n.get("ref_window_q")
+        common_ref = window_for_scan(scans[0], q_ref) if q_ref else n.get("ref_window")
         if by_wavelength:
             if any(w is None or not w.known for w in wls):
                 msg = "The Q and d axes need the wavelength of every scan (set it in the scan's properties)."
@@ -853,7 +870,7 @@ def figure_heatmap(
                 try:
                     one = normalise_rows(
                         np.asarray(tt, dtype=float), np.asarray(y, dtype=float)[None, :], method, None, n.get("ref_two_theta"),
-                        ref_window=n.get("ref_window"),
+                        ref_window=window_for_scan(series[i].scan, q_ref) if q_ref else n.get("ref_window"),
                     )  # fmt: skip
                 except ValueError as exc:
                     errors.append(f"{series[i].scan.name}: {exc}")
@@ -872,7 +889,7 @@ def figure_heatmap(
             res = NormalisedRows(matrix, np.where(ok, factors, np.nan), note, skipped)
         else:
             res = normalise_rows(
-                grid, mat[sel_rows], method, n.get("range"), n.get("ref_two_theta"), ref_window=n.get("ref_window"),
+                grid, mat[sel_rows], method, n.get("range"), n.get("ref_two_theta"), ref_window=common_ref,
             )  # fmt: skip
             if by_wavelength:  # area / maximum were taken over the Q range, not over degrees
                 res.note = res.note.replace(f"{float(grid[0]):.1f}–{float(grid[-1]):.1f}° 2θ", f"{float(grid[0]):.2f}–{float(grid[-1]):.2f} Å⁻¹ (Q)")
@@ -1303,20 +1320,22 @@ def figure_peak_track(
 
 def figure_window_track(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, windows: list[Any], ref_window: tuple[float, float] | list[float] | None,
-    relative_to_ref: bool = True, x_mode: str = "potential", show_grid: bool = False, axis: str = "2theta",
+    relative_to_ref: bool = True, x_mode: str = "potential", show_grid: bool = False, axis: str = "2theta", legacy_2theta: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Peak-window tracking (2026-11-17; no CIF needed): for each named 2θ window the baseline-corrected integrated area (÷ the
     reference peak's area when one is set and ``relative_to_ref``), the centre and the FWHM of every scan, ±1σ, against potential,
     reaction path, time or scan index. Measured on each scan's processed pattern before any normalisation; the counting noise of
     its raw counts gives the 1σ (``core.xrd.windows``).
 
-    ``axis`` (2026-11-18): the unit of the centre and the FWHM, ``2theta``, ``Q`` or ``d``. The windows themselves stay typed in
-    degrees 2θ; each scan's fitted centre and width are converted with that scan's own wavelength (``geometry.peak_in_axis``), which
-    is what makes Cu and Mo scans comparable. A scan without a wavelength has no Q / d value."""
+    ``axis`` (2026-11-18): the unit of the centre and the FWHM, ``2theta``, ``Q`` or ``d``. The windows (and the reference window) are
+    project settings stored in Q (Å⁻¹): each scan converts them to its own 2θ with its own wavelength, and its fitted centre and width
+    are converted back with the same wavelength (``geometry.peak_in_axis``), which is what makes Cu and Mo scans comparable. A scan
+    without a wavelength is treated as Cu Kα1 for the windows and has no Q / d value. ``legacy_2theta``: the windows were saved in
+    degrees 2θ (a panel made before this), the same for every scan."""
     from dataclasses import replace
 
     from kabal.core.xrd.geometry import peak_in_axis
-    from kabal.core.xrd.windows import WindowMetrics, window_area, window_metrics
+    from kabal.core.xrd.windows import PeakWindow, WindowMetrics, window_area, window_metrics
 
     def _do() -> FigureOut:
         if not windows:
@@ -1346,19 +1365,31 @@ def figure_window_track(
             xs, x_title = got
         refs: list[float | None] = [None] * len(series)
         use_ref = bool(ref_window) and relative_to_ref
+
+        def own(scan: Any, w: PeakWindow) -> PeakWindow | None:
+            """The window ``w`` (Q) in degrees 2θ for this scan's radiation."""
+            if legacy_2theta:
+                return w
+            got = window_for_scan(scan, (w.lo, w.hi))
+            return PeakWindow(w.name, got[0], got[1]) if got else None
+
         if use_ref:
-            lo, hi = float(ref_window[0]), float(ref_window[1])
             for i, p in enumerate(series):
-                a = window_area(p.pattern.two_theta, p.pattern.final, lo, hi).area
+                rw = own(p.scan, PeakWindow("reference", float(ref_window[0]), float(ref_window[1])))  # type: ignore[index]
+                a = window_area(p.pattern.two_theta, p.pattern.final, rw.lo, rw.hi).area if rw else float("nan")
                 refs[i] = a if (np.isfinite(a) and a > 0) else None
                 if refs[i] is None:
-                    notes.append(f"{p.scan.name}: no reference peak in {lo:g}–{hi:g}°: its areas are not drawn")
+                    notes.append(f"{p.scan.name}: no reference peak in the reference window: its areas are not drawn")
         out_series = []
         no_wl: list[str] = []
         for w in windows:
             mets = []
             for i, p in enumerate(series):
-                m = window_metrics(p.pattern.two_theta, p.pattern.final, w, p.pattern.raw)
+                ow = own(p.scan, w)
+                if ow is None:
+                    m = WindowMetrics(float("nan"), None, None, None, None, None, "the window does not exist for this radiation")
+                else:
+                    m = window_metrics(p.pattern.two_theta, p.pattern.final, ow, p.pattern.raw)
                 if m.note:
                     notes.append(f"{w.name}, {p.scan.name}: {m.note}")
                 if use_ref:
@@ -1373,6 +1404,8 @@ def figure_window_track(
                         c = (float("nan"), None, float("nan"), None)
                         if p.scan.name not in no_wl:
                             no_wl.append(p.scan.name)
+                    elif m.centre is None or m.fwhm is None:
+                        c = (float("nan"), None, float("nan"), None)  # the fit failed (the note says why)
                     else:
                         c = peak_in_axis(float(m.centre), m.centre_err, float(m.fwhm), m.fwhm_err, axis, float(wl.ka1))  # type: ignore[arg-type]
                     m = WindowMetrics(m.area, m.area_err, c[0], c[1], c[2], c[3], m.note)
@@ -1380,13 +1413,11 @@ def figure_window_track(
             out_series.append((w.name, mets))
         area_title = "Area ÷ reference peak area" if use_ref else "Area (deg × intensity)"
         if use_ref:
-            notes.append(f"Areas relative to the reference peak ({float(ref_window[0]):g}–{float(ref_window[1]):g}° 2θ); 1σ of the "
-                         "window's counts only.")  # fmt: skip
+            notes.append("Areas relative to the reference peak; 1σ of the window's counts only.")
         notes.append("Area: integral above a straight line through the window ends; centre and FWHM: pseudo-Voigt fit; ±1σ.")
         if axis != "2theta":
             notes.append(
-                f"Centre and FWHM are shown as {'Q (Å⁻¹)' if axis == 'Q' else 'd (Å)'}, converted with each scan's own wavelength; the "
-                "windows are still typed in degrees 2θ."
+                f"Centre and FWHM are shown as {'Q (Å⁻¹)' if axis == 'Q' else 'd (Å)'}, converted with each scan's own wavelength."
                 + (" d is not linear in 2θ: a width is exact at the centre only." if axis == "d" else "")
             )
             if no_wl:
@@ -1615,6 +1646,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             spec.analysis.get("raw_scans"),
             d.get("normalise", "scan"),
             norm_window=d.get("norm_window"),
+            norm_window_q=d.get("norm_window_q"),
         )
     if spec.kind == "xrd_pattern":
         if spec.analysis.get("data") == "raw":
@@ -1691,21 +1723,23 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
 
         a = spec.analysis
         try:
-            wins = parse_windows("\n".join(a.get("windows") or []))
+            wins = parse_windows("\n".join(a.get("windows_q") or a.get("windows") or []))
+            legacy_2theta = not (a.get("windows_q") or a.get("ref_window_q"))  # a panel saved before 2026-11-18: windows (and reference) in degrees 2θ
         except ValueError as exc:
-            wins = []
+            wins, legacy_2theta = [], False
             result.notes.append(str(exc))
         out = figure_window_track(
-            svc, present, prm, wins, a.get("ref_window"), bool(a.get("relative_to_ref", True)), d["x_mode"], d["show_grid"], d.get("axis", "2theta")
+            svc, present, prm, wins, a.get("ref_window_q") or a.get("ref_window"), bool(a.get("relative_to_ref", True)), d["x_mode"],
+            d["show_grid"], d.get("axis", "2theta"), legacy_2theta=legacy_2theta,
         )
     else:
         t = spec.analysis["tracking"]
         out = figure_peak_track(
             svc, present, prm, t["center"], t["window_deg"], t["gate_deg"], t["max_gap"], d["x_mode"], d["show_grid"]
         )
-    if d.get("normalise") == "ref_area" and d.get("norm_window"):  # the reference window drawn on the panel too
+    if d.get("normalise") == "ref_area" and (d.get("norm_window") or d.get("norm_window_q")):  # the reference window drawn on the panel too
         from kabal.ui.xrd_reference_peak import decorate
 
-        decorate(out.figure, d.get("norm_window"), d.get("axis", "2theta"))
+        decorate(out.figure, d.get("norm_window") or window_for_scan(svc.store.get_scan(present[0]), d.get("norm_window_q")), d.get("axis", "2theta"))
     result.figure = out.figure
     result.notes += out.notes

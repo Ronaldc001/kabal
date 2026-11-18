@@ -1,8 +1,9 @@
 """The XRD "Normalise patterns to" explanations and the "Reference peak (area)" normalisation (2026-11-17), shared by Compare, the
 Experiment card and the dashboard panels.
 
-The reference window is a **project setting** (``XrdStore.reference_window``): chosen once in Compare ▸ Display, used by the
-Experiment card, the heatmap ("Reference peak (area)" row normalisation) and peak-window tracking; a ☆ panel stores its own copy.
+The reference window is a **project setting** (``XrdStore.reference_window_q``, stored in Q in Å⁻¹ since 2026-11-18 so that it means
+the same reflection for every radiation; each scan converts it with its own wavelength): chosen once in Compare ▸ Reference peak, used
+by the Experiment card, the heatmap ("Reference peak (area)" row normalisation) and peak-window tracking; a ☆ panel stores its own copy.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import logging
 from typing import Any
 
 from kabal.core.xrd.processing import ProcessingParams
-from kabal.core.xrd.windows import PeakWindow, reference_warnings, window_metrics
+from kabal.core.xrd.windows import PeakWindow, WindowMetrics, reference_warnings, window_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +29,14 @@ NORM_TIP = (
 )
 
 
-def ref_window_label(window: tuple[float, float] | None) -> str:
-    return f"{window[0]:g}–{window[1]:g}° 2θ" if window else "not set"
+def ref_window_label(window: tuple[float, float] | None, axis: str = "2theta") -> str:
+    unit = {"2theta": "° 2θ", "Q": " Å⁻¹", "d": " Å"}.get(axis, "")
+    return f"{window[0]:g}–{window[1]:g}{unit}" if window else "not set"
 
 
 def decorate(fig: Any, window: tuple[float, float] | list[float] | None, axis: str = "2theta") -> None:
-    """Shade the reference window on a pattern figure (2θ axis only; on d / Q the window is named in a note instead)."""
-    if fig is None or not window or axis != "2theta":
+    """Shade the reference window on a pattern figure; ``window`` is given in the units of the figure's x ``axis``."""
+    if fig is None or not window:
         return
     try:
         fig.add_vrect(
@@ -47,8 +49,12 @@ def decorate(fig: Any, window: tuple[float, float] | list[float] | None, axis: s
 
 def checks(svc: Any, scan_ids: list[str], sel: dict[str, ProcessingParams] | ProcessingParams, window: tuple[float, float]) -> list[str]:
     """The reference-peak warnings of the scans shown (missing, shifted, broadened), measured on each processed pattern before its
-    normalisation, with the counting noise of its raw counts."""
+    normalisation, with the counting noise of its raw counts. ``window`` is in Q (Å⁻¹): each scan measures it in its own 2θ, and the
+    centres and widths are compared in Q so that scans with different radiation are comparable."""
     from dataclasses import replace
+
+    from kabal.core.xrd.geometry import DEFAULT_WAVELENGTH_A, peak_in_axis
+    from kabal.ui.xrd_render import window_for_scan
 
     if not scan_ids or not window:
         return []
@@ -65,8 +71,17 @@ def checks(svc: Any, scan_ids: list[str], sel: dict[str, ProcessingParams] | Pro
     names, metrics = [], []
     for p in series:
         names.append(p.scan.name)
-        metrics.append(window_metrics(p.pattern.two_theta, p.pattern.final, w, p.pattern.raw))
-    return reference_warnings(names, metrics, w)
+        own = window_for_scan(p.scan, window)
+        if own is None:
+            metrics.append(WindowMetrics(float("nan"), None, None, None, None, None, "no such window for this radiation"))
+            continue
+        m = window_metrics(p.pattern.two_theta, p.pattern.final, PeakWindow("reference", own[0], own[1]), p.pattern.raw)
+        if m.centre is not None and m.fwhm is not None:
+            lam = float(p.scan.wavelength.ka1) if (p.scan.has_wavelength and p.scan.wavelength.ka1) else DEFAULT_WAVELENGTH_A
+            c, ce, f, fe = peak_in_axis(m.centre, m.centre_err, m.fwhm, m.fwhm_err, "Q", lam)
+            m = WindowMetrics(m.area, m.area_err, c, ce, f, fe, m.note)
+        metrics.append(m)
+    return reference_warnings(names, metrics, w, unit=" Å⁻¹")
 
 
 __all__ = ["NORM_TIP", "checks", "decorate", "ref_window_label"]

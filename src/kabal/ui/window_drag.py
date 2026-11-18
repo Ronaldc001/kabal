@@ -43,9 +43,9 @@ def make_draggable(fig: Any) -> bool:
     return True
 
 
-def dragged_range(selected: Any) -> tuple[float, float] | None:
+def dragged_range(selected: Any, min_width: float = MIN_WIDTH) -> tuple[float, float] | None:
     """``(low, high)`` of a box selection reported by the pane (``None`` for nothing, a malformed event or a window narrower than
-    :data:`MIN_WIDTH`)."""
+    ``min_width``, :data:`MIN_WIDTH` by default; Q and d windows are narrower numbers than degrees)."""
     rng = ((selected or {}).get("range") or {}).get("x") if isinstance(selected, dict) else None
     if not rng or len(rng) != 2:
         return None
@@ -53,7 +53,7 @@ def dragged_range(selected: Any) -> tuple[float, float] | None:
         lo, hi = sorted(float(v) for v in rng)
     except (TypeError, ValueError):
         return None
-    return (lo, hi) if hi - lo >= MIN_WIDTH else None
+    return (lo, hi) if hi - lo >= min_width else None
 
 
 __all__ = ["HELPER_META", "MIN_WIDTH", "dragged_range", "make_draggable"]

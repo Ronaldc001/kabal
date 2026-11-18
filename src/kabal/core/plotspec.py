@@ -253,7 +253,8 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
     "ref_two_theta": _f("float", None, lo=0.0, hi=180.0, nullable=True),
     "range": _f("pair", None, nullable=True),
     # 2026-11-17: the reference-peak window, the colour clip percentile, intensity or difference to a reference scan
-    "ref_window": _f("pair", None, nullable=True),
+    "ref_window": _f("pair", None, nullable=True),  # degrees 2θ: panels saved before 2026-11-18
+    "ref_window_q": _f("pair", None, nullable=True),  # Å⁻¹: the project setting, converted per scan (2026-11-18)
     "clip_pct": _f("float", 99.0, lo=50.0, hi=100.0),
     "mode": _f("enum", "intensity", choices=XRD_HEATMAP_MODES),
     "ref_scan_id": _f("str", None, nullable=True),
@@ -290,7 +291,8 @@ _XRD_SCANS = {
 _XRD_VIEW = {
     "axis": _f("enum", "2theta", choices=XRD_AXES),
     "window": _f("pair", None, nullable=True),  # [low, high] in degrees 2θ; null = the full range
-    "norm_window": _f("pair", None, nullable=True),  # the reference-peak window of "Reference peak (area)" (2026-11-17)
+    "norm_window": _f("pair", None, nullable=True),  # the reference-peak window of "Reference peak (area)" (2026-11-17), degrees 2θ
+    "norm_window_q": _f("pair", None, nullable=True),  # the same window in Q (Å⁻¹), converted per scan (2026-11-18)
     "log_y": _f("bool", False),
 }
 
@@ -380,6 +382,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     # 2026-11-17: named 2θ windows ("name: from–to" per line), the reference-peak window and whether areas are relative to it
     "xrd_window_track": {
         **_XRD_PROC, **_XRD_SCANS, "windows": _f("strlist", []), "ref_window": _f("pair", None, nullable=True),
+        "windows_q": _f("strlist", []), "ref_window_q": _f("pair", None, nullable=True),  # 2026-11-18: in Q (Å⁻¹); the two above are legacy 2θ
         "relative_to_ref": _f("bool", True),
     },
     "xrd_diff": {**_XRD_PROC, **_XRD_SCANS, "diff": _f("group", fields=XRD_DIFF_FIELDS)},

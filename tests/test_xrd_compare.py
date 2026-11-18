@@ -680,12 +680,16 @@ def test_reference_window_heatmap_options_and_peak_windows_in_the_controls(app: 
     x.hm_norm.value = "ref_area"
     assert x._sec_ref.visible  # the window card shows when it is needed
     x.ref_lo.value, x.ref_hi.value = 28.0, 29.2
-    assert XrdStore(app.catalog).reference_window() == (28.0, 29.2)
+    from kabal.core.xrd.geometry import window_to_q
+
+    lam = x._window_unit()[1]
+    want_q = window_to_q(28.0, 29.2, "2theta", lam)  # the project keeps the window in Q, whatever the radiation
+    assert XrdStore(app.catalog).reference_window_q() == pytest.approx(want_q, abs=1e-5)
     x.hm_column.value = True
     x.hm_noise_k.value = 4.0
     spec = x.to_spec(with_provenance=False)
     h = spec.analysis["heatmap"]
-    assert h["ref_window"] == [28.0, 29.2] and h["column_norm"] is True and h["noise_k"] == 4.0 and h["mode"] == "intensity"
+    assert h["ref_window_q"] == pytest.approx(list(want_q), abs=1e-5) and h["column_norm"] is True and h["noise_k"] == 4.0 and h["mode"] == "intensity"
     parsed = ps.parse(ps.to_dict(spec))
     assert parsed.ok, parsed.issues
     out = x.figure()
@@ -695,11 +699,15 @@ def test_reference_window_heatmap_options_and_peak_windows_in_the_controls(app: 
     # peak windows are validated and saved with the project
     cv._one_plot_selector.value = "XRD peak windows"
     x.win_text.value = "Main: 28.0-29.2\nOther: 47-48"
-    assert XrdStore(app.catalog).peak_windows_text() == "Main: 28–29.2\nOther: 47–48"
+    from kabal.core.xrd.windows import parse_windows, windows_from_q, windows_text
+
+    stored = parse_windows(XrdStore(app.catalog).peak_windows_q_text())  # kept in Q, shown back in 2θ
+    assert windows_text(windows_from_q(stored, "2theta", lam)) == "Main: 28–29.2\nOther: 47–48"
     out = x.figure()
     assert out.figure.data and not any("Line" in n for n in out.notes)
     spec = x.to_spec(with_provenance=False)
-    assert spec.kind == "xrd_window_track" and spec.analysis["windows"] == ["Main: 28–29.2", "Other: 47–48"]
+    assert spec.kind == "xrd_window_track" and len(spec.analysis["windows_q"]) == 2 and spec.analysis["windows"] == []
+    assert windows_text(windows_from_q(parse_windows("\n".join(spec.analysis["windows_q"])), "2theta", lam)) == "Main: 28–29.2\nOther: 47–48"
     x.win_text.value = "garbage"
     assert any("Line 1" in n for n in x.figure().notes)  # never silently dropped
 
@@ -723,13 +731,14 @@ def test_a_window_dragged_on_the_pattern_sets_the_reference_peak(app: KabalApp) 
     cv._one_plot_pane.object = out.figure
     x._watch_pane()
     cv._one_plot_pane.selected_data = {"range": {"x": [29.234, 28.0]}}
-    assert x.reference_window() == (28.0, 29.23)
-    assert XrdStore(app.catalog).reference_window() == (28.0, 29.23)
+    assert (x.ref_lo.value, x.ref_hi.value) == pytest.approx((28.0, 29.234), abs=1e-3)
+    stored_q = XrdStore(app.catalog).reference_window_q()
+    assert stored_q is not None and stored_q == pytest.approx(x.reference_window_q(), abs=1e-5)
     cv._one_plot_pane.selected_data = {"range": {"x": [30.0, 30.01]}}  # too narrow: ignored
-    assert x.reference_window() == (28.0, 29.23)
+    assert x.reference_window_q() == pytest.approx(stored_q, abs=1e-5)
     x.norm.value = "max"  # without the reference normalisation a drag does nothing
     cv._one_plot_pane.selected_data = {"range": {"x": [40.0, 41.0]}}
-    assert x.reference_window() == (28.0, 29.23)
+    assert x.reference_window_q() == pytest.approx(stored_q, abs=1e-5)
     assert x.figure().figure.layout.dragmode != "select"
 
 
@@ -796,7 +805,7 @@ def test_the_heatmap_and_peak_windows_x_axis_can_be_q_or_d_with_each_scans_own_w
     assert spec.display["axis"] == "d"
     parsed = ps.parse(ps.to_dict(spec))
     assert parsed.ok, parsed.issues
-    # peak windows: centre and FWHM in the chosen unit (the windows stay in 2θ)
+    # peak windows: the windows, centre and FWHM in the chosen unit
     cv._one_plot_selector.value = "XRD peak windows"
     x.win_text.value = "Main: 27.5-29.5"
     assert x.figure().figure.layout.yaxis2.title.text == "Centre (° 2θ)"
@@ -805,3 +814,28 @@ def test_the_heatmap_and_peak_windows_x_axis_can_be_q_or_d_with_each_scans_own_w
     assert qf.figure.layout.yaxis2.title.text == "Centre (Å⁻¹ (Q))" and qf.figure.layout.yaxis3.title.text == "FWHM (Å⁻¹ (Q))"
     assert qf.figure.data and any("converted with each scan's own wavelength" in n for n in qf.notes)
     assert x.to_spec(with_provenance=False).display["axis"] == "Q"
+
+
+def test_switching_the_window_axis_shows_the_same_windows_in_another_unit(app: KabalApp) -> None:
+    """2026-11-18: the reference and peak windows are typed in 2θ, Q or d; the project keeps them in Q, so switching loses nothing."""
+    from kabal.core.xrd.geometry import two_theta_to_q
+    from kabal.core.xrd.windows import parse_windows
+
+    cv = _to_compare(app, ["EXP-0001"])
+    x = cv._xrd
+    cv._one_plot_selector.value = "XRD peak windows"
+    lam = x._window_unit()[1]
+    x.ref_lo.value, x.ref_hi.value = 28.0, 29.2
+    x.win_text.value = "Main: 28.0-29.2"
+    before = XrdStore(app.catalog).reference_window_q()
+    x.ref_axis.value = "Q"  # the selector in the Reference peak card drives the one in Peak windows too
+    assert x.wt_axis.value == "Q" and x.ref_lo.name == "Reference peak from (Å⁻¹)"
+    assert x.ref_lo.value == pytest.approx(float(two_theta_to_q(28.0, lam)), abs=1e-3)
+    w = parse_windows(x.win_text.value)[0]
+    assert w.lo == pytest.approx(float(two_theta_to_q(28.0, lam)), abs=1e-3) and w.hi == pytest.approx(float(two_theta_to_q(29.2, lam)), abs=1e-3)
+    assert XrdStore(app.catalog).reference_window_q() == pytest.approx(before, abs=1e-6)
+    x.wt_axis.value = "d"
+    assert x.ref_axis.value == "d" and x.ref_lo.value < x.ref_hi.value and 3.0 < x.ref_lo.value < 3.2
+    x.wt_axis.value = "2theta"
+    assert (x.ref_lo.value, x.ref_hi.value) == pytest.approx((28.0, 29.2), abs=1e-3)
+    assert XrdStore(app.catalog).reference_window_q() == pytest.approx(before, abs=1e-6)

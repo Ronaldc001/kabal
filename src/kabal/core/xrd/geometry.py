@@ -89,6 +89,38 @@ def comparison_plan(wavelengths: list[Wavelength | None]) -> tuple[str, list[int
     return "d", known, notes
 
 
+#: The wavelength used to convert a typed or stored window when no scan offers one (Cu Kα1); the UI says so when it is used.
+DEFAULT_WAVELENGTH_A = 1.5406
+
+
+def window_to_q(lo: float, hi: float, axis: str, wavelength_A: float) -> tuple[float, float]:
+    """A window typed on ``axis`` (2θ in degrees, Q in Å⁻¹ or d in Å) as ``(from, to)`` in Q, the wavelength-independent form that
+    the project stores. ``ValueError`` when an end lies outside what the wavelength can reach (2θ ≥ 180°, d < λ / 2)."""
+    if axis == "Q":
+        a, b = float(lo), float(hi)
+    elif axis == "d":
+        a, b = (float(v) for v in d_to_q(np.array([lo, hi], dtype=float)))
+    else:
+        a, b = (float(v) for v in two_theta_to_q(np.array([lo, hi], dtype=float), wavelength_A))
+    if not (np.isfinite(a) and np.isfinite(b)):
+        raise ValueError("The window cannot be converted to Q.")
+    return (min(a, b), max(a, b))
+
+
+def window_from_q(q_lo: float, q_hi: float, axis: str, wavelength_A: float) -> tuple[float, float] | None:
+    """A stored Q window on ``axis`` for one wavelength (``None`` when it does not exist there, e.g. beyond 180° 2θ)."""
+    if axis == "Q":
+        a, b = float(q_lo), float(q_hi)
+    elif axis == "d":
+        with np.errstate(divide="ignore", invalid="ignore"):
+            a, b = (float(v) for v in 2.0 * np.pi / np.array([q_lo, q_hi], dtype=float))
+    else:
+        a, b = (float(v) for v in q_to_two_theta(np.array([q_lo, q_hi], dtype=float), wavelength_A))
+    if not (np.isfinite(a) and np.isfinite(b)) or a == b:
+        return None
+    return (min(a, b), max(a, b))
+
+
 def peak_in_axis(
     centre_tt: float, centre_err: float | None, fwhm_tt: float, fwhm_err: float | None, axis: str, wavelength_A: float,
 ) -> tuple[float, float | None, float, float | None]:

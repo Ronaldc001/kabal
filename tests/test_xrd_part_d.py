@@ -218,7 +218,9 @@ def test_ref_area_normalisation_in_compare_figures_and_spec(tmp_path) -> None:
     # the standard is equal in every pattern after dividing by its area (the gain cancels), so its peak height is equal
     heights = [max(np.asarray(t.y)[(np.asarray(t.x) > 29.5) & (np.asarray(t.x) < 30.5)]) for t in out.figure.data if t.x is not None and len(t.x) > 100]
     assert len(heights) == 3 and max(heights) == pytest.approx(min(heights), rel=0.1)  # Poisson noise
-    assert rp.checks(svc, ids, sel, (29.0, 31.0)) == []
+    from kabal.core.xrd.geometry import window_to_q
+
+    assert rp.checks(svc, ids, sel, window_to_q(29.0, 31.0, "2theta", svc.store.require_scan(ids[0]).wavelength.ka1)) == []  # the window is in Q
     spec = xr.make_spec(svc, "xrd_cascade", ids, ProcessingParams(), {"normalise": "ref_area", "norm_window": [29.0, 31.0]},
                         {"scan_processing": {i: xr.processing_to_dict(p) for i, p in sel.items()}})  # fmt: skip
     parsed = ps.parse(ps.to_dict(spec))
@@ -245,7 +247,7 @@ def test_window_tracking_figure_area_ratio_follows_the_growing_phase(tmp_path) -
 
     _db, _cat, svc, ids = _project(tmp_path)
     wins = parse_windows("LPSCl: 29.0-31.0\nV2S3: 15.0-17.0")
-    out = xr.figure_window_track(svc, ids, ProcessingParams(), wins, (29.0, 31.0), True, "potential", False)
+    out = xr.figure_window_track(svc, ids, ProcessingParams(), wins, (29.0, 31.0), True, "potential", False, legacy_2theta=True)
     assert out.figure.data, out.notes
     v2s3_area = next(t for t in out.figure.data if t.name == "V2S3")
     ys = np.asarray(v2s3_area.y, dtype=float)
@@ -255,7 +257,7 @@ def test_window_tracking_figure_area_ratio_follows_the_growing_phase(tmp_path) -
     assert xs.tolist() == [2.8, 2.2, 1.8]
     assert out.figure.layout.yaxis.title.text.startswith("Area ÷ reference")
     # without the reference the raw areas show the gain
-    raw = xr.figure_window_track(svc, ids, ProcessingParams(), wins, None, True, "potential", False)
+    raw = xr.figure_window_track(svc, ids, ProcessingParams(), wins, None, True, "potential", False, legacy_2theta=True)
     assert raw.figure.layout.yaxis.title.text.startswith("Area (deg")
     # a window text that cannot be read is reported, not silently skipped
     empty = xr.figure_window_track(svc, ids, ProcessingParams(), [], None, True, "potential", False)
@@ -327,7 +329,7 @@ def test_window_tracking_on_the_local_v2s3_files(tmp_path) -> None:
 
     c1, c3 = strongest(scans[0]), strongest(scans[2])
     wins = parse_windows(f"First strongest: {c1 - 0.6:.2f}-{c1 + 0.6:.2f}\nLast strongest: {c3 - 0.6:.2f}-{c3 + 0.6:.2f}")
-    out = xr.figure_window_track(svc, ids, ProcessingParams(baseline="snip"), wins, (wins[0].lo, wins[0].hi), True, "potential", False)
+    out = xr.figure_window_track(svc, ids, ProcessingParams(baseline="snip"), wins, (wins[0].lo, wins[0].hi), True, "potential", False, legacy_2theta=True)
     assert out.figure.data, out.notes
     print("\nwindows:", windows_text(wins))
     for p in scans:

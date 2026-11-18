@@ -39,7 +39,7 @@ class PeakWindow:
         return self.hi - self.lo
 
     def to_text(self) -> str:
-        return f"{self.name}: {self.lo:g}–{self.hi:g}"
+        return f"{self.name}: {self.lo:.7g}–{self.hi:.7g}"
 
 
 def parse_windows(text: str) -> list[PeakWindow]:
@@ -51,7 +51,7 @@ def parse_windows(text: str) -> list[PeakWindow]:
             continue
         m = _LINE.match(raw)
         if m is None:
-            raise ValueError(f"Line {k} ('{raw.strip()}'): write 'name: from–to' in degrees 2θ, e.g. 'LPSCl (220): 29.5–30.5'.")
+            raise ValueError(f"Line {k} ('{raw.strip()}'): write 'name: from–to' in the unit of the chosen axis, e.g. 'LPSCl (220): 29.5–30.5' (° 2θ).")
         lo, hi = (float(m.group(g).replace(",", ".")) for g in ("lo", "hi"))
         lo, hi = min(lo, hi), max(lo, hi)
         if not hi - lo > 0:
@@ -65,6 +65,32 @@ def parse_windows(text: str) -> list[PeakWindow]:
 
 def windows_text(windows: list[PeakWindow]) -> str:
     return "\n".join(w.to_text() for w in windows)
+
+
+def windows_to_q(windows: list[PeakWindow], axis: str, wavelength_A: float) -> list[PeakWindow]:
+    """Windows typed on ``axis`` as windows in Q (Å⁻¹), the form the project stores (independent of the radiation)."""
+    from kabal.core.xrd.geometry import window_to_q
+
+    out = []
+    for w in windows:
+        try:
+            lo, hi = window_to_q(w.lo, w.hi, axis, wavelength_A)
+        except ValueError as exc:
+            raise ValueError(f"{w.name}: {exc}") from exc
+        out.append(PeakWindow(w.name, round(lo, 7), round(hi, 7)))
+    return out
+
+
+def windows_from_q(windows: list[PeakWindow], axis: str, wavelength_A: float) -> list[PeakWindow]:
+    """Windows stored in Q as windows on ``axis`` for one wavelength; a window that does not exist there is left out."""
+    from kabal.core.xrd.geometry import window_from_q
+
+    out = []
+    for w in windows:
+        got = window_from_q(w.lo, w.hi, axis, wavelength_A)
+        if got is not None:
+            out.append(PeakWindow(w.name, round(got[0], 4), round(got[1], 4)))
+    return out
 
 
 @dataclass(frozen=True)
@@ -146,15 +172,16 @@ def window_metrics(
     return WindowMetrics(a.area, a.sigma, centre, centre_err, fwhm, fwhm_err, note)
 
 
-def reference_warnings(names: list[str], metrics: list[WindowMetrics], window: PeakWindow) -> list[str]:
-    """The checks of the reference peak across the patterns of a comparison (see the module doc)."""
+def reference_warnings(names: list[str], metrics: list[WindowMetrics], window: PeakWindow, unit: str = "°") -> list[str]:
+    """The checks of the reference peak across the patterns of a comparison (see the module doc). ``window``, the centres and the
+    widths are all in one unit, named ``unit`` in the messages (degrees 2θ by default, Å⁻¹ when they were converted to Q)."""
     out: list[str] = []
     present: list[bool] = []
     for name, m in zip(names, metrics, strict=True):
         missing = not (math.isfinite(m.area) and m.area > 0) or (m.area_err is not None and m.area < MISSING_SIGMAS * m.area_err)
         present.append(not missing)
         if missing:
-            out.append(f"{name}: the reference peak ({window.lo:g}–{window.hi:g}°) is missing or below {MISSING_SIGMAS:g}σ")
+            out.append(f"{name}: the reference peak ({window.lo:g}–{window.hi:g}{unit}) is missing or below {MISSING_SIGMAS:g}σ")
     # a pattern without the peak has a meaningless fit: it is not judged for shift or width
     centres = [m.centre for m, ok in zip(metrics, present, strict=True) if ok and m.centre is not None]
     widths = [m.fwhm for m, ok in zip(metrics, present, strict=True) if ok and m.fwhm is not None]
@@ -162,12 +189,12 @@ def reference_warnings(names: list[str], metrics: list[WindowMetrics], window: P
         med = float(np.median(centres))
         for name, m, ok in zip(names, metrics, present, strict=True):
             if ok and m.centre is not None and abs(m.centre - med) > SHIFT_FRACTION * window.width:
-                out.append(f"{name}: the reference peak is shifted ({m.centre:.3f}° vs median {med:.3f}°)")
+                out.append(f"{name}: the reference peak is shifted ({m.centre:.4g}{unit} vs median {med:.4g}{unit})")
     if len(widths) >= 2:
         medw = float(np.median(widths))
         for name, m, ok in zip(names, metrics, present, strict=True):
             if ok and m.fwhm is not None and medw > 0 and m.fwhm > BROADEN_FACTOR * medw:
-                out.append(f"{name}: the reference peak is broadened (FWHM {m.fwhm:.3f}° vs median {medw:.3f}°)")
+                out.append(f"{name}: the reference peak is broadened (FWHM {m.fwhm:.4g}{unit} vs median {medw:.4g}{unit})")
     return out
 
 
@@ -183,5 +210,7 @@ __all__ = [
     "reference_warnings",
     "window_area",
     "window_metrics",
+    "windows_from_q",
     "windows_text",
+    "windows_to_q",
 ]
