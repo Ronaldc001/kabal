@@ -2154,7 +2154,7 @@ class ExperimentView:
         self._rate_formation_undo.visible = bool(confirmed or rejected)
         self._syncing_rate_controls = True
         try:
-            typed = format_cycle_list(settings.excluded_cycles)
+            typed = format_cycle_list(settings.shown_excluded())
             if self._rate_exclude_input.value != typed and not self._rate_exclude_msg.object:
                 self._rate_exclude_input.value = typed
             if self._rate_exclude_first.value != settings.exclude_first_per_step:
@@ -2197,7 +2197,11 @@ class ExperimentView:
             self._rate_exclude_msg.object = html.escape(str(exc))
             return
         self._rate_exclude_msg.object = ""
-        settings = replace(self._read_rate_settings(), excluded_cycles=cycles, exclude_first_per_step=bool(self._rate_exclude_first.value))
+        current = self._read_rate_settings()
+        # typed in the shown numbering, stored in the file's; cycles hidden by the renumbering stay excluded
+        hidden = tuple(c for c in current.excluded_cycles if c > 0 and c - current.shift < 1)
+        stored = tuple(sorted({*hidden, *(current.file_cycle(c) for c in cycles)}))
+        settings = replace(current, excluded_cycles=stored, exclude_first_per_step=bool(self._rate_exclude_first.value))
         self._save_rate_settings(settings)
 
     def _on_rate_retention(self, event: Any) -> None:

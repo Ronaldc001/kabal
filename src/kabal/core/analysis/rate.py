@@ -830,6 +830,29 @@ class RateSettings:
     def is_default(self) -> bool:
         return self == RateSettings()
 
+    # Cycle numbers stored here (``excluded_cycles``, ``retention_ref_cycle``) are the FILE's numbers, so they keep pointing at the
+    # same physical cycle when "Treat cycle N as cycle 1" changes (2026-11-18). These convert to / from the numbering the plots show.
+    @property
+    def shift(self) -> int:
+        """``first_cycle - 1``: how far the shown numbers lie below the file's."""
+        return max(int(self.first_cycle) - 1, 0)
+
+    def shown_excluded(self) -> tuple[int, ...]:
+        """The excluded cycles in the shown numbering (cycles hidden by the renumbering drop out; cycle 0 stays)."""
+        k = self.shift
+        return tuple(c - k if c > 0 else c for c in self.excluded_cycles if c <= 0 or c - k >= 1)
+
+    def shown_reference(self) -> int | None:
+        """The stored retention reference in the shown numbering (``None`` when it is hidden by the renumbering)."""
+        ref = self.retention_ref_cycle
+        if ref is None or ref - self.shift < 1:
+            return None
+        return int(ref) - self.shift
+
+    def file_cycle(self, shown: int) -> int:
+        """The file's number of a cycle as shown."""
+        return int(shown) + self.shift if shown > 0 else int(shown)
+
     def to_json(self) -> str:
         import json
 
@@ -936,7 +959,7 @@ def excluded_summary_cycles(steps: Sequence[RateStep], settings: RateSettings | 
     """The cycles left out of the per-step means: the typed ones plus, when asked, the first cycle of every step."""
     if not settings:
         return set()
-    out = set(settings.excluded_cycles)
+    out = set(settings.shown_excluded())  # stored in file numbers; the steps count the shown ones
     if settings.exclude_first_per_step:
         out.update(s.start_cycle for s in steps)
     return out

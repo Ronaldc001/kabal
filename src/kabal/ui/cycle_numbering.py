@@ -47,7 +47,8 @@ def stored_first_cycle(catalog: Any, exp_id: str) -> tuple[int, bool]:
 
 
 def store_first_cycle(catalog: Any, exp_id: str, cycle: int, confirmed: bool) -> None:
-    """Store ``cycle`` (1 clears it) with the experiment; the retention reference stays what the user chose (it counts renumbered cycles)."""
+    """Store ``cycle`` (1 clears it) with the experiment; the retention reference and the excluded cycles are stored as the file's cycle numbers, so they keep pointing at the same
+    physical cycle (``RateSettings.shown_reference`` / ``shown_excluded`` give the renumbered view)."""
     rs = catalog.rate_settings(exp_id)
     n = max(int(cycle or 1), 1)
     catalog.set_rate_settings(exp_id, replace(rs, first_cycle=n, first_cycle_confirmed=bool(n > 1 and confirmed)))

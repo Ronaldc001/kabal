@@ -66,17 +66,18 @@ def stored_reference(catalog: Any, exp_id: str) -> tuple[int | None, bool]:
     except Exception:
         logger.exception("Could not read the reference cycle of %s", exp_id)
         return None, False
-    return rs.retention_ref_cycle, bool(rs.retention_ref_confirmed)
+    shown = rs.shown_reference()  # stored in file numbers, shown renumbered
+    return shown, bool(rs.retention_ref_confirmed) and shown is not None
 
 
 def set_stored_reference(catalog: Any, exp_id: str, cycle: int | None, confirmed: bool) -> None:
-    """Store an experiment's reference cycle (``None`` clears it: the suggestion applies again)."""
+    """Store an experiment's reference cycle given in the shown numbering (``None`` clears it: the suggestion applies again).
+    It is stored as the file's cycle number."""
     from dataclasses import replace
 
     rs = catalog.rate_settings(exp_id)
-    catalog.set_rate_settings(
-        exp_id, replace(rs, retention_ref_cycle=int(cycle) if cycle else None, retention_ref_confirmed=bool(cycle) and confirmed)
-    )
+    file_cycle = rs.file_cycle(int(cycle)) if cycle else None
+    catalog.set_rate_settings(exp_id, replace(rs, retention_ref_cycle=file_cycle, retention_ref_confirmed=bool(cycle) and confirmed))
 
 
 def resolve(
