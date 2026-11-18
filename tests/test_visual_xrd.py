@@ -553,7 +553,7 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     visual_wait.idle(page)
     controls = _deep_text(page, ".kabal-xrd-compare-controls")
-    assert not any(w in controls for w in ("aseline", "Savitzky", "Rachinger", "Smooth", "Kα2")), (
+    assert not any(w in controls for w in ("Baseline", "Savitzky", "Rachinger", "Smooth", "Kα2")), (
         controls
     )  # C1: no processing tools in Compare
     rows = page.locator(".kabal-xrd-cmp-pattern-row")

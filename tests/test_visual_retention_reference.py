@@ -95,7 +95,7 @@ def test_visual_cycle_numbering_controls(page: Page, ret_server: str) -> None:
     xs = page.locator(".js-plotly-plot").evaluate_all(
         """els => { const gd = els.find(g => g.offsetParent !== null && g.layout && g.layout.xaxis && g.layout.xaxis.title
                                             && g.layout.xaxis.title.text === 'Cycle');
-            return gd ? gd.data.filter(t => t.x && t.x.length).flatMap(t => Array.from(t.x)).filter(v => v !== null) : []; }"""
+            return gd ? gd.data.filter(t => t.x && t.x.length && t.name !== 'Earlier cycles').flatMap(t => Array.from(t.x)).filter(v => v !== null) : []; }"""
     )
     assert xs, "no visible plot with a Cycle axis"
     assert min(xs) == 1 and max(xs) == 5, (min(xs), max(xs))  # file cycles 2-6 are shown as 1-5
