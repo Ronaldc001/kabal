@@ -34,6 +34,7 @@ from kabal.storage.xrd import XrdStore
 from kabal.ui.busy import get_busy_controller, run_busy
 from kabal.ui.delete_dialog import trash_button
 from kabal.ui.library_actions import LibraryActionBar
+from kabal.ui.tick_all_box import ALL, TickAllBox, state_of
 
 #: the Formulation group / filter entry of experiments without a formulation (own or batch)
 NO_FORMULATION = "No formulation"
@@ -394,6 +395,8 @@ class CatalogSidebar(param.Parameterized):
         self._xps_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._regroup_confirming = False
         self._delete_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        #: the groups drawn by the last rebuild: their ids, their rows box (collapsed or not) and their select-all box
+        self._groups: list[dict[str, Any]] = []
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
         self._batch_states: dict[str, str] = {}  # scan id -> manual | filename | none (amber marker of a scan row)
         self._updating_technique_options = False
@@ -516,12 +519,15 @@ class CatalogSidebar(param.Parameterized):
         )
         self.select_btn.on_click(lambda _e: self.set_select_mode(not self.select_mode))
 
+        # select all / none of the rows shown (Compare ticks in Compare mode, the delete ticks in selection mode)
+        self.tick_all = TickAllBox(lambda state: self._tick_all_clicked(None, state), "kabal-tick-all-library", margin=(0, 0, 0, 4))
         header_row = pn.Row(
             pn.pane.HTML(
                 "<div style='font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6b6e74; "
                 "line-height: 32px;'>Library</div>",
                 margin=0,
             ),
+            self.tick_all.button,
             pn.layout.HSpacer(),
             self.select_btn,
             collapse_btn,
@@ -792,6 +798,104 @@ class CatalogSidebar(param.Parameterized):
         bar = getattr(self, "action_bar", None)
         if bar is not None:
             bar.refresh()
+        self._refresh_tick_boxes()
+
+    # ------------------------------------------------------------------------------- select all / none (2026-11-18)
+
+    def _tick_scope(self) -> str | None:
+        """Which ticks the select-all boxes act on: ``delete`` in selection mode, ``compare`` while the Compare ticks are shown,
+        else ``None`` (the boxes are hidden: Experiment mode outside selection mode)."""
+        if self.is_collapsed:
+            return None
+        if self.select_mode:
+            return "delete"
+        return "compare" if self._compare_ticks_shown() else None
+
+    def _rendered_items(self, scope: str) -> dict[str, list[str]]:
+        """The rows on screen that carry a tick of ``scope``, by kind (selection mode ticks experiments only)."""
+        if scope == "delete":
+            return {"exp": list(self._delete_checkbox_map), "scan": [], "xps": []}
+        return {"exp": list(self._checkbox_map), "scan": list(self._scan_checkbox_map), "xps": list(self._xps_checkbox_map)}
+
+    def _ticked_items(self, scope: str) -> dict[str, set[str]]:
+        if scope == "delete":
+            return {"exp": set(self.delete_selected_ids), "scan": set(), "xps": set()}
+        return {"exp": set(self.compared_experiment_ids), "scan": set(self.compared_scan_ids), "xps": set(self.compared_xps_ids)}
+
+    def _scope_items(self, scope: str, group: dict[str, Any] | None) -> dict[str, list[str]]:
+        """The rows a box acts on: its group's rows, or for the Library box every row that is shown. Rows hidden by the search or
+        the filters are not drawn at all; rows of a collapsed group are not shown, so the Library box leaves them alone."""
+        rendered = self._rendered_items(scope)
+        if group is not None:
+            return {k: [i for i in group[k] if i in rendered[k]] for k in rendered}
+        if not self._groups:  # a flat list
+            return rendered
+        out: dict[str, list[str]] = {"exp": [], "scan": [], "xps": []}
+        for g in self._groups:
+            if g["rows_box"].visible:
+                for k, bucket in out.items():
+                    bucket.extend(i for i in g[k] if i in rendered[k])
+        return out
+
+    def _state_for(self, scope: str, group: dict[str, Any] | None) -> str:
+        items, ticked = self._scope_items(scope, group), self._ticked_items(scope)
+        total = sum(len(v) for v in items.values())
+        return state_of(sum(1 for k, v in items.items() for i in v if i in ticked[k]), total)
+
+    def _refresh_tick_boxes(self) -> None:
+        """Show or hide the select-all boxes and set their state from the ticks."""
+        scope = self._tick_scope()
+        boxes = [(getattr(self, "tick_all", None), None)] + [(g["box"], g) for g in self._groups]
+        for box, group in boxes:
+            if box is None:
+                continue
+            box.visible = scope is not None
+            if scope is not None:
+                box.set_state(self._state_for(scope, group))
+
+    def _tick_all_clicked(self, group: dict[str, Any] | None, state: str) -> None:
+        """Empty or partial: tick every row of the box; ticked: untick them. Done in one step (one refresh of the views)."""
+        scope = self._tick_scope()
+        if scope is None or get_busy_controller().is_busy:
+            return
+        items = self._scope_items(scope, group)
+        want = state != ALL
+        if not any(items.values()):
+            return
+        if scope == "delete":
+            curr = [i for i in self.delete_selected_ids if i not in items["exp"]]
+            self.delete_selected_ids = curr + (list(items["exp"]) if want else [])
+            for eid in items["exp"]:
+                chk = self._delete_checkbox_map.get(eid)
+                if chk is not None and chk.value != want:
+                    chk.value = want  # its watcher finds the list already right
+            self._refresh_selection_bar()
+            self._refresh_tick_boxes()
+            return
+
+        def _apply() -> None:
+            def merged(current: list[str], ids: list[str]) -> list[str]:
+                rest = [i for i in current if i not in ids]
+                return rest + (list(ids) if want else [])
+
+            before = (list(self.compared_experiment_ids), list(self.compared_scan_ids), list(self.compared_xps_ids))
+            self.compared_experiment_ids = merged(before[0], items["exp"])
+            self.compared_scan_ids = merged(before[1], items["scan"])
+            self.compared_xps_ids = merged(before[2], items["xps"])
+            for kind, cmap in (("exp", self._checkbox_map), ("scan", self._scan_checkbox_map), ("xps", self._xps_checkbox_map)):
+                for i in items[kind]:
+                    chk = cmap.get(i)
+                    if chk is not None and chk.value != want:
+                        chk.value = want
+            if self.compared_experiment_ids != before[0]:
+                self._update_selected_dataset_ids()
+            if self.compared_scan_ids != before[1] and self.on_scan_comparison_changed:
+                self.on_scan_comparison_changed(list(self.compared_scan_ids))
+            if self.compared_xps_ids != before[2] and self.on_xps_comparison_changed:
+                self.on_xps_comparison_changed(list(self.compared_xps_ids))
+            self._refresh_action_bar()
+
+        run_busy(_apply, label="Selecting all…" if want else "Clearing the selection…")
 
     def refresh_technique_options(self) -> None:
         """The Technique dropdown offers the techniques the project has (GCPL/MB, PEIS, CV, OCV, XRD ...), not a fixed list. A selected
@@ -1011,6 +1115,7 @@ class CatalogSidebar(param.Parameterized):
             f"<div style='font-size:14px; font-weight:600; color:#1c1d1f; white-space:nowrap; line-height:32px;'>{n} selected</div>"
         )
         self.selection_delete_btn.disabled = n == 0
+        self._refresh_tick_boxes()
 
     def _request_delete_selected(self) -> None:
         if get_busy_controller().is_busy or not self.delete_selected_ids:
@@ -1227,6 +1332,13 @@ class CatalogSidebar(param.Parameterized):
 
     def rebuild_tree(self) -> None:
         """Re-render experiment rows grouped according to user preference."""
+        self._groups = []
+        try:
+            self._rebuild_tree_body()
+        finally:
+            self._refresh_tick_boxes()
+
+    def _rebuild_tree_body(self) -> None:
         self.tree_container.clear()
         self._checkbox_map.clear()
         self._scan_checkbox_map.clear()
@@ -1445,7 +1557,19 @@ class CatalogSidebar(param.Parameterized):
             arrow = "▾" if rows_box.visible else "▸"
             header_btn.name = f"{arrow}  {label}  {count_str}"
 
-        header_btn.on_click(toggle_group)
+        group = {
+            "exp": [e["experiment_id"] for e in exps], "scan": [sc.scan_id for sc in scans or []], "xps": [a.acq_id for a in xps or []],
+            "rows_box": rows_box,
+        }  # fmt: skip
+        group["box"] = TickAllBox(lambda state, g=group: self._tick_all_clicked(g, state), "kabal-tick-all-group", margin=(0, 0, 0, 8))
+        self._groups.append(group)
+        tick_btn = group["box"].button
+
+        def _toggle_and_refresh(e: Any) -> None:
+            toggle_group(e)
+            self._refresh_tick_boxes()  # the Library box leaves the rows of a collapsed group alone
+
+        header_btn.on_click(_toggle_and_refresh)
 
         if label.startswith("Batch: "):
             batch_name = label[len("Batch: ") :].strip()
@@ -1461,6 +1585,7 @@ class CatalogSidebar(param.Parameterized):
 
                 del_btn.on_click(_on_del_batch)
                 header_row = pn.Row(
+                    tick_btn,
                     header_btn,
                     del_btn,
                     sizing_mode="stretch_width",
@@ -1468,9 +1593,13 @@ class CatalogSidebar(param.Parameterized):
                     margin=0,
                 )
             else:
-                header_row = header_btn
+                header_row = pn.Row(
+                    tick_btn, header_btn, sizing_mode="stretch_width", styles={"background": "#e8edf3", "align-items": "center"}, margin=0
+                )
         else:
-            header_row = header_btn
+            header_row = pn.Row(
+                tick_btn, header_btn, sizing_mode="stretch_width", styles={"background": "#e8edf3", "align-items": "center"}, margin=0
+            )
 
         col = pn.Column(
             header_row,
