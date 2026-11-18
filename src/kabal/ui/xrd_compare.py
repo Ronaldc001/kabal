@@ -880,6 +880,32 @@ class XrdCompare:
             logger.warning("Reference window rejected: %s", exc)
             self.ref_msg.object = f"<div style='font-size:12px; color:#b91c1c;'>{html.escape(str(exc))}</div>"
 
+    def _watch_pane(self) -> None:
+        pane = getattr(self.host, "_one_plot_pane", None)
+        if pane is not None and pane is not getattr(self, "_watched_pane", None):
+            pane.param.watch(self._on_selected, "selected_data")
+            self._watched_pane = pane
+
+    def _on_selected(self, event: Any) -> None:
+        """A window dragged on a pattern becomes the reference-peak window (a project setting, stored like a typed one)."""
+        from kabal.ui import window_drag
+
+        if not self.is_active() or self.kind not in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff") or self.axis.value != "2theta":
+            return
+        if self.norm.value != "ref_area":
+            return
+        rng = window_drag.dragged_range(event.new)
+        if rng is None:
+            return
+        self._silent = True
+        try:
+            self.ref_lo.value, self.ref_hi.value = round(rng[0], 2), round(rng[1], 2)
+        finally:
+            self._silent = False
+        self._store_reference_window()
+        self._sync_boxes()
+        self._changed()
+
     def _store_windows_text(self) -> None:
         svc = self.svc
         if svc is None:
@@ -948,9 +974,11 @@ class XrdCompare:
         assert svc is not None
         vmap, _notes = self.version_map()
         xr.set_cps_availability(self.norm, svc, list(self.scans.value), COMPARE_NORM_TIP)
+        norm = self.norm.value if with_display_norm and self.norm.visible else "scan"
+        if norm == "ref_area" and self.reference_window() is None:
+            norm = "none"  # no window yet: draw the counts as measured so a window can be dragged on them (the note says so)
         return xr.scan_selection(
-            svc, list(self.scans.value), None, ProcessingParams(), sorted(self.raw_scans),
-            self.norm.value if with_display_norm and self.norm.visible else "scan", from_stored=True, versions=vmap,
+            svc, list(self.scans.value), None, ProcessingParams(), sorted(self.raw_scans), norm, from_stored=True, versions=vmap,
             norm_window=self.reference_window(),
         )  # fmt: skip
 
@@ -1083,8 +1111,14 @@ class XrdCompare:
         win = self.reference_window()
         if not using:
             return
+        if kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff") and self.axis.value == "2theta":
+            from kabal.ui import window_drag
+
+            if window_drag.make_draggable(out.figure):  # drag a window on the pattern to set the reference peak (2θ axis only)
+                self._watch_pane()
+                out.notes.append("Drag a window on the pattern to set the reference peak (use the modebar's zoom to zoom).")
         if win is None:
-            out.notes.append("Reference peak: enter its 2θ window (Reference peak card) to normalise to it.")
+            out.notes.append("Reference peak: enter its 2θ window (Reference peak card) or drag it on the pattern.")
             return
         if kind in ("xrd_cascade", "xrd_compare", "xrd_soc", "xrd_diff"):
             rp.decorate(out.figure, win, self.axis.value)

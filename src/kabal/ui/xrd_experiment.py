@@ -273,6 +273,22 @@ class XrdSection:
         self.render_card()
         self.card_star.refresh()
 
+    def _card_window_dragged(self, event: Any) -> None:
+        """A window dragged on the card's pattern becomes the reference-peak window (stored like a typed one)."""
+        from kabal.ui import window_drag
+
+        if self.norm_select.value != "ref_area":
+            return
+        rng = window_drag.dragged_range(event.new)
+        if rng is None:
+            return
+        self._loading, was = True, self._loading
+        try:
+            self.ref_lo.value, self.ref_hi.value = round(rng[0], 2), round(rng[1], 2)
+        finally:
+            self._loading = was
+        self._card_ref_changed(None)
+
     def _norm_args(self) -> tuple[str, tuple[float, float] | None, str | None]:
         """``(normalise, window, note)``: "Reference peak (area)" without a valid window falls back to each scan's own processing."""
         norm = self.norm_select.value
@@ -324,6 +340,12 @@ class XrdSection:
                     if a.xref == "paper" and a.x is not None and a.x > 1:
                         a.update(x=0.995, xanchor="right", yanchor="bottom", text=a.text if len(a.text) <= 14 else a.text[:13] + "…")
             _norm, win, ref_note = self._norm_args()
+            if self.norm_select.value == "ref_area":
+                from kabal.ui import window_drag
+
+                if window_drag.make_draggable(out.figure) and not getattr(self, "_drag_watched", False):
+                    self.card_plot.param.watch(self._card_window_dragged, "selected_data")  # drag a window = the reference peak
+                    self._drag_watched = True
             if win is not None:
                 from kabal.ui.xrd_reference_peak import checks, decorate
 

@@ -702,3 +702,32 @@ def test_reference_window_heatmap_options_and_peak_windows_in_the_controls(app: 
     assert spec.kind == "xrd_window_track" and spec.analysis["windows"] == ["Main: 28–29.2", "Other: 47–48"]
     x.win_text.value = "garbage"
     assert any("Line 1" in n for n in x.figure().notes)  # never silently dropped
+
+
+def test_a_window_dragged_on_the_pattern_sets_the_reference_peak(app: KabalApp) -> None:
+    """2026-11-18: drag the reference window on the pattern plot (2θ axis, "Reference peak (area)"), like the XPS Align window."""
+    from kabal.ui import window_drag
+
+    cv = _to_compare(app, ["EXP-0001"])
+    x = cv._xrd
+    cv._one_plot_selector.value = "XRD cascade"
+    x.norm.value = "ref_area"
+    x.axis.value = "2theta"
+    out = x.figure()
+    assert out.figure.data, out.notes
+    assert out.figure.layout.dragmode == "select"
+    helpers = [t for t in out.figure.data if t.meta == window_drag.HELPER_META]
+    assert len(helpers) == 1 and helpers[0].showlegend is False
+    assert any("Drag a window" in n for n in out.notes)
+    # the pane reports a box selection: the window is stored with the project, rounded to 0.01°
+    cv._one_plot_pane.object = out.figure
+    x._watch_pane()
+    cv._one_plot_pane.selected_data = {"range": {"x": [29.234, 28.0]}}
+    assert x.reference_window() == (28.0, 29.23)
+    assert XrdStore(app.catalog).reference_window() == (28.0, 29.23)
+    cv._one_plot_pane.selected_data = {"range": {"x": [30.0, 30.01]}}  # too narrow: ignored
+    assert x.reference_window() == (28.0, 29.23)
+    x.norm.value = "max"  # without the reference normalisation a drag does nothing
+    cv._one_plot_pane.selected_data = {"range": {"x": [40.0, 41.0]}}
+    assert x.reference_window() == (28.0, 29.23)
+    assert x.figure().figure.layout.dragmode != "select"
