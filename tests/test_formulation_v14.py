@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import duckdb
+import panel as pn
 import pytest
 
 from kabal.core import formulation as fm
@@ -194,7 +195,7 @@ def test_library_groups_and_filters_by_formulation(cat: CatalogManager) -> None:
     cat.set_batch_formulation("B21", B21)
     sb = CatalogSidebar(catalog=cat)
     sb.group_by_select.value = "Formulation"
-    heads = [str(getattr(sec[0], "name", "")) for sec in sb.tree_container]
+    heads = [str(next(b for b in sec[0].select(pn.widgets.Button) if b.name).name) for sec in sb.tree_container]  # the header is [tick box, title]
     assert len(heads) == 2 and f"Formulation: {B21_LABEL}" in heads[0] and "(2)" in heads[0]
     assert NO_FORMULATION in heads[1] and "(1)" in heads[1]
     assert list(sb.formulation_select.options) == [B21_LABEL, NO_FORMULATION]

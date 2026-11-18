@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import duckdb
+import panel as pn
 import pytest
 
 from kabal.storage.catalog import CatalogManager
@@ -139,7 +140,7 @@ def test_the_library_groups_by_composition_ignoring_case_and_separators_and_filt
     def headers() -> list[str]:
         out = []
         for sec in sb.tree_container:
-            btn = sec[0] if hasattr(sec, "__getitem__") else sec
+            btn = next((b for b in sec[0].select(pn.widgets.Button) if b.name), sec[0]) if hasattr(sec, "__getitem__") else sec
             out.append(str(getattr(btn, "name", "")))
         return out
 

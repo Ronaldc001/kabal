@@ -61,9 +61,7 @@ def _cycling(cat: CatalogManager, exp_id: str, ds: str) -> None:
 
 
 @pytest.fixture()
-def app(tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
-    if "built_only_for" in request.node.name:  # the lazy-card test needs the switch on (it is off in the app, see LAZY_CARDS)
-        monkeypatch.setattr("kabal.ui.experiment_view.LAZY_CARDS", True)
+def app(tmp_path: Path):
     figure_cache.clear()
     os.environ["KABAL_SESSION_FILE"] = str(tmp_path / "session.json")
     db_path = tmp_path / "cmp_ui.batdb"
@@ -744,9 +742,16 @@ def test_a_window_dragged_on_the_pattern_sets_the_reference_peak(app: KabalApp) 
     assert x.figure().figure.layout.dragmode != "select"
 
 
-def test_the_xrd_and_xps_cards_are_built_only_for_an_experiment_that_has_the_technique(app: KabalApp) -> None:
+@pytest.fixture()
+def lazy_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The app with the lazy cards switched on (they are off in the app, see ``LAZY_CARDS``)."""
+    monkeypatch.setattr("kabal.ui.experiment_view.LAZY_CARDS", True)
+    yield from app.__wrapped__(tmp_path)
+
+
+def test_the_xrd_and_xps_cards_are_built_only_for_an_experiment_that_has_the_technique(lazy_app: KabalApp) -> None:
     """2026-11-18: the Experiment view builds its XRD / XPS cards lazily (EXP-0002 has no XRD)."""
-    ev = app.experiment_view
+    ev = lazy_app.experiment_view
     assert not ev._xrd.built and not ev._xps.built  # nothing built at start-up
     assert ev._xps.edit_drawer is not None  # but the page already has the XPS edit drawer to mount
     ev.set_active_experiment("EXP-0002")
