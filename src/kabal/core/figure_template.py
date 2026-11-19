@@ -99,6 +99,23 @@ def height_cm(width_cm: float, aspect: str) -> float:
     return width_cm / aspect_ratio(aspect)
 
 
+#: what the plots' camera button saves (Plotly's toImageButtonOptions.format)
+CAMERA_FORMATS = ("png", "svg")
+#: the camera button's scale is capped (a 600 dpi template would ask the browser for an ~8000 px canvas)
+CAMERA_MAX_SCALE = 8.0
+
+
+def camera_options(template: FigureTemplate, filename: str = "kabal_plot") -> dict[str, Any]:
+    """Plotly ``toImageButtonOptions`` of the camera button: the template's figure size (CSS px at 96 per inch) and a scale that
+    gives its dpi (``export_pixels / width``; 8.5 cm at 600 dpi = 2008 px over 321 px = 6.25), in the template's camera format.
+    SVG is vector: no scale."""
+    w = max(1, round(cm_to_px(template.figure.width_cm)))
+    h = max(1, round(w / aspect_ratio(template.figure.aspect)))
+    fmt = template.export.camera_format if template.export.camera_format in CAMERA_FORMATS else "png"
+    scale = 1.0 if fmt == "svg" else min(CAMERA_MAX_SCALE, max(1.0, export_pixels(template.figure.width_cm, template.export.dpi) / w))
+    return {"format": fmt, "width": w, "height": h, "scale": round(scale, 3), "filename": filename}
+
+
 def export_pixels(cm: float, dpi: int) -> int:
     """Pixel size of ``cm`` at ``dpi`` (8.5 cm at 600 dpi = 2008 px)."""
     return round(cm / 2.54 * dpi)
@@ -264,6 +281,8 @@ class ExportSpec:
     """Raster export resolution."""
 
     dpi: int = _f(600, kind="choice", choices=DPI_CHOICES)
+    #: the format of the plots' camera button (Plotly's "Download plot"): it saves at the template's size and dpi (2026-11-19)
+    camera_format: str = _f("png", kind="choice", choices=CAMERA_FORMATS)
 
 
 @dataclass(frozen=True)

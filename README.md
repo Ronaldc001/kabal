@@ -44,7 +44,12 @@ uv run ruff check
 Kabal includes full first-class support for **GitHub Codespaces**:
 
 1. Click **Code** -> **Codespaces** -> **Create codespace on master** in GitHub.
-2. The devcontainer automatically installs `uv`, restores all dependencies, and forwards port `5006`.
+2. The devcontainer automatically installs `uv`, restores all dependencies, and forwards port `5006`. It also installs a browser
+   for the ⤓ Export (kaleido renders SVG / PDF / PNG / TIFF on the server): Chrome for Testing (`kaleido_get_chrome`) with the
+   Linux libraries it needs, or the Debian `chromium` package if that download fails (`.devcontainer/post-create.sh`). Check it at
+   any time with `uv run python .devcontainer/check_export.py`. Without a browser on the server, the Export dialog makes PNG and SVG
+   in your own browser at the template's size and dpi and says so; TIFF and PDF need the server browser. In an existing codespace,
+   run **Rebuild Container** once to get the browser.
 3. Start the application:
    ```bash
    uv run kabal

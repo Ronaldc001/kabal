@@ -112,6 +112,7 @@ _LEGEND_FIELDS = (
 _FIGURE_FIELDS = (
     _float("figure", "width_cm", "Width (cm)", 0.5), _choice("figure", "aspect", "Shape", _ASPECT_LABELS),
     _Field("figure", "background", "Background", "color"), _choice("export", "dpi", "Raster resolution", _DPI_LABELS),
+    _choice("export", "camera_format", "Camera button saves", {"PNG (template size and dpi)": "png", "SVG (vector)": "svg"}),
 )  # fmt: skip
 
 

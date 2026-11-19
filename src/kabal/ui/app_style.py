@@ -107,6 +107,8 @@ def set_active_style(style: AppStyle, *, refresh: bool = True) -> None:
     global _active
     changed = style != _active
     _active = style
+    for pane in list(_panes):  # the camera button saves at the new template's size and dpi
+        pane.apply_camera_options()
     if changed and refresh:
         refresh_panes()
 
@@ -1135,6 +1137,20 @@ class StyledPlotly(pn.pane.Plotly):
         #: a pane whose plot kind changes (an expanded view, Compare's One plot) names its current kind through this callable
         self.kind_fn = kind_fn
         _panes.add(self)
+        self.apply_camera_options()
+
+    def apply_camera_options(self) -> None:
+        """The camera button (Plotly's "Download plot") saves at the active template's size and dpi, as PNG or SVG
+        (``figure_template.camera_options``; 2026-11-19: it used to save the plot at its size on screen)."""
+        try:
+            name = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.style_label or self.style_kind or "kabal_plot").strip("_") or "kabal_plot"
+            options = ft.camera_options(_active.template, name)
+            config = dict(self.config or {})
+            if config.get("toImageButtonOptions") != options:
+                config["toImageButtonOptions"] = options
+                self.config = config
+        except Exception:  # never let the camera options break a plot; logged
+            logger.exception("Could not set the camera button options")
 
     @property
     def effective_kind(self) -> str:
