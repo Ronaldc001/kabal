@@ -149,6 +149,8 @@ class CyclingData:
     #: the format of the current labels and each experiment's electrode area (for the footer note, ``current_note_lines``)
     current_format: str = "auto"
     areas: dict[str, float | None] = field(default_factory=dict)
+    #: "Steps matched by current" of a comparison narrowed to some steps (a note under the plot, never in the legend)
+    matched_note: str = ""
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -342,6 +344,16 @@ def current_note_lines(data: CyclingData) -> list[str]:
     return [f"{data.label_map.get(eid, eid)} — {text}" for eid, text in pairs]
 
 
+def plot_note_lines(data: CyclingData, kind: str) -> list[str]:
+    """Every muted line under a cycling plot of ``kind`` (2026-11-19: notes never go in the legend): the currents
+    (:func:`current_note_lines`), how the steps were matched across cells, and the potential window with, for Capacity & CE, the note
+    that a CE inside a window can differ from 100 % without any real loss."""
+    lines = list(current_note_lines(data))
+    if data.matched_note:
+        lines.append(data.matched_note)
+    return lines
+
+
 def apply_rate_selection(
     steps: list[RateStep], sel: RateSelection, cycle_filter: list[int] | None, all_cycles: list[int] | None = None
 ) -> tuple[list[int] | None, list[int] | None, list[RateStep]]:
@@ -447,6 +459,8 @@ def prepare_cycling_data(
 
     compared_exps = [e for eid in experiment_ids if (e := catalog.get_experiment(eid))]
     out.label_map = disambiguate_experiment_labels(compared_exps)
+    if inputs.rate_keys and len(experiment_ids) > 1:  # Phase 12b: how the steps were matched across the cells (a note, not a legend title)
+        out.matched_note = "Steps matched by " + ("C-rate" if inputs.rate_match_by == "c_rate" else "current")
 
     def _name(exp: dict[str, Any] | None, exp_id: str) -> str:
         if not exp:
@@ -671,10 +685,6 @@ def build_cycling_figure(
 
     def _build() -> go.Figure:
         fig = _make()
-        # Phase 12b: a comparison narrowed to some rate steps says how the steps were matched across the cells
-        if inputs.rate_keys and len(data.rate_steps) > 1 and not (display.color_by_cycle or display.color_by_current):
-            basis = "C-rate" if inputs.rate_match_by == "c_rate" else "current"
-            fig.update_layout(legend_title_text=f"Steps matched by {basis}")
         if not (display.color_by_cycle or display.color_by_current):
             order, names = _experiment_order(data, kind)
             mode = display.compare_color if data.rate_steps else "experiment"

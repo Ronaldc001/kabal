@@ -1827,6 +1827,8 @@ class CompareView:
         self._last_rate_steps = dict(data.rate_steps)
         self._last_earlier_rows = dict(data.earlier_rows)
         self._current_note_lines = current_note_lines(data)
+        # the other lines under the plot (2026-11-19: never in the legend): matched steps
+        self._matched_note = data.matched_note
         self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
@@ -1950,7 +1952,10 @@ class CompareView:
 
     def _update_current_note(self) -> None:
         """The current(s) of the plotted cells as muted lines under the One plot: the cycling plots only, one line per cell."""
-        lines = self._current_note_lines if self.active_one_plot_type in spec_capture.KIND_OF_ONE_PLOT else []
+        kind = spec_capture.KIND_OF_ONE_PLOT.get(self.active_one_plot_type)
+        lines = list(self._current_note_lines) if kind else []
+        if kind and getattr(self, "_matched_note", ""):
+            lines.append(self._matched_note)
         refs = self._retention_refs if self.active_one_plot_type == "Retention" else []
         from kabal.ui.retention_reference import notes_html
 

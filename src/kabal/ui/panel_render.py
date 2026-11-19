@@ -32,10 +32,10 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     common_reference_electrode,
     compare_uirevision,
-    current_note_lines,
     experiment_references,
     experiment_timeseries,
     max_cycle_of,
+    plot_note_lines,
     prepare_cycling_data,
     rate_summary_rows,
     resolve_cycle_filter,
@@ -494,7 +494,7 @@ def _render_cycling(
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
         return
-    result.footnotes = current_note_lines(data)
+    result.footnotes = plot_note_lines(data, spec.kind)  # currents, matched steps: under the plot, never in the legend
     if spec.kind == "retention":  # the reference cycle of each experiment; amber ones (suggested / > 110 %) also as notes
         result.footnotes += [r.text() for r in data.retention_refs]
         result.notes += [r.text() for r in data.retention_refs if r.amber or r.high_pct is not None]

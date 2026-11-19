@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pytest
 
 from kabal.core.analysis.rate import RateSelection, RateStep, capacity_pick, picked_cycles, selection_cycles
 from kabal.ui import panel_render, spec_capture
@@ -111,6 +112,41 @@ def test_picked_numbers_are_the_displayed_ones_after_treat_cycle_n_as_cycle_1(pr
         assert "File cycle = cycle + 2" in hover
     finally:
         store_first_cycle(catalog, rate_id, 1, False)
+
+
+@real
+def test_no_note_in_any_legend_and_steps_matched_is_a_line_under_the_plot(project) -> None:  # noqa: F811
+    from kabal.ui.compare_view import CompareView
+    from kabal.ui.experiment_view import ExperimentView
+
+    catalog, rate_id, other_id = project
+    if other_id is None:
+        pytest.skip("second cell not available")
+    view = ExperimentView(catalog=catalog)
+    view.set_active_experiment(rate_id)
+    key = view._rate_steps[0]
+    from kabal.core.analysis.rate import step_key
+
+    for kind in ("profile", "dqdv", "capacity_ce", "retention"):
+        cmp_view = CompareView(catalog=catalog)
+        cmp_view.set_selected_experiments([rate_id, other_id])
+        cmp_view.rate_selected_keys = [step_key(key, "current")]
+        cmp_view.rate_match_by = "current"
+        cmp_view._one_plot_selector.value = spec_capture.ONE_PLOT_LABEL[kind]
+        cmp_view.refresh()
+        fig = cmp_view._one_plot_pane.object
+        title = fig.layout.legend.title.text if fig.layout.legend and fig.layout.legend.title else None
+        assert not title, (kind, title)
+        assert not any("matched" in str(t.name or "").lower() or str(t.name or "").startswith("Current") for t in fig.data)
+        assert "Steps matched by current" in str(cmp_view._current_note_pane.object), kind
+        spec = spec_capture.compare_spec(cmp_view, kind, with_provenance=False)
+        res = panel_render.render_spec(spec, catalog, is_dashboard=True)
+        assert res.figure is not None, res.message
+        dash_title = res.figure.layout.legend.title.text if res.figure.layout.legend.title else None
+        assert not dash_title and "Steps matched by current" in res.footnotes, (kind, res.footnotes)
+    # the single-experiment views: no legend title either
+    for pane in (view._profiles_pane, view._dqdv_pane, view._efficiency_pane, view._retention_pane):
+        assert not (pane.object.layout.legend.title and pane.object.layout.legend.title.text)
 
 
 @real
