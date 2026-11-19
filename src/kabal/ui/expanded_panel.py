@@ -24,6 +24,7 @@ import panel as pn
 from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.dqdv_settings import DqdvFields
+from kabal.ui.legend_name_controls import LegendNameControls
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.rate_controls import CurrentControls
 from kabal.ui.section_card import SectionCard, section_card
@@ -285,6 +286,8 @@ class CyclingControls:
         self.grid_chk = pn.widgets.Checkbox(name="Show grid", value=host.show_grid)
         # axis ranges (Phase 8d review round): kept with the plot's look, by the pane the host shows the plot in
         self.ranges = AxisRangeControls(lambda: _range_pane(host))
+        # legend names (2026-11-19): one text field per curve, kept with the plot's look
+        self.legend_names = LegendNameControls(lambda: _range_pane(host))
 
         # dQ/dV settings and Peak Detection
         self.dqdv_fields = DqdvFields(on_dqdv_edit, input_width=84, css="kabal-dqdv-expanded-fields")
@@ -445,12 +448,15 @@ class CyclingControls:
             name="Current label format", options=self._format_options(host), value=host.current_format, sizing_mode="stretch_width",
             margin=(4, 0, 0, 0), css_classes=["kabal-current-format"],
         )  # fmt: skip
+        self.one_c_note = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-one-c-note"])
         self._sync_format_tooltip()
         self.options_section = section_card(
             "Plot Options",
             self.grid_chk,
             self.current_format_select,
+            self.one_c_note,
             self.ranges.box,
+            self.legend_names.box,
             css="kabal-sec-options",
             summary=lambda: ("Grid on" if self.grid_chk.value else "Grid off") + (f" · {self.ranges.summary()}" if self.ranges.ranges() else ""),
         )
@@ -643,13 +649,51 @@ class CyclingControls:
         has_area = True if check is None else bool(check())
         return {label: key for key, label in CURRENT_FORMAT_LABELS.items() if key != "density" or has_area}
 
+    @staticmethod
+    def _one_c_gaps(host: Any) -> list[str]:
+        """The reasons (``needs active mass`` ...) the C-rate formats are unavailable for what the host plots; empty when 1C is known for all."""
+        from kabal.core.analysis.rate import one_c_gap
+
+        infos = getattr(host, "one_c_infos", None)
+        items = infos() if callable(infos) else []
+        gaps: list[str] = []
+        for name, one_c in items:
+            gap = one_c_gap(one_c)
+            if gap:
+                gaps.append(f"{name}: {gap}" if len(items) > 1 else gap)
+        return gaps
+
     def _sync_format_tooltip(self) -> None:
+        import html as _html
+
+        from kabal.core.analysis.rate import C_RATE_FORMATS, one_c_text
+
         check = getattr(self.host, "current_density_available", None)
         has_area = True if check is None else bool(check())
+        gaps = self._one_c_gaps(self.host)
+        infos = getattr(self.host, "one_c_infos", None)
+        sel = self.current_format_select
+        if gaps and sel.value in C_RATE_FORMATS:  # a disabled option cannot stay selected: back to the original label
+            was, self._syncing = self._syncing, True
+            try:
+                sel.value = "auto"
+                self.host.current_format = "auto"
+            finally:
+                self._syncing = was
+        sel.disabled_options = [k for k in C_RATE_FORMATS if k in sel.values] if gaps else []
         self.current_format_select.description = (
             "How a current is written in the legends, the rate bands and the note under the plot."
             + ("" if has_area else " Current density (mA cm⁻²) is unavailable: set the electrode area of the experiment(s) first.")
+            + (f" The C-rate formats are unavailable: {'; '.join(gaps)}." if gaps else "")
         )
+        lines = []
+        if not gaps and callable(infos):
+            items = infos()
+            lines = [one_c_text(o) if len(items) == 1 else f"{n}: {one_c_text(o)}" for n, o in items]
+        self.one_c_note.object = (
+            "<div style='font-size:12px; color:#64748b;'>" + "<br>".join(_html.escape(t) for t in lines) + "</div>" if lines else ""
+        )
+        self.one_c_note.visible = bool(lines)
 
     def sync_current_format(self) -> None:
         """Offer the formats the experiments allow (density needs the area) and show the host's choice, without reporting it."""
@@ -659,7 +703,9 @@ class CyclingControls:
         try:
             if dict(self.current_format_select.options) != opts:
                 self.current_format_select.options = opts
-            if h.current_format not in opts.values():
+            from kabal.core.analysis.rate import C_RATE_FORMATS
+
+            if h.current_format not in opts.values() or (h.current_format in C_RATE_FORMATS and self._one_c_gaps(h)):
                 h.current_format = "auto"  # the density of an experiment without an area: back to the original label
             if self.current_format_select.value != h.current_format:
                 self.current_format_select.value = h.current_format
@@ -819,6 +865,7 @@ class CyclingControls:
         self.sync_current_visibility()
         self.sync_peaks_visibility()
         self.ranges.sync()
+        self.legend_names.sync()
         self.numbering.box.visible = cycling and self.numbering.box.visible
         if cycling:
             self.numbering.sync()

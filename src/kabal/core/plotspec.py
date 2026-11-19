@@ -38,7 +38,7 @@ from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADE
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.analysis.lin_kk import DEFAULT_C
 from kabal.core.curve_colors import clean_overrides
-from kabal.core.plot_look import clean_gradient, clean_line_styles, clean_ranges
+from kabal.core.plot_look import clean_gradient, clean_legend_names, clean_line_styles, clean_ranges
 from kabal.core.reference_electrode import SCALES
 
 SPEC_VERSION = 4  # v4 (Phase 14f, 2026-11-17): the XPS kinds and the retention reference cycle; v3 (Phase 12e): rate_summary
@@ -517,10 +517,10 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
-    "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges", "curve_styles",
+    "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names",
 )  # fmt: skip
 #: what only changes how a plot looks (not what it plots): left out of :func:`recipe_key`
-LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles")
+LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names")
 
 
 # ----------------------------------------------------------------------------------------------------------- dataclasses
@@ -593,6 +593,8 @@ class PlotSpec:
     axis_ranges: dict[str, list[float | None]] = field(default_factory=dict)
     #: line and marker styles ``{curve key or "*": {"mode", "dash", "symbol", "width_pt", "marker_pt"}}`` (``core.plot_look``); part of the look
     curve_styles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: the names the legend shows instead of the display names, ``{curve key: text}`` (``core.plot_look.clean_legend_names``); part of the look
+    legend_names: dict[str, str] = field(default_factory=dict)
     #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
     potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
@@ -790,6 +792,8 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         d["axis_ranges"] = {k: list(v) for k, v in sorted(spec.axis_ranges.items())}
     if spec.curve_styles:
         d["curve_styles"] = {k: dict(sorted(v.items())) for k, v in sorted(spec.curve_styles.items())}
+    if spec.legend_names:
+        d["legend_names"] = dict(sorted(spec.legend_names.items()))
     if include_title:
         d["title"] = spec.title
     for key, value in spec.extra.items():
@@ -961,6 +965,9 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
     curve_styles = clean_line_styles(raw.get("curve_styles"))
     if raw.get("curve_styles") not in (None, {}) and (not isinstance(raw.get("curve_styles"), dict) or len(curve_styles) != len(raw["curve_styles"])):
         issues.append(Issue("warning", "invalid_value", "curve_styles", "some line styles were not valid (ignored)"))
+    legend_names = clean_legend_names(raw.get("legend_names"))
+    if raw.get("legend_names") not in (None, {}) and (not isinstance(raw.get("legend_names"), dict) or len(legend_names) != len(raw["legend_names"])):
+        issues.append(Issue("warning", "invalid_value", "legend_names", "some legend names were not valid text (ignored)"))
     provenance = raw.get("provenance")
     if provenance is None:
         provenance = {}
@@ -988,6 +995,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         curve_gradient=curve_gradient,
         axis_ranges=axis_ranges,
         curve_styles=curve_styles,
+        legend_names=legend_names,
         potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,

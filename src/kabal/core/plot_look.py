@@ -165,6 +165,26 @@ def clean_line_styles(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+#: longest legend name kept (characters) and the most names one plot stores
+MAX_LEGEND_NAME = 200
+MAX_LEGEND_NAMES = 200
+
+
+def clean_legend_names(raw: Any) -> dict[str, str]:
+    """A plot's legend names read from JSON: ``{curve key: text}``. Keys and texts are stripped; an empty text means "use the display
+    name" and is dropped, so only the names the user typed remain."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        text = " ".join(value.split())[:MAX_LEGEND_NAME] if isinstance(value, str) else ""
+        if isinstance(key, str) and key and text:
+            out[key] = text
+        if len(out) >= MAX_LEGEND_NAMES:
+            break
+    return out
+
+
 def resolve_line_style(styles: Mapping[str, Mapping[str, Any]], key: str, group: str = "") -> dict[str, Any]:
     """The style a curve is drawn with: the whole plot's (``*``), then its group's, then its own (the most specific wins per field)."""
     out: dict[str, Any] = {}

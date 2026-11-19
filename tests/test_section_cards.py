@@ -34,6 +34,8 @@ class _Host:
     ce_range_min = 80.0
     ce_range_max = 102.0
     show_incomplete_cycles = False
+    show_earlier_cycles = False
+    current_format = "auto"
     retention_ref_cycle = 1
     retention_basis = "discharge"
     delta_v_mv = 1.0
