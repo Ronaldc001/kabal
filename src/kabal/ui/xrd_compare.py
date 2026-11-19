@@ -89,7 +89,21 @@ OPERANDO_Y = {"Time (h)": "time", "Scan index": "index"}
 DATA_CHOICES = {"Processed": "processed", "Raw": "raw"}
 SOC_TITLE = "Ex-situ XRD at selected states of charge"
 
-_NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput, pn.widgets.TextAreaInput)
+_NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput, pn.widgets.TextAreaInput, pn.widgets.FloatSlider)  # debounced (a slider drag too)
+
+
+def heatmap_top_note(saturating: bool, saturate_pct: float, clip_pct: float) -> str:
+    """The note under the saturation slider: what it does, and which of the two tops of the colour scale is in effect (review of
+    2026-11-20: the clip percentile is greyed out while the slider is below 100 %)."""
+    if saturating:
+        effect = (f"<b>In effect: saturation at {saturate_pct:g} % of the maximum</b> (the clip percentile is not used while the slider "
+                  f"is below 100 %).")  # fmt: skip
+    else:
+        effect = f"<b>In effect: the clip percentile ({clip_pct:g})</b>. Move the slider below 100 % to saturate by hand."
+    return (
+        "<div style='font-size:11px;color:#64748b;'>Every value above this share of the maximum shown takes the top colour (marked "
+        f"\"≥ x %\" on the colour bar), so weaker peaks get the colour range. {effect}</div>"
+    )
 
 
 class XrdCompare:
@@ -240,10 +254,7 @@ class XrdCompare:
             margin=(4, 8, 4, 8), sizing_mode="stretch_width",
         )  # fmt: skip
         self.hm_saturate_tip = pn.pane.HTML(
-            "<div style='font-size:11px;color:#64748b;'>Every value above this share of the maximum shown takes the top colour (marked "
-            "\"≥ x %\" on the colour bar), so weaker peaks get the colour range. Below 100 % it replaces the clip percentile; 100 % = off "
-            "(the percentile decides).</div>",
-            margin=(0, 8, 4, 8), sizing_mode="stretch_width",
+            heatmap_top_note(False, 100.0, 99.0), margin=(0, 8, 4, 8), sizing_mode="stretch_width", css_classes=["kabal-xrd-hm-top-note"],
         )  # fmt: skip
         self.hm_colour_mode = pn.widgets.RadioButtonGroup(
             name="Colour bar", options={"One scale": "single", "Two scales": "two_scale"}, value="single", button_type="default",
@@ -515,6 +526,11 @@ class XrdCompare:
         for wd in (self.hm_saturate, self.hm_saturate_tip, self.hm_colour_mode):  # intensity only: the difference map is diverging
             wd.visible = not diff_mode
         self.hm_split.visible = not diff_mode and self.hm_colour_mode.value == "two_scale"
+        # review of 2026-11-20: one top of the colour scale is in effect at a time; the other control is greyed out and the note says which
+        sat = float(self.hm_saturate.value if self.hm_saturate.value is not None else 100.0)
+        saturating = not diff_mode and sat < 100.0
+        self.hm_clip.disabled = saturating
+        self.hm_saturate_tip.object = heatmap_top_note(saturating, sat, float(self.hm_clip.value or 99.0))
         self._sec_wtrack.visible = k == "xrd_window_track"
         need_ref = (
             (patterns and self.norm.value == "ref_area")

@@ -577,26 +577,32 @@ DIVERGING = [[0.0, "#2166ac"], [0.25, "#67a9cf"], [0.5, "#f7f7f7"], [0.75, "#ef8
 #: step at the split is visible and the strong peaks keep a gradient of their own
 VIRIDIS_STOPS = ["#440154", "#482878", "#3e4989", "#31688e", "#26828e", "#1f9e89", "#35b779", "#6ece58", "#b5de2b", "#fde725"]
 HIGH_STOPS = ["#fcbba1", "#fc9272", "#fb6a4a", "#ef3b2c", "#cb181d", "#99000d", "#67000d"]
-#: the colour bar of the heatmap (its annotations are placed against these)
-_CBAR_X, _CBAR_LEN = 1.02, 0.9
+#: the colour bar of the heatmap (its annotations are placed against these). With two scales the bar moves right so the split's
+#: label sits in the gap between the plot and the bar, never over the plot (review of 2026-11-20).
+_CBAR_X, _CBAR_X_SPLIT, _CBAR_LEN = 1.02, 1.12, 0.9
 
 
 def _mark_colour_bar(fig: go.Figure, crange: Any, saturate_pct: float, split_pct: float) -> None:
     """Marks on the colour bar: "≥ x %" at its top when saturated, and a "— y %" tick at the split of the two-scale map."""
     bottom = 0.5 - _CBAR_LEN / 2.0
+    frac = crange.split_fraction
+    bar_x = _CBAR_X_SPLIT if frac is not None else _CBAR_X
+    if frac is not None:
+        fig.update_traces(colorbar={"x": bar_x}, selector={"type": "heatmap"})
+        margin = fig.layout.margin
+        fig.update_layout(margin={"r": max(int(margin.r or 0), 140)})
     if crange.saturated:
         fig.add_annotation(
-            xref="paper", yref="paper", x=_CBAR_X, y=bottom + _CBAR_LEN, xanchor="left", yanchor="bottom", showarrow=False,
+            xref="paper", yref="paper", x=bar_x, y=bottom + _CBAR_LEN, xanchor="left", yanchor="bottom", showarrow=False,
             text=f"≥ {saturate_pct:g} %", font={"size": 10, "color": "#1f2937"}, name="kabal-hm-saturation",
             hovertext=f"Saturated: every value at or above {saturate_pct:g} % of the maximum takes the top colour",
         )  # fmt: skip
-    frac = crange.split_fraction
     if frac is not None:
         y = bottom + _CBAR_LEN * frac
-        fig.add_shape(type="line", xref="paper", yref="paper", x0=_CBAR_X - 0.004, x1=_CBAR_X + 0.03, y0=y, y1=y,
+        fig.add_shape(type="line", xref="paper", yref="paper", x0=bar_x - 0.006, x1=bar_x + 0.03, y0=y, y1=y,
                       line={"color": "#111827", "width": 2}, name="kabal-hm-split")  # fmt: skip
         fig.add_annotation(
-            xref="paper", yref="paper", x=_CBAR_X - 0.006, y=y, xanchor="right", yanchor="middle", showarrow=False,
+            xref="paper", yref="paper", x=bar_x - 0.008, y=y, xanchor="right", yanchor="middle", showarrow=False,
             text=f"{split_pct:g} %", font={"size": 10, "color": "#111827"}, bgcolor="rgba(255,255,255,0.85)", name="kabal-hm-split-label",
             hovertext=f"Two colour scales: below {split_pct:g} % of the maximum Viridis, above it the red scale",
         )  # fmt: skip

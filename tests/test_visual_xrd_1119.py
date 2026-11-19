@@ -91,6 +91,19 @@ def test_visual_heatmap_saturation_and_two_scales(page: Page, ux_server: str) ->
     two = _heatmap(page)
     lines.append(f"two scales: {json.dumps(two)}")
     assert two["split_lines"] == 1 and "20 %" in two["marks"] and isinstance(two["ncolours"], int) and two["ncolours"] > 10, two
+    # the "20 %" label lies right of the plot area (review of 2026-11-20), measured on screen
+    gap = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(
+        """gd => { const bg = gd.querySelector('.nsewdrag') || gd.querySelector('.bglayer rect');
+                   const plotRight = bg.getBoundingClientRect().right;
+                   const lab = [...gd.querySelectorAll('.annotation')].find(a => (a.textContent || '').trim() === '20 %');
+                   return lab ? lab.getBoundingClientRect().left - plotRight : null; }"""
+    )
+    lines.append(f"split label left edge - plot right edge: {gap} px")
+    assert gap is not None and gap >= 0, gap
+    assert page.locator(".kabal-xrd-hm-clip input").first.is_disabled()  # saturation is in effect: the clip is greyed out
+    note = page.locator(".kabal-xrd-hm-top-note div").first.inner_text()
+    lines.append(f"note: {note}")
+    assert "In effect: saturation" in note
     page.locator(".kabal-xrd-cmp-sec-heatmap").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_two_scale_controls.png"))
     page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_two_scale.png"))
     page.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_page_1280.png"), full_page=True)

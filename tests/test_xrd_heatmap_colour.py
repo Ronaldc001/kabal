@@ -62,7 +62,11 @@ def test_the_figure_marks_saturation_and_split_on_the_colour_bar() -> None:
     split_pos = cs[len(xp.VIRIDIS_STOPS) - 1][0]
     assert split_pos == pytest.approx((0.2 - two.data[0].zmin) / (0.8 - two.data[0].zmin), rel=1e-3)
     assert [s for s in two.layout.shapes if s.name == "kabal-hm-split"]
-    assert [a.text for a in two.layout.annotations if a.name == "kabal-hm-split-label"] == ["20 %"]
+    label = [a for a in two.layout.annotations if a.name == "kabal-hm-split-label"]
+    assert [a.text for a in label] == ["20 %"]
+    # the label sits in the gap between the plot (ends at x = 1) and the moved colour bar, never over the plot
+    assert two.data[0].colorbar.x == xp._CBAR_X_SPLIT and label[0].xanchor == "right" and 1.0 < label[0].x < xp._CBAR_X_SPLIT
+    assert two.layout.margin.r >= 140
     diff = xp.build_potential_heatmap_figure(np.linspace(10, 40, 301), np.zeros((2, 301)) + [[0.0], [1.0]], [0.1, 0.5],
                                              mode="difference", saturate_pct=50.0, colour_mode="two_scale")  # fmt: skip
     assert not [a for a in diff.layout.annotations if (a.name or "").startswith("kabal-hm-")]  # never on the difference map
@@ -73,7 +77,9 @@ def test_compare_controls_go_into_the_plotspec_and_come_back(app: KabalApp) -> N
     x = cv._xrd
     cv._one_plot_selector.value = "XRD heatmap vs potential"
     assert x.hm_saturate.visible and x.hm_colour_mode.visible and not x.hm_split.visible
+    assert not x.hm_clip.disabled and "In effect: the clip percentile (99)" in x.hm_saturate_tip.object
     x.hm_saturate.value = 70.0
+    assert x.hm_clip.disabled and "In effect: saturation at 70 % of the maximum" in x.hm_saturate_tip.object  # one top at a time
     x.hm_colour_mode.value = "two_scale"
     x._sync_boxes()
     assert x.hm_split.visible
