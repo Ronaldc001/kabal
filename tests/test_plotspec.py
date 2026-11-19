@@ -48,7 +48,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"},
         "direction": "both",
         "units": {"capacity_mode": "specific"},
-        "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "match_by": "c_rate", "cycles_per_step": "last", "pick": "", "current_format": "auto"}, "cycle_origins": {}},
+        "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "match_by": "c_rate", "cycles_per_step": "last", "pick": "", "current_format": "auto"}, "cycle_origins": {}, "potential_window": {"low": None, "high": None, "scale": "reference"}},
         "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "dqdv": {
@@ -59,6 +59,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "analysis": {
             "rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"},
             "cycle_origins": {},
+            "potential_window": {"low": 1.0, "high": None, "scale": "li"},
             "delta_v_mV": 2.0,
             "smoothing_window_mV": 10.0,
             "savgol_order": 3,
@@ -72,7 +73,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""},
         "direction": "both",
         "units": {"capacity_mode": "nominal"},
-        "analysis": {"rate": {"steps": ["rate:5e-06"], "match_by": "c_rate", "cycles_per_step": "pick", "pick": "1, last", "current_format": "auto"}, "cycle_origins": {"EXP-0003": {"cycle": 2}}},
+        "analysis": {"rate": {"steps": ["rate:5e-06"], "match_by": "c_rate", "cycles_per_step": "pick", "pick": "1, last", "current_format": "auto"}, "cycle_origins": {"EXP-0003": {"cycle": 2}}, "potential_window": {"low": 1.0, "high": 2.0, "scale": "reference"}},
         "display": {
             "show_ce": True,
             "ce_autoscale": False,
@@ -92,7 +93,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "direction": "discharge",
         "units": {"capacity_mode": "nominal"},
         "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}, "reference_cycle": 1, "retention_basis": "discharge",
-                     "skip_partial_first": True, "reference_cycles": {"EXP-0001": {"cycle": 2}}, "cycle_origins": {}},
+                     "skip_partial_first": True, "reference_cycles": {"EXP-0001": {"cycle": 2}}, "cycle_origins": {}, "potential_window": {"low": None, "high": None, "scale": "reference"}},
         "display": {"show_incomplete_cycles": False, "show_earlier_cycles": False, "connect_steps": False, "color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "rate_summary": {  # Phase 12e (spec v3): the Rate capability card
@@ -100,7 +101,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "all", "one": 1, "pick": ""},
         "direction": "discharge",
         "units": {"capacity_mode": "specific"},
-        "analysis": {"retention_mode": "step_first_cycle", "cycle_origins": {}},
+        "analysis": {"retention_mode": "step_first_cycle", "cycle_origins": {}, "potential_window": {"low": None, "high": 2.5, "scale": "reference"}},
         "display": {"show_retention": True, "show_grid": False},
     },
     "nyquist": {

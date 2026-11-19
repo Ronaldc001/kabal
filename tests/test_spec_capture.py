@@ -256,6 +256,7 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
             "peak_prominence": 0.1,
             "max_peaks": 2,
             "cycle_origins": {},
+            "potential_window": {"low": None, "high": None, "scale": "reference"},
         }
     if kind == "capacity_ce":
         assert (spec.display["show_ce"], spec.display["ce_autoscale"], spec.display["ce_range"]) == (
@@ -264,7 +265,7 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
             [70.0, 99.0],
         )
     if kind == "retention":
-        assert spec.analysis == {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}, "reference_cycle": 2, "retention_basis": "charge", "reference_cycles": {}, "skip_partial_first": True, "cycle_origins": {}}
+        assert spec.analysis == {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}, "reference_cycle": 2, "retention_basis": "charge", "reference_cycles": {}, "skip_partial_first": True, "cycle_origins": {}, "potential_window": {"low": None, "high": None, "scale": "reference"}}
     if kind in ("profile", "dqdv"):
         assert spec.display["color_by"] == "experiment"
     # the plot the Compare view shows (its One plot) and the panel built from the spec plot the same data

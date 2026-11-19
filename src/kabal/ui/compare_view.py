@@ -1827,8 +1827,9 @@ class CompareView:
         self._last_rate_steps = dict(data.rate_steps)
         self._last_earlier_rows = dict(data.earlier_rows)
         self._current_note_lines = current_note_lines(data)
-        # the other lines under the plot (2026-11-19: never in the legend): matched steps
+        # the other lines under the plot (2026-11-19: never in the legend): matched steps, the potential window
         self._matched_note = data.matched_note
+        self._window_text = data.window_text
         self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
@@ -1862,7 +1863,24 @@ class CompareView:
             cycle_mode={"All": "all", "First": "first", "Last": "last", "One": "one", "Pick...": "pick"}.get(self.cycle_mode, "all"),
             cycle_one=int(self.current_single_cycle),
             cycle_pick=self.pick_cycle_spec,
+            potential_window=self._potential_window(),
+            potential_window_scale=self.potential_window_scale,
         )
+
+    def _potential_window(self) -> tuple[float | None, float | None] | None:
+        """The potential window of the side panel (None = every point)."""
+        low, high = self.potential_window_low, self.potential_window_high
+        return None if low is None and high is None else (low, high)
+
+    def window_scale_now(self, kind: str) -> str:
+        """The scale a window typed now is in: the plot's own scale (chip), else the project default."""
+        label = next((lbl for lbl, k in spec_capture.KIND_OF_ONE_PLOT.items() if k == kind), None)
+        return (self.plot_scales.get(label) if label else None) or pscale.get_default()
+
+    def window_scale_label(self, scale: str) -> str:
+        from kabal.ui.cycling_render import window_scale_label
+
+        return window_scale_label(self.catalog, list(self.selected_experiment_ids), scale)
 
     def _rate_basis(self) -> str:
         """How the Current chips match steps across the selected cells (``c_rate`` when asked and every cell has 1C, else ``current``)."""
@@ -1954,8 +1972,10 @@ class CompareView:
         """The current(s) of the plotted cells as muted lines under the One plot: the cycling plots only, one line per cell."""
         kind = spec_capture.KIND_OF_ONE_PLOT.get(self.active_one_plot_type)
         lines = list(self._current_note_lines) if kind else []
-        if kind and getattr(self, "_matched_note", ""):
-            lines.append(self._matched_note)
+        if kind:
+            from kabal.ui.cycling_render import window_note_lines
+
+            lines += ([self._matched_note] if getattr(self, "_matched_note", "") else []) + window_note_lines(getattr(self, "_window_text", ""), kind)
         refs = self._retention_refs if self.active_one_plot_type == "Retention" else []
         from kabal.ui.retention_reference import notes_html
 
@@ -2050,6 +2070,7 @@ class CompareView:
             self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.show_earlier_cycles, self.connect_steps, self.current_format, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
             self.retention_ref_cycle, self.retention_skip_partial, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
             tuple(sorted(experiment_references(self.catalog, self.selected_experiment_ids).items())),
+            self._potential_window(), self.potential_window_scale, self.pick_cycle_spec,
         )  # fmt: skip
 
     def _cached_figure(self, kind: str, build: Any) -> Any:

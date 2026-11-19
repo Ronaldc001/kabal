@@ -50,6 +50,7 @@ from kabal.core.analysis.eis_select import (
     workspace_init_from_card,
 )
 from kabal.core.analysis.memo import frame_fingerprint, meta_fingerprint
+from kabal.core.analysis.potential_window import window_of
 from kabal.core.analysis.profiles import (
     get_default_cycle_selection,
     parse_cycle_spec,
@@ -3731,16 +3732,46 @@ class ExperimentView:
                 f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(texts['retention'])}</div>"
             )
         self._sync_reference_controls()
-        note = (
-            f"<div class='kabal-current-note' style='font-size:12px; color:#5b5e64;'>{html.escape(self._current_note_text)}</div>"
-            if self._current_note_text
-            else ""
-        )
-        for line in self._card_current_lines.values():
-            line.object = note
-        # the Analyze view of the same four plots: under the plot, inside its 4:3 box (the box keeps its size, like the missing-mass hint)
+        for key, line in self._card_current_lines.items():
+            line.object = self._plot_note_html(key)
+        # the Analyze view of the same plots: under the plot, inside its 4:3 box (the box keeps its size, like the missing-mass hint)
+        note = self._plot_note_html(self.expanded_plot_key or "")
         self._expanded_current_note.object = note
-        self._expanded_current_note.visible = bool(note) and self.expanded_plot_key in self._CURRENT_NOTE_KEYS
+        self._expanded_current_note.visible = bool(note) and self.expanded_plot_key in (*self._CURRENT_NOTE_KEYS, "rate")
+
+    #: card key -> PlotSpec kind (for the notes under each plot)
+    _NOTE_KIND: ClassVar[dict[str, str]] = {
+        "profiles": "profile", "dqdv": "dqdv", "efficiency": "capacity_ce", "retention": "retention", "rate": "rate_summary",
+    }
+
+    def _plot_note_lines(self, key: str) -> list[str]:
+        """The muted lines under the plot of card ``key`` (2026-11-19: notes never go in the legend): the currents, then the potential
+        window ("Capacity in 1.00–2.00 V vs Li-In"; the CE note under Capacity & CE)."""
+        from kabal.ui.cycling_render import window_note_lines
+
+        kind = self._NOTE_KIND.get(key)
+        if kind is None:
+            return []
+        lines = [self._current_note_text] if (self._current_note_text and key in self._CURRENT_NOTE_KEYS) else []
+        return lines + window_note_lines(getattr(self, "_window_text", ""), kind)
+
+    def _plot_note_html(self, key: str) -> str:
+        return "\n".join(
+            f"<div class='kabal-current-note' style='font-size:12px; color:#5b5e64;'>{html.escape(t)}</div>" for t in self._plot_note_lines(key)
+        )
+
+    def window_scale_now(self, kind: str) -> str:
+        """The scale a potential window typed now is in: the plot's own scale (its chip), else the project default."""
+        return self.plot_scales.get(kind) or pscale.get_default()
+
+    def window_scale_label(self, scale: str) -> str:
+        from kabal.ui.cycling_render import window_scale_label
+
+        return window_scale_label(self.catalog, [self.active_experiment_id] if self.active_experiment_id else [], scale)
+
+    def _potential_window(self) -> tuple[float | None, float | None] | None:
+        low, high = self.potential_window_low, self.potential_window_high
+        return None if low is None and high is None else (low, high)
 
     def _rate_selection(self) -> RateSelection:
         """The Current chips and the Cycles control as a ``RateSelection`` (spec enumerations)."""
@@ -3796,7 +3827,12 @@ class ExperimentView:
         self._current_note_text = current_note(shown_steps, self.current_format, exp.get("area_cm2"))  # the steps the Current chips select; programmed current when known
         # 2026-11-19: Pick... narrows Capacity & CE / Retention too (displayed numbers); the potential window, in this experiment's volts
         from kabal.core.analysis.rate import capacity_pick
+        from kabal.ui.cycling_render import data_window, window_scale_label
+
         picked = capacity_pick(rate_sel, self.available_cycles)
+        window = window_of(self._potential_window())
+        exp_window = data_window(window, exp, self.potential_window_scale)
+        self._window_text = window.text(window_scale_label(self.catalog, [self.active_experiment_id], self.potential_window_scale)) if window.active else ""
         rate_key = (
             tuple(self.rate_selected_keys), self.rate_color_by if has_rates else "cycle",
             tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in steps),
@@ -3845,7 +3881,8 @@ class ExperimentView:
         # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
         base_key = (
             data_fp, meta_fp, cap_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
-            active_ref_mass, self.show_grid, uirevision, ref_electrode, rate_key,
+            active_ref_mass, self.show_grid, uirevision, ref_electrode, rate_key, exp_window.key(),
+            tuple(sorted(picked)) if picked is not None else None,
         )  # fmt: skip
 
         # 1. Profiles plot
@@ -3861,6 +3898,7 @@ class ExperimentView:
                     cycle_filter=selected_cycles,
                     step_types=step_types,
                     reference_mass_g=active_ref_mass,
+                    potential_window=exp_window,
                 )
                 with pscale.override(self.plot_scales.get("profile")):
                     return build_profile_figure(
@@ -3905,6 +3943,7 @@ class ExperimentView:
                     find_peaks_enabled=self.show_dqdv_peaks,
                     peak_prominence=self.dqdv_peak_prominence,
                     max_peaks_per_trace=self.dqdv_max_peaks,
+                    potential_window=exp_window,
                 )
                 with pscale.override(self.plot_scales.get("dqdv")):
                     figure = build_dqdv_figure(
@@ -3965,6 +4004,7 @@ class ExperimentView:
                     active_mass_g=exp.get("active_mass_g"),
                     area_cm2=exp.get("area_cm2"),
                     reference_mass_g=active_ref_mass,
+                    potential_window=exp_window,
                 )
                 # Phase 12a/12b: rate steps detected from the current (labelled from the .mps protocol when imported), narrowed by
                 # the Current selection; the summary uses every cycle of the chosen steps
@@ -3986,6 +4026,7 @@ class ExperimentView:
                     exp_id: earlier_rows(
                         self.catalog, exp_id, exp, first=rate_settings.first_cycle, mode=cap_mode, active_mass_g=exp.get("active_mass_g"), area_cm2=exp.get("area_cm2"),
                         reference_mass_g=active_ref_mass, basis=self.retention_basis, ref_cycle=ret_ref.cycle, shown_rows=eff_rows,
+                        potential_window=exp_window,
                     )
                 }  # fmt: skip
                 if picked is not None:  # after the retention reference: picking cycles never moves the 100 %
@@ -4079,7 +4120,7 @@ class ExperimentView:
             self._sync_current_options(steps)
             self._grid_row_rate.visible = bool(has_rates and fig_rate is not None and not self.expanded_plot_key)
             self._rate_pane.object = fig_rate
-            self._rate_table.object = self._rate_table_html(rate_rows, rate_unit, self.rate_retention_mode)
+            self._rate_table.object = self._plot_note_html("rate") + self._rate_table_html(rate_rows, rate_unit, self.rate_retention_mode)
             self._sync_rate_controls(steps)
             # the hint "Add active mass to show mAh/g" sits under each plot while the mass is missing; the plots are never hidden for it
             for hint in (

@@ -26,6 +26,7 @@ import pandas as pd
 
 from kabal.core.analysis.filter import compute_active_current_mask
 from kabal.core.analysis.memo import LRUMemo, frame_fingerprint
+from kabal.core.analysis.potential_window import NO_WINDOW, PotentialWindow, interval_fractions, window_of
 from kabal.core.model import (
     C_RATE_COL,
     CURRENT_COL,
@@ -152,14 +153,18 @@ def _integrate_active_segment(
     time_s: np.ndarray,
     voltage_V: np.ndarray,
     current_A: np.ndarray,
+    window: PotentialWindow = NO_WINDOW,
 ) -> tuple[float, float]:
-    """Compute capacity (Ah) and energy (Wh) from trapezoidal integration over active points."""
+    """Compute capacity (Ah) and energy (Wh) from trapezoidal integration over active points. With a potential ``window`` every
+    interval counts only for the share of it spent inside the window (``core.analysis.potential_window``)."""
     if len(time_s) < 2:
         return 0.0, 0.0
 
     dt = np.diff(time_s)
     # Avoid negative or abnormal backwards dt if segmented across jumps
     dt = np.clip(dt, 0.0, None)
+    if window.active:
+        dt = dt * interval_fractions(voltage_V, window)
 
     # |I| trapezoid for capacity
     i_abs = np.abs(current_A)
@@ -185,6 +190,7 @@ def compute_cycle_summary(
     retention_basis: str = "discharge",
     rest_threshold_A: float = 1e-9,
     capacity_mode: str | None = None,
+    potential_window: PotentialWindow | tuple[float | None, float | None] | None = None,
 ) -> tuple[pd.DataFrame, list[CycleSummaryRow]]:
     """Compute per-cycle capacity, energy, efficiencies and retention.
 
@@ -199,12 +205,14 @@ def compute_cycle_summary(
     - retention_basis: "discharge" (default) or "charge"
     - rest_threshold_A: current cutoff under which points are treated as rest
     - capacity_mode: alias for mode
+    - potential_window: (low, high) in the data's volts (None = open end); only the charge passed inside it counts
 
     Returns:
     - DataFrame ready for display / export
     - List of CycleSummaryRow objects
     """
     eff_mode = capacity_mode or mode
+    window = window_of(potential_window)
     if df.empty or CYCLE_COL not in df.columns:
         return pd.DataFrame(), []
 
@@ -293,6 +301,7 @@ def compute_cycle_summary(
                         h_df[TIME_COL].to_numpy(dtype=float),
                         h_df[VOLTAGE_COL].to_numpy(dtype=float),
                         h_df[CURRENT_COL].to_numpy(dtype=float),
+                        window,
                     )
                     q_ch_Ah += q_h
                     e_ch_Wh += e_h
@@ -301,6 +310,7 @@ def compute_cycle_summary(
                     ch_df[TIME_COL].to_numpy(dtype=float),
                     ch_df[VOLTAGE_COL].to_numpy(dtype=float),
                     ch_df[CURRENT_COL].to_numpy(dtype=float),
+                    window,
                 )
 
         if np.any(dis_mask):
@@ -311,6 +321,7 @@ def compute_cycle_summary(
                         h_df[TIME_COL].to_numpy(dtype=float),
                         h_df[VOLTAGE_COL].to_numpy(dtype=float),
                         h_df[CURRENT_COL].to_numpy(dtype=float),
+                        window,
                     )
                     q_dis_Ah += q_h
                     e_dis_Wh += e_h
@@ -319,6 +330,7 @@ def compute_cycle_summary(
                     dis_df[TIME_COL].to_numpy(dtype=float),
                     dis_df[VOLTAGE_COL].to_numpy(dtype=float),
                     dis_df[CURRENT_COL].to_numpy(dtype=float),
+                    window,
                 )
 
         # C-rate: median of active points in cycle
@@ -459,6 +471,7 @@ def compute_cycle_summary_cached(
     retention_basis: str = "discharge",
     rest_threshold_A: float = 1e-9,
     capacity_mode: str | None = None,
+    potential_window: PotentialWindow | tuple[float | None, float | None] | None = None,
 ) -> tuple[pd.DataFrame, list[CycleSummaryRow]]:
     """``compute_cycle_summary`` with an exact cache: the same data and parameters are computed once.
 
@@ -468,12 +481,12 @@ def compute_cycle_summary_cached(
     """
     key = (
         frame_fingerprint(df, _SUMMARY_COLUMNS), first_half_cycle, mode, active_mass_g, area_cm2, reference_mass_g,
-        reference_cycle, retention_basis, rest_threshold_A, capacity_mode,
+        reference_cycle, retention_basis, rest_threshold_A, capacity_mode, window_of(potential_window).key(),
     )  # fmt: skip
     return _SUMMARY_MEMO.get_or_compute(
         key,
         lambda: compute_cycle_summary(
             df, first_half_cycle, mode, active_mass_g, area_cm2, reference_mass_g, reference_cycle, retention_basis,
-            rest_threshold_A, capacity_mode,
+            rest_threshold_A, capacity_mode, window_of(potential_window),
         ),
     )  # fmt: skip

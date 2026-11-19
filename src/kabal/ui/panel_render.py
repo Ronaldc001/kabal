@@ -32,6 +32,7 @@ from kabal.ui.cycling_render import (
     build_cycling_figure,
     common_reference_electrode,
     compare_uirevision,
+    data_window,
     experiment_references,
     experiment_timeseries,
     max_cycle_of,
@@ -39,6 +40,8 @@ from kabal.ui.cycling_render import (
     prepare_cycling_data,
     rate_summary_rows,
     resolve_cycle_filter,
+    window_note_lines,
+    window_scale_label,
 )
 
 logger = logging.getLogger(__name__)
@@ -404,6 +407,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
     ret = ps.default_analysis("retention") | (spec.analysis if spec.kind == "retention" else {})
     rate = spec.analysis.get("rate") or {}  # Phase 12b: the saved Current selection (absent before 12b = all steps)
     mode, pick = effective_cycle_mode(spec)
+    window, window_scale = ps.potential_window_of(spec)
     return CyclingInputs(
         capacity_mode=spec.capacity_mode,
         direction=_DIRECTION_VIEW[spec.direction],
@@ -425,6 +429,8 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         cycle_mode=mode,
         cycle_one=int(spec.cycles.one),
         cycle_pick=pick,
+        potential_window=window,
+        potential_window_scale=window_scale,
     )
 
 
@@ -494,7 +500,7 @@ def _render_cycling(
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
         return
-    result.footnotes = plot_note_lines(data, spec.kind)  # currents, matched steps: under the plot, never in the legend
+    result.footnotes = plot_note_lines(data, spec.kind)  # currents, matched steps, potential window: under the plot, never in the legend
     if spec.kind == "retention":  # the reference cycle of each experiment; amber ones (suggested / > 110 %) also as notes
         result.footnotes += [r.text() for r in data.retention_refs]
         result.notes += [r.text() for r in data.retention_refs if r.amber or r.high_pct is not None]
@@ -512,12 +518,17 @@ def _render_rate_summary(
 ) -> None:
     """Capacity vs rate (Phase 12e): every step of each experiment's rate series, mean ± sd without the cycles the user excluded,
     retention as the spec says. An experiment that is not a rate series or cannot give the units is left out with a note."""
+    from kabal.core.analysis.potential_window import window_of
     from kabal.core.analysis.rate import format_cycle_list
     from kabal.core.linking import format_base_experiment_label
     from kabal.ui.plot_style import build_rate_summary_figure
 
     direction = "charge" if spec.direction == "charge" else "discharge"
     retention_mode = str(spec.analysis.get("retention_mode") or "first_step")
+    window_pair, window_scale = ps.potential_window_of(spec)
+    window = window_of(window_pair)
+    if window.active:
+        result.footnotes += window_note_lines(window.text(window_scale_label(catalog, ids, window_scale)), "rate_summary")
     summaries = []
     for eid in ids:
         exp = catalog.get_experiment(eid)
@@ -538,7 +549,8 @@ def _render_rate_summary(
             result.notes.append(f"Excluded from areal display: {name} (missing area)")
             continue
         steps, rows = rate_summary_rows(
-            catalog, eid, exp, df, capacity_mode=spec.capacity_mode, direction=direction, retention_mode=retention_mode
+            catalog, eid, exp, df, capacity_mode=spec.capacity_mode, direction=direction, retention_mode=retention_mode,
+            potential_window=data_window(window, exp, window_scale),
         )
         if len(steps) < 2:
             result.notes.append(f"{name}: not a rate series (one current)")

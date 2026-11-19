@@ -328,6 +328,7 @@ def prepare_dqdv_series(
     max_peaks_per_trace: int = 3,
     reference_mass_g: float | None = None,
     rest_threshold_A: float = 1e-7,
+    potential_window: Any = None,
 ) -> list[DQDVTraceData]:
     """Extract and compute dQ/dV traces for all requested cycles and half-cycles.
 
@@ -335,7 +336,11 @@ def prepare_dqdv_series(
     - Constant-Current (CC) points only (|I| > rest_threshold, step_type != "CV", not rest).
     - Monotonic envelope interpolation on uniform voltage grid.
     - Capacity scaled per display mode (nominal mAh/V, specific mAh·g⁻¹·V⁻¹, areal mAh·cm⁻²·V⁻¹).
+    - ``potential_window`` ((low, high) in the data's volts): dQ/dV is computed from the points inside it only.
     """
+    from kabal.core.analysis.potential_window import window_of
+
+    window = window_of(potential_window)
     if df.empty or VOLTAGE_COL not in df.columns or CAPACITY_COL not in df.columns:
         return []
 
@@ -407,6 +412,8 @@ def prepare_dqdv_series(
         active_mask = compute_active_current_mask(sub, exclude_cv=True)
 
         sub_cc = sub[active_mask]
+        if window.active:
+            sub_cc = sub_cc[window.contains(sub_cc[VOLTAGE_COL].to_numpy(dtype=float))]
         if len(sub_cc) < 4:
             continue
 

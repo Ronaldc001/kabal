@@ -313,7 +313,15 @@ RATE_SELECTION_FIELDS: dict[str, Field] = {
 #: "Treat cycle N as cycle 1" as saved with a panel (``core.analysis.cycle_origin``): ``{experiment id: {"cycle": N}}``, only for the
 #: experiments that are renumbered, so a panel keeps its look when the experiment's own setting changes later
 _ORIGINS = {"cycle_origins": _f("scanmap", fields={"cycle": _f("int", 1, lo=1)})}
-_RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS), **_ORIGINS}
+#: The potential window of the cycling kinds (2026-11-19, ``core.analysis.potential_window``): ``low`` / ``high`` in volts (null = open)
+#: on ``scale`` (``reference`` / ``li``, the scale it was typed in); only what happens inside it counts. Absent = no window.
+POTENTIAL_WINDOW_FIELDS: dict[str, Field] = {
+    "low": _f("float", None, nullable=True),
+    "high": _f("float", None, nullable=True),
+    "scale": _f("enum", "reference", choices=SCALES),
+}
+_WINDOW = {"potential_window": _f("group", fields=POTENTIAL_WINDOW_FIELDS)}
+_RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS), **_ORIGINS, **_WINDOW}
 _LEGEND = {"legend_position": _f("enum", "auto", choices=LEGEND_POSITIONS)}
 _KK = {"kk": _f("group", fields=KK_FIELDS)}
 _DRT = {"drt": _f("group", fields=DRT_FIELDS)}
@@ -353,7 +361,7 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
         "max_peaks": _f("int", 3, lo=0, hi=50),
     },
     "capacity_ce": dict(_RATE),
-    "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES), **_ORIGINS},
+    "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES), **_ORIGINS, **_WINDOW},
     "xps_overlay": dict(_XPS_REGION),
     "xps_stack": dict(_XPS_REGION),
     "xps_shares": {**_XPS_SNAPSHOT, "samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
@@ -730,6 +738,16 @@ def _default_of(fd: Field) -> Any:
     if fd.type == "group":
         return {k: _default_of(f) for k, f in (fd.fields or {}).items()}
     return copy.deepcopy(fd.default)
+
+
+def potential_window_of(spec: PlotSpec) -> tuple[tuple[float | None, float | None] | None, str]:
+    """``((low, high) or None, scale)`` of a cycling spec's potential window (None = no window)."""
+    w = spec.analysis.get("potential_window") or {}
+    low, high = w.get("low"), w.get("high")
+    scale = str(w.get("scale") or "reference")
+    if low is None and high is None:
+        return None, scale
+    return (None if low is None else float(low), None if high is None else float(high)), scale
 
 
 def default_analysis(kind: str) -> dict[str, Any]:

@@ -280,3 +280,7 @@ def view_state_defaults(target: Any) -> None:
     target.rate_selected_keys = []
     target.rate_color_by = "cycle"
     target.rate_match_by = "c_rate"
+    # the potential window of the cycling plots (2026-11-19, ui/potential_window_controls.py): none = every point
+    target.potential_window_low = None
+    target.potential_window_high = None
+    target.potential_window_scale = "reference"

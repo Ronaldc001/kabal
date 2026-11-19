@@ -79,7 +79,7 @@ def suggestion_for(catalog: Any, exp_id: str) -> tuple[int | None, str]:
 
 def earlier_rows(
     catalog: Any, exp_id: str, exp: dict[str, Any], *, first: int, mode: str, active_mass_g: float | None, area_cm2: float | None,
-    reference_mass_g: float | None, basis: str, ref_cycle: int | None, shown_rows: list[Any],
+    reference_mass_g: float | None, basis: str, ref_cycle: int | None, shown_rows: list[Any], potential_window: Any = None,
 ) -> list[Any]:
     """Summary rows of the cycles that "Treat cycle N as cycle 1" hides, for the grey ✕ of Capacity & CE and Retention (2026-11-18).
 
@@ -102,7 +102,7 @@ def earlier_rows(
             return []
         _sum, rows = compute_cycle_summary_cached(
             df=sub, first_half_cycle=exp.get("first_half_cycle") or "discharge", mode=mode, active_mass_g=active_mass_g,
-            area_cm2=area_cm2, reference_mass_g=reference_mass_g,
+            area_cm2=area_cm2, reference_mass_g=reference_mass_g, potential_window=potential_window,
         )  # fmt: skip
         ref = next((r for r in shown_rows if ref_cycle is not None and int(r.cycle) == int(ref_cycle)), None)
         q_ref = _q(ref, basis) if ref is not None else 0.0

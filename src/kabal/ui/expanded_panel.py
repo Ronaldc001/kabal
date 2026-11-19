@@ -26,6 +26,7 @@ from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.dqdv_settings import DqdvFields
 from kabal.ui.legend_name_controls import LegendNameControls
 from kabal.ui.one_c_controls import OneCControls
+from kabal.ui.potential_window_controls import PotentialWindowControls
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.rate_controls import CurrentControls
 from kabal.ui.section_card import SectionCard, section_card
@@ -312,6 +313,8 @@ class CyclingControls:
             name="Connect across steps", value=getattr(host, "connect_steps", False), margin=0, css_classes=["kabal-connect-steps"],
         )
         self.connect_chk.description = "Draw the Capacity and Retention lines in one piece across the current steps (coloured by experiment only)"
+        # the potential window (2026-11-19): only what happens inside it counts; stored in the PlotSpec
+        self.window = PotentialWindowControls(host, lambda: self._on_change("window"))
         # axis ranges (Phase 8d review round): kept with the plot's look, by the pane the host shows the plot in
         self.ranges = AxisRangeControls(lambda: _range_pane(host))
         # legend names (2026-11-19): one text field per curve, kept with the plot's look
@@ -483,12 +486,14 @@ class CyclingControls:
             "Plot Options",
             self.grid_chk,
             self.connect_chk,
+            self.window.box,
             self.current_format_select,
             self.one_c.box,
             self.ranges.box,
             self.legend_names.box,
             css="kabal-sec-options",
-            summary=lambda: ("Grid on" if self.grid_chk.value else "Grid off") + (f" · {self.ranges.summary()}" if self.ranges.ranges() else ""),
+            summary=lambda: ("Grid on" if self.grid_chk.value else "Grid off") + (f" · {self.ranges.summary()}" if self.ranges.ranges() else "")
+            + (f" · {self.window.summary()}" if self.window.summary() else ""),
         )
         self.box = pn.Column(
             self.cycles_section, self.direction_section, self.current_section, self.units_section, self.options_section,
@@ -872,6 +877,7 @@ class CyclingControls:
         self.ret_ref_input.visible = False
         self._sync_ref_select()
         self.numbering.sync()
+        self.window.sync()
         self._sync_thresholds()
         self.sync_reference(getattr(h, "retention_ref", None))
         self.sync_cycle_visibility()
@@ -891,6 +897,8 @@ class CyclingControls:
         self.ce_box.visible = kind == "capacity_ce"
         self.connect_chk.visible = kind in ("capacity_ce", "retention")
         self.ret_box.visible = kind == "retention"
+        self.window.box.visible = cycling
+        self.window.set_kind(kind)
         capacity = kind in CAPACITY_KINDS
         self.per_cycle_note.visible = capacity
         sheets = [TOGGLE_BUTTON_GROUP_CSS, NARROW_SEGMENTS_CSS] + ([GREY_PER_CYCLE_CSS] if capacity else [])

@@ -25,6 +25,7 @@ from kabal.core.analysis.efficiency import (
     compute_cycle_summary_cached,
 )
 from kabal.core.analysis.memo import LRUMemo, frame_fingerprint, meta_fingerprint
+from kabal.core.analysis.potential_window import CE_WINDOW_NOTE, PotentialWindow, to_data_scale, window_of
 from kabal.core.analysis.profiles import ProfileTraceData, parse_cycle_spec, prepare_profile_series
 from kabal.core.analysis.rate import (
     RateSelection,
@@ -93,6 +94,14 @@ class CyclingInputs:
     cycle_mode: str = "all"
     cycle_one: int = 1
     cycle_pick: str = ""
+    #: the potential window (2026-11-19): ``(from, to)`` in volts on ``potential_window_scale`` (``reference`` / ``li``), None = all;
+    #: only what happens inside it counts (capacities, CE, retention, profile and dQ/dV points), ``core.analysis.potential_window``
+    potential_window: tuple[float | None, float | None] | None = None
+    potential_window_scale: str = "reference"
+
+    @property
+    def window(self) -> PotentialWindow:
+        return window_of(self.potential_window)
 
     @property
     def rate_selection(self) -> RateSelection:
@@ -149,6 +158,8 @@ class CyclingData:
     #: the format of the current labels and each experiment's electrode area (for the footer note, ``current_note_lines``)
     current_format: str = "auto"
     areas: dict[str, float | None] = field(default_factory=dict)
+    #: the potential window as the plots say it ("1.00–2.00 V vs Li-In"), empty without one
+    window_text: str = ""
     #: "Steps matched by current" of a comparison narrowed to some steps (a note under the plot, never in the legend)
     matched_note: str = ""
 
@@ -308,10 +319,12 @@ def rate_summary_rows(
     direction: str = "discharge",
     retention_mode: str = "first_step",
     steps: list[RateStep] | None = None,
+    potential_window: Any = None,
 ) -> tuple[list[RateStep], list[RateSummaryRow]]:
     """(every rate step, the summary rows of ``steps`` or of every step) of one experiment (Phase 12e): the capacity per step in
     ``capacity_mode`` units without the cycles the user excluded (``catalog.rate_settings``), retention by ``retention_mode``. The
-    Experiment card passes the steps its Current selection shows; a dashboard panel shows every step."""
+    Experiment card passes the steps its Current selection shows; a dashboard panel shows every step. ``potential_window``: in the
+    data's volts (``data_window``); only the charge passed inside it counts."""
     all_steps = rate_steps_for(catalog, exp_id, exp, df)
     ref_m = exp.get("active_mass_g") if exp.get("cell_role", "active") == "control" else None
     _sum_df, rows = compute_cycle_summary_cached(
@@ -321,6 +334,7 @@ def rate_summary_rows(
         active_mass_g=exp.get("active_mass_g"),
         area_cm2=exp.get("area_cm2"),
         reference_mass_g=ref_m,
+        potential_window=potential_window,
     )
     try:
         settings = catalog.rate_settings(exp_id) if catalog else None
@@ -351,7 +365,42 @@ def plot_note_lines(data: CyclingData, kind: str) -> list[str]:
     lines = list(current_note_lines(data))
     if data.matched_note:
         lines.append(data.matched_note)
+    lines += window_note_lines(data.window_text, kind)
     return lines
+
+
+def window_note_lines(window_text: str, kind: str) -> list[str]:
+    """The potential-window lines under a plot of ``kind`` ("Capacity in 1.00–2.00 V vs Li-In", and the CE note for Capacity & CE)."""
+    if not window_text:
+        return []
+    what = "Points" if kind in ("profile", "dqdv") else "Capacity"
+    lines = [f"{what} in {window_text}"]
+    if kind == "capacity_ce":
+        lines.append(CE_WINDOW_NOTE)
+    return lines
+
+
+def window_scale_label(catalog: CatalogManager | None, experiment_ids: list[str], scale: str) -> str:
+    """The scale a potential window is typed on, as the notes name it: ``Li+/Li``, the shared reference electrode, or ``reference``."""
+    from kabal.core.reference_electrode import LI_SCALE, SCALE_LI
+
+    if scale == SCALE_LI:
+        return LI_SCALE
+    return common_reference_electrode(catalog, experiment_ids) or "reference"
+
+
+def data_window(window: PotentialWindow, exp: dict[str, Any] | None, scale: str) -> PotentialWindow:
+    """An experiment's window in its data's potential: a window typed vs Li+/Li is moved by the offset of the experiment's reference
+    electrode (unchanged when that offset is unknown, as the potential axis itself does)."""
+    if not window.active:
+        return window
+    from kabal.core.reference_electrode import shift_for
+
+    try:
+        shift = shift_for(str((exp or {}).get("effective_reference_electrode") or ""), scale)
+    except ValueError:
+        return window
+    return to_data_scale(window, shift.offset_V)
 
 
 def apply_rate_selection(
@@ -459,6 +508,9 @@ def prepare_cycling_data(
 
     compared_exps = [e for eid in experiment_ids if (e := catalog.get_experiment(eid))]
     out.label_map = disambiguate_experiment_labels(compared_exps)
+    window = inputs.window
+    if window.active:
+        out.window_text = window.text(window_scale_label(catalog, experiment_ids, inputs.potential_window_scale))
     if inputs.rate_keys and len(experiment_ids) > 1:  # Phase 12b: how the steps were matched across the cells (a note, not a legend title)
         out.matched_note = "Steps matched by " + ("C-rate" if inputs.rate_match_by == "c_rate" else "current")
 
@@ -511,6 +563,7 @@ def prepare_cycling_data(
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
         out.shown_steps[exp_id] = shown_steps
         picked = capacity_pick(inputs.rate_selection, own_cycles)  # Pick... narrows Capacity & CE / Retention too (displayed numbers)
+        exp_window = data_window(window, exp, inputs.potential_window_scale)
 
         # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A change that adds or removes
         # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
@@ -521,12 +574,13 @@ def prepare_cycling_data(
             inputs.smoothing_window_mV, inputs.savgol_order, inputs.show_peaks, inputs.peak_prominence, inputs.max_peaks,
             inputs.reference_cycle, inputs.retention_basis, first_dir, inputs.parts,
             tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in shown_steps),
-            tuple(capacity_cycles) if capacity_cycles is not None else None,
+            tuple(capacity_cycles) if capacity_cycles is not None else None, exp_window.key(),
         )  # fmt: skip
 
         def _build_bundle(
             df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir,
             selected_cycles=exp_cycles, all_steps=all_steps, shown_steps=shown_steps, capacity_cycles=capacity_cycles,
+            exp_window=exp_window,
         ) -> dict[str, Any]:
             p_traces: list[ProfileTraceData] = []
             dq_traces: list[DQDVTraceData] = []
@@ -539,6 +593,7 @@ def prepare_cycling_data(
                         cycle_filter=selected_cycles,
                         step_types=step_types,
                         reference_mass_g=ref_m,
+                        potential_window=exp_window,
                     )
             except (ValueError, KeyError, RuntimeError, TypeError) as e:
                 logger.warning("Error preparing profiles for %s: %s", exp_id, e)
@@ -559,6 +614,7 @@ def prepare_cycling_data(
                         peak_prominence=inputs.peak_prominence,
                         max_peaks_per_trace=inputs.max_peaks,
                         reference_mass_g=ref_m,
+                        potential_window=exp_window,
                     )
             except (ValueError, KeyError, RuntimeError, TypeError) as e:
                 logger.warning("Error preparing dQ/dV for %s: %s", exp_id, e)
@@ -576,6 +632,7 @@ def prepare_cycling_data(
                     reference_mass_g=ref_m,
                     reference_cycle=inputs.reference_cycle,
                     retention_basis=inputs.retention_basis,
+                    potential_window=exp_window,
                 )
                 if capacity_cycles is not None:  # every cycle of the selected steps: the Cycles control never thins these plots
                     keep = set(capacity_cycles)
@@ -607,7 +664,7 @@ def prepare_cycling_data(
 
                 out.earlier_rows[exp_id] = earlier_rows(
                     catalog, exp_id, exp, first=k_shift + 1, mode=inputs.capacity_mode, active_mass_g=active_m, area_cm2=area_cm2, reference_mass_g=ref_m,
-                    basis=inputs.retention_basis, ref_cycle=ref.cycle, shown_rows=rows,
+                    basis=inputs.retention_basis, ref_cycle=ref.cycle, shown_rows=rows, potential_window=exp_window,
                 )  # fmt: skip
             if picked is not None:  # after the retention reference: picking cycles never moves the 100 %
                 rows = [r for r in rows if r.cycle in picked]

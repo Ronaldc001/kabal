@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.analysis.filter import compute_active_current_mask
+from kabal.core.analysis.potential_window import PotentialWindow, window_of, windowed_profile
 from kabal.core.model import (
     C_RATE_COL,
     CAPACITY_COL,
@@ -263,6 +264,7 @@ def prepare_profile_series(
     reference_mass_g: float | None = None,
     max_points_per_trace: int | None = 2000,
     rest_threshold_A: float = 1e-9,
+    potential_window: PotentialWindow | tuple[float | None, float | None] | None = None,
 ) -> list[ProfileTraceData]:
     """Extract and rescale voltage vs capacity half-cycle profile traces.
 
@@ -278,6 +280,8 @@ def prepare_profile_series(
         reference_mass_g: Optional reference mass in grams for control cells in specific mode.
         max_points_per_trace: Threshold above which LTTB downsampling is applied.
         rest_threshold_A: Current threshold in Amperes below which points are considered rest/OCV.
+        potential_window: (low, high) in the data's volts: only the points inside are kept, on a capacity axis that counts only
+            the charge passed inside the window (``core.analysis.potential_window``).
 
     Returns:
         List of ProfileTraceData objects for each requested half-cycle curve.
@@ -288,6 +292,7 @@ def prepare_profile_series(
     exp_id = exp_metadata.get("experiment_id", "")
     display_name = exp_metadata.get("name") or exp_id or "Experiment"
     cell_role = exp_metadata.get("cell_role", "active")
+    window = window_of(potential_window)
 
     # 1. Determine scaling factor and divisor
     mode_clean = mode.lower()
@@ -362,6 +367,12 @@ def prepare_profile_series(
         raw_cap_ah = sub_active[CAPACITY_COL].to_numpy(dtype=float)
         if len(raw_cap_ah) > 0 and raw_cap_ah[0] > 0:
             raw_cap_ah = raw_cap_ah - raw_cap_ah[0]
+        if window.active:  # only the points inside the window, the capacity counted from where the potential enters it
+            raw_cap_ah, inside = windowed_profile(raw_cap_ah, volts, window)
+            raw_cap_ah, volts = raw_cap_ah[inside], volts[inside]
+            sub_active = sub_active[inside]
+            if len(volts) == 0:
+                continue
 
         # Rescale: Ah -> mAh is * 1000.0; then / divisor
         cap_display = (raw_cap_ah * 1000.0) / divisor

@@ -129,6 +129,27 @@ def _rate_analysis(view: Any) -> dict[str, Any]:
     }
 
 
+def _window_analysis(view: Any) -> dict[str, Any]:
+    """The view's potential window as the spec's ``analysis.potential_window`` group (2026-11-19)."""
+    low = getattr(view, "potential_window_low", None)
+    high = getattr(view, "potential_window_high", None)
+    return {
+        "low": None if low is None else float(low),
+        "high": None if high is None else float(high),
+        "scale": str(getattr(view, "potential_window_scale", "reference") or "reference"),
+    }
+
+
+def _apply_window(view: Any, spec: PlotSpec) -> None:
+    """Load a spec's potential window into a view (a spec saved without one: no window)."""
+    window, scale = ps.potential_window_of(spec)
+    view.potential_window_low, view.potential_window_high = window if window is not None else (None, None)
+    view.potential_window_scale = scale
+    cyc = getattr(view, "_cycling", None)
+    if cyc is not None and hasattr(cyc, "window"):
+        cyc.window.sync()
+
+
 def _apply_rate(view: Any, spec: PlotSpec) -> None:
     """Load ``analysis.rate`` (and Colour by Current) into a view's Current state; a spec saved before 12b has the defaults."""
     rate = spec.analysis.get("rate") or {}
@@ -194,6 +215,7 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
     display["show_grid"] = bool(view.show_grid)
     analysis["rate"] = _rate_analysis(view)
     analysis["cycle_origins"] = _origins_map(catalog, [eid])
+    analysis["potential_window"] = _window_analysis(view)
     if kind in ("profile", "dqdv"):
         # the Experiment cards colour one experiment by cycle (colour bar) or, for a rate series, by current (Phase 12b)
         display["color_by"] = "current" if (getattr(view, "rate_color_by", "cycle") == "current" and len(getattr(view, "_rate_steps", [])) >= 2) else "cycle"
@@ -225,6 +247,7 @@ def _rate_summary_spec(view: Any, with_provenance: bool) -> PlotSpec:
         raise SpecCaptureError("This experiment is not a rate series (it runs at one current).")
     analysis, display = _defaults_for("rate_summary")
     analysis["retention_mode"] = str(getattr(view, "rate_retention_mode", "first_step"))
+    analysis["potential_window"] = _window_analysis(view)
     display["show_grid"] = bool(view.show_grid)
     spec = PlotSpec(
         kind="rate_summary",
@@ -379,6 +402,7 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
         view.retention_skip_partial = bool(a.get("skip_partial_first", True))
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
     _apply_rate(view, spec)
+    _apply_window(view, spec)
     if hasattr(view, "_cycling"):
         view._cycling.sync_from_host()  # every control of the side panel shows the loaded state (nothing is reported)
 
@@ -463,6 +487,7 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
     analysis["cycle_origins"] = _origins_map(catalog, [r.id for r in refs])
     display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)
     analysis["rate"] = _rate_analysis(view)
+    analysis["potential_window"] = _window_analysis(view)
     spec = PlotSpec(
         kind=kind,
         experiments=tuple(refs),
@@ -528,6 +553,7 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
 
         _silent(btn, MODE_LABELS[view.compare_color_by])
     _apply_rate(view, spec)
+    _apply_window(view, spec)
     view.rate_color_by = "cycle"
     if hasattr(view, "_cycling"):
         view._cycling.current.sync_from_host()
