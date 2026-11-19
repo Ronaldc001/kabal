@@ -90,7 +90,7 @@ def test_one_c_gap_names_what_is_missing() -> None:
 
 
 def test_one_c_text_shows_the_current_and_its_source() -> None:
-    assert one_c_text(OneC(2.89e-4, 100.0, 0.00289, "composition")) == "1C = 289 µA (composition dictionary)"
+    assert one_c_text(OneC(2.89e-4, 100.0, 0.00289, "composition")) == "1C = 289 µA (dictionary)"
     assert one_c_text(OneC(1e-3, 100.0, 0.01, "user")) == "1C = 1 mA (typed capacity)"
     assert one_c_text(OneC(None, None, None, "none")) == ""
 
@@ -110,13 +110,13 @@ def test_the_c_rate_formats_are_disabled_with_the_reason_and_the_1c_is_shown_whe
     c = CyclingControls(host, lambda _k: None, lambda *_a: None)
     sel = c.current_format_select
     assert sorted(sel.disabled_options) == ["c_decimal", "c_fraction"]
-    assert "needs composition capacity in the dictionary" in sel.description and not c.one_c_note.visible
+    assert "needs composition capacity in the dictionary" in sel.description
     host.infos = [("B22 · ZQ6", OneC(None, 100.0, None, "composition"))]
     c.sync_current_format()
     assert "needs active mass" in sel.description
     host.infos = [("B22 · ZQ6", OneC(2.89e-4, 100.0, 0.00289, "composition"))]
     c.sync_current_format()
-    assert sel.disabled_options == [] and c.one_c_note.visible and "1C = 289 µA (composition dictionary)" in c.one_c_note.object
+    assert sel.disabled_options == []
     sel.value = "c_fraction"
     assert host.current_format == "c_fraction"
     host.infos = [("B22 · ZQ6", OneC(None, None, 0.01, "none"))]  # 1C lost while C/n is chosen: back to the original label, never a silent fallback

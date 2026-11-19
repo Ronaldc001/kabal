@@ -126,7 +126,7 @@ class OneC:
     capacity_Ah: float | None
     theoretical_mAh_g: float | None
     mass_g: float | None
-    source: str  # "user" (the experiment's own value) | "composition" (the dictionary) | "none"
+    source: str  # "typed" (a 1C typed in the plot options) | "user" (the experiment's own capacity) | "composition" (the dictionary) | "none"
     #: what one gram refers to (the dictionary entry's basis, e.g. "CAM" = V2S3 + Li2S without electrolyte or additives) and where
     #: the value comes from (e.g. "group spreadsheet"; "experiment" for a typed value)
     basis: str = ""
@@ -244,12 +244,32 @@ def one_c_gap(one_c: OneC) -> str:
     return "needs " + " and ".join(parts) if parts else "needs a theoretical capacity and an active mass"
 
 
-def one_c_text(one_c: OneC) -> str:
-    """``1C = 0.289 mA (composition dictionary)``; empty when 1C is unknown."""
+def one_c_source_text(one_c: OneC, composition: str | None = None) -> str:
+    """Where 1C comes from, as the plot options say it: ``typed here`` / ``dictionary: <composition>`` / ``missing``
+    (a theoretical capacity typed in the metadata editor: ``typed capacity``)."""
+    if not one_c.known:
+        return "missing"
+    if one_c.source == "typed":
+        return "typed here"
+    if one_c.source == "composition":
+        return f"dictionary: {composition}" if composition else "dictionary"
+    return "typed capacity" if one_c.source == "user" else one_c.source
+
+
+def one_c_text(one_c: OneC, composition: str | None = None) -> str:
+    """``1C = 0.289 mA (dictionary: LFP)``; empty when 1C is unknown."""
     if not one_c.known or one_c.capacity_Ah is None:
         return ""
-    where = {"user": "typed capacity", "composition": "composition dictionary"}.get(one_c.source, one_c.source)
-    return f"1C = {format_current(one_c.capacity_Ah)} ({where})"
+    return f"1C = {format_current(one_c.capacity_Ah)} ({one_c_source_text(one_c, composition)})"
+
+
+def apply_typed_one_c(base: OneC, typed_mA: float | None) -> OneC:
+    """The 1C of an experiment with the manual value on top: a typed 1C (mA, = mAh for one hour) wins over the capacity the
+    dictionary or a typed theoretical capacity gives (``base``, :func:`resolve_one_c`); the other fields of ``base`` are kept."""
+    value = _positive(typed_mA)
+    if value is None:
+        return base
+    return OneC(value * 1e-3, base.theoretical_mAh_g, base.mass_g, "typed", base.basis, base.detail)
 
 
 def rate_label(step: RateStep, fmt: str = "auto", area_cm2: float | None = None) -> str:
@@ -922,6 +942,9 @@ class RateSettings:
     #: cycling plot of the experiment and hides the earlier cycles
     first_cycle: int = 1
     first_cycle_confirmed: bool = False
+    #: the 1C current in mA typed in the plot options (2026-11-19): this experiment's manual 1C, used by every plot of it; it wins over
+    #: the composition dictionary (:func:`apply_typed_one_c`). ``None`` = none typed.
+    one_c_mA: float | None = None
 
     @property
     def is_default(self) -> bool:
@@ -964,6 +987,8 @@ class RateSettings:
             d.update(retention_ref_cycle=int(self.retention_ref_cycle), retention_ref_confirmed=bool(self.retention_ref_confirmed))
         if self.first_cycle > 1:
             d.update(first_cycle=int(self.first_cycle), first_cycle_confirmed=bool(self.first_cycle_confirmed))
+        if self.one_c_mA is not None:
+            d["one_c_mA"] = float(self.one_c_mA)
         return json.dumps(d, separators=(",", ":"))
 
     @classmethod
@@ -989,7 +1014,8 @@ class RateSettings:
         ref_ok = isinstance(ref, int) and not isinstance(ref, bool) and ref >= 1
         first = d.get("first_cycle")
         first_ok = isinstance(first, int) and not isinstance(first, bool) and first > 1
-        return cls(
+        typed = _positive(d.get("one_c_mA")) if not isinstance(d.get("one_c_mA"), bool) else None
+        return cls(one_c_mA=typed,
             formation=str(formation), excluded_cycles=cycles, exclude_first_per_step=d.get("exclude_first_per_step") is True,
             retention_ref_cycle=int(ref) if ref_ok else None, retention_ref_confirmed=ref_ok and d.get("retention_ref_confirmed") is True,
             first_cycle=int(first) if first_ok else 1, first_cycle_confirmed=first_ok and d.get("first_cycle_confirmed") is True,
@@ -1174,6 +1200,7 @@ __all__ = [
     "RateSelection",
     "RateStep",
     "RateSummaryRow",
+    "apply_typed_one_c",
     "cluster_currents",
     "combine_cycle_filters",
     "cycle_step_map",
@@ -1192,6 +1219,7 @@ __all__ = [
     "match_basis",
     "one_c_capacity_Ah",
     "one_c_gap",
+    "one_c_source_text",
     "one_c_text",
     "parse_capacity_lines",
     "parse_capacity_table",

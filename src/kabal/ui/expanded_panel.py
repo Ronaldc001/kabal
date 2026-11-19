@@ -25,6 +25,7 @@ from kabal.ui.add_to_dashboard import StarButton
 from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.dqdv_settings import DqdvFields
 from kabal.ui.legend_name_controls import LegendNameControls
+from kabal.ui.one_c_controls import OneCControls
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.rate_controls import CurrentControls
 from kabal.ui.section_card import SectionCard, section_card
@@ -448,13 +449,14 @@ class CyclingControls:
             name="Current label format", options=self._format_options(host), value=host.current_format, sizing_mode="stretch_width",
             margin=(4, 0, 0, 0), css_classes=["kabal-current-format"],
         )  # fmt: skip
-        self.one_c_note = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width", css_classes=["kabal-one-c-note"])
+        # "1C = [ ] mA": the experiment's manual 1C (stored with the experiment, not the plot); Compare: one row per experiment
+        self.one_c = OneCControls(host, lambda: self._one_c_changed())
         self._sync_format_tooltip()
         self.options_section = section_card(
             "Plot Options",
             self.grid_chk,
             self.current_format_select,
-            self.one_c_note,
+            self.one_c.box,
             self.ranges.box,
             self.legend_names.box,
             css="kabal-sec-options",
@@ -664,14 +666,11 @@ class CyclingControls:
         return gaps
 
     def _sync_format_tooltip(self) -> None:
-        import html as _html
-
-        from kabal.core.analysis.rate import C_RATE_FORMATS, one_c_text
+        from kabal.core.analysis.rate import C_RATE_FORMATS
 
         check = getattr(self.host, "current_density_available", None)
         has_area = True if check is None else bool(check())
         gaps = self._one_c_gaps(self.host)
-        infos = getattr(self.host, "one_c_infos", None)
         sel = self.current_format_select
         if gaps and sel.value in C_RATE_FORMATS:  # a disabled option cannot stay selected: back to the original label
             was, self._syncing = self._syncing, True
@@ -686,14 +685,12 @@ class CyclingControls:
             + ("" if has_area else " Current density (mA cm⁻²) is unavailable: set the electrode area of the experiment(s) first.")
             + (f" The C-rate formats are unavailable: {'; '.join(gaps)}." if gaps else "")
         )
-        lines = []
-        if not gaps and callable(infos):
-            items = infos()
-            lines = [one_c_text(o) if len(items) == 1 else f"{n}: {one_c_text(o)}" for n, o in items]
-        self.one_c_note.object = (
-            "<div style='font-size:12px; color:#64748b;'>" + "<br>".join(_html.escape(t) for t in lines) + "</div>" if lines else ""
-        )
-        self.one_c_note.visible = bool(lines)
+        self.one_c.refresh()
+
+    def _one_c_changed(self) -> None:
+        """A 1C was typed or cleared: the C-rate formats follow it, and the plots are drawn again with the new C-rates."""
+        self.sync_current_format()
+        self._on_change("rate")
 
     def sync_current_format(self) -> None:
         """Offer the formats the experiments allow (density needs the area) and show the host's choice, without reporting it."""

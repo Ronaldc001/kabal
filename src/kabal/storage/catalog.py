@@ -204,9 +204,25 @@ class CatalogManager:
     def one_c_basis(self, exp: dict[str, Any] | None) -> Any:
         """1C of an experiment (``core.analysis.rate.OneC``): its own typed theoretical capacity, else its composition's, × active mass.
         The file's battery capacity is never used (review answer 1, 2026-11-04). The one resolver of the project."""
+        from kabal.core.analysis.rate import RateSettings, apply_typed_one_c
+
+        base = self.theoretical_basis(exp)
+        typed = RateSettings.from_json((exp or {}).get("rate_settings_json")).one_c_mA if exp else None
+        return apply_typed_one_c(base, typed)
+
+    def theoretical_basis(self, exp: dict[str, Any] | None) -> Any:
+        """The theoretical capacity behind an experiment's 1C (``OneC`` without a manually typed 1C: typed capacity > dictionary)."""
         from kabal.core.analysis.rate import resolve_one_c
 
         return resolve_one_c(exp, self.composition_capacity_values())
+
+    def set_typed_one_c(self, experiment_id: str, one_c_mA: float | None) -> None:
+        """Store (or clear with ``None``) the 1C typed in the plot options as this experiment's manual 1C; every plot of it uses it."""
+        from dataclasses import replace
+
+        settings = replace(self.rate_settings(experiment_id), one_c_mA=one_c_mA)
+        self.set_rate_settings(experiment_id, settings)
+        self.recompute_experiment_c_rates(experiment_id)
 
     def learn_composition(self, composition: str | None) -> list[str]:
         """The user confirmed or typed ``composition``: its parts the parser does not know yet join the dictionary. Returns the new terms."""
@@ -935,7 +951,7 @@ class CatalogManager:
         self._apply_formulation(exp)
         # one source of truth for the theoretical capacity (utilization, C-rates, warnings, the editor): typed value > dictionary
         try:
-            basis = self.one_c_basis(exp)
+            basis = self.theoretical_basis(exp)  # the capacity, not a typed 1C (that one is only a current: see one_c_basis)
         except Exception:  # an unreadable dictionary never hides an experiment; the cause is logged
             logger.exception("Could not resolve 1C of %s", experiment_id)
             basis = None

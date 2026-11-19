@@ -256,6 +256,35 @@ def rate_steps_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, A
     return apply_rate_settings(steps, settings)
 
 
+@dataclass(frozen=True)
+class OneCEntry:
+    """What the plot options show of one experiment's 1C: its effective value and where it comes from."""
+
+    experiment_id: str
+    name: str
+    one_c: Any  #: ``core.analysis.rate.OneC`` (typed 1C > dictionary > missing)
+    composition: str | None
+    typed_mA: float | None
+
+
+def one_c_entries(catalog: CatalogManager | None, experiment_ids: list[str]) -> list[OneCEntry]:
+    """The 1C of each experiment for the plot options (never raises: an experiment that cannot be read is left out, the cause is logged)."""
+    if catalog is None:
+        return []
+    out: list[OneCEntry] = []
+    for eid in experiment_ids:
+        try:
+            exp = catalog.get_experiment(eid)
+            if not exp:
+                continue
+            one_c = catalog.one_c_basis(exp)
+            typed = one_c.capacity_Ah * 1000.0 if one_c.source == "typed" and one_c.capacity_Ah else None
+            out.append(OneCEntry(eid, format_base_experiment_label(exp, eid), one_c, exp.get("composition") or None, typed))
+        except Exception:
+            logger.exception("Could not resolve 1C of %s", eid)
+    return out
+
+
 def rate_blocks_for(catalog: CatalogManager | None, exp_id: str, exp: dict[str, Any] | None, df: pd.DataFrame | None) -> list[CRateBlock]:
     """The rate steps of an experiment as Capacity & CE blocks. Empty when the experiment has fewer than two steps (no bands then)."""
     steps = rate_steps_for(catalog, exp_id, exp, df)

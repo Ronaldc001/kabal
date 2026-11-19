@@ -244,7 +244,7 @@ def test_capacity_lines_of_the_composition_dictionary() -> None:
 
 def test_plotspec_stores_the_current_selection_and_old_specs_get_the_defaults() -> None:
     for kind in ps.CYCLING_KINDS:
-        assert ps.default_analysis(kind)["rate"] == {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}
+        assert ps.default_analysis(kind)["rate"] == {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}
     assert {"first", "last"} <= set(ps.CYCLE_MODES) and ps.VIEW_ENUMS["cycle_mode"]["Last"] == "last"
     spec = ps.default_spec("profile", ["EXP-0001"])
     spec = ps.PlotSpec(

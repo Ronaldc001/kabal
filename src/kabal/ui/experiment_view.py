@@ -2108,10 +2108,13 @@ class ExperimentView:
 
     def one_c_infos(self) -> list[tuple[str, Any]]:
         """``[(name, OneC)]`` of the open experiment (what the C-rate label formats need: its 1C)."""
-        from kabal.core.linking import format_base_experiment_label
+        return [(e.name, e.one_c) for e in self.one_c_entries()]
 
-        exp = self.catalog.get_experiment(self.active_experiment_id) if (self.catalog and self.active_experiment_id) else None
-        return [(format_base_experiment_label(exp), self.catalog.one_c_basis(exp))] if exp and self.catalog else []
+    def one_c_entries(self) -> list[Any]:
+        """The 1C of the open experiment (``cycling_render.OneCEntry``): what the "1C = … mA" field shows and edits."""
+        from kabal.ui.cycling_render import one_c_entries
+
+        return one_c_entries(self.catalog, [self.active_experiment_id] if self.active_experiment_id else [])
 
     def current_density_available(self) -> bool:
         """True when the open experiment has an electrode area (the current density needs it)."""

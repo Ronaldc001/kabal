@@ -134,7 +134,7 @@ def test_saved_selection_renders_as_saved(project) -> None:
     key = view._current_bar.chips.options["10 µA · C/29"]
     view._current_bar.chips.value = [key]
     spec = spec_capture.experiment_spec(view, "capacity_ce")
-    assert spec.analysis["rate"] == {"steps": [key], "match_by": "c_rate", "cycles_per_step": "all", "pick": ""}
+    assert spec.analysis["rate"] == {"steps": [key], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}
     back = ps.parse(ps.to_json(spec)).spec
     fig = panel_render.render_spec(back, catalog, is_dashboard=False).figure
     xs = {int(x) for t in fig.data if t.x is not None for x in t.x if x is not None}
