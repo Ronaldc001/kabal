@@ -101,7 +101,7 @@ from kabal.ui.expanded_panel import (
 )
 from kabal.ui.experiment_view import create_plot_skeleton
 from kabal.ui.plot_click_bridge import PlotClickBridge
-from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
+from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe, quantised
 from kabal.ui.plot_style import (
     OKABE_ITO_PALETTE,
     build_bode_figure,
@@ -753,7 +753,11 @@ class CompareView:
         return self._main_column
 
     def _on_one_plot_size(self, size: Any) -> None:
-        """The probe measured the One-plot figure: tell the DRT card (it redraws Cascade / Heatmap when the width changed)."""
+        """The probe measured the One-plot figure: its automatic tick count follows the size (2026-11-19), and the DRT card is told
+        (it redraws Cascade / Heatmap when the width changed)."""
+        hint = quantised(size)
+        if hint != list(self._one_plot_pane.size_hint):
+            self._one_plot_pane.size_hint = hint
         try:
             width = float(size[0])
         except (TypeError, ValueError, IndexError):

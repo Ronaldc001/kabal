@@ -97,7 +97,7 @@ from kabal.ui.empty_state import empty_state_html
 from kabal.ui.expanded_panel import CyclingControls, ExpandedChrome, units_of
 from kabal.ui.kk_panel import KKOptionsPanel, c0_evidence_text, kk_summary_html
 from kabal.ui.lazy_part import LazyPart
-from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe
+from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe, size_probe_for
 from kabal.ui.plot_style import (
     build_bode_figure,
     build_dqdv_figure,
@@ -663,6 +663,9 @@ class ExperimentView:
             styles={"width": "100%", "height": "100%"},
             config={"responsive": True, "scrollZoom": False, "displayModeBar": "hover"},
         )
+        #: size probes of the plot cards and of the Analyze view (the automatic tick count follows the measured plot area)
+        self._size_probes: dict[str, PlotSizeProbe] = {}
+        self._size_probes["expanded"] = size_probe_for(self._expanded_plot_pane, "kabal-expanded-plot-wrapper")
         self._expanded_title_pane = pn.pane.HTML("<h3>Expanded Plot</h3>")
         self._expanded_current_note = pn.pane.HTML(
             "", margin=(2, 0, 0, 0), visible=False, css_classes=["kabal-expanded-current-line"], styles={"flex": "0 0 auto"}
@@ -2531,6 +2534,7 @@ class ExperimentView:
             self._expanded_plot_pane,
             self._expanded_current_note,
             self._expanded_missing_mass,
+            self._size_probes["expanded"],
             css_classes=["kabal-expanded-plot-wrapper"],
             stylesheets=[EXPANDED_PLOT_WRAPPER_CSS],
             styles={
@@ -3113,9 +3117,12 @@ class ExperimentView:
             self._card_dqdv_fields.set_values(self.delta_v_mv, self.smoothing_window_mv, self.savgol_order)
             # the card's own dQ/dV fields, peaks switch and sliders are no longer shown (they stay in sync with the expanded view's)
 
+        # the measured plot area: the automatic tick count follows the card's real size (2026-11-19, like a Dashboard panel)
+        self._size_probes[plot_key] = size_probe_for(plot_pane, "kabal-plot-wrapper")
         plot_wrapper = pn.Column(
             loading_pane,
             plot_pane,
+            self._size_probes[plot_key],
             sizing_mode="stretch_both",
             css_classes=["kabal-plot-wrapper"],
             stylesheets=[CARD_PLOT_WRAPPER_CSS],

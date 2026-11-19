@@ -96,3 +96,18 @@ def quantised(size: object, step: int = 20) -> list[int]:
 
 #: The probe sits inside plot wrappers whose CSS makes every child fill the wrapper: it must never catch the pointer.
 PROBE_STYLES = {"pointer-events": "none", "visibility": "hidden"}
+
+
+def size_probe_for(pane: object, wrapper_class: str) -> PlotSizeProbe:
+    """A probe for the plot of ``pane`` (an ``app_style.StyledPlotly``) inside the wrapper ``.{wrapper_class}``: the measured plot area
+    becomes the pane's ``size_hint`` (quantised), so its automatic tick count follows the real size (2026-11-19: the Experiment cards,
+    Analyze and Compare, like a Dashboard panel). Put the probe inside that wrapper."""
+    probe = PlotSizeProbe(wrapper_class=wrapper_class, margin=0, width=0, height=0, styles=PROBE_STYLES)
+
+    def _measured(event: object) -> None:
+        hint = quantised(getattr(event, "new", None))
+        if hint != list(getattr(pane, "size_hint", []) or []):
+            pane.size_hint = hint  # type: ignore[attr-defined]
+
+    probe.param.watch(_measured, "size")
+    return probe
