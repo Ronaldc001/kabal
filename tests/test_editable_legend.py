@@ -62,6 +62,8 @@ def view_pane():
 
 
 def test_dragging_the_legend_and_editing_a_name_on_the_plot_store_the_look(view_pane: StyledPlotly) -> None:
+    assert not view_pane.config.get("edits")  # normal mode: the legend is not draggable, a click toggles a curve
+    view_pane.legend_edit = True  # "✎ Edit legend"
     assert view_pane.config["edits"] == {"legendPosition": True, "legendText": True}
     view_pane.relayout_data = {"legend.x": 0.25, "legend.y": 0.6}
     lay = app_style.view_look("compare", "capacity_ce").legend_layout
@@ -113,11 +115,32 @@ def test_an_explanatory_entry_can_be_renamed_on_the_plot_too(view_pane: StyledPl
     assert out.data[3].name == "Discharge (filled)"
 
 
-def test_a_click_on_a_legend_entry_edits_it_and_never_toggles_the_curve(view_pane: StyledPlotly) -> None:
+def test_legend_clicks_are_standard_in_normal_mode_and_edit_in_edit_mode(view_pane: StyledPlotly) -> None:
     fig = _fig()
     before = fig.to_json()
-    sent = StyledPlotly._plotly_json_wrapper(fig)["layout"]["legend"]
+    normal = view_pane._plotly_json_wrapper(fig)["layout"]["legend"]
+    assert "itemclick" not in normal and "itemdoubleclick" not in normal  # Plotly's standard: toggle / isolate
+    view_pane.legend_edit = True
+    sent = view_pane._plotly_json_wrapper(fig)["layout"]["legend"]
     assert sent["itemclick"] is False and sent["itemdoubleclick"] is False and sent["x"] == 1.02  # what the browser gets
     assert fig.to_json() == before  # the figure as built is never changed
     exported = pe.export_figure(_fig(), pe.ExportSettings(ft.SCREEN_BASELINE), None)
     assert exported.layout.legend.itemclick is None  # the files are not affected
+    view_pane.legend_edit = False  # "✓ Done": back to the standard clicks
+    assert not view_pane.config.get("edits") and "itemclick" not in view_pane._plotly_json_wrapper(fig)["layout"]["legend"]
+
+
+def test_the_bridge_toggles_the_plot_it_names(view_pane: StyledPlotly) -> None:
+    from kabal.ui.legend_mode import LegendModeBridge
+
+    other = StyledPlotly(_fig(), style_group="compare", style_kind="profile")
+    bridge = LegendModeBridge()
+    assert app_style.pane_css_class(view_pane.style_order) in view_pane.css_classes
+    bridge.toggle = f"{view_pane.style_order}:1"
+    assert view_pane.legend_edit and not other.legend_edit
+    assert view_pane.style_order in bridge.editing and other.style_order not in bridge.editing
+    bridge.toggle = f"{view_pane.style_order}:2"
+    assert not view_pane.legend_edit and view_pane.style_order not in bridge.editing
+    before = list(bridge.editing)
+    bridge.toggle = "999999:3"  # a plot that is gone: nothing happens
+    assert bridge.editing == before

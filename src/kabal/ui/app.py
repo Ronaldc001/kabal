@@ -77,6 +77,7 @@ from kabal.ui.experiment_view import ExperimentView
 from kabal.ui.export_dialog import ExportDialog
 from kabal.ui.figures_view import FiguresView
 from kabal.ui.import_dialog import ImportDialog
+from kabal.ui.legend_mode import LegendModeBridge
 from kabal.ui.metadata_editor import CSS_FIELD_STYLES, MetadataEditor
 from kabal.ui.profiles_view import ProfilesView
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS, PropertiesSidebar
@@ -261,6 +262,8 @@ class KabalApp:
 
         # Busy indicator & input blocking controller
         self.busy = BusyController()
+        #: the "✎ Edit legend" toggle next to every plot's legend (the user's answer of 2026-11-19)
+        self.legend_mode = LegendModeBridge()
         self.busy.on_error_notification = self.notify_error
         set_busy_controller(self.busy)
 
@@ -3318,7 +3321,7 @@ class KabalApp:
             ],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
-            sidebar=[self.busy.bridge],
+            sidebar=[self.busy.bridge, self.legend_mode],
         )
 
 

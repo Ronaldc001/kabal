@@ -47,6 +47,19 @@ def test_visual_drag_the_legend_and_edit_a_name_on_the_plot(page: Page, server: 
     page.locator(CARD).first.scroll_into_view_if_needed()
     page.locator(f"{CARD} .legend .bg").first.wait_for(state="attached", timeout=15000)
     visual_wait.idle(page)
+    # normal mode: the toggle reads "✎ Edit legend"; the legend is not draggable (no edits in the plot's config)
+    toggle = page.locator(f"{CARD} .kabal-legend-mode").first
+    toggle.wait_for(state="visible", timeout=10000)
+    assert "Edit legend" in (toggle.text_content() or "")
+    cfg = lambda: page.locator(f"{CARD} .js-plotly-plot").first.evaluate("gd => JSON.stringify((gd._context || {}).edits || {})")
+    lines.append(f"normal mode: button {toggle.text_content()!r}, edits {cfg()}")
+    assert "legendPosition\":true" not in cfg()
+    page.locator(CARD).first.screenshot(path=str(ARTIFACTS / "legend_mode_normal.png"))
+    toggle.click()
+    assert _wait_for(lambda: "Done" in (toggle.text_content() or "") and "legendPosition\":true" in cfg(), page=page), cfg()
+    lines.append(f"edit mode: button {toggle.text_content()!r}, edits {cfg()}")
+    page.locator(CARD).first.screenshot(path=str(ARTIFACTS / "legend_mode_editing.png"))
+    visual_wait.idle(page)
     before = _legend_box(page)
     plot = page.locator(f"{CARD} .js-plotly-plot").first.bounding_box()
     # drag the legend box by its frame: 40 % of the plot to the left and a little down
@@ -92,7 +105,21 @@ def test_visual_drag_the_legend_and_edit_a_name_on_the_plot(page: Page, server: 
     vis = page.locator(f"{CARD} .js-plotly-plot").first.evaluate("gd => gd.data.map(t => [t.name, t.visible === undefined ? true : t.visible])")
     lines.append(f"traces after the edit (name, visible): {vis}")
     page.locator(CARD).first.screenshot(path=str(ARTIFACTS / "legend_renamed.png"))
-    (ARTIFACTS / "legend_values.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert all(v is True for _n, v in vis), vis  # editing a name never hides a curve
+
+    # "✓ Done": back to normal; a click on an entry hides its curve again (Plotly's standard)
+    toggle = page.locator(f"{CARD} .kabal-legend-mode").first
+    toggle.click()
+    assert _wait_for(lambda: "Edit legend" in (toggle.text_content() or "") and "legendPosition\":true" not in cfg(), page=page), cfg()
+    visual_wait.idle(page)
+    page.wait_for_timeout(300)
+    # in normal mode Plotly's toggle rectangle lies over the entry (its standard click target): click at the text's place
+    page.locator(f"{CARD} .legend .legendtext", has_text="Renamed cell").first.click(force=True)
+    hidden = lambda: page.locator(f"{CARD} .js-plotly-plot").first.evaluate(
+        "gd => gd.data.filter(t => t.visible === 'legendonly').map(t => t.name)"
+    )
+    assert _wait_for(lambda: bool(hidden()), page=page), "a click in normal mode did not hide the curve"
+    lines.append(f"after Done, click on 'Renamed cell': hidden traces {hidden()}")
+    page.locator(CARD).first.screenshot(path=str(ARTIFACTS / "legend_mode_done_click.png"))
     (ARTIFACTS / "legend_values.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     app_style.clear_view_looks()

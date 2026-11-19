@@ -236,6 +236,24 @@ def clear_view_looks() -> None:
 clear_view_curve_colors = clear_view_looks  # the F2 name
 
 
+def pane_css_class(order: int) -> str:
+    """The CSS class that names one :class:`StyledPlotly` in the browser."""
+    return f"kabal-sp-{int(order)}"
+
+
+def pane_by_order(order: int) -> StyledPlotly | None:
+    """The live pane with this ``style_order`` (None when it is gone)."""
+    for pane in list(_panes):
+        if pane.style_order == order:
+            return pane
+    return None
+
+
+def panes_in_legend_edit() -> list[StyledPlotly]:
+    """The live panes in "✎ Edit legend" mode."""
+    return [p for p in list(_panes) if p.legend_edit]
+
+
 def live_panes(group: str) -> list[StyledPlotly]:
     """The panes of a view group that hold a figure, in creation order (the Style panel's "Curve colours" lists them)."""
     return sorted((p for p in _panes if p.style_group == group and p.object is not None), key=lambda p: p.style_order)
@@ -1138,10 +1156,9 @@ def styled_copy(
 
 
 def _legend_click_edits(layout: Mapping[str, Any]) -> dict[str, Any]:
-    """A click on a legend entry edits its name (2026-11-19, ``edits.legendText``). With the legend draggable, Plotly treats a click on
-    any entry (its text included) as a legend click and toggles the curve a moment later, so the curve vanished while its name was edited.
-    The entries' click / double-click toggles are turned off on screen (exports are not affected): a name is edited by a click, the box
-    moved by a drag, and an entry hidden from the legend with "Show in legend" in the plot's options."""
+    """In "Edit legend" mode a click on a legend entry edits its name (``edits.legendText``). With the legend draggable, Plotly treats a
+    click on any entry (its text included) as a legend click and toggles the curve a moment later, so the curve vanished while its name was
+    edited. In that mode only, the entries' click / double-click toggles are turned off on screen (exports are not affected)."""
     out = dict(layout)
     legend = out.get("legend")
     legend = dict(legend.to_plotly_json() if hasattr(legend, "to_plotly_json") else (legend or {}))  # a copy: the figure is not changed
@@ -1181,12 +1198,14 @@ class StyledPlotly(pn.pane.Plotly):
     style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
     style_label = param.String(default="", doc="how the Style panel names this plot")
     size_hint = param.List(default=[0, 0], doc="[width, height] px of the plot area when a probe measured it (the automatic tick count follows)")
+    legend_edit = param.Boolean(default=False, doc="'✎ Edit legend' mode: the legend box can be dragged and its names edited; clicks on entries do not toggle curves")
 
     # Python-side only: Panel would otherwise sync these params to the Bokeh PlotlyPlot model, which has no such properties
     # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
     _rename: ClassVar[dict[str, str | None]] = {
         **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None, "curve_styles": None, "legend_names": None,
         "axis_ticks": None, "legend_layout": None, "style_group": None, "style_kind": None, "style_label": None, "size_hint": None,
+        "legend_edit": None,
     }  # fmt: skip
 
     _counter = 0
@@ -1195,6 +1214,8 @@ class StyledPlotly(pn.pane.Plotly):
         super().__init__(object, **params)
         StyledPlotly._counter += 1
         self.style_order = StyledPlotly._counter
+        # the browser finds this pane by this class (the "✎ Edit legend" toggle, ui/legend_mode.py)
+        self.css_classes = [*self.css_classes, pane_css_class(self.style_order)]
         #: a pane whose plot kind changes (an expanded view, Compare's One plot) names its current kind through this callable
         self.kind_fn = kind_fn
         #: a dashboard pane: called with the new look when the legend is dragged or a legend text is edited on the plot (the panel stores it)
@@ -1222,8 +1243,11 @@ class StyledPlotly(pn.pane.Plotly):
             name = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.style_label or self.style_kind or "kabal_plot").strip("_") or "kabal_plot"
             options = ft.camera_options(_active.template, name)
             config = dict(self.config or {})
-            # the legend is editable on the plot (2026-11-19): drag the box, click a name to edit it (stored in the look)
-            edits = {**dict(config.get("edits") or {}), "legendPosition": True, "legendText": True}
+            # the legend is editable on the plot only in "✎ Edit legend" mode (2026-11-19): drag the box, click a name to edit it
+            # (stored in the look); in normal mode a click toggles a curve and a double click isolates it (Plotly's standard)
+            edits = {k: v for k, v in dict(config.get("edits") or {}).items() if k not in ("legendPosition", "legendText")}
+            if self.legend_edit:
+                edits.update(legendPosition=True, legendText=True)
             if config.get("toImageButtonOptions") != options or config.get("edits") != edits:
                 config["toImageButtonOptions"] = options
                 config["edits"] = edits
@@ -1377,10 +1401,22 @@ class StyledPlotly(pn.pane.Plotly):
             logger.exception("Restyling a plot failed; showing it as built")
             return fig
 
-    @classmethod
-    def _plotly_json_wrapper(cls, fig: Any) -> dict[str, Any]:
-        """What Panel sends to the browser, with the legend's click toggles off (:func:`_legend_click_edits`); the figure itself is
-        never changed (it may be the cached figure as built)."""
+    def _plotly_json_wrapper(self, fig: Any) -> dict[str, Any]:  # type: ignore[override]
+        """What Panel sends to the browser. In "Edit legend" mode the legend's click toggles are off (:func:`_legend_click_edits`);
+        in normal mode the legend keeps Plotly's standard clicks. The figure itself is never changed (it may be the cached figure as built)."""
         out = super()._plotly_json_wrapper(fig)
-        out["layout"] = _legend_click_edits(out.get("layout") or {})
+        if self.legend_edit:
+            out["layout"] = _legend_click_edits(out.get("layout") or {})
         return out
+
+    # ---- "✎ Edit legend" mode (2026-11-19, the user's answer a)
+
+    @param.depends("legend_edit", watch=True)
+    def _legend_edit_changed(self) -> None:
+        """Entering / leaving the mode: the config's ``edits`` (drag, rename) and the legend's click toggles follow; the redraw sends both."""
+        self.apply_camera_options()
+        if self.object is not None:
+            self.param.trigger("object")
+
+    def toggle_legend_edit(self) -> None:
+        self.legend_edit = not self.legend_edit
