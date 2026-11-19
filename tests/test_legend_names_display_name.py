@@ -21,22 +21,44 @@ def _exp(**kw: object) -> dict:
 # ------------------------------------------------------------------------------------------------------ 1. Display Name
 
 
+def _typed(**kw: object) -> dict:
+    return _exp(name_source="user", name_confirmed=True, **kw)
+
+
 def test_the_label_follows_the_display_name_and_returns_to_the_automatic_one() -> None:
     assert format_base_experiment_label(_exp()) == "B22 · ZQ6"
-    assert format_base_experiment_label(_exp(name="B22 · ZQ6 · 1M · 2025-03-01")) == "B22 · ZQ6"  # the generated long name is no override
-    assert format_base_experiment_label(_exp(name="My cell")) == "My cell"
-    assert format_base_experiment_label(_exp(name="My cell, second try")) == "My cell, second try"  # a rename shows at once
-    assert display_name_override(_exp(name="My cell")) == "My cell"
-    assert display_name_override(_exp(name="")) == "" and display_name_override(_exp(name="EXP-0001")) == ""
+    assert format_base_experiment_label(_typed(name="B22 · ZQ6 · 1M · 2025-03-01")) == "B22 · ZQ6"  # the generated long name is no override
+    assert format_base_experiment_label(_typed(name="My cell")) == "My cell"
+    assert format_base_experiment_label(_typed(name="My cell, second try")) == "My cell, second try"  # a rename shows at once
+    assert display_name_override(_typed(name="My cell")) == "My cell"
+    assert display_name_override(_typed(name="")) == "" and display_name_override(_typed(name="EXP-0001")) == ""
     assert format_base_experiment_label(_exp(name="")) == "B22 · ZQ6"  # cleared: automatic again
 
 
+def test_label_precedence_a_name_read_from_the_file_is_not_a_display_name() -> None:
+    """The user's answer of 2026-11-19: per-plot legend name > display name typed or confirmed > Batch · Cell > file name."""
+    from kabal.core.linking import file_read_name
+
+    from_file = _exp(name="V2S3/1-8m", name_source="file")
+    assert format_base_experiment_label(from_file) == "B22 · ZQ6" and display_name_override(from_file) == ""
+    assert file_read_name(from_file) == "V2S3/1-8m"
+    assert format_base_experiment_label(_exp(name="V2S3/1-8m")) == "B22 · ZQ6"  # no source at all (a bare metadata dict): not one either
+    confirmed = _exp(name="V2S3/1-8m", name_source="file", name_confirmed=True)
+    assert format_base_experiment_label(confirmed) == "V2S3/1-8m" and file_read_name(confirmed) == ""
+    no_parts = _exp(name="V2S3/1-8m", name_source="file", batch=None, cell_id=None)
+    assert format_base_experiment_label(no_parts) == "V2S3/1-8m"  # nothing else: the file name
+    # the per-plot legend name wins over everything (applied by the plot's look)
+    fig = go.Figure([go.Scatter(x=[1], y=[1], name=format_base_experiment_label(_typed(name="My cell")), legendgroup="EXP-0001")])
+    out = app_style.styled_copy(fig, app_style.AppStyle(), None, app_style.PlotLook.of(legends={"EXP-0001": "Legend name"}))
+    assert out.data[0].name == "Legend name"
+
+
 def test_a_typed_name_with_a_separator_is_an_override_when_it_is_not_the_automatic_name() -> None:
-    assert format_base_experiment_label(_exp(name="Run A · 1M electrolyte")) == "Run A · 1M electrolyte"
+    assert format_base_experiment_label(_typed(name="Run A · 1M electrolyte")) == "Run A · 1M electrolyte"
 
 
 def test_two_experiments_with_the_same_display_name_are_still_told_apart() -> None:
-    a, b = _exp(name="Same"), _exp(experiment_id="EXP-0002", name="Same", description="3M", start_date="2025-03-02")
+    a, b = _typed(name="Same"), _typed(experiment_id="EXP-0002", name="Same", description="3M", start_date="2025-03-02")
     labels = disambiguate_experiment_labels([a, b])
     assert labels["EXP-0001"] != labels["EXP-0002"] and all(v.startswith("Same") for v in labels.values())
 

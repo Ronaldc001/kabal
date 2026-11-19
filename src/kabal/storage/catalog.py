@@ -834,9 +834,14 @@ class CatalogManager:
         reference_electrode_source: str = "none",
         reference_electrode_confirmed: bool = False,
         conflict_warnings: list[str] | None = None,
+        name_source: str | None = None,
+        name_confirmed: bool = False,
     ) -> str:
-        """Create a new experiment record with sequential ID EXP-xxxx."""
+        """Create a new experiment record with sequential ID EXP-xxxx. A ``name`` given here is taken as read from the file (``name_source``
+        ``file``, not a display name) unless ``name_source="user"`` says the user typed it (schema v19)."""
         exp_id = experiment_id or self.get_next_experiment_id()
+        if name_source is None:
+            name_source = "file" if name else "none"
 
         # Check notebook ID duplicate warning
         self.check_notebook_id_duplicate(notebook_id, current_experiment_id=exp_id)
@@ -926,6 +931,10 @@ class CatalogManager:
                 composition_confirmed,
                 filename_c_rate,
             ],
+        )
+        self.con.execute(
+            "UPDATE experiments SET name_source = ?, name_confirmed = ? WHERE experiment_id = ?",
+            [name_source, bool(name_confirmed or name_source == "user"), exp_id],
         )
         return exp_id
 

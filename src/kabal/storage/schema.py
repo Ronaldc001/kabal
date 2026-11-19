@@ -12,6 +12,7 @@ Per PRD Section 8.1 and Section 8.2:
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -19,7 +20,7 @@ import duckdb
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 18
+CURRENT_SCHEMA_VERSION = 19
 
 
 class DatabaseVersionError(Exception):
@@ -331,6 +332,8 @@ SCHEMA_TABLE_STATEMENTS = [
         experiment_id VARCHAR PRIMARY KEY,
         notebook_id VARCHAR,
         name VARCHAR NOT NULL,
+        name_source VARCHAR DEFAULT 'none',
+        name_confirmed BOOLEAN DEFAULT FALSE,
         base_name VARCHAR,
         batch VARCHAR,
         batch_source VARCHAR DEFAULT 'none',
@@ -1368,6 +1371,59 @@ def migrate_v17_to_v18(con: duckdb.DuckDBPyConnection) -> None:
             own = calibrated[0][1] if len(calibrated) == 1 else None
         if own is not None:
             con.execute("UPDATE xps_acquisitions SET calibration_json = ? WHERE acq_id = ?", [own, entry_id])
+    con.execute("CHECKPOINT;")
+
+
+#: ``app_meta`` key: what the v18 -> v19 migration decided for each experiment's stored name (JSON {experiment id: {name, source}})
+NAME_SOURCE_ARCHIVE_KEY = "v19_name_sources"
+
+
+def _name_key(text: str) -> str:
+    """A name compared with a file name: case, separators and the extension ignored."""
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", str(text or "").strip())
+    return re.sub(r"[\s_\-./\\]+", "", stem).lower()
+
+
+@register_migration(from_version=18)
+def migrate_v18_to_v19(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v18 to v19 (the user's answer of 2026-11-19): ``experiments.name_source`` / ``name_confirmed``. A name read from
+    a file is NOT a display name; only one the user typed or confirmed is. Existing names: a generated name (empty, batch · cell, the
+    automatic long name, the id, the base name) gets ``none``; a name that matches the base name or the start of a member file's name
+    (case and separators ignored) gets ``file`` (unconfirmed, amber in the metadata editor, where one click confirms it); any other name
+    was typed in the metadata editor and gets ``user`` (confirmed). Every decision is archived in ``app_meta[NAME_SOURCE_ARCHIVE_KEY]``."""
+    import json
+
+    from kabal.core.linking import stored_custom_name
+
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS name_source VARCHAR DEFAULT 'none'")
+    con.execute("ALTER TABLE experiments ADD COLUMN IF NOT EXISTS name_confirmed BOOLEAN DEFAULT FALSE")
+    cols = ["experiment_id", "notebook_id", "name", "base_name", "batch", "cell_id", "description", "start_date"]
+    rows = con.execute(f"SELECT {', '.join(cols)} FROM experiments").fetchall()
+    files: dict[str, list[str]] = {}
+    for eid, fname in con.execute(
+        "SELECT m.experiment_id, d.source_filename FROM experiment_members m JOIN datasets d ON d.dataset_id = m.dataset_id"
+    ).fetchall():
+        if fname:
+            files.setdefault(str(eid), []).append(str(fname))
+    archive: dict[str, dict[str, str]] = {}
+    for row in rows:
+        rec = dict(zip(cols, row, strict=True))
+        custom = stored_custom_name(rec)  # no source yet: the generated names are recognised here
+        eid = str(rec["experiment_id"])
+        if not custom:
+            continue  # stays 'none'
+        key = _name_key(custom)
+        from_file = bool(key) and (
+            key == _name_key(rec.get("base_name") or "") or any(_name_key(f).startswith(key) for f in files.get(eid, []))
+        )
+        source, confirmed = ("file", False) if from_file else ("user", True)
+        con.execute(
+            "UPDATE experiments SET name_source = ?, name_confirmed = ? WHERE experiment_id = ?", [source, confirmed, eid]
+        )
+        archive[eid] = {"name": custom, "source": source}
+    if archive:
+        con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [NAME_SOURCE_ARCHIVE_KEY, json.dumps(archive)])
+        logger.info("v19: experiment name sources: %s", archive)
     con.execute("CHECKPOINT;")
 
 

@@ -588,10 +588,11 @@ class MetadataEditor(param.Parameterized):
             margin=(0, 0, 8, 0),
         )
 
-        from kabal.core.linking import _fields, _parts_label, display_name_override
+        from kabal.core.linking import _fields, _parts_label, display_name_override, file_read_name
 
         computed_label = _parts_label(_fields(exp)) or f"Experiment {exp_id}"
         current_override = display_name_override(exp)
+        from_file = file_read_name(exp)  # read from a file, not confirmed: NOT a display name (the user's answer of 2026-11-19)
 
         name_input = pn.widgets.TextInput(
             name="Display Name",
@@ -602,12 +603,41 @@ class MetadataEditor(param.Parameterized):
 
         def on_name_change(event: Any) -> None:
             new_val = event.new.strip() if event.new else ""
-            self.catalog.update_experiment(exp_id, name=new_val)
+            self.catalog.update_experiment(
+                exp_id, name=new_val, name_source="user" if new_val else "none", name_confirmed=bool(new_val)
+            )
             self._show_toast("Display Name updated ✓")
             if self.on_change_callback:
                 self.on_change_callback()
 
         name_input.param.watch(on_name_change, "value")
+        name_file_row: list[Any] = []
+        if from_file:
+            use_btn = pn.widgets.Button(
+                name="Use as display name", button_type="light", margin=(0, 0, 0, 8), css_classes=["kabal-name-from-file-use"],
+                description="Confirm the name read from the file: it then labels this experiment in legends, titles and lists",
+            )  # fmt: skip
+
+            def on_use(_e: Any) -> None:
+                self.catalog.update_experiment(exp_id, name=from_file, name_source="user", name_confirmed=True)
+                self._show_toast("Display Name confirmed ✓")
+                self.refresh()
+                if self.on_change_callback:
+                    self.on_change_callback()
+
+            use_btn.on_click(on_use)
+            name_file_row = [
+                pn.Row(
+                    pn.pane.HTML(
+                        f"<div class='kabal-name-from-file' style='font-size:12px;color:#92400e;background:#fef3c7;border-radius:4px;"
+                        f"padding:3px 8px;'>Name read from the file: <b>{html.escape(from_file)}</b> (not used as the display name "
+                        f"until you confirm it; labels show <b>{html.escape(computed_label)}</b>)</div>",
+                        margin=0,
+                    ),
+                    use_btn,
+                    margin=(0, 0, 8, 0),
+                )
+            ]
 
         # ---------------------------------------------------------
         # Conflict Warnings Banner (Part A)
@@ -935,16 +965,17 @@ class MetadataEditor(param.Parameterized):
                 exp_id,
                 description=new_val,
             )
-            from kabal.core.linking import format_experiment_display_name
+            from kabal.core.linking import format_experiment_display_name, stored_custom_name
 
-            new_name = format_experiment_display_name(
-                batch=exp.get("batch"),
-                cell_id=exp.get("cell_id"),
-                description=new_val,
-                notebook_id=exp.get("notebook_id"),
-                fallback=f"Experiment {exp_id}",
-            )
-            self.catalog.update_experiment(exp_id, name=new_name)
+            if not stored_custom_name(exp):  # a typed or file-read name is kept; only a generated one follows the description
+                new_name = format_experiment_display_name(
+                    batch=exp.get("batch"),
+                    cell_id=exp.get("cell_id"),
+                    description=new_val,
+                    notebook_id=exp.get("notebook_id"),
+                    fallback=f"Experiment {exp_id}",
+                )
+                self.catalog.update_experiment(exp_id, name=new_name, name_source="none", name_confirmed=False)
             self._show_toast()
             self.refresh()
             if self.on_change_callback:
@@ -1693,6 +1724,7 @@ class MetadataEditor(param.Parameterized):
             page_title,
             confirm_all,
             name_input,
+            *name_file_row,
             *conflict_elements,
             sec_ident_header,
             ident_column,

@@ -140,7 +140,14 @@ def format_experiment_display_name(
     return " · ".join(parts)
 
 
-_LABEL_KEYS = ("notebook_id", "batch", "cell_id", "experiment_id", "name", "base_name", "description", "start_date")
+_LABEL_KEYS = (
+    "notebook_id", "batch", "cell_id", "experiment_id", "name", "base_name", "description", "start_date", "name_source", "name_confirmed",
+)  # fmt: skip
+
+#: ``experiments.name_source`` of a Display Name the user typed (schema v19). A name read from a file is ``file`` and is NOT a display
+#: name until the user confirms it (``name_confirmed``); the user's answer of 2026-11-19.
+NAME_SOURCE_USER = "user"
+NAME_SOURCE_FILE = "file"
 
 
 def _fields(exp: Any) -> dict[str, Any]:
@@ -155,9 +162,9 @@ def _parts_label(f: dict[str, Any]) -> str:
     return " · ".join(str(f[k]).strip() for k in ("notebook_id", "batch", "cell_id") if f.get(k))
 
 
-def display_name_override(exp: Any) -> str:
-    """The Display Name the user typed for an experiment, or ``""`` when the stored name is only one Kabal generated (the empty name, the
-    notebook · batch · cell label, the long automatic name with description and date, the experiment id or the base name)."""
+def stored_custom_name(exp: Any) -> str:
+    """The stored name when it is not one Kabal generated (the empty name, the notebook · batch · cell label, the long automatic name with
+    description and date, the experiment id or the base name), whoever wrote it; else ``""``."""
     f = _fields(exp)
     raw = str(f.get("name") or "").strip()
     eid = f.get("experiment_id") or ""
@@ -171,12 +178,30 @@ def display_name_override(exp: Any) -> str:
     return raw
 
 
+def name_is_display_name(exp: Any) -> bool:
+    """True when the stored name was typed by the user (``name_source = user``) or confirmed by them; a name read from a file, or one
+    with no source (an older row or a bare metadata dict), is not a display name."""
+    f = _fields(exp)
+    return str(f.get("name_source") or "").strip().lower() == NAME_SOURCE_USER or bool(f.get("name_confirmed"))
+
+
+def display_name_override(exp: Any) -> str:
+    """The Display Name typed or confirmed by the user, or ``""`` (none, a generated name, or a name read from a file)."""
+    return stored_custom_name(exp) if name_is_display_name(exp) else ""
+
+
+def file_read_name(exp: Any) -> str:
+    """A name read from a file that the user has not confirmed (shown amber in the metadata editor, never used as a display name)."""
+    return "" if name_is_display_name(exp) else stored_custom_name(exp)
+
+
 def format_base_experiment_label(
     exp: dict[str, Any] | ExperimentGroup,
     fallback: str | None = None,
 ) -> str:
-    """The label of an experiment in legends, titles and lists: the Display Name the user typed when there is one (read from the
-    experiment each time, so a rename shows at once), else ``{notebook_id} · {batch} · {cell_id}`` (omitting missing parts)."""
+    """The label of an experiment in legends, titles and lists (the user's answer of 2026-11-19). Precedence: a per-plot legend name (applied
+    by the plot's look, not here) > the Display Name typed or confirmed by the user (read from the experiment each time, so a rename shows
+    at once) > ``{notebook_id} · {batch} · {cell_id}`` (omitting missing parts) > the stored name (e.g. read from the file) > the id."""
     override = display_name_override(exp)
     if override:
         return override
