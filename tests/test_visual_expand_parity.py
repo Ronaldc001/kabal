@@ -2,7 +2,8 @@
 
 For every plot type the test opens the Experiment expand and the Compare view, reads the side panel from the DOM (ordered section
 headers and the type and label of every visible control) and asserts the two lists are equal, apart from the Compare-only section
-(experiments, plot, shape) and the Close button (Compare is a mode, not an overlay). The widths of the two panels are asserted equal and
+(experiments, plot, shape), the Close button (Compare is a mode, not an overlay) and the per-experiment rows (``PER_EXPERIMENT_CLASSES``:
+"Treat cycle N as cycle 1", 1C, legend names; Compare has one per compared cell, 2026-11-19). The widths of the two panels are asserted equal and
 side-by-side screenshots are saved as ``test-artifacts/expand_<type>_experiment.png`` / ``_compare.png``.
 
 EIS plot types: the spectrum selection differs by design (the workspace filters one experiment's spectra; Compare selects them by the
@@ -35,9 +36,14 @@ from tests.test_visual_overnight_a import (
 
 pytestmark = [pytest.mark.visual]
 
+#: the containers of per-experiment rows (one row per plotted experiment): left out of the comparison, only the shared controls count
+#: (the whole "Legend names" section: a plot coloured by cycle has no named curves, so the Experiment profile hides it)
+PER_EXPERIMENT_CLASSES = ("kabal-cycle-numbering", "kabal-one-c", "kabal-sec-legend-names")
+
 #: Walks the visible side panel (through shadow roots) and lists its headers and controls in document order.
 READ_PANEL_JS = """
 (sel) => {
+  const PER_EXPERIMENT = __PER__;
   const out = [];
   const tops = {};
   const panels = Array.from(document.querySelectorAll(sel));
@@ -63,6 +69,8 @@ READ_PANEL_JS = """
       if (!visible(el)) return;
       const cls = el.classList;
       if (cls.contains('kabal-compare-only-section') || cls.contains('kabal-expanded-actions') || cls.contains('kabal-expanded-edit-box') || cls.contains('kabal-ret-exp')) return;  // kabal-ret-exp: the Experiment-only reference box
+      // per-experiment rows (one per plotted cell, so Compare legitimately has more): "Treat cycle N as cycle 1", 1C, legend names
+      if (PER_EXPERIMENT.some((c) => cls.contains(c))) return;
       if (cls.contains('kabal-xrd-section-toggle')) {  // the title of a collapsible card (the cards are all opened before reading)
         const btn = el.shadowRoot ? el.shadowRoot.querySelector('button') : el.querySelector('button');
         const title = (btn ? btn.textContent : el.textContent).replace(/[▸▾]/g, '').replace(/\\s+/g, ' ').trim();
@@ -93,6 +101,7 @@ READ_PANEL_JS = """
   return { items: out, width: Math.round(rect.width), hasStar, tops };
 }
 """
+READ_PANEL_JS = READ_PANEL_JS.replace("__PER__", "[" + ", ".join(repr(c) for c in PER_EXPERIMENT_CLASSES) + "]")
 
 #: how much lower than in the Experiment expand the first shared section may start in Compare (the Compare-only rows)
 COMPARE_ONLY_MAX_PX = 230  # the Experiments and Plot cards are collapsed cards (Phase 11f); it was 430 while the plot buttons were an open column

@@ -106,6 +106,8 @@ def size_probe_for(pane: object, wrapper_class: str) -> PlotSizeProbe:
 
     def _measured(event: object) -> None:
         hint = quantised(getattr(event, "new", None))
+        if min(hint) < 40:  # measured while hidden or collapsed: keep the last real size
+            return
         if hint != list(getattr(pane, "size_hint", []) or []):
             pane.size_hint = hint  # type: ignore[attr-defined]
 

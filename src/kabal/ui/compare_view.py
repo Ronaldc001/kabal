@@ -762,7 +762,7 @@ class CompareView:
         """The probe measured the One-plot figure: its automatic tick count follows the size (2026-11-19), and the DRT card is told
         (it redraws Cascade / Heatmap when the width changed)."""
         hint = quantised(size)
-        if hint != list(self._one_plot_pane.size_hint):
+        if min(hint) >= 40 and hint != list(self._one_plot_pane.size_hint):  # a size measured while hidden is not used
             self._one_plot_pane.size_hint = hint
         try:
             width = float(size[0])

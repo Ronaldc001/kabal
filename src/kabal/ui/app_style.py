@@ -1088,6 +1088,23 @@ def styled_copy(
 # ---------------------------------------------------------------------------------------------------------- the pane
 
 
+def _without_zero_size(fig: Any) -> Any:
+    """``fig`` without a layout height / width below Plotly's minimum (10 px). Panel writes the size it measured into the layout
+    without validation; a pane measured while hidden carries 0, and the restyled copy would then fail Plotly's validation
+    ("Invalid value ... for the 'height' property"). Panel sizes the figure from its element when it is drawn anyway."""
+    layout = getattr(fig, "layout", None)
+    if layout is None:
+        return fig
+    props = getattr(layout, "_props", None)
+    if not isinstance(props, dict):
+        return fig
+    for key in ("height", "width"):
+        value = props.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 10:
+            props.pop(key, None)
+    return fig
+
+
 class StyledPlotly(pn.pane.Plotly):
     """The Plotly pane of the app: shows a restyled copy of its figure (see the module docstring)."""
 
@@ -1178,6 +1195,7 @@ class StyledPlotly(pn.pane.Plotly):
 
     def _to_figure(self, obj: Any) -> Any:
         fig = super()._to_figure(obj)
+        fig = _without_zero_size(fig)
         try:
             return styled_copy(fig, _active, None, self.look(), self.size_hint)
         except Exception:
