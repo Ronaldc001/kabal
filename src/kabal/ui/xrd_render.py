@@ -937,7 +937,18 @@ def figure_heatmap(
             pot_label, clip_pct=float(n.get("clip_pct") or 99.0), mode=mode, fit_range=fit_x,
             noise=sigma if mode != "difference" else None, reference_label=ref_label, column_norm=column_norm, noise_k=k_noise,
             axis=axis if by_wavelength else "2theta",
+            saturate_pct=float(n.get("saturate_pct") or 100.0), colour_mode=str(n.get("colour_mode") or "single"),
+            split_pct=float(n.get("split_pct") or 20.0),
         )  # fmt: skip
+        if mode != "difference" and float(n.get("saturate_pct") or 100.0) < 100.0:
+            notes.append(
+                f"Colour saturated above {float(n['saturate_pct']):g} % of the maximum shown: brighter values take the top colour."
+            )
+        if mode != "difference" and n.get("colour_mode") == "two_scale":
+            notes.append(
+                f"Two colour scales: below {float(n.get('split_pct') or 20.0):g} % of the maximum Viridis, above it a red scale "
+                f"with its own gradient (the split is marked on the colour bar)."
+            )
         if column_norm:
             notes.append(
                 f"Each 2θ column is divided by its own maximum over the scans (0–1, linear scale): the colour shows how each peak "

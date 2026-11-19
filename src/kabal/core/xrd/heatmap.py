@@ -174,18 +174,105 @@ def colour_limits(
     return (lo, hi) if hi > lo else None
 
 
+#: colour modes of the intensity heatmap (2026-11-19): one colour map, or two maps split at a threshold
+COLOUR_MODES = ("single", "two_scale")
+DEFAULT_SATURATE_PCT = 100.0  # 100 = no manual saturation (the clip percentile decides)
+DEFAULT_SPLIT_PCT = 20.0
+
+
+def scaled_level(fraction: float, max_value: float, scale: str, log_floor: float | None = None) -> float | None:
+    """The colour value of ``fraction`` × the maximum relative intensity on the colour scale ``scale`` (``linear`` / ``sqrt`` / ``log``,
+    as drawn: √I or log10 I). ``max_value`` is the maximum intensity BEFORE the scale. None when it has no finite colour value."""
+    level = float(fraction) * float(max_value)
+    if not np.isfinite(level) or level <= 0:
+        return None
+    if scale == "sqrt":
+        return float(np.sqrt(level))
+    if scale == "log":
+        floor = float(log_floor) if (log_floor is not None and log_floor > 0) else 0.0
+        return float(np.log10(max(level, floor))) if max(level, floor) > 0 else None
+    return level
+
+
+@dataclass(frozen=True)
+class ColourRange:
+    """The colour limits of an intensity heatmap after the manual saturation and the two-scale split (all on the drawn scale)."""
+
+    zmin: float
+    zmax: float
+    saturated: bool  # zmax was set by "Saturate above x % of max"
+    split: float | None  # the threshold between the two colour maps (two-scale mode), else None
+
+    @property
+    def split_fraction(self) -> float | None:
+        """Where the split falls on the colour bar (0 = bottom, 1 = top)."""
+        if self.split is None or self.zmax <= self.zmin:
+            return None
+        return float(min(max((self.split - self.zmin) / (self.zmax - self.zmin), 0.0), 1.0))
+
+
+def colour_range(
+    limits: tuple[float, float] | None,
+    max_value: float,
+    scale: str,
+    saturate_pct: float = DEFAULT_SATURATE_PCT,
+    colour_mode: str = "single",
+    split_pct: float = DEFAULT_SPLIT_PCT,
+    log_floor: float | None = None,
+) -> ColourRange | None:
+    """The colour range of an intensity heatmap (2026-11-19).
+
+    ``limits`` = the percentile limits (:func:`colour_limits`). ``saturate_pct`` < 100: the top of the scale is that percentage of the
+    maximum relative intensity of the values shown (``max_value``, before √ / log); every brighter value takes the top colour (the bar is
+    marked "≥ x %"). ``colour_mode = "two_scale"``: ``split_pct`` % of the maximum splits the bar into two colour maps, one below, one
+    above, each with its own gradient (the strong peaks keep their relative differences). The split is kept inside the range."""
+    if limits is None:
+        return None
+    zmin, zmax = float(limits[0]), float(limits[1])
+    saturated = False
+    if saturate_pct is not None and 0.0 < float(saturate_pct) < 100.0:
+        top = scaled_level(float(saturate_pct) / 100.0, max_value, scale, log_floor)
+        if top is not None and top > zmin:
+            zmax, saturated = top, True
+    split = None
+    if colour_mode == "two_scale":
+        s = scaled_level(float(split_pct) / 100.0, max_value, scale, log_floor)
+        if s is not None and zmin < s < zmax:
+            split = s
+    return ColourRange(zmin, zmax, saturated, split)
+
+
+def two_scale_colorscale(split_fraction: float, low: list[str], high: list[str]) -> list[list[float | str]]:
+    """One Plotly colour scale made of two maps: ``low`` spread over [0, split], ``high`` over [split, 1] (a hard step at the split)."""
+    f = float(min(max(split_fraction, 1e-6), 1.0 - 1e-6))
+    out: list[list[float | str]] = []
+    for i, c in enumerate(low):
+        out.append([f * i / (len(low) - 1), c])
+    for i, c in enumerate(high):
+        out.append([f + (1.0 - f) * i / (len(high) - 1), c])
+    out[len(low) - 1][0] = f  # the last low colour ends exactly at the split; the first high colour starts there
+    return out
+
+
 __all__ = [
+    "COLOUR_MODES",
     "DEFAULT_CLIP_PCT",
     "DEFAULT_NOISE_K",
     "DEFAULT_NORMALISATION",
+    "DEFAULT_SATURATE_PCT",
+    "DEFAULT_SPLIT_PCT",
     "LABELS",
     "MODES",
     "NORMALISATIONS",
+    "ColourRange",
     "NormalisedRows",
     "colour_limits",
+    "colour_range",
     "column_normalise",
     "difference_rows",
     "noise_floor",
     "noise_gate",
     "normalise_rows",
+    "scaled_level",
+    "two_scale_colorscale",
 ]

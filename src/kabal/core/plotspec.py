@@ -269,6 +269,10 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
     "ref_scan_id": _f("str", None, nullable=True),
     "column_norm": _f("bool", False),  # every 2θ column scaled to its own maximum over the scans (not with "difference")
     "noise_k": _f("float", 3.0, lo=0.0, hi=100.0),  # √ / log scales and column mode: values below k × noise are black
+    # 2026-11-19: manual saturation (100 = off) and the two-scale colour bar (split at a % of the maximum)
+    "saturate_pct": _f("float", 100.0, lo=1.0, hi=100.0),
+    "colour_mode": _f("enum", "single", choices=("single", "two_scale")),
+    "split_pct": _f("float", 20.0, lo=0.1, hi=99.9),
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.

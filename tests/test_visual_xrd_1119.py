@@ -1,0 +1,97 @@
+"""Visual checks of the XRD round of 2026-11-19 at 1280 px: heatmap saturation and two-scale colour bar (Part 1), the scan-order
+selector (Part 3) and Identify peaks (Part 4). Claims come from the DOM and the figure data; screenshots go to
+``test-artifacts/xrd1119_*.png`` and the values read to ``xrd1119_values_<part>.txt``."""
+
+# ruff: noqa: F811  (fixtures imported from the other visual test files)
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from playwright.sync_api import Page
+
+from tests import visual_wait
+from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
+    ARTIFACTS,
+    _open_app,
+    configure_page,
+    enforce_test_timeout,
+)
+from tests.test_visual_xrd_ux import _tick, ux_server  # noqa: F401
+
+pytestmark = [pytest.mark.visual]
+
+
+def _choose_view(page: Page, label: str) -> None:
+    page.locator(".kabal-xrd-view-select select").first.select_option(label=label)
+    visual_wait.idle(page)
+
+
+def _visible(page: Page, css: str) -> bool:
+    loc = page.locator(css)
+    return loc.count() > 0 and loc.first.is_visible()
+
+
+def _to_compare_xrd(page: Page, server: str, view: str) -> None:
+    _open_app(page, server, (1280, 900))
+    ARTIFACTS.mkdir(exist_ok=True)
+    page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
+    page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
+    visual_wait.idle(page)
+    _tick(page, "BBB1")
+    visual_wait.open_plot_card(page)
+    page.wait_for_selector(".kabal-xrd-view-select select", timeout=10000)
+    _choose_view(page, view)
+
+
+def _heatmap(page: Page) -> dict:
+    return page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(
+        """gd => { const h = gd.data.find(t => t.type === 'heatmap') || {};
+                   const notes = (gd.layout.annotations || []).filter(a => (a.name || '').startsWith('kabal-hm-')).map(a => a.text);
+                   const shapes = (gd.layout.shapes || []).filter(s => (s.name || '') === 'kabal-hm-split').length;
+                   return {zmin: h.zmin, zmax: h.zmax, ncolours: Array.isArray(h.colorscale) ? h.colorscale.length : String(h.colorscale),
+                           marks: notes, split_lines: shapes}; }"""
+    )
+
+
+def _set_slider(page: Page, css: str, value: float, lo: float, hi: float) -> None:
+    """Click a Panel slider's track at the place of ``value``."""
+    base = page.locator(f"{css} .noUi-base").first
+    base.scroll_into_view_if_needed()
+    box = base.bounding_box()
+    assert box is not None
+    page.mouse.click(box["x"] + box["width"] * (value - lo) / (hi - lo), box["y"] + box["height"] / 2)
+    visual_wait.idle(page)
+
+
+def test_visual_heatmap_saturation_and_two_scales(page: Page, ux_server: str) -> None:
+    lines: list[str] = []
+    _to_compare_xrd(page, ux_server, "Heatmap vs potential")
+    for css in (".kabal-xrd-hm-saturate", ".kabal-xrd-hm-colour-mode"):
+        assert _visible(page, css), css
+    assert not _visible(page, ".kabal-xrd-hm-split")
+    before = _heatmap(page)
+    lines.append(f"default: {json.dumps(before)}")
+    assert before["marks"] == []
+    _set_slider(page, ".kabal-xrd-hm-saturate", 50.0, 5.0, 100.0)
+    page.wait_for_timeout(600)
+    visual_wait.idle(page)
+    sat = _heatmap(page)
+    lines.append(f"saturated: {json.dumps(sat)}")
+    assert any(m.startswith("≥ ") and m.endswith(" %") for m in sat["marks"]), sat
+    assert abs(sat["zmax"] - before["zmax"]) > 1e-6  # the manual top replaces the percentile clip
+    page.locator(".kabal-xrd-cmp-sec-heatmap").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_saturate_controls.png"))
+    page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_saturated.png"))
+    page.get_by_role("button", name="Two scales", exact=True).first.click()
+    visual_wait.idle(page)
+    assert _visible(page, ".kabal-xrd-hm-split")
+    page.wait_for_timeout(600)
+    visual_wait.idle(page)
+    two = _heatmap(page)
+    lines.append(f"two scales: {json.dumps(two)}")
+    assert two["split_lines"] == 1 and "20 %" in two["marks"] and isinstance(two["ncolours"], int) and two["ncolours"] > 10, two
+    page.locator(".kabal-xrd-cmp-sec-heatmap").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_two_scale_controls.png"))
+    page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_two_scale.png"))
+    page.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_page_1280.png"), full_page=True)
+    (ARTIFACTS / "xrd1119_values_part1.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

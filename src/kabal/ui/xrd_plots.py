@@ -573,6 +573,33 @@ def _transform(z: np.ndarray, scale: str, floor: float | None = None) -> tuple[n
 
 #: the difference heatmap: blue = shrinks, white = unchanged, red = grows (centred at 0)
 DIVERGING = [[0.0, "#2166ac"], [0.25, "#67a9cf"], [0.5, "#f7f7f7"], [0.75, "#ef8a62"], [1.0, "#b2182b"]]
+#: the two colour maps of the two-scale heatmap (2026-11-19): Viridis below the split, a light-pink to dark-red ramp above it, so the
+#: step at the split is visible and the strong peaks keep a gradient of their own
+VIRIDIS_STOPS = ["#440154", "#482878", "#3e4989", "#31688e", "#26828e", "#1f9e89", "#35b779", "#6ece58", "#b5de2b", "#fde725"]
+HIGH_STOPS = ["#fcbba1", "#fc9272", "#fb6a4a", "#ef3b2c", "#cb181d", "#99000d", "#67000d"]
+#: the colour bar of the heatmap (its annotations are placed against these)
+_CBAR_X, _CBAR_LEN = 1.02, 0.9
+
+
+def _mark_colour_bar(fig: go.Figure, crange: Any, saturate_pct: float, split_pct: float) -> None:
+    """Marks on the colour bar: "≥ x %" at its top when saturated, and a "— y %" tick at the split of the two-scale map."""
+    bottom = 0.5 - _CBAR_LEN / 2.0
+    if crange.saturated:
+        fig.add_annotation(
+            xref="paper", yref="paper", x=_CBAR_X, y=bottom + _CBAR_LEN, xanchor="left", yanchor="bottom", showarrow=False,
+            text=f"≥ {saturate_pct:g} %", font={"size": 10, "color": "#1f2937"}, name="kabal-hm-saturation",
+            hovertext=f"Saturated: every value at or above {saturate_pct:g} % of the maximum takes the top colour",
+        )  # fmt: skip
+    frac = crange.split_fraction
+    if frac is not None:
+        y = bottom + _CBAR_LEN * frac
+        fig.add_shape(type="line", xref="paper", yref="paper", x0=_CBAR_X - 0.004, x1=_CBAR_X + 0.03, y0=y, y1=y,
+                      line={"color": "#111827", "width": 2}, name="kabal-hm-split")  # fmt: skip
+        fig.add_annotation(
+            xref="paper", yref="paper", x=_CBAR_X - 0.006, y=y, xanchor="right", yanchor="middle", showarrow=False,
+            text=f"{split_pct:g} %", font={"size": 10, "color": "#111827"}, bgcolor="rgba(255,255,255,0.85)", name="kabal-hm-split-label",
+            hovertext=f"Two colour scales: below {split_pct:g} % of the maximum Viridis, above it the red scale",
+        )  # fmt: skip
 
 
 def build_operando_figure(
@@ -1087,8 +1114,16 @@ def build_potential_heatmap_figure(
     column_norm: bool = False,
     noise_k: float = 3.0,
     axis: str = "2theta",
+    saturate_pct: float = 100.0,
+    colour_mode: str = "single",
+    split_pct: float = 20.0,
 ) -> go.Figure:
     """Heatmap of normalised patterns (rows) against the potential of each scan (vertical axis, rows sorted by potential).
+
+    2026-11-19: ``saturate_pct`` < 100 puts the top of the colour scale at that percentage of the maximum relative intensity shown
+    (brighter values take the top colour; the bar is marked "≥ x %"). ``colour_mode = "two_scale"``: ``split_pct`` % of the maximum
+    splits the colour bar into two maps (Viridis below, a red ramp above), each with its own gradient; the split is marked on the bar.
+    Neither applies to the difference mode.
 
     ``axis`` (2026-11-18): ``2theta`` (``grid`` in degrees), ``Q`` (``grid`` in Å⁻¹) or ``d`` (``grid`` is Q; the columns are drawn at
     d = 2π / Q, in increasing d). d is not linear in Q: the columns widen towards large d, and the hover says so. ``window`` and
@@ -1105,7 +1140,7 @@ def build_potential_heatmap_figure(
     the noise is not amplified. ``column_norm``: every 2θ column is divided by its own maximum over the scans (0–1, linear), and a
     column whose maximum is below ``noise_k · σ`` is black.
     """
-    from kabal.core.xrd.heatmap import colour_limits, column_normalise, noise_gate
+    from kabal.core.xrd.heatmap import colour_limits, colour_range, column_normalise, noise_gate, two_scale_colorscale
 
     diff = mode == "difference"
     if axis == "d":  # the columns are uniform in Q: draw them at d = 2π / Q, increasing
@@ -1129,8 +1164,20 @@ def build_potential_heatmap_figure(
     m = window_mask(grid, window) if window is not None else np.ones(grid.shape, dtype=bool)
     vis = window_mask(grid, fit_range) & m if fit_range is not None else m
     lim = (0.0, 1.0) if fixed01 else colour_limits(z[:, vis] if vis.any() else z[:, m], clip_pct, symmetric=diff)
+    crange = None
+    colorscale: Any = DIVERGING if diff else "Viridis"
+    if not diff and lim is not None:  # 2026-11-19: manual saturation and the two-scale colour bar
+        src = (column_normalise(raw, noise, noise_k)[0] if column_norm else raw)
+        shown = src[:, vis] if vis.any() else src[:, m]
+        top = float(np.nanmax(shown)) if np.isfinite(shown).any() else float("nan")
+        scale_used = "linear" if column_norm else color_scale
+        crange = colour_range(lim, top, scale_used, saturate_pct, colour_mode, split_pct)
+        if crange is not None:
+            lim = (crange.zmin, crange.zmax)
+            if crange.split_fraction is not None:
+                colorscale = two_scale_colorscale(crange.split_fraction, VIRIDIS_STOPS, HIGH_STOPS)
     hm: dict = {
-        "x": grid[m], "y": pots, "z": z[:, m], "colorscale": DIVERGING if diff else "Viridis", "zsmooth": False,
+        "x": grid[m], "y": pots, "z": z[:, m], "colorscale": colorscale, "zsmooth": False,
         "colorbar": {"title": {"text": ztitle, "side": "right"}, "len": 0.9, "x": 1.02, "thickness": 12},
         "hovertemplate": {
             "2theta": "2θ %{x:.3f}°<br>%{y:.3f} V<br>%{z:.3g}<extra></extra>",
@@ -1162,6 +1209,8 @@ def build_potential_heatmap_figure(
             font={"size": 11, "color": "#9a3412"},
         )
     fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": 70, "r": 110, "t": 50, "b": 55})
+    if crange is not None:
+        _mark_colour_bar(fig, crange, saturate_pct, split_pct)
     if gated:
         fig.update_layout(plot_bgcolor="#000000")  # the gated values are gaps: black
     return fig

@@ -234,6 +234,27 @@ class XrdCompare:
         self.hm_column = pn.widgets.Checkbox(
             name="Normalise each 2θ column", value=False, margin=0, css_classes=["kabal-xrd-hm-column"]
         )
+        # 2026-11-19: manual saturation and the two-scale colour bar (stored in the PlotSpec's heatmap settings)
+        self.hm_saturate = pn.widgets.FloatSlider(
+            name="Saturate above (% of max)", value=100.0, start=5.0, end=100.0, step=1.0, format="0", css_classes=["kabal-xrd-hm-saturate"],
+            margin=(4, 8, 4, 8), sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.hm_saturate_tip = pn.pane.HTML(
+            "<div style='font-size:11px;color:#64748b;'>Every value above this share of the maximum shown takes the top colour (marked "
+            "\"≥ x %\" on the colour bar), so weaker peaks get the colour range. Below 100 % it replaces the clip percentile; 100 % = off "
+            "(the percentile decides).</div>",
+            margin=(0, 8, 4, 8), sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.hm_colour_mode = pn.widgets.RadioButtonGroup(
+            name="Colour bar", options={"One scale": "single", "Two scales": "two_scale"}, value="single", button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-hm-colour-mode"], margin=(4, 8, 4, 8), sizing_mode="stretch_width",
+        )  # fmt: skip
+        self.hm_split = pn.widgets.FloatInput(
+            name="Split at (% of max)", value=20.0, start=0.1, end=99.9, step=1.0, css_classes=["kabal-xrd-hm-split"],
+            description="Below this share of the maximum the Viridis map, above it a red map with its own gradient, so strong peaks still "
+                        "show relative differences. The split is marked on the colour bar.",
+            **w,
+        )  # fmt: skip
         # the reference peak of "Reference peak (area)": a project setting shared by Display, the heatmap and peak windows
         #: the reference window and the peak windows are stored in Q (Å⁻¹); these controls show them in the axis chosen next
         self.ref_axis = pn.widgets.Select(
@@ -337,7 +358,8 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
-                   self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
+                   self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.hm_saturate, self.hm_colour_mode,
+                   self.hm_split, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
                    self.win_rel, self.win_x, self.wt_axis, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
                    self.trk_x, self.op_y, self.op_voltage, self.evol_window, self.evol_norm, self.evol_x):  # fmt: skip
             wd.param.watch(self._widget_changed, "value")
@@ -374,6 +396,7 @@ class XrdCompare:
         )  # fmt: skip
         self._sec_heatmap = section_card(
             "Heatmap", self.hm_mode, self.hm_ref, self.hm_norm, self.hm_peak, self.hm_scale, self.hm_column, self.hm_clip, self.hm_noise_k,
+            self.hm_saturate, self.hm_saturate_tip, self.hm_colour_mode, self.hm_split,
             self.hm_note, css="kabal-xrd-cmp-sec-heatmap", open=True,
         )  # fmt: skip
         self._sec_wtrack = section_card(
@@ -489,6 +512,9 @@ class XrdCompare:
         self.hm_ref.visible = diff_mode
         self.hm_column.disabled = diff_mode
         self.hm_noise_k.visible = diff_mode is False and (self.hm_column.value or self.hm_scale.value in ("sqrt", "log"))
+        for wd in (self.hm_saturate, self.hm_saturate_tip, self.hm_colour_mode):  # intensity only: the difference map is diverging
+            wd.visible = not diff_mode
+        self.hm_split.visible = not diff_mode and self.hm_colour_mode.value == "two_scale"
         self._sec_wtrack.visible = k == "xrd_window_track"
         need_ref = (
             (patterns and self.norm.value == "ref_area")
@@ -1126,6 +1152,9 @@ class XrdCompare:
             "mode": self.hm_mode.value, "ref_scan_id": self.hm_ref.value if self.hm_mode.value == "difference" else None,
             "column_norm": bool(self.hm_column.value) and self.hm_mode.value != "difference",
             "noise_k": float(self.hm_noise_k.value if self.hm_noise_k.value is not None else 3.0),
+            "saturate_pct": float(self.hm_saturate.value if self.hm_saturate.value is not None else 100.0),
+            "colour_mode": self.hm_colour_mode.value or "single",
+            "split_pct": float(self.hm_split.value if self.hm_split.value is not None else 20.0),
         }  # fmt: skip
 
     def tracking(self) -> dict[str, Any]:
@@ -1399,6 +1428,9 @@ class XrdCompare:
                 self.hm_clip.value = float(h.get("clip_pct") or 99.0)
                 self.hm_column.value = bool(h.get("column_norm"))
                 self.hm_noise_k.value = float(h.get("noise_k") if h.get("noise_k") is not None else 3.0)
+                self.hm_saturate.value = float(h.get("saturate_pct") or 100.0)
+                self.hm_colour_mode.value = h.get("colour_mode") or "single"
+                self.hm_split.value = float(h.get("split_pct") or 20.0)
             if spec.kind == "xrd_window_track":
                 from kabal.core.xrd.windows import parse_windows, windows_from_q, windows_text, windows_to_q
 
