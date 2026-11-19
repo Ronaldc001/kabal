@@ -79,6 +79,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "ce_range": [80.0, 102.0],
             "show_incomplete_cycles": False,
             "show_earlier_cycles": False,
+            "connect_steps": False,
             "show_rate_bands": True,
             "color_by": "experiment",
             "show_grid": False,
@@ -92,7 +93,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "units": {"capacity_mode": "nominal"},
         "analysis": {"rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}, "reference_cycle": 1, "retention_basis": "discharge",
                      "skip_partial_first": True, "reference_cycles": {"EXP-0001": {"cycle": 2}}, "cycle_origins": {}},
-        "display": {"show_incomplete_cycles": False, "show_earlier_cycles": False, "color_by": "experiment", "show_grid": False, "legend_position": "auto"},
+        "display": {"show_incomplete_cycles": False, "show_earlier_cycles": False, "connect_steps": False, "color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "rate_summary": {  # Phase 12e (spec v3): the Rate capability card
         "experiments": [{"id": "EXP-0001", "name": "PROJA-3"}],

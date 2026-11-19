@@ -1,0 +1,116 @@
+"""2026-11-19: ONE spec, ONE drawing. The Experiment card, the Analyze view, Compare and a Dashboard panel draw the same PlotSpec through
+the same code (``cycling_render``), so their traces and layout agree: axis titles, legend entries, line segments (a capacity line is cut at
+every current step unless "Connect across steps" is on) and the footer note.
+
+Runs on the user's real rate cell (``tests/data/rate_bcd/``, git-ignored; skipped when absent)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import plotly.graph_objects as go
+import pytest
+
+from kabal.ui import panel_render, spec_capture
+from tests.test_current_note import project, real  # noqa: F401  (the real-cell fixture)
+
+KINDS = ("capacity_ce", "profile", "dqdv", "retention")
+CARD = {"capacity_ce": "efficiency", "profile": "profiles", "dqdv": "dqdv", "retention": "retention"}
+PANE = {"capacity_ce": "_efficiency_pane", "profile": "_profiles_pane", "dqdv": "_dqdv_pane", "retention": "_retention_pane"}
+
+
+def _title(axis: Any) -> str:
+    t = axis.title.text if axis is not None and axis.title is not None else None
+    return re.sub(r"<[^>]+>", "", str(t or ""))
+
+
+def fingerprint(fig: go.Figure, note: str) -> dict[str, Any]:
+    """What the user sees of a figure apart from colours and sizes: axis titles, legend entries, line segments and the footer note."""
+    lay = fig.layout
+    drawn = [t for t in fig.data if getattr(t, "x", None) is not None and len([v for v in t.x if v is not None]) > 0]
+    return {
+        "x_title": _title(lay.xaxis),
+        "y_title": _title(lay.yaxis),
+        "y2_title": _title(getattr(lay, "yaxis2", None)),
+        "legend": sorted(re.sub(r"<[^>]+>", "", str(t.name or "")) for t in fig.data if t.showlegend),
+        "segments": sorted((len(t.x), round(float(min(v for v in t.x if v is not None)), 9), round(float(max(v for v in t.x if v is not None)), 9)) for t in drawn),
+        "note": chr(10).join(ln for ln in re.sub(r"<[^>]+>", "", note).strip().splitlines() if ln.startswith("Current")),
+    }
+
+
+def _renderings(catalog: Any, rate_id: str, kind: str) -> dict[str, dict[str, Any]]:
+    from kabal.ui.compare_view import CompareView
+    from kabal.ui.experiment_view import ExperimentView
+
+    view = ExperimentView(catalog=catalog)
+    view.set_active_experiment(rate_id)
+    spec = spec_capture.experiment_spec(view, kind, with_provenance=False)
+    out: dict[str, dict[str, Any]] = {}
+    out["experiment"] = fingerprint(getattr(view, PANE[kind]).object, view._card_current_lines[CARD[kind]].object)
+    view._expand_plot_now(CARD[kind], kind)
+    out["analyze"] = fingerprint(view._expanded_plot_pane.object, view._current_note_text)
+    view.collapse_expanded_plot()
+
+    cmp_view = CompareView(catalog=catalog)
+    cmp_view.set_selected_experiments([rate_id])
+    spec_capture.apply_compare(cmp_view, spec)
+    cmp_view._one_plot_selector.value = spec_capture.ONE_PLOT_LABEL[kind]
+    cmp_view.refresh()
+    out["compare"] = fingerprint(cmp_view._one_plot_pane.object, "\n".join(cmp_view._current_note_lines))
+
+    res = panel_render.render_spec(spec, catalog, is_dashboard=True)
+    assert res.figure is not None, res.message
+    out["dashboard"] = fingerprint(res.figure, "\n".join(res.footnotes))
+    return out
+
+
+@real
+@pytest.mark.parametrize("kind", KINDS)
+def test_experiment_analyze_compare_and_dashboard_draw_the_same_spec_alike(project, kind: str) -> None:  # noqa: F811
+    catalog, rate_id, _other = project
+    prints = _renderings(catalog, rate_id, kind)
+    base = prints["dashboard"]
+    for name, fp in prints.items():
+        if kind in ("profile", "dqdv") and name == "compare":
+            # Compare cannot colour by cycle (it says so when it loads the spec): it draws the series legend the colour bar replaces
+            fp = {**fp, "legend": base["legend"]}
+        diff = {k: (str(fp[k])[:300], str(base[k])[:300]) for k in fp if fp[k] != base[k]}
+        assert not diff, f"{kind}: {name} differs from the dashboard: {diff}"
+    assert base["x_title"] in ("Cycle", "Capacity") or kind in ("profile", "dqdv")
+    assert base["note"].startswith("Currents:")
+
+
+@real
+@pytest.mark.parametrize("kind", ["capacity_ce", "retention"])
+def test_a_capacity_line_is_cut_at_every_step_unless_connect_across_steps_is_on(project, kind: str) -> None:  # noqa: F811
+    from kabal.core import plotspec as ps
+    from kabal.ui.experiment_view import ExperimentView
+
+    catalog, rate_id, _other = project
+    view = ExperimentView(catalog=catalog)
+    view.set_active_experiment(rate_id)
+    pane = getattr(view, PANE[kind])
+    cut = fingerprint(pane.object, "")["segments"]
+    assert len(cut) > 4 or kind == "retention" and len(cut) == 5  # 5 steps: one piece per step, never one line through all of them
+    spec = spec_capture.experiment_spec(view, kind, with_provenance=False)
+    assert spec.display["connect_steps"] is False and ps.default_display(kind)["connect_steps"] is False
+    view.connect_steps = True
+    view._rerender_active_plots()
+    joined = fingerprint(pane.object, "")["segments"]
+    assert len(joined) < len(cut) and (31 in [s[0] for s in joined])  # one piece of 31 cycles per curve
+    spec = spec_capture.experiment_spec(view, kind, with_provenance=False)
+    assert spec.display["connect_steps"] is True  # stored in the PlotSpec: a starred panel keeps it
+    dash = fingerprint(panel_render.render_spec(spec, catalog, is_dashboard=True).figure, "")["segments"]
+    assert dash == joined  # ... and draws it like the plot it came from
+    cmp = spec_capture.compare_spec(_compare(catalog, rate_id, spec), kind, with_provenance=False)
+    assert cmp.display["connect_steps"] is True
+
+
+def _compare(catalog: Any, rate_id: str, spec: Any) -> Any:
+    from kabal.ui.compare_view import CompareView
+
+    view = CompareView(catalog=catalog)
+    view.set_selected_experiments([rate_id])
+    spec_capture.apply_compare(view, spec)
+    return view

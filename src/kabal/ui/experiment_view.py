@@ -567,6 +567,7 @@ class ExperimentView:
         self.ce_range_min: float = 80.0
         self.ce_range_max: float = 102.0
         self.show_incomplete_cycles: bool = False
+        self.connect_steps: bool = False  # "Connect across steps": a capacity / retention line is cut at every current step unless on
         self.show_earlier_cycles: bool = False  # the grey ✕ of the cycles hidden by "Treat cycle N as cycle 1" (off by default)
         self.current_format: str = "auto"  # how a current is written in the labels (core.analysis.rate.CURRENT_FORMATS)
         #: 0 = the experiment's own reference cycle (stored, or the "first full cycle" suggestion; ``ui/retention_reference``)
@@ -2105,6 +2106,16 @@ class ExperimentView:
             self._cycling.current.sync_from_host()
             self._cycling.sync_current_visibility()
         run_busy(lambda: self._rerender_active_plots(), label="Updating currents…")
+
+    def _series_look(self, fig: Any, kind: str, exp_id: str, name: str, steps: list[Any]) -> Any:
+        """The look the Compare view and the Dashboard give the same plot (``cycling_render.series_look``): the experiment as ONE series, the
+        line cut at every current step unless "Connect across steps" is on (2026-11-19: one drawing code for all four views)."""
+        from kabal.ui.cycling_render import series_look
+
+        return series_look(
+            fig, kind, "experiment", {exp_id: steps} if steps else {}, order=[exp_id], names={exp_id: name}, basis=self.rate_match_by,
+            connect=self.connect_steps,
+        )
 
     def one_c_infos(self) -> list[tuple[str, Any]]:
         """``[(name, OneC)]`` of the open experiment (what the C-rate label formats need: its 1C)."""
@@ -3999,6 +4010,7 @@ class ExperimentView:
                     uirevision=uirevision,
                     earlier_rows=earlier if self.show_earlier_cycles else {},
                 )
+                capacity_ce = self._series_look(capacity_ce, "capacity_ce", exp_id, dname, steps)
                 retention = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
                     earlier_rows=earlier if self.show_earlier_cycles else {},
@@ -4012,6 +4024,7 @@ class ExperimentView:
                     is_export=False,
                     uirevision=uirevision,
                 )
+                retention = self._series_look(retention, "retention", exp_id, dname, steps)
                 return capacity_ce, retention, summary_fig, summary_rows, ret_ref
 
             try:
@@ -4029,6 +4042,7 @@ class ExperimentView:
                         self.ce_range_max,
                         self.show_incomplete_cycles,
                         self.show_earlier_cycles,
+                        self.connect_steps,
                         self.current_format,
                         self.retention_ref_cycle,
                         self.retention_skip_partial,

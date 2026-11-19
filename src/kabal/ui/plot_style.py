@@ -1776,7 +1776,7 @@ def build_efficiency_figure(
                         marker=_marker(xs, "circle", col),
                         line={"color": col, "width": line_w},
                         legendgroup=f"exp_{exp_id}",
-                        showlegend=not is_dashboard,
+                        showlegend=True,
                         hovertemplate=(f"<b>{exp_name}</b><br>Cycle %{{x}}<br>Retention: %{{y:.2f}} %<extra></extra>"),
                     )
                 )
@@ -2035,7 +2035,7 @@ def build_efficiency_figure(
             # a no-capacity step is plotted as measured (its near-zero capacities are kept)
             dis_rows = [r for r in complete_rows if r.q_discharge_Ah > 1e-9 or (r.cycle in hollow_cycles and r.q_discharge_Ah >= 0)]
             if dis_rows:
-                show_leg = first_trace_of_exp and not is_dashboard
+                show_leg = first_trace_of_exp
                 if show_leg:
                     first_trace_of_exp = False
                 xs_dis = [r.cycle for r in dis_rows]
@@ -2063,7 +2063,7 @@ def build_efficiency_figure(
         if cap_dir_clean in ("Charge", "Both"):
             ch_rows = [r for r in complete_rows if r.q_charge_Ah > 1e-9 or (r.cycle in hollow_cycles and r.q_charge_Ah >= 0)]
             if ch_rows:
-                show_leg = first_trace_of_exp and not is_dashboard
+                show_leg = first_trace_of_exp
                 if show_leg:
                     first_trace_of_exp = False
                 xs_ch = [r.cycle for r in ch_rows]
@@ -2155,7 +2155,7 @@ def build_efficiency_figure(
 
                 # In-range diamonds
                 if in_range_x:
-                    show_leg = first_trace_of_exp and not is_dashboard
+                    show_leg = first_trace_of_exp
                     if show_leg:
                         first_trace_of_exp = False
                     fig.add_trace(
@@ -2174,7 +2174,7 @@ def build_efficiency_figure(
 
                 # Clamped below-range points (▼ marker at lower axis edge)
                 if below_x:
-                    show_leg = first_trace_of_exp and not is_dashboard
+                    show_leg = first_trace_of_exp
                     if show_leg:
                         first_trace_of_exp = False
                     fig.add_trace(
@@ -2195,7 +2195,7 @@ def build_efficiency_figure(
 
                 # Clamped above-range points (▲ marker at upper axis edge)
                 if above_x:
-                    show_leg = first_trace_of_exp and not is_dashboard
+                    show_leg = first_trace_of_exp
                     if show_leg:
                         first_trace_of_exp = False
                     fig.add_trace(

@@ -183,8 +183,12 @@ def recolour(
     order: Sequence[str],
     names: Mapping[str, str],
     basis: str = "current",
+    connect: bool = False,
 ) -> go.Figure:
     """``fig`` (a Compare figure coloured by experiment) recoloured by ``mode``; a new figure.
+
+    A Capacity / Retention line is cut into one trace per run of cycles of the same current step (a gap at every step); ``connect`` keeps
+    it in one piece across the steps (the experiment is then ONE series), in ``experiment`` mode only: the other modes colour each step.
 
     In ``experiment`` mode (review of 2026-11-14) the colours, dashes and legend stay the builder's, but every curve still becomes one
     **series** (its experiment, or experiment × current when the experiment ran several currents), so the series editor can style it.
@@ -259,6 +263,15 @@ def recolour(
             else:
                 runs.append((cls, post, [i]))
         base_dash = trace.line.dash if trace.line is not None else None
+        if connect and keep_look and len(runs) > 1:  # one piece across the steps: ONE series of the experiment
+            runs = [(None, False, list(range(len(xs))))]
+            colour, shade = colour_of(eid, None, trace)
+            meta = curve_meta(group_of[eid], names.get(eid) or eid, ALL_CYCLES, shade)
+            meta["kabal_key"] = group_of[eid]
+            _paint(trace, colour, meta, None)
+            seen.setdefault(eid, {}).setdefault((None, False), (colour, meta))
+            data.append(trace)
+            continue
         for n_run, (cls, post, idx) in enumerate(runs):
             part = _filter(trace, idx) if len(runs) > 1 else trace
             colour, shade = colour_of(eid, cls, trace)

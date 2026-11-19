@@ -116,6 +116,9 @@ class CyclingDisplay:
     #: Compare's colour mode (Phase 8d review round, ``ui/compare_colors.py``): ``experiment`` (the builders' own), ``current`` or
     #: ``experiment_current``; only for a comparison (not with ``color_by_cycle`` / ``color_by_current``)
     compare_color: str = "experiment"
+    #: "Connect across steps" (2026-11-19): a Capacity / Retention line is drawn in one piece across the current steps instead of being cut
+    #: at every step (the default); only when coloured by experiment
+    connect_steps: bool = False
 
 
 @dataclass
@@ -617,6 +620,26 @@ def _experiment_order(data: CyclingData, kind: str = "profile") -> tuple[list[st
     return order, names
 
 
+def series_look(
+    fig: go.Figure,
+    kind: str,
+    mode: str,
+    rate_steps: dict[str, list[RateStep]],
+    *,
+    order: list[str],
+    names: dict[str, str],
+    basis: str = "current",
+    connect: bool = False,
+) -> go.Figure:
+    """The look every view gives a cycling figure after the builder (2026-11-19: ONE place for the Experiment card, Analyze, Compare and
+    the Dashboard): each curve becomes one series (an experiment, or experiment × current) the series editor can style, a capacity or
+    retention line is cut at every current step (``connect``: drawn across the steps), the cycles of a profile / dQ/dV series take a
+    light -> dark gradient of the series colour (review of 2026-11-14)."""
+    from kabal.ui import compare_colors
+
+    return compare_colors.recolour(fig, kind, mode, rate_steps, order=order, names=names, basis=basis, connect=connect)
+
+
 def build_cycling_figure(
     kind: str,
     data: CyclingData,
@@ -646,13 +669,11 @@ def build_cycling_figure(
             basis = "C-rate" if inputs.rate_match_by == "c_rate" else "current"
             fig.update_layout(legend_title_text=f"Steps matched by {basis}")
         if not (display.color_by_cycle or display.color_by_current):
-            # the comparison look: every curve becomes one series (experiment, or experiment × current) the series editor can style,
-            # and the cycles of a series take a light -> dark gradient of its colour (review of 2026-11-14)
-            from kabal.ui import compare_colors
-
-            mode = display.compare_color if data.rate_steps else "experiment"
             order, names = _experiment_order(data, kind)
-            fig = compare_colors.recolour(fig, kind, mode, data.rate_steps, order=order, names=names, basis=inputs.rate_match_by)
+            mode = display.compare_color if data.rate_steps else "experiment"
+            fig = series_look(
+                fig, kind, mode, data.rate_steps, order=order, names=names, basis=inputs.rate_match_by, connect=display.connect_steps,
+            )
         return fig
 
     def _make() -> go.Figure:
@@ -755,5 +776,5 @@ def build_cycling_figure(
         return fig
 
     return figure_cache.cached(
-        cache_kind, (*cache_ctx, display.compare_color, display.show_earlier_cycles, refs_key, tuple(sorted(data.cycle_shifts.items()))), _build_with_hint
+        cache_kind, (*cache_ctx, display.compare_color, display.connect_steps, display.show_earlier_cycles, refs_key, tuple(sorted(data.cycle_shifts.items()))), _build_with_hint
     )

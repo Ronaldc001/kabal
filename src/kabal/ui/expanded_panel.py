@@ -215,6 +215,7 @@ class CyclingHost(Protocol):
     ce_range_max: float
     show_incomplete_cycles: bool
     show_earlier_cycles: bool
+    connect_steps: bool
     current_format: str  # core.analysis.rate.CURRENT_FORMATS
     retention_ref_cycle: int
     retention_skip_partial: bool
@@ -285,6 +286,11 @@ class CyclingControls:
 
         # Plot Options
         self.grid_chk = pn.widgets.Checkbox(name="Show grid", value=host.show_grid)
+        # a Capacity / Retention line is cut at every current step by default (2026-11-19); this draws it across the steps
+        self.connect_chk = pn.widgets.Checkbox(
+            name="Connect across steps", value=getattr(host, "connect_steps", False), margin=0, css_classes=["kabal-connect-steps"],
+        )
+        self.connect_chk.description = "Draw the Capacity and Retention lines in one piece across the current steps (coloured by experiment only)"
         # axis ranges (Phase 8d review round): kept with the plot's look, by the pane the host shows the plot in
         self.ranges = AxisRangeControls(lambda: _range_pane(host))
         # legend names (2026-11-19): one text field per curve, kept with the plot's look
@@ -455,6 +461,7 @@ class CyclingControls:
         self.options_section = section_card(
             "Plot Options",
             self.grid_chk,
+            self.connect_chk,
             self.current_format_select,
             self.one_c.box,
             self.ranges.box,
@@ -570,6 +577,7 @@ class CyclingControls:
         self.direction_btn.param.watch(on_direction, "value")
         self.unit_btn.param.watch(on_units, "value")
         self.grid_chk.param.watch(attr("show_grid", "grid", bool), "value")
+        self.connect_chk.param.watch(attr("connect_steps", "ce", bool), "value")
         self.peaks_toggle.param.watch(attr("show_dqdv_peaks", "peaks_toggle", bool), "value")
         self.prom_slider.param.watch(attr("dqdv_peak_prominence", "prominence", float, 0.05), "value")
         self.max_peaks_slider.param.watch(attr("dqdv_max_peaks", "max_peaks", int, 3), "value")
@@ -826,6 +834,7 @@ class CyclingControls:
                 (self.ret_incomplete_chk, h.show_incomplete_cycles),
                 (self.earlier_chk, h.show_earlier_cycles),
                 (self.ret_earlier_chk, h.show_earlier_cycles),
+                (self.connect_chk, bool(getattr(h, "connect_steps", False))),
                 (self.ret_own_chk, int(h.retention_ref_cycle or 0) == 0),
                 (self.skip_partial_chk, bool(getattr(h, "retention_skip_partial", True))),
                 (self.ret_ref_input, max(1, int(h.retention_ref_cycle or 1))),
@@ -858,6 +867,7 @@ class CyclingControls:
         self.dqdv_box.visible = kind == "dqdv"
         self.peaks_box.visible = kind == "dqdv"
         self.ce_box.visible = kind == "capacity_ce"
+        self.connect_chk.visible = kind in ("capacity_ce", "retention")
         self.ret_box.visible = kind == "retention"
         self.sync_current_visibility()
         self.sync_peaks_visibility()

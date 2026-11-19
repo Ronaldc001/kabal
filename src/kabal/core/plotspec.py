@@ -405,13 +405,14 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "ce_range": _f("pair", [80.0, 102.0]),
         "show_incomplete_cycles": _f("bool", False),
         "show_earlier_cycles": _f("bool", False),
+        "connect_steps": _f("bool", False),  # "Connect across steps" (2026-11-19): the line is cut at every current step by default
         "show_rate_bands": _f("bool", True),
         "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY),
         **_GRID,
         **_LEGEND,
     },
     "retention": {
-        "show_incomplete_cycles": _f("bool", False), "show_earlier_cycles": _f("bool", False),
+        "show_incomplete_cycles": _f("bool", False), "show_earlier_cycles": _f("bool", False), "connect_steps": _f("bool", False),
         "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY), **_GRID, **_LEGEND,
     },
     "rate_summary": {"show_retention": _f("bool", True), **_GRID},

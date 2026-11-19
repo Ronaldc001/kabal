@@ -579,6 +579,7 @@ class CompareView:
         self.ce_range_max: float = 102.0
         self.show_ce: bool = True
         self.show_incomplete_cycles: bool = False
+        self.connect_steps: bool = False  # "Connect across steps": a capacity / retention line is cut at every current step unless on
         self.show_earlier_cycles: bool = False  # the grey ✕ of the cycles hidden by "Treat cycle N as cycle 1" (off by default)
         self.current_format: str = "auto"  # how a current is written in the labels (core.analysis.rate.CURRENT_FORMATS)
         self.retention_basis: str = "discharge"
@@ -1880,6 +1881,7 @@ class CompareView:
             show_ce=self.show_ce,
             show_incomplete_cycles=self.show_incomplete_cycles,
             show_earlier_cycles=self.show_earlier_cycles,
+            connect_steps=self.connect_steps,
             ce_autoscale=self.ce_autoscale,
             ce_range=(self.ce_range_min, self.ce_range_max),
             compare_color=self.compare_color_by,
@@ -2040,7 +2042,7 @@ class CompareView:
         """
         return (
             tuple(self._bundle_keys), ref_el, cycle_lbl, uirevision, self.capacity_mode, self.direction_mode, self.show_grid,
-            self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.show_earlier_cycles, self.current_format, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
+            self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.show_earlier_cycles, self.connect_steps, self.current_format, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
             self.retention_ref_cycle, self.retention_skip_partial, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
             tuple(sorted(experiment_references(self.catalog, self.selected_experiment_ids).items())),
         )  # fmt: skip
