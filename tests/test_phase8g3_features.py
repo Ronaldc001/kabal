@@ -376,16 +376,16 @@ def test_compare_mode_unconfirmed_mass_summary_line(tmp_path: Path):
     assert view._unconfirmed_mass_summary.visible is True
     summary_obj = str(view._unconfirmed_mass_summary.object)
     assert "2 experiments use unconfirmed mass" in summary_obj
-    assert "B01 · C01" in summary_obj
-    assert "B01 · C02" in summary_obj
+    assert "Cell Alpha" in summary_obj
+    assert "Cell Beta" in summary_obj
 
     # Compare 2 and 3 (only 1 unconfirmed)
     view.set_selected_experiments([exp2, exp3])
     assert view._unconfirmed_mass_summary.visible is True
     summary_obj2 = str(view._unconfirmed_mass_summary.object)
     assert "1 experiment uses unconfirmed mass" in summary_obj2
-    assert "B01 · C02" in summary_obj2
-    assert "B01 · C03" not in summary_obj2
+    assert "Cell Beta" in summary_obj2
+    assert "Cell Gamma" not in summary_obj2
 
     # Compare only confirmed (exp 3)
     view.set_selected_experiments([exp3])

@@ -41,7 +41,7 @@ def test_one_row_per_series_grouped_by_experiment(app: KabalApp, plot: str) -> N
     assert len(ed.rows) == 2, list(ed.rows)
     heads = [h.object for h in ed.table.body.select(pn.pane.HTML) if "kabal-series-group" in str(h.object)]
     assert len(heads) == 2 and not any("EXP-" in h.split(">", 1)[1] for h in heads)  # display names, not ids
-    assert "B21 · ZQ6" in heads[0] and "B22 · XCL08" in heads[1]
+    assert "Cell A" in heads[0] and "Cell B" in heads[1]  # the typed Display Names (2026-11-19)
 
 
 def test_colour_line_marker_go_into_the_look_and_the_plotspec(app: KabalApp) -> None:  # noqa: F811

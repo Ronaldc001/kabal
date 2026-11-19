@@ -588,24 +588,10 @@ class MetadataEditor(param.Parameterized):
             margin=(0, 0, 8, 0),
         )
 
-        from kabal.core.linking import format_experiment_display_name
-        from kabal.ui.catalog_sidebar import format_experiment_row_label
+        from kabal.core.linking import _fields, _parts_label, display_name_override
 
-        computed_label = format_experiment_row_label(exp)
-        raw_name = (exp.get("name") or "").strip()
-        auto_name = format_experiment_display_name(
-            batch=exp.get("batch"),
-            cell_id=exp.get("cell_id"),
-            description=exp.get("description"),
-            notebook_id=exp.get("notebook_id"),
-            fallback=f"Experiment {exp_id}",
-        )
-        if raw_name in ("", auto_name, computed_label, exp_id, exp.get("base_name")) or (
-            " · " in raw_name and (exp.get("start_date") or "") in raw_name
-        ):
-            current_override = ""
-        else:
-            current_override = raw_name
+        computed_label = _parts_label(_fields(exp)) or f"Experiment {exp_id}"
+        current_override = display_name_override(exp)
 
         name_input = pn.widgets.TextInput(
             name="Display Name",

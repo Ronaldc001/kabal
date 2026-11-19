@@ -140,42 +140,54 @@ def format_experiment_display_name(
     return " · ".join(parts)
 
 
+_LABEL_KEYS = ("notebook_id", "batch", "cell_id", "experiment_id", "name", "base_name", "description", "start_date")
+
+
+def _fields(exp: Any) -> dict[str, Any]:
+    """The label fields of an experiment (a catalog row, an import group or any object with the attributes) as one dictionary."""
+    if isinstance(exp, dict):
+        return {k: exp.get(k) for k in _LABEL_KEYS}
+    return {k: getattr(exp, k, None) for k in _LABEL_KEYS}
+
+
+def _parts_label(f: dict[str, Any]) -> str:
+    """``notebook · batch · cell`` (missing parts omitted); empty when there is none."""
+    return " · ".join(str(f[k]).strip() for k in ("notebook_id", "batch", "cell_id") if f.get(k))
+
+
+def display_name_override(exp: Any) -> str:
+    """The Display Name the user typed for an experiment, or ``""`` when the stored name is only one Kabal generated (the empty name, the
+    notebook · batch · cell label, the long automatic name with description and date, the experiment id or the base name)."""
+    f = _fields(exp)
+    raw = str(f.get("name") or "").strip()
+    eid = f.get("experiment_id") or ""
+    auto = format_experiment_display_name(
+        batch=f.get("batch"), cell_id=f.get("cell_id"), description=f.get("description"), notebook_id=f.get("notebook_id"),
+        fallback=f"Experiment {eid}",
+    )
+    start = str(f.get("start_date") or "")
+    if raw in ("", auto, _parts_label(f), eid, f.get("base_name")) or (" · " in raw and start and start in raw):
+        return ""
+    return raw
+
+
 def format_base_experiment_label(
     exp: dict[str, Any] | ExperimentGroup,
     fallback: str | None = None,
 ) -> str:
-    """Format base experiment label: '{notebook_id} · {batch} · {cell_id}' (omitting missing parts)."""
-    if isinstance(exp, ExperimentGroup):
-        nb = exp.notebook_id
-        batch = exp.batch
-        cell = exp.cell_id
-        eid = exp.experiment_id
-        name = exp.name
-    elif isinstance(exp, dict):
-        nb = exp.get("notebook_id")
-        batch = exp.get("batch")
-        cell = exp.get("cell_id")
-        eid = exp.get("experiment_id", "")
-        name = exp.get("name", "")
-    else:
-        nb = getattr(exp, "notebook_id", None)
-        batch = getattr(exp, "batch", None)
-        cell = getattr(exp, "cell_id", None)
-        eid = getattr(exp, "experiment_id", "")
-        name = getattr(exp, "name", "")
-
-    parts = []
-    if nb:
-        parts.append(str(nb).strip())
-    if batch:
-        parts.append(str(batch).strip())
-    if cell:
-        parts.append(str(cell).strip())
-
+    """The label of an experiment in legends, titles and lists: the Display Name the user typed when there is one (read from the
+    experiment each time, so a rename shows at once), else ``{notebook_id} · {batch} · {cell_id}`` (omitting missing parts)."""
+    override = display_name_override(exp)
+    if override:
+        return override
+    f = _fields(exp)
+    parts = _parts_label(f)
     if parts:
-        return " · ".join(parts)
-    if name and str(name).strip():
-        return str(name).strip()
+        return parts
+    name = str(f.get("name") or "").strip()
+    if name:
+        return name
+    eid = f.get("experiment_id") or ""
     return fallback or (f"Exp {eid}" if eid else "Unnamed Experiment")
 
 
