@@ -110,6 +110,32 @@ def test_visual_heatmap_saturation_and_two_scales(page: Page, ux_server: str) ->
     (ARTIFACTS / "xrd1119_values_part1.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def test_visual_scan_order_selector(page: Page, ux_server: str) -> None:
+    """Part 3: "Order scans by" in the cascade, "vs state of charge" and the heatmap; Reaction path labels read from the figure."""
+    lines: list[str] = []
+    _to_compare_xrd(page, ux_server, "Cascade")
+    plot = ".kabal-one-plot .js-plotly-plot"
+    for view, shot in (("Cascade", "cascade"), ("vs state of charge", "soc"), ("Heatmap vs potential", "heatmap")):
+        _choose_view(page, view)
+        assert _visible(page, ".kabal-xrd-scan-order"), view
+        page.locator(".kabal-xrd-scan-order select").first.select_option(label="Reaction path")
+        visual_wait.idle(page)
+        page.wait_for_timeout(500)
+        got = page.locator(plot).first.evaluate(
+            """gd => ({
+                 labels: (gd.layout.annotations || []).filter(a => ['kabal-cascade-label', 'kabal-soc-label'].includes(a.name)).map(a => [a.text, a.font && a.font.color]),
+                 ticks: Object.keys(gd.layout).filter(k => k.startsWith('yaxis')).map(k => gd.layout[k].ticktext).filter(t => t && t.length)
+               })"""
+        )
+        lines.append(f"{view} / Reaction path: {json.dumps(got, ensure_ascii=False)}")
+        assert got["labels"] or got["ticks"], (view, got)
+        page.locator(".kabal-xrd-cmp-sec-view").first.screenshot(path=str(ARTIFACTS / f"xrd1119_order_{shot}_control.png"))
+        page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / f"xrd1119_order_{shot}_path.png"))
+        page.locator(".kabal-xrd-scan-order select").first.select_option(label="Potential")  # back to the default for the next view
+        visual_wait.idle(page)
+    (ARTIFACTS / "xrd1119_values_part3.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def test_visual_several_reference_files_at_once(page: Page, ux_server: str, tmp_path) -> None:
     """Part 2: the Compare upload takes several files in one pick; each is added to the library under its file name."""
     lines: list[str] = []

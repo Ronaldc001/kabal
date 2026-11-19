@@ -576,14 +576,33 @@ def _ref_range(kept: list[XrdScan]) -> tuple[float, float]:
     return tt_lo, tt_hi
 
 
+def _label_traces(traces: list[xp.Trace], kept: list[XrdScan], seq: OrderedScans) -> None:
+    """Prefix each trace's label with its order label ("D 0.50 · scan"), amber when its state / time is missing."""
+    pos = {sid: k for k, sid in enumerate(seq.ids)}
+    for tr, scan in zip(traces, kept, strict=True):
+        k = pos.get(scan.scan_id)
+        if k is None or not seq.labels[k]:
+            continue
+        tr.label = f"{seq.labels[k]} · {tr.label}"
+        if seq.amber[k]:
+            tr.label_color = AMBER
+
+
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
+    order: str = "potential",
 ) -> FigureOut:  # fmt: skip
+    """Cascade, first scan at the bottom, in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``; the reaction path and
+    the acquisition order put their label in front of each scan's name, amber when the scan's state / time is missing)."""
+
     def _do() -> FigureOut:
-        traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
+        seq = ordered_scans(svc, scan_ids, order)
+        traces, use_axis, notes, kept = _compare_traces(svc, seq.ids, processing, axis)
+        notes = [*seq.notes, *notes]
         if not traces:
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
+        _label_traces(traces, kept, seq)
         if use_axis != axis:
             notes.append(_axis_note(use_axis, bool(references)))
         sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
@@ -637,12 +656,18 @@ def profile_curve(
 def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
+    order: str = "potential",
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
     Each pattern's baseline sits at the potential of its scan (the stored one, or interpolated from the cycling data) and the profile
     has a marker at the same potential. ``profile`` = ``{experiment_id, cycle, direction}``.
+
+    ``order`` (2026-11-19): ``potential`` (the shared voltage axis above, default); ``path`` / ``acquisition`` stack the patterns in that
+    order with its labels as ticks (:func:`xp.build_soc_ordered_figure`), the profile on its own voltage axis.
     """
+    if order in ("path", "acquisition"):
+        return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order))
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -703,6 +728,35 @@ def figure_soc(
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
     return _guard(_do)
+
+
+def _soc_ordered(
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
+    references: list[str] | None, show_grid: bool, measured_mode: str, order: str,
+) -> FigureOut:  # fmt: skip
+    seq = ordered_scans(svc, scan_ids, order)
+    traces, use_axis, notes, kept = _compare_traces(svc, seq.ids, processing, axis)
+    notes = [*seq.notes, *notes]
+    if not traces:
+        return FigureOut(xp.message_figure("Choose at least one scan."), notes)
+    if use_axis != axis:
+        notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
+    pot_values, pot_label = scaled_potentials([svc.potential(s) for s in kept], notes)
+    pos = {sid: k for k, sid in enumerate(seq.ids)}
+    items = []
+    for tr, scan, e in zip(traces, kept, pot_values, strict=True):
+        k = pos[scan.scan_id]
+        items.append(xp.OrderedPattern(tr, e, seq.labels[k], seq.amber[k]))
+    curve = None
+    if profile and profile.get("experiment_id"):
+        curve, pnotes = profile_curve(svc, str(profile["experiment_id"]), int(profile.get("cycle") or 1), str(profile.get("direction") or "charge"))
+        notes += pnotes
+    title = "Reaction path" if order == "path" else "Acquisition order"
+    notes.append(f"Patterns stacked in {title.lower()} order; the voltage profile keeps its own axis (one potential can occur on both branches).")
+    sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
+    bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+    fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title)
+    return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
 
 def _same_sample(a: XrdScan, b: XrdScan) -> bool:
@@ -804,9 +858,10 @@ def figure_diff(
 
 def figure_heatmap(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, window: list[float] | None = None, norm: dict[str, Any] | None = None,
-    color_scale: str = "sqrt", show_grid: bool = False, axis: str = "2theta",
+    color_scale: str = "sqrt", show_grid: bool = False, axis: str = "2theta", order: str = "potential",
 ) -> FigureOut:  # fmt: skip
-    """Heatmap of the scans against their potential. The rows are normalised (REQUIRED: area / maximum / internal reference peak)
+    """Heatmap of the scans against their potential (``order = "potential"``, the default) or, one row per scan, in reaction-path or
+    acquisition order (2026-11-19; the order labels are the y ticks, amber when the scan's state / time is missing). The rows are normalised (REQUIRED: area / maximum / internal reference peak)
     and the figure says that the intensities are relative.
 
     ``axis`` (2026-11-18): ``2theta`` (the scans must share one wavelength), or ``Q`` / ``d``: every scan is converted with its OWN
@@ -849,16 +904,26 @@ def figure_heatmap(
             grid, mat, series = svc.operando_grid(scan_ids, without_normalisation(processing))
             pats, lams = [], []
         pot_values, pot_label = scaled_potentials([p.potential for p in series], notes)
-        rows = [(i, pot_values[i], p.potential.flagged) for i, p in enumerate(series) if pot_values[i] is not None]
-        for p in series:
-            if p.potential.value_V is None:
-                notes.append(f"{p.scan.name}: no potential ({p.potential.note}), left out")
-        if len(rows) < 2:
-            msg = "At least two of the scans need a potential (set it in the scan's properties or link the scan to an experiment)."
-            return FigureOut(xp.message_figure(msg), [msg, *notes])
-        rows.sort(
-            key=lambda r: r[1]
-        )  # ordered by potential (the vertical axis), whatever the order the scans were chosen in
+        row_labels: list[str] | None = None
+        row_amber: list[bool] | None = None
+        if order in ("path", "acquisition"):  # 2026-11-19: every scan is a row, in that order, at 0, 1, 2 ... with its label as the tick
+            seq = ordered_scans(svc, [p.scan.scan_id for p in series], order)
+            notes.extend(seq.notes)
+            at = {p.scan.scan_id: i for i, p in enumerate(series)}
+            rows = [(at[sid], float(k), series[at[sid]].potential.flagged) for k, sid in enumerate(seq.ids)]
+            row_labels = [f"{lab} · {series[at[sid]].scan.name}" if lab else series[at[sid]].scan.name for lab, sid in zip(seq.labels, seq.ids, strict=True)]
+            row_amber = list(seq.amber)
+        else:
+            rows = [(i, pot_values[i], p.potential.flagged) for i, p in enumerate(series) if pot_values[i] is not None]
+            for p in series:
+                if p.potential.value_V is None:
+                    notes.append(f"{p.scan.name}: no potential ({p.potential.note}), left out")
+            if len(rows) < 2:
+                msg = "At least two of the scans need a potential (set it in the scan's properties or link the scan to an experiment)."
+                return FigureOut(xp.message_figure(msg), [msg, *notes])
+            rows.sort(
+                key=lambda r: r[1]
+            )  # ordered by potential (the vertical axis), whatever the order the scans were chosen in
         method = n.get("normalise") or DEFAULT_NORMALISATION
         sel_rows = [r[0] for r in rows]
         if by_wavelength and method in ("peak", "ref_area"):
@@ -939,6 +1004,8 @@ def figure_heatmap(
             axis=axis if by_wavelength else "2theta",
             saturate_pct=float(n.get("saturate_pct") or 100.0), colour_mode=str(n.get("colour_mode") or "single"),
             split_pct=float(n.get("split_pct") or 20.0),
+            row_labels=[row_labels[k] for k in good] if row_labels else None, row_amber=[row_amber[k] for k in good] if row_amber else None,
+            y_title=("Reaction path" if order == "path" else "Acquisition order") if row_labels else None,
         )  # fmt: skip
         if mode != "difference" and float(n.get("saturate_pct") or 100.0) < 100.0:
             notes.append(
@@ -1075,6 +1142,62 @@ def scaled_potentials(infos: list[Any], notes: list[str] | None = None) -> tuple
             + ")."
         )
     return values, label
+
+
+@dataclass
+class OrderedScans:
+    """Scans in the order chosen for "vs state of charge", the cascade or the heatmap (2026-11-19)."""
+
+    ids: list[str]
+    labels: list[str]  # reaction-path labels ("P 1.65", "D 0.50", ...) in path order; acquisition: "#1", "#2", ...; potential: ""
+    amber: list[bool]  # the label's state is missing (reaction path only)
+    notes: list[str]
+
+
+AMBER = "#b45309"
+
+
+def _acquired_s(scan: XrdScan) -> float | None:
+    from kabal.core.linking import parse_datetime_flexible
+
+    if not scan.acquired_at:
+        return None
+    try:
+        when = parse_datetime_flexible(scan.acquired_at)
+    except (TypeError, ValueError):
+        return None
+    return when.timestamp() if when is not None else None
+
+
+def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential") -> OrderedScans:
+    """The scans of a comparison in ``mode`` order (``core.xrd.path.scan_order``) with their labels. Reaction path: each scan's state
+    (amber when missing) and potential; scans without a state go last. Acquisition: the scans' acquisition times; scans without one last."""
+    from kabal.core.xrd.evolution import state_of
+    from kabal.core.xrd.path import path_labels, scan_order, state_missing
+
+    scans = [svc.store.require_scan(s) for s in scan_ids]
+    states = [state_of(s.meta) for s in scans]
+    cycles = [s.cycle for s in scans]
+    pots, _label = scaled_potentials([svc.potential(s) for s in scans])
+    times = [_acquired_s(s) for s in scans]
+    order = scan_order(mode, states, cycles, pots, times)
+    notes: list[str] = []
+    if mode == "path":
+        labels = path_labels([states[i] for i in order], [cycles[i] for i in order], [pots[i] for i in order])
+        amber = [state_missing(states[i]) for i in order]
+        if any(amber):
+            notes.append(
+                f"Reaction path: {sum(amber)} scan(s) have no state (amber labels; set Charged / Discharged / Pristine in the Experiment "
+                f"view): placed last."
+            )
+    elif mode == "acquisition":
+        labels = [f"#{k + 1}" for k in range(len(order))]
+        amber = [times[i] is None for i in order]
+        if any(amber):
+            notes.append(f"Acquisition order: {sum(amber)} scan(s) have no acquisition time: placed last, in the list order.")
+    else:
+        labels, amber = [""] * len(order), [False] * len(order)
+    return OrderedScans([scan_ids[i] for i in order], labels, amber, notes)
 
 
 def path_sequence(svc: XrdService, scan_ids: list[str]) -> tuple[list[str], list[str], list[str]]:
@@ -1692,6 +1815,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d["show_grid"],
             d.get("references") or [],
             d.get("measured_mode", "sticks"),
+            order=d.get("order") or "potential",
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -1704,9 +1828,11 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d.get("references") or [],
             d["show_grid"],
             d.get("measured_mode", "sticks"),
+            order=d.get("order") or "potential",
         )
     elif spec.kind == "xrd_heatmap":
-        out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"))
+        out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),
+                           order=d.get("order") or "potential")
     elif spec.kind == "xrd_diff":
         df_ = spec.analysis.get("diff") or {}
         out = figure_diff(

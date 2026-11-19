@@ -23,6 +23,7 @@ import panel as pn
 
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
+from kabal.core.xrd.path import SCAN_ORDER_LABELS
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdStoreError
 from kabal.storage.xrd_service import MEASURED_PREFIX, XrdService
@@ -255,6 +256,14 @@ class XrdCompare:
         self.hm_column = pn.widgets.Checkbox(
             name="Normalise each 2θ column", value=False, margin=0, css_classes=["kabal-xrd-hm-column"]
         )
+        # 2026-11-19: the order of the scans in "vs state of charge", the cascade and the heatmap (stored in the PlotSpec's display)
+        self.scan_order = pn.widgets.Select(  # a dropdown: three buttons do not fit the side panel at 1280 px
+            name="Order scans by", options=SCAN_ORDER_LABELS, value="potential", css_classes=["kabal-xrd-scan-order"],
+            description="Potential: by the scans' potential (default). Reaction path: pristine, then discharge (potential falling), then charge "
+                        "(rising), per cycle, labelled P / D / C with the potential; amber when a scan has no state. Acquisition order: by the "
+                        "scans' acquisition time.",
+            **w,
+        )  # fmt: skip
         # 2026-11-19: manual saturation and the two-scale colour bar (stored in the PlotSpec's heatmap settings)
         self.hm_saturate = pn.widgets.FloatSlider(
             name="Saturate above (% of max)", value=100.0, start=5.0, end=100.0, step=1.0, format="0", css_classes=["kabal-xrd-hm-saturate"],
@@ -376,6 +385,7 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
+                   self.scan_order,
                    self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.hm_saturate, self.hm_colour_mode,
                    self.hm_split, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
                    self.win_rel, self.win_x, self.wt_axis, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
@@ -383,7 +393,7 @@ class XrdCompare:
             wd.param.watch(self._widget_changed, "value")
 
         # D1: titled sections, one per job
-        self._sec_view = section_card("View", self.view, css="kabal-xrd-cmp-sec-view", open=True)
+        self._sec_view = section_card("View", self.view, self.scan_order, css="kabal-xrd-cmp-sec-view", open=True)
         self._sec_scans = section_card("Patterns", self._pattern_rows, css="kabal-xrd-cmp-sec-scans", open=True,
                                        note="One row per selected experiment: choose the pattern to use (the active processing, the counts as measured, or a processed "
                                             "pattern saved in its XRD workspace).")  # fmt: skip
@@ -516,7 +526,9 @@ class XrdCompare:
         short = next((s for s, full in VIEW_LABELS.items() if full == label), None)
         if short is not None and short in list(self.view.options):
             self._set_view_silently(short)
+        ordered = k in ("xrd_cascade", "xrd_soc", "xrd_heatmap")  # 2026-11-19: Potential | Reaction path | Acquisition order
         self._sec_display.visible = patterns
+        self.scan_order.visible = ordered
         self.norm.visible = patterns
         self.log_y.visible = k == "xrd_compare"
         self.offset.visible = k == "xrd_cascade"
@@ -1199,12 +1211,12 @@ class XrdCompare:
             )
         elif k == "xrd_cascade":
             out = xr.figure_cascade(
-                svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value
+                svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value, order=self.scan_order.value
             )
         elif k == "xrd_soc":
-            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value)
+            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value)
         elif k == "xrd_heatmap":
-            out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis)
+            out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value)
         elif k == "xrd_diff":
             out = xr.figure_diff(
                 svc,
@@ -1327,9 +1339,9 @@ class XrdCompare:
         if k == "xrd_compare":
             display.update(log_y=bool(self.log_y.value), references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_cascade":
-            display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value)
+            display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value)
         elif k == "xrd_soc":
-            display.update(references=self.all_refs(), measured_mode=self.meas_mode.value)
+            display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value)
             extra["profile"] = self.profile()
         elif k == "xrd_diff":
             extra["diff"] = {
@@ -1343,6 +1355,7 @@ class XrdCompare:
                 "color_scale": self.hm_scale.value,
                 "show_grid": bool(self.grid.value),
                 "axis": self.axis.value,
+                "order": self.scan_order.value,
             }
             extra["heatmap"] = self.heatmap_norm()
         elif k == "xrd_peak_track":
@@ -1412,6 +1425,7 @@ class XrdCompare:
             self.grid.value = bool(d.get("show_grid"))
             self.log_y.value = bool(d.get("log_y"))
             self.offset.value = d.get("offset")
+            self.scan_order.value = d.get("order") or "potential"
             self._apply_references(d.get("references", []))
             self.meas_mode.value = d.get("measured_mode", "sticks")
             if spec.kind == "xrd_soc":

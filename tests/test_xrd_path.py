@@ -136,3 +136,60 @@ def test_state_and_cycle_are_stored_confirmed_by_picking_and_default_to_cycle_on
     assert "state" in st.require_scan(ids[1]).unconfirmed_tokens
     st.set_scan_state([ids[1]], "charged")
     assert "state" not in st.require_scan(ids[1]).unconfirmed_tokens
+
+
+# --------------------------------------------------------------------------------- Part 3 (2026-11-19): the scan order selector
+
+
+def test_scan_order_potential_path_acquisition_and_pristine_with_its_potential() -> None:
+    from kabal.core.xrd.path import scan_order, state_missing
+
+    states = ["charged", "discharged", "pristine", "unknown", "charged", "discharged"]
+    pots = [2.10, 0.50, 1.65, 1.0, 0.50, -0.40]
+    times = [50.0, 20.0, 10.0, None, 40.0, 30.0]
+    cycles = [1] * 6
+    assert scan_order("potential", states, cycles, pots, times) == [5, 1, 4, 3, 2, 0]
+    path = scan_order("path", states, cycles, pots, times)
+    assert path == [2, 1, 5, 4, 0, 3]  # P 1.65, D 0.50, D −0.40, C 0.50, C 2.10, then the unknown one
+    assert path_labels([states[i] for i in path], [1] * 6, [pots[i] for i in path]) == [
+        "P 1.65", "D 0.50", "D −0.40", "C 0.50", "C 2.10", "? 1.00",
+    ]  # fmt: skip  (the user's example; pristine shows its potential)
+    assert scan_order("acquisition", states, cycles, pots, times) == [2, 1, 5, 4, 0, 3]  # no time: last
+    assert [state_missing(s) for s in ("pristine", "unknown", None)] == [False, True, True]
+    with pytest.raises(ValueError, match="Unknown scan order"):
+        scan_order("bogus", states, cycles, pots, times)
+
+
+def test_cascade_soc_and_heatmap_follow_the_chosen_order(series) -> None:
+    from kabal.core.xrd.processing import ProcessingParams
+    from kabal.ui import xrd_render as xr
+    from kabal.ui.xrd_plots import AMBER_TEXT
+
+    svc, ids = series
+    prm = ProcessingParams()
+    svc.store.set_scan_state([ids[0]], "unknown")  # the 2.0 V scan: amber, last on the path
+    # cascade: labels beside the traces, first at the bottom
+    out = xr.figure_cascade(svc, ids, prm, order="path")
+    labels = [a.text for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    assert [t.split(" · ")[0] for t in labels] == ["P", "D −0.13", "D −0.40", "C 1.60", "? 2.00"]
+    amber = [a.font.color for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    assert amber[-1] == AMBER_TEXT and amber[0] != AMBER_TEXT
+    assert any("no state" in n for n in out.notes)
+    pot = xr.figure_cascade(svc, ids, prm, order="potential")
+    assert next(a.text.split(" · ")[0] for a in pot.figure.layout.annotations if a.name == "kabal-cascade-label") != "P"
+    # heatmap: every scan is a row in path order, labelled ticks, amber for the missing state
+    hm = xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="path")
+    tick = list(hm.figure.layout.yaxis.ticktext)
+    assert [t.split(" · ")[0] for t in tick[:4]] == ["P", "D −0.13", "D −0.40", "C 1.60"] and AMBER_TEXT in tick[4]
+    assert hm.figure.layout.yaxis.title.text == "Reaction path"
+    assert len(hm.figure.data[0].y) == 5  # the pristine scan without a potential is a row too
+    hm_pot = xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="potential")
+    assert "Potential" in hm_pot.figure.layout.yaxis.title.text and len(hm_pot.figure.data[0].y) == 4  # no potential: left out
+    # state of charge: stacked in path order, its own axis for the labels
+    soc = xr.figure_soc(svc, ids, prm, order="path")
+    ys = [a for a in soc.figure.select_yaxes() if a.ticktext]
+    assert ys and [t.split("<")[0] for t in ys[0].ticktext][:4] == ["P", "D −0.13", "D −0.40", "C 1.60"]
+    assert any("own axis" in n for n in soc.notes)
+    acq = xr.figure_cascade(svc, ids, prm, order="acquisition")
+    assert next(a.text.split(" · ")[0] for a in acq.figure.layout.annotations if a.name == "kabal-cascade-label") == "#1"
+

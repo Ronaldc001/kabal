@@ -311,6 +311,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "offset": 0.5,
             "references": ["REF-ab12cd34", "scan:XRD-0002"],
             "measured_mode": "pattern",
+            "order": "path",
             "show_grid": False,
         },
     },
@@ -346,6 +347,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "normalise": "max",
             "references": ["REF-ab12cd34"],
             "measured_mode": "sticks",
+            "order": "acquisition",
             "show_grid": False,
         },
     },
@@ -363,7 +365,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
                         "mode": "intensity", "ref_scan_id": None, "column_norm": False, "noise_k": 3.0,
                         "saturate_pct": 100.0, "colour_mode": "single", "split_pct": 20.0},
         },
-        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "show_grid": False},
+        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "order": "potential", "show_grid": False},
     },
     "xrd_operando": {
         "experiments": [

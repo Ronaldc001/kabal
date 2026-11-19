@@ -114,6 +114,8 @@ XRD_AXES = ("2theta", "d", "Q")
 XRD_BASELINES = ("none", "poly", "snip", "arpls")
 XRD_NORMALISATIONS = ("none", "max", "area", "peak", "cps", "ref_area")
 XRD_TRACK_X = ("potential", "path", "time", "index")
+#: the order of the scans in "vs state of charge", the cascade and the heatmap (2026-11-19; core.xrd.path.SCAN_ORDERS)
+XRD_SCAN_ORDERS = ("potential", "path", "acquisition")
 XRD_EVOL_NORMS = ("max", "first", "none")
 XRD_OPERANDO_Y = ("time", "index")
 XRD_HEATMAP_NORMS = ("area", "max", "peak", "ref_area")
@@ -502,6 +504,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "offset": _f("float", None, lo=0.0, nullable=True),
         "references": _f("strlist", []),
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         **_GRID,
     },
     "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
@@ -511,12 +514,14 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
         "references": _f("strlist", []),
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         **_GRID,
     },
     "xrd_heatmap": {
         "axis": _f("enum", "2theta", choices=XRD_AXES),  # 2026-11-18: Q / d use each scan's own wavelength
         "window": _f("pair", None, nullable=True),
         "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES),
+        "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         **_GRID,
     },
     "xrd_operando": {
