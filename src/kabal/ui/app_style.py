@@ -126,20 +126,29 @@ class PlotLook:
     legends: Mapping[str, str] = field(default_factory=dict)
     #: manual ticks per axis ``{"x": {"every", "start", "minor", "format"}, "y": ...}`` (``core.ticks.clean_ticks``)
     ticks: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: the legend box (2026-11-19, ``core.plot_look.clean_legend_layout``): dragged position, vertical / horizontal, hidden entries
+    legend_layout: Mapping[str, Any] = field(default_factory=dict)
 
     @staticmethod
-    def of(colors: Any = None, gradient: Any = None, ranges: Any = None, styles: Any = None, legends: Any = None, ticks: Any = None) -> PlotLook:
+    def of(
+        colors: Any = None, gradient: Any = None, ranges: Any = None, styles: Any = None, legends: Any = None, ticks: Any = None,
+        legend_layout: Any = None,
+    ) -> PlotLook:
         """A look from raw values (cleaned: invalid parts are dropped)."""
         return PlotLook(
             cc.clean_overrides(colors or {}), pl.clean_gradient(gradient or {}), pl.clean_ranges(ranges or {}),
             pl.clean_line_styles(styles or {}), pl.clean_legend_names(legends or {}), tk.clean_ticks(ticks or {}),
+            pl.clean_legend_layout(legend_layout or {}),
         )  # fmt: skip
 
     @staticmethod
     def from_fields(obj: Any) -> PlotLook:
         """The look held by a PlotSpec (or a dict with the same keys): ``curve_colors``, ``curve_gradient``, ``axis_ranges``, ``curve_styles``."""
         get = obj.get if isinstance(obj, Mapping) else (lambda name: getattr(obj, name, None))
-        return PlotLook.of(get("curve_colors"), get("curve_gradient"), get("axis_ranges"), get("curve_styles"), get("legend_names"), get("axis_ticks"))
+        return PlotLook.of(
+            get("curve_colors"), get("curve_gradient"), get("axis_ranges"), get("curve_styles"), get("legend_names"), get("axis_ticks"),
+            get("legend_layout"),
+        )
 
     def spec_fields(self) -> dict[str, Any]:
         """The PlotSpec fields of this look (for ``dataclasses.replace(spec, **look.spec_fields())``)."""
@@ -147,21 +156,23 @@ class PlotLook:
             "curve_colors": dict(self.colors), "curve_gradient": dict(self.gradient),
             "axis_ranges": {k: list(v) for k, v in self.ranges.items()}, "curve_styles": {k: dict(v) for k, v in self.styles.items()},
             "legend_names": dict(self.legends), "axis_ticks": {k: dict(v) for k, v in self.ticks.items()},
+            "legend_layout": {k: (list(v) if isinstance(v, (list, tuple)) else v) for k, v in self.legend_layout.items()},
         }  # fmt: skip
 
     def is_empty(self) -> bool:
-        return not (self.colors or self.gradient or self.ranges or self.styles or self.legends or self.ticks)
+        return not (self.colors or self.gradient or self.ranges or self.styles or self.legends or self.ticks or self.legend_layout)
 
     def changes_drawing(self) -> bool:
-        """True when the look changes the figure beyond curve colours (a gradient, ranges, line styles, legend names or ticks)."""
-        return bool(self.gradient or self.ranges or self.styles or self.legends or self.ticks)
+        """True when the look changes the figure beyond curve colours (a gradient, ranges, line styles, legend names, ticks or the
+        legend box)."""
+        return bool(self.gradient or self.ranges or self.styles or self.legends or self.ticks or self.legend_layout)
 
     def replace(self, **changes: Any) -> PlotLook:
         d = {
             "colors": self.colors, "gradient": self.gradient, "ranges": self.ranges, "styles": self.styles, "legends": self.legends,
-            "ticks": self.ticks, **changes,
+            "ticks": self.ticks, "legend_layout": self.legend_layout, **changes,
         }  # fmt: skip
-        return PlotLook.of(d["colors"], d["gradient"], d["ranges"], d["styles"], d["legends"], d["ticks"])
+        return PlotLook.of(d["colors"], d["gradient"], d["ranges"], d["styles"], d["legends"], d["ticks"], d["legend_layout"])
 
 
 # The looks of the plots of the Experiment and Compare views, kept for the session: ``{(group, kind): PlotLook}``. They travel with the
@@ -179,7 +190,7 @@ def view_look(group: str, kind: str) -> PlotLook:
 
 def set_view_look(group: str, kind: str, look: PlotLook) -> None:
     """Remember the look of a view's plot and redraw the live panes that show it."""
-    look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks)
+    look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks, look.legend_layout)
     if look.is_empty():
         _view_looks.pop((group, kind), None)
     else:
@@ -1011,19 +1022,55 @@ def restyle(
     apply_axis_ticks(fig, look.ticks if look is not None else {}, style.template)  # the plot's own ticks win over the automatic ones
     if styles or _template_lines_differ(style.template):  # last: a width set for one curve is not scaled by the template again
         apply_line_styles(fig, style.template, styles)
+    if look is not None and look.legend_layout:
+        apply_legend_layout(fig, look.legend_layout)  # before the names: the hidden entries are found by their keys as built
     if legends:
         apply_legend_names(fig, legends)  # very last: every key above is read from the names as built
     return fig
+
+
+def apply_legend_layout(fig: go.Figure, layout: Mapping[str, Any]) -> None:
+    """In place: the legend box the user set (``core.plot_look.clean_legend_layout``): its dragged position (with the anchors it was
+    measured against), vertical / horizontal, and the entries hidden from the legend (``showlegend`` off; the curves stay drawn)."""
+    update: dict[str, Any] = {}
+    if "x" in layout and "y" in layout:
+        update.update(x=layout["x"], y=layout["y"])
+        for anchor in ("xanchor", "yanchor"):
+            if anchor in layout:
+                update[anchor] = layout[anchor]
+    if layout.get("orientation") in pl.LEGEND_ORIENTATIONS:
+        update["orientation"] = layout["orientation"]
+    if update:
+        fig.update_layout(legend=update)
+    hidden = set(layout.get("hidden") or ())
+    if hidden:
+        for trace in fig.data:
+            if legend_key(trace) in hidden:
+                trace.showlegend = False
 
 
 def apply_legend_names(fig: go.Figure, legends: Mapping[str, str]) -> None:
     """In place: the legend name of every curve the user named (``legends`` = ``{curve key: text}``, keys as :func:`trace_key`); the
     others keep their display name. The legend group stays as built, so a curve's halves still toggle together."""
     for trace in fig.data:
-        key = trace_key(trace)
+        key = legend_key(trace)
         text = legends.get(key) if key else None
         if text:
-            trace.name = text
+            trace.name = text.replace("\n", "<br>")  # a multi-line name (2026-11-19): one legend line per line
+
+
+#: the legend-name key of an explanatory legend entry (Charge / Discharge / CE markers, "Earlier cycles"): ``name:<its name as built>``
+LEGEND_ENTRY_PREFIX = "name:"
+
+
+def legend_key(trace: Any) -> str:
+    """The key a legend name is stored under: the curve's key (:func:`trace_key`), or for an explanatory entry that draws no curve of
+    its own (a ``__style`` legend group) ``name:<its name>`` (2026-11-19: every legend text can be edited on the plot)."""
+    key = trace_key(trace)
+    if key:
+        return key
+    name = getattr(trace, "name", None)
+    return f"{LEGEND_ENTRY_PREFIX}{name}" if isinstance(name, str) and name else ""
 
 
 def unshade_cycles(fig: go.Figure, styles: Mapping[str, Mapping[str, Any]]) -> None:
@@ -1090,6 +1137,21 @@ def styled_copy(
 # ---------------------------------------------------------------------------------------------------------- the pane
 
 
+def _legend_click_edits(fig: Any) -> None:
+    """A click on a legend entry edits its name (2026-11-19, ``edits.legendText``). With the legend draggable, Plotly treats a click on
+    any entry (its text included) as a legend click and toggles the curve a moment later, so the curve vanished while its name was edited.
+    The entries' click / double-click toggles are turned off on screen (exports are not affected): a name is edited by a click, the box
+    moved by a drag, and an entry hidden from the legend with "Show in legend" in the plot's options."""
+    legend = getattr(getattr(fig, "layout", None), "legend", None)
+    if legend is None:
+        return
+    try:
+        if legend.itemclick is not False or legend.itemdoubleclick is not False:
+            legend.update(itemclick=False, itemdoubleclick=False)
+    except Exception:  # never break a plot; logged
+        logger.exception("The legend click behaviour could not be set")
+
+
 def _without_zero_size(fig: Any) -> Any:
     """``fig`` without a layout height / width below Plotly's minimum (10 px). Panel writes the size it measured into the layout
     without validation; a pane measured while hidden carries 0, and the restyled copy would then fail Plotly's validation
@@ -1115,6 +1177,7 @@ class StyledPlotly(pn.pane.Plotly):
     axis_ranges = param.Dict(default={}, doc="the fixed axis ranges of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     legend_names = param.Dict(default={}, doc="the legend names of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     axis_ticks = param.Dict(default={}, doc="the manual axis ticks of a dashboard plot (core.ticks; stored in its PlotSpec)")
+    legend_layout = param.Dict(default={}, doc="the legend box of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     curve_styles = param.Dict(default={}, doc="the line and marker styles of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
     style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
@@ -1125,7 +1188,7 @@ class StyledPlotly(pn.pane.Plotly):
     # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
     _rename: ClassVar[dict[str, str | None]] = {
         **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None, "curve_styles": None, "legend_names": None,
-        "axis_ticks": None, "style_group": None, "style_kind": None, "style_label": None, "size_hint": None,
+        "axis_ticks": None, "legend_layout": None, "style_group": None, "style_kind": None, "style_label": None, "size_hint": None,
     }  # fmt: skip
 
     _counter = 0
@@ -1136,8 +1199,23 @@ class StyledPlotly(pn.pane.Plotly):
         self.style_order = StyledPlotly._counter
         #: a pane whose plot kind changes (an expanded view, Compare's One plot) names its current kind through this callable
         self.kind_fn = kind_fn
+        #: a dashboard pane: called with the new look when the legend is dragged or a legend text is edited on the plot (the panel stores it)
+        self.on_look_edited: Callable[[PlotLook], None] | None = None
         _panes.add(self)
         self.apply_camera_options()
+        self.param.watch(self._relayout_event, "relayout_data")
+        self.param.watch(self._restyle_event, "restyle_data")
+        self.param.watch(lambda _e: self._record_legend(), "object")
+        self._record_legend()
+
+    def _record_legend(self) -> None:
+        """The legend keys and names of the figure as built (a legend text edited on the plot is matched to them, 2026-11-19)."""
+        try:
+            fig = self._built_figure()
+            self._built_legend = [(legend_key(t), getattr(t, "name", None)) for t in fig.data] if fig is not None else []
+        except Exception:  # never break a plot; logged
+            logger.exception("The legend entries of a plot could not be recorded")
+            self._built_legend = []
 
     def apply_camera_options(self) -> None:
         """The camera button (Plotly's "Download plot") saves at the active template's size and dpi, as PNG or SVG
@@ -1146,8 +1224,11 @@ class StyledPlotly(pn.pane.Plotly):
             name = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.style_label or self.style_kind or "kabal_plot").strip("_") or "kabal_plot"
             options = ft.camera_options(_active.template, name)
             config = dict(self.config or {})
-            if config.get("toImageButtonOptions") != options:
+            # the legend is editable on the plot (2026-11-19): drag the box, click a name to edit it (stored in the look)
+            edits = {**dict(config.get("edits") or {}), "legendPosition": True, "legendText": True}
+            if config.get("toImageButtonOptions") != options or config.get("edits") != edits:
                 config["toImageButtonOptions"] = options
+                config["edits"] = edits
                 self.config = config
         except Exception:  # never let the camera options break a plot; logged
             logger.exception("Could not set the camera button options")
@@ -1169,14 +1250,94 @@ class StyledPlotly(pn.pane.Plotly):
             return view_look(self.style_group, kind) if kind else PlotLook()
         return PlotLook(
             dict(self.curve_colors), dict(self.curve_gradient), dict(self.axis_ranges), dict(self.curve_styles), dict(self.legend_names),
-            dict(self.axis_ticks),
+            dict(self.axis_ticks), dict(self.legend_layout),
         )  # fmt: skip
+
+    # ---- the legend edited on the plot (2026-11-19)
+
+    def _store_look(self, look: PlotLook) -> None:
+        """A look edited on the plot: the view's session store (Experiment / Compare; the Legend names section follows), or the
+        dashboard panel's own (``on_look_edited`` stores it in the panel's PlotSpec)."""
+        if self.style_group in VIEW_GROUPS:
+            kind = self.effective_kind
+            if kind:
+                set_view_look(self.style_group, kind, look)
+            return
+        if self.on_look_edited is not None:
+            self.on_look_edited(look)
+        else:
+            self.set_look(look)
+
+    def _built_figure(self) -> go.Figure | None:
+        obj = self.object
+        if obj is None:
+            return None
+        return obj if isinstance(obj, go.Figure) else go.Figure(obj)
+
+    @param.depends("restyle_data", watch=True)
+    def _update_figure_style(self) -> None:
+        """Panel copies a restyle made in the browser onto the figure object. A legend text edited on the plot (a ``name``-only restyle)
+        is not copied: the figure stays as built and the look renames the curve (:meth:`_restyle_event`), so Reset gives the name back
+        and the edit is never undone by the figure link."""
+        data = self.restyle_data
+        if isinstance(data, (list, tuple)) and data and isinstance(data[0], dict) and set(data[0]) == {"name"}:
+            return
+        super()._update_figure_style()
+
+    def _relayout_event(self, event: Any) -> None:
+        """The legend box was dragged (``legend.x`` / ``legend.y``): its new position, with the anchors of the figure as built."""
+        data = event.new if isinstance(event.new, dict) else {}
+        if "legend.x" not in data or "legend.y" not in data:
+            return
+        try:
+            fig = self._built_figure()
+            legend = fig.layout.legend if fig is not None else None
+            layout = dict(self.look().legend_layout)
+            layout.update(x=float(data["legend.x"]), y=float(data["legend.y"]))
+            for anchor in ("xanchor", "yanchor"):
+                value = data.get(f"legend.{anchor}") or (getattr(legend, anchor, None) if legend is not None else None)
+                if value:
+                    layout[anchor] = value
+            self._store_look(self.look().replace(legend_layout=layout))
+            logger.info("Legend of %s moved to (%.3f, %.3f)", self.style_label or self.effective_kind, layout["x"], layout["y"])
+        except Exception:  # a legend that cannot be stored never breaks the plot; logged
+            logger.exception("The dragged legend position could not be stored")
+
+    def _restyle_event(self, event: Any) -> None:
+        """A legend text was edited on the plot (``[{"name": [text]}, [trace index]]``): it becomes that curve's legend name."""
+        data = event.new
+        try:
+            if not (isinstance(data, (list, tuple)) and len(data) >= 2 and isinstance(data[0], dict) and "name" in data[0]):
+                return
+            names, indices = data[0]["name"], data[1]
+            names = names if isinstance(names, (list, tuple)) else [names]
+            indices = indices if isinstance(indices, (list, tuple)) else [indices]
+            fig = self._built_figure()
+            if fig is None:
+                return
+            # Panel applies the browser's edit to the figure object first: the keys and names come from the figure as drawn last
+            built = list(getattr(self, "_built_legend", []) or [])
+            legends = dict(self.look().legends)
+            for i, text in zip(indices, names, strict=False):
+                if not isinstance(i, int) or not 0 <= i < len(fig.data):
+                    continue
+                key = built[i][0] if i < len(built) else legend_key(fig.data[i])
+                if not key:
+                    continue
+                clean = pl.clean_legend_name(str(text or ""))
+                if clean:
+                    legends[key] = clean
+                else:
+                    legends.pop(key, None)
+            self._store_look(self.look().replace(legends=legends))
+        except Exception:  # never break the plot; logged
+            logger.exception("The legend text edited on the plot could not be stored")
 
     def set_look(self, look: PlotLook) -> None:
         """A dashboard pane's own look (one redraw)."""
         f = look.spec_fields()
-        if (self.curve_colors, self.curve_gradient, self.axis_ranges, self.curve_styles, self.legend_names, self.axis_ticks) == (
-            f["curve_colors"], f["curve_gradient"], f["axis_ranges"], f["curve_styles"], f["legend_names"], f["axis_ticks"],
+        if (self.curve_colors, self.curve_gradient, self.axis_ranges, self.curve_styles, self.legend_names, self.axis_ticks, self.legend_layout) == (
+            f["curve_colors"], f["curve_gradient"], f["axis_ranges"], f["curve_styles"], f["legend_names"], f["axis_ticks"], f["legend_layout"],
         ):  # fmt: skip
             return
         with param.parameterized.discard_events(self):
@@ -1198,7 +1359,7 @@ class StyledPlotly(pn.pane.Plotly):
             except Exception:
                 logger.exception("A Style panel could not follow a new plot")
 
-    @param.depends("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", "axis_ticks", watch=True)
+    @param.depends("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", "axis_ticks", "legend_layout", watch=True)
     def _curve_colors_changed(self) -> None:
         if self.object is not None:
             self.param.trigger("object")
@@ -1213,7 +1374,9 @@ class StyledPlotly(pn.pane.Plotly):
         fig = super()._to_figure(obj)
         fig = _without_zero_size(fig)
         try:
-            return styled_copy(fig, _active, None, self.look(), self.size_hint)
+            out = styled_copy(fig, _active, None, self.look(), self.size_hint)
         except Exception:
             logger.exception("Restyling a plot failed; showing it as built")
-            return fig
+            out = fig
+        _legend_click_edits(out)
+        return out

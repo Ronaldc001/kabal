@@ -7,7 +7,7 @@ the line style and the marker of the series, never of a cycle. "Shade cycles" (o
 plot: every cycle in its series' base colour (``curve_styles["*"]["shade_cycles"] = False``).
 
 The editor is a non-modal drawer opened from "Series…" in Plot Options or by the ✎ icon next to the legend title
-(:class:`LegendEditIcon`); the legend itself keeps Plotly's behaviour (click toggles, double click isolates). Its body is the
+(:class:`LegendEditIcon`); on the plot a click on a legend entry edits its name and a drag moves the box (2026-11-19; the click no longer toggles the curve). Its body is the
 :class:`~kabal.ui.series_table.SeriesTable` the Style panel's curve list uses too. What it sets is the plot's look
 (``app_style.view_look("compare", kind)``: ``curve_colors`` and ``curve_styles``), which travels into the panel's PlotSpec when the
 plot is starred.
@@ -77,7 +77,10 @@ def series_colours(fig: go.Figure | None) -> dict[str, str]:
 class SeriesEditor:
     """The drawer. ``get_figure`` gives the figure the plot shows (as built), ``get_kind`` its PlotSpec kind."""
 
-    def __init__(self, get_figure: Callable[[], go.Figure | None], get_kind: Callable[[], str], group: str = "compare") -> None:
+    def __init__(
+        self, get_figure: Callable[[], go.Figure | None], get_kind: Callable[[], str], group: str = "compare",
+        legend_pane: Callable[[], Any] | None = None,
+    ) -> None:
         self._get_figure = get_figure
         self._get_kind = get_kind
         self.group = group
@@ -88,7 +91,16 @@ class SeriesEditor:
             "<div style='font-size:13px; color:#5b5e64;'>This plot has no series to style. Choose Profile, dQ/dV, Capacity & CE or "
             "Retention with at least one experiment.</div>", margin=0, visible=False,
         )  # fmt: skip
-        body = pn.Column(self.empty, self.table.panel, sizing_mode="stretch_width", margin=0)
+        # the legend (2026-11-19): names (multi-line), entries shown / hidden, vertical / horizontal, position; the same section as
+        # in Plot Options, bound to the same plot
+        self.legend = None
+        parts: list[Any] = [self.empty, self.table.panel]
+        if legend_pane is not None:
+            from kabal.ui.legend_name_controls import LegendNameControls
+
+            self.legend = LegendNameControls(legend_pane, css="kabal-series-legend")
+            parts.append(self.legend.box)
+        body = pn.Column(*parts, sizing_mode="stretch_width", margin=0)
         self.drawer = Drawer("Series", body, key="series", modal=False)
 
     @property
@@ -128,6 +140,8 @@ class SeriesEditor:
         self.empty.visible = not entries
         n = len(entries)
         self.drawer.set_subtitle(f"{KIND_NAMES.get(kind, kind)} · {n} series" if entries else "")
+        if self.legend is not None:
+            self.legend.sync()
 
     def focus(self, key: str | None) -> None:
         """Outline the rows of ``key`` (a series key, or an experiment's legend group: all its series)."""

@@ -39,7 +39,7 @@ from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.dashboard_present import PanelOverlay, PresentBridge
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
 from kabal.ui.experiment_view import create_plot_skeleton
-from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe, quantised
+from kabal.ui.plot_probe import size_probe_for
 
 logger = logging.getLogger(__name__)
 
@@ -217,8 +217,7 @@ class PanelCard:
             "", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-message"]
         )
         # the measured plot area: the automatic tick count of a small panel follows it (core.ticks; 2026-11-19)
-        self.size_probe = PlotSizeProbe(wrapper_class="kabal-dash-plot-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
-        self.size_probe.param.watch(lambda e: setattr(self.plot, "size_hint", quantised(e.new)), "size")
+        self.size_probe = size_probe_for(self.plot, "kabal-dash-plot-wrapper")  # a size measured while hidden is not used
         self.wrapper = pn.Column(
             self.skeleton, self.plot, self.message, self.size_probe,
             sizing_mode="stretch_width", css_classes=["kabal-dash-plot-wrapper"], stylesheets=[_PLOT_WRAPPER_CSS],
@@ -498,6 +497,8 @@ class DashboardView:
             for p in panels
         ]
         self.cards = {c.record.panel_id: c for c in cards}
+        for c in cards:  # the legend dragged / renamed on a panel's plot is stored in the panel's PlotSpec (2026-11-19)
+            c.plot.on_look_edited = lambda look, pid=c.record.panel_id: self._panel_look_edited(pid, look)
 
         def _layout() -> None:
             self._suspend = True
@@ -809,6 +810,13 @@ class DashboardView:
         record = DashboardStore(self.catalog).get_panel(panel_id) if self.catalog is not None else None
         return record_look(record) if record is not None else PlotLook()
 
+    def _panel_look_edited(self, panel_id: str, look: PlotLook) -> None:
+        """A panel's legend was dragged or renamed on its plot: store the look in the panel (never raises; a failure is logged)."""
+        try:
+            self.set_panel_look(panel_id, look)
+        except Exception:
+            logger.exception("The legend edited on panel %s could not be stored", panel_id)
+
     def set_panel_look(self, panel_id: str, look: PlotLook) -> None:
         """Store a panel's look (colours, cycle gradient, axis ranges) in its PlotSpec and redraw it; ``DashboardError`` with a user message."""
         if self.catalog is None:
@@ -820,7 +828,7 @@ class DashboardView:
         parsed = record.load_spec()
         if parsed.spec is None:
             raise DashboardError("The recipe of this panel cannot be read, so its look cannot be saved.")
-        look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks)
+        look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks, look.legend_layout)
         spec = dataclasses.replace(parsed.spec, **look.spec_fields())
         updated = store.update_panel(panel_id, spec=spec)
         card = self.cards.get(panel_id)

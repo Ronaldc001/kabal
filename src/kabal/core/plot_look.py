@@ -170,18 +170,65 @@ MAX_LEGEND_NAME = 200
 MAX_LEGEND_NAMES = 200
 
 
+#: a legend name may span this many lines (2026-11-19: multi-line names; a line break is "\n", drawn as <br>)
+MAX_LEGEND_LINES = 4
+
+
+def clean_legend_name(value: Any) -> str:
+    """One legend name: spaces collapsed within each line, empty lines dropped, at most :data:`MAX_LEGEND_LINES` lines (``\n``); a
+    ``<br>`` (a name edited in the plot's own legend) counts as a line break."""
+    if not isinstance(value, str):
+        return ""
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    for br in ("<br>", "<br/>", "<br />", "<BR>"):
+        text = text.replace(br, "\n")
+    lines = [" ".join(line.split()) for line in text.split("\n")]
+    return "\n".join(line for line in lines if line)[:MAX_LEGEND_NAME].strip()
+
+
 def clean_legend_names(raw: Any) -> dict[str, str]:
-    """A plot's legend names read from JSON: ``{curve key: text}``. Keys and texts are stripped; an empty text means "use the display
-    name" and is dropped, so only the names the user typed remain."""
+    """A plot's legend names read from JSON: ``{curve key: text}``. Keys and texts are stripped (:func:`clean_legend_name`; line breaks
+    are kept); an empty text means "use the display name" and is dropped, so only the names the user typed remain."""
     if not isinstance(raw, Mapping):
         return {}
     out: dict[str, str] = {}
     for key, value in raw.items():
-        text = " ".join(value.split())[:MAX_LEGEND_NAME] if isinstance(value, str) else ""
+        text = clean_legend_name(value)
         if isinstance(key, str) and key and text:
             out[key] = text
         if len(out) >= MAX_LEGEND_NAMES:
             break
+    return out
+
+
+#: the legend box of a plot (2026-11-19): where it was dragged, its layout and the entries hidden from it
+LEGEND_ORIENTATIONS = ("v", "h")
+LEGEND_ANCHORS_X = ("auto", "left", "center", "right")
+LEGEND_ANCHORS_Y = ("auto", "top", "middle", "bottom")
+MAX_HIDDEN_ENTRIES = 400
+
+
+def clean_legend_layout(raw: Any) -> dict[str, Any]:
+    """A plot's legend layout read from JSON: ``{"x", "y"}`` (paper coordinates, both or neither, -2..3), ``{"xanchor", "yanchor"}``
+    (the anchors the position is relative to), ``"orientation"`` (``v`` / ``h``) and ``"hidden"`` (curve keys left out of the legend,
+    the curves stay drawn). Only valid parts are kept; an empty dict = the legend as built."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, Any] = {}
+    x, y = raw.get("x"), raw.get("y")
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and -2.0 <= float(v) <= 3.0 for v in (x, y)):
+        out["x"], out["y"] = round(float(x), 4), round(float(y), 4)  # type: ignore[arg-type]
+        if raw.get("xanchor") in LEGEND_ANCHORS_X:
+            out["xanchor"] = raw["xanchor"]
+        if raw.get("yanchor") in LEGEND_ANCHORS_Y:
+            out["yanchor"] = raw["yanchor"]
+    if raw.get("orientation") in LEGEND_ORIENTATIONS:
+        out["orientation"] = raw["orientation"]
+    hidden = raw.get("hidden")
+    if isinstance(hidden, (list, tuple)):
+        keys = sorted({str(k) for k in hidden if isinstance(k, str) and k})[:MAX_HIDDEN_ENTRIES]
+        if keys:
+            out["hidden"] = keys
     return out
 
 

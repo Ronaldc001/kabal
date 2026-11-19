@@ -1366,7 +1366,9 @@ class CompareView:
         self._color_by_btn.param.watch(on_color_by, "value")
         # Series… (review of 2026-11-14): base colour, line and marker per series (experiment × current), also opened by the ✎ icon
         # next to the legend title (the legend itself keeps Plotly's click-to-toggle)
-        self.series_editor = SeriesEditor(lambda: self._one_plot_pane.object, self._one_plot_kind, group="compare")
+        self.series_editor = SeriesEditor(
+            lambda: self._one_plot_pane.object, self._one_plot_kind, group="compare", legend_pane=lambda: self._one_plot_pane,
+        )
         self._series_btn = pn.widgets.Button(
             name="Series…", description="Colour, line and marker of each series (also ✎ next to the legend)", button_type="light",
             sizing_mode="stretch_width", height=32, margin=(8, 0, 0, 0), css_classes=["kabal-series-btn"], stylesheets=[SERIES_BTN_CSS],
