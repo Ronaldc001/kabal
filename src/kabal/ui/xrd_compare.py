@@ -23,7 +23,6 @@ import panel as pn
 
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
-from kabal.core.xrd.phases import CifUnavailableError, PhaseInputError
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdStoreError
 from kabal.storage.xrd_service import MEASURED_PREFIX, XrdService
@@ -34,7 +33,15 @@ from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.search_combo import SearchCombo
 from kabal.ui.xrd_reference_peak import NORM_TIP
-from kabal.ui.xrd_widgets import AXIS_OPTIONS, RefPicker, WindowNavigator, section_card
+from kabal.ui.xrd_widgets import (
+    AXIS_OPTIONS,
+    REFERENCE_ACCEPT,
+    RefPicker,
+    WindowNavigator,
+    reference_upload_html,
+    section_card,
+    uploaded_files,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -160,15 +167,15 @@ class XrdCompare:
         self.refs = self.ref_picker.choice  # options / value: the ticked phase ids, in the order they were ticked
         # add a CIF / peak list to the project's library right here (the same library as the Experiment Phases tab)
         self.ref_file = pn.widgets.FileInput(
-            accept=".cif,.csv,.txt,.dat,.xy",
-            multiple=False,
+            accept=REFERENCE_ACCEPT,
+            multiple=True,  # several CIF files at once (2026-11-19)
             margin=0,
             css_classes=["kabal-xrd-cmp-ref-file"],
             sizing_mode="stretch_width",
         )
         self.ref_name = pn.widgets.TextInput(
             name="",
-            placeholder="Name of the new reference (optional)",
+            placeholder="Name (optional; one file only)",
             margin=0,
             css_classes=["kabal-xrd-cmp-ref-name"],
             sizing_mode="stretch_width",
@@ -591,25 +598,19 @@ class XrdCompare:
         svc = self.svc
         if svc is None:
             return
-        if not self.ref_file.value:
+        files = uploaded_files(self.ref_file)
+        if not files:
             self.ref_msg.object = (
-                "<span style='color:#9a3412; font-size:12px;'>Choose a CIF or a peak-list file first.</span>"
+                "<span style='color:#9a3412; font-size:12px;'>Choose one or more CIF or peak-list files first.</span>"
             )
             return
-        try:
-            name = svc.add_reference_file(
-                self.ref_file.filename or "reference", bytes(self.ref_file.value), self.ref_name.value
-            )
-        except (PhaseInputError, CifUnavailableError, XrdStoreError) as exc:
-            logger.warning("Could not add the reference: %s", exc)
-            self.ref_msg.object = f"<span style='color:#b91c1c; font-size:12px;'>{html.escape(str(exc))}</span>"
-            return
-        self.ref_name.value = ""
-        self.ref_msg.object = (
-            f"<span style='color:#15803d; font-size:12px;'>Added '{html.escape(name)}' to the library.</span>"
-        )
-        self.reload_references()
-        self.host.on_xrd_references_changed()
+        typed = self.ref_name.value or ""
+        added, errors = svc.add_reference_files(files, typed)
+        self.ref_msg.object = reference_upload_html(added, errors, len(files) > 1, typed)
+        if added:
+            self.ref_name.value = ""
+            self.reload_references()
+            self.host.on_xrd_references_changed()
 
     def _refresh_measured_options(self, scans: list[Any]) -> None:
         """The searchable list of the project's scans (sample-only references such as pristine reagents included)."""

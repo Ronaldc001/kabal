@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -23,6 +24,7 @@ from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.operando import TrackResult, common_grid, heatmap_matrix, track_reflection
 from kabal.core.xrd.peaks import PeakFit
 from kabal.core.xrd.phases import (
+    CifUnavailableError,
     PhaseInputError,
     ReferencePeaks,
     StickPattern,
@@ -39,6 +41,8 @@ from kabal.core.xrd.processing import (
 )
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.xrd import XrdScan, XrdStore, XrdStoreError
+
+logger = logging.getLogger(__name__)
 
 CACHE_SIZE = 64
 #: Above this gap (s) between the cycling samples around a scan the interpolated potential is flagged as uncertain.
@@ -184,6 +188,24 @@ class XrdService:
             use, "cif" if is_cif else "peaklist", text, filename, hashlib.sha256(text.encode()).hexdigest()
         )
         return use
+
+    def add_reference_files(
+        self, files: list[tuple[str, bytes]], name: str | None = None
+    ) -> tuple[list[str], list[tuple[str, str]]]:
+        """Add several uploaded CIF / peak-list files at once (2026-11-19). Each file is validated and stored on its own, so a bad file
+        never stops the others. ``name`` is used only when there is ONE file; with several, each is named after its file.
+
+        Returns ``(names added, [(file name, error message)])``. Errors are logged."""
+        added: list[str] = []
+        errors: list[tuple[str, str]] = []
+        use_name = name if len(files) == 1 else None
+        for filename, data in files:
+            try:
+                added.append(self.add_reference_file(filename or "reference", data, use_name))
+            except (PhaseInputError, CifUnavailableError, XrdStoreError) as exc:
+                logger.warning("Could not add the reference %s: %s", filename, exc)
+                errors.append((filename or "reference", str(exc)))
+        return added, errors
 
     def reference(self, ref_id: str, params: ProcessingParams | None = None) -> ReferencePeaks:
         """The wavelength-independent reflections of a library entry (a CIF is evaluated once and cached) or of a measured scan.

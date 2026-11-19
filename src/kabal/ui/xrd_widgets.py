@@ -28,6 +28,33 @@ from kabal.ui.style import TAB_BAR_CSS, TOOLBAR_BUTTON_CSS, TOOLBAR_FIELD_CSS
 
 logger = logging.getLogger(__name__)
 
+#: the reference-phase upload of Compare and of the workspace's Phases tab: several CIF / peak-list files at once (2026-11-19)
+REFERENCE_ACCEPT = ".cif,.csv,.txt,.dat,.xy"
+
+
+def uploaded_files(widget: Any) -> list[tuple[str, bytes]]:
+    """``[(file name, bytes)]`` of a ``FileInput``, whether it holds one file or several (``multiple=True`` gives lists)."""
+    value, names = widget.value, widget.filename
+    if not value:
+        return []
+    if isinstance(value, list):
+        names = list(names or [])
+        return [(str(names[i]) if i < len(names) and names[i] else "reference", bytes(v)) for i, v in enumerate(value) if v]
+    return [(str(names or "reference"), bytes(value))]
+
+
+def reference_upload_html(added: list[str], errors: list[tuple[str, str]], several: bool, typed_name: str) -> str:
+    """The message after "Add to library": what was added, each file that failed and why, and that a typed name applies to one file only."""
+    parts: list[str] = []
+    if added:
+        names = ", ".join(f"'{html.escape(n)}'" for n in added)
+        parts.append(f"<span style='color:#15803d;'>Added {len(added)} reference{'s' if len(added) != 1 else ''} to the library: {names}.</span>")
+    for fname, msg in errors:
+        parts.append(f"<span style='color:#b91c1c;'>{html.escape(fname)}: {html.escape(msg)}</span>")
+    if several and typed_name.strip():
+        parts.append("<span style='color:#64748b;'>Several files: each is named after its file (the typed name is for one file).</span>")
+    return "<div style='font-size:12px; line-height:1.45;'>" + "<br>".join(parts) + "</div>"
+
 DEFAULT_WINDOW_WIDTH = 10.0
 BASELINE_LABELS = {"None": "none", "Polynomial": "poly", "SNIP": "snip", "arPLS": "arpls"}
 NORMALISE_LABELS = {"None": "none", "Maximum": "max", "Area": "area", "Chosen peak": "peak", "Counts per second": "cps"}

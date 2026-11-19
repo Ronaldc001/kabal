@@ -36,6 +36,7 @@ from kabal.storage.xrd_service import XrdService
 from kabal.ui import debounce
 from kabal.ui import xrd_plots as xp
 from kabal.ui import xrd_render as xr
+from kabal.ui import xrd_widgets as xw
 from kabal.ui.add_to_dashboard import DashboardHooks, StarButton
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.axis_range_controls import AxisRangeControls
@@ -752,10 +753,10 @@ class XrdScanView:
         self.ph_strong = pn.widgets.FloatInput(
             name="Strong peak ≥ (% of max)", value=10.0, start=0.0, end=100.0, step=1.0, width=170, margin=(0, 6)
         )
-        self.ph_file = pn.widgets.FileInput(
-            accept=".cif,.csv,.txt,.dat,.xy", multiple=False, margin=(2, 6), css_classes=["kabal-xrd-ref-file"]
+        self.ph_file = pn.widgets.FileInput(  # several CIF files at once (2026-11-19)
+            accept=xw.REFERENCE_ACCEPT, multiple=True, margin=(2, 6), css_classes=["kabal-xrd-ref-file"]
         )
-        self.ph_name = pn.widgets.TextInput(name="Name of the new reference", width=220, margin=(0, 6))
+        self.ph_name = pn.widgets.TextInput(name="Name (one file only)", width=220, margin=(0, 6))
         self.ph_add = pn.widgets.Button(
             name="Add to library", width=120, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-ref-add"]
         )
@@ -1651,18 +1652,17 @@ class XrdScanView:
         svc = self.svc
         if svc is None:
             return
-        if not self.ph_file.value:
-            self.ctx.notify("warning", "Choose a CIF or a peak-list file first.")
+        files = xw.uploaded_files(self.ph_file)
+        if not files:
+            self.ctx.notify("warning", "Choose one or more CIF or peak-list files first.")
             return
-        try:
-            name = svc.add_reference_file(
-                self.ph_file.filename or "reference", bytes(self.ph_file.value), self.ph_name.value
-            )
-        except (ph.PhaseInputError, ph.CifUnavailableError, XrdStoreError) as exc:
-            self.ctx.notify("error", str(exc))
+        added, errors = svc.add_reference_files(files, self.ph_name.value or "")
+        for fname, msg in errors:
+            self.ctx.notify("error", f"{fname}: {msg}")
+        if not added:
             return
         self.ph_name.value = ""
-        self.ctx.notify("success", f"Added reference '{name}' to the library.")
+        self.ctx.notify("success", f"Added {len(added)} reference{'s' if len(added) != 1 else ''} to the library: {', '.join(added)}.")
         self._load_references()
         self._render_active()
         self.ctx.references_changed()

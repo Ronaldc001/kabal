@@ -108,3 +108,31 @@ def test_visual_heatmap_saturation_and_two_scales(page: Page, ux_server: str) ->
     page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_two_scale.png"))
     page.screenshot(path=str(ARTIFACTS / "xrd1119_heatmap_page_1280.png"), full_page=True)
     (ARTIFACTS / "xrd1119_values_part1.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_visual_several_reference_files_at_once(page: Page, ux_server: str, tmp_path) -> None:
+    """Part 2: the Compare upload takes several files in one pick; each is added to the library under its file name."""
+    lines: list[str] = []
+    _to_compare_xrd(page, ux_server, "Cascade")
+    files = []
+    for name, d in (("PhaseA_1119.csv", 3.12), ("PhaseB_1119.csv", 2.71)):
+        p = tmp_path / name
+        p.write_text(f"d,I\n{d},100\n{d / 1.6:.4f},40\n", encoding="ascii")
+        files.append(str(p))
+    inp = page.locator(".kabal-xrd-cmp-ref-file input[type=file]").first
+    assert inp.get_attribute("multiple") is not None
+    inp.set_input_files(files)
+    page.wait_for_timeout(1500)  # the browser sends the files' bytes to the server
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-cmp-ref-add button").first.click()
+    visual_wait.idle(page)
+    added = page.get_by_text("Added 2 references", exact=False).locator("visible=true").first
+    try:
+        added.wait_for(state="visible", timeout=10000)
+    finally:
+        page.locator(".kabal-xrd-cmp-sec-refs").first.screenshot(path=str(ARTIFACTS / "xrd1119_refs_multi_upload.png"))
+    msg = added.inner_text()
+    lines.append(f"message: {msg}")
+    assert "Added 2 references" in msg and "PhaseA_1119" in msg and "PhaseB_1119" in msg, msg
+    page.locator(".kabal-xrd-cmp-sec-refs").first.screenshot(path=str(ARTIFACTS / "xrd1119_refs_multi_upload.png"))
+    (ARTIFACTS / "xrd1119_values_part2.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

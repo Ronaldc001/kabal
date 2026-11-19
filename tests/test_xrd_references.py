@@ -106,10 +106,49 @@ def test_a_reference_added_in_compare_is_in_the_experiment_tab_and_the_other_way
 def test_a_bad_upload_in_compare_says_what_is_wrong_and_adds_nothing(app: KabalApp) -> None:
     x = _compare(app)._xrd
     x._add_reference()
-    assert "Choose a CIF" in x.ref_msg.object
+    assert "Choose one or more CIF" in x.ref_msg.object
     x.ref_file.filename, x.ref_file.value = "bad.csv", b"d,I\nx,1\n"
     x._add_reference()
     assert "color:#b91c1c" in x.ref_msg.object and not XrdStore(app.catalog).list_references()
+
+
+def test_several_files_are_added_at_once_and_a_bad_one_never_stops_the_others(app: KabalApp) -> None:
+    """Part 2 (2026-11-19): several CIF / peak-list files chosen at once, in Compare and in the workspace's Phases tab."""
+    cv = _compare(app)
+    x = cv._xrd
+    assert x.ref_file.multiple is True
+    x.ref_file.filename = ["Si.csv", "bad.csv", "Ge.csv"]
+    x.ref_file.value = [LIST_TEXT.encode(), b"d,I\nx,1\n", b"d,I\n3.266,100\n2.0,60\n"]
+    x.ref_name.value = "ignored name"
+    x._add_reference()
+    assert sorted(r.name for r in XrdStore(app.catalog).list_references()) == ["Ge", "Si"]  # each named after its file
+    msg = x.ref_msg.object
+    assert "Added 2 references" in msg and "bad.csv" in msg and "color:#b91c1c" in msg and "typed name is for one file" in msg
+    assert len(x.refs.options) == 2
+    # the workspace's Phases tab takes several files too
+    pristine = _sid(app, "pristine reagent")
+    app.experiment_view.show_sample_scan(pristine)
+    tab = app.experiment_view._xrd.scan_view
+    assert tab.ph_file.multiple is True
+    tab.ph_file.filename = ["A.csv", "B.csv"]
+    tab.ph_file.value = [b"d,I\n3.0,100\n", b"d,I\n2.5,100\n"]
+    tab._add_reference()
+    assert len(XrdStore(app.catalog).list_references()) == 4 and len(x.refs.options) == 4
+    # one file with a typed name keeps the name
+    x.ref_file.filename, x.ref_file.value = ["C.csv"], [b"d,I\n2.2,100\n"]
+    x.ref_name.value = "Typed C"
+    x._add_reference()
+    assert "Typed C" in [r.name for r in XrdStore(app.catalog).list_references()]
+
+
+@pytest.mark.skipif(not ph.cif_available(), reason="optional gemmi not installed")
+def test_two_cif_files_at_once(app: KabalApp) -> None:
+    from tests.test_xrd_phases import SI_CIF as cif
+
+    x = _compare(app)._xrd
+    x.ref_file.filename, x.ref_file.value = ["si_a.cif", "si_b.cif"], [cif.encode(), cif.encode().replace(b"5.43", b"5.66")]
+    x._add_reference()
+    assert sorted(r.name for r in XrdStore(app.catalog).list_references()) == ["si_a", "si_b"]
 
 
 @pytest.mark.skipif(not ph.cif_available(), reason="optional gemmi not installed")
