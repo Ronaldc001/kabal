@@ -1687,10 +1687,12 @@ def build_efficiency_figure(
                     fig.add_vline(x=x0, line_width=1, line_dash="dot", line_color="#64748b", layer="below")
                 role = getattr(b, "role", "rate")
                 label = html.escape(b.c_rate_label)
-                if role in ("recovery", "formation"):
-                    label = f"{label}<br><i>{role}</i>"
-                elif role == "post_rate":
-                    label = f"{label}<br><i>post-rate</i>"
+                # only the rate / current value is written above the plot (one line, so it is never clipped); the role is in the hover
+                # and in the Rate steps table
+                from kabal.core.analysis.rate import ROLE_TEXT
+
+                role_text = ROLE_TEXT.get(role, "")
+                hover = f"{label} · {role_text}" if role_text else label
                 if getattr(b, "no_capacity", False) or getattr(b, "low_capacity", False):
                     from kabal.core.analysis.rate import LOW_CAPACITY_NOTE, NO_CAPACITY_NOTE
 
@@ -1706,6 +1708,7 @@ def build_efficiency_figure(
                     yref="paper",
                     yanchor="bottom",
                     text=label,
+                    hovertext=hover,
                     showarrow=False,
                     font={
                         "family": PLOT_FONT_FAMILY,

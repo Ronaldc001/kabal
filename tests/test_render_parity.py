@@ -35,6 +35,7 @@ def fingerprint(fig: go.Figure, note: str) -> dict[str, Any]:
         "y2_title": _title(getattr(lay, "yaxis2", None)),
         "legend": sorted(re.sub(r"<[^>]+>", "", str(t.name or "")) for t in fig.data if t.showlegend),
         "segments": sorted((len(t.x), round(float(min(v for v in t.x if v is not None)), 9), round(float(max(v for v in t.x if v is not None)), 9)) for t in drawn),
+        "step_labels": [str(a.text) for a in lay.annotations if str(a.name or "").startswith("rate-step-") and not str(a.name).endswith("-note")],
         "note": chr(10).join(ln for ln in re.sub(r"<[^>]+>", "", note).strip().splitlines() if ln.startswith("Current")),
     }
 
@@ -114,3 +115,19 @@ def _compare(catalog: Any, rate_id: str, spec: Any) -> Any:
     view.set_selected_experiments([rate_id])
     spec_capture.apply_compare(view, spec)
     return view
+
+
+@real
+@pytest.mark.parametrize("kind", ["capacity_ce", "retention"])
+def test_step_labels_above_the_plot_are_one_line_without_role_words_and_the_role_is_in_the_hover(project, kind: str) -> None:  # noqa: F811
+    catalog, rate_id, _other = project
+    prints = _renderings(catalog, rate_id, kind)
+    labels = prints["dashboard"]["step_labels"]
+    assert len(labels) == 5 and all(prints[n]["step_labels"] == labels for n in prints)  # the same in all four views
+    assert not any(w in lbl.lower() for lbl in labels for w in ("recovery", "post-rate", "formation", "<br>")), labels
+    from kabal.ui.experiment_view import ExperimentView
+
+    view = ExperimentView(catalog=catalog)
+    view.set_active_experiment(rate_id)
+    notes = {a.name: a.hovertext for a in getattr(view, PANE[kind]).object.layout.annotations if str(a.name or "").startswith("rate-step-")}
+    assert "post-rate" in notes["rate-step-5"]  # the role stays in the tooltip (and in the Rate steps table)

@@ -285,7 +285,8 @@ def test_figures_hollow_markers_note_and_summary_points() -> None:
     assert symbols[5] == "circle-open" and symbols[6] == "circle-open" and symbols[1] == "circle"
     names = {a.name: a.text for a in fig.layout.annotations}
     assert "no usable capacity" in names["rate-step-3-note"]
-    assert "post-rate" in names["rate-step-4"]
+    assert "post-rate" not in names["rate-step-4"]  # one line: the role is in the hover
+    assert "post-rate" in {a.name: a.hovertext for a in fig.layout.annotations}["rate-step-4"]
 
     summary = rate_summary(steps, rows)
     sfig = build_rate_summary_figure([("E", "cell", summary)], mode="nominal")

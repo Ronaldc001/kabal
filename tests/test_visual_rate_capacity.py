@@ -87,7 +87,7 @@ def test_visual_capacity_card_shows_the_rate_steps(page: Page, server: str) -> N
     }
     (ARTIFACTS / "rate_capacity_card.txt").write_text(repr(info) + "\n" + repr(header), encoding="utf-8")
     # Phase 12b: 1 µA after 2 … 20 µA does not return to the first current: post-rate (no recovery); 20 µA has no usable capacity
-    assert info["labels"] == ["2 µA", "5 µA", "10 µA", "20 µA", "1 µA<br><i>post-rate</i>"], info
+    assert info["labels"] == ["2 µA", "5 µA", "10 µA", "20 µA", "1 µA"], info
     assert info["notes"] == ["rate-step-4-note"], info
     # separators between steps 1|2 ... 4|5: at the half-cycle before the first cycle of each next step
     assert len(info["separators"]) == 4, info

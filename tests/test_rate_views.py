@@ -82,7 +82,7 @@ def test_current_bar_offers_the_steps_and_narrows_every_plot(project) -> None:
         xs = {int(x) for t in fig.data if t.x is not None for x in t.x if x is not None}
         assert xs == set(range(8, 14)) | set(range(26, 32)), xs
         labels = [a.text for a in fig.layout.annotations if (a.name or "").startswith("rate-step-") and not a.name.endswith("-note")]
-        assert len(labels) == 2 and "post-rate" in labels[1]
+        assert len(labels) == 2 and "post-rate" not in labels[1]  # the role is in the hover, not in the label
     # One: the 2nd cycle of each chosen step
     view._cycle_mode_btn.value = "One"
     view.current_single_cycle = 2
