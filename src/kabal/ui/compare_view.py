@@ -1885,6 +1885,19 @@ class CompareView:
             compare_color=self.compare_color_by,
         )
 
+    def one_c_infos(self) -> list[tuple[str, Any]]:
+        """``[(name, OneC)]`` of every compared experiment (what the C-rate label formats need: their 1C)."""
+        from kabal.core.linking import format_base_experiment_label
+
+        if not self.catalog:
+            return []
+        out: list[tuple[str, Any]] = []
+        for eid in self.selected_experiment_ids:
+            exp = self.catalog.get_experiment(eid)
+            if exp:
+                out.append((format_base_experiment_label(exp), self.catalog.one_c_basis(exp)))
+        return out
+
     def current_density_available(self) -> bool:
         """True when every compared experiment has an electrode area (the current density needs it)."""
         if not self.catalog:

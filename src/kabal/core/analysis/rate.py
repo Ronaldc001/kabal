@@ -226,6 +226,32 @@ def format_current_density(current_A: float | None, area_cm2: float | None) -> s
     return f"{text} mA cm⁻²"
 
 
+C_RATE_FORMATS = ("c_fraction", "c_decimal")  #: the current formats that need 1C
+
+
+def one_c_gap(one_c: OneC) -> str:
+    """What a C-rate label is missing, or ``""`` when 1C is known: the composition's capacity in the dictionary (or a typed theoretical
+    capacity) and / or the active mass (1C = theoretical capacity x active mass)."""
+    if one_c.known:
+        return ""
+    need_capacity = not (one_c.theoretical_mAh_g and one_c.theoretical_mAh_g > 0)
+    need_mass = not (one_c.mass_g and one_c.mass_g > 0)
+    parts = []
+    if need_capacity:
+        parts.append("composition capacity in the dictionary")
+    if need_mass:
+        parts.append("active mass")
+    return "needs " + " and ".join(parts) if parts else "needs a theoretical capacity and an active mass"
+
+
+def one_c_text(one_c: OneC) -> str:
+    """``1C = 0.289 mA (composition dictionary)``; empty when 1C is unknown."""
+    if not one_c.known or one_c.capacity_Ah is None:
+        return ""
+    where = {"user": "typed capacity", "composition": "composition dictionary"}.get(one_c.source, one_c.source)
+    return f"1C = {format_current(one_c.capacity_Ah)} ({where})"
+
+
 def rate_label(step: RateStep, fmt: str = "auto", area_cm2: float | None = None) -> str:
     """The label of a step in the chosen format. A format that cannot be written (no C-rate, no area) falls back to the current."""
     if fmt == "current":
@@ -1129,6 +1155,7 @@ __all__ = [
     "CURRENT_FORMATS",
     "CURRENT_FORMAT_LABELS",
     "CYCLE_MODES",
+    "C_RATE_FORMATS",
     "DEFAULT_CAPACITY_BASIS",
     "DEFAULT_TOLERANCE",
     "LOW_CAPACITY_NOTE",
@@ -1164,6 +1191,8 @@ __all__ = [
     "longest_step",
     "match_basis",
     "one_c_capacity_Ah",
+    "one_c_gap",
+    "one_c_text",
     "parse_capacity_lines",
     "parse_capacity_table",
     "parse_step_key",

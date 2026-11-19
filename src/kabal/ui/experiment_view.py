@@ -2106,6 +2106,13 @@ class ExperimentView:
             self._cycling.sync_current_visibility()
         run_busy(lambda: self._rerender_active_plots(), label="Updating currents…")
 
+    def one_c_infos(self) -> list[tuple[str, Any]]:
+        """``[(name, OneC)]`` of the open experiment (what the C-rate label formats need: its 1C)."""
+        from kabal.core.linking import format_base_experiment_label
+
+        exp = self.catalog.get_experiment(self.active_experiment_id) if (self.catalog and self.active_experiment_id) else None
+        return [(format_base_experiment_label(exp), self.catalog.one_c_basis(exp))] if exp and self.catalog else []
+
     def current_density_available(self) -> bool:
         """True when the open experiment has an electrode area (the current density needs it)."""
         exp = self.catalog.get_experiment(self.active_experiment_id) if (self.catalog and self.active_experiment_id) else None
