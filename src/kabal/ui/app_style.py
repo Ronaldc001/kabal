@@ -1137,19 +1137,17 @@ def styled_copy(
 # ---------------------------------------------------------------------------------------------------------- the pane
 
 
-def _legend_click_edits(fig: Any) -> None:
+def _legend_click_edits(layout: Mapping[str, Any]) -> dict[str, Any]:
     """A click on a legend entry edits its name (2026-11-19, ``edits.legendText``). With the legend draggable, Plotly treats a click on
     any entry (its text included) as a legend click and toggles the curve a moment later, so the curve vanished while its name was edited.
     The entries' click / double-click toggles are turned off on screen (exports are not affected): a name is edited by a click, the box
     moved by a drag, and an entry hidden from the legend with "Show in legend" in the plot's options."""
-    legend = getattr(getattr(fig, "layout", None), "legend", None)
-    if legend is None:
-        return
-    try:
-        if legend.itemclick is not False or legend.itemdoubleclick is not False:
-            legend.update(itemclick=False, itemdoubleclick=False)
-    except Exception:  # never break a plot; logged
-        logger.exception("The legend click behaviour could not be set")
+    out = dict(layout)
+    legend = out.get("legend")
+    legend = dict(legend.to_plotly_json() if hasattr(legend, "to_plotly_json") else (legend or {}))  # a copy: the figure is not changed
+    legend.update(itemclick=False, itemdoubleclick=False)
+    out["legend"] = legend
+    return out
 
 
 def _without_zero_size(fig: Any) -> Any:
@@ -1374,9 +1372,15 @@ class StyledPlotly(pn.pane.Plotly):
         fig = super()._to_figure(obj)
         fig = _without_zero_size(fig)
         try:
-            out = styled_copy(fig, _active, None, self.look(), self.size_hint)
+            return styled_copy(fig, _active, None, self.look(), self.size_hint)
         except Exception:
             logger.exception("Restyling a plot failed; showing it as built")
-            out = fig
-        _legend_click_edits(out)
+            return fig
+
+    @classmethod
+    def _plotly_json_wrapper(cls, fig: Any) -> dict[str, Any]:
+        """What Panel sends to the browser, with the legend's click toggles off (:func:`_legend_click_edits`); the figure itself is
+        never changed (it may be the cached figure as built)."""
+        out = super()._plotly_json_wrapper(fig)
+        out["layout"] = _legend_click_edits(out.get("layout") or {})
         return out

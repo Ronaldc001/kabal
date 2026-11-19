@@ -114,7 +114,10 @@ def test_an_explanatory_entry_can_be_renamed_on_the_plot_too(view_pane: StyledPl
 
 
 def test_a_click_on_a_legend_entry_edits_it_and_never_toggles_the_curve(view_pane: StyledPlotly) -> None:
-    shown = view_pane._to_figure(view_pane.object)
-    assert shown.layout.legend.itemclick is False and shown.layout.legend.itemdoubleclick is False
+    fig = _fig()
+    before = fig.to_json()
+    sent = StyledPlotly._plotly_json_wrapper(fig)["layout"]["legend"]
+    assert sent["itemclick"] is False and sent["itemdoubleclick"] is False and sent["x"] == 1.02  # what the browser gets
+    assert fig.to_json() == before  # the figure as built is never changed
     exported = pe.export_figure(_fig(), pe.ExportSettings(ft.SCREEN_BASELINE), None)
     assert exported.layout.legend.itemclick is None  # the files are not affected
