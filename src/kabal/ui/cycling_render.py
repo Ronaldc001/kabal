@@ -487,11 +487,13 @@ def prepare_cycling_data(
     inputs: CyclingInputs,
     *,
     get_timeseries: Callable[[str], pd.DataFrame | None] | None = None,
+    checkpoint: Callable[[int, int], None] | None = None,
 ) -> CyclingData:
     """Process the timeseries of every experiment into canonical traces and cycle summaries.
 
     Experiments without data, or that cannot satisfy the capacity mode (specific needs a mass, areal needs an area), are
     left out of the traces and reported in ``excluded_names`` / ``comparison_info`` (``has_traces`` False).
+    ``checkpoint(k, n)`` is called before experiment ``k`` of ``n`` (a Compare load, ``ui/compare_load``): it may raise to stop.
     """
     out = CyclingData()
     if not catalog:
@@ -521,7 +523,9 @@ def prepare_cycling_data(
             return out.label_map[exp_id]
         return format_base_experiment_label(exp, exp_id)
 
-    for exp_id in experiment_ids:
+    for k_exp, exp_id in enumerate(experiment_ids):
+        if checkpoint is not None:
+            checkpoint(k_exp, len(experiment_ids))
         exp = catalog.get_experiment(exp_id)
         if not exp:
             continue

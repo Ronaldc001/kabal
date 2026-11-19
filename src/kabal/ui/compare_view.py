@@ -645,6 +645,10 @@ class CompareView:
         )
         # the small "updating…" indicator of the XRD plot types (a number was typed; the plot follows ~400 ms after the last change)
         self._updating = debounce.UpdatingBadge()
+        # loading the selection (2026-11-19): one recompute per change, cancellable, a question above the threshold
+        from kabal.ui.compare_load import CompareLoader
+
+        self._loader = CompareLoader(self)
         # Summary line for unconfirmed mass in compare mode
         self._unconfirmed_mass_summary = pn.pane.HTML(
             "",
@@ -674,6 +678,8 @@ class CompareView:
         # Row (b): plots region (fits remaining height without page scroll)
         self._plots_region = pn.Column(
             self._updating.pane,
+            self._loader.status_row,
+            self._loader.ask_box,
             self._exclusion_banner,
             self._unconfirmed_mass_summary,
             self._one_plot_container,
@@ -774,17 +780,26 @@ class CompareView:
         if opts is not None:
             opts.sync_from_host()
 
-    def set_selected_experiments(self, experiment_ids: list[str]) -> None:
-        """Update selected comparison experiments and re-render."""
+    def set_selected_experiments(self, experiment_ids: list[str]) -> bool:
+        """Update selected comparison experiments and re-render (one load, ``ui/compare_load``). False when nothing changed."""
         if set(self.selected_experiment_ids) == set(experiment_ids) and len(self.selected_experiment_ids) == len(
             experiment_ids
         ):
             # Same experiments in same order, no-op
-            return
+            return False
         self.selected_experiment_ids = list(experiment_ids)
         self._update_chips_bar()
-        self._detect_max_available_cycle()
-        self.refresh()
+        self._loader.request()  # one cancellable load per change; none = instant; a question above the threshold
+        return True
+
+    def abort_loading(self) -> None:
+        """Stop a running or pending load of the selection (a Library tick is about to change it)."""
+        self._loader.abort("a Library tick")
+
+    @property
+    def is_loading(self) -> bool:
+        """True while the selection is being loaded (a busy task without the overlay)."""
+        return self._loader.running
 
     def set_selected_scans(self, scan_ids: list[str]) -> None:
         """The sample-only XRD entries ticked in the Library. When nothing else is ticked they are shown as the XRD cascade."""
@@ -1085,8 +1100,8 @@ class CompareView:
             self._xps.ensure_synced()
             self._render_one_plot()
             return
-        if not self.selected_experiment_ids:
-            self._clear_all_plots()
+        if not self.selected_experiment_ids or self._loader.asking:
+            self._clear_all_plots()  # nothing selected, or "Load N experiments?" is waiting for an answer
             return
         self._render_one_plot()
 
@@ -1490,7 +1505,10 @@ class CompareView:
 
         max_c = 1
         min_c = 1
-        for eid in self.selected_experiment_ids:
+        check = self._loader.checkpoint
+        for k, eid in enumerate(self.selected_experiment_ids):
+            if check is not None:
+                check(k, len(self.selected_experiment_ids))
             df = self._get_timeseries(eid)
             if df is not None and not df.empty and CYCLE_COL in df.columns:
                 c_series = df[CYCLE_COL].dropna()
@@ -1825,7 +1843,8 @@ class CompareView:
     ]:
         """Process timeseries into canonical traces across all compared experiments."""
         data = prepare_cycling_data(
-            self.catalog, self.selected_experiment_ids, self._cycling_inputs(), get_timeseries=self._get_timeseries
+            self.catalog, self.selected_experiment_ids, self._cycling_inputs(), get_timeseries=self._get_timeseries,
+            checkpoint=self._loader.checkpoint,
         )
         self._label_map = data.label_map
         self._last_rate_steps = dict(data.rate_steps)

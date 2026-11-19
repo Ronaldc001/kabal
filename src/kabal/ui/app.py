@@ -191,6 +191,9 @@ class KabalApp:
             on_create_figure_requested=self._open_create_figure_dialog,
             on_view_cycle_table_requested=self._show_cycle_summary_modal,
         )
+        # 2026-11-19: a Library tick aborts a running Compare load at once; the select-all boxes still work during one
+        self.sidebar.abort_compare_load = self.compare_view.abort_loading
+        self.sidebar.compare_loading = lambda: self.compare_view.is_loading
 
         # the dQ/dV step, window and order: one value per project, shown and edited in Experiment, Compare and Properties
         self.dqdv_settings = DqdvSettings(on_error=lambda msg: self.notify_warning(msg))
@@ -927,8 +930,8 @@ class KabalApp:
             self._show_in_canvas(self.compare_view.panel())
             self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
             self.compare_view.set_selected_xps(self.sidebar.selected_comparison_xps_ids)
-            self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
-            self.compare_view.refresh()
+            if not self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids):
+                self.compare_view.refresh()  # a changed selection was loaded once by set_selected_experiments
         elif new_mode == "Dashboard":
             # The panels carry their own experiments: the comparison checkboxes and the Properties panel are not used here,
             # and the library is collapsed to give the grid the width (it comes back when leaving the Dashboard).

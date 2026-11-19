@@ -369,6 +369,10 @@ class CatalogSidebar(param.Parameterized):
     compared_xps_ids = param.List(default=[])
     on_xps_comparison_changed = param.Parameter(default=None)
     on_scan_comparison_changed = param.Parameter(default=None)
+    #: 2026-11-19: a Compare load runs without the overlay; a tick aborts it (``abort_compare_load()``), and while it runs
+    #: ``compare_loading()`` is True so the select-all boxes still work (the busy task is that load, not a user action)
+    abort_compare_load = param.Parameter(default=None)
+    compare_loading = param.Parameter(default=None)
     #: Called with a message after the action bar changed items (batch, reference electrode, state): the app refreshes the views
     on_library_edited = param.Parameter(default=None)
 
@@ -856,8 +860,10 @@ class CatalogSidebar(param.Parameterized):
     def _tick_all_clicked(self, group: dict[str, Any] | None, state: str) -> None:
         """Empty or partial: tick every row of the box; ticked: untick them. Done in one step (one refresh of the views)."""
         scope = self._tick_scope()
-        if scope is None or get_busy_controller().is_busy:
+        if scope is None or (get_busy_controller().is_busy and not self._loading_compare()):
             return
+        if scope != "delete":
+            self._abort_compare_load()
         items = self._scope_items(scope, group)
         want = state != ALL
         if not any(items.values()):
@@ -896,6 +902,15 @@ class CatalogSidebar(param.Parameterized):
             self._refresh_action_bar()
 
         run_busy(_apply, label="Selecting all…" if want else "Clearing the selection…")
+
+    def _loading_compare(self) -> bool:
+        fn = self.compare_loading
+        return bool(fn()) if callable(fn) else False
+
+    def _abort_compare_load(self) -> None:
+        """A tick is about to change the Compare selection: a running load of the old one stops at once."""
+        if callable(self.abort_compare_load):
+            self.abort_compare_load()
 
     def refresh_technique_options(self) -> None:
         """The Technique dropdown offers the techniques the project has (GCPL/MB, PEIS, CV, OCV, XRD ...), not a fixed list. A selected
@@ -1672,6 +1687,14 @@ class CatalogSidebar(param.Parameterized):
             if (eid in self.compared_experiment_ids) == val:
                 return
             lbl = "Adding to comparison…" if val else "Removing from comparison…"
+            if self._loading_compare():
+                # a Compare load runs (no overlay): stop it, take the tick into the list now, and queue ONE notification that reads
+                # the list when it runs (the busy queue keeps only the latest task: several quick ticks are never lost)
+                self._abort_compare_load()
+                curr = [i for i in self.compared_experiment_ids if i != eid] + ([eid] if val else [])
+                self.compared_experiment_ids = curr
+                run_busy(lambda: (self._update_selected_dataset_ids(), self._refresh_action_bar()), label=lbl)
+                return
             run_busy(lambda: self.toggle_comparison(eid, val), label=lbl)
 
         chk.param.watch(on_chk_change, "value")
