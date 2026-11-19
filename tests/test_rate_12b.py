@@ -161,7 +161,10 @@ def test_selection_keeps_the_chosen_steps_and_cycles_per_step() -> None:
     assert selection_cycles(steps, RateSelection((), "first")) == [1, 4, 6, 8, 10]
     assert selection_cycles(steps, RateSelection((), "last")) == [3, 5, 7, 9, 12]
     assert selection_cycles(steps, RateSelection((), "one", one=3)) == [3, 12]  # only the 3-cycle steps have a 3rd cycle
-    assert selection_cycles(steps, RateSelection((step_key(steps[4]),), "pick", "1, 3")) == [10, 12]
+    # Pick... = the displayed cycle numbers (2026-11-19, was: positions within each step), within the chosen steps
+    assert selection_cycles(steps, RateSelection((step_key(steps[4]),), "pick", "10, 12")) == [10, 12]
+    assert selection_cycles(steps, RateSelection((step_key(steps[4]),), "pick", "1, 3")) == []  # cycles 1 and 3 are not in that step
+    assert selection_cycles(steps, RateSelection((), "pick", "2-5")) == [2, 3, 4, 5]
     assert selection_cycles(steps, RateSelection((step_key(steps[4]),), "pick", "last")) == [12]
     # capacity / CE / retention: every cycle of the chosen steps, never thinned by the Cycles control (review bug a)
     from kabal.core.analysis.rate import step_cycles

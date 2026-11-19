@@ -763,9 +763,9 @@ class RateSelection:
     """The Current section and the Cycles control of a rate series.
 
     ``keys``: the chosen steps (:func:`step_key`; empty = all). ``cycle_mode`` / ``one`` / ``pick``: the Cycles control
-    (``CYCLE_MODES``), applied **within each selected step** (First = first cycle of each step, One = the n-th cycle of each step, Pick…
-    = positions such as ``1, 3`` or ``last``). It thins only profiles and dQ/dV: capacity, CE and retention vs cycle always show every
-    cycle of the selected steps (review bug a)."""
+    (``CYCLE_MODES``): First / Last / One **within each selected step** (First = first cycle of each step, One = the n-th cycle of each
+    step) and only for profiles and dQ/dV; Pick… = the displayed cycle numbers (``2-16``), for every cycling plot (2026-11-19:
+    capacity, CE and retention show the picked cycles of the selected steps, :func:`capacity_pick`)."""
 
     keys: tuple[str, ...] = ()
     cycle_mode: str = "all"
@@ -849,15 +849,43 @@ def step_cycles(steps: Sequence[RateStep], keys: Sequence[str], tolerance: float
     return [c for s in selected_steps(steps, keys, tolerance) for c in s.cycles]
 
 
+def picked_cycles(pick: str, cycles: Sequence[int]) -> list[int] | None:
+    """The cycles a Pick text keeps (2026-11-19): the numbers are the DISPLAYED cycle numbers (after "Treat cycle N as cycle 1"),
+    never positions; ``first`` / ``last`` / ``every n`` refer to ``cycles``. None for an empty text (no restriction)."""
+    from kabal.core.analysis.profiles import parse_cycle_spec
+
+    if not str(pick or "").strip():
+        return None
+    try:
+        return parse_cycle_spec(pick, sorted({int(c) for c in cycles}))
+    except (ValueError, TypeError):
+        return None
+
+
 def selection_cycles(steps: Sequence[RateStep], sel: RateSelection, tolerance: float = DEFAULT_TOLERANCE) -> list[int] | None:
-    """The cycles profiles and dQ/dV show for a rate series: the Cycles control applied within each selected step. None = no
-    restriction (fewer than two steps, or every step with all its cycles)."""
+    """The cycles profiles and dQ/dV show for a rate series: First / Last / One within each selected step; Pick… keeps the picked
+    cycle numbers of the selected steps (:func:`picked_cycles`). None = no restriction (fewer than two steps, or every step with all
+    its cycles)."""
     if len(steps) < 2 or (not sel.keys and sel.cycle_mode == "all"):
         return None
+    chosen = selected_steps(steps, sel.keys, tolerance)
+    if sel.cycle_mode == "pick":
+        keep = picked_cycles(sel.pick, [c for s in steps for c in s.cycles])
+        mine = [c for s in chosen for c in s.cycles]
+        return mine if keep is None else [c for c in mine if c in set(keep)]
     out: list[int] = []
-    for s in selected_steps(steps, sel.keys, tolerance):
+    for s in chosen:
         out.extend(cycles_in(s.cycles, sel.cycle_mode, sel.one, sel.pick))
     return out
+
+
+def capacity_pick(sel: RateSelection, cycles: Sequence[int]) -> set[int] | None:
+    """The cycles Capacity & CE, CE and Retention keep (2026-11-19): only a Pick… text narrows them (displayed cycle numbers, ``cycles``
+    = the experiment's cycles for ``first`` / ``last``); First / Last / One apply to profiles and dQ/dV only. None = every cycle."""
+    if sel.cycle_mode != "pick":
+        return None
+    keep = picked_cycles(sel.pick, cycles)
+    return None if keep is None else set(keep)
 
 
 def longest_step(steps: Sequence[RateStep]) -> int:

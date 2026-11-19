@@ -31,10 +31,12 @@ from kabal.core.analysis.rate import (
     RateStep,
     RateSummaryRow,
     apply_rate_settings,
+    capacity_pick,
     current_note,
     cycles_in,
     detect_rate_steps,
     excluded_summary_cycles,
+    picked_cycles,
     rate_summary,
     relabel_steps,
     selected_steps,
@@ -352,6 +354,8 @@ def apply_rate_selection(
         return selection_cycles(steps, sel), step_cycles(steps, sel.keys), selected_steps(steps, sel.keys)
     if sel.cycle_mode in ("first", "last") and all_cycles:
         return cycles_in(sorted(all_cycles), sel.cycle_mode), None, steps
+    if sel.cycle_mode == "pick" and all_cycles and sel.pick.strip():  # the experiment's own numbers (first / last are its own)
+        return picked_cycles(sel.pick, all_cycles), None, steps
     return cycle_filter, None, steps
 
 
@@ -492,6 +496,7 @@ def prepare_cycling_data(
         own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
         out.shown_steps[exp_id] = shown_steps
+        picked = capacity_pick(inputs.rate_selection, own_cycles)  # Pick... narrows Capacity & CE / Retention too (displayed numbers)
 
         # One cached bundle per experiment: its profile and dQ/dV traces and its cycle summary. A change that adds or removes
         # an experiment prepares only that one; the others come from the cache (key: data SHA, metadata SHA, every option read).
@@ -590,6 +595,8 @@ def prepare_cycling_data(
                     catalog, exp_id, exp, first=k_shift + 1, mode=inputs.capacity_mode, active_mass_g=active_m, area_cm2=area_cm2, reference_mass_g=ref_m,
                     basis=inputs.retention_basis, ref_cycle=ref.cycle, shown_rows=rows,
                 )  # fmt: skip
+            if picked is not None:  # after the retention reference: picking cycles never moves the 100 %
+                rows = [r for r in rows if r.cycle in picked]
             out.datasets_summary.append((exp_id, exp_name, rows, blocks))
             out.cycle_summaries.append((exp_name, sum_df.copy()))
         out.bundle_keys.append(bundle_key)

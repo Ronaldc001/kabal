@@ -3794,6 +3794,9 @@ class ExperimentView:
         )
         step_colors = cycle_colors_by_step(steps) if (has_rates and self.rate_color_by == "current") else None
         self._current_note_text = current_note(shown_steps, self.current_format, exp.get("area_cm2"))  # the steps the Current chips select; programmed current when known
+        # 2026-11-19: Pick... narrows Capacity & CE / Retention too (displayed numbers); the potential window, in this experiment's volts
+        from kabal.core.analysis.rate import capacity_pick
+        picked = capacity_pick(rate_sel, self.available_cycles)
         rate_key = (
             tuple(self.rate_selected_keys), self.rate_color_by if has_rates else "cycle",
             tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in steps),
@@ -3985,6 +3988,8 @@ class ExperimentView:
                         reference_mass_g=active_ref_mass, basis=self.retention_basis, ref_cycle=ret_ref.cycle, shown_rows=eff_rows,
                     )
                 }  # fmt: skip
+                if picked is not None:  # after the retention reference: picking cycles never moves the 100 %
+                    eff_rows = [r for r in eff_rows if r.cycle in picked]
                 summary_fig, summary_rows = None, []
                 if has_rates:
                     summary_rows = rate_summary(

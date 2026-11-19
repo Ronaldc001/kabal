@@ -39,6 +39,18 @@ NARROW_SEGMENTS_CSS =".bk-btn-group .bk-btn { padding-left: 4px !important; padd
 #: the Experiment view's Rate capability card (Phase 12b; not a dashboard kind yet)
 RATE_SUMMARY_KIND = "rate_summary"
 CYCLE_MODES = ["All", "First", "Last", "One", PICK]  # Phase 12b round 2: one Cycles control (within each step for a rate series)
+#: the plots of capacity type: First / Last / One do not apply to them (only Pick... narrows their cycles, 2026-11-19)
+CAPACITY_KINDS = ("capacity_ce", "retention", "rate_summary")
+#: First / Last / One greyed on a capacity-type plot (they still apply to the profiles and dQ/dV of the same view)
+GREY_PER_CYCLE_CSS = (
+    ".bk-btn-group .bk-btn:nth-child(2), .bk-btn-group .bk-btn:nth-child(3), .bk-btn-group .bk-btn:nth-child(4) "
+    "{ opacity: 0.45 !important; }"
+)
+PER_CYCLE_TIP = "First, Last and One apply to the voltage profiles and dQ/dV only. On this plot only Pick... narrows the cycles (e.g. 2-16)."
+PICK_RULE = (
+    "Cycle numbers as shown, after \u201cTreat cycle N as cycle 1\u201d; in Compare each experiment uses its own numbering. "
+    "Narrows every cycling plot (Capacity & CE and Retention too)."
+)
 DIRECTIONS = ["Charge", "Discharge", "Both"]
 UNITS = ["mAh", "mAh/g", "mAh/cm²"]
 #: Cycling plot kinds (the PlotSpec kinds) and the EIS ones the panel knows.
@@ -273,7 +285,16 @@ class CyclingControls:
             styles={"align-items": "center", "justify-content": "space-between"}, margin=0,
         )  # fmt: skip
         self.pick_input = pn.widgets.TextInput(
-            placeholder="e.g. 1, 2, 5 or 1-5", value=host.pick_cycle_spec, sizing_mode="stretch_width", visible=(host.cycle_mode == PICK), margin=0,
+            placeholder="e.g. 1, 2, 5 or 2-16", value=host.pick_cycle_spec, sizing_mode="stretch_width", visible=(host.cycle_mode == PICK), margin=0,
+        )  # fmt: skip
+        # 2026-11-19: what the picked numbers mean (under the field), and why First / Last / One are grey on a capacity-type plot
+        self.pick_rule = pn.pane.HTML(
+            f"<div style='font-size:12px; color:#5b5e64; line-height:1.4;'>{PICK_RULE}</div>", margin=(2, 0, 0, 0),
+            sizing_mode="stretch_width", visible=(host.cycle_mode == PICK), css_classes=["kabal-pick-rule"],
+        )  # fmt: skip
+        self.per_cycle_note = pn.pane.HTML(
+            f"<div style='font-size:12px; color:#5b5e64; line-height:1.4;' title='{PER_CYCLE_TIP}'>First / Last / One: profiles and dQ/dV only</div>",
+            margin=(2, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-per-cycle-note"],
         )  # fmt: skip
         self.direction_btn = pn.widgets.RadioButtonGroup(
             name="Direction", options=DIRECTIONS, value=host.direction_mode, button_type="default", sizing_mode="stretch_width",
@@ -439,8 +460,8 @@ class CyclingControls:
 
         self.numbering = CycleNumbering(host)
         self.cycles_section = section_card(
-            "Cycles", self.cycle_mode_btn, self.stepper_box, self.pick_input, self.numbering.box, css="kabal-sec-cycles", open=True,
-            summary=self._cycles_summary,
+            "Cycles", self.cycle_mode_btn, self.per_cycle_note, self.stepper_box, self.pick_input, self.pick_rule, self.numbering.box,
+            css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
         )  # fmt: skip
         self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
         # Phase 12b: Current (rate steps), shown only when there are two or more steps
@@ -801,6 +822,7 @@ class CyclingControls:
     def sync_cycle_visibility(self) -> None:
         self.stepper_box.visible = self.host.cycle_mode == "One"
         self.pick_input.visible = self.host.cycle_mode == PICK
+        self.pick_rule.visible = self.host.cycle_mode == PICK
         self.cycles_section.refresh_summary()  # the card's own watchers run before the host state is set
 
     def sync_peaks_visibility(self) -> None:
@@ -869,6 +891,11 @@ class CyclingControls:
         self.ce_box.visible = kind == "capacity_ce"
         self.connect_chk.visible = kind in ("capacity_ce", "retention")
         self.ret_box.visible = kind == "retention"
+        capacity = kind in CAPACITY_KINDS
+        self.per_cycle_note.visible = capacity
+        sheets = [TOGGLE_BUTTON_GROUP_CSS, NARROW_SEGMENTS_CSS] + ([GREY_PER_CYCLE_CSS] if capacity else [])
+        if list(self.cycle_mode_btn.stylesheets) != sheets:
+            self.cycle_mode_btn.stylesheets = sheets
         self.sync_current_visibility()
         self.sync_peaks_visibility()
         self.ranges.sync()
