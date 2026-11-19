@@ -28,6 +28,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+import numpy as np
 import panel as pn
 import param
 import plotly.colors as pc
@@ -36,6 +37,7 @@ import plotly.graph_objects as go
 from kabal.core import curve_colors as cc
 from kabal.core import figure_template as ft
 from kabal.core import plot_look as pl
+from kabal.core import ticks as tk
 from kabal.core import typeset as ts
 from kabal.core.figure_template import FigureTemplate
 from kabal.ui.figure_cache import fresh_copy
@@ -733,6 +735,98 @@ def apply_ranges(fig: go.Figure, ranges: Mapping[str, Sequence[float | None]]) -
         fig.layout.uirevision = f"{before}|ranges:{sorted((k, tuple(v)) for k, v in ranges.items())}"
 
 
+# ---------------------------------------------------------------------------------------------------------------- ticks
+
+_NO_AUTO_TICK_TYPES = ("log", "category", "date", "multicategory")
+#: Plotly's default margins, used for a figure that does not set its own (left, right, top, bottom)
+_DEFAULT_MARGIN = (80.0, 80.0, 100.0, 80.0)
+
+
+def _tick_axis_eligible(axis: Any) -> bool:
+    """True for an axis whose ticks are left to the automatic rules: numeric, shown, and not given its own ticks by the builder."""
+    return (
+        axis.type not in _NO_AUTO_TICK_TYPES
+        and axis.visible is not False
+        and axis.showticklabels is not False
+        and axis.nticks is None
+        and axis.dtick is None
+        and axis.tickvals is None
+        and axis.tickmode in (None, "auto")
+    )
+
+
+def _axis_extent(fig: go.Figure, name: str, letter: str) -> tuple[float | None, float | None]:
+    """The smallest and largest number the traces draw on the axis ``name`` (``xaxis2`` ...), or (None, None)."""
+    ref = letter + (name[5:] or "")  # "xaxis2" -> "x2", "xaxis" -> "x"
+    lo = hi = None
+    for trace in fig.data:
+        if (getattr(trace, f"{letter}axis", None) or letter) != ref:
+            continue
+        values = getattr(trace, letter, None)
+        if values is None:
+            continue
+        try:
+            arr = np.asarray(values, dtype=float)
+            if arr.size == 0 or not np.isfinite(arr).any():
+                continue
+            a, b = float(np.nanmin(arr)), float(np.nanmax(arr))
+        except (TypeError, ValueError):
+            continue
+        lo = a if lo is None else min(lo, a)
+        hi = b if hi is None else max(hi, b)
+    return lo, hi
+
+
+def inner_size_of_layout(fig: go.Figure) -> tuple[float, float] | None:
+    """The plot-area size (px, inside the margins) of a figure that has a fixed ``layout.width`` and ``height`` (an export), else None."""
+    lay = fig.layout
+    if not lay.width or not lay.height:
+        return None
+    m = lay.margin
+    left, right, top, bottom = (v if v is not None else d for v, d in zip((m.l, m.r, m.t, m.b), _DEFAULT_MARGIN, strict=True))
+    return max(1.0, float(lay.width) - left - right), max(1.0, float(lay.height) - top - bottom)
+
+
+def _tick_font_px(fig: go.Figure, axis: Any) -> float:
+    size = axis.tickfont.size if axis.tickfont is not None and axis.tickfont.size else None
+    return float(size or fig.layout.font.size or 12)
+
+
+def _auto_tick_settings(fig: go.Figure, size: Sequence[float] | None) -> list[tuple[Any, dict[str, Any]]]:
+    """``[(axis, settings)]``: what the automatic rules would set on each eligible axis of ``fig`` (empty settings left out).
+    ``size`` is the plot-area size in px (None = unknown: only whole-number axes are handled)."""
+    size = size if size is not None and size[0] > 0 and size[1] > 0 else inner_size_of_layout(fig)
+    found: list[tuple[Any, dict[str, Any]]] = []
+    for letter, axes in (("x", fig.select_xaxes()), ("y", fig.select_yaxes())):
+        for axis in axes:
+            if not _tick_axis_eligible(axis):
+                continue
+            title = axis.title.text if axis.title is not None else None
+            integer = tk.is_integer_axis(title)
+            length = None
+            if size is not None:
+                dom = axis.domain if axis.domain is not None else (0.0, 1.0)
+                length = float(size[0] if letter == "x" else size[1]) * max(0.0, float(dom[1]) - float(dom[0]))
+            lo, hi = _axis_extent(fig, axis._plotly_name, letter) if integer else (None, None)
+            settings = tk.auto_axis_ticks(lo, hi, length, _tick_font_px(fig, axis), horizontal=letter == "x", integer=integer)
+            if settings:
+                found.append((axis, settings))
+    return found
+
+
+def wants_auto_ticks(fig: go.Figure, size: Sequence[float] | None = None) -> bool:
+    """True when :func:`apply_auto_ticks` would change ``fig`` (cheap enough for the "no copy needed" decision)."""
+    return bool(_auto_tick_settings(fig, size))
+
+
+def apply_auto_ticks(fig: go.Figure, size: Sequence[float] | None = None) -> None:
+    """In place: the automatic tick rules (``core.ticks``). With the plot-area ``size`` (px; a fixed-size export figure supplies its
+    own) every numeric axis gets a tick count that fits its length, so small panels are not crowded; a cycle axis only labels whole
+    numbers whatever the size. An axis the builder gave its own ticks (``nticks``, ``dtick``, ``tickvals``) is left alone."""
+    for axis, settings in _auto_tick_settings(fig, size):
+        axis.update(**settings)
+
+
 def trace_direction(trace: Any) -> str:
     """``charge`` / ``discharge`` of a half-cycle curve (read from its hover data, else from the builder's dash), ``""`` otherwise."""
     data = getattr(trace, "customdata", None)
@@ -840,8 +934,12 @@ def apply_typesetting(fig: go.Figure) -> None:
             setattr(obj, attr, ts.typeset(value))
 
 
-def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None) -> go.Figure:
-    """Restyle ``fig`` **in place** with ``style`` and a plot's ``look`` (see the module docstring) and return it. Call it on a copy."""
+def restyle(
+    fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None,
+    size: Sequence[float] | None = None,
+) -> go.Figure:
+    """Restyle ``fig`` **in place** with ``style`` and a plot's ``look`` (see the module docstring) and return it. Call it on a copy.
+    ``size`` is the plot-area size in px when the caller knows it (the automatic tick count follows it)."""
     overrides = overrides or {}
     apply_typesetting(fig)
     if look is not None:
@@ -856,6 +954,7 @@ def restyle(fig: go.Figure, style: AppStyle, overrides: Mapping[str, str] | None
         unshade_cycles(fig, styles)
     if not style.is_identity(overrides):
         _restyle_template(fig, style, overrides)
+    apply_auto_ticks(fig, size)  # after the template: the tick font size it sets decides how many labels fit
     if styles or _template_lines_differ(style.template):  # last: a width set for one curve is not scaled by the template again
         apply_line_styles(fig, style.template, styles)
     if legends:
@@ -918,14 +1017,20 @@ def _restyle_template(fig: go.Figure, style: AppStyle, overrides: Mapping[str, s
 
 
 def styled_copy(
-    fig: go.Figure, style: AppStyle | None = None, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None
+    fig: go.Figure, style: AppStyle | None = None, overrides: Mapping[str, str] | None = None, look: PlotLook | None = None,
+    size: Sequence[float] | None = None,
 ) -> go.Figure:
-    """A restyled copy of ``fig`` (``fig`` itself when neither the style nor the look changes anything)."""
+    """A restyled copy of ``fig`` (``fig`` itself when neither the style, the look nor the automatic ticks change anything)."""
     style = style or _active
     colours = {**(look.colors if look is not None else {}), **(overrides or {})}
-    if (look is None or not look.changes_drawing()) and style.is_identity(colours) and not needs_typesetting(fig):
+    if (
+        (look is None or not look.changes_drawing())
+        and style.is_identity(colours)
+        and not needs_typesetting(fig)
+        and not wants_auto_ticks(fig, size)
+    ):
         return fig
-    return restyle(fresh_copy(fig), style, overrides, look)
+    return restyle(fresh_copy(fig), style, overrides, look, size)
 
 
 # ---------------------------------------------------------------------------------------------------------- the pane
@@ -942,12 +1047,13 @@ class StyledPlotly(pn.pane.Plotly):
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
     style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
     style_label = param.String(default="", doc="how the Style panel names this plot")
+    size_hint = param.List(default=[0, 0], doc="[width, height] px of the plot area when a probe measured it (the automatic tick count follows)")
 
     # Python-side only: Panel would otherwise sync these params to the Bokeh PlotlyPlot model, which has no such properties
     # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
     _rename: ClassVar[dict[str, str | None]] = {
         **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None, "curve_styles": None, "legend_names": None,
-        "style_group": None, "style_kind": None, "style_label": None,
+        "style_group": None, "style_kind": None, "style_label": None, "size_hint": None,
     }  # fmt: skip
 
     _counter = 0
@@ -1008,10 +1114,16 @@ class StyledPlotly(pn.pane.Plotly):
         if self.object is not None:
             self.param.trigger("object")
 
+    @param.depends("size_hint", watch=True)
+    def _size_hint_changed(self) -> None:
+        """A probe measured the plot area: redraw so the automatic tick count fits it (only when the tick count would change)."""
+        if self.object is not None:
+            self.param.trigger("object")
+
     def _to_figure(self, obj: Any) -> Any:
         fig = super()._to_figure(obj)
         try:
-            return styled_copy(fig, _active, None, self.look())
+            return styled_copy(fig, _active, None, self.look(), self.size_hint)
         except Exception:
             logger.exception("Restyling a plot failed; showing it as built")
             return fig

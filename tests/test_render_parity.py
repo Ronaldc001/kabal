@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 import pytest
 
 from kabal.ui import panel_render, spec_capture
+from kabal.ui.app_style import AppStyle, styled_copy
 from tests.test_current_note import project, real  # noqa: F401  (the real-cell fixture)
 
 KINDS = ("capacity_ce", "profile", "dqdv", "retention")
@@ -26,10 +27,17 @@ def _title(axis: Any) -> str:
 
 
 def fingerprint(fig: go.Figure, note: str) -> dict[str, Any]:
-    """What the user sees of a figure apart from colours and sizes: axis titles, legend entries, line segments and the footer note."""
+    """What the user sees of a figure apart from colours and sizes: axis titles, legend entries, line segments, the footer note and
+    the automatic ticks at a fixed plot size (2026-11-19)."""
     lay = fig.layout
-    drawn = [t for t in fig.data if getattr(t, "x", None) is not None and len([v for v in t.x if v is not None]) > 0]
+    shown = styled_copy(fig, AppStyle(), None, None, [800, 500])  # the ticks the automatic rules give at one fixed plot size
+    ticks = {
+        name: (ax.nticks, ax.dtick, ax.tickformat, ax.tick0, ax.minor.ticks)
+        for name, ax in (("x", shown.layout.xaxis), ("y", shown.layout.yaxis))
+    }
+    drawn =[t for t in fig.data if getattr(t, "x", None) is not None and len([v for v in t.x if v is not None]) > 0]
     return {
+        "ticks": ticks,
         "x_title": _title(lay.xaxis),
         "y_title": _title(lay.yaxis),
         "y2_title": _title(getattr(lay, "yaxis2", None)),

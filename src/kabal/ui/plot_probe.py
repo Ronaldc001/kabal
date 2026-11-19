@@ -84,5 +84,15 @@ class PlotSizeProbe(pn.reactive.ReactiveHTML):
     }
 
 
+def quantised(size: object, step: int = 20) -> list[int]:
+    """``size`` ([w, h] px) rounded to multiples of ``step``, so a plot that is resized pixel by pixel redraws only when its automatic
+    tick count could change."""
+    try:
+        w, h = (round(float(v) / step) * step for v in list(size)[:2])  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return [0, 0]
+    return [max(0, w), max(0, h)]
+
+
 #: The probe sits inside plot wrappers whose CSS makes every child fill the wrapper: it must never catch the pointer.
 PROBE_STYLES = {"pointer-events": "none", "visibility": "hidden"}

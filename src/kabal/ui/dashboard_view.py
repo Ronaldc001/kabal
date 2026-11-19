@@ -39,6 +39,7 @@ from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.dashboard_present import PanelOverlay, PresentBridge
 from kabal.ui.dashboard_sizes import SIZE_LABELS, size_options
 from kabal.ui.experiment_view import create_plot_skeleton
+from kabal.ui.plot_probe import PROBE_STYLES, PlotSizeProbe, quantised
 
 logger = logging.getLogger(__name__)
 
@@ -215,8 +216,11 @@ class PanelCard:
         self.message = pn.pane.HTML(
             "", visible=False, margin=0, sizing_mode="stretch_both", css_classes=["kabal-dash-message"]
         )
+        # the measured plot area: the automatic tick count of a small panel follows it (core.ticks; 2026-11-19)
+        self.size_probe = PlotSizeProbe(wrapper_class="kabal-dash-plot-wrapper", margin=0, width=0, height=0, styles=PROBE_STYLES)
+        self.size_probe.param.watch(lambda e: setattr(self.plot, "size_hint", quantised(e.new)), "size")
         self.wrapper = pn.Column(
-            self.skeleton, self.plot, self.message,
+            self.skeleton, self.plot, self.message, self.size_probe,
             sizing_mode="stretch_width", css_classes=["kabal-dash-plot-wrapper"], stylesheets=[_PLOT_WRAPPER_CSS],
             styles={"aspect-ratio": self._aspect(), "width": "100%", "position": "relative", "overflow": "hidden"}, margin=0,
         )  # fmt: skip
