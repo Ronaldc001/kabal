@@ -76,6 +76,42 @@ def _renderings(catalog: Any, rate_id: str, kind: str) -> dict[str, dict[str, An
 
 @real
 @pytest.mark.parametrize("kind", KINDS)
+def test_manual_ticks_travel_from_the_experiment_into_compare_and_the_dashboard_spec(project, kind: str) -> None:  # noqa: F811
+    """The ticks set in the Style panel for a plot are in its PlotSpec (the star), Compare takes them from the spec, and the same
+    figure drawn with the same look gives the same axis settings wherever it is shown."""
+    from kabal.ui import app_style
+    from kabal.ui.compare_view import CompareView
+    from kabal.ui.experiment_view import ExperimentView
+
+    catalog, rate_id, _other = project
+    view = ExperimentView(catalog=catalog)
+    view.set_active_experiment(rate_id)
+    ticks = {"x": {"every": 5.0, "start": 0.0, "format": "0"}, "y": {"minor": True}}
+    app_style.set_view_ticks("experiment", kind, ticks)
+    try:
+        spec = spec_capture.with_view_colors(spec_capture.experiment_spec(view, kind, with_provenance=False), "experiment")
+        assert spec.axis_ticks == ticks
+        cmp_view = CompareView(catalog=catalog)
+        cmp_view.set_selected_experiments([rate_id])
+        spec_capture.apply_compare(cmp_view, spec)
+        spec_capture.load_view_colors(spec, "compare")  # what Edit panel does with the stored look
+        assert app_style.view_look("compare", kind).ticks == ticks
+        res = panel_render.render_spec(spec, catalog, is_dashboard=True)
+        assert res.figure is not None, res.message
+        seen = [
+            app_style.styled_copy(f, AppStyle(), None, app_style.PlotLook.of(ticks=spec.axis_ticks))
+            for f in (res.figure, getattr(view, PANE[kind]).object)
+        ]
+        for shown in seen:
+            ax = shown.layout.xaxis
+            assert (ax.tickmode, ax.dtick, ax.tick0, ax.tickformat) == ("linear", 5.0, 0.0, ".0f")
+            assert shown.layout.yaxis.minor.ticks
+    finally:
+        app_style.clear_view_looks()
+
+
+@real
+@pytest.mark.parametrize("kind", KINDS)
 def test_experiment_analyze_compare_and_dashboard_draw_the_same_spec_alike(project, kind: str) -> None:  # noqa: F811
     catalog, rate_id, _other = project
     prints = _renderings(catalog, rate_id, kind)

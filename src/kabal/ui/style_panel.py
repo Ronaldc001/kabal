@@ -15,6 +15,8 @@ three views show the same state:
   hand. The list is the one series table of the "Series…" editor too (``ui/series_table.py``, review of 2026-11-15). **Lines & markers**: mode (line / markers / both), dash, discharge dash, marker symbol and size,
   line width, for the whole plot, an experiment or one curve (the most specific wins). In Experiment and Compare this look is kept for
   the session and travels with the plot into a dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
+* **Axis ticks…**: per plot and per axis (X, Y) the tick step (Auto / Every n), where the ticks start, minor ticks (as the template / on / off)
+  and the number format (``ui/tick_controls.py``, ``core/ticks.py``); kept like the line styles and saved in the plot's PlotSpec.
 * **Edit templates…** (the template editor as a large overlay over the view; ✕ / Esc return), **Save as new template** (the working
   changes become a project template and the default), **Discard changes**.
 """
@@ -38,6 +40,7 @@ from kabal.ui import series_table as st
 from kabal.ui.app_style import PlotLook, StyledPlotly
 from kabal.ui.drawer import DRAWER_TAG, Drawer
 from kabal.ui.style_controller import StyleController
+from kabal.ui.tick_controls import TickControls
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +188,13 @@ class StylePanel:
             visible=False, margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-curves"],
         )  # fmt: skip
 
+        # 2026-11-19: tick step / start / minor ticks / number format per plot and axis (ui/tick_controls.py)
+        self.ticks = TickControls(self._read_ticks, self._write_ticks)
+        self.ticks_btn = pn.widgets.Button(
+            name="Axis ticks…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-ticks-btn"]
+        )
+        self.ticks_btn.on_click(lambda _e: self._toggle_ticks())
+
         self.edit_btn = pn.widgets.Button(
             name="Edit templates…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-edit-templates"]
         )
@@ -203,6 +213,7 @@ class StylePanel:
             _label("Font size"), font_row,
             self.consistent,
             pn.Column(self.curves_btn, self.curves_section, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
+            pn.Column(self.ticks_btn, self.ticks.box, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
             pn.Column(self.edit_btn, self.save_name, self.save_btn, self.discard_btn, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
             self.status,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-panel"],
@@ -305,6 +316,8 @@ class StylePanel:
             self._syncing = False
         if self.curves_section.visible:
             self._build_curve_rows()
+        if self.ticks.box.visible:
+            self.ticks.sync()
 
     def _say(self, text: str, kind: str = "info") -> None:
         colour = {"info": "#475569", "ok": "#166534", "error": "#b91c1c"}.get(kind, "#475569")
@@ -400,6 +413,7 @@ class StylePanel:
         finally:
             self._syncing = False
         self._build_curve_rows()
+        self.ticks.set_plots(options)
 
     def _entry(self) -> PlotEntry | None:
         return next((p for p in self._plots if p.key == self.plot_select.value), None)
@@ -586,18 +600,40 @@ class StylePanel:
     def _write_colors(self, colors: dict[str, str], rebuild: bool = True) -> None:
         self._write_look(rebuild=rebuild, colors=colors)
 
+    def _store_look(self, entry: PlotEntry, look: PlotLook) -> None:
+        """Store ``look`` where ``entry``'s plot keeps it: the view's session store, or the dashboard panel's PlotSpec."""
+        if self.group == "dashboard":
+            if self._set_dashboard_look is not None:
+                self._set_dashboard_look(entry.key, look)
+        elif self.group is not None:
+            app_style.set_view_look(self.group, entry.key, look)
+
+    def _plot_entry(self, key: str) -> PlotEntry | None:
+        return next((p for p in self._plots if p.key == key), None)
+
+    def _read_ticks(self, key: str) -> dict[str, dict[str, Any]]:
+        entry = self._plot_entry(key)
+        return {a: dict(v) for a, v in entry.pane.look().ticks.items()} if entry is not None else {}
+
+    def _write_ticks(self, key: str, ticks: dict[str, dict[str, Any]]) -> None:
+        """The manual axis ticks of one plot (the Axis ticks section); a failure is shown in the panel, never silent."""
+        entry = self._plot_entry(key)
+        if entry is not None:
+            self._guard(lambda: self._store_look(entry, entry.pane.look().replace(ticks=ticks)))
+
+    def _toggle_ticks(self) -> None:
+        self.ticks.box.visible = not self.ticks.box.visible
+        self.ticks_btn.name = ("▾ " if self.ticks.box.visible else "") + "Axis ticks…"
+        if self.ticks.box.visible:
+            self.refresh_plots()
+
     def _write_look(self, rebuild: bool = True, **changes: Any) -> None:
         """Change part of the selected plot's look (``colors`` / ``gradient``) and store it where that plot keeps it."""
         entry = self._entry()
         if entry is None:
             return
         look = entry.pane.look().replace(**changes)
-        if self.group == "dashboard":
-            if self._set_dashboard_look is None:
-                return
-            self._set_dashboard_look(entry.key, look)
-        elif self.group is not None:
-            app_style.set_view_look(self.group, entry.key, look)
+        self._store_look(entry, look)
         if rebuild:
             self._build_curve_rows()
         self.curves_reset.disabled = look.is_empty()

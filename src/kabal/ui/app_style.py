@@ -122,39 +122,44 @@ class PlotLook:
     styles: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     #: the legend names the user typed ``{curve key: text}`` (``core.plot_look.clean_legend_names``); a curve without one keeps its display name
     legends: Mapping[str, str] = field(default_factory=dict)
+    #: manual ticks per axis ``{"x": {"every", "start", "minor", "format"}, "y": ...}`` (``core.ticks.clean_ticks``)
+    ticks: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     @staticmethod
-    def of(colors: Any = None, gradient: Any = None, ranges: Any = None, styles: Any = None, legends: Any = None) -> PlotLook:
+    def of(colors: Any = None, gradient: Any = None, ranges: Any = None, styles: Any = None, legends: Any = None, ticks: Any = None) -> PlotLook:
         """A look from raw values (cleaned: invalid parts are dropped)."""
         return PlotLook(
             cc.clean_overrides(colors or {}), pl.clean_gradient(gradient or {}), pl.clean_ranges(ranges or {}),
-            pl.clean_line_styles(styles or {}), pl.clean_legend_names(legends or {}),
+            pl.clean_line_styles(styles or {}), pl.clean_legend_names(legends or {}), tk.clean_ticks(ticks or {}),
         )  # fmt: skip
 
     @staticmethod
     def from_fields(obj: Any) -> PlotLook:
         """The look held by a PlotSpec (or a dict with the same keys): ``curve_colors``, ``curve_gradient``, ``axis_ranges``, ``curve_styles``."""
         get = obj.get if isinstance(obj, Mapping) else (lambda name: getattr(obj, name, None))
-        return PlotLook.of(get("curve_colors"), get("curve_gradient"), get("axis_ranges"), get("curve_styles"), get("legend_names"))
+        return PlotLook.of(get("curve_colors"), get("curve_gradient"), get("axis_ranges"), get("curve_styles"), get("legend_names"), get("axis_ticks"))
 
     def spec_fields(self) -> dict[str, Any]:
         """The PlotSpec fields of this look (for ``dataclasses.replace(spec, **look.spec_fields())``)."""
         return {
             "curve_colors": dict(self.colors), "curve_gradient": dict(self.gradient),
             "axis_ranges": {k: list(v) for k, v in self.ranges.items()}, "curve_styles": {k: dict(v) for k, v in self.styles.items()},
-            "legend_names": dict(self.legends),
+            "legend_names": dict(self.legends), "axis_ticks": {k: dict(v) for k, v in self.ticks.items()},
         }  # fmt: skip
 
     def is_empty(self) -> bool:
-        return not (self.colors or self.gradient or self.ranges or self.styles or self.legends)
+        return not (self.colors or self.gradient or self.ranges or self.styles or self.legends or self.ticks)
 
     def changes_drawing(self) -> bool:
-        """True when the look changes the figure beyond curve colours (a gradient, ranges or line styles)."""
-        return bool(self.gradient or self.ranges or self.styles or self.legends)
+        """True when the look changes the figure beyond curve colours (a gradient, ranges, line styles, legend names or ticks)."""
+        return bool(self.gradient or self.ranges or self.styles or self.legends or self.ticks)
 
     def replace(self, **changes: Any) -> PlotLook:
-        d = {"colors": self.colors, "gradient": self.gradient, "ranges": self.ranges, "styles": self.styles, "legends": self.legends, **changes}
-        return PlotLook.of(d["colors"], d["gradient"], d["ranges"], d["styles"], d["legends"])
+        d = {
+            "colors": self.colors, "gradient": self.gradient, "ranges": self.ranges, "styles": self.styles, "legends": self.legends,
+            "ticks": self.ticks, **changes,
+        }  # fmt: skip
+        return PlotLook.of(d["colors"], d["gradient"], d["ranges"], d["styles"], d["legends"], d["ticks"])
 
 
 # The looks of the plots of the Experiment and Compare views, kept for the session: ``{(group, kind): PlotLook}``. They travel with the
@@ -172,7 +177,7 @@ def view_look(group: str, kind: str) -> PlotLook:
 
 def set_view_look(group: str, kind: str, look: PlotLook) -> None:
     """Remember the look of a view's plot and redraw the live panes that show it."""
-    look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends)
+    look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks)
     if look.is_empty():
         _view_looks.pop((group, kind), None)
     else:
@@ -201,6 +206,11 @@ def set_view_legends(group: str, kind: str, legends: Mapping[str, str]) -> None:
 
 def set_view_ranges(group: str, kind: str, ranges: Mapping[str, Sequence[float | None]]) -> None:
     set_view_look(group, kind, view_look(group, kind).replace(ranges=dict(ranges)))
+
+
+def set_view_ticks(group: str, kind: str, ticks: Mapping[str, Mapping[str, Any]]) -> None:
+    """Remember the manual ticks of a view's plot (its colours, gradient, ranges, styles and legend names are kept) and redraw it."""
+    set_view_look(group, kind, view_look(group, kind).replace(ticks=dict(ticks)))
 
 
 def clear_view_looks() -> None:
@@ -827,6 +837,47 @@ def apply_auto_ticks(fig: go.Figure, size: Sequence[float] | None = None) -> Non
         axis.update(**settings)
 
 
+_NO_MANUAL_TICK_TYPES = ("category", "date", "multicategory")
+
+
+def _set_minor(axis: Any, on: bool) -> None:
+    """Minor ticks of ``axis`` on (as long as the major ones, half as long) or off."""
+    if not on:
+        axis.update(minor={"ticks": ""})
+        return
+    if axis.minor is not None and axis.minor.ticks:
+        return  # already drawn (the template's, or the builder's)
+    major = float(axis.ticklen) if axis.ticklen else 8.0
+    width = float(axis.tickwidth) if axis.tickwidth else 1.0
+    axis.update(minor={"ticks": axis.ticks or "inside", "ticklen": round(max(2.0, major * 0.5), 3), "tickwidth": width, "showgrid": False})
+
+
+def apply_axis_ticks(fig: go.Figure, ticks: Mapping[str, Mapping[str, Any]], template: FigureTemplate | None = None) -> None:
+    """In place: the manual ticks of a plot's look (``core.ticks``: step, first tick, minor ticks, number format of the **main** x / y
+    axis) over the template's number format (every numeric axis whose builder set none). A log axis takes the step in decades."""
+    default_format = template.ticks.number_format if template is not None else "auto"
+    if default_format != "auto":
+        for axis in list(fig.select_xaxes()) + list(fig.select_yaxes()):
+            if axis.type not in (*_NO_MANUAL_TICK_TYPES, "log") and not axis.tickformat and axis.visible is not False:
+                axis.update(**tk.plotly_tick_settings({}, template_format=default_format))
+    for letter, axis in (("x", fig.layout.xaxis), ("y", fig.layout.yaxis)):
+        t = ticks.get(letter)
+        if not t or axis.type in _NO_MANUAL_TICK_TYPES:
+            continue
+        settings = tk.plotly_tick_settings(t, template_format=default_format)
+        minor = settings.pop("minor", None)
+        if axis.type == "log" and "tick0" in settings:
+            start = float(settings["tick0"])
+            if start > 0:
+                settings["tick0"] = math.log10(start)
+            else:
+                del settings["tick0"]
+        if settings:
+            axis.update(**settings)
+        if minor is not None:
+            _set_minor(axis, bool(minor))
+
+
 def trace_direction(trace: Any) -> str:
     """``charge`` / ``discharge`` of a half-cycle curve (read from its hover data, else from the builder's dash), ``""`` otherwise."""
     data = getattr(trace, "customdata", None)
@@ -955,6 +1006,7 @@ def restyle(
     if not style.is_identity(overrides):
         _restyle_template(fig, style, overrides)
     apply_auto_ticks(fig, size)  # after the template: the tick font size it sets decides how many labels fit
+    apply_axis_ticks(fig, look.ticks if look is not None else {}, style.template)  # the plot's own ticks win over the automatic ones
     if styles or _template_lines_differ(style.template):  # last: a width set for one curve is not scaled by the template again
         apply_line_styles(fig, style.template, styles)
     if legends:
@@ -1043,6 +1095,7 @@ class StyledPlotly(pn.pane.Plotly):
     curve_gradient = param.Dict(default={}, doc="the cycle gradient of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     axis_ranges = param.Dict(default={}, doc="the fixed axis ranges of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     legend_names = param.Dict(default={}, doc="the legend names of a dashboard plot (core.plot_look; stored in its PlotSpec)")
+    axis_ticks = param.Dict(default={}, doc="the manual axis ticks of a dashboard plot (core.ticks; stored in its PlotSpec)")
     curve_styles = param.Dict(default={}, doc="the line and marker styles of a dashboard plot (core.plot_look; stored in its PlotSpec)")
     style_group = param.String(default="", doc="the view this plot belongs to: experiment, compare or dashboard ('' = not listed in the Style panel)")
     style_kind = param.String(default="", doc="the PlotSpec kind of the plot (a dashboard pane: its panel id); the key of its manual colours")
@@ -1053,7 +1106,7 @@ class StyledPlotly(pn.pane.Plotly):
     # (``AttributeError: PlotlyPlot.curve_colors property descriptor does not exist`` the moment the pane is rendered).
     _rename: ClassVar[dict[str, str | None]] = {
         **pn.pane.Plotly._rename, "curve_colors": None, "curve_gradient": None, "axis_ranges": None, "curve_styles": None, "legend_names": None,
-        "style_group": None, "style_kind": None, "style_label": None, "size_hint": None,
+        "axis_ticks": None, "style_group": None, "style_kind": None, "style_label": None, "size_hint": None,
     }  # fmt: skip
 
     _counter = 0
@@ -1081,13 +1134,16 @@ class StyledPlotly(pn.pane.Plotly):
         if self.style_group in VIEW_GROUPS:
             kind = self.effective_kind
             return view_look(self.style_group, kind) if kind else PlotLook()
-        return PlotLook(dict(self.curve_colors), dict(self.curve_gradient), dict(self.axis_ranges), dict(self.curve_styles), dict(self.legend_names))
+        return PlotLook(
+            dict(self.curve_colors), dict(self.curve_gradient), dict(self.axis_ranges), dict(self.curve_styles), dict(self.legend_names),
+            dict(self.axis_ticks),
+        )  # fmt: skip
 
     def set_look(self, look: PlotLook) -> None:
         """A dashboard pane's own look (one redraw)."""
         f = look.spec_fields()
-        if (self.curve_colors, self.curve_gradient, self.axis_ranges, self.curve_styles, self.legend_names) == (
-            f["curve_colors"], f["curve_gradient"], f["axis_ranges"], f["curve_styles"], f["legend_names"],
+        if (self.curve_colors, self.curve_gradient, self.axis_ranges, self.curve_styles, self.legend_names, self.axis_ticks) == (
+            f["curve_colors"], f["curve_gradient"], f["axis_ranges"], f["curve_styles"], f["legend_names"], f["axis_ticks"],
         ):  # fmt: skip
             return
         with param.parameterized.discard_events(self):
@@ -1109,7 +1165,7 @@ class StyledPlotly(pn.pane.Plotly):
             except Exception:
                 logger.exception("A Style panel could not follow a new plot")
 
-    @param.depends("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", watch=True)
+    @param.depends("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", "axis_ticks", watch=True)
     def _curve_colors_changed(self) -> None:
         if self.object is not None:
             self.param.trigger("object")

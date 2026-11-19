@@ -22,6 +22,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import MISSING, dataclass, field, fields, replace
 from typing import Any
 
+from kabal.core import ticks as _ticks
+
 TEMPLATE_VERSION = 1
 PACK_KEY = "kabal_figure_templates"
 PACK_VERSION = 1
@@ -38,6 +40,7 @@ NAMED_PALETTES: dict[str, tuple[str, ...]] = {"Okabe-Ito": OKABE_ITO, "Origin cl
 SEQUENTIAL_CHOICES = ("viridis", "cividis", "plasma", "magma", "inferno")
 FRAME_MODES = ("box", "left_bottom")
 TICK_DIRECTIONS = ("in", "out")
+_tick_formats = _ticks.FORMATS
 DASH_CHOICES = ("dash", "solid", "dot", "dashdot")
 #: how the data curves are drawn: as the builder drew them, or forced to lines / markers / both (Phase 8d review)
 CURVE_MODES = ("as_built", "lines", "markers", "lines+markers")
@@ -226,6 +229,8 @@ class Ticks:
     minor: bool = _f(True, kind="bool")
     minor_len_pt: float = _f(2.0, kind="float", min=0.0, max=20.0)
     line_pt: float = _f(1.0, kind="float", min=0.25, max=6.0)
+    #: the number format of the tick labels of every axis (``core.ticks.FORMATS``; a plot's own setting wins), 2026-11-19
+    number_format: str = _f("auto", kind="choice", choices=tuple(_tick_formats))
 
 
 @dataclass(frozen=True)

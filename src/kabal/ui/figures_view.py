@@ -24,6 +24,7 @@ import panel as pn
 
 from kabal.core import color_vision as cv
 from kabal.core import figure_template as ft
+from kabal.core import ticks as tk
 from kabal.core.figure_template import FigureTemplate, TemplateError
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.figure_templates import FigureTemplateStore
@@ -99,6 +100,7 @@ _FRAME_FIELDS = (
     _choice("ticks", "direction", "Ticks", _TICK_LABELS), _float("ticks", "major_len_pt", "Major tick length (pt)"),
     _Field("ticks", "minor", "Minor ticks", "bool"), _float("ticks", "minor_len_pt", "Minor tick length (pt)"),
     _float("ticks", "line_pt", "Tick line (pt)", 0.25),
+    _choice("ticks", "number_format", "Tick number format", {label: key for key, label in tk.FORMAT_LABELS.items()}),
 )  # fmt: skip
 _GRID_FIELDS = (
     _Field("grid", "show", "Grid lines", "bool"), _Field("grid", "colour", "Grid colour", "color"),

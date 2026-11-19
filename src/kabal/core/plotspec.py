@@ -40,6 +40,7 @@ from kabal.core.analysis.lin_kk import DEFAULT_C
 from kabal.core.curve_colors import clean_overrides
 from kabal.core.plot_look import clean_gradient, clean_legend_names, clean_line_styles, clean_ranges
 from kabal.core.reference_electrode import SCALES
+from kabal.core.ticks import clean_ticks
 
 SPEC_VERSION = 4  # v4 (Phase 14f, 2026-11-17): the XPS kinds and the retention reference cycle; v3 (Phase 12e): rate_summary
 
@@ -519,9 +520,10 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
     "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names",
+    "axis_ticks",
 )  # fmt: skip
 #: what only changes how a plot looks (not what it plots): left out of :func:`recipe_key`
-LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names")
+LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", "axis_ticks")
 
 
 # ----------------------------------------------------------------------------------------------------------- dataclasses
@@ -596,6 +598,8 @@ class PlotSpec:
     curve_styles: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: the names the legend shows instead of the display names, ``{curve key: text}`` (``core.plot_look.clean_legend_names``); part of the look
     legend_names: dict[str, str] = field(default_factory=dict)
+    #: manual ticks per axis ``{"x": {"every", "start", "minor", "format"}, "y": {...}}`` (``core.ticks``; only what differs from automatic); part of the look
+    axis_ticks: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
     potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
@@ -795,6 +799,8 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         d["curve_styles"] = {k: dict(sorted(v.items())) for k, v in sorted(spec.curve_styles.items())}
     if spec.legend_names:
         d["legend_names"] = dict(sorted(spec.legend_names.items()))
+    if spec.axis_ticks:
+        d["axis_ticks"] = {k: dict(sorted(v.items())) for k, v in sorted(spec.axis_ticks.items())}
     if include_title:
         d["title"] = spec.title
     for key, value in spec.extra.items():
@@ -969,6 +975,11 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
     legend_names = clean_legend_names(raw.get("legend_names"))
     if raw.get("legend_names") not in (None, {}) and (not isinstance(raw.get("legend_names"), dict) or len(legend_names) != len(raw["legend_names"])):
         issues.append(Issue("warning", "invalid_value", "legend_names", "some legend names were not valid text (ignored)"))
+    axis_ticks = clean_ticks(raw.get("axis_ticks"))
+    if raw.get("axis_ticks") not in (None, {}) and (
+        not isinstance(raw.get("axis_ticks"), dict) or any(clean_ticks({a: v}) != {a: v} for a, v in raw["axis_ticks"].items())
+    ):
+        issues.append(Issue("warning", "invalid_value", "axis_ticks", "some tick settings were not valid (ignored)"))
     provenance = raw.get("provenance")
     if provenance is None:
         provenance = {}
@@ -997,6 +1008,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         axis_ranges=axis_ranges,
         curve_styles=curve_styles,
         legend_names=legend_names,
+        axis_ticks=axis_ticks,
         potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,

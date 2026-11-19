@@ -187,9 +187,10 @@ def style_app_figure(fig: go.Figure, template: FigureTemplate, scale: float = 1.
     from kabal.ui.figure_cache import fresh_copy
 
     tpl = scale_template(template, scale)
-    out = restyle(fresh_copy(fig), AppStyle(template=tpl), None, look)
     w, h = figure_size_px(template, scale)
     pad = max(2, round(ft.pt_to_px(6.0) * scale))
+    # the plot area is the figure minus its padding and the axis labels (taken as about a fifth of each side): the automatic tick count fits it
+    out = restyle(fresh_copy(fig), AppStyle(template=tpl), None, look, size=(max(1, 0.78 * w - 2 * pad), max(1, 0.78 * h - 2 * pad)))
     out.update_layout(
         autosize=False, width=w, height=h, margin={"l": pad, "r": pad, "t": pad, "b": pad},
         paper_bgcolor=template.figure.background, plot_bgcolor=template.figure.background,

@@ -171,7 +171,9 @@ def plotly_tick_settings(t: Mapping[str, Any], *, template_minor: bool | None = 
         out.update(tickmode="linear", dtick=float(t["every"]))
         if "start" in t:
             out["tick0"] = float(t["start"])
-    fmt = t.get("format") or template_format or "auto"
+    fmt = t.get("format")
+    if not fmt or fmt == "auto":
+        fmt = template_format or "auto"  # the plot's own "auto" means the template's format
     if fmt != "auto":
         out["tickformat"] = FORMATS[fmt]
         if fmt == "sci":
