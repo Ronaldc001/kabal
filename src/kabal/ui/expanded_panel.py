@@ -212,6 +212,8 @@ class CyclingHost(Protocol):
     ce_range_min: float
     ce_range_max: float
     show_incomplete_cycles: bool
+    show_earlier_cycles: bool
+    current_format: str  # core.analysis.rate.CURRENT_FORMATS
     retention_ref_cycle: int
     retention_skip_partial: bool
     retention_basis: str
@@ -335,8 +337,12 @@ class CyclingControls:
         self.incomplete_chk = pn.widgets.Checkbox(
             name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0
         )
+        self.earlier_chk = pn.widgets.Checkbox(
+            name="Show earlier cycles (✕)", value=host.show_earlier_cycles, margin=0, css_classes=["kabal-show-earlier"],
+        )  # the cycles before "Treat cycle N as cycle 1", drawn as grey ✕ at zero and below
         self.ce_box = section_card(
-            "Capacity & CE", self.show_ce_chk, self.ce_autoscale_chk, self.ce_min_input, self.ce_max_input, self.incomplete_chk, css="kabal-ce-options",
+            "Capacity & CE", self.show_ce_chk, self.ce_autoscale_chk, self.ce_min_input, self.ce_max_input, self.incomplete_chk,
+            self.earlier_chk, css="kabal-ce-options",
         )  # fmt: skip
         self.ce_box.visible = False
 
@@ -398,6 +404,9 @@ class CyclingControls:
         self.ret_incomplete_chk = pn.widgets.Checkbox(
             name="Show incomplete cycles (✕)", value=host.show_incomplete_cycles, margin=0
         )
+        self.ret_earlier_chk = pn.widgets.Checkbox(
+            name="Show earlier cycles (✕)", value=host.show_earlier_cycles, margin=0, css_classes=["kabal-show-earlier"],
+        )
         self.ret_box = section_card(
             "Retention",
             self.ref_cycle_select,
@@ -409,6 +418,7 @@ class CyclingControls:
             self.ret_high_input,
             self.ret_basis_select,
             self.ret_incomplete_chk,
+            self.ret_earlier_chk,
             css="kabal-retention-options",
         )
         self.ret_box.visible = False
@@ -430,9 +440,16 @@ class CyclingControls:
         )  # fmt: skip
         self.current_section.visible = False
         self.units_section = section_card("Units", self.unit_btn, css="kabal-sec-units")
+        # how a current is written in the legends, notes and bands of every cycling plot (2026-11-19)
+        self.current_format_select = pn.widgets.Select(
+            name="Current label format", options=self._format_options(host), value=host.current_format, sizing_mode="stretch_width",
+            margin=(4, 0, 0, 0), css_classes=["kabal-current-format"],
+        )  # fmt: skip
+        self._sync_format_tooltip()
         self.options_section = section_card(
             "Plot Options",
             self.grid_chk,
+            self.current_format_select,
             self.ranges.box,
             css="kabal-sec-options",
             summary=lambda: ("Grid on" if self.grid_chk.value else "Grid off") + (f" · {self.ranges.summary()}" if self.ranges.ranges() else ""),
@@ -516,6 +533,28 @@ class CyclingControls:
                 self._syncing = False
             self._on_change("ce")
 
+        def on_earlier(e: Any) -> None:
+            if self._locked():
+                return
+            h.show_earlier_cycles = bool(e.new)
+            self._syncing = True
+            try:
+                for chk in (self.earlier_chk, self.ret_earlier_chk):
+                    if chk.value != h.show_earlier_cycles:
+                        chk.value = h.show_earlier_cycles
+            finally:
+                self._syncing = False
+            self._on_change("ce")
+
+        def on_current_format(e: Any) -> None:
+            if self._locked():
+                return
+            h.current_format = str(e.new or "auto")
+            self._on_change("rate")
+
+        self.earlier_chk.param.watch(on_earlier, "value")
+        self.ret_earlier_chk.param.watch(on_earlier, "value")
+        self.current_format_select.param.watch(on_current_format, "value")
         self.cycle_mode_btn.param.watch(on_mode, "value")
         self.prev_btn.on_click(on_prev)
         self.next_btn.on_click(on_next)
@@ -594,6 +633,39 @@ class CyclingControls:
         self.exp_ref_confirm.on_click(lambda _e: on_exp_ref(True))
         self.exp_ref_auto.on_click(lambda _e: on_exp_ref(False))
         self.ret_basis_select.param.watch(attr("retention_basis", "retention", str), "value")
+
+    @staticmethod
+    def _format_options(host: Any) -> dict[str, str]:
+        """The current label formats; the current density is offered only when every plotted experiment has an electrode area."""
+        from kabal.core.analysis.rate import CURRENT_FORMAT_LABELS
+
+        check = getattr(host, "current_density_available", None)
+        has_area = True if check is None else bool(check())
+        return {label: key for key, label in CURRENT_FORMAT_LABELS.items() if key != "density" or has_area}
+
+    def _sync_format_tooltip(self) -> None:
+        check = getattr(self.host, "current_density_available", None)
+        has_area = True if check is None else bool(check())
+        self.current_format_select.description = (
+            "How a current is written in the legends, the rate bands and the note under the plot."
+            + ("" if has_area else " Current density (mA cm⁻²) is unavailable: set the electrode area of the experiment(s) first.")
+        )
+
+    def sync_current_format(self) -> None:
+        """Offer the formats the experiments allow (density needs the area) and show the host's choice, without reporting it."""
+        h = self.host
+        opts = self._format_options(h)
+        was, self._syncing = self._syncing, True
+        try:
+            if dict(self.current_format_select.options) != opts:
+                self.current_format_select.options = opts
+            if h.current_format not in opts.values():
+                h.current_format = "auto"  # the density of an experiment without an area: back to the original label
+            if self.current_format_select.value != h.current_format:
+                self.current_format_select.value = h.current_format
+        finally:
+            self._syncing = was
+        self._sync_format_tooltip()
 
     @staticmethod
     def _ref_options(host: Any) -> dict[str, int]:
@@ -709,6 +781,8 @@ class CyclingControls:
                 (self.ce_max_input, h.ce_range_max),
                 (self.incomplete_chk, h.show_incomplete_cycles),
                 (self.ret_incomplete_chk, h.show_incomplete_cycles),
+                (self.earlier_chk, h.show_earlier_cycles),
+                (self.ret_earlier_chk, h.show_earlier_cycles),
                 (self.ret_own_chk, int(h.retention_ref_cycle or 0) == 0),
                 (self.skip_partial_chk, bool(getattr(h, "retention_skip_partial", True))),
                 (self.ret_ref_input, max(1, int(h.retention_ref_cycle or 1))),
@@ -720,6 +794,7 @@ class CyclingControls:
             self.current.sync_from_host()
         finally:
             self._syncing = False
+        self.sync_current_format()
         self.ret_ref_input.visible = False
         self._sync_ref_select()
         self.numbering.sync()
@@ -752,6 +827,7 @@ class CyclingControls:
         """The steps the Current chips offer ((label, key, tooltip)); the section shows only with two or more."""
         self.current.set_options(options, basis=basis)
         self.sync_current_visibility()
+        self.sync_current_format()  # the density needs the electrode area of what is plotted
 
     def sync_current_visibility(self) -> None:
         cycling = self.kind in CYCLING_KINDS or self.kind == RATE_SUMMARY_KIND

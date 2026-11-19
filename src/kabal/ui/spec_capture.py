@@ -123,6 +123,7 @@ def _rate_analysis(view: Any) -> dict[str, Any]:
     return {
         "steps": [str(k) for k in getattr(view, "rate_selected_keys", [])],
         "match_by": str(getattr(view, "rate_match_by", "c_rate")),
+        "current_format": str(getattr(view, "current_format", "auto")),
         "cycles_per_step": "all",  # replaced by the Cycles control (cycles.mode first / last / one / pick)
         "pick": "",
     }
@@ -133,6 +134,7 @@ def _apply_rate(view: Any, spec: PlotSpec) -> None:
     rate = spec.analysis.get("rate") or {}
     view.rate_selected_keys = [str(k) for k in rate.get("steps") or []]
     view.rate_match_by = str(rate.get("match_by") or "c_rate")
+    view.current_format = str(rate.get("current_format") or "auto")
     mode, pick = panel_render.effective_cycle_mode(spec)  # a first-round 12b spec kept "Cycles per step" in analysis.rate
     if mode != spec.cycles.mode:
         view.cycle_mode = to_view_enum("cycle_mode", mode)
@@ -175,7 +177,7 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
     if kind == "capacity_ce":
         display.update(
             show_ce=bool(view.show_ce), ce_autoscale=bool(view.ce_autoscale), ce_range=[float(view.ce_range_min), float(view.ce_range_max)],
-            show_incomplete_cycles=bool(view.show_incomplete_cycles),
+            show_incomplete_cycles=bool(view.show_incomplete_cycles), show_earlier_cycles=bool(view.show_earlier_cycles),
         )  # fmt: skip
     if kind == "retention":
         from kabal.ui.retention_reference import panel_map
@@ -186,6 +188,7 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
             skip_partial_first=bool(getattr(view, "retention_skip_partial", True)),
         )
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
+        display["show_earlier_cycles"] = bool(view.show_earlier_cycles)
     display["show_grid"] = bool(view.show_grid)
     analysis["rate"] = _rate_analysis(view)
     analysis["cycle_origins"] = _origins_map(catalog, [eid])
@@ -367,6 +370,7 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
         view.ce_range_min, view.ce_range_max = float(lo), float(hi)
     if spec.kind in ("capacity_ce", "retention"):
         view.show_incomplete_cycles = bool(d.get("show_incomplete_cycles", False))
+        view.show_earlier_cycles = bool(d.get("show_earlier_cycles", False))
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
         view.retention_skip_partial = bool(a.get("skip_partial_first", True))
@@ -438,7 +442,7 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
     if kind == "capacity_ce":
         display.update(
             show_ce=bool(view.show_ce), ce_autoscale=bool(view.ce_autoscale), ce_range=[float(view.ce_range_min), float(view.ce_range_max)],
-            show_incomplete_cycles=bool(view.show_incomplete_cycles),
+            show_incomplete_cycles=bool(view.show_incomplete_cycles), show_earlier_cycles=bool(view.show_earlier_cycles),
         )  # fmt: skip
     if kind == "retention":
         from kabal.ui.retention_reference import panel_map
@@ -449,6 +453,7 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
             skip_partial_first=bool(getattr(view, "retention_skip_partial", True)),
         )
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
+        display["show_earlier_cycles"] = bool(view.show_earlier_cycles)
     display["show_grid"] = bool(view.show_grid)
     analysis["cycle_origins"] = _origins_map(catalog, [r.id for r in refs])
     display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)
@@ -502,6 +507,7 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
         view.ce_range_min, view.ce_range_max = float(lo), float(hi)
     if spec.kind in ("capacity_ce", "retention"):
         view.show_incomplete_cycles = bool(d.get("show_incomplete_cycles", False))
+        view.show_earlier_cycles = bool(d.get("show_earlier_cycles", False))
     if spec.kind == "retention":
         view.retention_ref_cycle = int(a.get("reference_cycle", view.retention_ref_cycle))
         view.retention_skip_partial = bool(a.get("skip_partial_first", True))
@@ -544,6 +550,8 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
         ("_adv_ce_max_input", view.ce_range_max),
         ("_adv_show_incomplete_check", view.show_incomplete_cycles),
         ("_adv_ret_incomplete_check", view.show_incomplete_cycles),
+        ("_adv_show_earlier_check", view.show_earlier_cycles),
+        ("_adv_ret_earlier_check", view.show_earlier_cycles),
         ("_adv_ret_ref_input", view.retention_ref_cycle),
         ("_adv_ret_basis_select", view.retention_basis),
         ("_adv_show_grid_check", view.show_grid),

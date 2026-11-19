@@ -128,6 +128,28 @@ def test_experiment_cards_and_analyze_name_the_current_in_the_footer(project) ->
 
 
 @real
+def test_the_current_label_format_selector_changes_the_note_and_the_earlier_cycles_box_the_host(project) -> None:
+    """2026-11-19: Plot Options > Current label format (all cycling plots, notes and legends) and "Show earlier cycles" (off by default)."""
+    from kabal.ui.experiment_view import ExperimentView
+
+    catalog, rate_id, _other = project
+    view = ExperimentView(catalog=catalog)
+    view.set_active_experiment(rate_id)
+    sel = view._cycling.current_format_select
+    assert sel.value == "auto" and view.current_format == "auto" and view.show_earlier_cycles is False
+    assert "density" not in sel.options.values() or catalog.get_experiment(rate_id).get("area_cm2")  # needs the electrode area
+    sel.value = "c_fraction"
+    assert view.current_format == "c_fraction"
+    assert set(_lines(view).values()) == {"Currents: C/150, C/58, C/29, C/14, C/290"}
+    sel.value = "c_decimal"
+    assert set(_lines(view).values()) == {"Currents: 0.0069C, 0.017C, 0.035C, 0.069C, 0.0035C"}  # 1 / (C/144.5) = 0.00692 ... 2 significant figures
+    sel.value = "current"
+    assert set(_lines(view).values()) == {"Currents: 2 µA, 5 µA, 10 µA, 20 µA, 1 µA"}
+    view._cycling.earlier_chk.value = True
+    assert view.show_earlier_cycles is True and view._cycling.ret_earlier_chk.value is True  # the two boxes stay together
+
+
+@real
 def test_compare_has_one_line_per_cell(project) -> None:
     from kabal.ui.compare_view import CompareView
 

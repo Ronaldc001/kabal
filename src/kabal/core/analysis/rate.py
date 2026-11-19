@@ -192,6 +192,62 @@ def format_c_rate_exact(c_rate: float | None) -> str:
     return f"{c_rate:.4g}C"
 
 
+#: How a current is written in labels, notes and legends (2026-11-19). ``auto`` is the original ``2 µA · C/150``; the others show one
+#: quantity: the current, the C-rate as a fraction (``C/20``) or a decimal (``0.05C``), or the current density in mA cm⁻² (needs the
+#: electrode area; it is NOT the areal capacity, mAh cm⁻²).
+CURRENT_FORMATS = ("auto", "current", "c_fraction", "c_decimal", "density")
+CURRENT_FORMAT_LABELS = {
+    "auto": "Current · C-rate",
+    "current": "Current (µA / mA)",
+    "c_fraction": "C-rate fraction (C/20)",
+    "c_decimal": "C-rate decimal (0.05C)",
+    "density": "Current density (mA cm⁻²)",
+}
+
+
+def format_c_rate_decimal(c_rate: float | None) -> str:
+    """``0.05C`` / ``1.5C``: the rate as a decimal number of C, 2 significant figures; ``—`` when unknown."""
+    if c_rate is None or not math.isfinite(c_rate) or c_rate <= 0:
+        return "—"
+    text = f"{_round_sig_half_up(c_rate, 2):g}"
+    if "e" in text:
+        text = f"{c_rate:.6f}".rstrip("0").rstrip(".")
+    return f"{text}C"
+
+
+def format_current_density(current_A: float | None, area_cm2: float | None) -> str:
+    """``0.2 mA cm⁻²`` (2 significant figures); ``—`` without a current or an electrode area."""
+    if not current_A or not area_cm2 or area_cm2 <= 0 or not math.isfinite(current_A):
+        return "—"
+    value = abs(current_A) * 1000.0 / area_cm2
+    text = f"{_round_sig_half_up(value, 2):g}"
+    if "e" in text:
+        text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return f"{text} mA cm⁻²"
+
+
+def rate_label(step: RateStep, fmt: str = "auto", area_cm2: float | None = None) -> str:
+    """The label of a step in the chosen format. A format that cannot be written (no C-rate, no area) falls back to the current."""
+    if fmt == "current":
+        return step_current_text(step)
+    if fmt == "c_fraction" and step.c_rate:
+        return format_c_rate(step.c_rate)
+    if fmt == "c_decimal" and step.c_rate:
+        return format_c_rate_decimal(step.c_rate)
+    if fmt == "density":
+        text = format_current_density(step.nominal_A, area_cm2)
+        if text != "—":
+            return text
+    return step_label(step) if fmt == "auto" else step_current_text(step)
+
+
+def relabel_steps(steps: list[RateStep], fmt: str = "auto", area_cm2: float | None = None) -> list[RateStep]:
+    """Copies of ``steps`` whose label is written in ``fmt`` (the cached steps are never changed); unchanged for ``auto``."""
+    if fmt == "auto" or fmt not in CURRENT_FORMATS:
+        return steps
+    return [RateStep(**{**s.__dict__, "label": rate_label(s, fmt, area_cm2)}) for s in steps]
+
+
 def step_current_text(step: RateStep) -> str:
     """The current a label shows: the programmed current (EC-Lab ``.mps``) when known, else the measured median rounded to 2 significant
     figures (``5.01 µA`` -> ``5 µA``); the exact measured value goes in the tooltip (:func:`step_tooltip`)."""
@@ -208,7 +264,22 @@ def step_label(step: RateStep) -> str:
     return current
 
 
-def current_note(steps: Sequence[RateStep]) -> str:
+def current_note(steps: Sequence[RateStep], fmt: str = "auto", area_cm2: float | None = None) -> str:
+    """The footer note in the chosen format (:data:`CURRENT_FORMATS`): ``auto`` is :func:`_current_note_auto`; any other format lists
+    that one quantity per step (``Current: C/20``, ``Currents: 0.05C, 0.1C, 0.2C``), each once, in step order."""
+    if fmt == "auto" or fmt not in CURRENT_FORMATS:
+        return _current_note_auto(steps)
+    texts: list[str] = []
+    for st in steps:
+        t = rate_label(st, fmt, area_cm2)
+        if t != "—" and t not in texts:
+            texts.append(t)
+    if not texts:
+        return ""
+    return f"Current: {texts[0]}" if len(texts) == 1 else f"Currents: {', '.join(texts)}"
+
+
+def _current_note_auto(steps: Sequence[RateStep]) -> str:
     """The muted footer note of the cycling plots: the current the plotted steps ran at (never drawn inside a plot).
 
     One current: ``Current: 2 µA · C/150`` (the C-rate only when 1C is known). Several steps: ``Currents: 2, 5, 10, 20 µA (C/150–C/14)``
@@ -1055,6 +1126,8 @@ def is_rate_series(currents: list[float | None], tolerance: float = DEFAULT_TOLE
 
 
 __all__ = [
+    "CURRENT_FORMATS",
+    "CURRENT_FORMAT_LABELS",
     "CYCLE_MODES",
     "DEFAULT_CAPACITY_BASIS",
     "DEFAULT_TOLERANCE",
@@ -1081,9 +1154,11 @@ __all__ = [
     "detect_rate_steps",
     "dominant_current_A",
     "format_c_rate",
+    "format_c_rate_decimal",
     "format_c_rate_exact",
     "format_capacity_table",
     "format_current",
+    "format_current_density",
     "half_cycle_currents",
     "is_rate_series",
     "longest_step",
@@ -1092,7 +1167,9 @@ __all__ = [
     "parse_capacity_lines",
     "parse_capacity_table",
     "parse_step_key",
+    "rate_label",
     "rate_summary",
+    "relabel_steps",
     "resolve_one_c",
     "selected_steps",
     "selection_cycles",

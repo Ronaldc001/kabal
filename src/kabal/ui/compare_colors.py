@@ -77,7 +77,7 @@ def current_classes(rate_steps: Mapping[str, Sequence[RateStep]], basis: str = "
         if v is None:
             continue
         k = next(i for i, c in enumerate(clusters) if c[0] <= v <= c[-1])
-        labels.setdefault(k, step_label(st))
+        labels.setdefault(k, st.label or step_label(st))  # the label in the chosen current format (cycling_render.relabel_steps)
         cls = CurrentClass(k, clusters[k][0], labels[k])
         for cycle in st.cycles:
             out[(eid, cycle)] = (cls, st.role == ROLE_POST_RATE)

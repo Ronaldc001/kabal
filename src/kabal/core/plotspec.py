@@ -129,6 +129,8 @@ COMPARE_COLOR_BY = ("experiment", "current", "experiment_current")
 RATE_CYCLES_PER_STEP = ("all", "first", "last", "pick")
 #: How Compare matches rate steps across cells (C-rate when every cell has 1C, else current)
 RATE_MATCH_BY = ("c_rate", "current")
+#: how a current is written in labels, notes and legends (``core.analysis.rate.CURRENT_FORMATS``, 2026-11-19)
+CURRENT_FORMATS = ("auto", "current", "c_fraction", "c_decimal", "density")
 #: Retention of the Rate capability card (``core.analysis.rate.RETENTION_MODES``, the same values; tested)
 RATE_RETENTION_MODES = ("first_step", "step_first_cycle")
 
@@ -305,6 +307,7 @@ RATE_SELECTION_FIELDS: dict[str, Field] = {
     "match_by": _f("enum", "c_rate", choices=RATE_MATCH_BY),
     "cycles_per_step": _f("enum", "all", choices=RATE_CYCLES_PER_STEP),  # deprecated (see RATE_CYCLES_PER_STEP)
     "pick": _f("str", ""),  # deprecated, with cycles_per_step
+    "current_format": _f("enum", "auto", choices=CURRENT_FORMATS),
 }
 #: "Treat cycle N as cycle 1" as saved with a panel (``core.analysis.cycle_origin``): ``{experiment id: {"cycle": N}}``, only for the
 #: experiments that are renumbered, so a panel keeps its look when the experiment's own setting changes later
@@ -401,13 +404,15 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "ce_autoscale": _f("bool", False),
         "ce_range": _f("pair", [80.0, 102.0]),
         "show_incomplete_cycles": _f("bool", False),
+        "show_earlier_cycles": _f("bool", False),
         "show_rate_bands": _f("bool", True),
         "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY),
         **_GRID,
         **_LEGEND,
     },
     "retention": {
-        "show_incomplete_cycles": _f("bool", False), "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY), **_GRID, **_LEGEND,
+        "show_incomplete_cycles": _f("bool", False), "show_earlier_cycles": _f("bool", False),
+        "color_by": _f("enum", "experiment", choices=COMPARE_COLOR_BY), **_GRID, **_LEGEND,
     },
     "rate_summary": {"show_retention": _f("bool", True), **_GRID},
     "xps_overlay": dict(_GRID),

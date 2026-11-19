@@ -41,6 +41,10 @@ def test_changing_n_keeps_the_same_physical_cycle() -> None:
     assert stored_reference(cat, "e") == (None, False)
 
 
+def spec_with_origin(ps, spec, kind):
+    return ps.PlotSpec(kind=kind, experiments=spec.experiments, display=spec.display, analysis={**spec.analysis, "cycle_origins": {"EXP-P": {"cycle": 3}}})
+
+
 def test_earlier_cycles_are_grey_crosses_in_capacity_and_retention_only(tmp_path) -> None:
     import kabal.core.plotspec as ps
     from kabal.storage.catalog import CatalogManager
@@ -54,6 +58,10 @@ def test_earlier_cycles_are_grey_crosses_in_capacity_and_retention_only(tmp_path
         create_partial_first_cycle_experiment(cat)  # file cycles 1-6
         for kind in ("capacity_ce", "retention", "profile"):
             spec = ps.default_spec(kind, ["EXP-P"])
+            if kind != "profile":  # 2026-11-19: off by default; "Show earlier cycles" draws them
+                off = panel_render.render_spec(spec_with_origin(ps, spec, kind), cat).figure
+                assert not [t for t in off.data if t.name == "Earlier cycles"], kind
+                spec = ps.PlotSpec(kind=kind, experiments=spec.experiments, display={**spec.display, "show_earlier_cycles": True}, analysis=spec.analysis)
             spec = ps.PlotSpec(
                 kind=kind, experiments=spec.experiments, display=spec.display,
                 analysis={**spec.analysis, "cycle_origins": {"EXP-P": {"cycle": 3}}},

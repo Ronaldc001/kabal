@@ -63,6 +63,7 @@ from kabal.core.analysis.rate import (
     format_current,
     longest_step,
     rate_summary,
+    relabel_steps,
     resolve_one_c,
     selection_cycles,
     step_options,
@@ -566,6 +567,8 @@ class ExperimentView:
         self.ce_range_min: float = 80.0
         self.ce_range_max: float = 102.0
         self.show_incomplete_cycles: bool = False
+        self.show_earlier_cycles: bool = False  # the grey ✕ of the cycles hidden by "Treat cycle N as cycle 1" (off by default)
+        self.current_format: str = "auto"  # how a current is written in the labels (core.analysis.rate.CURRENT_FORMATS)
         #: 0 = the experiment's own reference cycle (stored, or the "first full cycle" suggestion; ``ui/retention_reference``)
         self.retention_ref_cycle: int = 0
         self.retention_skip_partial: bool = True  # "Skip partial first cycle" (2026-11-17)
@@ -2102,6 +2105,11 @@ class ExperimentView:
             self._cycling.current.sync_from_host()
             self._cycling.sync_current_visibility()
         run_busy(lambda: self._rerender_active_plots(), label="Updating currents…")
+
+    def current_density_available(self) -> bool:
+        """True when the open experiment has an electrode area (the current density needs it)."""
+        exp = self.catalog.get_experiment(self.active_experiment_id) if (self.catalog and self.active_experiment_id) else None
+        return bool(exp and exp.get("area_cm2"))
 
     def _sync_current_options(self, steps: list[Any]) -> None:
         """Offer the open experiment's steps in both Current sections (hidden with fewer than two steps)."""
@@ -3756,6 +3764,7 @@ class ExperimentView:
         # Phase 12b: rate steps and the Current selection (it narrows every cycling card like Direction does). Profiles and dQ/dV
         # follow the Cycles control within each selected step; capacity, CE and retention show every cycle of the selected steps.
         steps = rate_steps_for(self.catalog, self.active_experiment_id, exp, df) if df is not None else []
+        steps = relabel_steps(steps, self.current_format, exp.get("area_cm2"))  # labels, bands and legends in the chosen format
         self._rate_steps = steps
         has_rates = len(steps) >= 2
         rate_sel = self._rate_selection()
@@ -3763,7 +3772,7 @@ class ExperimentView:
             steps, rate_sel, None if has_rates else self._resolve_selected_cycles(), self.available_cycles
         )
         step_colors = cycle_colors_by_step(steps) if (has_rates and self.rate_color_by == "current") else None
-        self._current_note_text = current_note(shown_steps)  # the steps the Current chips select; programmed current when known
+        self._current_note_text = current_note(shown_steps, self.current_format, exp.get("area_cm2"))  # the steps the Current chips select; programmed current when known
         rate_key = (
             tuple(self.rate_selected_keys), self.rate_color_by if has_rates else "cycle",
             tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in steps),
@@ -3978,11 +3987,11 @@ class ExperimentView:
                     show_grid=self.show_grid,
                     is_export=False,
                     uirevision=uirevision,
-                    earlier_rows=earlier,
+                    earlier_rows=earlier if self.show_earlier_cycles else {},
                 )
                 retention = build_efficiency_figure(
                     datasets_summary=[(exp_id, dname, eff_rows, step_blocks)],
-                    earlier_rows=earlier,
+                    earlier_rows=earlier if self.show_earlier_cycles else {},
                     view_type="retention",
                     mode=cap_mode,
                     capacity_direction=self.direction_mode,
@@ -4009,6 +4018,8 @@ class ExperimentView:
                         self.ce_range_min,
                         self.ce_range_max,
                         self.show_incomplete_cycles,
+                        self.show_earlier_cycles,
+                        self.current_format,
                         self.retention_ref_cycle,
                         self.retention_skip_partial,
                         self.retention_basis,

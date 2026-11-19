@@ -36,6 +36,7 @@ from kabal.core.analysis.rate import (
     detect_rate_steps,
     excluded_summary_cycles,
     rate_summary,
+    relabel_steps,
     selected_steps,
     selection_cycles,
     step_cycles,
@@ -85,6 +86,8 @@ class CyclingInputs:
     #: follow it; capacity, CE and retention show every cycle of the selected steps.
     rate_keys: tuple[str, ...] = ()
     rate_match_by: str = "current"
+    #: how a current is written in the labels, notes and legends (``core.analysis.rate.CURRENT_FORMATS``)
+    current_format: str = "auto"
     cycle_mode: str = "all"
     cycle_one: int = 1
     cycle_pick: str = ""
@@ -101,6 +104,8 @@ class CyclingDisplay:
     show_grid: bool = False
     show_ce: bool = True
     show_incomplete_cycles: bool = False
+    #: the cycles hidden by "Treat cycle N as cycle 1" drawn as grey ✕ in Capacity & CE and Retention (off by default, 2026-11-19)
+    show_earlier_cycles: bool = False
     ce_autoscale: bool = False
     ce_range: tuple[float, float] = (80.0, 102.0)
     #: Profile / dQ/dV of ONE experiment coloured by cycle with a colour bar (the Experiment view's look) instead of one
@@ -136,6 +141,9 @@ class CyclingData:
     #: the cycles hidden by that renumbering, as summary rows at their shown numbers (zero and below), drawn grey in Capacity & CE and
     #: Retention only: ``{experiment id: rows}``
     earlier_rows: dict[str, list[CycleSummaryRow]] = field(default_factory=dict)
+    #: the format of the current labels and each experiment's electrode area (for the footer note, ``current_note_lines``)
+    current_format: str = "auto"
+    areas: dict[str, float | None] = field(default_factory=dict)
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -293,7 +301,7 @@ def rate_summary_rows(
 def current_note_lines(data: CyclingData) -> list[str]:
     """The footer note(s) of the cycling plots: the current each plotted cell ran at (``core.analysis.rate.current_note``), one line per
     cell when several are compared (``<cell> — Currents: ...``), a single bare line for one cell. Empty without steps."""
-    pairs = [(eid, current_note(steps)) for eid, steps in data.shown_steps.items()]
+    pairs = [(eid, current_note(steps, data.current_format, data.areas.get(eid))) for eid, steps in data.shown_steps.items()]
     pairs = [(eid, text) for eid, text in pairs if text]
     if len(pairs) == 1 and len(data.shown_steps) == 1:
         return [pairs[0][1]]
@@ -444,8 +452,10 @@ def prepare_cycling_data(
         if k_shift:
             out.cycle_shifts[exp_name] = k_shift
         # Phase 12b: the Current selection narrows this experiment's cycles (and its rate blocks) before anything is prepared
-        all_steps = rate_steps_for(catalog, exp_id, exp, df)
+        all_steps = relabel_steps(rate_steps_for(catalog, exp_id, exp, df), inputs.current_format, area_cm2)
         out.rate_steps[exp_id] = all_steps
+        out.areas[exp_id] = area_cm2
+        out.current_format = inputs.current_format
         cyc_col = df[CYCLE_COL].dropna() if CYCLE_COL in df.columns else None
         own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
@@ -692,11 +702,11 @@ def build_cycling_figure(
                 is_export=False,
                 uirevision=uirevision,
                 is_dashboard=is_dashboard,
-                earlier_rows=data.earlier_rows,
+                earlier_rows=data.earlier_rows if display.show_earlier_cycles else {},
             )
         return build_efficiency_figure(
             datasets_summary=data.datasets_summary,
-            earlier_rows=data.earlier_rows,
+            earlier_rows=data.earlier_rows if display.show_earlier_cycles else {},
             view_type="retention",
             mode=inputs.capacity_mode,
             reference_cycle=inputs.reference_cycle,
@@ -716,5 +726,5 @@ def build_cycling_figure(
         return fig
 
     return figure_cache.cached(
-        cache_kind, (*cache_ctx, display.compare_color, refs_key, tuple(sorted(data.cycle_shifts.items()))), _build_with_hint
+        cache_kind, (*cache_ctx, display.compare_color, display.show_earlier_cycles, refs_key, tuple(sorted(data.cycle_shifts.items()))), _build_with_hint
     )

@@ -579,6 +579,8 @@ class CompareView:
         self.ce_range_max: float = 102.0
         self.show_ce: bool = True
         self.show_incomplete_cycles: bool = False
+        self.show_earlier_cycles: bool = False  # the grey ✕ of the cycles hidden by "Treat cycle N as cycle 1" (off by default)
+        self.current_format: str = "auto"  # how a current is written in the labels (core.analysis.rate.CURRENT_FORMATS)
         self.retention_basis: str = "discharge"
         #: 0 = each experiment's own reference cycle (``ui/retention_reference``); a number = that cycle for every experiment
         self.retention_ref_cycle: int = 0
@@ -1244,6 +1246,7 @@ class CompareView:
         self._adv_show_ce_check, self._adv_ce_autoscale_check = c.show_ce_chk, c.ce_autoscale_chk
         self._adv_ce_min_input, self._adv_ce_max_input = c.ce_min_input, c.ce_max_input
         self._adv_show_incomplete_check, self._adv_ret_incomplete_check = c.incomplete_chk, c.ret_incomplete_chk
+        self._adv_show_earlier_check, self._adv_ret_earlier_check = c.earlier_chk, c.ret_earlier_chk
         self._adv_ret_ref_input, self._adv_ret_basis_select, self._adv_show_grid_check = (
             c.ret_ref_input,
             c.ret_basis_select,
@@ -1852,6 +1855,7 @@ class CompareView:
             retention_basis=self.retention_basis,
             rate_keys=tuple(self.rate_selected_keys),
             rate_match_by=self._rate_basis(),
+            current_format=self.current_format,
             cycle_mode={"All": "all", "First": "first", "Last": "last", "One": "one", "Pick...": "pick"}.get(self.cycle_mode, "all"),
             cycle_one=int(self.current_single_cycle),
             cycle_pick=self.pick_cycle_spec,
@@ -1875,10 +1879,18 @@ class CompareView:
             show_grid=self.show_grid,
             show_ce=self.show_ce,
             show_incomplete_cycles=self.show_incomplete_cycles,
+            show_earlier_cycles=self.show_earlier_cycles,
             ce_autoscale=self.ce_autoscale,
             ce_range=(self.ce_range_min, self.ce_range_max),
             compare_color=self.compare_color_by,
         )
+
+    def current_density_available(self) -> bool:
+        """True when every compared experiment has an electrode area (the current density needs it)."""
+        if not self.catalog:
+            return False
+        exps = [self.catalog.get_experiment(e) for e in self.selected_experiment_ids]
+        return bool(exps) and all(e and e.get("area_cm2") for e in exps)
 
     def _cycling_figure(
         self,
@@ -2018,7 +2030,7 @@ class CompareView:
         """
         return (
             tuple(self._bundle_keys), ref_el, cycle_lbl, uirevision, self.capacity_mode, self.direction_mode, self.show_grid,
-            self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
+            self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.show_earlier_cycles, self.current_format, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
             self.retention_ref_cycle, self.retention_skip_partial, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
             tuple(sorted(experiment_references(self.catalog, self.selected_experiment_ids).items())),
         )  # fmt: skip
