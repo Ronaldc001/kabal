@@ -128,6 +128,9 @@ class CompareLoader:
             self._show_ask(n)
             return
         self._hide_ask()
+        if pn.state.curdoc is None:  # no session (tests, scripts): load now, in this thread (a timer thread would race the caller)
+            self._start()
+            return
         self._debouncer.trigger()
 
     def confirm(self) -> None:
