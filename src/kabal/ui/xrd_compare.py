@@ -194,7 +194,8 @@ class XrdCompare:
         )
         self.ref_add.on_click(lambda _e: self._add_reference())
         # Part 4 (2026-11-19): Identify peaks against every checked reference (cascade and vs state of charge)
-        self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-id")
+        self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-id",
+                                         results_apart=True)  # fmt: skip
         self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-cmp-ref-msg"], sizing_mode="stretch_width")
         # a measured reference: any scan of the project (a pristine reagent, a precursor, an earlier cycle), drawn like a CIF phase
         self.measured: list[str] = []  # scan ids, in the order they were chosen
@@ -435,11 +436,9 @@ class XrdCompare:
         self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, self.ranges.box, css="kabal-xrd-cmp-sec-axis",
                                       note="The window applies to all patterns at once.")  # fmt: skip
         self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, css="kabal-xrd-cmp-sec-display")
-        self.identify.box.visible = False
         self._sec_refs = section_card(
             "Reference phases",
             self.ref_picker.box,
-            self.identify.box,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Add a CIF or peak list to the library</div>", margin=0),
             self.ref_file, self.ref_name, self.ref_add, self.ref_msg,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569; margin-top:4px;'>Measured reference</div>", margin=0),
@@ -447,6 +446,18 @@ class XrdCompare:
             css="kabal-xrd-cmp-sec-refs", open=True,
             note="Stick lines (or a scaled pattern, for a measured reference) are drawn below the patterns, one colour and label per phase. "
                  "The library is the same as in the Phases tab of the XRD workspace.",
+        )  # fmt: skip
+        # 2026-11-20: Identify peaks is its own section with only its controls; its results are under the plot (``below``)
+        self._sec_identify = section_card("Identify peaks", self.identify.box, css="kabal-xrd-cmp-sec-identify", open=True,
+                                          note="Matches the detected peaks of every pattern drawn against the ticked reference phases.")  # fmt: skip
+        self._id_results_card = section_card(
+            "Identify peaks: results", self.identify.results_box, css="kabal-xrd-cmp-id-results", open=True,
+            summary=lambda: "Ranked phases and the table of matches (open to see them)",
+        )  # fmt: skip
+        #: full width under the plot (the Compare view puts it after the plot card)
+        self.below = pn.Column(
+            self._id_results_card, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-xrd-cmp-below"],
+            styles={**FLEX_COLUMN, **NO_SHRINK},
         )  # fmt: skip
         self._sec_soc = section_card(
             SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc"
@@ -476,7 +487,8 @@ class XrdCompare:
         self._sec_evol = section_card("Phase evolution", self.evol_window, self.evol_norm, self.evol_x, css="kabal-xrd-cmp-sec-evol",
                                       note="Area of each chosen phase's strongest reflection (window around its calculated position) against the potential, one line per phase. Each scan's state (▲ charged, ▼ discharged, ■ pristine, ? unknown) is set in the Experiment view.")  # fmt: skip
         self.box = pn.Column(
-            heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_ref, self._sec_refs, self._sec_soc, self._sec_heatmap, self._sec_diff,
+            heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_ref, self._sec_refs, self._sec_identify,
+            self._sec_soc, self._sec_heatmap, self._sec_diff,
             self._sec_wtrack, self._sec_track, self._sec_evol, self._sec_operando, self.notes,
             sizing_mode="stretch_width", margin=0, visible=False, styles={**FLEX_COLUMN, **NO_SHRINK}, css_classes=["kabal-xrd-compare-controls"],
         )  # fmt: skip
@@ -557,7 +569,8 @@ class XrdCompare:
         self.navigator.row.visible = not series_only
         self._sec_evol.visible = k == "xrd_phase_evol"
         self._sec_refs.visible = k in ("xrd_compare", "xrd_cascade", "xrd_soc", "xrd_phase_evol")
-        self.identify.box.visible = k in IDENTIFY_KINDS  # Part 4: cascade and vs state of charge
+        self._sec_identify.visible = k in IDENTIFY_KINDS  # Part 4: cascade and vs state of charge
+        self.below.visible = active and k in IDENTIFY_KINDS and bool(self.identify.enabled.value)
         label = LABEL_OF_KIND.get(k, "")
         short = next((s for s, full in VIEW_LABELS.items() if full == label), None)
         if short is not None and short in list(self.view.options):
@@ -666,6 +679,7 @@ class XrdCompare:
         return xr.estimate_scan_zero_shift(svc, scan, xr.pick(self.selection(), scan.scan_id), self.all_refs(), self.identify.settings())
 
     def _identify_changed(self) -> None:
+        self._sync_boxes()  # the results under the plot follow the Identify toggle
         if self._silent or getattr(self.host, "_applying_spec", False):
             return
         self._changed()

@@ -29,10 +29,15 @@ class IdentifyControls:
     """Widgets of "Identify peaks". ``on_change`` is called when a setting changes (the host redraws); ``on_estimate`` returns the
     zero shift estimated from the known phases (or None) for the "Estimate" button."""
 
-    def __init__(self, on_change: Callable[[], None], on_estimate: Callable[[], float | None] | None = None, css: str = "kabal-xrd-id") -> None:
+    def __init__(self, on_change: Callable[[], None], on_estimate: Callable[[], float | None] | None = None, css: str = "kabal-xrd-id",
+                 results_apart: bool = False) -> None:  # fmt: skip
+        """``results_apart`` (Compare, 2026-11-20): ``box`` holds only the controls; the results (ranked phases, the table of matches, the
+        CSV and the caveat) are in ``results_box``, which the host puts full width under the plot. Without it (the XRD workspace's
+        Phases tab) everything is in ``box``."""
         self._on_change = on_change
         self._on_estimate = on_estimate
         self._silent = False
+        self.results_apart = results_apart
         w = {"margin": 0, "sizing_mode": "stretch_width"}
         self.enabled = pn.widgets.Checkbox(name="Identify peaks", value=False, margin=0, css_classes=[f"{css}-toggle"])
         self.tolerance = pn.widgets.FloatInput(
@@ -79,11 +84,24 @@ class IdentifyControls:
         self.caveat = pn.pane.HTML(
             f"<div style='font-size:11px;color:#92400e;'>{html.escape(CAVEAT)}</div>", margin=0, sizing_mode="stretch_width"
         )
-        self.settings_box = pn.Column(
-            self.known, self.tolerance, self.zero_shift, self.estimate, self.k, self.use_intensity, self.threshold, self.shown,
-            self.scan, self.ranked, self.download, self.caveat, margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False,
+        if results_apart:  # under the plot a full-width button would span the page
+            self.download.sizing_mode, self.download.width = "fixed", 220
+        self.estimate_msg = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-estimate-msg"])
+        controls = (self.known, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg, self.k, self.use_intensity, self.threshold,
+                    self.shown)  # fmt: skip
+        results = (self.scan, self.ranked, self.download, self.caveat)
+        self.results_box = pn.Column(
+            *(results if results_apart else ()), margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-results-box"],
+            styles={"gap": "6px", "flex-shrink": "0", "max-height": "none"},
         )  # fmt: skip
-        self.box = pn.Column(self.enabled, self.settings_box, margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=[css])
+        hint = pn.pane.HTML("<div style='font-size:11.5px;color:#475569;'>The ranked phases and the table of matches are under the plot.</div>",
+                            margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-results-hint"])  # fmt: skip
+        self.settings_box = pn.Column(
+            *controls, *((hint,) if results_apart else results), margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False,
+            styles={"flex-shrink": "0", "max-height": "none"},
+        )  # fmt: skip
+        self.box = pn.Column(self.enabled, self.settings_box, margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=[css],
+                             styles={"flex-shrink": "0", "max-height": "none"})  # fmt: skip
         self._results: dict[str, tuple[str, Identification]] = {}
         self._styles: dict[str, tuple[str, str]] = {}
         for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown):
@@ -142,10 +160,11 @@ class IdentifyControls:
         except Exception:  # never break the controls; logged and said
             logger.exception("Could not estimate the zero shift")
             value = None
-        if value is None:
-            self.ranked.object = ("<div style='font-size:12px;color:#9a3412;'>No zero shift could be estimated: mark a phase as known present "
-                                  "whose lines are in the pattern.</div>")  # fmt: skip
+        if value is None:  # next to the button (the results may be under the plot, out of sight)
+            self.estimate_msg.object = ("<div style='font-size:12px;color:#9a3412;'>No zero shift could be estimated: mark a phase as known "
+                                        "present whose lines are in the pattern.</div>")  # fmt: skip
             return
+        self.estimate_msg.object = ""
         self.zero_shift.value = round(float(value), 3)  # redraws through the watcher
 
     # -------------------------------------------------------------------------------------------------------------- results
@@ -171,7 +190,14 @@ class IdentifyControls:
             self.download.disabled = True
             return
         _name, ident = self._results[sid]
-        self.ranked.object = f"<div class='kabal-xrd-id-results'>{ranked_html(ident, self._styles)}{table_html(ident)}</div>"
+        if self.results_apart:  # full width under the plot: the ranked phases and the table side by side (they wrap when narrow)
+            self.ranked.object = (
+                "<div class='kabal-xrd-id-results' style='display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;'>"
+                f"<div style='flex:1 1 280px;min-width:240px;'>{ranked_html(ident, self._styles)}</div>"
+                f"<div style='flex:2 1 420px;min-width:300px;'>{table_html(ident)}</div></div>"
+            )
+        else:
+            self.ranked.object = f"<div class='kabal-xrd-id-results'>{ranked_html(ident, self._styles)}{table_html(ident)}</div>"
         self.download.disabled = False
 
     def _csv(self) -> io.StringIO:

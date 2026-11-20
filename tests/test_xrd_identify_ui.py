@@ -4,6 +4,8 @@ lines (28.44°, 47.30°, 56.12° at Cu Kα1)."""
 
 from __future__ import annotations
 
+import panel as pn
+
 from kabal.core import plotspec as ps
 from kabal.storage.xrd import XrdStore
 from kabal.storage.xrd_service import XrdService
@@ -66,8 +68,16 @@ def test_identify_in_vs_state_of_charge_and_not_offered_elsewhere(app: KabalApp)
     x.refs.value = [si]
     x.identify.enabled.value = True
     assert "Si" in _identified(cv._one_plot_pane.object)
+    # 2026-11-20: the controls are their own side-panel section; the results are full width under the plot, not in the side panel
+    assert x._sec_identify.visible and x.below.visible and x.below in cv._plots_region.objects
+    side = list(x.box.select(pn.pane.HTML))
+    assert x.identify.ranked not in side and x.identify.ranked in list(x.below.select(pn.pane.HTML))
+    assert "Si" in x.identify.ranked.object and "kabal-xrd-id-table" in x.identify.ranked.object
+    x.identify.enabled.value = False
+    assert not x.below.visible  # nothing to show
+    x.identify.enabled.value = True
     cv._one_plot_selector.value = "XRD heatmap vs potential"
-    assert not x.identify.box.visible
+    assert not x._sec_identify.visible and not x.below.visible
 
 
 def test_identify_in_the_workspace_phases_tab(app: KabalApp) -> None:  # noqa: F811

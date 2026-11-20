@@ -746,6 +746,8 @@ class CompareView:
         #: Set by the app: a CIF / peak list was added here (the Experiment XRD tab lists the library again)
         self.on_xrd_references_changed: Callable[[], None] = lambda: None
         self._xrd = XrdCompare(self, self._updating)
+        # 2026-11-20: the XRD results (Identify peaks, semi-quantification) full width under the plot, in the scrolling plots region
+        self._plots_region.append(self._xrd.below)
         self._xps = XpsCompare(self)  # Phase 14f
         self._init_shared_controls()
         self._drt_cmp = CompareDRTCard(self, DASHBOARD_CARD_CSS, DASHBOARD_PLOT_WRAPPER_CSS)

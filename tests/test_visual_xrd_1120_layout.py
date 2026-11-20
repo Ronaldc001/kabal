@@ -113,9 +113,8 @@ def _check_views(page: Page, views: list[str], out_name: str, shots: dict[str, s
     return bad
 
 
-def test_visual_no_overlap_with_identify_peaks(page: Page, ux_server: str, tmp_path) -> None:
-    """"vs state of charge" and the cascade with two references ticked and Identify peaks on (the reported overlap)."""
-    _to_compare(page, ux_server)
+def _identify_on(page: Page, server: str, tmp_path) -> None:
+    _to_compare(page, server)
     _choose_view(page, "vs state of charge")
     _add_peak_lists(page, tmp_path)
     toggle = page.locator(".kabal-xrd-id-toggle input").first
@@ -124,8 +123,35 @@ def test_visual_no_overlap_with_identify_peaks(page: Page, ux_server: str, tmp_p
     visual_wait.idle(page)
     page.wait_for_timeout(800)
     visual_wait.idle(page)
+
+
+def test_visual_no_overlap_with_identify_peaks(page: Page, ux_server: str, tmp_path) -> None:
+    """"vs state of charge" and the cascade with two references ticked and Identify peaks on (the reported overlap)."""
+    _identify_on(page, ux_server, tmp_path)
     bad = _check_views(page, ["vs state of charge", "Cascade"], "xrd1120_layout_values_identify.txt", {"vs state of charge": "soc"})
     assert not bad, bad
+
+
+def test_visual_identify_results_under_the_plot(page: Page, ux_server: str, tmp_path) -> None:
+    """Part 2: the results are a full-width card under the plot, not in the side panel."""
+    _identify_on(page, ux_server, tmp_path)
+    card = page.locator(".kabal-xrd-cmp-id-results").first
+    card.scroll_into_view_if_needed()
+    visual_wait.idle(page)
+    plot = page.locator(".kabal-one-plot-card").first.bounding_box()
+    res = card.bounding_box()
+    side = page.locator(".kabal-xrd-compare-controls").first.bounding_box()
+    in_side = page.locator(".kabal-xrd-compare-controls .kabal-xrd-id-ranked").count()
+    info = {"plot": plot, "results": res, "side": side, "ranked tables inside the side panel": in_side}
+    (ARTIFACTS / "xrd1120_layout_values_results.txt").write_text(f"results under the plot: {json.dumps(info)}\n", encoding="utf-8", newline="\n")
+    assert res is not None and plot is not None and side is not None, info
+    assert res["y"] >= plot["y"] + plot["height"] - 1, info  # below the plot card
+    assert abs(res["x"] - plot["x"]) <= 3 and abs(res["width"] - plot["width"]) <= 3, info  # as wide as the plot card (borders differ)
+    assert res["x"] >= side["x"] + side["width"], info  # right of the side panel
+    assert in_side == 0, info
+    assert page.locator(".kabal-xrd-cmp-id-results .kabal-xrd-id-table").count() == 1
+    card.screenshot(path=str(ARTIFACTS / "xrd1120_identify_results_below.png"))
+    page.screenshot(path=str(ARTIFACTS / "xrd1120_identify_results_page_1280.png"))
 
 
 @pytest.mark.parametrize("views", [("Overlay", "Heatmap vs potential"), ("Difference", "Phase evolution", "Peak windows")])
