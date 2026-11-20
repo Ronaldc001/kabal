@@ -145,3 +145,25 @@ expansion both move the lines; the estimate should be applied (or the offset che
   names on the right; the heatmap rows and the "vs state of charge" stack show the same four ticks in the same order. With the names on
   the right the cascade's plot area is narrow in the Compare card at 1280 px (about 210 px of 520 px, `xrd1120_cascade_potential_labels.png`);
   with "Sample name" it is wider. The left ticks of "Sample name" show "V2S3" as typed, the right labels typeset it "V₂S₃".
+
+## Addendum 2026-11-20 (second round): label text, Export preview
+
+- **Label text** (`State + potential` default | `Potential only` | `Display name` | `Full name` = the file name without its extension),
+  PlotSpec `display.label_text` for the cascade, "vs state of charge" and heatmap; `display.side_names` ("Also show names on the right",
+  off by default with Potential labels). Labels longer than 16 characters are cut with "…" (about 20 % of a 560-px plot at the 11-px
+  tick font); the full text is in the hover of the trace (cascade, stack) or of the row marker (heatmap). Tick labels are typeset
+  (V2S3 → V₂S₃), in these figures and by the app's restyle for any plot with tick texts. Commit `4013ca9`.
+  Screenshots (`tests/test_visual_xrd_1120_labels.py`, same typed states as above): `xrd1120_heatmap_page_1280.png` shows the rows
+  Pristine, D 0.50 V, C 1.65 V, ? (amber) from the top; `xrd1120_heatmap_full_name.png` shows the file names cut, e.g.
+  "PSD7010_2026_10…"; `xrd1120_cascade_potential_labels.png` has no names on the right and the plot fills the card;
+  `xrd1120_cascade_sample_name.png` shows "V₂S₃-Li₂S mix" and "V₂S₃ reagent" typeset on the axis.
+- **Export preview**: the ⤓ dialog shows the export figure itself, drawn at its real size and scaled down into a 400 × 320 box (never
+  up), at the preset's aspect; next to it the text sizes in pt (axis titles, tick labels, legend, plot title, annotations), line width
+  and marker size in pt, and the dpi; every change redraws it. Every text of an export is now set to its size in pt
+  (`plot_export.physical_text_sizes`; before, the builders' screen sizes were only scaled by the template ratio, so a Full-slide export
+  kept 8-pt-like text). "Save as template" stores the adjusted look with the chosen size and dpi as a new project template (listed in
+  the Style panel). Screenshots (`tests/test_visual_export_preview.py`, values in `export_preview_values.txt`): Single column shown at
+  100 % (321 × 241 px), Full slide at 31 % (1280 × 720 px figure in a 400 × 225 box), tick 18 pt / axis titles 20 pt read back as
+  24 / 26.667 px in the preview and in the downloaded SVG (font sizes 24.0 and 26.67 px, width 1280 px).
+- **Open question**: the sizes are physical points, so changing the size preset does not change them (10.5-pt ticks on a 33.87-cm slide
+  look small). Should a preset also bring its own default sizes (e.g. the `Slide 16:9` template's) when chosen, or stay as now?

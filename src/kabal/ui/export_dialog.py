@@ -75,6 +75,14 @@ try {
 """
 
 
+#: the text sizes the dialog edits (template ``sizes`` field, label), in points (2026-11-20)
+SIZE_CONTROLS = (
+    ("axis_title", "Axis titles (pt)"), ("tick", "Tick labels (pt)"), ("legend", "Legend (pt)"), ("title", "Plot title (pt)"),
+    ("annotation", "Annotations (pt)"),
+)  # fmt: skip
+#: the box the preview is fitted in (CSS px): the export figure is drawn at its real size and scaled down to fit (never up)
+PREVIEW_BOX = (400.0, 320.0)  # with the 430-px controls it fits the action modal at 1280 px (a wider box was cut at its right)
+
 FILES_SERVER = "Files (the recipe is embedded in each)"
 FILES_BROWSER = "Files (made in your browser: no recipe or dpi tag embedded)"
 #: the formats the user's browser can make (Plotly.toImage) when there is no browser on the server; the others need the server
@@ -126,10 +134,15 @@ class ExportButton:
 class ExportDialog:
     """The dialog body (shown in the app's action modal)."""
 
-    def __init__(self, template_choices: Callable[[], dict[str, FigureTemplate]], active_template: Callable[[], FigureTemplate], on_close: Callable[[], None]) -> None:
+    def __init__(
+        self, template_choices: Callable[[], dict[str, FigureTemplate]], active_template: Callable[[], FigureTemplate], on_close: Callable[[], None],
+        save_template: Callable[[str, FigureTemplate], FigureTemplate] | None = None,
+    ) -> None:  # fmt: skip
         self._choices = template_choices
         self._active = active_template
         self._on_close = on_close
+        self._save_template = save_template
+        self._loading = False
         self._request: ExportRequest | None = None
         self._fig: go.Figure | None = None
         self._look: Any = None
@@ -150,8 +163,28 @@ class ExportDialog:
         )  # fmt: skip
         self.dpi_select = pn.widgets.Select(name="PNG / TIFF dpi", options=[str(d) for d in ft.DPI_CHOICES], value="600", width=100, margin=(0, 0, 4, 0), css_classes=["kabal-export-dpi"])
         self.size_note = pn.pane.HTML("", margin=(0, 0, 6, 0), css_classes=["kabal-export-size-note"])
-        for w in (self.template_select, self.size_select, self.dpi_select):
-            w.param.watch(lambda _e: self._options_changed(), "value")
+        # 2026-11-20: the look of this export in physical units (points), live in the preview; start from the chosen template
+        self.pt_inputs: dict[str, pn.widgets.FloatInput] = {}
+        for key, label in SIZE_CONTROLS:
+            self.pt_inputs[key] = pn.widgets.FloatInput(
+                name=label, value=10.0, start=4.0, end=72.0, step=0.5, width=104, margin=(0, 8, 4, 0), css_classes=[f"kabal-export-pt-{key}"],
+            )  # fmt: skip
+        self.line_input = pn.widgets.FloatInput(name="Line width (pt)", value=1.5, start=0.25, end=12.0, step=0.25, width=104,
+                                                margin=(0, 8, 4, 0), css_classes=["kabal-export-line-pt"])  # fmt: skip
+        self.marker_input = pn.widgets.FloatInput(name="Marker size (pt)", value=6.0, start=1.0, end=30.0, step=0.5, width=104,
+                                                  margin=(0, 8, 4, 0), css_classes=["kabal-export-marker-pt"])  # fmt: skip
+        self.save_name = pn.widgets.TextInput(name="", placeholder="New template name", width=200, margin=(0, 6, 4, 0),
+                                              css_classes=["kabal-export-save-name"])  # fmt: skip
+        self.save_btn = pn.widgets.Button(name="Save as template", width=140, margin=(0, 0, 4, 0), css_classes=["kabal-export-save-template"])
+        self.save_btn.on_click(lambda _e: self.save_as_template())
+        self.preview = pn.pane.Plotly(
+            None, config={"staticPlot": True, "displayModeBar": False, "responsive": False}, margin=0, css_classes=["kabal-export-preview-plot"],
+        )  # fmt: skip
+        self.preview_box = pn.Column(self.preview, margin=0, css_classes=["kabal-export-preview"],
+                                     styles={"overflow": "hidden", "background": "#ffffff", "outline": "1px solid #cbd5e1"})  # fmt: skip
+        self.preview_note = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-export-preview-note"])
+        for w in (self.template_select, self.size_select, self.dpi_select, *self.pt_inputs.values(), self.line_input, self.marker_input):
+            w.param.watch(self._value_changed, "value")
 
         self.downloads: dict[str, pn.widgets.FileDownload] = {}
         for fmt in pe.FORMATS:
@@ -206,16 +239,28 @@ class ExportDialog:
             return pn.pane.HTML(f"<div style='font-size:12px;font-weight:600;color:#334155;margin-top:6px'>{text}</div>", margin=0)
 
         self.files_label = label(FILES_SERVER)
-        self.content = pn.Column(
+        pts = list(self.pt_inputs.values())
+        controls = pn.Column(
             self.heading, self.what, self.template_select, pn.Row(self.size_select, self.dpi_select, margin=0), self.size_note,
+            label("Text sizes (pt, as printed)"), pn.Row(*pts[:3], margin=0), pn.Row(*pts[3:], margin=0),
+            label("Lines and markers (pt)"), pn.Row(self.line_input, self.marker_input, margin=0),
+            pn.Row(self.save_name, self.save_btn, margin=(4, 0, 0, 0)),
             self.files_label, pn.Row(*self.downloads.values(), *self.browser_buttons.values(), margin=0),
             self.path_note,
             label("Clipboard"), pn.Row(self.copy_btn, margin=0), self.copy_note,
             label("Data"), self.csv_layout, pn.Row(self.csv_btn, self.recipe_btn, margin=0),
-            self.status, pn.Row(self.close_btn, margin=(8, 0, 0, 0), styles={"justify-content": "flex-end"}),
+            self.status,
             self._copy_req, self._copy_src, self._copy_result, self._bx_req, self._bx_src, self._bx_result,
-            css_classes=["kabal-export-dialog"], styles={"min-width": "420px", "max-width": "460px", "padding": "18px 24px 22px 24px", "gap": "2px"},
-            margin=0,
+            margin=0, width=430, styles={"gap": "2px"}, css_classes=["kabal-export-controls"],
+        )  # fmt: skip
+        preview_col = pn.Column(
+            label("Preview (the export at its real proportions)"), self.preview_box, self.preview_note,
+            margin=(0, 0, 0, 20), css_classes=["kabal-export-preview-col"],
+        )  # fmt: skip
+        self.content = pn.Column(
+            pn.Row(controls, preview_col, margin=0),
+            pn.Row(self.close_btn, margin=(8, 0, 0, 0), styles={"justify-content": "flex-end"}),
+            css_classes=["kabal-export-dialog"], styles={"padding": "18px 24px 22px 24px", "gap": "2px"}, margin=0,
         )  # fmt: skip
 
     # ------------------------------------------------------------------------------------------------------ open
@@ -241,9 +286,15 @@ class ExportDialog:
         current = next((lbl for lbl, t in self._templates.items() if t.id == active.id), labels[0] if labels else None)
         if current is not None:
             self._templates[current] = active if self._templates[current].id == active.id else self._templates[current]
-        self.template_select.value = current
-        self.dpi_select.value = str(active.export.dpi) if active.export.dpi in ft.DPI_CHOICES else "600"
-        self.size_select.value = pe.TEMPLATE_SIZE
+        self._loading = True
+        try:
+            self.template_select.value = current
+            self.dpi_select.value = str(active.export.dpi) if active.export.dpi in ft.DPI_CHOICES else "600"
+            self.size_select.value = pe.TEMPLATE_SIZE
+        finally:
+            self._loading = False
+        self._load_look(self._templates.get(current) if current is not None else active)
+        self.save_name.value = ""
         self.status.object = ""
         self.copy_note.object = ""
         if self._fig is None:
@@ -251,8 +302,9 @@ class ExportDialog:
         else:
             spec_line = "" if self._spec is not None else "<br><span style='color:#92400e'>Its recipe cannot be captured; the files hold the template only.</span>"
             self.what.object = f"<div style='font-size:13px;color:#475569'>Exporting <b>{html.escape(self._title)}</b>{spec_line}</div>"
-        for w in (*self.downloads.values(), self.csv_btn, self.recipe_btn, self.copy_btn, *self.browser_buttons.values()):
+        for w in (*self.downloads.values(), self.csv_btn, self.recipe_btn, self.copy_btn, *self.browser_buttons.values(), self.save_btn):
             w.disabled = self._fig is None
+        self.save_btn.disabled = self._fig is None or self._save_template is None
         self._set_path(eb.server_browser())
         self._options_changed()
         return self.content
@@ -279,13 +331,110 @@ class ExportDialog:
 
     # ------------------------------------------------------------------------------------------------------ state
 
-    def settings(self) -> pe.ExportSettings:
+    def _load_look(self, tpl: FigureTemplate | None) -> None:
+        """Show ``tpl``'s text sizes, line width and marker size in the controls (a new template was chosen, or the dialog opened)."""
+        if tpl is None:
+            return
+        self._loading = True
+        try:
+            for key, w in self.pt_inputs.items():
+                w.value = float(getattr(tpl.sizes, key))
+            self.line_input.value = float(tpl.lines.width_pt)
+            self.marker_input.value = float(tpl.lines.marker_size_pt)
+        finally:
+            self._loading = False
+
+    def adjusted_template(self) -> FigureTemplate:
+        """The chosen template with the dialog's text sizes, line width and marker size (each kept within the template's limits)."""
+        from dataclasses import replace as _replace
+
         tpl = self._templates.get(self.template_select.value) or self._active()
-        return pe.ExportSettings(tpl, str(self.size_select.value), int(self.dpi_select.value), str(self.csv_layout.value))
+
+        def clamp(v: Any, lo: float, hi: float, default: float) -> float:
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                return default
+            return min(hi, max(lo, x))
+
+        sizes = _replace(tpl.sizes, **{k: clamp(w.value, 4.0, 72.0, getattr(tpl.sizes, k)) for k, w in self.pt_inputs.items()})
+        lines = _replace(tpl.lines, width_pt=clamp(self.line_input.value, 0.25, 12.0, tpl.lines.width_pt),
+                         marker_size_pt=clamp(self.marker_input.value, 1.0, 30.0, tpl.lines.marker_size_pt))  # fmt: skip
+        return _replace(tpl, sizes=sizes, lines=lines)
+
+    def settings(self) -> pe.ExportSettings:
+        return pe.ExportSettings(self.adjusted_template(), str(self.size_select.value), int(self.dpi_select.value), str(self.csv_layout.value))
+
+    def _value_changed(self, event: Any) -> None:
+        if self._loading:
+            return
+        if event.obj is self.template_select:
+            self._load_look(self._templates.get(self.template_select.value))
+        self._options_changed()
+
+    def update_preview(self) -> None:
+        """Draw the export figure at its real CSS size and scale it down to fit the preview box (the files are rendered from the same
+        figure, so the preview shows what the export holds)."""
+        if self._fig is None:
+            self.preview.object = None
+            self.preview_note.object = ""
+            return
+        s = self.settings()
+        tpl = pe.sized_template(s)
+        try:
+            fig = pe.export_figure(self._fig, s, self._look)
+        except Exception as exc:
+            logger.exception("Export preview failed")
+            self.preview_note.object = f"<div style='font-size:12px;color:#b91c1c'>The preview could not be drawn: {html.escape(str(exc))}</div>"
+            return
+        w, h = figure_size_px(tpl, 1.0)
+        k = min(1.0, PREVIEW_BOX[0] / w, PREVIEW_BOX[1] / h)
+        # a new pane each time: a Plotly pane keeps the size it was first drawn at, whatever its width / height become later
+        self.preview = pn.pane.Plotly(
+            fig, config={"staticPlot": True, "displayModeBar": False, "responsive": False}, width=w, height=h, margin=0,
+            css_classes=["kabal-export-preview-plot"], stylesheets=[f":host {{ transform: scale({k:.5f}); transform-origin: 0 0; }}"],
+        )  # fmt: skip
+        self.preview_box.width, self.preview_box.height = max(1, round(w * k)), max(1, round(h * k))
+        self.preview_box.objects = [self.preview]
+        self.preview_note.object = (
+            f"<div style='font-size:12px;color:#5b5e64'>Shown at {k * 100:.0f} % of its real size "
+            f"({tpl.figure.width_cm:.2f} cm wide, {tpl.figure.aspect}).</div>"
+        )
+
+    def save_as_template(self) -> FigureTemplate | None:
+        """Store the adjusted look (sizes, line width, marker size, the chosen size preset and dpi) as a new project template."""
+        name = " ".join(str(self.save_name.value or "").split())
+        if not name:
+            self._say("Type a name for the new template first.", "error")
+            return None
+        if self._save_template is None:
+            self._say("Open a project first: templates are stored in the project.", "error")
+            return None
+        tpl = pe.sized_template(self.settings())
+        try:
+            saved = self._save_template(name, tpl)
+        except Exception as exc:
+            logger.exception("Export: the template could not be saved")
+            self._say(f"The template could not be saved: {exc}", "error")
+            return None
+        self._templates[saved.name] = saved
+        self._loading = True
+        try:
+            self.template_select.options = list(self._templates)
+            self.template_select.value = saved.name
+            self.size_select.value = pe.TEMPLATE_SIZE  # the saved template holds the size that was chosen
+        finally:
+            self._loading = False
+        self._load_look(saved)
+        self._options_changed()
+        self._say(f"Saved as the template '{saved.name}' (in the project's templates, and in the Style panel).")
+        logger.info("Export: saved the adjusted look as template %s (%s)", saved.name, saved.id)
+        return saved
 
     def _options_changed(self) -> None:
         if self._request is None:
             return
+        self.update_preview()
         s = self.settings()
         tpl = pe.sized_template(s)
         px = ft.export_pixels(tpl.figure.width_cm, tpl.export.dpi)

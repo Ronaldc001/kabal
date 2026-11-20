@@ -218,7 +218,8 @@ class KabalApp:
             add=self._open_add_to_dashboard, names_with=self._dashboards_with_recipe, export=self._open_export
         )
         self.dashboard_view.export_hook = self._open_export
-        self._export_dialog = ExportDialog(self._export_templates, self._export_active_template, self._close_action_modal)
+        self._export_dialog = ExportDialog(self._export_templates, self._export_active_template, self._close_action_modal,
+                                           save_template=self._export_save_template)  # fmt: skip
         self.experiment_view.dashboard_hooks = self._dashboard_hooks
         self.compare_view.dashboard_hooks = self._dashboard_hooks
         self.experiment_view.edit_hooks = EditHooks(update=self._update_edited_panel, cancel=self._cancel_edit_panel)
@@ -1026,6 +1027,18 @@ class KabalApp:
             for t in store.all_templates():
                 out[("★ " if t.id == default_id else "") + t.name] = t
         return out
+
+    def _export_save_template(self, name: str, template: Any) -> Any:
+        """The Export dialog's "Save as template" (2026-11-20): a new project template from the adjusted look; the Style panel lists it."""
+        store = self.style.store
+        if store is None:
+            raise RuntimeError("Open a project first: templates are stored in the project.")
+        saved = store.create(name, base=template)
+        try:
+            self.style_panel.sync()  # the Style panel's template list shows the new one
+        except Exception:  # noqa: BLE001  (the template is saved; a stale list is only cosmetic, logged)
+            logger.exception("Style panel could not be refreshed after saving a template from the Export dialog")
+        return saved
 
     def _export_active_template(self) -> Any:
         """The template the app's plots are drawn with now: the Style panel's template, palette and font step."""

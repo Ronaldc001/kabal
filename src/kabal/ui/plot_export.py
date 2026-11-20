@@ -72,10 +72,39 @@ def _svg_traces(fig: go.Figure) -> go.Figure:
     return go.Figure(data=data, layout=fig.layout)
 
 
+def physical_text_sizes(fig: go.Figure, tpl: FigureTemplate) -> go.Figure:
+    """In place (2026-11-20): every text of an export figure at the template's size in POINTS, whatever size its builder gave it for
+    the screen. The figure is laid out at 96 CSS px per inch, so ``pt_to_px(pt)`` is that physical size at any preset: axis titles,
+    tick labels (axes and colour bars), legend, annotations (labels beside the curves, notes) and the plot title."""
+    s = tpl.sizes
+
+    def px(pt: float) -> float:
+        return round(ft.pt_to_px(pt), 3)
+
+    fig.update_layout(font={"size": px(s.tick)}, legend={"font": {"size": px(s.legend)}, "title": {"font": {"size": px(s.legend)}}})
+    for axis in list(fig.select_xaxes()) + list(fig.select_yaxes()):
+        axis.update(tickfont={"size": px(s.tick)}, title={"font": {"size": px(s.axis_title)}})
+    for ann in fig.layout.annotations:
+        ann.update(font={"size": px(s.annotation)})
+    if fig.layout.title is not None and fig.layout.title.text:
+        fig.update_layout(title={"font": {"size": px(s.title)}})
+    for trace in fig.data:
+        bars = []
+        if trace.type in ("heatmap", "contour", "histogram2d", "histogram2dcontour") and getattr(trace, "showscale", None) is not False:
+            bars.append(trace.colorbar)
+        marker = getattr(trace, "marker", None)
+        if marker is not None and getattr(marker, "showscale", None):
+            bars.append(marker.colorbar)
+        for bar in bars:
+            bar.update(tickfont={"size": px(s.tick)}, title={"font": {"size": px(s.axis_title)}})
+    return fig
+
+
 def export_figure(fig: go.Figure, settings: ExportSettings, look: Any = None) -> go.Figure:
-    """The figure every format is rendered from (a copy; ``fig`` is not changed)."""
+    """The figure every format is rendered from (a copy; ``fig`` is not changed), and the Export dialog's preview."""
     tpl = sized_template(settings)
     out = style_app_figure(fig, tpl, 1.0, look)
+    physical_text_sizes(out, tpl)
     out.update_layout(uirevision=None)
     return _svg_traces(out)
 
