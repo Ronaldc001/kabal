@@ -98,6 +98,7 @@ TRACK_X = {"Potential (V)": "potential", "Reaction path": "path", "Time (h)": "t
 OPERANDO_Y = {"Time (h)": "time", "Scan index": "index"}
 DATA_CHOICES = {"Processed": "processed", "Raw": "raw"}
 SOC_TITLE = "Ex-situ XRD at selected states of charge"
+SOC_HELP = "Draw the voltage profile of a cycling experiment next to the patterns and mark where each ex-situ sample was taken"
 #: the plot kinds with "Identify peaks" (Part 4, 2026-11-19)
 IDENTIFY_KINDS = ("xrd_cascade", "xrd_soc")
 
@@ -459,9 +460,11 @@ class XrdCompare:
             self._id_results_card, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-xrd-cmp-below"],
             styles={**FLEX_COLUMN, **NO_SHRINK},
         )  # fmt: skip
+        self.prof_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-prof-note"], sizing_mode="stretch_width")
         self._sec_soc = section_card(
-            SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc"
-        )
+            SOC_TITLE + ": voltage profile", self.prof_exp, self.prof_note, self.prof_cycle, self.prof_dir, css="kabal-xrd-cmp-sec-soc",
+            note=SOC_HELP, open=True,
+        )  # fmt: skip
         self._sec_ref = section_card(
             "Reference peak", self.ref_axis, self.ref_lo, self.ref_hi, self.ref_msg, css="kabal-xrd-cmp-sec-ref", open=True,
             note="An internal standard (for example an isolated LPSCl reflection): every pattern is divided by the area of this window above "
@@ -833,14 +836,7 @@ class XrdCompare:
             self._refresh_measured_options(svc.store.list_scans())
             offered = self.plot_types()
             self.view.options = [short for short, full in VIEW_LABELS.items() if full in offered]
-            exp_opts = {
-                self.host._format_experiment_name(self.host.catalog.get_experiment(e), e): e
-                for e in self.host.selected_experiment_ids
-            }
-            self.prof_exp.options = exp_opts
-            if self.prof_exp.value not in exp_opts.values():
-                self.prof_exp.value = next(iter(exp_opts.values()), None)
-            self._sync_scan_dependent()
+            self._sync_scan_dependent()  # also offers the cycling experiments and pre-selects the linked one (_sync_profile_choice)
         finally:
             self._silent = False
 
@@ -850,6 +846,7 @@ class XrdCompare:
         labels = {v: k for k, v in self.scans.options.items()}
         self.raw_scans &= set(ids)
         self._build_pattern_rows(ids)
+        self._sync_profile_choice(ids)
         ref_opts = {labels[s]: s for s in ids if s in labels}
         self.diff_ref.options = ref_opts
         if self.diff_ref.value not in ref_opts.values():
@@ -871,6 +868,54 @@ class XrdCompare:
                 )
             if self.trk_center.value is None:
                 self.trk_center.value = self._strongest_two_theta(ids[0])
+
+    def _linked_cycling(self, ids: list[str]) -> tuple[list[str], set[str]]:
+        """``(experiments the chosen scans are linked to that hold cycling data, every experiment of the project with cycling data)``."""
+        svc, cat = self.svc, self.host.catalog
+        if svc is None or cat is None:
+            return [], set()
+        try:
+            keys = cat.experiment_technique_keys()
+        except Exception:  # never break the controls for this; logged
+            logger.exception("Could not read the techniques of the experiments")
+            keys = {}
+        cycling = {e for e, k in keys.items() if "cycling" in (k or [])}
+        linked: list[str] = []
+        for sid in ids:
+            scan = svc.store.get_scan(sid)
+            if scan is not None and scan.experiment_id in cycling and scan.experiment_id not in linked:
+                linked.append(scan.experiment_id)
+        return linked, cycling
+
+    def _sync_profile_choice(self, ids: list[str]) -> None:
+        """2026-11-20: "Voltage profile of experiment" offers the cycling experiments (the ones the scans are linked to first, then the
+        other compared experiments with cycling data) and pre-selects the linked one; the note says what was chosen, or that no scan is
+        linked to a cycling experiment. A choice the user made is kept while it is still offered."""
+        linked, cycling = self._linked_cycling(ids)
+        cat = self.host.catalog
+        order = [*linked, *(e for e in self.host.selected_experiment_ids if e in cycling and e not in linked)]
+        name = {e: self.host._format_experiment_name(cat.get_experiment(e), e) for e in order} if cat is not None else {}
+        opts = {(f"{name[e]} (linked to the scans)" if e in linked else name[e]): e for e in order}
+        was = self.prof_exp.value
+        auto = getattr(self, "_prof_auto", None)
+        self.prof_exp.options = opts
+        if was in opts.values() and was != auto:
+            value = was  # the user's own choice
+        else:
+            value = linked[0] if linked else next(iter(opts.values()), None)
+            self._prof_auto = value  # only an automatic choice is remembered as such
+        self.prof_exp.value = value
+        if linked and value in linked:
+            text, warn = f"Pre-selected: {name[value]}, the cycling experiment the scans are linked to.", False
+        elif linked:
+            text, warn = f"The scans are linked to {', '.join(name[e] for e in linked)}.", False
+        elif opts:
+            text, warn = "None of the scans is linked to a cycling experiment: choose the experiment whose voltage profile to draw.", True
+        else:
+            text, warn = ("None of the scans is linked to a cycling experiment, and no compared experiment has cycling data: tick one in "
+                          "the Library to draw its voltage profile."), True  # fmt: skip
+        style = "color:#92400e;background:#fef3c7;border-radius:4px;padding:2px 6px;" if warn else "color:#475569;"
+        self.prof_note.object = f"<div class='kabal-xrd-prof-msg' style='font-size:11.5px;{style}'>{html.escape(text)}</div>"
 
     def _short_label(self, scan_id: str, full: str) -> str:
         """The row label of a scan: its name and potential (the experiment is in the full label, shown as the tooltip)."""

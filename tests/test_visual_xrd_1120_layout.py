@@ -154,7 +154,25 @@ def test_visual_identify_results_under_the_plot(page: Page, ux_server: str, tmp_
     page.screenshot(path=str(ARTIFACTS / "xrd1120_identify_results_page_1280.png"))
 
 
-@pytest.mark.parametrize("views", [("Overlay", "Heatmap vs potential"), ("Difference", "Phase evolution", "Peak windows")])
+def test_visual_soc_section_help_and_linked_note(page: Page, ux_server: str) -> None:
+    """Part 3: the help line and the note under "Voltage profile of experiment" (the BBB scans are linked to an experiment without
+    cycling data, so the note says no scan is linked to a cycling experiment)."""
+    _to_compare(page, ux_server)
+    _choose_view(page, "vs state of charge")
+    sec = page.locator(".kabal-xrd-cmp-sec-soc").first
+    sec.scroll_into_view_if_needed()
+    help_loc = sec.get_by_text("Draw the voltage profile of a cycling experiment next to the patterns", exact=False)
+    text = help_loc.first.inner_text() if help_loc.count() else ""
+    note = page.locator(".kabal-xrd-prof-msg").first.inner_text()
+    (ARTIFACTS / "xrd1120_layout_values_soc.txt").write_text(f"help: {text!r}\nnote: {note!r}\n", encoding="utf-8", newline="\n")
+    assert help_loc.count() == 1 and help_loc.first.is_visible(), text
+    assert "None of the scans is linked to a cycling experiment" in note
+    got = _measure(page)
+    assert not got["overlaps"] and not got["outside"] and not got["cut_titles"], got
+    sec.screenshot(path=str(ARTIFACTS / "xrd1120_soc_section.png"))
+
+
+@pytest.mark.parametrize("views",[("Overlay", "Heatmap vs potential"), ("Difference", "Phase evolution", "Peak windows")])
 def test_visual_no_overlap_in_the_other_views(page: Page, ux_server: str, views: tuple[str, ...]) -> None:
     _to_compare(page, ux_server)
     offered = page.locator(".kabal-xrd-view-select select").first.evaluate("s => [...s.options].map(o => o.textContent)")
