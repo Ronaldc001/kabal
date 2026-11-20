@@ -64,6 +64,8 @@ from kabal.ui.xrd_widgets import (
 )
 
 logger = logging.getLogger(__name__)
+#: a value read from the file name and not confirmed (or a state not known): the app's amber
+AMBER_FIELD_CSS = ":host input, :host select { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
 
 PLOT_HEIGHT = 560
 RADIATION_OPTIONS = {**{f"{n} Kα": n for n in RADIATIONS}, "Custom…": "custom", "Unknown": "unknown"}
@@ -442,6 +444,18 @@ class XrdScanView:
         self.p_pot = pn.widgets.FloatInput(name="Potential E (V), blank = from cycling", value=None, step=0.01, **w)
         # the state and the cycle are edited only through their chips in the metadata line under the title (ScanStateChips)
         self.p_ref = pn.widgets.TextInput(name="Reference electrode (as stored)", placeholder="e.g. Li/Li+", **w)
+        # 2026-11-20: State and Cycle in the form too: ONE stored value (meta["state"], cycle), the same the chips and the Library's
+        # "Set state…" write; a change here is stored at once (and confirms a value read from the file name)
+        from kabal.core.xrd.evolution import STATE_LABELS as _SL
+
+        self.p_state = pn.widgets.Select(
+            name="State", options={_SL[s]: s for s in ("pristine", "discharged", "charged", "unknown")}, value="unknown",
+            css_classes=["kabal-xrd-prop-state"], **w,
+        )  # fmt: skip
+        self.p_cycle = pn.widgets.IntInput(name="Cycle", value=1, start=1, step=1, css_classes=["kabal-xrd-prop-cycle"], **w)
+        self._filling_state = False
+        self.p_state.param.watch(lambda e: None if self._filling_state else self._state_picked(str(e.new)), "value")
+        self.p_cycle.param.watch(lambda e: None if (self._filling_state or not e.new) else self._cycle_picked(int(e.new)), "value")
         self.p_time = pn.widgets.TextInput(name="Timestamp (YYYY-MM-DDTHH:MM:SS)", **w)
         self.p_geom = pn.widgets.Select(name="Geometry", options=list(GEOMETRIES), **w)
         #: entered by hand (the STOE header field is not verified): needed by the "Counts per second" normalisation
@@ -515,7 +529,7 @@ class XrdScanView:
         self.p_confirm.on_click(lambda _e: self._do_delete())
         self.props_box = pn.Column(
             self.p_tokens, self.p_tokens_btn,
-            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_ref, self.p_time, self.p_geom, self.p_count,
+            pn.Row(self.p_reread_one, self.p_reread_all, margin=0), self.p_reread_info, self.p_reread_list, self.p_reread_apply, self.p_name, self.p_batch, self.p_sample, self.p_composition, self.p_type, self.p_exp, self.p_pot, self.p_state, self.p_cycle, self.p_ref, self.p_time, self.p_geom, self.p_count,
             self.p_rad, pn.Row(self.p_ka1, self.p_ka2, margin=0), self.p_ratio, self.p_wl_src, self.p_notes, self.p_msg,
             pn.Row(self.p_save, self.p_delete, self.p_confirm, margin=0), margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
@@ -874,6 +888,7 @@ class XrdScanView:
         }
         self.p_exp.value = scan.experiment_id or ""
         self.p_pot.value = scan.potential_V
+        self._fill_state_fields(scan)
         self.p_ref.value = scan.reference_electrode or ""
         self.p_time.value = scan.acquired_at or ""
         self.p_geom.value = scan.geometry or "unknown"
@@ -1592,7 +1607,35 @@ class XrdScanView:
             return
         self.scan = self.svc.store.require_scan(self.scan_id)
         self._show_chips(self.scan, self.svc.potential(self.scan).value_V)
+        self._fill_state_fields(self.scan)  # the form follows a chip pick, and the chips follow the form
         self.ctx.library_changed()
+
+    def reload_state(self) -> None:
+        """The scan's state / cycle were changed elsewhere (the Library's "Set state…"): the chips and the form show the stored value."""
+        if self.scan_id is None or self.svc is None:
+            return
+        scan = self.svc.store.get_scan(self.scan_id)
+        if scan is None:
+            return
+        self.scan = scan
+        self._show_chips(scan, self.svc.potential(scan).value_V)
+        self._fill_state_fields(scan)
+
+    def _fill_state_fields(self, scan: XrdScan) -> None:
+        """The form's State and Cycle from the scan; amber while unknown or read from the file name and not confirmed."""
+        from kabal.core.xrd.evolution import state_of
+
+        flags = scan.meta.get("filename_tokens") or {}
+        pend = {k for k in ("state", "cycle") if isinstance(flags.get(k), dict) and not flags[k].get("confirmed", True)}
+        state = state_of(scan.meta)
+        self._filling_state = True
+        try:
+            self.p_state.value = state if state in self.p_state.options.values() else "unknown"
+            self.p_cycle.value = int(scan.cycle or 1)
+        finally:
+            self._filling_state = False
+        self.p_state.stylesheets = [AMBER_FIELD_CSS] if (state == "unknown" or "state" in pend) else []
+        self.p_cycle.stylesheets = [AMBER_FIELD_CSS] if "cycle" in pend else []
 
     def _save_properties(self) -> None:
         if self.scan_id is None or self.svc is None:

@@ -1921,6 +1921,10 @@ class KabalApp:
         try:
             self._on_dataset_selection_changed(self.sidebar.selected_dataset_ids)
             self.experiment_view.refresh()
+            xrd = getattr(self.experiment_view, "_xrd", None)
+            sv = getattr(xrd, "scan_view", None) if xrd is not None else None
+            if sv is not None and hasattr(sv, "reload_state"):  # an open scan's state chips and form show the new state
+                sv.reload_state()
             self.compare_view.refresh()
             self.notify_success(message)
         except Exception:
