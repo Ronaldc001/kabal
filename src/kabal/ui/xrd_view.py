@@ -50,6 +50,7 @@ from kabal.ui.style import (
     TOOLBAR_FIELD_CSS,
     css_tooltip,
 )
+from kabal.ui.xrd_identify import IdentifyControls
 from kabal.ui.xrd_widgets import (
     AXIS_OPTIONS,
     ProcessingControls,
@@ -768,6 +769,8 @@ class XrdScanView:
         for wd in (self.ph_refs, self.ph_mode, self.ph_tol, self.ph_strong):
             wd.param.watch(self._display_changed, "value")
         self.ph_info = pn.pane.HTML("", margin=(4, 6), css_classes=["kabal-xrd-ph-info"])
+        # Part 4 (2026-11-19): Identify peaks on this scan against the ticked references
+        self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-ws-id")
         self.phases_plot = plot_pane(PLOT_HEIGHT - 40, kind="xrd_phases", label="XRD phases")
         self.ph_table = pn.pane.HTML(
             "", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-candidates"]
@@ -784,6 +787,8 @@ class XrdScanView:
             ),
             self.ph_section,
             section_card("Matching", self.ph_data, pn.FlexBox(self.ph_mode, self.ph_tol, self.ph_strong, margin=0, align_items="flex-end"), css="kabal-xrd-sec-match"),
+            section_card("Identify peaks", self.identify.box, css="kabal-xrd-sec-identify", open=True,
+                         note="Symbols on the detected peaks for every ticked reference (CIF phases and measured spectra); known phases take their peaks first."),
             self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
         )  # fmt: skip
 
@@ -1398,6 +1403,17 @@ class XrdScanView:
     def _selected_refs(self) -> list[str]:
         return list(self.ph_refs.value)
 
+    def _identify_changed(self) -> None:
+        if self.scan is not None and self.svc is not None and self.TABS[self.tabs.active or 0] == "Phases":
+            self._render_phases()
+
+    def _estimate_zero_shift(self) -> float | None:
+        if self.scan is None or self.svc is None:
+            return None
+        return xr.estimate_scan_zero_shift(
+            self.svc, self.scan, self._processing_for(self.ph_data.value), self._selected_refs(), self.identify.settings()
+        )
+
     def _render_phases(self) -> None:
         scan = self.scan
         assert scan is not None and self.svc is not None
@@ -1407,11 +1423,15 @@ class XrdScanView:
             self.ph_table.object = ""
             return
         refs = self._selected_refs()
+        names = {v: k for k, v in dict(self.ph_refs.options).items()}
+        self.identify.set_phases({names.get(r, r): r for r in refs})
         out = xr.figure_pattern(
             self.svc, self.scan_id, self._processing_for(self.ph_data.value), self.axis, self.navigator.window, bool(self.log_y.value), True,
             float(self.prominence.value or 2.0) / 100.0, float(self.min_dist.value or 0.2), refs, False, bool(self.grid.value), "auto", self._poisson(),
+            self.identify.settings(),
         )  # fmt: skip
         self.phases_plot.object = out.figure
+        self.identify.show_results(out.identifications, out.phase_styles)
         rows = self._rank_candidates(out.peaks)
         self._matched = {r["Phase"] for r in rows or [] if _is_match(r)} if rows else set()
         self._load_references()
@@ -1493,6 +1513,8 @@ class XrdScanView:
             display.update(show_peaks=True, references=self._selected_refs())
         try:
             extra: dict[str, Any] = {"data": data}
+            if tab == "Phases":
+                extra["identify"] = self.identify.settings()
             ver = self._selected_version()
             if ver is not None and data != "raw":
                 extra["version"] = {"id": ver.version_id, "name": ver.name, "created_at": ver.created_at}

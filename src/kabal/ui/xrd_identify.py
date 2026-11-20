@@ -1,0 +1,233 @@
+"""The "Identify peaks" controls (XRD Part 4, 2026-11-19), shared by Compare (cascade and "vs state of charge") and the XRD workspace's
+Phases tab: the toggle, the matching settings, the ranked list of phases, the table of matches and its CSV export.
+
+The figures draw the symbols (``xrd_render.identify_scan`` / ``identification_marks``); this module only holds the widgets and turns the
+results into HTML and CSV. The settings travel in the PlotSpec as ``analysis.identify`` (:meth:`IdentifyControls.settings`).
+"""
+
+from __future__ import annotations
+
+import html
+import io
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import panel as pn
+
+from kabal.core.xrd.identify import CAVEAT, Identification, match_rows, rows_to_csv
+
+logger = logging.getLogger(__name__)
+
+_SYMBOL_GLYPH = {
+    "circle": "●", "triangle-up": "▲", "square": "■", "diamond": "◆", "star": "★", "pentagon": "⬟", "hexagon": "⬢",
+    "triangle-down": "▼", "cross": "✚", "x": "✖",
+}  # fmt: skip
+
+
+class IdentifyControls:
+    """Widgets of "Identify peaks". ``on_change`` is called when a setting changes (the host redraws); ``on_estimate`` returns the
+    zero shift estimated from the known phases (or None) for the "Estimate" button."""
+
+    def __init__(self, on_change: Callable[[], None], on_estimate: Callable[[], float | None] | None = None, css: str = "kabal-xrd-id") -> None:
+        self._on_change = on_change
+        self._on_estimate = on_estimate
+        self._silent = False
+        w = {"margin": 0, "sizing_mode": "stretch_width"}
+        self.enabled = pn.widgets.Checkbox(name="Identify peaks", value=False, margin=0, css_classes=[f"{css}-toggle"])
+        self.tolerance = pn.widgets.FloatInput(
+            name="Tolerance ± (°2θ, Cu Kα)", value=0.15, start=0.001, end=5.0, step=0.01, css_classes=[f"{css}-tol"],
+            description="Matched in Q (Å⁻¹), so Cu and Mo scans agree: the window is ± this many degrees 2θ for Cu Kα1, converted to Q at each reflection.",
+            **w,
+        )  # fmt: skip
+        self.zero_shift = pn.widgets.FloatInput(
+            name="Zero shift (°2θ)", value=0.0, start=-5.0, end=5.0, step=0.01, css_classes=[f"{css}-zero"],
+            description="Subtracted from the observed 2θ before matching (a sample-height or instrument offset).", **w,
+        )  # fmt: skip
+        self.estimate = pn.widgets.Button(
+            name="Estimate from known phases", button_type="light", margin=(4, 0, 0, 0), css_classes=[f"{css}-estimate"],
+            sizing_mode="stretch_width", description="The median offset of the known phases' matched lines (±0.3°): a hint, check it.",
+        )  # fmt: skip
+        self.k = pn.widgets.IntInput(
+            name="Strongest lines checked (k)", value=5, start=1, end=50, css_classes=[f"{css}-k"],
+            description="Coverage: of the k strongest expected reflections inside the scanned range, how many are found. One or two "
+                        "missing (preferred orientation) cost half.",
+            **w,
+        )  # fmt: skip
+        self.use_intensity = pn.widgets.Checkbox(
+            name="Intensity agreement (low weight)", value=True, margin=0, css_classes=[f"{css}-intensity"],
+        )
+        self.threshold = pn.widgets.FloatInput(
+            name="Show phases with score ≥", value=0.5, start=0.0, end=1.0, step=0.05, css_classes=[f"{css}-threshold"], **w,
+        )  # fmt: skip
+        self.known = pn.widgets.MultiChoice(
+            name="Known present (matched first)", options={}, value=[], css_classes=[f"{css}-known"],
+            description="These phases take their peaks first (e.g. the electrolyte); the others are matched only on the remaining peaks.",
+            **w,
+        )  # fmt: skip
+        self.shown = pn.widgets.MultiChoice(
+            name="Always show", options={}, value=[], css_classes=[f"{css}-shown"], description="Draw these phases whatever their score.", **w,
+        )  # fmt: skip
+        self.scan = pn.widgets.Select(name="Results for", options={}, css_classes=[f"{css}-scan"], visible=False, **w)
+        # ONE pane for the ranked list and the table: two panes that change height together overlapped in the browser (1280 px)
+        self.ranked = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-ranked"])
+        self.table = self.ranked
+        self.download = pn.widgets.FileDownload(
+            callback=self._csv, filename="identified_peaks.csv", label="Export matches (CSV)", button_type="light", margin=(4, 0, 0, 0),
+            sizing_mode="stretch_width", css_classes=[f"{css}-csv"], disabled=True,
+        )  # fmt: skip
+        self.caveat = pn.pane.HTML(
+            f"<div style='font-size:11px;color:#92400e;'>{html.escape(CAVEAT)}</div>", margin=0, sizing_mode="stretch_width"
+        )
+        self.settings_box = pn.Column(
+            self.known, self.tolerance, self.zero_shift, self.estimate, self.k, self.use_intensity, self.threshold, self.shown,
+            self.scan, self.ranked, self.download, self.caveat, margin=(4, 0, 0, 0), sizing_mode="stretch_width", visible=False,
+        )  # fmt: skip
+        self.box = pn.Column(self.enabled, self.settings_box, margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=[css])
+        self._results: dict[str, tuple[str, Identification]] = {}
+        self._styles: dict[str, tuple[str, str]] = {}
+        for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown):
+            wd.param.watch(self._changed, "value")
+        self.scan.param.watch(lambda _e: self._render_results(), "value")
+        self.estimate.on_click(lambda _e: self._estimate())
+
+    # ------------------------------------------------------------------------------------------------------------- settings
+
+    def _changed(self, _event: Any) -> None:
+        self.settings_box.visible = bool(self.enabled.value)
+        if not self._silent:
+            self._on_change()
+
+    def set_phases(self, options: dict[str, str]) -> None:
+        """The checked references (label -> id): the choices of "Known present" and "Always show"; values no longer checked are dropped."""
+        self._silent = True
+        try:
+            for wd in (self.known, self.shown):
+                wd.options = dict(options)
+                wd.value = [v for v in wd.value if v in options.values()]
+        finally:
+            self._silent = False
+
+    def settings(self) -> dict[str, Any]:
+        """``analysis.identify`` of the PlotSpec."""
+        return {
+            "enabled": bool(self.enabled.value), "tolerance_deg": float(self.tolerance.value or 0.15),
+            "zero_shift_deg": float(self.zero_shift.value or 0.0), "k": int(self.k.value or 5), "use_intensity": bool(self.use_intensity.value),
+            "threshold": float(self.threshold.value if self.threshold.value is not None else 0.5), "known": list(self.known.value),
+            "shown": list(self.shown.value),
+        }  # fmt: skip
+
+    def apply(self, d: dict[str, Any] | None) -> None:
+        """Show the settings of a panel being edited (no redraw)."""
+        d = d or {}
+        self._silent = True
+        try:
+            self.enabled.value = bool(d.get("enabled"))
+            self.tolerance.value = float(d.get("tolerance_deg") or 0.15)
+            self.zero_shift.value = float(d.get("zero_shift_deg") or 0.0)
+            self.k.value = int(d.get("k") or 5)
+            self.use_intensity.value = bool(d.get("use_intensity", True))
+            self.threshold.value = float(d.get("threshold", 0.5))
+            self.known.value = [v for v in d.get("known") or [] if v in self.known.options.values()] if isinstance(self.known.options, dict) else []
+            self.shown.value = [v for v in d.get("shown") or [] if v in self.shown.options.values()] if isinstance(self.shown.options, dict) else []
+        finally:
+            self._silent = False
+        self.settings_box.visible = bool(self.enabled.value)
+
+    def _estimate(self) -> None:
+        if self._on_estimate is None:
+            return
+        try:
+            value = self._on_estimate()
+        except Exception:  # never break the controls; logged and said
+            logger.exception("Could not estimate the zero shift")
+            value = None
+        if value is None:
+            self.ranked.object = ("<div style='font-size:12px;color:#9a3412;'>No zero shift could be estimated: mark a phase as known present "
+                                  "whose lines are in the pattern.</div>")  # fmt: skip
+            return
+        self.zero_shift.value = round(float(value), 3)  # redraws through the watcher
+
+    # -------------------------------------------------------------------------------------------------------------- results
+
+    def show_results(self, results: dict[str, tuple[str, Identification]], styles: dict[str, tuple[str, str]]) -> None:
+        """The identifications of the scans drawn (``FigureOut.identifications``): the ranked list and the table of the chosen scan."""
+        self._results, self._styles = dict(results), dict(styles)
+        opts = {name: sid for sid, (name, _i) in results.items()}
+        self._silent = True
+        try:
+            keep = self.scan.value if self.scan.value in opts.values() else (next(iter(opts.values())) if opts else None)
+            self.scan.options = opts
+            self.scan.value = keep
+            self.scan.visible = len(opts) > 1
+        finally:
+            self._silent = False
+        self._render_results()
+
+    def _render_results(self) -> None:
+        sid = self.scan.value
+        if not self.enabled.value or sid not in self._results:
+            self.ranked.object = ""
+            self.download.disabled = True
+            return
+        _name, ident = self._results[sid]
+        self.ranked.object = f"<div class='kabal-xrd-id-results'>{ranked_html(ident, self._styles)}{table_html(ident)}</div>"
+        self.download.disabled = False
+
+    def _csv(self) -> io.StringIO:
+        """Every identified scan's matches in one CSV (a ``scan`` column first)."""
+        parts: list[str] = []
+        for sid, (name, ident) in self._results.items():
+            text = rows_to_csv(match_rows(ident), [f"scan: {name} ({sid})", f"wavelength: {ident.wavelength:.6g} Å", settings_line(ident)])
+            parts.append(text)
+        return io.StringIO("\n".join(parts) if parts else "# nothing identified\n")
+
+
+def settings_line(ident: Identification) -> str:
+    s = ident.settings
+    return (f"tolerance ±{s.tolerance_deg:g}° 2θ (Cu Kα1, matched in Q), zero shift {s.zero_shift_deg:+g}°, k = {s.k_strongest}, "
+            f"intensity term {'on' if s.use_intensity else 'off'}, threshold {s.threshold:g}")  # fmt: skip
+
+
+def ranked_html(ident: Identification, styles: dict[str, tuple[str, str]]) -> str:
+    """The phases ranked (known first), with their symbol, score and what the score is made of; shown phases in bold."""
+    rows = []
+    for s in ident.phases:
+        color, symbol = styles.get(s.key, ("#111827", "circle"))
+        glyph = _SYMBOL_GLYPH.get(symbol, "●")
+        tag = " <span style='color:#475569;'>(known)</span>" if s.known else ""
+        weight = "600" if s.shown else "400"
+        rows.append(  # the reasons on a line of their own: the side panel is narrow (1280 px)
+            f"<tr class='kabal-xrd-id-phase' style='font-weight:{weight};'><td style='color:{color};padding:2px 4px;'>{glyph}</td>"
+            f"<td style='padding:2px 4px;'>{html.escape(s.name)}{tag}</td><td style='padding:2px 4px;text-align:right;'>{s.score:.2f}</td></tr>"
+            f"<tr class='kabal-xrd-id-why'><td></td><td colspan='2' style='padding:0 4px 4px 4px;color:#475569;font-size:11px;'>"
+            f"{html.escape(s.summary())}</td></tr>"
+        )
+    unmatched = len(ident.unmatched)
+    foot = f"<div style='font-size:11px;color:#475569;'>{len(ident.peaks)} peaks; {unmatched} unexplained (“?”). Bold = drawn.</div>"
+    return ("<table class='kabal-xrd-id-ranked' style='border-collapse:collapse;font-size:12px;width:100%;'><thead><tr>"
+            "<th></th><th style='text-align:left;'>Phase</th><th style='text-align:right;'>Score</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table>" + foot)  # fmt: skip
+
+
+def table_html(ident: Identification, max_rows: int = 60) -> str:
+    """The table of matches: 2θ obs, 2θ ref, Δ, hkl, phase, score (ambiguous rows in italics)."""
+    rows = match_rows(ident)
+    body = []
+    for r in rows[:max_rows]:
+        def cell(v: Any, fmt: str = "") -> str:
+            return "" if v is None else (format(v, fmt) if fmt else html.escape(str(v)))
+
+        style = "font-style:italic;color:#475569;" if r["ambiguous"] else ""
+        body.append(
+            f"<tr style='{style}'><td>{cell(r['two_theta_obs'], '.3f')}</td><td>{cell(r['two_theta_ref'], '.3f')}</td>"
+            f"<td>{cell(r['delta'], '+.3f')}</td><td>{cell(r['hkl'])}</td><td>{cell(r['phase'])}</td><td>{cell(r['score'], '.2f')}</td></tr>"
+        )
+    more = f"<div style='font-size:11px;color:#475569;'>… {len(rows) - max_rows} more rows in the CSV.</div>" if len(rows) > max_rows else ""
+    head = "".join(f"<th style='text-align:left;padding:2px 4px;border-bottom:1px solid #cbd5e1;'>{h}</th>"
+                   for h in ("2θ obs", "2θ ref", "Δ", "hkl", "phase", "score"))  # fmt: skip
+    return (f"<table class='kabal-xrd-id-table' style='border-collapse:collapse;font-size:11.5px;width:100%;margin-top:6px;'>"
+            f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>{more}")  # fmt: skip
+
+
+__all__ = ["IdentifyControls", "ranked_html", "settings_line", "table_html"]

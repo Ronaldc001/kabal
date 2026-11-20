@@ -44,6 +44,63 @@ class Trace:
     color: str | None = None
     #: the colour of the label beside the trace when it is not the trace's colour (amber: a reaction-path label without a state)
     label_color: str | None = None
+    #: "Identify peaks" symbols on this pattern (2026-11-19)
+    marks: list[PeakMark] = field(default_factory=list)
+
+
+@dataclass
+class PeakMark:
+    """An identified peak: one symbol per phase on it, stacked (hollow = ambiguous); no phase = "?"."""
+
+    two_theta: float
+    phases: list[tuple[str, str, str, bool]]  # (phase name, colour, symbol, hollow)
+    hover: str
+
+
+def draw_peak_marks(
+    fig: go.Figure, tr: Trace, axis: str, window: Any, to_plot: Any, gap: float, row: int | None = None, col: int | None = None,
+    legend: bool = False,
+) -> None:  # fmt: skip
+    """Draw ``tr.marks`` above their peaks: ``to_plot(y)`` maps the trace's intensity to the plotted y (offset / scale of the figure);
+    the symbols of one peak are stacked ``gap`` apart. One Plotly trace per phase (and one for the "?" marks)."""
+    if not tr.marks:
+        return
+    tt = np.asarray(tr.two_theta, dtype=float)
+    yy = np.asarray(tr.y, dtype=float)
+    by_phase: dict[tuple[str, str, str], dict[str, list[Any]]] = {}
+    unknown: dict[str, list[Any]] = {"x": [], "y": [], "hover": []}
+    for mk in tr.marks:
+        if window is not None and not (min(window) <= mk.two_theta <= max(window)):
+            continue
+        lo, hi = mk.two_theta - 0.08, mk.two_theta + 0.08
+        sel = (tt >= lo) & (tt <= hi)
+        top = float(np.max(yy[sel])) if sel.any() else float(np.interp(mk.two_theta, tt, yy))
+        base = float(to_plot(top))
+        x = float(_x(np.array([mk.two_theta]), axis, tr.wavelength)[0])
+        if not mk.phases:
+            unknown["x"].append(x)
+            unknown["y"].append(base + gap)
+            unknown["hover"].append(mk.hover)
+            continue
+        for j, (name, color, symbol, hollow) in enumerate(mk.phases):
+            slot = by_phase.setdefault((name, color, symbol), {"x": [], "y": [], "sym": [], "hover": []})
+            slot["x"].append(x)
+            slot["y"].append(base + gap * (j + 1))
+            slot["sym"].append(f"{symbol}-open" if hollow else symbol)
+            slot["hover"].append(mk.hover)
+    kw = {"row": row, "col": col} if row is not None else {}
+    for (name, color, symbol), s in by_phase.items():
+        fig.add_trace(go.Scatter(
+            x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=legend, legendgroup=f"identify-{name}",
+            marker={"symbol": s["sym"], "size": 9, "color": color, "line": {"color": color, "width": 1.6}},
+            hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(name) + "</extra>", meta={"kabal_identify": name},
+        ), **kw)  # fmt: skip
+    if unknown["x"]:
+        fig.add_trace(go.Scatter(
+            x=unknown["x"], y=unknown["y"], mode="text", text=["?"] * len(unknown["x"]), name="unidentified", showlegend=legend,
+            textfont={"size": 13, "color": "#6b7280"}, hovertext=unknown["hover"], hovertemplate="%{hovertext}<extra>no phase</extra>",
+            meta={"kabal_identify": "?"},
+        ), **kw)  # fmt: skip
 
 
 def message_figure(text: str) -> go.Figure:
@@ -175,6 +232,11 @@ def build_pattern_figure(
         )  # fmt: skip
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
         y_all.append(y[vis])
+    if any(tr.marks for tr in traces):  # "Identify peaks" (2026-11-19): symbols above the peaks, listed in the legend per phase
+        span = max((float(np.ptp(v)) for v in y_all if v.size), default=1.0) or 1.0
+        for tr in traces:
+            # above the peak's 2θ label ("28.400", drawn just over the apex when peaks are marked), not on it
+            draw_peak_marks(fig, tr, axis, window, lambda val: val, (0.1 if peaks else 0.05) * span, row=1, col=1, legend=True)
     if peaks and traces:
         px = _x(np.array([p[0] for p in peaks]), axis, traces[0].wavelength)
         py = np.array([p[1] for p in peaks])
@@ -239,6 +301,9 @@ def build_pattern_figure(
         fig.update_yaxes(range=[0, lanes * lane_h], showticklabels=False, ticks="", title_text="ref.", row=2, col=1)
     apply_plotly_publication_theme(fig, show_grid)
     yr = _y_range(y_all, log_y)
+    if yr is not None and not log_y and any(tr.marks for tr in traces):  # room for the stacked identification symbols
+        stacked = max((len(mk.phases) or 1 for tr in traces for mk in tr.marks), default=1)
+        yr = [yr[0], yr[1] + (yr[1] - yr[0]) * (0.1 if peaks else 0.05) * (stacked + 0.6)]
     fig.update_yaxes(title_text=_y_title(normalised), type="log" if log_y else "linear", row=1, col=1)
     if yr is not None:
         fig.update_yaxes(range=yr, row=1, col=1)
@@ -398,7 +463,8 @@ def build_cascade_figure(
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
         v = y[vis] if vis.any() else y
         base_levels.append(float(np.percentile(v, 5)) + shift)
-        tops.append(float(v.max()) + shift)
+        tops.append(float(v.max()) + shift + (0.3 * step if tr.marks else 0.0))
+        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift: val + s, 0.08 * step)
         fig.add_annotation(
             xref="paper", yref="y", x=1.005, y=float(np.percentile(v, 5)) + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
             xanchor="left", yanchor="middle", font={"size": 11, "color": tr.label_color or color}, name="kabal-cascade-label",
@@ -1041,6 +1107,7 @@ def build_soc_figure(
         )  # fmt: skip
         fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=e + 0.2 * h, text=f"{i + 1} · {_short(tr.label, 20)} · {e:.2f} V",
                            showarrow=False, xanchor="left", yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        draw_peak_marks(fig, tr, axis, window, lambda val, e=e, f=floor_level: e + (val - f) * scale, 0.1 * h, row=1, col=pcol)
         if profile is not None:
             q, v, inside = marker_on_profile(profile, e)
             mx.append(q)
@@ -1151,6 +1218,7 @@ def build_soc_ordered_figure(
         fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
                            showarrow=False, xanchor="left", yanchor="middle",
                            font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
+        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + (val - f) * scale, 0.09, row=1, col=pcol)
     floor = -0.3
     yref = "y2" if has_profile else "y"
     for k, (st, color) in enumerate(sticks or []):

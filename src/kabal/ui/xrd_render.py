@@ -58,6 +58,133 @@ class FigureOut:
     fits: list[pk.PeakFit] = field(default_factory=list)
     #: (found, kept after the Poisson test) when peaks were detected, else ``None``
     peak_counts: tuple[int, int] | None = None
+    #: "Identify peaks" (2026-11-19): {scan id: (scan name, Identification)} of the scans drawn, and each phase's (colour, symbol)
+    identifications: dict[str, tuple[str, Any]] = field(default_factory=dict)
+    phase_styles: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------------------------- Identify peaks (Part 4)
+
+
+def identify_settings(d: dict[str, Any] | None) -> Any:
+    """``IdentifySettings`` from the PlotSpec / controls dictionary (``analysis.identify``)."""
+    from kabal.core.xrd.identify import IdentifySettings
+
+    d = d or {}
+    return IdentifySettings(
+        tolerance_deg=float(d.get("tolerance_deg") or 0.15), zero_shift_deg=float(d.get("zero_shift_deg") or 0.0),
+        k_strongest=int(d.get("k") or 5), use_intensity=bool(d.get("use_intensity", True)), threshold=float(d.get("threshold", 0.5)),
+        shown=tuple(d.get("shown") or ()),
+    )  # fmt: skip
+
+
+def phase_styles(refs: list[str]) -> dict[str, tuple[str, str]]:
+    """``{reference id: (colour, symbol)}``: the colour of its reference bars and one symbol per position in the checked list."""
+    from kabal.core.xrd.identify import PHASE_SYMBOLS
+
+    return {
+        rid: (xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)], PHASE_SYMBOLS[i % len(PHASE_SYMBOLS)]) for i, rid in enumerate(refs)
+    }
+
+
+def identify_scan(
+    svc: XrdService, scan: XrdScan, prm: ProcessingParams, refs: list[str], settings: dict[str, Any] | None,
+    processing: ProcSel | None = None,
+) -> tuple[Any | None, list[str]]:  # fmt: skip
+    """Identify the peaks of one scan's processed pattern (the data version drawn) against the checked references (CIF phases and
+    measured spectra; a scan is never its own reference). Peaks: the Peaks-tab defaults (prominence 2 %, 0.2°, counting test k = 3).
+    Returns ``(Identification or None, notes)``."""
+    from kabal.core.xrd.identify import ObservedPeak, PhaseInput, identify
+
+    notes: list[str] = []
+    if not scan.has_wavelength:
+        return None, [f"{scan.name}: identifying peaks needs the X-ray wavelength."]
+    res = svc.pattern(scan.scan_id, prm)
+    detected = detect_scan_peaks(res, DEFAULT_PEAK_PROMINENCE, DEFAULT_PEAK_MIN_DISTANCE, pk.POISSON_K)
+    peaks = [ObservedPeak(d.two_theta, float(res.final[d.index])) for d in detected.kept]
+    known = set((settings or {}).get("known") or [])
+    lo, hi = float(res.two_theta[0]), float(res.two_theta[-1])
+    phases = []
+    for rid in refs:
+        if rid == f"scan:{scan.scan_id}" or not svc.reference_exists(rid):
+            continue
+        try:
+            st = svc.stick(rid, scan.wavelength, (max(lo - 2.0, 0.5), min(hi + 2.0, 179.0)), ref_params(svc, rid, processing))
+        except Exception as exc:  # noqa: BLE001 - one broken library entry must not stop the others
+            notes.append(f"Reference {rid} could not be used to identify peaks: {exc}")
+            continue
+        phases.append(PhaseInput(rid, st.name, st.two_theta, st.d, st.intensity, list(st.hkl), rid in known))
+    if not phases:
+        return None, [f"{scan.name}: tick at least one reference phase to identify its peaks."]
+    try:
+        ident = identify(peaks, phases, float(scan.wavelength.ka1), (lo, hi), identify_settings(settings))  # type: ignore[union-attr,arg-type]
+    except ValueError as exc:
+        return None, [f"{scan.name}: {exc}"]
+    return ident, notes + ident.notes
+
+
+def estimate_scan_zero_shift(
+    svc: XrdService, scan: XrdScan, prm: ProcessingParams, refs: list[str], settings: dict[str, Any] | None
+) -> float | None:
+    """"Estimate from known phases": the median offset of the known phases' lines in this scan (±0.3°), or None."""
+    from kabal.core.xrd.identify import estimate_zero_shift
+
+    ident, _notes = identify_scan(svc, scan, prm, refs, {**(settings or {}), "zero_shift_deg": 0.0})
+    if ident is None:
+        return None
+    known = set((settings or {}).get("known") or [])
+    if not known:
+        return None
+    from kabal.core.xrd.identify import PhaseInput
+
+    phases = []
+    lo, hi = float(scan.two_theta_min or 0.5), float(scan.two_theta_max or 179.0)
+    for rid in refs:
+        if rid in known and rid != f"scan:{scan.scan_id}" and svc.reference_exists(rid):  # never the scan itself
+            st = svc.stick(rid, scan.wavelength, (max(lo - 2.0, 0.5), min(hi + 2.0, 179.0)))
+            phases.append(PhaseInput(rid, st.name, st.two_theta, st.d, st.intensity, list(st.hkl), True))
+    return estimate_zero_shift(ident.peaks, phases, float(scan.wavelength.ka1))  # type: ignore[union-attr,arg-type]
+
+
+def identification_marks(ident: Any, styles: dict[str, tuple[str, str]]) -> list[xp.PeakMark]:
+    """The symbols of an identification: each shown phase on its peaks (hollow when ambiguous), "?" on the unmatched peaks."""
+    names = {s.key: s.name for s in ident.phases}
+    scores = {s.key: s.score for s in ident.phases}
+    out = []
+    for lab in ident.labels:
+        hover = f"2θ {lab.two_theta:.3f}°"
+        if lab.candidates:
+            hover += "<br>candidates: " + ", ".join(html.escape(c) for c in lab.candidates)
+        if lab.ambiguous:
+            hover += "<br>ambiguous (shared by several phases)"
+        if not lab.phases:
+            hover += "<br>no shown phase explains this peak"
+        phases = [(names[k], styles.get(k, ("#111827", "circle"))[0], styles.get(k, ("#111827", "circle"))[1], lab.ambiguous) for k in lab.phases]
+        if phases:
+            hover += "<br>" + ", ".join(f"{html.escape(names[k])} (score {scores[k]:.2f})" for k in lab.phases)
+        out.append(xp.PeakMark(lab.two_theta, phases, hover))
+    return out
+
+
+def _identify_traces(
+    svc: XrdService, traces: list[xp.Trace], kept: list[XrdScan], processing: ProcSel, refs: list[str], settings: dict[str, Any] | None,
+    notes: list[str],
+) -> tuple[dict[str, tuple[str, Any]], dict[str, tuple[str, str]]]:  # fmt: skip
+    """Identify every drawn scan and put its symbols on its trace; returns ``(identifications, phase styles)``."""
+    styles = phase_styles(refs)
+    out: dict[str, tuple[str, Any]] = {}
+    if not settings or not settings.get("enabled"):
+        return out, styles
+    if not refs:
+        notes.append("Identify peaks: tick reference phases (CIF or measured) first.")
+        return out, styles
+    for tr, scan in zip(traces, kept, strict=True):
+        ident, n = identify_scan(svc, scan, pick(processing, scan.scan_id), refs, settings, processing)
+        notes.extend(n)
+        if ident is not None:
+            tr.marks = identification_marks(ident, styles)
+            out[scan.scan_id] = (scan.name, ident)
+    return out, styles  # the caveat ("a hint, not proof") is shown under the results and in the CSV
 
 
 def detect_scan_peaks(
@@ -291,17 +418,18 @@ def figure_pattern(
     show_grid: bool = False,
     legend_position: str = "auto",
     poisson_k: float | None = pk.POISSON_K,
+    identify: dict[str, Any] | None = None,
 ) -> FigureOut:
     return _guard(
         _figure_pattern, svc, scan_id, processing, axis, window, log_y, show_peaks, peak_prominence, peak_min_distance,
-        references or [], show_raw, show_grid, legend_position, poisson_k,
+        references or [], show_raw, show_grid, legend_position, poisson_k, identify,
     )  # fmt: skip
 
 
 def _figure_pattern(
     svc: XrdService, scan_id: str, processing: ProcessingParams, axis: str, window: list[float] | None, log_y: bool, show_peaks: bool,
     prominence: float, min_distance: float, references: list[str], show_raw: bool, show_grid: bool, legend_position: str,
-    poisson_k: float | None = pk.POISSON_K,
+    poisson_k: float | None = pk.POISSON_K, identify: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     scan = svc.store.require_scan(scan_id)
     msg = _need_wavelength(axis, [scan])
@@ -334,11 +462,12 @@ def _figure_pattern(
                     )
                 except Exception as exc:  # noqa: BLE001 - a broken library entry must not hide the pattern
                     notes.append(f"Reference {rid} could not be drawn: {exc}")
+    idents, styles = _identify_traces(svc, traces[:1], [scan], processing, references, identify, notes)
     fig = xp.build_pattern_figure(
         traces, axis, window, log_y, show_grid, [(f.two_theta, f.height) for f in found] or None, None, sticks or None,
         legend_position, _is_normalised(processing),
     )  # fmt: skip
-    return FigureOut(cps_axis_titles(fig, processing), notes, axis, found, peak_counts=counts)
+    return FigureOut(cps_axis_titles(fig, processing), notes, axis, found, peak_counts=counts, identifications=idents, phase_styles=styles)
 
 
 # -------------------------------------------------------------------------------------------------------------- baseline
@@ -591,7 +720,7 @@ def _label_traces(traces: list[xp.Trace], kept: list[XrdScan], seq: OrderedScans
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
-    order: str = "potential",
+    order: str = "potential", identify: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     """Cascade, first scan at the bottom, in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``; the reaction path and
     the acquisition order put their label in front of each scan's name, amber when the scan's state / time is missing)."""
@@ -603,6 +732,7 @@ def figure_cascade(
         if not traces:
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         _label_traces(traces, kept, seq)
+        idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
         if use_axis != axis:
             notes.append(_axis_note(use_axis, bool(references)))
         sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
@@ -617,7 +747,8 @@ def figure_cascade(
             sticks=sticks or None,
             bands=bands or None,
         )
-        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
+        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
+                         identifications=idents, phase_styles=styles)  # fmt: skip
 
     return _guard(_do)
 
@@ -656,7 +787,7 @@ def profile_curve(
 def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
-    order: str = "potential",
+    order: str = "potential", identify: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
@@ -667,10 +798,12 @@ def figure_soc(
     order with its labels as ticks (:func:`xp.build_soc_ordered_figure`), the profile on its own voltage axis.
     """
     if order in ("path", "acquisition"):
-        return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order))
+        return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
+                                           identify))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
+        idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
         items: list[tuple[xp.Trace, float]] = []
         flagged = 0
         infos = [svc.potential(scan) for scan in kept]
@@ -725,20 +858,22 @@ def figure_soc(
         fig = xp.build_soc_figure(
             items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label
         )
-        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
+        return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
+                         identifications=idents, phase_styles=styles)  # fmt: skip
 
     return _guard(_do)
 
 
 def _soc_ordered(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
-    references: list[str] | None, show_grid: bool, measured_mode: str, order: str,
+    references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     seq = ordered_scans(svc, scan_ids, order)
     traces, use_axis, notes, kept = _compare_traces(svc, seq.ids, processing, axis)
     notes = [*seq.notes, *notes]
     if not traces:
         return FigureOut(xp.message_figure("Choose at least one scan."), notes)
+    idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
     if use_axis != axis:
         notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
     pot_values, pot_label = scaled_potentials([svc.potential(s) for s in kept], notes)
@@ -756,7 +891,8 @@ def _soc_ordered(
     sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
     bands = reference_bands(svc, references or [], notes, measured_mode, processing)
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title)
-    return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
+    return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
+                     identifications=idents, phase_styles=styles)  # fmt: skip
 
 
 def _same_sample(a: XrdScan, b: XrdScan) -> bool:
@@ -1794,7 +1930,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             out = figure_pattern(
                 svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
                 [r for r in d["references"] if svc.reference_exists(r)], d["show_raw"], d["show_grid"], d["legend_position"],
-                d.get("peak_poisson_k"),
+                d.get("peak_poisson_k"), spec.analysis.get("identify"),
             )  # fmt: skip
         missing_refs = [r for r in d["references"] if not svc.reference_exists(r)]
         if missing_refs:
@@ -1816,6 +1952,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d.get("references") or [],
             d.get("measured_mode", "sticks"),
             order=d.get("order") or "potential",
+            identify=spec.analysis.get("identify"),
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -1829,6 +1966,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d["show_grid"],
             d.get("measured_mode", "sticks"),
             order=d.get("order") or "potential",
+            identify=spec.analysis.get("identify"),
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),

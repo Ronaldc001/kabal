@@ -276,6 +276,18 @@ XRD_HEATMAP_FIELDS: dict[str, Field] = {
     "colour_mode": _f("enum", "single", choices=("single", "two_scale")),
     "split_pct": _f("float", 20.0, lo=0.1, hi=99.9),
 }
+#: "Identify peaks" (2026-11-19, core.xrd.identify): on / off, the tolerance (degrees 2θ for Cu Kα1, matched in Q), the zero shift, the k
+#: strongest lines checked, the intensity term, the score threshold for symbols, the phases known present (matched first) and those always shown.
+XRD_IDENTIFY_FIELDS: dict[str, Field] = {
+    "enabled": _f("bool", False),
+    "tolerance_deg": _f("float", 0.15, lo=0.001, hi=5.0),
+    "zero_shift_deg": _f("float", 0.0, lo=-5.0, hi=5.0),
+    "k": _f("int", 5, lo=1, hi=50),
+    "use_intensity": _f("bool", True),
+    "threshold": _f("float", 0.5, lo=0.0, hi=1.0),
+    "known": _f("strlist", []),
+    "shown": _f("strlist", []),
+}
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.
 XRD_DIFF_FIELDS: dict[str, Field] = {
@@ -396,12 +408,13 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
         **_XRD_PROC,
         "data": _f("enum", "processed", choices=XRD_DATA),
         "version": _f("group", fields=XRD_VERSION_FIELDS),
+        "identify": _f("group", fields=XRD_IDENTIFY_FIELDS),
     },
     "xrd_compare": {**_XRD_PROC, **_XRD_SCANS},
-    "xrd_cascade": {**_XRD_PROC, **_XRD_SCANS},
+    "xrd_cascade": {**_XRD_PROC, **_XRD_SCANS, "identify": _f("group", fields=XRD_IDENTIFY_FIELDS)},
     "xrd_operando": {**_XRD_PROC, **_XRD_SCANS},
     "xrd_peak_track": {**_XRD_PROC, **_XRD_SCANS, "tracking": _f("group", fields=XRD_TRACKING_FIELDS)},
-    "xrd_soc": {**_XRD_PROC, **_XRD_SCANS, "profile": _f("group", fields=XRD_PROFILE_FIELDS)},
+    "xrd_soc": {**_XRD_PROC, **_XRD_SCANS, "profile": _f("group", fields=XRD_PROFILE_FIELDS), "identify": _f("group", fields=XRD_IDENTIFY_FIELDS)},
     "xrd_heatmap": {**_XRD_PROC, **_XRD_SCANS, "heatmap": _f("group", fields=XRD_HEATMAP_FIELDS)},
     # 2026-11-17: named 2θ windows ("name: from–to" per line), the reference-peak window and whether areas are relative to it
     "xrd_window_track": {

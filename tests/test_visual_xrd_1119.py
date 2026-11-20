@@ -136,6 +136,83 @@ def test_visual_scan_order_selector(page: Page, ux_server: str) -> None:
     (ARTIFACTS / "xrd1119_values_part3.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def test_visual_identify_peaks_in_the_cascade(page: Page, ux_server: str, tmp_path) -> None:
+    """Part 4: two peak lists (Si-like lines of the test scans, and an unrelated phase) uploaded, ticked, "Identify peaks" on: symbols on
+    the cascade, the ranked list and the table, read from the DOM / figure."""
+    lines: list[str] = []
+    _to_compare_xrd(page, ux_server, "Cascade")
+    files = []
+    for name, body in (("Si_1119id.csv", "d,I\n3.1356,100\n1.9201,55\n1.6375,30\n"), ("Other_1119id.csv", "d,I\n4.05,100\n2.61,60\n1.71,40\n")):
+        p = tmp_path / name
+        p.write_text(body, encoding="ascii")
+        files.append(str(p))
+    page.locator(".kabal-xrd-cmp-ref-file input[type=file]").first.set_input_files(files)
+    page.wait_for_timeout(1500)
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-cmp-ref-add button").first.click()
+    visual_wait.idle(page)
+    for name in ("Si_1119id", "Other_1119id"):
+        page.get_by_text(name, exact=False).locator("visible=true").first.click()
+        visual_wait.idle(page)
+    toggle = page.locator(".kabal-xrd-id-toggle input").first
+    toggle.scroll_into_view_if_needed()
+    toggle.check()
+    visual_wait.idle(page)
+    page.wait_for_timeout(600)
+    got = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(
+        "gd => gd.data.filter(t => t.meta && t.meta.kabal_identify).map(t => [t.meta.kabal_identify, (t.x || []).length])"
+    )
+    lines.append(f"identify traces (phase, symbols): {json.dumps(got)}")
+    names = [g[0] for g in got]
+    assert any(n.startswith("Si_1119id") for n in names) and not any(n.startswith("Other_1119id") for n in names), got
+    ranked = page.locator(".kabal-xrd-id-ranked").first
+    ranked.wait_for(state="attached", timeout=5000)
+    lines.append("ranked: " + " | ".join(r.inner_text().replace("\n", " ") for r in page.locator(".kabal-xrd-id-phase").all()))
+    page.locator(".kabal-xrd-cmp-sec-refs").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_controls.png"))
+    page.locator(".kabal-xrd-id-ranked").first.scroll_into_view_if_needed()
+    page.locator(".kabal-xrd-id").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_results.png"))
+    page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_cascade.png"))
+    page.screenshot(path=str(ARTIFACTS / "xrd1119_identify_page_1280.png"), full_page=True)
+    (ARTIFACTS / "xrd1119_values_part4.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_visual_identify_peaks_in_the_workspace_phases_tab(page: Page, ux_server: str, tmp_path) -> None:
+    """Part 4 in the Experiment view: the XRD workspace's Phases tab, a Si-like peak list ticked, "Identify peaks" on."""
+    from tests.test_visual_xrd_ux import _open_row, _wait_count
+
+    lines: list[str] = []
+    _open_app(page, ux_server, (1280, 900))
+    ARTIFACTS.mkdir(exist_ok=True)
+    _open_row(page, "BBB1")
+    _wait_count(page, ".kabal-xrd-card .js-plotly-plot", 1)
+    page.locator(".kabal-xrd-expand button").first.click()
+    page.wait_for_selector(".kabal-xrd-workspace", timeout=10000)
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-tabs").get_by_text("Phases", exact=True).first.click()
+    visual_wait.idle(page, start_timeout_ms=500)
+    p = tmp_path / "SiWs_1119.csv"
+    p.write_text("d,I\n3.1356,100\n1.9201,55\n1.6375,30\n", encoding="ascii")
+    page.locator(".kabal-xrd-ref-file input[type=file]").first.set_input_files([str(p)])
+    page.wait_for_timeout(1500)
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-ref-add button").first.click()
+    visual_wait.idle(page)
+    page.locator(".kabal-xrd-sec-refs").get_by_text("SiWs_1119", exact=False).locator("visible=true").first.click()
+    visual_wait.idle(page)
+    toggle = page.locator(".kabal-xrd-ws-id-toggle input").first
+    toggle.scroll_into_view_if_needed()
+    toggle.check()
+    visual_wait.idle(page)
+    page.wait_for_timeout(600)
+    plot = page.locator(".kabal-xrd-workspace .js-plotly-plot:visible").first
+    got = plot.evaluate("gd => gd.data.filter(t => t.meta && t.meta.kabal_identify).map(t => [t.meta.kabal_identify, t.showlegend])")
+    lines.append(f"workspace identify traces (phase, in legend): {json.dumps(got)}")
+    assert any(g[0] == "SiWs_1119" for g in got), got
+    page.locator(".kabal-xrd-sec-identify").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_workspace_controls.png"))
+    plot.screenshot(path=str(ARTIFACTS / "xrd1119_identify_workspace_plot.png"))
+    (ARTIFACTS / "xrd1119_values_part4_workspace.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def test_visual_several_reference_files_at_once(page: Page, ux_server: str, tmp_path) -> None:
     """Part 2: the Compare upload takes several files in one pick; each is added to the library under its file name."""
     lines: list[str] = []

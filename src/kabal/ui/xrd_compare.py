@@ -33,6 +33,7 @@ from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.search_combo import SearchCombo
+from kabal.ui.xrd_identify import IdentifyControls
 from kabal.ui.xrd_reference_peak import NORM_TIP
 from kabal.ui.xrd_widgets import (
     AXIS_OPTIONS,
@@ -96,6 +97,8 @@ TRACK_X = {"Potential (V)": "potential", "Reaction path": "path", "Time (h)": "t
 OPERANDO_Y = {"Time (h)": "time", "Scan index": "index"}
 DATA_CHOICES = {"Processed": "processed", "Raw": "raw"}
 SOC_TITLE = "Ex-situ XRD at selected states of charge"
+#: the plot kinds with "Identify peaks" (Part 4, 2026-11-19)
+IDENTIFY_KINDS = ("xrd_cascade", "xrd_soc")
 
 _NUMERIC = (pn.widgets.FloatInput, pn.widgets.IntInput, pn.widgets.TextAreaInput, pn.widgets.FloatSlider)  # debounced (a slider drag too)
 
@@ -189,6 +192,8 @@ class XrdCompare:
             sizing_mode="stretch_width",
         )
         self.ref_add.on_click(lambda _e: self._add_reference())
+        # Part 4 (2026-11-19): Identify peaks against every checked reference (cascade and vs state of charge)
+        self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-id")
         self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-cmp-ref-msg"], sizing_mode="stretch_width")
         # a measured reference: any scan of the project (a pristine reagent, a precursor, an earlier cycle), drawn like a CIF phase
         self.measured: list[str] = []  # scan ids, in the order they were chosen
@@ -402,9 +407,11 @@ class XrdCompare:
         self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, self.ranges.box, css="kabal-xrd-cmp-sec-axis",
                                       note="The window applies to all patterns at once.")  # fmt: skip
         self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, css="kabal-xrd-cmp-sec-display")
+        self.identify.box.visible = False
         self._sec_refs = section_card(
             "Reference phases",
             self.ref_picker.box,
+            self.identify.box,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Add a CIF or peak list to the library</div>", margin=0),
             self.ref_file, self.ref_name, self.ref_add, self.ref_msg,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569; margin-top:4px;'>Measured reference</div>", margin=0),
@@ -522,6 +529,7 @@ class XrdCompare:
         self.navigator.row.visible = not series_only
         self._sec_evol.visible = k == "xrd_phase_evol"
         self._sec_refs.visible = k in ("xrd_compare", "xrd_cascade", "xrd_soc", "xrd_phase_evol")
+        self.identify.box.visible = k in IDENTIFY_KINDS  # Part 4: cascade and vs state of charge
         label = LABEL_OF_KIND.get(k, "")
         short = next((s for s, full in VIEW_LABELS.items() if full == label), None)
         if short is not None and short in list(self.view.options):
@@ -584,6 +592,33 @@ class XrdCompare:
             self.sync_scans()
 
     # ----------------------------------------------------------------------------------------------- references
+
+    def _sync_identify_phases(self) -> None:
+        """The checked references (library phases and measured scans) are the choices of Identify peaks' "Known present" / "Always show"."""
+        names = {v: k for k, v in dict(self.refs.options).items()}
+        svc = self.svc
+        opts: dict[str, str] = {}
+        for rid in self.all_refs():
+            label = names.get(rid)
+            if label is None and svc is not None and rid.startswith(MEASURED_PREFIX):
+                scan = svc.store.get_scan(rid[len(MEASURED_PREFIX) :])
+                label = f"{scan.name} (measured)" if scan is not None else rid
+            opts[label or rid] = rid
+        self.identify.set_phases(opts)
+
+    def _estimate_zero_shift(self) -> float | None:
+        """"Estimate from known phases": the first scan drawn, its peaks against the phases marked known present."""
+        svc = self.svc
+        ids = list(self.scans.value)
+        if svc is None or not ids:
+            return None
+        scan = svc.store.require_scan(ids[0])
+        return xr.estimate_scan_zero_shift(svc, scan, xr.pick(self.selection(), scan.scan_id), self.all_refs(), self.identify.settings())
+
+    def _identify_changed(self) -> None:
+        if self._silent or getattr(self.host, "_applying_spec", False):
+            return
+        self._changed()
 
     def all_refs(self) -> list[str]:
         """The references to draw: the ticked library phases, then the measured scans (``scan:<id>``), in the order they were chosen."""
@@ -1205,16 +1240,20 @@ class XrdCompare:
             return xr.FigureOut(xp.message_figure(msg), [msg])
         sel, win, grid, axis = self.selection(), self.navigator.window, bool(self.grid.value), self.axis.value
         k = self.kind
+        if k in IDENTIFY_KINDS:
+            self._sync_identify_phases()
         if k == "xrd_compare":
             out = xr.figure_compare(
                 svc, ids, sel, axis, win, bool(self.log_y.value), grid, "auto", self.all_refs(), self.meas_mode.value
             )
         elif k == "xrd_cascade":
             out = xr.figure_cascade(
-                svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value, order=self.scan_order.value
+                svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value, order=self.scan_order.value,
+                identify=self.identify.settings(),
             )
         elif k == "xrd_soc":
-            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value)
+            out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value,
+                                identify=self.identify.settings())
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value)
         elif k == "xrd_diff":
@@ -1252,6 +1291,8 @@ class XrdCompare:
             out = xr.figure_operando(
                 svc, ids, sel, win, self.op_y.value, self.hm_scale.value, bool(self.op_voltage.value), grid
             )
+        if k in IDENTIFY_KINDS:  # Part 4 (2026-11-19): the ranked list and the table of the scans drawn
+            self.identify.show_results(out.identifications, out.phase_styles)
         out.notes.extend(self.version_map()[1])
         self._reference_peak_notes(svc, ids, sel, k, out)
         have = set(self.experiments_with_xrd())
@@ -1340,9 +1381,11 @@ class XrdCompare:
             display.update(log_y=bool(self.log_y.value), references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_cascade":
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value)
+            extra["identify"] = self.identify.settings()
         elif k == "xrd_soc":
             display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value)
             extra["profile"] = self.profile()
+            extra["identify"] = self.identify.settings()
         elif k == "xrd_diff":
             extra["diff"] = {
                 "reference_scan_id": self.diff_ref.value,
@@ -1427,6 +1470,8 @@ class XrdCompare:
             self.offset.value = d.get("offset")
             self.scan_order.value = d.get("order") or "potential"
             self._apply_references(d.get("references", []))
+            self._sync_identify_phases()
+            self.identify.apply(a.get("identify"))
             self.meas_mode.value = d.get("measured_mode", "sticks")
             if spec.kind == "xrd_soc":
                 p = a.get("profile") or {}
@@ -1486,6 +1531,8 @@ class XrdCompare:
                 self.evol_window.value, self.evol_norm.value = e.get("window_deg", 1.0), e.get("normalise", "max")
                 self.evol_x.value = d.get("x_mode", "potential")
                 self._apply_references(d.get("references", []))
+            self._sync_identify_phases()
+            self.identify.apply(a.get("identify"))
             if spec.kind == "xrd_peak_track":
                 t = a.get("tracking") or {}
                 self.trk_center.value, self.trk_window.value = t.get("center"), t.get("window_deg", 1.0)

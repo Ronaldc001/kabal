@@ -59,4 +59,7 @@ consistency, counts per second) done; 10b (Compare overlay with CIF phase lanes,
 Order agreed 2026-11-13: E (persist the Compare selection), F (delete one experiment, typed-"yes" confirmation for every
 delete), G (Delete mode in the Library), then C (phase identification), D (semi-quantitative tracking), H (manual baseline).
 Also open: the rest of section 19.6 (asymmetric labels, standalone CA, section 9 warnings, step overrides) when asked.
+Round of 2026-11-19/20 (awaiting review, `docs/run_report_1119_xrd.md`): legend "✎ Edit legend" mode; labels: a name read from a
+file is not a display name (schema **v19** = `experiments.name_source` / `name_confirmed`); XRD heatmap saturation and two-scale colour
+bar, several CIF files at once, scan order (Potential | Reaction path | Acquisition order), Identify peaks (`core/xrd/identify.py`).
 

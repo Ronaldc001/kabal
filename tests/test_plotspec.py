@@ -252,6 +252,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "processing": dict(XRD_PROC),
             "data": "raw",
             "version": {"id": "V1", "name": "SNIP 60", "created_at": "2026-10-27T10:00:00"},
+            "identify": {"enabled": False, "tolerance_deg": 0.15, "zero_shift_deg": 0.0, "k": 5, "use_intensity": True, "threshold": 0.5, "known": [], "shown": []},
         },
         "display": {
             "axis": "d", "norm_window": None, "norm_window_q": None,
@@ -302,6 +303,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "raw_scans": [],
             "patterns": [],
             "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip")},
+            "identify": {"enabled": True, "tolerance_deg": 0.15, "zero_shift_deg": 0.02, "k": 5, "use_intensity": False, "threshold": 0.4, "known": ["REF-ab12cd34"], "shown": []},
         },
         "display": {
             "axis": "Q", "norm_window": None, "norm_window_q": None,
@@ -340,6 +342,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "patterns": [],
             "scan_processing": {},
             "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"},
+            "identify": {"enabled": False, "tolerance_deg": 0.15, "zero_shift_deg": 0.0, "k": 5, "use_intensity": True, "threshold": 0.5, "known": [], "shown": []},
         },
         "display": {
             "axis": "2theta", "norm_window": None, "norm_window_q": None,

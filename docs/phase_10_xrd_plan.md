@@ -251,3 +251,56 @@ records removed but source files untouched.
   time or scan index; measured on each scan's processed pattern before any normalisation.
 * **Not done:** dragging the reference window on the pattern plot (typed only); an asymmetric reference-peak check; the column mode with
   the √ / log scales (it is linear 0–1).
+
+## Round of 2026-11-19 / 20 (built, awaiting review; run report `docs/run_report_1119_xrd.md`)
+
+### Heatmap colour control (Part 1)
+
+* **Saturate above (% of max)** (slider 5–100 %, 100 = off; Compare ▸ Heatmap): the top of the colour scale is that share of the maximum
+  relative intensity shown, converted through the √ / log scale (`core/xrd/heatmap.scaled_level`, `colour_range`). While it is below 100 %
+  it replaces the clip percentile, which is greyed out; the note under the slider says which top is in effect. The colour bar is marked
+  "≥ x %" at its top.
+* **Two scales** (One scale | Two scales, "Split at (% of max)", default 20 %): one Plotly colour scale made of two maps
+  (`two_scale_colorscale`): Viridis below the split, a light-pink → dark-red ramp above, each with its own gradient. The split is a tick
+  with its percentage on the bar; with two scales the bar moves right (x 1.12) so that label sits between the plot and the bar.
+* Neither applies to the difference map. PlotSpec `heatmap.{saturate_pct, colour_mode, split_pct}`.
+
+### Several reference files at once (Part 2)
+
+* Compare ▸ Reference phases and the workspace's Phases tab take several CIF / peak-list files in one pick. Each is added on its own
+  (`XrdService.add_reference_files`); a bad file is reported with its reason and never stops the others. A typed name applies to a single
+  file only; with several, each is named after its file.
+
+### Scan order (Part 3)
+
+* "Order scans by" (Compare ▸ View, a dropdown): **Potential** (default) | **Reaction path** | **Acquisition order**, for the cascade,
+  "vs state of charge" and the heatmap; PlotSpec `display.order`. `core/xrd/path.scan_order`.
+* Reaction path = pristine → discharge (potential falling) → charge (rising), per cycle (11g.2), labelled `P 1.65`, `D 0.50`, `D −0.40`,
+  `C 0.50`, `C 2.10` (pristine now shows its potential when it has one). A scan without a state is labelled amber and placed last.
+* Cascade: the traces in that order, the label in front of each scan name. Heatmap: one row per scan (also scans without a potential),
+  the labels as y ticks. "vs state of charge": Potential keeps the shared voltage axis; Reaction path / Acquisition order stack the
+  patterns in that order with the labels as ticks, and the voltage profile keeps its own voltage axis with markers named by the labels
+  (one potential can occur on both branches).
+* Changed on purpose: the cascade under "Potential" is sorted by potential (it followed the list order before).
+
+### Section C extended: Identify peaks (Part 4)
+
+* "Identify peaks" (off by default) in Compare ▸ Reference phases (cascade and "vs state of charge") and in the workspace's Phases tab,
+  against every checked reference: CIF phases and measured reference spectra (a scan is never its own reference). Pure core:
+  `core/xrd/identify.py`; widgets `ui/xrd_identify.IdentifyControls`; drawing `xrd_plots.draw_peak_marks`.
+* Peaks: the processed pattern drawn, the Peaks-tab defaults (prominence 2 %, 0.2°, counting test k = 3). Matching in **Q**: the tolerance
+  is typed in degrees 2θ for Cu Kα1 (default ±0.15°) and converted to a Q window at each reflection, so Cu and Mo agree. Optional zero
+  shift (degrees 2θ, subtracted from the observed positions) with "Estimate from known phases" (median offset of the known phases' lines
+  within ±0.3°).
+* Score = (0.6 · coverage + 0.3 · coherent shift + 0.1 · intensity) / (0.9 + 0.1 when the intensity term is on and testable):
+  coverage of the k strongest expected lines inside the range (k = 5; up to 2 misses cost half); coherent shift = spread of Δd/d against
+  the tolerance (one line: neutral 0.5; full weight from 4 lines, a third with 2), the mean Δd/d reported as the implied lattice change;
+  known phases take their peaks first and the others are matched on the rest; a peak claimed by several phases counts 1/n for each and is
+  ambiguous; intensity agreement switchable. Phases at or above the threshold (0.5), the known ones and those chosen in "Always show"
+  are drawn.
+* Display: one symbol per phase in the colour of its reference bars (symbol by position in the checked list); several phases on one peak
+  are stacked; ambiguous = hollow, all candidates in the hover; unexplained peaks "?". The ranked list (known first, bold = drawn, with what
+  each score is made of) and the table (2θ obs, 2θ ref, Δ, hkl, phase, score) are under the controls; CSV export of every identified
+  scan with the settings and the caveat "A positional match is a hint, not proof". PlotSpec `analysis.identify` on `xrd_pattern`,
+  `xrd_cascade`, `xrd_soc`.
+* Not done: the faint vertical bands per phase in Compare (plan section C) — Compare uses the same symbols as the Experiment view.
