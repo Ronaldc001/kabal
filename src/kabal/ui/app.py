@@ -246,6 +246,7 @@ class KabalApp:
         self.sidebar.on_delete_experiment_requested = self._confirm_delete_experiment
         self.sidebar.on_delete_batch_requested = self._confirm_delete_batch
         self.sidebar.on_delete_experiments_requested = self._confirm_delete_experiments  # the selection bar (Phase 10g)
+        self.sidebar.on_delete_items_requested = self._confirm_delete_items  # ... with XRD scans and XPS entries (2026-11-20)
         self.sidebar.on_dataset_action_requested = self._show_dataset_action_dialog
         self.sidebar.on_collapse_toggled = self._on_sidebar_collapse_toggled
         self.sidebar.on_xrd_scan_selected = self._open_xrd_scan
@@ -2327,6 +2328,50 @@ class KabalApp:
             "Deleting experiment…" if n == 1 else f"Deleting {n} experiments…",
             "Delete experiment" if n == 1 else f"Delete {n} experiments",
         )
+
+    def _confirm_delete_items(self, experiment_ids: list[str], scan_ids: list[str], xps_ids: list[str]) -> None:
+        """The Library selection bar's Delete (2026-11-20): experiments, sample-only XRD scans and XPS sample entries, in one dialog that
+        lists all of them. Without scans or XPS entries it is the experiments' dialog."""
+        if not self.catalog:
+            return
+        from kabal.storage.xps import XpsStore
+        from kabal.storage.xrd import XrdStore
+
+        xrd, xps_store = XrdStore(self.catalog), XpsStore(self.catalog)
+        scans = [s for s in (xrd.get_scan(i) for i in dict.fromkeys(scan_ids)) if s is not None]
+        entries = [a for a in (xps_store.get(i) for i in dict.fromkeys(xps_ids)) if a is not None]
+        if not scans and not entries:
+            self._confirm_delete_experiments(experiment_ids)
+            return
+        exp_ids = [e for e in dict.fromkeys(experiment_ids) if self.catalog.get_experiment(e)]
+        summary = delete_dialog.summarize_experiments(self.catalog, exp_ids) if exp_ids else None
+        n_xps_files = sum(len(xps_store.members(a.acq_id)) if a.is_entry else 1 for a in entries)
+        body = delete_dialog.items_html(
+            summary, [s.name for s in scans], [a.name for a in entries], n_xps_files,
+        )  # fmt: skip
+        total = len(exp_ids) + len(scans) + len(entries)
+        title = f"Delete {total} item{'s' if total != 1 else ''}?"
+
+        def _do() -> str:
+            for eid in exp_ids:
+                self.catalog.delete_experiment(eid, confirm=True)
+            for s in scans:
+                xrd.delete_scan(s.scan_id)
+            for a in entries:
+                xps_store.delete_acquisition(a.acq_id)
+            shown_gone = self.sidebar.active_xrd_scan_id in {s.scan_id for s in scans} or self.sidebar.active_xps_id in {
+                a.acq_id for a in entries
+            }
+            if self.sidebar.active_xrd_scan_id in {s.scan_id for s in scans}:
+                self.sidebar.set_active_xrd_scan(None)
+            if self.sidebar.active_xps_id in {a.acq_id for a in entries}:
+                self.sidebar.set_active_xps(None)
+            if shown_gone:  # the sample card that was open in the Experiment area is gone
+                self.experiment_view.set_active_experiment(None)
+            self._after_experiments_deleted(exp_ids)
+            return f"Deleted {total} item{'s' if total != 1 else ''}."
+
+        self._show_delete_dialog(title, body, _do, f"Deleting {total} items…", f"Delete {total} item{'s' if total != 1 else ''}")
 
     def _after_experiments_deleted(self, experiment_ids: list[str]) -> None:
         """The deleted experiments leave every view: the open experiment, the Library and the Compare selection (silently)."""

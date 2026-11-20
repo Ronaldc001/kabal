@@ -132,6 +132,30 @@ def summary_html(summary: DeleteSummary, *, extra: str = "") -> str:
     )
 
 
+def _names_list(names: list[str], css: str) -> str:
+    shown = names[:12]
+    items = "".join(f"<li>{html.escape(nm)}</li>" for nm in shown)
+    if len(names) > len(shown):
+        items += f"<li><i>… and {len(names) - len(shown)} more</i></li>"
+    return f"<ul class='{css}' style='margin:0 0 6px 18px; padding:0; max-height:140px; overflow-y:auto;'>{items}</ul>"
+
+
+def items_html(summary: DeleteSummary | None, scan_names: list[str], xps_names: list[str], n_xps_files: int) -> str:
+    """The body of the selection-mode dialog when it holds XRD scans or XPS sample entries (2026-11-20): every kind listed by name."""
+    parts: list[str] = []
+    if summary is not None and summary.count:
+        parts.append(summary_html(summary))
+    if scan_names:
+        n = len(scan_names)
+        parts.append(f"<p style='margin:6px 0 4px 0;'><b>{n} XRD scan{'s' if n != 1 else ''}</b> (sample entries, with their saved "
+                     f"processed patterns):</p>" + _names_list(scan_names, "kabal-delete-scans"))  # fmt: skip
+    if xps_names:
+        n = len(xps_names)
+        parts.append(f"<p style='margin:6px 0 4px 0;'><b>{n} XPS sample{'s' if n != 1 else ''}</b> ({n_xps_files} imported file"
+                     f"{'s' if n_xps_files != 1 else ''}, with their fits):</p>" + _names_list(xps_names, "kabal-delete-xps"))  # fmt: skip
+    return "".join(parts)
+
+
 class CompactModal(pn.reactive.ReactiveHTML):
     """Invisible; while it is on the page, ``body.kabal-modal-compact`` turns the app's large modal surface into a small centered
     card (``kabal.css``), the size of a confirmation. It is part of the dialog, so the class goes when the dialog is removed."""

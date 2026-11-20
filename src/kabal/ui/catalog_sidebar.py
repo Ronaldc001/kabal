@@ -52,11 +52,12 @@ LIBRARY_WIDTH_STYLES = {
     "flex": "0 0 auto",
 }
 
-#: Lucide icons (ISC licence) drawn in ``currentColor``: the header's Select and collapse / expand buttons
+#: Lucide icons (ISC licence) drawn in ``currentColor``: the header's "Select to delete" (trash-2, 2026-11-20) and collapse / expand
 SELECT_ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/>'
-    '<path d="m9 12 2 2 4-4"/></svg>'
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/>'
+    '<path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>'
+    '<line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>'
 )
 COLLAPSE_ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -80,7 +81,8 @@ HEADER_ICON_BTN_CSS = """
 .bk-btn:hover { background: #f1f0ed !important; border-color: #e3e1dc !important; color: #1c1d1f !important; }
 .bk-btn:focus-visible { outline: 2px solid #1f3a5f !important; outline-offset: 1px !important; }
 .bk-btn svg { display: block; }
-:host(.kabal-on) .bk-btn { background: #e8edf3 !important; border-color: #c3d0df !important; color: #1f3a5f !important; }
+/* "Select to delete" while selection mode is on: a soft red (2026-11-20; the selection ticks stay the accent colour) */
+:host(.kabal-on) .bk-btn { background: #fdecec !important; border-color: #f5c2c2 !important; color: #b91c1c !important; }
 """
 
 #: an experiment row: its trash icon shows only while the pointer is on the row or the keyboard focus is in it (it stays in the tab
@@ -348,6 +350,10 @@ class CatalogSidebar(param.Parameterized):
     select_mode = param.Boolean(default=False)
     #: experiments ticked in selection mode (cleared when it ends)
     delete_selected_ids = param.List(default=[])
+    #: selection mode also ticks sample-only XRD scans and XPS sample entries (2026-11-20: every Library row is tickable)
+    delete_selected_scans = param.List(default=[])
+    delete_selected_xps = param.List(default=[])
+    on_delete_items_requested = param.Parameter(default=None, doc="called with (experiment ids, XRD scan ids, XPS entry ids)")
     #: called with the experiment ids of the floating bar's Delete (the app shows the typed-"yes" confirmation)
     on_delete_experiments_requested = param.Parameter(default=None)
 
@@ -399,6 +405,8 @@ class CatalogSidebar(param.Parameterized):
         self._xps_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         self._regroup_confirming = False
         self._delete_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._delete_scan_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
+        self._delete_xps_checkbox_map: dict[str, pn.widgets.Checkbox] = {}
         #: the groups drawn by the last rebuild: their ids, their rows box (collapsed or not) and their select-all box
         self._groups: list[dict[str, Any]] = []
         self._technique_options: dict[str, str] = {}  # label -> key, derived from the project's data
@@ -511,9 +519,9 @@ class CatalogSidebar(param.Parameterized):
 
         self.select_btn = pn.widgets.Button(
             name="",
-            icon=SELECT_ICON_SVG,
+            icon=SELECT_ICON_SVG,  # a trash can (2026-11-20): this button starts selecting rows to delete
             icon_size="18px",
-            description="Select experiments to delete (Esc to cancel)",
+            description="Select to delete (Esc to cancel)",
             button_type="light",
             width=32,
             height=32,
@@ -818,12 +826,12 @@ class CatalogSidebar(param.Parameterized):
     def _rendered_items(self, scope: str) -> dict[str, list[str]]:
         """The rows on screen that carry a tick of ``scope``, by kind (selection mode ticks experiments only)."""
         if scope == "delete":
-            return {"exp": list(self._delete_checkbox_map), "scan": [], "xps": []}
+            return {"exp": list(self._delete_checkbox_map), "scan": list(self._delete_scan_checkbox_map), "xps": list(self._delete_xps_checkbox_map)}
         return {"exp": list(self._checkbox_map), "scan": list(self._scan_checkbox_map), "xps": list(self._xps_checkbox_map)}
 
     def _ticked_items(self, scope: str) -> dict[str, set[str]]:
         if scope == "delete":
-            return {"exp": set(self.delete_selected_ids), "scan": set(), "xps": set()}
+            return {"exp": set(self.delete_selected_ids), "scan": set(self.delete_selected_scans), "xps": set(self.delete_selected_xps)}
         return {"exp": set(self.compared_experiment_ids), "scan": set(self.compared_scan_ids), "xps": set(self.compared_xps_ids)}
 
     def _scope_items(self, scope: str, group: dict[str, Any] | None) -> dict[str, list[str]]:
@@ -869,12 +877,16 @@ class CatalogSidebar(param.Parameterized):
         if not any(items.values()):
             return
         if scope == "delete":
-            curr = [i for i in self.delete_selected_ids if i not in items["exp"]]
-            self.delete_selected_ids = curr + (list(items["exp"]) if want else [])
-            for eid in items["exp"]:
-                chk = self._delete_checkbox_map.get(eid)
-                if chk is not None and chk.value != want:
-                    chk.value = want  # its watcher finds the list already right
+            for kind, attr, cmap in (
+                ("exp", "delete_selected_ids", self._delete_checkbox_map), ("scan", "delete_selected_scans", self._delete_scan_checkbox_map),
+                ("xps", "delete_selected_xps", self._delete_xps_checkbox_map),
+            ):  # fmt: skip
+                curr = [i for i in getattr(self, attr) if i not in items[kind]]
+                setattr(self, attr, curr + (list(items[kind]) if want else []))
+                for i in items[kind]:
+                    chk = cmap.get(i)
+                    if chk is not None and chk.value != want:
+                        chk.value = want  # its watcher finds the list already right
             self._refresh_selection_bar()
             self._refresh_tick_boxes()
             return
@@ -1091,6 +1103,8 @@ class CatalogSidebar(param.Parameterized):
             return
         self.select_mode = on
         self.delete_selected_ids = []
+        self.delete_selected_scans = []
+        self.delete_selected_xps = []
         self.selection_keys.active = on
         btn = getattr(self, "select_btn", None)
         if btn is not None:
@@ -1120,11 +1134,30 @@ class CatalogSidebar(param.Parameterized):
             chk.value = ticked
         self._refresh_selection_bar()
 
+    def toggle_delete_item(self, kind: str, item_id: str, ticked: bool) -> None:
+        """Tick or untick a sample-only XRD scan (`scan`) or an XPS sample entry (`xps`) in selection mode."""
+        attr, cmap = ("delete_selected_scans", self._delete_scan_checkbox_map) if kind == "scan" else ("delete_selected_xps", self._delete_xps_checkbox_map)
+        curr = list(getattr(self, attr))
+        if ticked and item_id not in curr:
+            curr.append(item_id)
+        elif not ticked and item_id in curr:
+            curr.remove(item_id)
+        else:
+            return
+        setattr(self, attr, curr)
+        chk = cmap.get(item_id)
+        if chk is not None and chk.value != ticked:
+            chk.value = ticked
+        self._refresh_selection_bar()
+
+    def delete_selection_count(self) -> int:
+        return len(self.delete_selected_ids) + len(self.delete_selected_scans) + len(self.delete_selected_xps)
+
     def _refresh_selection_bar(self) -> None:
         bar = getattr(self, "selection_bar", None)
         if bar is None:
             return
-        n = len(self.delete_selected_ids)
+        n = self.delete_selection_count()
         bar.visible = self.select_mode and not self.is_collapsed
         self.selection_count.object = (
             f"<div style='font-size:14px; font-weight:600; color:#1c1d1f; white-space:nowrap; line-height:32px;'>{n} selected</div>"
@@ -1133,7 +1166,10 @@ class CatalogSidebar(param.Parameterized):
         self._refresh_tick_boxes()
 
     def _request_delete_selected(self) -> None:
-        if get_busy_controller().is_busy or not self.delete_selected_ids:
+        if get_busy_controller().is_busy or not self.delete_selection_count():
+            return
+        if self.on_delete_items_requested:
+            self.on_delete_items_requested(list(self.delete_selected_ids), list(self.delete_selected_scans), list(self.delete_selected_xps))
             return
         if self.on_delete_experiments_requested:
             self.on_delete_experiments_requested(list(self.delete_selected_ids))
@@ -1234,6 +1270,15 @@ class CatalogSidebar(param.Parameterized):
             self._update_selected_dataset_ids(notify=False)
         if dels != list(self.delete_selected_ids):
             self.delete_selected_ids = dels
+            self._refresh_selection_bar()
+        try:  # deleted scans / XPS entries leave the selection-mode ticks silently too
+            dscan = [s for s in self.delete_selected_scans if (sc := XrdStore(self.catalog).get_scan(s)) is not None and not sc.experiment_id]
+            dxps = [x for x in self.delete_selected_xps if (a := XpsStore(self.catalog).get(x)) is not None and a.is_entry]
+        except Exception:
+            logger.exception("Could not check the selected XRD / XPS entries")
+            dscan, dxps = list(self.delete_selected_scans), list(self.delete_selected_xps)
+        if dscan != list(self.delete_selected_scans) or dxps != list(self.delete_selected_xps):
+            self.delete_selected_scans, self.delete_selected_xps = dscan, dxps
             self._refresh_selection_bar()
         return changed
 
@@ -1359,6 +1404,8 @@ class CatalogSidebar(param.Parameterized):
         self._scan_checkbox_map.clear()
         self._xps_checkbox_map.clear()
         self._delete_checkbox_map.clear()
+        self._delete_scan_checkbox_map.clear()
+        self._delete_xps_checkbox_map.clear()
         self.prune_missing()  # a deleted experiment leaves the Compare selection silently (Phase 10e)
         self.refresh_xps_regroup()
         self._row_trash.clear()
@@ -1789,6 +1836,18 @@ class CatalogSidebar(param.Parameterized):
         )
         return row
 
+    def _row_delete_tick(self, kind: str, item_id: str) -> pn.widgets.Checkbox | None:
+        """The selection-mode tick of a sample-only XRD scan or an XPS entry (only in the page in selection mode, as for experiments)."""
+        if not self.select_mode:
+            return None
+        selected = self.delete_selected_scans if kind == "scan" else self.delete_selected_xps
+        chk = pn.widgets.Checkbox(
+            value=item_id in selected, width=20, margin=(0, 8, 0, 0), css_classes=["kabal-select-checkbox", f"kabal-select-{kind}"],
+        )  # fmt: skip
+        (self._delete_scan_checkbox_map if kind == "scan" else self._delete_xps_checkbox_map)[item_id] = chk
+        chk.param.watch(lambda e, i=item_id: self.toggle_delete_item(kind, i, bool(e.new)), "value")
+        return chk
+
     def _render_scan_row(self, scan: Any) -> pn.Row:
         """One XRD scan: an "XRD" tag, the name and a muted line (type, date, radiation). A click opens it in the XRD view."""
         is_active = scan.scan_id == self.active_xrd_scan_id
@@ -1847,8 +1906,9 @@ class CatalogSidebar(param.Parameterized):
             run_busy(lambda: self.toggle_scan_comparison(sid, event.new), label="Updating the comparison…")
 
         chk.param.watch(on_chk, "value")
+        del_chk = self._row_delete_tick("scan", scan.scan_id)
         return pn.Row(
-            chk, tag, content, sizing_mode="stretch_width",
+            chk, *([del_chk] if del_chk is not None else []), tag, content, sizing_mode="stretch_width",
             css_classes=["kabal-exp-row", "kabal-xrd-row"] + (["kabal-exp-row-active"] if is_active else []),
             styles={
                 "align-items": "center", "cursor": "pointer", "background": "#ede9fe" if is_active else "#f3f6f9", "border": "none",
@@ -1939,8 +1999,9 @@ class CatalogSidebar(param.Parameterized):
             run_busy(lambda: self.toggle_xps_comparison(aid, event.new), label="Updating the comparison…")
 
         chk.param.watch(on_chk, "value")
+        del_chk = self._row_delete_tick("xps", acq.acq_id)
         return pn.Row(
-            chk, tag, content, sizing_mode="stretch_width",
+            chk, *([del_chk] if del_chk is not None else []), tag, content, sizing_mode="stretch_width",
             css_classes=["kabal-exp-row", "kabal-xps-row"] + (["kabal-exp-row-active"] if is_active else []),
             styles={
                 "align-items": "center", "cursor": "pointer", "background": "#ecfeff" if is_active else "#f3f6f9", "border": "none",

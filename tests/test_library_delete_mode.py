@@ -27,7 +27,8 @@ def test_select_swaps_the_ticks_and_restores_compare_unchanged(imported) -> None
     sb.toggle_comparison(ids[2], True)
     assert sb.selection_bar.visible is False
     assert "kabal-on" not in sb.select_btn.css_classes
-    assert sb.select_btn.description.startswith("Select experiments")
+    assert sb.select_btn.description.startswith("Select to delete")  # a trash icon since 2026-11-20
+    assert "M19 6v14" in sb.select_btn.icon  # Lucide trash-2
 
     sb.select_btn.clicks += 1
     assert sb.select_mode is True
