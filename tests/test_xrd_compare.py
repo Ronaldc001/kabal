@@ -583,7 +583,8 @@ def test_scan_state_is_set_with_the_scan_chips_and_the_phase_evolution_in_compar
     assert not hasattr(sec, "ws_state_box") and not hasattr(sec, "scan_list")  # the "Scans: state and cycle" panel is gone
     sec.open_workspace()
     sv = sec.scan_view
-    assert not hasattr(sv, "p_state") and not hasattr(sv, "p_cycle")  # and so are the fields in Scan properties
+    # 2026-11-20 (the user's item 4): Scan properties has State and Cycle again, one stored value with these chips
+    assert sv.p_state in sv.props_box.objects and sv.p_cycle in sv.props_box.objects
     chips = sv.state_chips
     assert list(chips.state_menu.items) == ["Unknown", "Pristine", "Discharged", "Charged"]
     assert chips.state_menu.name == "Unknown" and CHIP_MENU_AMBER_CSS in chips.state_menu.stylesheets  # unknown = amber
