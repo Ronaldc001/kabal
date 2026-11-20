@@ -5,7 +5,22 @@ screenshots are in `test-artifacts/` (git-ignored) and were looked at before bei
 
 ## Commits (main, not pushed)
 
-COMMITS
+```text
+3801929 Test: the template sidebar holds only the zero-size bridges (busy overlay, Edit legend toggle), no inspector
+fa8e932 Test: Scan properties has State and Cycle again (the user's item 4 of 2026-11-20 reverses the chips-only rule)
+b40da4a XRD reaction path direction: Pristine → Discharge → Charge | Pristine → Charge → Discharge | Auto
+9e4860c File-name parser: Disc / Dis / Dist / Chg / Chrg / Cha, "Dis To Cha" = charged, 1:1M ratios, composition before the batch, "1.65 V"
+30be575 XRD scan properties: State and Cycle fields, one stored value with the chips and the Library's "Set state…"
+08d5b3f Library: every row tickable in "Select to delete" mode (XRD scans, XPS samples); the header button is a trash icon
+af51c9a WIP: XRD "Identify peaks" against the checked references (Compare cascade / vs state of charge, workspace Phases tab)
+a126a9f XRD scan order: Potential | Reaction path | Acquisition order in the cascade, "vs state of charge" and the heatmap
+9dda96d XRD reference phases: several CIF / peak-list files at once
+fc168c8 XRD heatmap: split label clear of the plot; the clip percentile greyed out while saturating
+3db1783 PlotSpec example of xrd_heatmap lists the new colour settings (saturate_pct, colour_mode, split_pct)
+8007096 XRD heatmap: manual saturation and a two-scale colour bar
+4641f9b Labels: a name read from the file is not a display name (schema v19, experiments.name_source)
+af8c28a Legend: standard clicks in normal mode, dragging and renaming only in "Edit legend" mode
+```
 
 ## What was built
 
@@ -74,7 +89,7 @@ No CIF file exists in the repository or in its project files (checked read-only:
 the references were the series' own MEASURED spectra: PSD7004 (LPSCl, marked known present) and PSD7013 (V2S3 reagent); processing SNIP;
 tolerance ±0.15°.
 
-REALTABLE
+See `test-artifacts/xrd1119_real_identify.txt`. B21 pristine: LPSCl (known) score 0.93, 4 of 5 strongest found, Δd/d +0.39 % (spread 0.03 %), zero-shift estimate −0.165°; V2S3 reagent 0.64 (2 of 5). V2S3-Li2S mix: LPSCl 0.59 (2 of 5), V2S3 reagent 0.59 (3 of 5); 36 peaks, 14 unexplained.
 
 Reading of these numbers (not a conclusion about the samples): a measured reference's "reflections" are the peaks detected in that scan,
 so a reagent with an impurity carries the impurity's lines too. Phases with 2 of their 5 strongest lines found still reach ~0.5–0.6,
@@ -84,7 +99,12 @@ expansion both move the lines; the estimate should be applied (or the offset che
 
 ## Tests
 
-TESTS
+| Run | Result |
+|---|---|
+| XRD + PlotSpec + Library, 9 groups of ≤ 5 files | all passed after 1 fix (stale test: no State field in the form) |
+| run_tests.ps1 chunks 1–8 | 198 / 268 / 353 / 153 (1 skipped) / 282 (10 skipped) / 322 / 278 / 217 passed, 0 failed (chunk 6 after 1 fix: the sidebar now holds two bridges) |
+| Library visual | library_1120 1, library_delete 2, library_layout 1 passed; library_resize failed once (relayout timing after the drag), then passed twice |
+| XRD visual | xrd 7, xrd_1119 5, xrd_card 5, card_norm 2, consolidation 2, overlay_refs 1, part_d 1, smoothing 4, ux 3 passed; **xrd_ux2: 2 failing, not fixed**: the new State dropdown in Scan properties has an option Discharged that the test's get_by_text("Discharged") now finds before the chip menu item (the test must scope its locator to the chip menu) |
 
 ## Open questions
 

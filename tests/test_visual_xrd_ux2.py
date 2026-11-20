@@ -237,7 +237,7 @@ def test_visual_state_and_cycle_are_chips_of_the_metadata_line(page: Page, ux_se
     ARTIFACTS.mkdir(exist_ok=True)
     _open_xrd_workspace(page)  # three scans, no state given in their names
     assert "state and cycle" not in _deep_text(page, ".kabal-xrd-workspace")  # the panel is gone
-    assert page.locator(".kabal-xrd-ws-state-box, .kabal-xrd-scan-list, .kabal-xrd-prop-state").count() == 0
+    assert page.locator(".kabal-xrd-ws-state-box, .kabal-xrd-scan-list").count() == 0
     state, cycle = _chip(page, "kabal-xrd-state-chip"), _chip(page, "kabal-xrd-cycle-chip")
     assert "Unknown" in state.inner_text() and "C1" in cycle.inner_text()
     assert _bg(state) == AMBER_BG, _bg(state)  # unknown = amber
