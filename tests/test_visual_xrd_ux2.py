@@ -250,7 +250,8 @@ def test_visual_state_and_cycle_are_chips_of_the_metadata_line(page: Page, ux_se
     assert sb["height"] <= 24, sb  # chip-sized, not a 32 px control
     page.screenshot(path=str(ARTIFACTS / "xrd_state_chips_before.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 260})
     state.click()
-    page.get_by_text("Discharged", exact=True).first.click()
+    # the chip menu's item, not the <option> of the State field in Scan properties (2026-11-20, same label)
+    page.get_by_text("Discharged", exact=True).locator("visible=true").first.click()
     visual_wait.idle(page)
     state = _chip(page, "kabal-xrd-state-chip")
     assert "Discharged" in state.inner_text() and _bg(state) != AMBER_BG, _bg(state)

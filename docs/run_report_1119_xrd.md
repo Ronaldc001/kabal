@@ -104,7 +104,7 @@ expansion both move the lines; the estimate should be applied (or the offset che
 | XRD + PlotSpec + Library, 9 groups of ≤ 5 files | all passed after 1 fix (stale test: no State field in the form) |
 | run_tests.ps1 chunks 1–8 | 198 / 268 / 353 / 153 (1 skipped) / 282 (10 skipped) / 322 / 278 / 217 passed, 0 failed (chunk 6 after 1 fix: the sidebar now holds two bridges) |
 | Library visual | library_1120 1, library_delete 2, library_layout 1 passed; library_resize failed once (relayout timing after the drag), then passed twice |
-| XRD visual | xrd 7, xrd_1119 5, xrd_card 5, card_norm 2, consolidation 2, overlay_refs 1, part_d 1, smoothing 4, ux 3 passed; **xrd_ux2: 2 failing, not fixed**: the new State dropdown in Scan properties has an option Discharged that the test's get_by_text("Discharged") now finds before the chip menu item (the test must scope its locator to the chip menu) |
+| XRD visual | xrd 7, xrd_1119 5, xrd_card 5, card_norm 2, consolidation 2, overlay_refs 1, part_d 1, smoothing 4, ux 3 passed; xrd_ux2 9 passed after a locator fix (the chip menu's "Discharged" and the new State field's option share the label; the test now clicks the visible one) |
 
 ## Open questions
 
