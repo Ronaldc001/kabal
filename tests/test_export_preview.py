@@ -27,7 +27,7 @@ def _fig() -> go.Figure:
 
 def test_every_text_is_at_its_size_in_points_whatever_the_preset() -> None:
     tpl = ft.SCREEN_BASELINE
-    px = lambda pt: round(ft.pt_to_px(pt), 3)  # noqa: E731
+    px = lambda pt: round(ft.pt_to_px(pt), 3)
     for size in ("Single column", "Full slide"):
         out = pe.export_figure(_fig(), pe.ExportSettings(tpl, size))
         s = tpl.sizes

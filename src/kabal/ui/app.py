@@ -1036,7 +1036,7 @@ class KabalApp:
         saved = store.create(name, base=template)
         try:
             self.style_panel.sync()  # the Style panel's template list shows the new one
-        except Exception:  # noqa: BLE001  (the template is saved; a stale list is only cosmetic, logged)
+        except Exception:  # the template is saved; a stale list is only cosmetic (logged)
             logger.exception("Style panel could not be refreshed after saving a template from the Export dialog")
         return saved
 
