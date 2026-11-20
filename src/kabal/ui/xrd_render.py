@@ -61,6 +61,8 @@ class FigureOut:
     #: "Identify peaks" (2026-11-19): {scan id: (scan name, Identification)} of the scans drawn, and each phase's (colour, symbol)
     identifications: dict[str, tuple[str, Any]] = field(default_factory=dict)
     phase_styles: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: semi-quantification (2026-11-20): {scan id: core.xrd.semiquant.ScanSignals} of the identified scans (cascade, vs state of charge)
+    semiquant: dict[str, Any] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------------------------- Identify peaks (Part 4)
@@ -94,15 +96,27 @@ def identify_scan(
     """Identify the peaks of one scan's processed pattern (the data version drawn) against the checked references (CIF phases and
     measured spectra; a scan is never its own reference). Peaks: the Peaks-tab defaults (prominence 2 %, 0.2°, counting test k = 3).
     Returns ``(Identification or None, notes)``."""
+    ident, notes, _signals = identify_scan_signals(svc, scan, prm, refs, settings, processing, with_signals=False)
+    return ident, notes
+
+
+def identify_scan_signals(
+    svc: XrdService, scan: XrdScan, prm: ProcessingParams, refs: list[str], settings: dict[str, Any] | None,
+    processing: ProcSel | None = None, with_signals: bool = True,
+) -> tuple[Any | None, list[str], Any | None]:  # fmt: skip
+    """:func:`identify_scan` plus the semi-quantification of the scan (``core.xrd.semiquant.ScanSignals``, 2026-11-20): the matched
+    peaks integrated on the baseline-corrected counts (before smoothing and normalisation), 1σ from the measured counts."""
     from kabal.core.xrd.identify import ObservedPeak, PhaseInput, identify
 
     notes: list[str] = []
     if not scan.has_wavelength:
-        return None, [f"{scan.name}: identifying peaks needs the X-ray wavelength."]
+        return None, [f"{scan.name}: identifying peaks needs the X-ray wavelength."], None
     res = svc.pattern(scan.scan_id, prm)
     detected = detect_scan_peaks(res, DEFAULT_PEAK_PROMINENCE, DEFAULT_PEAK_MIN_DISTANCE, pk.POISSON_K)
     peaks = [ObservedPeak(d.two_theta, float(res.final[d.index])) for d in detected.kept]
     known = set((settings or {}).get("known") or [])
+    if (settings or {}).get("internal_standard"):  # 2026-11-20: the internal standard takes its peaks first, like a known phase
+        known.add(str(settings["internal_standard"]))  # type: ignore[index]
     lo, hi = float(res.two_theta[0]), float(res.two_theta[-1])
     phases = []
     for rid in refs:
@@ -115,12 +129,18 @@ def identify_scan(
             continue
         phases.append(PhaseInput(rid, st.name, st.two_theta, st.d, st.intensity, list(st.hkl), rid in known))
     if not phases:
-        return None, [f"{scan.name}: tick at least one reference phase to identify its peaks."]
+        return None, [f"{scan.name}: tick at least one reference phase to identify its peaks."], None
     try:
         ident = identify(peaks, phases, float(scan.wavelength.ka1), (lo, hi), identify_settings(settings))  # type: ignore[union-attr,arg-type]
     except ValueError as exc:
-        return None, [f"{scan.name}: {exc}"]
-    return ident, notes + ident.notes
+        return None, [f"{scan.name}: {exc}"], None
+    signals = None
+    if with_signals:
+        from kabal.core.xrd.semiquant import peak_areas, phase_signals
+
+        areas = peak_areas(res.two_theta, res.corrected, [d.two_theta for d in detected.kept], [d.fwhm_estimate for d in detected.kept], res.raw)
+        signals = phase_signals(ident, areas)
+    return ident, notes + ident.notes, signals
 
 
 def estimate_scan_zero_shift(
@@ -168,9 +188,10 @@ def identification_marks(ident: Any, styles: dict[str, tuple[str, str]]) -> list
 
 def _identify_traces(
     svc: XrdService, traces: list[xp.Trace], kept: list[XrdScan], processing: ProcSel, refs: list[str], settings: dict[str, Any] | None,
-    notes: list[str],
+    notes: list[str], signals: dict[str, Any] | None = None,
 ) -> tuple[dict[str, tuple[str, Any]], dict[str, tuple[str, str]]]:  # fmt: skip
-    """Identify every drawn scan and put its symbols on its trace; returns ``(identifications, phase styles)``."""
+    """Identify every drawn scan and put its symbols on its trace; returns ``(identifications, phase styles)``. With ``signals`` (a
+    dict), each scan's semi-quantification (``core.xrd.semiquant.ScanSignals``) is put in it by scan id."""
     styles = phase_styles(refs)
     out: dict[str, tuple[str, Any]] = {}
     if not settings or not settings.get("enabled"):
@@ -179,11 +200,13 @@ def _identify_traces(
         notes.append("Identify peaks: tick reference phases (CIF or measured) first.")
         return out, styles
     for tr, scan in zip(traces, kept, strict=True):
-        ident, n = identify_scan(svc, scan, pick(processing, scan.scan_id), refs, settings, processing)
+        ident, n, sig = identify_scan_signals(svc, scan, pick(processing, scan.scan_id), refs, settings, processing, signals is not None)
         notes.extend(n)
         if ident is not None:
             tr.marks = identification_marks(ident, styles)
             out[scan.scan_id] = (scan.name, ident)
+            if signals is not None and sig is not None:
+                signals[scan.scan_id] = sig
     return out, styles  # the caveat ("a hint, not proof") is shown under the results and in the CSV
 
 
@@ -742,7 +765,8 @@ def figure_cascade(
             return FigureOut(xp.message_figure("Choose at least one scan."), notes)
         if y_labels == "intensity":
             _label_traces(traces, kept, seq)
-        idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
+        signals: dict[str, Any] = {}
+        idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes, signals)
         ticks: list[tuple[str, bool]] | None = None
         if y_labels in ("potential", "name"):
             texts, ambers = seq.ticks(y_labels, label_text)
@@ -771,7 +795,7 @@ def figure_cascade(
             side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
         )
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
-                         identifications=idents, phase_styles=styles)  # fmt: skip
+                         identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
     return _guard(_do)
 
@@ -830,7 +854,8 @@ def figure_soc(
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
-        idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
+        signals: dict[str, Any] = {}
+        idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes, signals)
         items: list[tuple[xp.Trace, float]] = []
         flagged = 0
         infos = [svc.potential(scan) for scan in kept]
@@ -886,7 +911,7 @@ def figure_soc(
             items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label
         )
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
-                         identifications=idents, phase_styles=styles)  # fmt: skip
+                         identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
     return _guard(_do)
 
@@ -902,7 +927,8 @@ def _soc_ordered(
     notes = [*seq.notes, *notes]
     if not traces:
         return FigureOut(xp.message_figure("Choose at least one scan."), notes)
-    idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
+    signals: dict[str, Any] = {}
+    idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes, signals)
     if use_axis != axis:
         notes.append(f"Drawn against {use_axis} because the scans use different (or no) wavelengths.")
     pot_values, pot_label = scaled_potentials([svc.potential(s) for s in kept], notes)
@@ -927,7 +953,7 @@ def _soc_ordered(
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title,
                                       side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names))  # fmt: skip
     return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
-                     identifications=idents, phase_styles=styles)  # fmt: skip
+                     identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
 
 def _same_sample(a: XrdScan, b: XrdScan) -> bool:

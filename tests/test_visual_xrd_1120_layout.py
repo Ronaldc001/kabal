@@ -172,10 +172,11 @@ def test_visual_soc_section_help_and_linked_note(page: Page, ux_server: str) -> 
     sec.screenshot(path=str(ARTIFACTS / "xrd1120_soc_section.png"))
 
 
-@pytest.mark.parametrize("views",[("Overlay", "Heatmap vs potential"), ("Difference", "Phase evolution", "Peak windows")])
-def test_visual_no_overlap_in_the_other_views(page: Page, ux_server: str, views: tuple[str, ...]) -> None:
+@pytest.mark.parametrize("view", ["Overlay", "Heatmap vs potential", "Difference", "Phase evolution", "Peak windows"])
+def test_visual_no_overlap_in_the_other_views(page: Page, ux_server: str, view: str) -> None:
+    """One view per test: each run must stay under the 60-s limit."""
     _to_compare(page, ux_server)
     offered = page.locator(".kabal-xrd-view-select select").first.evaluate("s => [...s.options].map(o => o.textContent)")
-    assert set(views) <= set(offered), offered
-    bad = _check_views(page, list(views), f"xrd1120_layout_values_{views[0].split()[0].lower()}.txt", {})
+    assert view in offered, offered
+    bad = _check_views(page, [view], f"xrd1120_layout_values_{view.split()[0].lower()}.txt", {})
     assert not bad, bad

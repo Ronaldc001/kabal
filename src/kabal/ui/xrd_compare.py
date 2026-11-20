@@ -36,6 +36,7 @@ from kabal.ui.search_combo import SearchCombo
 from kabal.ui.section_card import NO_SHRINK
 from kabal.ui.xrd_identify import IdentifyControls
 from kabal.ui.xrd_reference_peak import NORM_TIP
+from kabal.ui.xrd_semiquant import SemiQuantCard, SqColumn
 from kabal.ui.xrd_widgets import (
     AXIS_OPTIONS,
     REFERENCE_ACCEPT,
@@ -455,9 +456,12 @@ class XrdCompare:
             "Identify peaks: results", self.identify.results_box, css="kabal-xrd-cmp-id-results", open=True,
             summary=lambda: "Ranked phases and the table of matches (open to see them)",
         )  # fmt: skip
+        # 2026-11-20: semi-quantification from the identified phases (never wt%), shown again from the last figure when its controls change
+        self.sq = SemiQuantCard(lambda: self._show_semiquant())
+        self._last_out: xr.FigureOut | None = None
         #: full width under the plot (the Compare view puts it after the plot card)
         self.below = pn.Column(
-            self._id_results_card, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-xrd-cmp-below"],
+            self._id_results_card, self.sq.card, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-xrd-cmp-below"],
             styles={**FLEX_COLUMN, **NO_SHRINK},
         )  # fmt: skip
         self.prof_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-prof-note"], sizing_mode="stretch_width")
@@ -670,7 +674,43 @@ class XrdCompare:
                 scan = svc.store.get_scan(rid[len(MEASURED_PREFIX) :])
                 label = f"{scan.name} (measured)" if scan is not None else rid
             opts[label or rid] = rid
-        self.identify.set_phases(opts)
+        every: dict[str, str] = {}  # every reference of the library (to name a marked phase that is not ticked)
+        try:
+            every = {r.ref_id: r.name for r in svc.store.list_references()} if svc is not None else {}
+        except Exception:  # only names; logged
+            logger.exception("Could not list the reference library")
+        self.identify.set_phases(opts, {**every, **{v: k for k, v in opts.items()}})
+
+    def _not_loaded_warnings(self, svc: XrdService) -> list[str]:
+        """2026-11-20: "Load a CIF for <phase> to explain its peaks first" for each phase marked known present or internal standard that
+        is not loaded (not ticked under Reference phases, or gone from the library), shown next to the controls and in the notes."""
+        available = set()
+        for rid in self.all_refs():
+            try:
+                if svc.reference_exists(rid):
+                    available.add(rid)
+            except Exception:  # a broken entry counts as not loaded; logged
+                logger.exception("Could not check the reference %s", rid)
+        return self.identify.show_not_loaded(self.identify.not_loaded(available) if self.identify.enabled.value else [])
+
+    def _show_semiquant(self) -> None:
+        """Draw the semi-quantification card from the last figure's identifications, the scans in reaction-path order."""
+        svc, out = self.svc, self._last_out
+        if svc is None or out is None or not self.identify.enabled.value or self.kind not in IDENTIFY_KINDS:
+            return
+        ids = [s for s in self.scans.value if svc.store.get_scan(s) is not None]
+        try:
+            seq = xr.ordered_scans(svc, ids, "path", self.path_dir.value)
+            scans = [svc.store.require_scan(s) for s in seq.ids]
+            pots, pot_label = xr.scaled_potentials([svc.potential(s) for s in scans])
+            labels = seq.pot_labels or [s.name for s in scans]
+        except Exception:  # never break the comparison for the card; logged and said
+            logger.exception("Could not order the scans for the semi-quantification")
+            seq, scans, pots, pot_label, labels = None, [svc.store.require_scan(s) for s in ids], [None] * len(ids), "Potential (V)", ids
+        columns = [SqColumn(s.scan_id, labels[k], pots[k], out.semiquant.get(s.scan_id)) for k, s in enumerate(scans)]
+        std = self.identify.standard.value or None
+        std_name = next((k for k, v in dict(self.identify.standard.options).items() if v == std), None) if std else None
+        self.sq.show(columns, out.phase_styles, std, std_name, self._not_loaded_warnings(svc), potential_title=pot_label)
 
     def _estimate_zero_shift(self) -> float | None:
         """"Estimate from known phases": the first scan drawn, its peaks against the phases marked known present."""
@@ -1407,6 +1447,10 @@ class XrdCompare:
         self._show_path_direction(svc, ids)
         if k in IDENTIFY_KINDS:  # Part 4 (2026-11-19): the ranked list and the table of the scans drawn
             self.identify.show_results(out.identifications, out.phase_styles)
+            # 2026-11-20: a marked phase without a loaded CIF is warned about; the semi-quantification follows the figure
+            out.notes.extend(self._not_loaded_warnings(svc))
+            self._last_out = out
+            self._show_semiquant()
         out.notes.extend(self.version_map()[1])
         self._reference_peak_notes(svc, ids, sel, k, out)
         have = set(self.experiments_with_xrd())
@@ -1497,13 +1541,13 @@ class XrdCompare:
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
                            path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
                            side_names=bool(self.side_names.value))
-            extra["identify"] = self.identify.settings()
+            extra["identify"] = {**self.identify.settings(), **self.sq.settings()}
         elif k == "xrd_soc":
             display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
                            path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
                            side_names=bool(self.side_names.value))
             extra["profile"] = self.profile()
-            extra["identify"] = self.identify.settings()
+            extra["identify"] = {**self.identify.settings(), **self.sq.settings()}
         elif k == "xrd_diff":
             extra["diff"] = {
                 "reference_scan_id": self.diff_ref.value,
@@ -1660,6 +1704,7 @@ class XrdCompare:
                 self._apply_references(d.get("references", []))
             self._sync_identify_phases()
             self.identify.apply(a.get("identify"))
+            self.sq.apply(a.get("identify"))
             if spec.kind == "xrd_peak_track":
                 t = a.get("tracking") or {}
                 self.trk_center.value, self.trk_window.value = t.get("center"), t.get("window_deg", 1.0)

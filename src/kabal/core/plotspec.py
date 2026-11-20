@@ -295,6 +295,11 @@ XRD_IDENTIFY_FIELDS: dict[str, Field] = {
     "threshold": _f("float", 0.5, lo=0.0, hi=1.0),
     "known": _f("strlist", []),
     "shown": _f("strlist", []),
+    # 2026-11-20: semi-quantification (core.xrd.semiquant; never wt%): the internal standard (a reference id, matched first like a known
+    # phase), what is shown (phase signal share / relative to the internal standard) and against what (stacked bars, reaction path, potential)
+    "internal_standard": _f("str", None, nullable=True),
+    "semiquant": _f("enum", "share", choices=("share", "standard")),
+    "semiquant_x": _f("enum", "bars", choices=("bars", "path", "potential")),
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.

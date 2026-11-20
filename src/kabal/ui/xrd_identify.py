@@ -19,6 +19,9 @@ from kabal.core.xrd.identify import CAVEAT, Identification, match_rows, rows_to_
 
 logger = logging.getLogger(__name__)
 
+#: the "Internal standard" choice for none
+NO_STANDARD = "None"
+
 _SYMBOL_GLYPH = {
     "circle": "●", "triangle-up": "▲", "square": "■", "diamond": "◆", "star": "★", "pentagon": "⬟", "hexagon": "⬢",
     "triangle-down": "▼", "cross": "✚", "x": "✖",
@@ -73,6 +76,17 @@ class IdentifyControls:
         self.shown = pn.widgets.MultiChoice(
             name="Always show", options={}, value=[], css_classes=[f"{css}-shown"], description="Draw these phases whatever their score.", **w,
         )  # fmt: skip
+        # 2026-11-20: the phase the semi-quantification divides by ("Relative to internal standard"); it is also matched first
+        self.standard = pn.widgets.Select(
+            name="Internal standard", options={NO_STANDARD: ""}, value="", css_classes=[f"{css}-standard"],
+            description="A phase present in every sample in a constant amount (e.g. the electrolyte LPSCl). It takes its peaks first, like a "
+                        "known phase; the semi-quantification under the plot can divide every phase's area by its area.",
+            **w,
+        )  # fmt: skip
+        self.standard.visible = results_apart  # only Compare has the semi-quantification
+        #: a known phase or the internal standard that is not loaded (not ticked, or gone from the library): "Load a CIF for … first"
+        self.warn = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-warn"])
+        self._names: dict[str, str] = {}  # every reference the host knows: id -> name (to name a marked phase that is not loaded)
         self.scan = pn.widgets.Select(name="Results for", options={}, css_classes=[f"{css}-scan"], visible=False, **w)
         # ONE pane for the ranked list and the table: two panes that change height together overlapped in the browser (1280 px)
         self.ranked = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-ranked"])
@@ -87,8 +101,8 @@ class IdentifyControls:
         if results_apart:  # under the plot a full-width button would span the page
             self.download.sizing_mode, self.download.width = "fixed", 220
         self.estimate_msg = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-estimate-msg"])
-        controls = (self.known, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg, self.k, self.use_intensity, self.threshold,
-                    self.shown)  # fmt: skip
+        controls = (self.known, self.standard, self.warn, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg, self.k,
+                    self.use_intensity, self.threshold, self.shown)  # fmt: skip
         results = (self.scan, self.ranked, self.download, self.caveat)
         self.results_box = pn.Column(
             *(results if results_apart else ()), margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-results-box"],
@@ -104,7 +118,8 @@ class IdentifyControls:
                              styles={"flex-shrink": "0", "max-height": "none"})  # fmt: skip
         self._results: dict[str, tuple[str, Identification]] = {}
         self._styles: dict[str, tuple[str, str]] = {}
-        for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown):
+        for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown,
+                   self.standard):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self.scan.param.watch(lambda _e: self._render_results(), "value")
         self.estimate.on_click(lambda _e: self._estimate())
@@ -116,15 +131,48 @@ class IdentifyControls:
         if not self._silent:
             self._on_change()
 
-    def set_phases(self, options: dict[str, str]) -> None:
-        """The checked references (label -> id): the choices of "Known present" and "Always show"; values no longer checked are dropped."""
+    def _not_loaded_label(self, rid: str) -> str:
+        return f"{self._names.get(rid, rid)} (not loaded)"
+
+    def _marked_options(self, options: dict[str, str], marked: list[str]) -> dict[str, str]:
+        """``options`` plus the marked values that are not among them (labelled "not loaded"): they stay marked, and warned about."""
+        out = dict(options)
+        for v in marked:
+            if v and v not in out.values():
+                out[self._not_loaded_label(v)] = v
+        return out
+
+    def set_phases(self, options: dict[str, str], names: dict[str, str] | None = None) -> None:
+        """The checked references (label -> id): the choices of "Known present", "Internal standard" and "Always show". Since 2026-11-20 a
+        phase marked known present or internal standard that is no longer checked stays marked, labelled "(not loaded)" (the host
+        warns: "Load a CIF for … first"); "Always show" drops it. ``names``: every reference the host knows (id -> name)."""
+        if names is not None:
+            self._names = dict(names)
         self._silent = True
         try:
-            for wd in (self.known, self.shown):
-                wd.options = dict(options)
-                wd.value = [v for v in wd.value if v in options.values()]
+            self.known.options = self._marked_options(options, list(self.known.value))
+            self.shown.options = dict(options)
+            self.shown.value = [v for v in self.shown.value if v in options.values()]
+            std = self.standard.value or ""
+            self.standard.options = {NO_STANDARD: "", **self._marked_options(options, [std])}
         finally:
             self._silent = False
+
+    def not_loaded(self, available: set[str]) -> list[tuple[str, str]]:
+        """``[(id, name)]`` of the phases marked known present or internal standard that are not in ``available`` (the references that
+        can be matched), in the order they are marked."""
+        out: list[tuple[str, str]] = []
+        for rid in [*self.known.value, *([self.standard.value] if self.standard.value else [])]:
+            if rid not in available and all(rid != r for r, _n in out):
+                out.append((rid, self._names.get(rid, rid)))
+        return out
+
+    def show_not_loaded(self, missing: list[tuple[str, str]]) -> list[str]:
+        """Show the "Load a CIF for <phase> to explain its peaks first" warnings next to the controls; returns them (for the notes)."""
+        msgs = [missing_cif_message(name) for _rid, name in missing]
+        style = "font-size:12px;color:#92400e;background:#fef3c7;border-radius:4px;padding:2px 6px;margin-bottom:2px;"
+        self.warn.object = "".join(f"<div class='kabal-xrd-id-warn-msg' style='{style}'>{html.escape(m)}</div>" for m in msgs)
+        return msgs
 
     def settings(self) -> dict[str, Any]:
         """``analysis.identify`` of the PlotSpec."""
@@ -132,7 +180,7 @@ class IdentifyControls:
             "enabled": bool(self.enabled.value), "tolerance_deg": float(self.tolerance.value or 0.15),
             "zero_shift_deg": float(self.zero_shift.value or 0.0), "k": int(self.k.value or 5), "use_intensity": bool(self.use_intensity.value),
             "threshold": float(self.threshold.value if self.threshold.value is not None else 0.5), "known": list(self.known.value),
-            "shown": list(self.shown.value),
+            "shown": list(self.shown.value), "internal_standard": self.standard.value or None,
         }  # fmt: skip
 
     def apply(self, d: dict[str, Any] | None) -> None:
@@ -146,8 +194,15 @@ class IdentifyControls:
             self.k.value = int(d.get("k") or 5)
             self.use_intensity.value = bool(d.get("use_intensity", True))
             self.threshold.value = float(d.get("threshold", 0.5))
-            self.known.value = [v for v in d.get("known") or [] if v in self.known.options.values()] if isinstance(self.known.options, dict) else []
+            # a known phase or the standard of the panel that is not loaded here stays marked ("not loaded"), and is warned about
+            known = [str(v) for v in d.get("known") or []]
+            base = {k: v for k, v in dict(self.known.options).items() if v in known or not k.endswith("(not loaded)")}
+            self.known.options = self._marked_options(base, known)
+            self.known.value = known
             self.shown.value = [v for v in d.get("shown") or [] if v in self.shown.options.values()] if isinstance(self.shown.options, dict) else []
+            std = str(d.get("internal_standard") or "")
+            self.standard.options = {**self._marked_options(dict(self.standard.options), [std])}
+            self.standard.value = std
         finally:
             self._silent = False
         self.settings_box.visible = bool(self.enabled.value)
@@ -209,6 +264,11 @@ class IdentifyControls:
         return io.StringIO("\n".join(parts) if parts else "# nothing identified\n")
 
 
+def missing_cif_message(name: str) -> str:
+    """The warning for a phase marked known present / internal standard that is not loaded (2026-11-20, the user's wording)."""
+    return f"Load a CIF for {name} to explain its peaks first"
+
+
 def settings_line(ident: Identification) -> str:
     s = ident.settings
     return (f"tolerance ±{s.tolerance_deg:g}° 2θ (Cu Kα1, matched in Q), zero shift {s.zero_shift_deg:+g}°, k = {s.k_strongest}, "
@@ -256,4 +316,4 @@ def table_html(ident: Identification, max_rows: int = 60) -> str:
             f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>{more}")  # fmt: skip
 
 
-__all__ = ["IdentifyControls", "ranked_html", "settings_line", "table_html"]
+__all__ = ["NO_STANDARD", "IdentifyControls", "missing_cif_message", "ranked_html", "settings_line", "table_html"]
