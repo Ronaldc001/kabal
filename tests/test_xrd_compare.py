@@ -237,6 +237,7 @@ def test_overlay_cascade_with_sticks_soc_heatmap_difference_and_tracking_through
     x.log_y.value = True
     assert cv._one_plot_pane.object.layout.yaxis.type == "log"
     cv._one_plot_selector.value = "XRD cascade"
+    x.scan_order.value = "potential"  # 2026-11-20: the default is the reaction path; this test checks the shared potential axis
     ref = next(iter(x.refs.options.values()))
     x.refs.value = [ref]
     assert cv._one_plot_pane.object.data[-1].name == "Si list"  # stick band below the patterns

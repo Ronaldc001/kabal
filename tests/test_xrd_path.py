@@ -168,28 +168,102 @@ def test_cascade_soc_and_heatmap_follow_the_chosen_order(series) -> None:
     svc, ids = series
     prm = ProcessingParams()
     svc.store.set_scan_state([ids[0]], "unknown")  # the 2.0 V scan: amber, last on the path
-    # cascade: labels beside the traces, first at the bottom
+    # cascade: labels beside the traces; 2026-11-20: the path reads from the TOP down (the annotations are drawn bottom first)
     out = xr.figure_cascade(svc, ids, prm, order="path")
-    labels = [a.text for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    labels = [a.text for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"][::-1]
     assert [t.split(" · ")[0] for t in labels] == ["P", "D −0.13", "D −0.40", "C 1.60", "? 2.00"]
-    amber = [a.font.color for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    amber = [a.font.color for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"][::-1]
     assert amber[-1] == AMBER_TEXT and amber[0] != AMBER_TEXT
     assert any("no state" in n for n in out.notes)
     pot = xr.figure_cascade(svc, ids, prm, order="potential")
     assert next(a.text.split(" · ")[0] for a in pot.figure.layout.annotations if a.name == "kabal-cascade-label") != "P"
-    # heatmap: every scan is a row in path order, labelled ticks, amber for the missing state
+    # heatmap: every scan is a row in path order (top down), labelled ticks, amber for the missing state
     hm = xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="path")
-    tick = list(hm.figure.layout.yaxis.ticktext)
+    tick = list(hm.figure.layout.yaxis.ticktext)[::-1]
     assert [t.split(" · ")[0] for t in tick[:4]] == ["P", "D −0.13", "D −0.40", "C 1.60"] and AMBER_TEXT in tick[4]
     assert hm.figure.layout.yaxis.title.text == "Reaction path"
     assert len(hm.figure.data[0].y) == 5  # the pristine scan without a potential is a row too
     hm_pot = xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="potential")
     assert "Potential" in hm_pot.figure.layout.yaxis.title.text and len(hm_pot.figure.data[0].y) == 4  # no potential: left out
-    # state of charge: stacked in path order, its own axis for the labels
+    # state of charge: stacked in path order (top down), its own axis for the labels
     soc = xr.figure_soc(svc, ids, prm, order="path")
     ys = [a for a in soc.figure.select_yaxes() if a.ticktext]
-    assert ys and [t.split("<")[0] for t in ys[0].ticktext][:4] == ["P", "D −0.13", "D −0.40", "C 1.60"]
+    assert ys and [t.split("<")[0] for t in ys[0].ticktext][::-1][:4] == ["P", "D −0.13", "D −0.40", "C 1.60"]
     assert any("own axis" in n for n in soc.notes)
     acq = xr.figure_cascade(svc, ids, prm, order="acquisition")
-    assert next(a.text.split(" · ")[0] for a in acq.figure.layout.annotations if a.name == "kabal-cascade-label") == "#1"
+    assert [a.text.split(" · ")[0] for a in acq.figure.layout.annotations if a.name == "kabal-cascade-label"][-1] == "#1"
+
+
+# ------------------------------------------------------------------- 2026-11-20: top-down reaction path and the y-axis labels
+
+
+def test_potential_labels_text() -> None:
+    from kabal.core.xrd.path import potential_labels
+
+    states = ["pristine", "discharged", "discharged", "charged", "unknown", "unknown"]
+    pots = [1.65, 0.50, -0.13, 1.65, 0.80, None]
+    assert potential_labels(states, [1] * 6, pots) == ["Pristine", "D 0.50 V", "D −0.13 V", "C 1.65 V", "? 0.80 V", "?"]
+    two = potential_labels(["discharged", "charged"], [1, 2], [0.5, 1.65])
+    assert two == ["D1 0.50 V", "C2 1.65 V"]
+
+
+def test_the_users_example_order_top_to_bottom() -> None:
+    from kabal.core.xrd.path import path_order, potential_labels
+
+    states = ["charged", "discharged", "pristine", "charged", "discharged", "charged", "discharged", "unknown"]
+    pots = [1.65, -0.13, 2.0, 0.80, 0.50, 2.10, -0.40, 1.0]
+    for direction, expected in (
+        ("discharge_first", ["Pristine", "D 0.50 V", "D −0.13 V", "D −0.40 V", "C 0.80 V", "C 1.65 V", "C 2.10 V", "? 1.00 V"]),
+        ("charge_first", ["Pristine", "C 0.80 V", "C 1.65 V", "C 2.10 V", "D 0.50 V", "D −0.13 V", "D −0.40 V", "? 1.00 V"]),
+    ):
+        order = path_order(states, [1] * 8, pots, direction)
+        assert potential_labels([states[i] for i in order], [1] * 8, [pots[i] for i in order]) == expected
+
+
+def _top_down_ticks(axis) -> list[str]:
+    """The tick texts of a y axis from the top down (highest tick value first), amber spans stripped."""
+    import re
+
+    pairs = sorted(zip(axis.tickvals, axis.ticktext, strict=True), key=lambda p: -p[0])
+    return [re.sub("<[^>]+>", "", t) for _v, t in pairs]
+
+
+def test_y_label_modes_in_the_cascade_soc_and_heatmap(series) -> None:
+    from kabal.core.xrd.processing import ProcessingParams
+    from kabal.ui import xrd_render as xr
+    from kabal.ui.xrd_plots import AMBER_TEXT
+
+    svc, ids = series  # charged 2.0, discharged -0.40, pristine, charged 1.6, discharged -0.13
+    prm = ProcessingParams()
+    svc.store.set_scan_state([ids[0]], "unknown")
+    names = {sid: svc.store.require_scan(sid).name for sid in ids}
+    expected = ["Pristine", "D −0.13 V", "D −0.40 V", "C 1.60 V", "? 2.00 V"]
+    # cascade, potential labels: one tick per trace at its baseline, no numeric scale, the names stay on the right
+    cas = xr.figure_cascade(svc, ids, prm, order="path", y_labels="potential")
+    y = cas.figure.layout.yaxis
+    assert y.tickmode == "array" and _top_down_ticks(y) == expected
+    assert AMBER_TEXT in next(t for v, t in zip(y.tickvals, y.ticktext, strict=True) if v == min(y.tickvals))  # the unknown one, last
+    side = [a.text for a in cas.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    assert set(side) <= set(names.values()) and len(side) == 5  # the names only, no "D 0.50 ·" prefix
+    assert y.title.text == "Reaction path"
+    # the ticks sit at the traces' baselines: the top tick belongs to the trace drawn highest
+    lines = [t for t in cas.figure.data if t.mode == "lines"]
+    top_trace = max(lines, key=lambda t: float(min(t.y)))
+    assert top_trace.name == names[ids[2]]  # the pristine scan
+    # sample name: the names as ticks, nothing on the right
+    by_name = xr.figure_cascade(svc, ids, prm, order="path", y_labels="name")
+    assert _top_down_ticks(by_name.figure.layout.yaxis)[0] == names[ids[2]]
+    assert not [a for a in by_name.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    # relative intensity: the scale as before (no tick array)
+    rel = xr.figure_cascade(svc, ids, prm, order="path", y_labels="intensity")
+    assert rel.figure.layout.yaxis.tickmode != "array" and "offset" in rel.figure.layout.yaxis.title.text
+    # the heatmap rows and the ordered state-of-charge stack follow the same order and labels
+    hm = xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="path", y_labels="potential")
+    assert _top_down_ticks(hm.figure.layout.yaxis) == expected
+    soc = xr.figure_soc(svc, ids, prm, order="path", y_labels="potential")
+    soc_y = next(a for a in soc.figure.select_yaxes() if a.ticktext)
+    assert _top_down_ticks(soc_y) == expected
+    soc_n = xr.figure_soc(svc, ids, prm, order="path", y_labels="name")
+    assert _top_down_ticks(next(a for a in soc_n.figure.select_yaxes() if a.ticktext))[0] == names[ids[2]]
+    assert not [a for a in soc_n.figure.layout.annotations if a.name == "kabal-soc-label"]
 

@@ -15,18 +15,18 @@ def test_the_order_selector_is_offered_where_it_applies_and_travels_in_the_plots
         assert plot in cv._one_plot_selector.options, plot
         cv._one_plot_selector.value = plot
         assert x.scan_order.visible and x._sec_view.visible, plot
-        assert x.scan_order.value == "potential"  # the default stays Potential
+        assert x.scan_order.value == "path"  # 2026-11-20: a new comparison follows the reaction path (it was Potential)
     cv._one_plot_selector.value = "XRD overlay"
     assert not x.scan_order.visible
     cv._one_plot_selector.value = "XRD cascade"
-    x.scan_order.value = "path"
+    x.scan_order.value = "potential"
     spec = x.to_spec(with_provenance=False)
-    assert spec.display["order"] == "path"
+    assert spec.display["order"] == "potential"
     parsed = ps.parse(ps.to_dict(spec))
     assert parsed.ok, parsed.issues
-    x.scan_order.value = "potential"
+    x.scan_order.value = "path"
     x.apply_spec(parsed.spec)
-    assert x.scan_order.value == "path"
+    assert x.scan_order.value == "potential"
     cv._one_plot_selector.value = "XRD heatmap vs potential"
     x.scan_order.value = "acquisition"
     assert x.to_spec(with_provenance=False).display["order"] == "acquisition"

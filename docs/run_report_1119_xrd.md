@@ -124,3 +124,24 @@ expansion both move the lines; the estimate should be applied (or the offset che
 8. **Heatmap note** in Reaction path / Acquisition order: the wider left margin for the labelled ticks cuts the normalisation note above
    the plot at 1280 px (`xrd1119_order_heatmap_path.png`: "…divided by its area over 20"). Shorten the note or wrap it?
 9. **Two-scale colours**: Viridis below, red above. Another pair (e.g. greys below, Viridis above)?
+
+## Addendum 2026-11-20: reaction path from the top down, Y-axis labels
+
+- **Order**: under "Reaction path" the cascade, the stacked "vs state of charge" and the heatmap rows read from the TOP down: pristine,
+  then (discharge first) discharged scans by decreasing potential and charged scans by increasing potential; charge first swaps the two
+  branches; scans without a state last, amber (`core.xrd.path.path_order`, unchanged). "Acquisition order" also reads from the top;
+  "Potential" keeps the lowest potential at the bottom (an axis).
+- **Y-axis labels** (`Potential labels` | `Relative intensity` | `Sample name`, PlotSpec `display.y_labels` for `xrd_cascade`,
+  `xrd_soc`, `xrd_heatmap`): Potential labels = one tick per trace at its offset baseline, "Pristine", "D 0.50 V", "C 1.65 V" ("D1 …"
+  with several cycles, "?" amber without a state), no numeric scale, the names stay on the right; Relative intensity = as before;
+  Sample name = the names as ticks, nothing on the right. Shown for the cascade in every order, and for "vs state of charge" and the
+  heatmap when they are stacked (Reaction path / Acquisition order).
+- **Defaults**: a new comparison starts with Reaction path + Potential labels. A panel saved before keeps its look (`y_labels`
+  missing = Relative intensity; `order` missing = Potential).
+- **Screenshot** (`tests/test_visual_xrd_1120_labels.py`, 1280 px, `test-artifacts/xrd1120_*.png`, values in `xrd1120_values.txt`):
+  the user's real patterns, but the repository has no discharged / charged scan of the series, so the states and potentials were TYPED
+  BY THE TEST: B21 pristine = pristine, V2S3-Li2S mix = D 0.50 V, LPSCl = C 1.65 V, V2S3 reagent = no state.
+  Seen in the images: the cascade ticks read Pristine, D 0.50 V, C 1.65 V, ? (amber) from top to bottom, each at its trace's baseline, the
+  names on the right; the heatmap rows and the "vs state of charge" stack show the same four ticks in the same order. With the names on
+  the right the cascade's plot area is narrow in the Compare card at 1280 px (about 210 px of 520 px, `xrd1120_cascade_potential_labels.png`);
+  with "Sample name" it is wider. The left ticks of "Sample name" show "V2S3" as typed, the right labels typeset it "V₂S₃".

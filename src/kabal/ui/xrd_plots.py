@@ -434,11 +434,17 @@ def build_cascade_figure(
     y_title: str | None = None,
     zero_lines: bool = False,
     bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
+    y_ticks: list[tuple[str, bool]] | None = None,
+    side_labels: bool = True,
 ) -> go.Figure:
     """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
 
     ``y_title`` replaces the default intensity title (a difference plot says "Difference"); ``zero_lines`` draws a dotted zero level
     under each trace.
+
+    ``y_ticks`` (2026-11-20) = one ``(text, amber)`` per trace: the y axis then has no numeric scale, only one tick per trace at its
+    offset baseline with that text (amber when flagged); ``y_title`` is then the axis title as given (empty = none).
+    ``side_labels = False`` leaves out the names on the right (they would repeat the ticks).
 
     ``sticks`` = ``(StickPattern, colour)`` pairs of reference phases (from a CIF or a peak list): each phase gets its own band of
     vertical lines BELOW the patterns, as in papers, in the phase colour with the phase name outside the plot area.
@@ -465,10 +471,11 @@ def build_cascade_figure(
         base_levels.append(float(np.percentile(v, 5)) + shift)
         tops.append(float(v.max()) + shift + (0.3 * step if tr.marks else 0.0))
         draw_peak_marks(fig, tr, axis, window, lambda val, s=shift: val + s, 0.08 * step)
-        fig.add_annotation(
-            xref="paper", yref="y", x=1.005, y=float(np.percentile(v, 5)) + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
-            xanchor="left", yanchor="middle", font={"size": 11, "color": tr.label_color or color}, name="kabal-cascade-label",
-        )  # fmt: skip
+        if side_labels:
+            fig.add_annotation(
+                xref="paper", yref="y", x=1.005, y=float(np.percentile(v, 5)) + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
+                xanchor="left", yanchor="middle", font={"size": 11, "color": tr.label_color or color}, name="kabal-cascade-label",
+            )  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
     floor = (min(base_levels) - 0.05 * step) if base_levels else 0.0
     if sticks:
@@ -494,15 +501,24 @@ def build_cascade_figure(
     if tops:
         hi = max(tops) + 0.1 * step
         fig.update_yaxes(range=[floor, hi])
-    fig.update_yaxes(title_text=(y_title or _y_title(normalised)) + " + offset", showticklabels=normalised)
+    left = 70
+    if y_ticks is not None and len(y_ticks) == len(base_levels):
+        ticktext = [f"<span style='color:{AMBER_TEXT}'>{html_escape(t)}</span>" if amber else html_escape(t) for t, amber in y_ticks]
+        fig.update_yaxes(title_text=y_title or "", tickmode="array", tickvals=base_levels, ticktext=ticktext, showticklabels=True,
+                         ticks="outside", zeroline=False)  # fmt: skip
+        longest = max((len(t) for t, _a in y_ticks), default=0)
+        left = int(min(260, max(70, 7 * longest + (40 if y_title else 20))))
+    else:
+        fig.update_yaxes(title_text=(y_title or _y_title(normalised)) + " + offset", showticklabels=normalised)
     fig.update_xaxes(title_text=AXIS_LABELS[axis])
     if rng is not None:
         fig.update_xaxes(range=rng)
     elif axis == "d":
         fig.update_xaxes(autorange="reversed")
     fig.update_layout(
-        uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 190, "t": 30, "b": 55}
-    )
+        uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False,
+        margin={"l": left, "r": 190 if (side_labels or sticks or bands) else 40, "t": 30, "b": 55},
+    )  # fmt: skip
     return fig
 
 
@@ -1169,6 +1185,8 @@ class OrderedPattern:
     potential: float | None
     label: str
     amber: bool = False
+    #: the y tick when it differs from ``label`` (2026-11-20: "D 0.50 V" or the scan name; ``label`` stays the profile marker's text)
+    tick: str | None = None
 
 
 def build_soc_ordered_figure(
@@ -1182,14 +1200,18 @@ def build_soc_ordered_figure(
     potential_label: str = "",
     order_title: str = "Reaction path",
     max_points: int = DEFAULT_MAX_POINTS,
+    side_labels: bool = True,
 ) -> go.Figure:
     """Ex-situ XRD at states of charge in reaction-path or acquisition order (2026-11-19).
 
-    The patterns are stacked in the given order (first at the bottom), one row each, with the order label as the y tick (amber when the
-    scan's state is missing). One potential can occur twice on a path (D 0.50 and C 0.50), so the patterns cannot share the voltage
-    axis: the voltage profile (left) keeps its own, with a marker per scan named by the same label."""
+    The patterns are stacked in the given order (first at the bottom; the caller reverses the list to read from the top), one row
+    each, with the item's ``tick`` (else its order label) as the y tick (amber when the scan's state is missing). One potential can
+    occur twice on a path (D 0.50 and C 0.50), so the patterns cannot share the voltage axis: the voltage profile (left) keeps its own,
+    with a marker per scan named by the order label. ``side_labels = False``: no scan names on the right (the ticks are the names)."""
     has_profile = profile is not None
-    fig = make_subplots(rows=1, cols=2 if has_profile else 1, column_widths=[0.3, 0.7] if has_profile else [1.0], horizontal_spacing=0.09)
+    longest = max((len(it.tick or it.label or "") for it in items), default=0)  # room for the ticks between the panels / on the left
+    fig = make_subplots(rows=1, cols=2 if has_profile else 1, column_widths=[0.3, 0.7] if has_profile else [1.0],
+                        horizontal_spacing=min(0.25, max(0.09, 0.0065 * longest + 0.03)))  # fmt: skip
     pcol = 2 if has_profile else 1
     traces = [it.trace for it in items]
     wl0 = traces[0].wavelength if traces else None
@@ -1213,11 +1235,12 @@ def build_soc_ordered_figure(
         pot = f" · E = {it.potential:.3f} V" if it.potential is not None else " · no potential"
         fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=it.trace.label, showlegend=False, line={"color": color, "width": 1.3},
                                  hovertemplate="%{x:.4f}<extra>" + it.trace.label + pot + "</extra>"), row=1, col=pcol)  # fmt: skip
-        tick = html_escape(it.label or str(k + 1))
+        tick = html_escape(it.tick or it.label or str(k + 1))
         ticktext.append(f"<span style='color:{AMBER_TEXT}'>{tick}</span>" if it.amber else tick)
-        fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
-                           showarrow=False, xanchor="left", yanchor="middle",
-                           font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
+        if side_labels:
+            fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
+                               showarrow=False, xanchor="left", yanchor="middle",
+                               font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
         draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + (val - f) * scale, 0.09, row=1, col=pcol)
     floor = -0.3
     yref = "y2" if has_profile else "y"
@@ -1265,7 +1288,9 @@ def build_soc_ordered_figure(
         fig.update_xaxes(range=rng, row=1, col=pcol)
     elif axis == "d":
         fig.update_xaxes(autorange="reversed", row=1, col=pcol)
-    fig.update_layout(uirevision=f"{UIREVISION}-soc-ord-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 200, "t": 30, "b": 55})
+    left = 70 if has_profile else int(min(260, max(70, 7 * longest + 40)))
+    right = 200 if (side_labels or sticks or bands) else 40
+    fig.update_layout(uirevision=f"{UIREVISION}-soc-ord-{axis}-{rng}", showlegend=False, margin={"l": left, "r": right, "t": 30, "b": 55})
     return fig
 
 

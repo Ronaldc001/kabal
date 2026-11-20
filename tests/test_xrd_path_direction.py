@@ -69,8 +69,8 @@ def test_the_figures_follow_the_direction_and_auto_reads_the_linked_experiment(s
     svc, ids = series  # charged 2.0, discharged -0.40, pristine, charged 1.6, discharged -0.13; no experiment yet
     prm = ProcessingParams()
 
-    def first_labels(out) -> list[str]:
-        return [a.text.split(" · ")[0] for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"]
+    def first_labels(out) -> list[str]:  # 2026-11-20: the path reads from the top down; the annotations are drawn bottom first
+        return [a.text.split(" · ")[0] for a in out.figure.layout.annotations if a.name == "kabal-cascade-label"][::-1]
 
     assert first_labels(xr.figure_cascade(svc, ids, prm, order="path", direction="discharge_first"))[:3] == ["P", "D −0.13", "D −0.40"]
     assert first_labels(xr.figure_cascade(svc, ids, prm, order="path", direction="charge_first"))[:3] == ["P", "C 1.60", "C 2.00"]
@@ -87,10 +87,10 @@ def test_the_figures_follow_the_direction_and_auto_reads_the_linked_experiment(s
     auto = xr.figure_cascade(svc, ids, prm, order="path", direction="auto")
     assert first_labels(auto)[1].startswith("C") and any("charge first" in n for n in auto.notes)
     heat = xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="path", direction="charge_first")
-    assert [t.split(" · ")[0] for t in heat.figure.layout.yaxis.ticktext][:2] == ["P", "C 1.60"]
+    assert [t.split(" · ")[0] for t in heat.figure.layout.yaxis.ticktext][::-1][:2] == ["P", "C 1.60"]  # top row first
     soc = xr.figure_soc(svc, ids, prm, order="path", direction="charge_first")
     ticks = next(a.ticktext for a in soc.figure.select_yaxes() if a.ticktext)
-    assert [t.split("<")[0] for t in ticks][:2] == ["P", "C 1.60"]
+    assert [t.split("<")[0] for t in ticks][::-1][:2] == ["P", "C 1.60"]
     from tests.test_xrd_evolution import _ref
 
     ref = _ref(svc, "Phase A", 28.44)
@@ -102,19 +102,31 @@ def test_the_compare_control_shows_on_the_path_and_travels_in_the_plotspec(app: 
     cv = _to_compare(app, ["EXP-0001"])
     x = cv._xrd
     cv._one_plot_selector.value = "XRD cascade"
+    assert x.scan_order.value == "path" and x.y_labels.value == "potential"  # 2026-11-20: the defaults of a new comparison
+    x.scan_order.value = "potential"
     assert not x.path_dir.visible  # only with the reaction path
+    assert x.y_labels.visible  # the cascade takes the y labels in any order
+    cv._one_plot_selector.value = "XRD heatmap"
+    assert not x.y_labels.visible  # the heatmap by potential has a potential axis
+    cv._one_plot_selector.value = "XRD cascade"
     x.scan_order.value = "path"
     assert x.path_dir.visible and x.path_dir.value == "auto"
     # EXP-0001's cycling starts with a charge (this fixture): Auto says so, not amber
     assert "Auto: charge first" in x.path_dir_note.object and "#fef3c7" not in x.path_dir_note.object
     x.path_dir.value = "charge_first"
+    x.y_labels.value = "name"
     spec = x.to_spec(with_provenance=False)
-    assert spec.display["path_direction"] == "charge_first"
+    assert spec.display["path_direction"] == "charge_first" and spec.display["y_labels"] == "name"
     parsed = ps.parse(ps.to_dict(spec))
     assert parsed.ok, parsed.issues
     x.path_dir.value = "auto"
+    x.y_labels.value = "potential"
     x.apply_spec(parsed.spec)
-    assert x.path_dir.value == "charge_first"
+    assert x.path_dir.value == "charge_first" and x.y_labels.value == "name"
+    old = ps.to_dict(spec)
+    del old["display"]["y_labels"]  # a panel saved before 2026-11-20 keeps its look: the relative-intensity axis
+    x.apply_spec(ps.parse(old).spec)
+    assert x.y_labels.value == "intensity"
     cv._one_plot_selector.value = "XRD phase evolution"
     x.evol_x.value = "path"
     x._sync_boxes()

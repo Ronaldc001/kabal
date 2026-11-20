@@ -64,6 +64,26 @@ def path_labels(states: Sequence[str], cycles: Sequence[int], potentials: Sequen
     return out
 
 
+def potential_labels(states: Sequence[str], cycles: Sequence[int], potentials: Sequence[float | None]) -> list[str]:
+    """The y-axis tick of each scan in "Potential labels" mode (2026-11-20), in the order given: ``Pristine``, ``D 0.50 V``,
+    ``C 1.65 V``, ``? 0.50 V`` (state unknown; ``?`` alone without a potential). More than one cycle: ``D1 0.50 V``, ``C2 1.65 V``."""
+    short = path_labels(states, cycles, potentials)
+    out = []
+    for state, e, lab in zip(states, potentials, short, strict=True):
+        if state == "pristine":
+            out.append("Pristine")
+            continue
+        letter = lab.split(" ", 1)[0]
+        pot = format_potential(e)
+        out.append(f"{letter} {pot} V" if pot else letter)
+    return out
+
+
+#: the y-axis labels of the cascade, the ordered "vs state of charge" and the heatmap (2026-11-20; stored in the PlotSpec)
+Y_LABEL_MODES = ("potential", "intensity", "name")
+Y_LABEL_LABELS = {"Potential labels": "potential", "Relative intensity": "intensity", "Sample name": "name"}
+
+
 #: the order of the scans in "vs state of charge", the cascade and the heatmap (2026-11-19); "potential" is the default
 SCAN_ORDERS = ("potential", "path", "acquisition")
 SCAN_ORDER_LABELS = {"Potential": "potential", "Reaction path": "path", "Acquisition order": "acquisition"}
@@ -125,9 +145,12 @@ __all__ = [
     "PATH_DIRECTION_LABELS",
     "SCAN_ORDERS",
     "SCAN_ORDER_LABELS",
+    "Y_LABEL_LABELS",
+    "Y_LABEL_MODES",
     "format_potential",
     "path_labels",
     "path_order",
+    "potential_labels",
     "resolve_direction",
     "scan_order",
     "state_missing",

@@ -315,6 +315,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "measured_mode": "pattern",
             "order": "path",
             "path_direction": "charge_first",
+            "y_labels": "potential",
             "show_grid": False,
         },
     },
@@ -353,6 +354,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "measured_mode": "sticks",
             "order": "acquisition",
             "path_direction": "auto",
+            "y_labels": "name",
             "show_grid": False,
         },
     },
@@ -370,7 +372,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
                         "mode": "intensity", "ref_scan_id": None, "column_norm": False, "noise_k": 3.0,
                         "saturate_pct": 100.0, "colour_mode": "single", "split_pct": 20.0},
         },
-        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "order": "potential", "path_direction": "discharge_first", "show_grid": False},
+        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "order": "potential", "path_direction": "discharge_first",
+                    "y_labels": "intensity", "show_grid": False},
     },
     "xrd_operando": {
         "experiments": [
