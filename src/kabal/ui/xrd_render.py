@@ -721,8 +721,12 @@ def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
+    label_text: str = "state_potential", side_names: bool = True,
 ) -> FigureOut:  # fmt: skip
     """Cascade in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``).
+
+    ``label_text`` (2026-11-20, second round) = what the ticks say (``core.xrd.path.LABEL_TEXTS``); long ones are cut with "…" (full
+    text on hover). ``side_names``: with ``y_labels = "potential"`` also the names right of the plot (off in new panels).
 
     ``potential``: the lowest potential at the bottom. ``path`` / ``acquisition`` (2026-11-20): read from the TOP down (pristine at the
     top, then the path). ``y_labels`` (2026-11-20): ``intensity`` = the relative-intensity axis with the order label in front of each
@@ -741,7 +745,7 @@ def figure_cascade(
         idents, styles = _identify_traces(svc, traces, kept, processing, references or [], identify, notes)
         ticks: list[tuple[str, bool]] | None = None
         if y_labels in ("potential", "name"):
-            texts, ambers = seq.ticks(y_labels)
+            texts, ambers = seq.ticks(y_labels, label_text)
             pos = {sid: k for k, sid in enumerate(seq.ids)}
             ticks = [(texts[pos[s.scan_id]], ambers[pos[s.scan_id]]) for s in kept]
         if order in TOP_DOWN_ORDERS:  # the first scan of the order at the top: the builder stacks from the bottom
@@ -764,7 +768,7 @@ def figure_cascade(
             bands=bands or None,
             y_title=y_title,
             y_ticks=ticks,
-            side_labels=y_labels != "name",
+            side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
         )
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                          identifications=idents, phase_styles=styles)  # fmt: skip
@@ -807,6 +811,7 @@ def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
+    label_text: str = "state_potential", side_names: bool = True,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
@@ -821,7 +826,7 @@ def figure_soc(
     """
     if order in ("path", "acquisition"):
         return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
-                                           identify, direction, y_labels))  # fmt: skip
+                                           identify, direction, y_labels, label_text, side_names))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -889,10 +894,10 @@ def figure_soc(
 def _soc_ordered(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
     references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
-    direction: str = "auto", y_labels: str = "intensity",
+    direction: str = "auto", y_labels: str = "intensity", label_text: str = "state_potential", side_names: bool = True,
 ) -> FigureOut:  # fmt: skip
     seq = ordered_scans(svc, scan_ids, order, direction)
-    texts, tick_amber = seq.ticks(y_labels)
+    texts, tick_amber = seq.ticks(y_labels, label_text)
     traces, use_axis, notes, kept = _compare_traces(svc, seq.ids, processing, axis)
     notes = [*seq.notes, *notes]
     if not traces:
@@ -920,7 +925,7 @@ def _soc_ordered(
     bands = reference_bands(svc, references or [], notes, measured_mode, processing)
     title = "Scan" if y_labels == "name" else title
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title,
-                                      side_labels=y_labels != "name")  # fmt: skip
+                                      side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names))  # fmt: skip
     return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                      identifications=idents, phase_styles=styles)  # fmt: skip
 
@@ -1025,7 +1030,7 @@ def figure_diff(
 def figure_heatmap(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, window: list[float] | None = None, norm: dict[str, Any] | None = None,
     color_scale: str = "sqrt", show_grid: bool = False, axis: str = "2theta", order: str = "potential", direction: str = "auto",
-    y_labels: str = "intensity",
+    y_labels: str = "intensity", label_text: str = "state_potential",
 ) -> FigureOut:  # fmt: skip
     """Heatmap of the scans against their potential (``order = "potential"``, the default) or, one row per scan, in reaction-path or
     acquisition order (2026-11-19; the order labels are the y ticks, amber when the scan's state / time is missing; 2026-11-20: the
@@ -1081,7 +1086,7 @@ def figure_heatmap(
             at = {p.scan.scan_id: i for i, p in enumerate(series)}
             top = len(seq.ids) - 1  # 2026-11-20: the first scan of the order is the TOP row
             rows = [(at[sid], float(top - k), series[at[sid]].potential.flagged) for k, sid in enumerate(seq.ids)]
-            texts, tick_amber = seq.ticks(y_labels)
+            texts, tick_amber = seq.ticks(y_labels, label_text)
             if texts:  # "Potential labels" / "Sample name"
                 row_labels, row_amber = texts, tick_amber
             else:
@@ -1335,13 +1340,30 @@ class OrderedScans:
     pot_labels: list[str] = field(default_factory=list)
     state_amber: list[bool] = field(default_factory=list)
     names: list[str] = field(default_factory=list)
+    #: 2026-11-20 (second round): "Potential only" texts ("0.50 V"; the state word without a potential) and the full names (the file
+    #: name without its extension, else the scan's name)
+    pot_only: list[str] = field(default_factory=list)
+    full_names: list[str] = field(default_factory=list)
 
-    def ticks(self, mode: str) -> tuple[list[str], list[bool]]:
-        """``(tick texts, amber flags)`` of the y axis in ``mode`` (``potential`` / ``name``; ``intensity`` has no ticks: empty)."""
+    def texts(self, label_text: str = "state_potential") -> list[str]:
+        """The label of each scan for ``label_text`` (``core.xrd.path.LABEL_TEXTS``), full length (the builders shorten them)."""
+        if label_text == "potential":
+            return list(self.pot_only)
+        if label_text == "display_name":
+            return list(self.names)
+        if label_text == "full_name":
+            return list(self.full_names)
+        return list(self.pot_labels)
+
+    def ticks(self, mode: str, label_text: str = "state_potential") -> tuple[list[str], list[bool]]:
+        """``(tick texts, amber flags)`` of the y axis in ``mode``: ``potential`` = the labels chosen by ``label_text`` (amber when the
+        scan's state is missing and the label is about the state); ``name`` = the names (the full ones with ``label_text = full_name``);
+        ``intensity`` has no ticks: empty."""
         if mode == "potential":
-            return list(self.pot_labels), list(self.state_amber)
+            amber = list(self.state_amber) if label_text in ("state_potential", "potential") else [False] * len(self.names)
+            return self.texts(label_text), amber
         if mode == "name":
-            return list(self.names), [False] * len(self.names)
+            return (list(self.full_names) if label_text == "full_name" else list(self.names)), [False] * len(self.names)
         return [], []
 
 
@@ -1386,7 +1408,7 @@ def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential",
     """The scans of a comparison in ``mode`` order (``core.xrd.path.scan_order``) with their labels. Reaction path: each scan's state
     (amber when missing) and potential; scans without a state go last. Acquisition: the scans' acquisition times; scans without one last."""
     from kabal.core.xrd.evolution import state_of
-    from kabal.core.xrd.path import path_labels, potential_labels, scan_order, state_missing
+    from kabal.core.xrd.path import path_labels, potential_labels, potential_only_labels, scan_order, state_missing
 
     scans = [svc.store.require_scan(s) for s in scan_ids]
     states = [state_of(s.meta) for s in scans]
@@ -1414,7 +1436,18 @@ def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential",
     pot_labels = potential_labels([states[i] for i in order], [cycles[i] for i in order], [pots[i] for i in order])
     state_amber = [state_missing(states[i]) for i in order]
     names = [scans[i].name for i in order]
-    return OrderedScans([scan_ids[i] for i in order], labels, amber, notes, way, fallback, way_note, pot_labels, state_amber, names)
+    pot_only = potential_only_labels([states[i] for i in order], [pots[i] for i in order])
+    full = [_full_name(scans[i]) for i in order]
+    return OrderedScans([scan_ids[i] for i in order], labels, amber, notes, way, fallback, way_note, pot_labels, state_amber, names,
+                        pot_only, full)  # fmt: skip
+
+
+def _full_name(scan: XrdScan) -> str:
+    """The name a scan was read from: its file name without the extension (else its own name)."""
+    from pathlib import PurePath
+
+    src = (scan.source_filename or "").strip()
+    return PurePath(src.replace("\\", "/")).stem if src else scan.name
 
 
 def path_sequence(svc: XrdService, scan_ids: list[str], direction: str = "discharge_first") -> tuple[list[str], list[str], list[str]]:
@@ -2037,6 +2070,8 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             identify=spec.analysis.get("identify"),
             direction=d.get("path_direction") or "auto",
             y_labels=d.get("y_labels") or "intensity",
+            label_text=d.get("label_text") or "state_potential",
+            side_names=bool(d.get("side_names")),
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -2053,11 +2088,13 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             identify=spec.analysis.get("identify"),
             direction=d.get("path_direction") or "auto",
             y_labels=d.get("y_labels") or "intensity",
+            label_text=d.get("label_text") or "state_potential",
+            side_names=bool(d.get("side_names")),
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),
                            order=d.get("order") or "potential", direction=d.get("path_direction") or "auto",
-                           y_labels=d.get("y_labels") or "intensity")  # fmt: skip
+                           y_labels=d.get("y_labels") or "intensity", label_text=d.get("label_text") or "state_potential")  # fmt: skip
     elif spec.kind == "xrd_diff":
         df_ = spec.analysis.get("diff") or {}
         out = figure_diff(

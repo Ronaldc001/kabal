@@ -316,6 +316,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "order": "path",
             "path_direction": "charge_first",
             "y_labels": "potential",
+            "label_text": "potential",
+            "side_names": True,
             "show_grid": False,
         },
     },
@@ -355,6 +357,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "order": "acquisition",
             "path_direction": "auto",
             "y_labels": "name",
+            "label_text": "full_name",
+            "side_names": False,
             "show_grid": False,
         },
     },
@@ -373,7 +377,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
                         "saturate_pct": 100.0, "colour_mode": "single", "split_pct": 20.0},
         },
         "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "order": "potential", "path_direction": "discharge_first",
-                    "y_labels": "intensity", "show_grid": False},
+                    "y_labels": "intensity", "label_text": "display_name", "show_grid": False},
     },
     "xrd_operando": {
         "experiments": [

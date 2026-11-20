@@ -464,8 +464,10 @@ def build_cascade_figure(
         color = tr.color or get_dataset_color(i)
         if zero_lines:
             fig.add_hline(y=shift, line={"color": "#cbd5e1", "width": 1, "dash": "dot"})
+        # 2026-11-20: the hover carries the full tick text (the tick itself may be cut with "…")
+        extra = f"{html_escape(y_ticks[i][0])} · {tr.label}" if y_ticks is not None and i < len(y_ticks) else tr.label
         fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=tr.label, showlegend=False, line={"color": color, "width": 1.3},
-                                 hovertemplate="%{x:.4f}<br>%{customdata:.4g}<extra>" + tr.label + "</extra>", customdata=decimate(x, y, max_points)[1]))  # fmt: skip
+                                 hovertemplate="%{x:.4f}<br>%{customdata:.4g}<extra>" + extra + "</extra>", customdata=decimate(x, y, max_points)[1]))  # fmt: skip
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
         v = y[vis] if vis.any() else y
         base_levels.append(float(np.percentile(v, 5)) + shift)
@@ -503,11 +505,10 @@ def build_cascade_figure(
         fig.update_yaxes(range=[floor, hi])
     left = 70
     if y_ticks is not None and len(y_ticks) == len(base_levels):
-        ticktext = [f"<span style='color:{AMBER_TEXT}'>{html_escape(t)}</span>" if amber else html_escape(t) for t, amber in y_ticks]
+        ticktext = [tick_label(t, amber) for t, amber in y_ticks]
         fig.update_yaxes(title_text=y_title or "", tickmode="array", tickvals=base_levels, ticktext=ticktext, showticklabels=True,
                          ticks="outside", zeroline=False)  # fmt: skip
-        longest = max((len(t) for t, _a in y_ticks), default=0)
-        left = int(min(260, max(70, 7 * longest + (40 if y_title else 20))))
+        left = tick_margin([t for t, _a in y_ticks], bool(y_title))
     else:
         fig.update_yaxes(title_text=(y_title or _y_title(normalised)) + " + offset", showticklabels=normalised)
     fig.update_xaxes(title_text=AXIS_LABELS[axis])
@@ -643,6 +644,24 @@ def _add_stick_band(
 
 def _short(label: str, n: int = 26) -> str:
     return label if len(label) <= n else label[: n - 1] + "…"
+
+
+def tick_label(text: str, amber: bool = False) -> str:
+    """A y tick of the ordered XRD figures (2026-11-20): cut to ``LABEL_MAX_CHARS`` with "…", typeset (V2S3 -> V₂S₃), amber when
+    flagged. The span that colours it would stop the app's typesetting, so it is typeset here."""
+    from kabal.core.typeset import typeset
+    from kabal.core.xrd.path import LABEL_MAX_CHARS, fit_label
+
+    shown = typeset(html_escape(fit_label(text, LABEL_MAX_CHARS)))
+    return f"<span style='color:{AMBER_TEXT}'>{shown}</span>" if amber else shown
+
+
+def tick_margin(texts: list[str], titled: bool = True) -> int:
+    """Left margin (px) for ticks of these (full) texts once cut to ``LABEL_MAX_CHARS``: about 7 px per character at the tick font."""
+    from kabal.core.xrd.path import LABEL_MAX_CHARS
+
+    longest = max((min(len(t), LABEL_MAX_CHARS) for t in texts), default=0)
+    return int(max(70, 7 * longest + (40 if titled else 20)))
 
 
 def _transform(z: np.ndarray, scale: str, floor: float | None = None) -> tuple[np.ndarray, str]:
@@ -1209,7 +1228,10 @@ def build_soc_ordered_figure(
     occur twice on a path (D 0.50 and C 0.50), so the patterns cannot share the voltage axis: the voltage profile (left) keeps its own,
     with a marker per scan named by the order label. ``side_labels = False``: no scan names on the right (the ticks are the names)."""
     has_profile = profile is not None
-    longest = max((len(it.tick or it.label or "") for it in items), default=0)  # room for the ticks between the panels / on the left
+    from kabal.core.xrd.path import LABEL_MAX_CHARS
+
+    # room for the ticks (cut to LABEL_MAX_CHARS) between the panels / on the left
+    longest = max((min(len(it.tick or it.label or ""), LABEL_MAX_CHARS) for it in items), default=0)
     fig = make_subplots(rows=1, cols=2 if has_profile else 1, column_widths=[0.3, 0.7] if has_profile else [1.0],
                         horizontal_spacing=min(0.25, max(0.09, 0.0065 * longest + 0.03)))  # fmt: skip
     pcol = 2 if has_profile else 1
@@ -1233,10 +1255,11 @@ def build_soc_ordered_figure(
         color = it.trace.color or get_dataset_color(k)
         xd, yd = decimate(_x(tt, axis, it.trace.wavelength), k + (y - floor_level) * scale, max_points)
         pot = f" · E = {it.potential:.3f} V" if it.potential is not None else " · no potential"
+        full = it.tick or it.label or str(k + 1)
+        head = f"{html_escape(full)} · " if it.tick else ""  # the full tick text (the tick may be cut with "…")
         fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=it.trace.label, showlegend=False, line={"color": color, "width": 1.3},
-                                 hovertemplate="%{x:.4f}<extra>" + it.trace.label + pot + "</extra>"), row=1, col=pcol)  # fmt: skip
-        tick = html_escape(it.tick or it.label or str(k + 1))
-        ticktext.append(f"<span style='color:{AMBER_TEXT}'>{tick}</span>" if it.amber else tick)
+                                 hovertemplate="%{x:.4f}<extra>" + head + it.trace.label + pot + "</extra>"), row=1, col=pcol)  # fmt: skip
+        ticktext.append(tick_label(full, it.amber))
         if side_labels:
             fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
                                showarrow=False, xanchor="left", yanchor="middle",
@@ -1413,11 +1436,12 @@ def build_potential_heatmap_figure(
     if row_labels:  # 2026-11-19: rows in path / acquisition order at 0, 1, 2 ... (``potentials`` are those positions), labelled ticks
         labels_sorted = [row_labels[int(i)] for i in order]
         amber_sorted = [bool(row_amber[int(i)]) if row_amber else False for i in order]
-        ticktext = [f"<span style='color:{AMBER_TEXT}'>{html_escape(t)}</span>" if a else html_escape(t)
-                    for t, a in zip(labels_sorted, amber_sorted, strict=True)]  # fmt: skip
+        ticktext = [tick_label(t, a) for t, a in zip(labels_sorted, amber_sorted, strict=True)]  # cut with "…", typeset
         fig.update_yaxes(title_text=y_title or "Scan", tickmode="array", tickvals=list(pots), ticktext=ticktext,
                          range=[float(min(pots)) - 0.5, float(max(pots)) + 0.5])  # fmt: skip
-        fig.update_traces(hovertemplate="%{x:.3f}<br>row %{y:.0f}<extra>scan</extra>", selector={"name": "scan potentials"})
+        # the row markers at the left edge carry the full label on hover
+        fig.update_traces(hovertext=[html_escape(t) for t in labels_sorted], hovertemplate="%{hovertext}<extra>scan</extra>",
+                          selector={"name": "scan potentials"})  # fmt: skip
         fig.update_traces(hovertemplate=hm["hovertemplate"].replace("%{y:.3f} V", "row %{y:.0f}"), selector={"type": "heatmap"})
     else:
         fig.update_yaxes(title_text=axis_title("Potential (V)", potential_label), range=data_y_range(pots))
@@ -1432,7 +1456,7 @@ def build_potential_heatmap_figure(
             xanchor="left",
             font={"size": 11, "color": "#9a3412"},
         )
-    fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": 170 if row_labels else 70, "r": 110, "t": 50, "b": 55})
+    fig.update_layout(uirevision=f"{UIREVISION}-hm", margin={"l": tick_margin(row_labels) + 10 if row_labels else 70, "r": 110, "t": 50, "b": 55})
     if crange is not None:
         _mark_colour_bar(fig, crange, saturate_pct, split_pct)
     if gated:

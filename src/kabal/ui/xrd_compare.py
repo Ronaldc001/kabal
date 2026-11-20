@@ -23,7 +23,7 @@ import panel as pn
 
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
-from kabal.core.xrd.path import PATH_DIRECTION_LABELS, SCAN_ORDER_LABELS, Y_LABEL_LABELS
+from kabal.core.xrd.path import LABEL_TEXT_LABELS, PATH_DIRECTION_LABELS, SCAN_ORDER_LABELS, Y_LABEL_LABELS
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdStoreError
 from kabal.storage.xrd_service import MEASURED_PREFIX, XrdService
@@ -277,6 +277,16 @@ class XrdCompare:
                         "names as the ticks.",
             **w,
         )  # fmt: skip
+        # 2026-11-20 (second round): what the labels say, and the names right of the plot with "Potential labels" (off: full width)
+        self.label_text = pn.widgets.Select(
+            name="Label text", options=LABEL_TEXT_LABELS, value="state_potential", css_classes=["kabal-xrd-label-text"],
+            description="State + potential: Pristine, D −0.40 V, C 1.65 V. Potential only: −0.40 V. Display name: the scan's name. Full "
+                        "name: the file name it was read from. Long labels are cut with … (the full text is in the hover).",
+            **w,
+        )  # fmt: skip
+        self.side_names = pn.widgets.Checkbox(
+            name="Also show names on the right", value=False, margin=(4, 8, 4, 8), css_classes=["kabal-xrd-side-names"]
+        )
         # 2026-11-20: the direction of the reaction path (Auto = from the linked cycling data's first half-cycle, else discharge first)
         self.path_dir = pn.widgets.Select(
             name="Reaction path direction", options=PATH_DIRECTION_LABELS, value="auto", css_classes=["kabal-xrd-path-dir"],
@@ -406,7 +416,7 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
-                   self.scan_order, self.path_dir, self.y_labels,
+                   self.scan_order, self.path_dir, self.y_labels, self.label_text, self.side_names,
                    self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.hm_saturate, self.hm_colour_mode,
                    self.hm_split, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
                    self.win_rel, self.win_x, self.wt_axis, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
@@ -415,7 +425,7 @@ class XrdCompare:
 
         # D1: titled sections, one per job
         self._sec_view = section_card("View", self.view, self.scan_order, self.path_dir, self.path_dir_note, self.y_labels,
-                                      css="kabal-xrd-cmp-sec-view", open=True)  # fmt: skip
+                                      self.label_text, self.side_names, css="kabal-xrd-cmp-sec-view", open=True)  # fmt: skip
         self._sec_scans = section_card("Patterns", self._pattern_rows, css="kabal-xrd-cmp-sec-scans", open=True,
                                        note="One row per selected experiment: choose the pattern to use (the active processing, the counts as measured, or a processed "
                                             "pattern saved in its XRD workspace).")  # fmt: skip
@@ -558,6 +568,8 @@ class XrdCompare:
         self.path_dir.visible = self.path_dir_note.visible = on_path
         # the y labels: the cascade in any order; "vs state of charge" and the heatmap only when stacked (path / acquisition order)
         self.y_labels.visible = k == "xrd_cascade" or (ordered and self.scan_order.value != "potential")
+        self.label_text.visible = self.y_labels.visible and self.y_labels.value != "intensity"
+        self.side_names.visible = self.y_labels.visible and self.y_labels.value == "potential" and k in ("xrd_cascade", "xrd_soc")
         self.norm.visible = patterns
         self.log_y.visible = k == "xrd_compare"
         self.offset.visible = k == "xrd_cascade"
@@ -1287,13 +1299,15 @@ class XrdCompare:
             out = xr.figure_cascade(
                 svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value, order=self.scan_order.value,
                 identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value,
+                label_text=self.label_text.value, side_names=bool(self.side_names.value),
             )
         elif k == "xrd_soc":
             out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value,
-                                identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value)
+                                identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value,
+                                label_text=self.label_text.value, side_names=bool(self.side_names.value))
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value,
-                                    direction=self.path_dir.value, y_labels=self.y_labels.value)
+                                    direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value)
         elif k == "xrd_diff":
             out = xr.figure_diff(
                 svc,
@@ -1421,11 +1435,13 @@ class XrdCompare:
             display.update(log_y=bool(self.log_y.value), references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_cascade":
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
-                           path_direction=self.path_dir.value, y_labels=self.y_labels.value)
+                           path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
+                           side_names=bool(self.side_names.value))
             extra["identify"] = self.identify.settings()
         elif k == "xrd_soc":
             display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
-                           path_direction=self.path_dir.value, y_labels=self.y_labels.value)
+                           path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
+                           side_names=bool(self.side_names.value))
             extra["profile"] = self.profile()
             extra["identify"] = self.identify.settings()
         elif k == "xrd_diff":
@@ -1443,6 +1459,7 @@ class XrdCompare:
                 "order": self.scan_order.value,
                 "path_direction": self.path_dir.value,
                 "y_labels": self.y_labels.value,
+                "label_text": self.label_text.value,
             }
             extra["heatmap"] = self.heatmap_norm()
         elif k == "xrd_peak_track":
@@ -1516,6 +1533,8 @@ class XrdCompare:
             self.scan_order.value = d.get("order") or "potential"
             self.path_dir.value = d.get("path_direction") or "auto"
             self.y_labels.value = d.get("y_labels") or "intensity"  # a panel saved before 2026-11-20: the look it was saved with
+            self.label_text.value = d.get("label_text") or "state_potential"
+            self.side_names.value = bool(d.get("side_names"))
             self._apply_references(d.get("references", []))
             self._sync_identify_phases()
             self.identify.apply(a.get("identify"))

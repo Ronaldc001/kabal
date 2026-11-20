@@ -1003,17 +1003,28 @@ def _typeset_font_paths(fig: go.Figure) -> list[tuple[Any, str]]:
     return out
 
 
+def _tick_text_axes(fig: go.Figure) -> list[Any]:
+    """The axes of ``fig`` with tick texts of their own (``tickmode = "array"``; 2026-11-20: tick labels are typeset too)."""
+    return [a for a in list(fig.select_xaxes()) + list(fig.select_yaxes()) if a.ticktext]
+
+
 def needs_typesetting(fig: go.Figure) -> bool:
     """True when a text of ``fig`` would change with :func:`kabal.core.typeset.typeset` (cheap; no copy)."""
-    return any(ts.needs_typesetting(getattr(obj, attr, None)) for obj, attr in _typeset_font_paths(fig))
+    if any(ts.needs_typesetting(getattr(obj, attr, None)) for obj, attr in _typeset_font_paths(fig)):
+        return True
+    return any(ts.needs_typesetting(t) for a in _tick_text_axes(fig) for t in a.ticktext)
 
 
 def apply_typesetting(fig: go.Figure) -> None:
-    """Typeset (in place) the texts of ``fig``: chemical formulas, unit exponents and ion charges (``core.typeset``)."""
+    """Typeset (in place) the texts of ``fig``: chemical formulas, unit exponents and ion charges (``core.typeset``), tick texts too."""
     for obj, attr in _typeset_font_paths(fig):
         value = getattr(obj, attr, None)
         if ts.needs_typesetting(value):
             setattr(obj, attr, ts.typeset(value))
+    for axis in _tick_text_axes(fig):
+        texts = list(axis.ticktext)
+        if any(ts.needs_typesetting(t) for t in texts):
+            axis.ticktext = [ts.typeset(t) if isinstance(t, str) else t for t in texts]
 
 
 def restyle(

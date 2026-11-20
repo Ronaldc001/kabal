@@ -86,9 +86,12 @@ def _choose(page: Page, css: str, label: str) -> None:
     visual_wait.idle(page)
 
 
-def test_visual_reaction_path_top_down_with_potential_labels(page: Page, real_server: str) -> None:
-    lines = ["States and potentials typed by the test (not read from the files): " + json.dumps({k: [s, e] for k, (_f, s, e) in SERIES.items()})]
-    _open_app(page, real_server, (1280, 900))
+EXPECTED = ["Pristine", "D 0.50 V", "C 1.65 V", "?"]
+TYPED = "States and potentials typed by the test (not read from the files): " + json.dumps({k: [s, e] for k, (_f, s, e) in SERIES.items()})
+
+
+def _to_compare(page: Page, server: str, view: str) -> None:
+    _open_app(page, server, (1280, 900))
     ARTIFACTS.mkdir(exist_ok=True)
     page.locator(".kabal-mode-switcher button:has-text('Compare')").first.click()
     page.wait_for_selector(".kabal-compare-plot-buttons", state="attached", timeout=10000)
@@ -97,18 +100,35 @@ def test_visual_reaction_path_top_down_with_potential_labels(page: Page, real_se
     visual_wait.idle(page)
     visual_wait.open_plot_card(page)
     page.wait_for_selector(".kabal-xrd-view-select select", timeout=10000)
-    _choose(page, ".kabal-xrd-view-select", "Cascade")
+    _choose(page, ".kabal-xrd-view-select", view)
+
+
+def test_visual_reaction_path_top_down_with_potential_labels(page: Page, real_server: str) -> None:
+    lines = [TYPED]
+    _to_compare(page, real_server, "Cascade")
+    expected = EXPECTED
     # the defaults of a new comparison: Reaction path, Potential labels
     assert page.locator(".kabal-xrd-scan-order select").first.input_value() == "Reaction path"
     assert page.locator(".kabal-xrd-y-labels select").first.input_value() == "Potential labels"
-    expected = ["Pristine", "D 0.50 V", "C 1.65 V", "?"]
     fig = _figure(page)
     lines.append(f"cascade / potential labels: {json.dumps(fig, ensure_ascii=False)}")
     assert _top_down(fig) == expected, fig
     assert "#b45309" in fig["ticktext"][fig["tickvals"].index(min(fig["tickvals"]))]  # no state: amber, at the bottom
+    assert not fig["side"], fig  # second round: no names on the right by default, the plot keeps its width
+    assert page.locator(".kabal-xrd-label-text select").first.input_value() == "State + potential"
     page.locator(".kabal-xrd-cmp-sec-view").first.screenshot(path=str(ARTIFACTS / "xrd1120_view_controls.png"))
     page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1120_cascade_potential_labels.png"))
     page.screenshot(path=str(ARTIFACTS / "xrd1120_cascade_page_1280.png"), full_page=True)
+    page.locator(".kabal-xrd-side-names input").first.check()
+    visual_wait.idle(page)
+    page.wait_for_timeout(500)
+    visual_wait.idle(page)
+    fig = _figure(page)
+    lines.append(f"cascade / potential labels + names on the right: {json.dumps(fig, ensure_ascii=False)}")
+    assert len(fig["side"]) == 4, fig
+    page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1120_cascade_with_side_names.png"))
+    page.locator(".kabal-xrd-side-names input").first.uncheck()
+    visual_wait.idle(page)
     _choose(page, ".kabal-xrd-y-labels", "Sample name")
     fig = _figure(page)
     lines.append(f"cascade / sample name: {json.dumps(fig, ensure_ascii=False)}")
@@ -119,7 +139,13 @@ def test_visual_reaction_path_top_down_with_potential_labels(page: Page, real_se
     lines.append(f"cascade / relative intensity: {json.dumps(fig, ensure_ascii=False)}")
     assert [t.split(" · ")[0] for _y, t in sorted(fig["side"], key=lambda p: -p[0])] == ["P", "D 0.50", "C 1.65", "?"], fig
     page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1120_cascade_relative_intensity.png"))
-    _choose(page, ".kabal-xrd-y-labels", "Potential labels")
+    (ARTIFACTS / "xrd1120_values_cascade.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def test_visual_heatmap_and_soc_labels(page: Page, real_server: str) -> None:
+    lines = [TYPED]
+    expected = EXPECTED
+    _to_compare(page, real_server, "Heatmap vs potential")
     for view, shot in (("Heatmap vs potential", "heatmap"), ("vs state of charge", "soc")):
         _choose(page, ".kabal-xrd-view-select", view)
         if page.locator(".kabal-xrd-scan-order select").first.input_value() != "Reaction path":
@@ -128,4 +154,12 @@ def test_visual_reaction_path_top_down_with_potential_labels(page: Page, real_se
         lines.append(f"{view} / potential labels: {json.dumps(fig, ensure_ascii=False)}")
         assert _top_down(fig) == expected, (view, fig)
         page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / f"xrd1120_{shot}_potential_labels.png"))
-    (ARTIFACTS / "xrd1120_values.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        if shot == "heatmap":
+            page.screenshot(path=str(ARTIFACTS / "xrd1120_heatmap_page_1280.png"), full_page=True)
+            _choose(page, ".kabal-xrd-label-text", "Full name")  # the file names: long, cut with "…"
+            fig = _figure(page)
+            lines.append(f"heatmap / full name: {json.dumps(fig, ensure_ascii=False)}")
+            assert all(len(t) <= 16 for t in _top_down(fig)) and any(t.endswith("…") for t in _top_down(fig)), fig
+            page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1120_heatmap_full_name.png"))
+            _choose(page, ".kabal-xrd-label-text", "State + potential")
+    (ARTIFACTS / "xrd1120_values_heatmap_soc.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

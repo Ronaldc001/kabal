@@ -121,6 +121,9 @@ XRD_PATH_DIRECTIONS = ("auto", "discharge_first", "charge_first")
 #: the y-axis labels of the cascade / ordered "vs state of charge" / heatmap (2026-11-20; core.xrd.path.Y_LABEL_MODES). A spec saved
 #: before has none: "intensity" (the look it was saved with); new panels from Compare store "potential".
 XRD_Y_LABELS = ("potential", "intensity", "name")
+#: what the row / trace labels say (2026-11-20, core.xrd.path.LABEL_TEXTS); ``side_names``: also the names right of the plot with
+#: "Potential labels" (off by default: the plot keeps its width)
+XRD_LABEL_TEXTS = ("state_potential", "potential", "display_name", "full_name")
 XRD_EVOL_NORMS = ("max", "first", "none")
 XRD_OPERANDO_Y = ("time", "index")
 XRD_HEATMAP_NORMS = ("area", "max", "peak", "ref_area")
@@ -525,6 +528,8 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),
+        "label_text": _f("enum", "state_potential", choices=XRD_LABEL_TEXTS),
+        "side_names": _f("bool", False),
         **_GRID,
     },
     "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
@@ -537,6 +542,8 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),
+        "label_text": _f("enum", "state_potential", choices=XRD_LABEL_TEXTS),
+        "side_names": _f("bool", False),
         **_GRID,
     },
     "xrd_heatmap": {
@@ -546,6 +553,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),
+        "label_text": _f("enum", "state_potential", choices=XRD_LABEL_TEXTS),
         **_GRID,
     },
     "xrd_operando": {

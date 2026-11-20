@@ -79,9 +79,35 @@ def potential_labels(states: Sequence[str], cycles: Sequence[int], potentials: S
     return out
 
 
+def potential_only_labels(states: Sequence[str], potentials: Sequence[float | None]) -> list[str]:
+    """"Potential only" labels (2026-11-20): ``0.50 V``, ``−0.40 V``; a scan without a potential shows its state word (``Pristine``,
+    ``Discharged``, ``Charged``) or ``?``."""
+    words = {"pristine": "Pristine", "discharged": "Discharged", "charged": "Charged"}
+    out = []
+    for state, e in zip(states, potentials, strict=True):
+        pot = format_potential(e)
+        out.append(f"{pot} V" if pot else words.get(state, "?"))
+    return out
+
+
+def fit_label(text: str, max_chars: int = 16) -> str:
+    """``text`` cut to ``max_chars`` characters with a final "…" when it is longer (whitespace at the cut is dropped)."""
+    text = " ".join(str(text or "").split())
+    if max_chars < 2 or len(text) <= max_chars:
+        return text
+    return text[: max_chars - 1].rstrip() + "…"
+
+
 #: the y-axis labels of the cascade, the ordered "vs state of charge" and the heatmap (2026-11-20; stored in the PlotSpec)
 Y_LABEL_MODES = ("potential", "intensity", "name")
 Y_LABEL_LABELS = {"Potential labels": "potential", "Relative intensity": "intensity", "Sample name": "name"}
+#: what a row / trace label says (2026-11-20, second round; stored in the PlotSpec): "D −0.40 V" | "−0.40 V" | the scan's name | the
+#: file name it was read from (without the extension; the scan's name when there is none)
+LABEL_TEXTS = ("state_potential", "potential", "display_name", "full_name")
+LABEL_TEXT_LABELS = {"State + potential": "state_potential", "Potential only": "potential", "Display name": "display_name", "Full name": "full_name"}
+#: a label longer than this is cut with "…" (full text on hover): about 20 % of the width of a plot in the Compare card at 1280 px
+#: (≈ 560 px) at the 11-px tick font (≈ 7 px per character)
+LABEL_MAX_CHARS = 16
 
 
 #: the order of the scans in "vs state of charge", the cascade and the heatmap (2026-11-19); "potential" is the default
@@ -141,16 +167,21 @@ def resolve_direction(choice: str, first_half_cycles: Sequence[str | None]) -> t
 
 __all__ = [
     "BRANCH_LETTER",
+    "LABEL_MAX_CHARS",
+    "LABEL_TEXTS",
+    "LABEL_TEXT_LABELS",
     "PATH_DIRECTIONS",
     "PATH_DIRECTION_LABELS",
     "SCAN_ORDERS",
     "SCAN_ORDER_LABELS",
     "Y_LABEL_LABELS",
     "Y_LABEL_MODES",
+    "fit_label",
     "format_potential",
     "path_labels",
     "path_order",
     "potential_labels",
+    "potential_only_labels",
     "resolve_direction",
     "scan_order",
     "state_missing",
