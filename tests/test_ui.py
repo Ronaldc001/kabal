@@ -752,7 +752,11 @@ def test_metadata_tab_is_first_tab_and_contains_required_fields(tmp_path: Path):
     assert tab_names[0] == "Metadata"
 
     # 2. Assert no duplicate inspector at bottom of sidebar
-    assert len(app.template.sidebar) <= 1
+    # the template's sidebar holds only the zero-size bridges (busy overlay, "✎ Edit legend" toggle, 2026-11-19), no inspector
+    from kabal.ui.busy import BusyBridge
+    from kabal.ui.legend_mode import LegendModeBridge
+
+    assert all(isinstance(o, (BusyBridge, LegendModeBridge)) for o in app.template.sidebar)
 
     # 3. Import dataset and inspect
     test_file = tmp_path / "sample_03_MB_C10.mpt"
