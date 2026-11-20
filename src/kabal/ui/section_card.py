@@ -9,9 +9,13 @@ from typing import Any
 
 import panel as pn
 
+#: 2026-11-20: ``flex-shrink: 0`` and ``max-height: none``: the side panel is a scrolling flex column, and Panel gives every Column
+#: ``max-height: 100%``; a section taller than that was capped and drew the rest of its body over the next section (the Identify peaks
+#: results over "Add a CIF…" in "vs state of charge"). Every section now takes the height of its content and the panel scrolls.
+NO_SHRINK = {"flex-shrink": "0", "max-height": "none"}
 SECTION_STYLES = {
     "background": "#f8fafc", "border": "1px solid #e3e8ef", "border-left": "3px solid transparent", "border-radius": "8px",
-    "padding": "8px 12px", "gap": "8px", "min-width": "0", "box-sizing": "border-box",
+    "padding": "8px 12px", "gap": "8px", "min-width": "0", "box-sizing": "border-box", **NO_SHRINK,
 }  # fmt: skip
 
 #: open / closed state of each section for the session (keyed by the section's css class, else its title)
@@ -30,7 +34,8 @@ SECTION_TOGGLE_CSS = """
 :host { width: 100% !important; margin: 0 !important; }
 .bk-btn { background: transparent !important; border: none !important; box-shadow: none !important; padding: 4px 0 !important;
   text-align: left !important; justify-content: flex-start !important; font-size: 12px !important; font-weight: 700 !important;
-  letter-spacing: 0.04em !important; text-transform: uppercase !important; color: #475569 !important; min-height: 28px !important; }
+  letter-spacing: 0.04em !important; text-transform: uppercase !important; color: #475569 !important; min-height: 28px !important;
+  white-space: normal !important; height: auto !important; line-height: 16px !important; overflow-wrap: anywhere; }
 .bk-btn:hover { color: #1f3a5f !important; }
 """
 
@@ -86,7 +91,7 @@ class SectionCard(pn.Column):
             *kids,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "8px", "min-width": "0"},
+            styles={"gap": "8px", "min-width": "0", **NO_SHRINK},
             css_classes=["kabal-xrd-section-body"],
         )
         super().__init__(self.head, self.summary_pane, self.body, margin=(0, 0, 8, 0), sizing_mode="stretch_width", styles=dict(SECTION_STYLES),

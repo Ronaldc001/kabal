@@ -33,6 +33,7 @@ from kabal.ui.axis_range_controls import AxisRangeControls
 from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.search_combo import SearchCombo
+from kabal.ui.section_card import NO_SHRINK
 from kabal.ui.xrd_identify import IdentifyControls
 from kabal.ui.xrd_reference_peak import NORM_TIP
 from kabal.ui.xrd_widgets import (
@@ -477,7 +478,7 @@ class XrdCompare:
         self.box = pn.Column(
             heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_ref, self._sec_refs, self._sec_soc, self._sec_heatmap, self._sec_diff,
             self._sec_wtrack, self._sec_track, self._sec_evol, self._sec_operando, self.notes,
-            sizing_mode="stretch_width", margin=0, visible=False, styles=dict(FLEX_COLUMN), css_classes=["kabal-xrd-compare-controls"],
+            sizing_mode="stretch_width", margin=0, visible=False, styles={**FLEX_COLUMN, **NO_SHRINK}, css_classes=["kabal-xrd-compare-controls"],
         )  # fmt: skip
         self._sync_boxes()
 
