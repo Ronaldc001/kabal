@@ -720,13 +720,13 @@ def _label_traces(traces: list[xp.Trace], kept: list[XrdScan], seq: OrderedScans
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
-    order: str = "potential", identify: dict[str, Any] | None = None,
+    order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto",
 ) -> FigureOut:  # fmt: skip
     """Cascade, first scan at the bottom, in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``; the reaction path and
     the acquisition order put their label in front of each scan's name, amber when the scan's state / time is missing)."""
 
     def _do() -> FigureOut:
-        seq = ordered_scans(svc, scan_ids, order)
+        seq = ordered_scans(svc, scan_ids, order, direction)
         traces, use_axis, notes, kept = _compare_traces(svc, seq.ids, processing, axis)
         notes = [*seq.notes, *notes]
         if not traces:
@@ -787,7 +787,7 @@ def profile_curve(
 def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
-    order: str = "potential", identify: dict[str, Any] | None = None,
+    order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto",
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
@@ -799,7 +799,7 @@ def figure_soc(
     """
     if order in ("path", "acquisition"):
         return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
-                                           identify))  # fmt: skip
+                                           identify, direction))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -867,8 +867,9 @@ def figure_soc(
 def _soc_ordered(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
     references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
+    direction: str = "auto",
 ) -> FigureOut:  # fmt: skip
-    seq = ordered_scans(svc, scan_ids, order)
+    seq = ordered_scans(svc, scan_ids, order, direction)
     traces, use_axis, notes, kept = _compare_traces(svc, seq.ids, processing, axis)
     notes = [*seq.notes, *notes]
     if not traces:
@@ -994,7 +995,7 @@ def figure_diff(
 
 def figure_heatmap(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, window: list[float] | None = None, norm: dict[str, Any] | None = None,
-    color_scale: str = "sqrt", show_grid: bool = False, axis: str = "2theta", order: str = "potential",
+    color_scale: str = "sqrt", show_grid: bool = False, axis: str = "2theta", order: str = "potential", direction: str = "auto",
 ) -> FigureOut:  # fmt: skip
     """Heatmap of the scans against their potential (``order = "potential"``, the default) or, one row per scan, in reaction-path or
     acquisition order (2026-11-19; the order labels are the y ticks, amber when the scan's state / time is missing). The rows are normalised (REQUIRED: area / maximum / internal reference peak)
@@ -1043,7 +1044,7 @@ def figure_heatmap(
         row_labels: list[str] | None = None
         row_amber: list[bool] | None = None
         if order in ("path", "acquisition"):  # 2026-11-19: every scan is a row, in that order, at 0, 1, 2 ... with its label as the tick
-            seq = ordered_scans(svc, [p.scan.scan_id for p in series], order)
+            seq = ordered_scans(svc, [p.scan.scan_id for p in series], order, direction)
             notes.extend(seq.notes)
             at = {p.scan.scan_id: i for i, p in enumerate(series)}
             rows = [(at[sid], float(k), series[at[sid]].potential.flagged) for k, sid in enumerate(seq.ids)]
@@ -1288,6 +1289,10 @@ class OrderedScans:
     labels: list[str]  # reaction-path labels ("P 1.65", "D 0.50", ...) in path order; acquisition: "#1", "#2", ...; potential: ""
     amber: list[bool]  # the label's state is missing (reaction path only)
     notes: list[str]
+    #: the reaction path's direction used (2026-11-20) and whether Auto fell back to discharge first (shown amber)
+    direction: str = "discharge_first"
+    direction_fallback: bool = False
+    direction_note: str = ""
 
 
 AMBER = "#b45309"
@@ -1305,7 +1310,24 @@ def _acquired_s(scan: XrdScan) -> float | None:
     return when.timestamp() if when is not None else None
 
 
-def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential") -> OrderedScans:
+def path_direction(svc: XrdService, scans: list[XrdScan], choice: str = "auto") -> tuple[str, bool, str]:
+    """`(direction, fallback, note)` of the reaction path (`core.xrd.path.resolve_direction`): Auto reads the first half-cycle of
+    the cycling data of the experiments the scans are linked to."""
+    from kabal.core.analysis.profiles import first_half_cycle_direction
+    from kabal.core.xrd.path import resolve_direction
+
+    firsts: list[str | None] = []
+    if choice == "auto":
+        for eid in dict.fromkeys(s.experiment_id for s in scans if s.experiment_id):
+            try:
+                firsts.append(first_half_cycle_direction(svc.catalog.get_experiment_timeseries(eid, apply_origin=False)))
+            except Exception:
+                logger.exception("Could not read the first half-cycle of %s", eid)
+                firsts.append(None)
+    return resolve_direction(choice, firsts)
+
+
+def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential", direction: str = "auto") -> OrderedScans:
     """The scans of a comparison in ``mode`` order (``core.xrd.path.scan_order``) with their labels. Reaction path: each scan's state
     (amber when missing) and potential; scans without a state go last. Acquisition: the scans' acquisition times; scans without one last."""
     from kabal.core.xrd.evolution import state_of
@@ -1316,8 +1338,9 @@ def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential")
     cycles = [s.cycle for s in scans]
     pots, _label = scaled_potentials([svc.potential(s) for s in scans])
     times = [_acquired_s(s) for s in scans]
-    order = scan_order(mode, states, cycles, pots, times)
-    notes: list[str] = []
+    way, fallback, way_note = path_direction(svc, scans, direction) if mode == "path" else ("discharge_first", False, "")
+    order = scan_order(mode, states, cycles, pots, times, way)
+    notes: list[str] = [way_note] if way_note else []
     if mode == "path":
         labels = path_labels([states[i] for i in order], [cycles[i] for i in order], [pots[i] for i in order])
         amber = [state_missing(states[i]) for i in order]
@@ -1333,10 +1356,10 @@ def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential")
             notes.append(f"Acquisition order: {sum(amber)} scan(s) have no acquisition time: placed last, in the list order.")
     else:
         labels, amber = [""] * len(order), [False] * len(order)
-    return OrderedScans([scan_ids[i] for i in order], labels, amber, notes)
+    return OrderedScans([scan_ids[i] for i in order], labels, amber, notes, way, fallback, way_note)
 
 
-def path_sequence(svc: XrdService, scan_ids: list[str]) -> tuple[list[str], list[str], list[str]]:
+def path_sequence(svc: XrdService, scan_ids: list[str], direction: str = "discharge_first") -> tuple[list[str], list[str], list[str]]:
     """``(scan ids in reaction-path order, their tick labels, notes)``: pristine, then per cycle the discharge branch by falling potential
     and the charge branch by rising potential (``core.xrd.path``). Scans of unknown state go last and are not joined."""
     from kabal.core.xrd.evolution import state_of
@@ -1346,9 +1369,10 @@ def path_sequence(svc: XrdService, scan_ids: list[str]) -> tuple[list[str], list
     states = [state_of(s.meta) for s in scans]
     cycles = [s.cycle for s in scans]
     pots = [svc.potential(s).value_V for s in scans]
-    order = path_order(states, cycles, pots)
+    way, _fallback, way_note = path_direction(svc, scans, direction)
+    order = path_order(states, cycles, pots, way)
     labels = path_labels([states[i] for i in order], [cycles[i] for i in order], [pots[i] for i in order])
-    notes = []
+    notes = [way_note] if way_note else []
     unknown = [scans[i].name for i in order if states[i] == "unknown"]
     if unknown:
         notes.append(
@@ -1381,7 +1405,7 @@ def _x_axis(scans: list[XrdScan], series: list[Any], x_mode: str, notes: list[st
 
 def figure_phase_evolution(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, references: list[str], window_deg: float = 1.0, normalise: str = "max",
-    x_mode: str = "potential", show_grid: bool = False,
+    x_mode: str = "potential", show_grid: bool = False, direction: str = "discharge_first",
 ) -> FigureOut:  # fmt: skip
     """How much of each chosen phase is in each scan, against potential / time / scan index: one line per phase.
 
@@ -1412,7 +1436,7 @@ def figure_phase_evolution(
         scans0 = [svc.store.require_scan(s) for s in scan_ids]
         path_ticks: list[str] | None = None
         if x_mode == "path":  # the reaction path decides the order, not the time of measurement
-            ids, path_ticks, path_notes = path_sequence(svc, list(scan_ids))
+            ids, path_ticks, path_notes = path_sequence(svc, list(scan_ids), direction)
             notes.extend(path_notes)
             scans = [svc.store.require_scan(s) for s in ids]
         else:
@@ -1953,6 +1977,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d.get("measured_mode", "sticks"),
             order=d.get("order") or "potential",
             identify=spec.analysis.get("identify"),
+            direction=d.get("path_direction") or "auto",
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -1967,10 +1992,11 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d.get("measured_mode", "sticks"),
             order=d.get("order") or "potential",
             identify=spec.analysis.get("identify"),
+            direction=d.get("path_direction") or "auto",
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),
-                           order=d.get("order") or "potential")
+                           order=d.get("order") or "potential", direction=d.get("path_direction") or "auto")
     elif spec.kind == "xrd_diff":
         df_ = spec.analysis.get("diff") or {}
         out = figure_diff(
@@ -1989,7 +2015,8 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
         e = spec.analysis.get("evolution") or {}
         refs = [r for r in d.get("references") or [] if svc.reference_exists(r)]
         out = figure_phase_evolution(
-            svc, present, prm, refs, e.get("window_deg", 1.0), e.get("normalise", "max"), d["x_mode"], d["show_grid"]
+            svc, present, prm, refs, e.get("window_deg", 1.0), e.get("normalise", "max"), d["x_mode"], d["show_grid"],
+            d.get("path_direction") or "auto",
         )
     elif spec.kind == "xrd_operando":
         out = figure_operando(svc, present, prm, win, d["y_mode"], d["color_scale"], d["show_voltage"], d["show_grid"])

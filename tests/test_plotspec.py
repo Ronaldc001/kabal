@@ -314,6 +314,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "references": ["REF-ab12cd34", "scan:XRD-0002"],
             "measured_mode": "pattern",
             "order": "path",
+            "path_direction": "charge_first",
             "show_grid": False,
         },
     },
@@ -351,6 +352,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "references": ["REF-ab12cd34"],
             "measured_mode": "sticks",
             "order": "acquisition",
+            "path_direction": "auto",
             "show_grid": False,
         },
     },
@@ -368,7 +370,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
                         "mode": "intensity", "ref_scan_id": None, "column_norm": False, "noise_k": 3.0,
                         "saturate_pct": 100.0, "colour_mode": "single", "split_pct": 20.0},
         },
-        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "order": "potential", "show_grid": False},
+        "display": {"axis": "2theta", "window": None, "color_scale": "sqrt", "order": "potential", "path_direction": "discharge_first", "show_grid": False},
     },
     "xrd_operando": {
         "experiments": [
@@ -427,7 +429,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "scan_processing": {},
             "evolution": {"window_deg": 0.8, "normalise": "first"},
         },
-        "display": {"x_mode": "potential", "references": ["REF-ab12cd34"], "show_grid": False},
+        "display": {"x_mode": "potential", "references": ["REF-ab12cd34"], "path_direction": "auto", "show_grid": False},
     },
     "xrd_window_track": {  # 2026-11-17: named 2θ windows tracked across a series
         "experiments": [{"id": "XRD-0001", "name": "a"}, {"id": "XRD-0002", "name": "b"}],

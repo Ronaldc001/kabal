@@ -116,6 +116,8 @@ XRD_NORMALISATIONS = ("none", "max", "area", "peak", "cps", "ref_area")
 XRD_TRACK_X = ("potential", "path", "time", "index")
 #: the order of the scans in "vs state of charge", the cascade and the heatmap (2026-11-19; core.xrd.path.SCAN_ORDERS)
 XRD_SCAN_ORDERS = ("potential", "path", "acquisition")
+#: the reaction path's direction (2026-11-20; core.xrd.path.PATH_DIRECTIONS): auto = from the linked cycling data, else discharge first
+XRD_PATH_DIRECTIONS = ("auto", "discharge_first", "charge_first")
 XRD_EVOL_NORMS = ("max", "first", "none")
 XRD_OPERANDO_Y = ("time", "index")
 XRD_HEATMAP_NORMS = ("area", "max", "peak", "ref_area")
@@ -518,6 +520,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "references": _f("strlist", []),
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
+        "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         **_GRID,
     },
     "xrd_diff": {**_XRD_VIEW, "normalise": _f("enum", "max", choices=XRD_COMPARE_NORMS), **_GRID},
@@ -528,6 +531,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "references": _f("strlist", []),
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
+        "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         **_GRID,
     },
     "xrd_heatmap": {
@@ -535,6 +539,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "window": _f("pair", None, nullable=True),
         "color_scale": _f("enum", "sqrt", choices=COLOR_SCALES),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
+        "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         **_GRID,
     },
     "xrd_operando": {
@@ -549,6 +554,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_phase_evol": {
         "x_mode": _f("enum", "potential", choices=XRD_TRACK_X),
         "references": _f("strlist", []),
+        "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         **_GRID,
     },
 }

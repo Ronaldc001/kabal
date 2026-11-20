@@ -23,7 +23,7 @@ import panel as pn
 
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
-from kabal.core.xrd.path import SCAN_ORDER_LABELS
+from kabal.core.xrd.path import PATH_DIRECTION_LABELS, SCAN_ORDER_LABELS
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.storage.xrd import XrdStoreError
 from kabal.storage.xrd_service import MEASURED_PREFIX, XrdService
@@ -269,6 +269,14 @@ class XrdCompare:
                         "scans' acquisition time.",
             **w,
         )  # fmt: skip
+        # 2026-11-20: the direction of the reaction path (Auto = from the linked cycling data's first half-cycle, else discharge first)
+        self.path_dir = pn.widgets.Select(
+            name="Reaction path direction", options=PATH_DIRECTION_LABELS, value="auto", css_classes=["kabal-xrd-path-dir"],
+            description="Auto: the direction of the first half-cycle of the cycling experiment the scans are linked to; without one, discharge "
+                        "first (said in amber). Charge first: charge scans by increasing potential, then discharge scans by decreasing potential.",
+            **w,
+        )  # fmt: skip
+        self.path_dir_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-path-dir-note"], sizing_mode="stretch_width")
         # 2026-11-19: manual saturation and the two-scale colour bar (stored in the PlotSpec's heatmap settings)
         self.hm_saturate = pn.widgets.FloatSlider(
             name="Saturate above (% of max)", value=100.0, start=5.0, end=100.0, step=1.0, format="0", css_classes=["kabal-xrd-hm-saturate"],
@@ -390,7 +398,7 @@ class XrdCompare:
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
         for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
-                   self.scan_order,
+                   self.scan_order, self.path_dir,
                    self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.hm_saturate, self.hm_colour_mode,
                    self.hm_split, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
                    self.win_rel, self.win_x, self.wt_axis, self.hm_norm, self.hm_peak, self.hm_scale, self.diff_ref, self.diff_align, self.diff_smooth, self.trk_center, self.trk_window, self.trk_gate, self.trk_gap,
@@ -398,7 +406,7 @@ class XrdCompare:
             wd.param.watch(self._widget_changed, "value")
 
         # D1: titled sections, one per job
-        self._sec_view = section_card("View", self.view, self.scan_order, css="kabal-xrd-cmp-sec-view", open=True)
+        self._sec_view = section_card("View", self.view, self.scan_order, self.path_dir, self.path_dir_note, css="kabal-xrd-cmp-sec-view", open=True)
         self._sec_scans = section_card("Patterns", self._pattern_rows, css="kabal-xrd-cmp-sec-scans", open=True,
                                        note="One row per selected experiment: choose the pattern to use (the active processing, the counts as measured, or a processed "
                                             "pattern saved in its XRD workspace).")  # fmt: skip
@@ -537,6 +545,8 @@ class XrdCompare:
         ordered = k in ("xrd_cascade", "xrd_soc", "xrd_heatmap")  # 2026-11-19: Potential | Reaction path | Acquisition order
         self._sec_display.visible = patterns
         self.scan_order.visible = ordered
+        on_path = (ordered and self.scan_order.value == "path") or (k == "xrd_phase_evol" and self.evol_x.value == "path")
+        self.path_dir.visible = self.path_dir_note.visible = on_path
         self.norm.visible = patterns
         self.log_y.visible = k == "xrd_compare"
         self.offset.visible = k == "xrd_cascade"
@@ -592,6 +602,22 @@ class XrdCompare:
             self.sync_scans()
 
     # ----------------------------------------------------------------------------------------------- references
+
+    def _show_path_direction(self, svc: XrdService, ids: list[str]) -> None:
+        """The note under "Reaction path direction": what Auto found (amber when it fell back to discharge first)."""
+        if not self.path_dir.visible:
+            self.path_dir_note.object = ""
+            return
+        try:
+            scans = [s for s in (svc.store.get_scan(i) for i in ids) if s is not None]
+            way, fallback, note = xr.path_direction(svc, scans, self.path_dir.value)
+        except Exception:  # never break the figure for the note; logged
+            logger.exception("Could not resolve the reaction path direction")
+            way, fallback, note = "discharge_first", True, "Auto: the direction could not be read; discharge first is assumed."
+        label = next((k for k, v in PATH_DIRECTION_LABELS.items() if v == way), way)
+        text = note or f"Using {label}."
+        style = "color:#92400e;background:#fef3c7;border-radius:4px;padding:2px 6px;" if fallback else "color:#475569;"
+        self.path_dir_note.object = f"<div class='kabal-xrd-path-dir-msg' style='font-size:11.5px;{style}'>{html.escape(text)}</div>"
 
     def _sync_identify_phases(self) -> None:
         """The checked references (library phases and measured scans) are the choices of Identify peaks' "Known present" / "Always show"."""
@@ -1249,13 +1275,14 @@ class XrdCompare:
         elif k == "xrd_cascade":
             out = xr.figure_cascade(
                 svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value, order=self.scan_order.value,
-                identify=self.identify.settings(),
+                identify=self.identify.settings(), direction=self.path_dir.value,
             )
         elif k == "xrd_soc":
             out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value,
-                                identify=self.identify.settings())
+                                identify=self.identify.settings(), direction=self.path_dir.value)
         elif k == "xrd_heatmap":
-            out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value)
+            out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value,
+                                    direction=self.path_dir.value)
         elif k == "xrd_diff":
             out = xr.figure_diff(
                 svc,
@@ -1286,11 +1313,13 @@ class XrdCompare:
                 self.evol_norm.value,
                 self.evol_x.value,
                 grid,
+                self.path_dir.value,
             )
         else:
             out = xr.figure_operando(
                 svc, ids, sel, win, self.op_y.value, self.hm_scale.value, bool(self.op_voltage.value), grid
             )
+        self._show_path_direction(svc, ids)
         if k in IDENTIFY_KINDS:  # Part 4 (2026-11-19): the ranked list and the table of the scans drawn
             self.identify.show_results(out.identifications, out.phase_styles)
         out.notes.extend(self.version_map()[1])
@@ -1380,10 +1409,12 @@ class XrdCompare:
         if k == "xrd_compare":
             display.update(log_y=bool(self.log_y.value), references=self.all_refs(), measured_mode=self.meas_mode.value)
         elif k == "xrd_cascade":
-            display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value)
+            display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
+                           path_direction=self.path_dir.value)
             extra["identify"] = self.identify.settings()
         elif k == "xrd_soc":
-            display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value)
+            display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
+                           path_direction=self.path_dir.value)
             extra["profile"] = self.profile()
             extra["identify"] = self.identify.settings()
         elif k == "xrd_diff":
@@ -1399,6 +1430,7 @@ class XrdCompare:
                 "show_grid": bool(self.grid.value),
                 "axis": self.axis.value,
                 "order": self.scan_order.value,
+                "path_direction": self.path_dir.value,
             }
             extra["heatmap"] = self.heatmap_norm()
         elif k == "xrd_peak_track":
@@ -1414,7 +1446,8 @@ class XrdCompare:
                 relative_to_ref=bool(self.win_rel.value),
             )  # fmt: skip
         elif k == "xrd_phase_evol":
-            display = {"x_mode": self.evol_x.value, "references": self.all_refs(), "show_grid": bool(self.grid.value)}
+            display = {"x_mode": self.evol_x.value, "references": self.all_refs(), "show_grid": bool(self.grid.value),
+                       "path_direction": self.path_dir.value}
             extra["evolution"] = {"window_deg": float(self.evol_window.value or 1.0), "normalise": self.evol_norm.value}
         else:
             display = {"window": self.navigator.window, "y_mode": self.op_y.value, "color_scale": self.hm_scale.value,
@@ -1469,6 +1502,7 @@ class XrdCompare:
             self.log_y.value = bool(d.get("log_y"))
             self.offset.value = d.get("offset")
             self.scan_order.value = d.get("order") or "potential"
+            self.path_dir.value = d.get("path_direction") or "auto"
             self._apply_references(d.get("references", []))
             self._sync_identify_phases()
             self.identify.apply(a.get("identify"))
@@ -1530,6 +1564,7 @@ class XrdCompare:
                 e = a.get("evolution") or {}
                 self.evol_window.value, self.evol_norm.value = e.get("window_deg", 1.0), e.get("normalise", "max")
                 self.evol_x.value = d.get("x_mode", "potential")
+                self.path_dir.value = d.get("path_direction") or "auto"
                 self._apply_references(d.get("references", []))
             self._sync_identify_phases()
             self.identify.apply(a.get("identify"))

@@ -15,8 +15,17 @@ _MINUS = "−"
 BRANCH_LETTER = {"pristine": "P", "discharged": "D", "charged": "C", "unknown": "?"}
 
 
-def path_order(states: Sequence[str], cycles: Sequence[int], potentials: Sequence[float | None]) -> list[int]:
-    """Indices of the scans in reaction-path order (see the module doc)."""
+#: the direction of the reaction path (2026-11-20): "auto" = from the linked cycling experiment's first half-cycle, else discharge first
+PATH_DIRECTIONS = ("auto", "discharge_first", "charge_first")
+PATH_DIRECTION_LABELS = {"Auto": "auto", "Pristine → Discharge → Charge": "discharge_first", "Pristine → Charge → Discharge": "charge_first"}
+
+
+def path_order(
+    states: Sequence[str], cycles: Sequence[int], potentials: Sequence[float | None], direction: str = "discharge_first"
+) -> list[int]:
+    """Indices of the scans in reaction-path order (see the module doc). ``direction = "charge_first"`` (2026-11-20): per cycle the
+    charge scans by INcreasing potential first, then the discharge scans by DEcreasing potential."""
+    charge_first = direction == "charge_first"
 
     def key(i: int) -> tuple[float, ...]:
         state, cycle, e = states[i], max(1, int(cycles[i] or 1)), potentials[i]
@@ -24,9 +33,9 @@ def path_order(states: Sequence[str], cycles: Sequence[int], potentials: Sequenc
         if state == "pristine":
             return (0, 0, 0, 0, i)
         if state == "discharged":
-            return (1, cycle, 0, -float(e) if has_e else float("inf"), i)  # type: ignore[arg-type]
+            return (1, cycle, 1 if charge_first else 0, -float(e) if has_e else float("inf"), i)  # type: ignore[arg-type]
         if state == "charged":
-            return (1, cycle, 1, float(e) if has_e else float("inf"), i)  # type: ignore[arg-type]
+            return (1, cycle, 0 if charge_first else 1, float(e) if has_e else float("inf"), i)  # type: ignore[arg-type]
         return (2, 0, 0, 0, i)
 
     return sorted(range(len(states)), key=key)
@@ -66,6 +75,7 @@ def scan_order(
     cycles: Sequence[int],
     potentials: Sequence[float | None],
     times: Sequence[float | None],
+    direction: str = "discharge_first",
 ) -> list[int]:
     """Indices of the scans in the chosen order.
 
@@ -80,7 +90,7 @@ def scan_order(
         return v is not None and math.isfinite(v)
 
     if mode == "path":
-        return path_order(states, cycles, potentials)
+        return path_order(states, cycles, potentials, direction)
     if mode == "acquisition":
         return sorted(range(n), key=lambda i: (0, float(times[i]), i) if finite(times[i]) else (1, 0.0, i))  # type: ignore[arg-type]
     if mode == "potential":
@@ -93,6 +103,32 @@ def state_missing(state: str | None) -> bool:
     return (state or "unknown") not in ("pristine", "discharged", "charged")
 
 
+def resolve_direction(choice: str, first_half_cycles: Sequence[str | None]) -> tuple[str, bool, str]:
+    """``(direction, fallback, note)`` of the reaction path. ``choice`` = auto / discharge_first / charge_first; ``first_half_cycles`` =
+    the direction (``charge`` / ``discharge`` / None) of the first half-cycle of each linked cycling experiment. Auto takes their common
+    direction; with none, or when they disagree, it falls back to discharge first (``fallback`` = True: shown amber)."""
+    if choice in ("discharge_first", "charge_first"):
+        return choice, False, ""
+    known = {d for d in first_half_cycles if d in ("charge", "discharge")}
+    if len(known) == 1:
+        d = next(iter(known))
+        first = "charge_first" if d == "charge" else "discharge_first"
+        return first, False, f"Auto: {d} first, from the first half-cycle of the linked cycling data."
+    if len(known) > 1:
+        return "discharge_first", True, "Auto: the linked experiments start in different directions; discharge first is assumed."
+    return "discharge_first", True, "Auto: no linked cycling data; discharge first is assumed."
+
+
 __all__ = [
-    "BRANCH_LETTER", "SCAN_ORDERS", "SCAN_ORDER_LABELS", "format_potential", "path_labels", "path_order", "scan_order", "state_missing",
+    "BRANCH_LETTER",
+    "PATH_DIRECTIONS",
+    "PATH_DIRECTION_LABELS",
+    "SCAN_ORDERS",
+    "SCAN_ORDER_LABELS",
+    "format_potential",
+    "path_labels",
+    "path_order",
+    "resolve_direction",
+    "scan_order",
+    "state_missing",
 ]  # fmt: skip

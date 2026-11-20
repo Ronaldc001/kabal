@@ -255,6 +255,37 @@ def parse_cycle_spec(spec_str: str, available_cycles: list[int]) -> list[int]:
     return sorted(selected)
 
 
+def _segment_direction(sub: pd.DataFrame) -> str:
+    """``charge`` / ``discharge`` / ``other`` of one half-cycle: its step type, else the sign of its mean current (positive = charge)."""
+    if STEP_TYPE_COL in sub.columns and len(sub):
+        st = str(sub[STEP_TYPE_COL].iloc[0]).lower()
+        if "discharge" in st:
+            return "discharge"
+        if "charge" in st:
+            return "charge"
+    if CURRENT_COL in sub.columns and len(sub):
+        mean_curr = float(sub[CURRENT_COL].mean())
+        if mean_curr > 1e-9:
+            return "charge"
+        if mean_curr < -1e-9:
+            return "discharge"
+    return "other"
+
+
+def first_half_cycle_direction(df: pd.DataFrame | None) -> str | None:
+    """The direction (``charge`` / ``discharge``) of the first half-cycle with one (half-cycle 0, the initial rest, is skipped), or None.
+    Used for the "Auto" reaction-path direction of XRD (2026-11-20)."""
+    if df is None or df.empty or HALF_CYCLE_COL not in df.columns:
+        return None
+    for hc_idx, sub in df.groupby(HALF_CYCLE_COL, sort=True):
+        if hc_idx == 0:
+            continue
+        d = _segment_direction(sub)
+        if d in ("charge", "discharge"):
+            return d
+    return None
+
+
 def prepare_profile_series(
     df: pd.DataFrame,
     exp_metadata: dict[str, Any],
@@ -333,22 +364,7 @@ def prepare_profile_series(
         if cycle_filter is not None and cycle_val not in cycle_filter:
             continue
 
-        # Determine segment direction (charge vs discharge)
-        dir_str = "other"
-        if STEP_TYPE_COL in sub.columns:
-            st = str(sub[STEP_TYPE_COL].iloc[0]).lower()
-            if "discharge" in st:
-                dir_str = "discharge"
-            elif "charge" in st:
-                dir_str = "charge"
-
-        if dir_str == "other" and CURRENT_COL in sub.columns:
-            mean_curr = float(sub[CURRENT_COL].mean())
-            if mean_curr > 1e-9:
-                dir_str = "charge"
-            elif mean_curr < -1e-9:
-                dir_str = "discharge"
-
+        dir_str = _segment_direction(sub)
         if dir_str not in step_types:
             continue
 
