@@ -154,10 +154,18 @@ _STOP_WORDS = frozenset({"RC", "MIX", "REACTIVO", "CYC", "CYCLE", "CYCLING"})
 STATES = ("charged", "discharged", "pristine")
 
 
+#: the user's short state words (2026-11-20), whole words only, case-insensitive: ``Dist`` is a typo of ``Dis`` that occurs in real names.
+#: Whole words, so ``Dissolved`` or ``Chain`` are never read as a state.
+_SHORT_STATES = {"disc": "discharged", "dis": "discharged", "dist": "discharged", "chg": "charged", "chrg": "charged", "cha": "charged"}
+
+
 def state_word(token: str) -> str | None:
     """The state a single token names (``charged`` / ``discharged`` / ``pristine``), or ``None``. Case-insensitive; suffixes such as the
-    ``at`` of ``Dischargeat`` are tolerated. OCV counts as ``pristine`` (a rest state before cycling)."""
+    ``at`` of ``Dischargeat`` are tolerated. OCV counts as ``pristine`` (a rest state before cycling). The short words ``Disc`` / ``Dis`` /
+    ``Dist`` and ``Chg`` / ``Chrg`` / ``Cha`` count as whole words only."""
     low = token.casefold()
+    if low in _SHORT_STATES:
+        return _SHORT_STATES[low]
     if low.startswith("discharg"):
         return "discharged"
     if low.startswith("charg"):
@@ -194,12 +202,21 @@ def parse_c_rate(name: str) -> tuple[float, str] | None:
 
 
 def parse_state(name: str) -> str | None:
-    """The first state word of a file name (``charged`` / ``discharged`` / ``pristine``), or ``None`` (the state stays unknown)."""
+    """The state a file name gives (``charged`` / ``discharged`` / ``pristine``), or ``None`` (the state stays unknown).
+
+    The first state word, except that ``<state> To <state>`` (``Dis To Cha 1.65 V``: discharged, then charged to 1.65 V) means the
+    sample ended in the state after ``To``: the final direction wins (2026-11-20)."""
+    state: str | None = None
+    after_to = False
     for m in _TOKEN.finditer(_stem(name)):
-        state = state_word(m.group())
-        if state:
-            return state
-    return None
+        tok = m.group()
+        if tok.casefold() == "to" and state is not None:
+            after_to = True
+            continue
+        word = state_word(tok)
+        if word and (state is None or after_to):
+            state, after_to = word, False
+    return state
 
 
 def parse_cycle(name: str) -> int | None:
@@ -376,14 +393,23 @@ def parse_material(name: str) -> Material:
     Written ``<ratio> <composite> [only]``: ``1-1M V2S3-Li2S``, ``TiS2 only``. Nothing found: an empty composition."""
     stem = _stem(name)
     m = _DATE.search(stem)
-    words = [w for w in re.split(r"[_\s]+", stem[m.end() :] if m else stem) if w]
+    # a ratio may be written with a colon (``1:1M``, 2026-11-20): the canonical spelling uses "-" (``1-1M``)
+    words = [re.sub(r"(?<=\d):(?=\d)", "-", w) for w in re.split(r"[_\s]+", stem[m.end() :] if m else stem) if w]
     start = next((k + 1 for k, w in enumerate(words) if _BATCH.match(w)), 0)
+    found = _material_from(words[start:])
+    if not found.composition and start:  # the batch after the composition (``TiS2Only_B25_Disc``): search in front of it too
+        found = _material_from(words[: start - 1])
+    return found
+
+
+def _material_from(words: list[str]) -> Material:
+    """:func:`parse_material` on the words where the composition is searched."""
     ratios: list[str] = []
     materials: list[str] = []
     only = False
     free: list[str] = []
     started = False
-    for w in words[start:]:
+    for w in words:
         if started and _is_stop(w):
             break  # a state word, potential, C-rate or cycle token (C2 is a cycle here, not carbon) ends the composition
         if not started and (_is_stop(w) or _CELL.match(w) or _BATCH.match(w) or w.isdigit()):

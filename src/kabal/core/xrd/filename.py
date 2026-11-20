@@ -29,7 +29,8 @@ from kabal.core.filename_tokens import (
     parse_state,
 )
 
-_POTENTIAL = re.compile(r"(?P<sign>[-+]|m)?(?P<whole>\d+)(?:[p.](?P<frac>\d+))?V(?![A-Za-z0-9])")
+#: the unit may follow a space (``1.65 V``, the user's names of 2026-11-20); it is never glued to letters or digits after it
+_POTENTIAL = re.compile(r"(?P<sign>[-+]|m)?(?P<whole>\d+)(?:[p.](?P<frac>\d+))?\s?V(?![A-Za-z0-9])")
 _DATE = re.compile(r"(?<!\d)(20\d{2})[_-]?(\d{1,2})[_-]?(\d{1,2})(?!\d)")
 _BATCH = re.compile(r"^[Bb]\d+$")
 _CELL = re.compile(r"^[A-Z]{1,4}\d+$")
