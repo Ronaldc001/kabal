@@ -2,7 +2,9 @@
 is shared among the identified phases (``core.xrd.semiquant``). **Never wt%**: the card always shows :data:`core.xrd.semiquant.LABEL`.
 
 * **Phase signal share**: per scan, each phase's summed area of matched, unambiguous peaks ÷ the total matched area (stacked bars, or
-  against the reaction path / the potential, ±1σ).
+  against the reaction path / the potential, ±1σ). A phase with no unambiguous peak in a scan is **not determinable** there: no value
+  (never 0 %), a hatched empty segment above the stacked bar with the reason, "n.d." in the table; the shares are over the determinable
+  phases only and the note says so (2026-11-21).
 * **Relative to internal standard**: the same areas ÷ the area of the phase chosen as "Internal standard" in the Identify peaks controls
   (grouped bars, or against the reaction path / the potential, ±1σ).
 """
@@ -29,6 +31,9 @@ logger = logging.getLogger(__name__)
 MODE_LABELS = {"Phase signal share": "share", "Relative to internal standard": "standard"}
 X_LABELS = {"Bars per scan": "bars", "vs reaction path": "path", "vs potential": "potential"}
 PLOT_HEIGHT = 340
+ND_HEIGHT = 10.0  # height (in % units) of the hatched "not determinable" segment drawn above a stacked share bar
+ND_TEXT = "n.d."
+SHARE_NOTE = "Shares are computed only over the phases determinable in each scan (at least one unambiguous matched peak)."
 
 
 @dataclass(frozen=True)
@@ -48,9 +53,9 @@ def series_values(
     """``([(phase key, name)], {key: [(value, 1σ) or None per column]})``. Share in %, the standard ratio as is; the phases in the order
     they first appear (known first, as ranked). In ``standard`` mode the standard itself is left out (it is 1 by definition)."""
     phases: list[tuple[str, str]] = []
-    for col in columns:
+    for col in columns:  # a phase kept only below the threshold (all peaks ambiguous) is listed when it takes part in another scan
         for p in col.signals.phases if col.signals else []:
-            if all(p.key != k for k, _n in phases):
+            if not p.below_threshold and all(p.key != k for k, _n in phases):
                 phases.append((p.key, p.name))
     if mode == "standard":
         phases = [(k, n) for k, n in phases if k != standard]
@@ -68,6 +73,36 @@ def series_values(
             row.append(got)
         values[key] = row
     return phases, values
+
+
+def undetermined(columns: list[SqColumn], phases: list[tuple[str, str]]) -> dict[str, list[str | None]]:
+    """``{key: [reason or None per column]}``: why a phase taking part in a scan has no value there (``None`` = determinable, not
+    taking part, or the scan was not identified)."""
+    out: dict[str, list[str | None]] = {}
+    for key, _name in phases:
+        row: list[str | None] = []
+        for col in columns:
+            p = col.signals.get(key) if col.signals else None
+            row.append(p.reason if p is not None else None)
+        out[key] = row
+    return out
+
+
+def undetermined_notes(columns: list[SqColumn], mode: str, standard: str | None) -> list[str]:
+    """One line per not-determinable phase (the scans and the reason), then :data:`SHARE_NOTE` in share mode when any."""
+    phases, _v = series_values(columns, "share", standard)
+    nd = undetermined(columns, phases)
+    notes = []
+    for key, name in phases:
+        by_reason: dict[str, list[str]] = {}
+        for col, why in zip(columns, nd[key], strict=True):
+            if why:
+                by_reason.setdefault(why, []).append(col.label)
+        for why, labels in by_reason.items():
+            notes.append(f"{name} {why} in " + ", ".join(labels) + " (no value shown; never 0 %).")
+    if notes and mode == "share":
+        notes.append(SHARE_NOTE)
+    return notes
 
 
 def build_semiquant_figure(
@@ -104,11 +139,31 @@ def build_semiquant_figure(
         common = {"name": typeset(name), "hovertext": hover, "hoverinfo": "text", "meta": {"kabal_semiquant": key}, "showlegend": True}
         if x_mode == "bars":
             fig.add_trace(go.Bar(x=xs, y=y, marker_color=color, error_y=None if mode == "share" else {"type": "data", "array": err, "visible": True},
-                                 **common))  # fmt: skip
+                                 legendgroup=key, **common))  # fmt: skip
         else:
             fig.add_trace(go.Scatter(x=xs, y=y, mode="lines+markers" if x_mode == "path" else "markers", line={"color": color},
                                      marker={"color": color, "size": 8, "symbol": styles.get(key, ("", "circle"))[1]},
                                      error_y={"type": "data", "array": err, "visible": True}, connectgaps=False, **common))  # fmt: skip
+    nd = undetermined(columns, phases)
+    n_nd = 0
+    if x_mode == "bars" and mode == "share":  # a hatched, empty segment above the stack for each phase with no value
+        stack = [0] * len(keep)
+        for key, name in phases:
+            reasons = [nd[key][i] for i in keep]
+            if not any(reasons):
+                continue
+            color = styles.get(key, ("#475569", "circle"))[0]
+            fig.add_trace(go.Bar(
+                x=xs, y=[ND_HEIGHT if r else None for r in reasons], name=typeset(name) + " (n.d.)", legendgroup=key, showlegend=False,
+                marker={"color": "rgba(255,255,255,0)", "line": {"color": color, "width": 1.5},
+                        "pattern": {"shape": "/", "fgcolor": color, "bgcolor": "rgba(255,255,255,0)", "size": 6, "solidity": 0.25}},
+                text=[ND_TEXT if r else "" for r in reasons], textposition="inside", insidetextanchor="middle",
+                textfont={"color": color, "size": 10}, hoverinfo="text",
+                hovertext=[f"{html.escape(name)}<br>{columns[i].label}: {r}" if r else "" for i, r in zip(keep, reasons, strict=True)],
+                meta={"kabal_semiquant_nd": key},
+            ))  # fmt: skip
+            stack = [k + (1 if r else 0) for k, r in zip(stack, reasons, strict=True)]
+        n_nd = max(stack, default=0)
     if not phases:
         notes.append("No phase other than the internal standard reaches the score threshold in the scans shown." if mode == "standard"
                      else "No phase reaches the score threshold in the scans shown (or none was identified).")  # fmt: skip
@@ -118,6 +173,8 @@ def build_semiquant_figure(
         "yaxis": {"title": {"text": unit}, "rangemode": "tozero"}, "legend": {"orientation": "h", "y": -0.25},
         "barmode": "stack" if mode == "share" else "group",
     }  # fmt: skip
+    if n_nd:  # ticks 0–100 only: the hatched segments above are not shares
+        layout["yaxis"].update({"range": [0, 100 + ND_HEIGHT * n_nd + 2], "tickvals": [0, 20, 40, 60, 80, 100], "rangemode": None})
     if x_mode == "path":
         layout["xaxis"] = {"title": {"text": "Reaction path"}, "tickmode": "array", "tickvals": xs, "ticktext": [columns[i].label for i in keep]}
     elif x_mode == "potential":
@@ -133,6 +190,7 @@ def table_html(columns: list[SqColumn], mode: str, standard: str | None, standar
     phases, values = series_values(columns, mode, standard)
     if not phases:
         return ""
+    nd = undetermined(columns, phases)
     unit = " %" if mode == "share" else ""
     head = "".join(f"<th style='text-align:right;padding:2px 6px;border-bottom:1px solid #cbd5e1;'>{typeset(html.escape(n))}</th>"
                    for _k, n in phases)  # fmt: skip
@@ -146,7 +204,10 @@ def table_html(columns: list[SqColumn], mode: str, standard: str | None, standar
             if p is not None:
                 tip = (f"{len(p.peaks)} peak(s) summed: " + ", ".join(f"{t:.2f}°" for t in p.peaks)
                        + (f"; {p.left_out} matched peak(s) left out (ambiguous or no area)" if p.left_out else ""))  # fmt: skip
-            text = "—" if v is None else (f"{v[0]:.3g}" + (f" ± {v[1]:.2g}" if v[1] is not None and math.isfinite(v[1]) else "") + unit)
+            why = nd[key][i]
+            if why:
+                tip = f"{why}; " + tip
+            text = ND_TEXT if why else "—" if v is None else (f"{v[0]:.3g}" + (f" ± {v[1]:.2g}" if v[1] is not None and math.isfinite(v[1]) else "") + unit)
             cells.append(f"<td style='text-align:right;padding:2px 6px;' title='{html.escape(tip, quote=True)}'>{text}</td>")
         rows.append(f"<tr><td style='padding:2px 6px;'>{html.escape(col.label)}</td>{''.join(cells)}</tr>")
     what = "Phase signal share (±1σ)" if mode == "share" else f"Area ÷ area of {html.escape(standard_name or '')} (±1σ)"
@@ -207,20 +268,23 @@ class SemiQuantCard:
         if mode == "standard" and not standard:
             msgs.append("Choose the internal standard (Identify peaks, in the side panel) to divide by its area.")
         elif mode == "standard":
-            lacking = [c.label for c in columns if c.signals is not None and not ((c.signals.get(standard) or _Zero).area > 0)]
+            lacking = [c.label for c in columns if c.signals is not None and not ((c.signals.get(standard) or _Zero).determinable)]
             if lacking:
-                msgs.append(f"{standard_name}: no unambiguous matched peak in " + ", ".join(lacking) + " (no ratio there).")
+                msgs.append(f"{standard_name}: not determinable (no unambiguous matched peak) in " + ", ".join(lacking) + " (no ratio there).")
         try:
             fig, notes = build_semiquant_figure(columns, mode, self.x.value, styles, standard_name, standard, potential_title)
         except Exception:  # never break the comparison for this card; logged and said
             logger.exception("Semi-quantification figure failed")
             fig, notes = go.Figure(), ["The semi-quantification could not be drawn (see the log)."]
-        for c in columns:
+        nd_notes = undetermined_notes(columns, mode, standard)
+        for c in columns:  # the not-determinable notes are grouped per phase below
             for n in c.signals.notes if c.signals else []:
-                notes.append(f"{c.label}: {n}")
+                if "not determinable" not in n:
+                    notes.append(f"{c.label}: {n}")
         msgs.extend(notes)
+        msgs.extend(nd_notes)
         self.warn.object = "".join(
-            f"<div class='kabal-xrd-sq-warn-msg' style='font-size:12px;color:#92400e;'>{html.escape(m)}</div>" for m in msgs[:10]
+            f"<div class='kabal-xrd-sq-warn-msg' style='font-size:12px;color:#92400e;'>{html.escape(m)}</div>" for m in (msgs[:10] + ([SHARE_NOTE] if SHARE_NOTE in msgs[10:] else []))
         )
         # a new pane each time: a Plotly pane keeps the size it was first drawn with
         self.plot_box.objects = [pn.pane.Plotly(fig, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=0,
@@ -232,6 +296,10 @@ class SemiQuantCard:
 
 class _Zero:
     area = 0.0
+    determinable = False
 
 
-__all__ = ["MODE_LABELS", "X_LABELS", "SemiQuantCard", "SqColumn", "build_semiquant_figure", "series_values", "table_html"]
+__all__ = [
+    "MODE_LABELS", "ND_TEXT", "SHARE_NOTE", "X_LABELS", "SemiQuantCard", "SqColumn", "build_semiquant_figure", "series_values", "table_html",
+    "undetermined", "undetermined_notes",
+]  # fmt: skip

@@ -81,7 +81,7 @@ def test_ambiguous_peaks_are_left_out_of_every_phase() -> None:
         if p is not None:
             assert p.area == 0.0 and p.left_out == 1
     assert sig.share("A")[0] == pytest.approx(1.0)
-    assert any("no unambiguous matched peak" in n for n in sig.notes)
+    assert any("not determinable: its peaks are ambiguous" in n for n in sig.notes)
 
 
 def test_phases_below_the_threshold_do_not_take_part_and_no_standard_gives_none() -> None:
@@ -89,3 +89,37 @@ def test_phases_below_the_threshold_do_not_take_part_and_no_standard_gives_none(
     _ident, _areas, sig = _scan({25.0: 100.0}, phases, threshold=0.5)
     assert [p.key for p in sig.phases] == ["A"]
     assert sig.relative("A", "Ghost") is None and sig.share("Ghost") is None
+
+
+def test_a_phase_with_only_ambiguous_peaks_is_not_determinable_never_zero() -> None:
+    # 2026-11-21: B and C overlap on 35°: they have no value (never 0 %), A's share is over the determinable phases only
+    phases = [_phase("A", 25.0), _phase("B", 35.0), _phase("C", 35.02)]
+    _ident, _areas, sig = _scan({25.0: 100.0, 35.0: 300.0}, phases)
+    for k in ("B", "C"):
+        p = sig.get(k)
+        if p is not None:
+            assert not p.determinable and p.reason == "not determinable: its peaks are ambiguous"
+            assert sig.share(k) is None and sig.relative(k, "A") is None and sig.relative("A", k) is None
+    assert [p.key for p in sig.undetermined] == [k for k in ("B", "C") if sig.get(k) is not None]
+    assert sig.total == pytest.approx(sig.get("A").area)
+
+
+def test_shares_sum_to_one_over_the_determinable_phases() -> None:
+    a = sq.PhaseSignal("a", "A", 300.0, 10.0, (20.0,), 0, False)
+    b = sq.PhaseSignal("b", "B", 100.0, 5.0, (30.0,), 0, False)
+    lp = sq.PhaseSignal("lp", "LPSCl", 0.0, 0.0, (), 2, True, ambiguous=2)
+    sig = sq.ScanSignals([a, b, lp])
+    assert sig.share("a")[0] == pytest.approx(0.75) and sig.share("b")[0] == pytest.approx(0.25)
+    assert sig.share("lp") is None and lp.reason == "not determinable: its peaks are ambiguous"
+    # 1σ of the share uses only the determinable phases
+    assert sig.share("a")[1] == pytest.approx(math.sqrt((100 * 10) ** 2 + (300 * 5) ** 2) / 400**2)
+    none = sq.PhaseSignal("n", "N", 0.0, 0.0, (), 0, False)
+    assert none.reason == "not determinable: no matched peak with a positive area"
+
+
+def test_a_phase_below_the_threshold_with_only_ambiguous_peaks_is_kept_as_not_determinable() -> None:
+    phases = [_phase("A", 25.0, 45.0), _phase("B", 35.0), _phase("C", 35.02)]
+    _ident, _areas, sig = _scan({25.0: 100.0, 35.0: 300.0, 45.0: 100.0}, phases, threshold=0.99)
+    for k in ("B", "C"):
+        p = sig.get(k)
+        assert p is not None and p.below_threshold and not p.determinable and sig.share(k) is None

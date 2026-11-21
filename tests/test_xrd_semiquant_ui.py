@@ -98,3 +98,48 @@ def test_series_values_share_and_ratio() -> None:
     phases, vals = series_values(cols, "standard", "std")
     assert phases == [("x", "TiS2")]  # the standard itself is 1 by definition: left out
     assert vals["x"][0][0] == 0.5 and vals["x"][1] is None  # no standard area in the second scan: no ratio
+
+
+def test_not_determinable_phase_is_hatched_never_zero_and_the_note_says_so() -> None:
+    from kabal.core.xrd.semiquant import PhaseSignal, ScanSignals
+    from kabal.ui.xrd_semiquant import (
+        ND_TEXT,
+        SHARE_NOTE,
+        SqColumn,
+        build_semiquant_figure,
+        series_values,
+        table_html,
+        undetermined_notes,
+    )
+
+    a = ScanSignals([PhaseSignal("lp", "LPSCl", 200.0, 10.0, (30.0,), 0, True), PhaseSignal("v", "V2S3", 100.0, 5.0, (15.5,), 0, False)])
+    b = ScanSignals([PhaseSignal("lp", "LPSCl", 0.0, 0.0, (), 3, True, 3), PhaseSignal("v", "V2S3", 50.0, 5.0, (15.5,), 0, False),
+                     PhaseSignal("l", "Li2S", 150.0, 5.0, (27.0,), 0, False)])  # fmt: skip
+    cols = [SqColumn("s1", "Pristine", None, a), SqColumn("s2", "V2S3-Li2S", 1.0, b)]
+    _phases, vals = series_values(cols, "share", None)
+    assert vals["lp"][1] is None  # no value: never 0 %
+    assert vals["v"][1][0] == pytest.approx(25.0) and vals["l"][1][0] == pytest.approx(75.0)  # over the determinable phases
+    fig, _notes = build_semiquant_figure(cols, "share", "bars", {}, None, None)
+    nd = [t for t in fig.data if (t.meta or {}).get("kabal_semiquant_nd") == "lp"]
+    assert len(nd) == 1 and list(nd[0].y) == [None, 10.0] and nd[0].marker.pattern.shape == "/"
+    assert "its peaks are ambiguous" in nd[0].hovertext[1] and nd[0].text[1] == ND_TEXT
+    assert list(fig.layout.yaxis.tickvals)[-1] == 100  # the hatched segment is above the 0–100 ticks
+    notes = undetermined_notes(cols, "share", None)
+    assert any("LPSCl not determinable: its peaks are ambiguous in V2S3-Li2S" in n for n in notes) and notes[-1] == SHARE_NOTE
+    tab = table_html(cols, "share", None, None)
+    assert ND_TEXT in tab and "its peaks are ambiguous" in tab
+
+
+def test_a_phase_below_the_threshold_with_only_ambiguous_peaks_is_nd_where_it_takes_part_elsewhere() -> None:
+    from kabal.core.xrd.semiquant import PhaseSignal, ScanSignals
+    from kabal.ui.xrd_semiquant import SqColumn, series_values, undetermined, undetermined_notes
+
+    a = ScanSignals([PhaseSignal("lp", "LPSCl", 200.0, 10.0, (30.0,), 0, False), PhaseSignal("v", "V2S3", 100.0, 5.0, (15.5,), 0, False)])
+    b = ScanSignals([PhaseSignal("lp", "LPSCl", 0.0, 0.0, (), 2, False, 2, True), PhaseSignal("v", "V2S3", 50.0, 5.0, (15.5,), 0, False),
+                     PhaseSignal("g", "Ghost", 0.0, 0.0, (), 1, False, 1, True)])  # fmt: skip
+    cols = [SqColumn("s1", "Pristine", None, a), SqColumn("s2", "Mix", 1.0, b)]
+    phases, vals = series_values(cols, "share", None)
+    assert [k for k, _n in phases] == ["lp", "v"]  # Ghost never takes part: not listed
+    assert vals["lp"][1] is None and vals["v"][1][0] == pytest.approx(100.0)
+    assert undetermined(cols, phases)["lp"] == [None, "not determinable: its peaks are ambiguous"]
+    assert any(n.startswith("LPSCl not determinable") and "Mix" in n for n in undetermined_notes(cols, "share", None))

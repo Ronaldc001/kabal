@@ -96,6 +96,9 @@ def _sq(page: Page) -> dict:
                    y_title: gd.layout.yaxis.title && gd.layout.yaxis.title.text,
                    traces: gd.data.filter(t => t.meta && t.meta.kabal_semiquant).map(t => ({name: t.name, x: t.x, y: t.y,
                            err: t.error_y && t.error_y.array})),
+                   nd: gd.data.filter(t => t.meta && t.meta.kabal_semiquant_nd).map(t => ({key: t.meta.kabal_semiquant_nd, name: t.name,
+                           x: t.x, y: t.y, hover: t.hovertext, pattern: t.marker && t.marker.pattern && t.marker.pattern.shape})),
+                   ticks: gd.layout.yaxis.tickvals,
                    legend_items: gd.querySelectorAll('.legend .traces').length})"""
     )
 
@@ -158,7 +161,16 @@ def test_visual_semiquant_share_on_the_users_series(page: Page, real_server: str
     sq_card = page.locator(".kabal-xrd-cmp-sq").first
     sq_card.scroll_into_view_if_needed()
     _settle(page, 300)
+    lines.append(f"card notes: {page.locator('.kabal-xrd-sq-warn-msg').all_inner_texts()!r}")
+    # 2026-11-21: a phase with no unambiguous peak has no value (hatched "n.d." segment), never 0 %; the note says so
+    for t in share["traces"]:
+        assert all(v is None or v > 0 for v in t["y"]), t
+    if share["nd"]:
+        assert all(t["pattern"] == "/" for t in share["nd"]) and share["ticks"][-1] == 100, share
+        notes = " ".join(page.locator(".kabal-xrd-sq-warn-msg").all_inner_texts())
+        assert "not determinable" in notes and "only over the phases determinable" in notes, notes
     sq_card.screenshot(path=str(ARTIFACTS / "xrd1120_sq_share_bars.png"))
+    sq_card.screenshot(path=str(ARTIFACTS / "x1121_p1_share_nd.png"))
     page.screenshot(path=str(ARTIFACTS / "xrd1120_sq_page_1280.png"))
     res = page.locator(".kabal-xrd-cmp-id-results").first
     res.scroll_into_view_if_needed()

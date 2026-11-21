@@ -328,7 +328,7 @@ class XrdCompare:
         self.ref_hi = pn.widgets.FloatInput(
             name="Reference peak to (°2θ)", value=None, start=0.0, end=180.0, step=0.1, css_classes=["kabal-xrd-ref-hi"], **w
         )
-        self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-ref-msg"], sizing_mode="stretch_width")
+        self.ref_win_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-ref-msg"], sizing_mode="stretch_width")
         # peak windows (no CIF needed)
         self.win_text = pn.widgets.TextAreaInput(
             name="Peak windows (one per line: name: from–to)", value="", rows=4, placeholder="LPSCl (220): 29.5–30.5\nV2S3: 15.0–16.0",
@@ -470,7 +470,7 @@ class XrdCompare:
             note=SOC_HELP, open=True,
         )  # fmt: skip
         self._sec_ref = section_card(
-            "Reference peak", self.ref_axis, self.ref_lo, self.ref_hi, self.ref_msg, css="kabal-xrd-cmp-sec-ref", open=True,
+            "Reference peak", self.ref_axis, self.ref_lo, self.ref_hi, self.ref_win_msg, css="kabal-xrd-cmp-sec-ref", open=True,
             note="An internal standard (for example an isolated LPSCl reflection): every pattern is divided by the area of this window above "
                  "a straight local baseline. The window is a project setting stored in Q (Å⁻¹), so it means the same reflection for every "
                  "radiation: type it in 2θ, Q or d (each scan converts it with its own wavelength); it is shaded on the plot.",
@@ -1168,9 +1168,9 @@ class XrdCompare:
         svc = self.svc
         lo, hi = self.ref_lo.value, self.ref_hi.value
         if lo is None and hi is None:
-            self.ref_msg.object = ""
+            self.ref_win_msg.object = ""
         elif lo is None or hi is None or not hi > lo:
-            self.ref_msg.object = "<div style='font-size:12px; color:#b91c1c;'>Enter both ends, with from &lt; to.</div>"
+            self.ref_win_msg.object = "<div style='font-size:12px; color:#b91c1c;'>Enter both ends, with from &lt; to.</div>"
             return
         if svc is None:
             return
@@ -1179,13 +1179,13 @@ class XrdCompare:
             if lo is not None and hi is not None and q is None:
                 raise XrdStoreError("That window does not exist for this radiation.")
             win = svc.store.set_reference_window_q(*q) if q else svc.store.set_reference_window_q(None, None)
-            self.ref_msg.object = (
+            self.ref_win_msg.object = (
                 f"<div style='font-size:12px; color:#475569;'>Saved: {lo:g}–{hi:g} {self._unit_text()} (= {win[0]:.4g}–{win[1]:.4g} Å⁻¹ in Q).</div>"
                 if win else ""
             )
         except XrdStoreError as exc:
             logger.warning("Reference window rejected: %s", exc)
-            self.ref_msg.object = f"<div style='font-size:12px; color:#b91c1c;'>{html.escape(str(exc))}</div>"
+            self.ref_win_msg.object = f"<div style='font-size:12px; color:#b91c1c;'>{html.escape(str(exc))}</div>"
 
     def _unit_text(self) -> str:
         return {"2theta": "° 2θ", "Q": "Å⁻¹", "d": "Å"}[self._window_unit()[0]]

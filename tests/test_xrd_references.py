@@ -249,3 +249,14 @@ def test_phase_evolution_follows_a_measured_reference(app: KabalApp) -> None:
     x._changed()
     fig = cv._one_plot_pane.object
     assert fig.data and fig.data[0].name.startswith("pristine reagent (measured)")
+
+
+def test_upload_message_and_reference_window_message_are_two_panes(app: KabalApp) -> None:
+    # 2026-11-21: ``ref_msg`` was assigned twice (the upload message went to the Reference peak section)
+    x = _compare(app)._xrd
+    assert x.ref_msg is not x.ref_win_msg
+    x._add_reference()
+    assert "Choose one or more CIF" in x.ref_msg.object and "Choose one or more CIF" not in x.ref_win_msg.object
+    x.ref_lo.value, x.ref_hi.value = 30.0, 29.0
+    x._store_reference_window()
+    assert "from &lt; to" in x.ref_win_msg.object and "from &lt; to" not in x.ref_msg.object
