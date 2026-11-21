@@ -75,18 +75,19 @@ def ordered_entries(store: XpsStore, ids: list[str]) -> list[XpsAcquisition]:
     return [entries[i] for i in order]
 
 
-def line_options(store: XpsStore, ids: list[str]) -> list[str]:
-    """The narrow lines measured by the chosen samples (most common first, then alphabetically)."""
-    counts: dict[str, int] = {}
+def line_counts(store: XpsStore, ids: list[str]) -> list[tuple[str, int]]:
+    """``[(line, number of chosen samples that measured it)]`` for the narrow lines (most common first, then alphabetically)."""
+    per: dict[str, set[str]] = {}
     for e in ordered_entries(store, ids):
         for r in store.sample_regions(e.acq_id, store.main_scope(e.acq_id)):
             if not r.is_survey:
-                counts[r.line] = counts.get(r.line, 0) + 1
-    seen = {}
-    for line, n in counts.items():
-        base = line.split(" (")[0]
-        seen[base] = max(seen.get(base, 0), n)
-    return sorted(seen, key=lambda k: (-seen[k], k))
+                per.setdefault(r.line.split(" (")[0], set()).add(e.acq_id)
+    return sorted(((k, len(v)) for k, v in per.items()), key=lambda kv: (-kv[1], kv[0]))
+
+
+def line_options(store: XpsStore, ids: list[str]) -> list[str]:
+    """The narrow lines measured by the chosen samples (most common first, then alphabetically)."""
+    return [line for line, _n in line_counts(store, ids)]
 
 
 def _region_key(store: XpsStore, entry: XpsAcquisition, line: str) -> str | None:

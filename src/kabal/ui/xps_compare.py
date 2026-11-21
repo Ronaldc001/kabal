@@ -16,7 +16,15 @@ from typing import Any
 import panel as pn
 
 from kabal.core.plotspec import ExperimentRef, PlotSpec
-from kabal.core.xps.calibrate_many import C1S_SOURCE_ID, CalibrationSource, PlanRow, c1s_source, preset_source
+from kabal.core.xps.calibrate_many import (
+    C1S_SOURCE_ID,
+    INTERNAL_SOURCE_ID,
+    CalibrationSource,
+    PlanRow,
+    c1s_source,
+    internal_source,
+    preset_source,
+)
 from kabal.core.xps.calibration import DEFAULT_C1S_EV
 from kabal.core.xps.compare import default_window
 from kabal.storage.xps import XpsStore, XpsStoreError
@@ -100,6 +108,11 @@ class XpsCompare:
         self.cal_source = pn.widgets.Select(name="Reference", options={}, css_classes=["kabal-xps-cmp-cal-source"], **w)
         self.cal_c1s_ev = pn.widgets.TextInput(name="C 1s reference (eV)", value=f"{DEFAULT_C1S_EV:g}", width=140, margin=(4, 0, 0, 0),
                                                css_classes=["kabal-xps-cmp-cal-c1s"])  # fmt: skip
+        # "Internal peak" (2026-11-21): a region present in the ticked samples and the binding energy typed for its peak
+        self.cal_internal_line = pn.widgets.Select(name="Peak in region", options={}, css_classes=["kabal-xps-cmp-cal-int-line"], **w)
+        self.cal_internal_ev = pn.widgets.TextInput(name="Reference (eV)", value="", placeholder="BE of the peak, eV", width=140,
+                                                    margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-cal-int-ev"])  # fmt: skip
+        self.cal_presets_note = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-cal-presets-note"])
         self.cal_preview_btn = pn.widgets.Button(name="Preview…", margin=(8, 8, 0, 0), stylesheets=[OUTLINE], css_classes=["kabal-xps-cmp-cal-preview"])
         self.cal_apply_btn = pn.widgets.Button(name="Apply", margin=(8, 8, 0, 0), visible=False, stylesheets=[PRIMARY],
                                                css_classes=["kabal-xps-cmp-cal-apply"])  # fmt: skip
@@ -112,7 +125,7 @@ class XpsCompare:
                                      "Align spectra. Each sample's own peak of the reference line is moved to the reference energy. "
                                      "Undo a sample from its calibration chip (Experiment view ▸ XPS ▸ Undo last calibration)."),
                          margin=(2, 0, 0, 0)),
-            self.cal_source, self.cal_c1s_ev, pn.FlexBox(self.cal_preview_btn, self.cal_apply_btn, self.cal_cancel_btn, margin=0, flex_wrap="wrap"), self.cal_table,
+            self.cal_source, self.cal_presets_note, self.cal_c1s_ev, self.cal_internal_line, self.cal_internal_ev, pn.FlexBox(self.cal_preview_btn, self.cal_apply_btn, self.cal_cancel_btn, margin=0, flex_wrap="wrap"), self.cal_table,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-cal-box"],
         )  # fmt: skip
         self._plan: list[PlanRow] = []
@@ -122,6 +135,8 @@ class XpsCompare:
         self.cal_cancel_btn.on_click(lambda _e: self._clear_plan())
         self.cal_source.param.watch(lambda _e: self._clear_plan(), "value")
         self.cal_source.param.watch(lambda _e: self._sync_boxes(), "value")
+        for wd in (self.cal_internal_line, self.cal_internal_ev, self.cal_c1s_ev):
+            wd.param.watch(lambda _e: self._clear_plan(), "value")
         self.shares_x = pn.widgets.RadioButtonGroup(
             name="Shares", options=list(SHARES_X), value="By sample", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
             css_classes=["kabal-xps-cmp-shares-x"],
@@ -213,6 +228,7 @@ class XpsCompare:
         self.align_eV.visible = self.align_target.value == "Typed energy"
         self.cal_box.visible = True
         self.cal_c1s_ev.visible = self.cal_source.value == C1S_SOURCE_ID
+        self.cal_internal_line.visible = self.cal_internal_ev.visible = self.cal_source.value == INTERNAL_SOURCE_ID
 
     def ensure_synced(self) -> None:
         """Fill the sample list (every XPS entry of the project, in reaction-path order) and choose the entries linked to the compared
@@ -265,6 +281,21 @@ class XpsCompare:
         cur = self.line.value
         self.line.options = lines
         self.line.value = cur if cur in lines else (next((x for x in ("S 2p", "C 1s") if x in lines), lines[0] if lines else None))
+        self._fill_internal_lines(store)
+
+    def _fill_internal_lines(self, store: XpsStore) -> None:
+        """The regions of the ticked samples for "Internal peak", with how many samples have each (the others are skipped)."""
+        ids = list(self.samples.value)
+        counts = xr.line_counts(store, ids)
+        n = len(xr.ordered_entries(store, ids))
+        opts = {(f"{ln} (all {c} samples)" if c == n else f"{ln} ({c} of {n} samples)"): ln for ln, c in counts}
+        cur = self.cal_internal_line.value
+        was, self._silent = self._silent, True
+        try:
+            self.cal_internal_line.options = opts
+            self.cal_internal_line.value = cur if cur in opts.values() else (next(iter(opts.values())) if opts else None)
+        finally:
+            self._silent = was
 
     def _changed(self, event: Any) -> None:
         if self._silent or getattr(self.host, "_applying_spec", False):
@@ -366,9 +397,17 @@ class XpsCompare:
     # ------------------------------------------------------------------------------------------------------------ calibrate all
 
     def _fill_cal_sources(self, store: XpsStore) -> None:
+        """The same choices as the Experiment calibration: C 1s, every saved preset, an internal peak (2026-11-21). Filled again at
+        every sync and preview, so a preset saved in the Experiment view is offered here at once."""
+        presets = store.list_presets()
         opts = {"C 1s (adventitious carbon)": C1S_SOURCE_ID}
-        for p in store.list_presets():
+        for p in presets:
             opts[f"{p.name} · {p.line} {p.reference_eV:g} eV"] = p.preset_id
+        opts["Internal peak"] = INTERNAL_SOURCE_ID
+        self.cal_presets_note.object = (
+            "" if presets else HELP.format("No calibration preset saved yet: add them in the Experiment view ▸ XPS ▸ calibration chip ▸ "
+                                           "Calibration presets; they are listed here.")
+        )  # fmt: skip
         if opts == dict(self.cal_source.options):
             return
         cur = self.cal_source.value
@@ -385,6 +424,14 @@ class XpsCompare:
             if ev is None:
                 raise XpsStoreError("Type the binding energy of C 1s in eV (e.g. 284.8).")
             return c1s_source(ev)
+        if self.cal_source.value == INTERNAL_SOURCE_ID:
+            line = self.cal_internal_line.value
+            if not line:
+                raise XpsStoreError("Choose the region that holds the reference peak (Peak in region).")
+            ev = _num(self.cal_internal_ev.value)
+            if ev is None:
+                raise XpsStoreError(f"Type the binding energy of the {line} reference peak in eV.")
+            return internal_source(line, ev)
         preset = next((p for p in store.list_presets() if p.preset_id == self.cal_source.value), None)
         if preset is None:
             raise XpsStoreError("Choose a reference (add presets under Calibration presets in the Experiment view).")
@@ -403,6 +450,7 @@ class XpsCompare:
             ids = list(self.samples.value)
             if not ids:
                 raise XpsStoreError("Tick XPS samples in the Library first.")
+            self._fill_cal_sources(store)
             src = self._source(store)
             rows = store.plan_calibration(ids, src)
         except XpsStoreError as exc:

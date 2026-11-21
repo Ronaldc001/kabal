@@ -171,3 +171,50 @@ def test_the_calibration_chip_popover_undoes_the_last_calibration(app: KabalApp)
     sec.cal_undo.clicks += 1
     assert XpsStore(app.catalog).require(aid).calibration.reference == "none"
     assert sec.ref_select.value == "none" and "none" in sec.cal_chip.name.lower()
+
+
+def test_internal_peak_source_measures_each_samples_own_region_and_skips_the_others(project) -> None:
+    # 2026-11-21: "Internal peak" in Calibrate all ticked samples: a region present in the samples + the typed BE
+    from kabal.core.xps.calibrate_many import internal_source
+
+    store, ids, only_c = project
+    rows = store.plan_calibration([*ids, only_c], internal_source("S 2p", 161.5))
+    by_name = {r.name: r for r in rows}
+    assert by_name["B21_21V_Ch_01"].ok and by_name["B21_21V_Ch_01"].shift_eV == pytest.approx(161.5 - 161.0, abs=0.05)
+    assert by_name["B21_prist_01"].shift_eV == pytest.approx(161.5 - 160.5, abs=0.05)
+    assert not by_name["B21_noS"].ok and "no S 2p region" in by_name["B21_noS"].reason
+    store.apply_calibration_plan(rows)
+    for i in ids:
+        cal = store.require(i).calibration
+        own = next(r.key for r in store.sample_regions(i) if r.line == "S 2p")
+        assert cal.reference == "internal" and cal.reference_eV == 161.5 and cal.region_key == own  # each sample's own S 2p region
+    assert store.require(only_c).calibration.reference == "none"
+
+
+def test_compare_offers_c1s_every_preset_and_an_internal_peak(project, app: KabalApp) -> None:  # noqa: F811
+    from kabal.core.xps.calibrate_many import INTERNAL_SOURCE_ID
+
+    store, ids, only_c = project
+    _cv, x = _compare_xps(app, [*ids, only_c])
+    x._fill_cal_sources(store)
+    assert list(x.cal_source.options) == ["C 1s (adventitious carbon)", "Internal peak"]
+    assert "No calibration preset saved yet" in x.cal_presets_note.object
+    # a preset saved in the Experiment view is offered at the next preview, without reopening Compare
+    store.save_preset("Cl 2p3/2 (LPSCl)", "Cl 2p", 198.8, "typed for this test")
+    x.cal_preview_btn.clicks += 1
+    assert any(k.startswith("Cl 2p3/2 (LPSCl)") for k in x.cal_source.options) and not x.cal_presets_note.object
+    x.cal_source.value = INTERNAL_SOURCE_ID
+    assert x.cal_internal_line.visible and x.cal_internal_ev.visible and not x.cal_c1s_ev.visible
+    labels = dict(x.cal_internal_line.options)
+    assert labels.get("C 1s (all 3 samples)") == "C 1s" and labels.get("S 2p (2 of 3 samples)") == "S 2p"
+    x.cal_internal_line.value = "S 2p"
+    x.cal_preview_btn.clicks += 1
+    assert "Type the binding energy of the S 2p reference peak" in x.cal_table.object
+    x.cal_internal_ev.value = "161.5"
+    x.cal_preview_btn.clicks += 1
+    table = x.cal_table.object
+    assert "Peak of S 2p to 161.5 eV" in table and "Skipped" in table and "B21_noS (no S 2p region)" in table
+    assert x.cal_apply_btn.name == "Apply to 2 samples"
+    x.cal_apply_btn.clicks += 1
+    assert all(store.require(i).calibration.reference == "internal" for i in ids)
+    assert "internal peak S 2p → 161.5 eV" in x.cal_table.object and "Not changed: B21_noS" in x.cal_table.object
