@@ -794,6 +794,9 @@ def figure_cascade(
             y_ticks=ticks,
             side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
         )
+        if ticks is not None and fig.layout.yaxis.tickvals is not None:  # 2026-11-21: per-sample labels (Style ▸ Titles & labels)
+            pos = {sid: k for k, sid in enumerate(seq.ids)}
+            set_sample_axis(fig, seq, [(s.scan_id, pos[s.scan_id]) for s in kept], list(fig.layout.yaxis.tickvals), y_labels, label_text)
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                          identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
@@ -1106,6 +1109,7 @@ def figure_heatmap(
         pot_values, pot_label = scaled_potentials([p.potential for p in series], notes)
         row_labels: list[str] | None = None
         row_amber: list[bool] | None = None
+        seq = None
         if order in ("path", "acquisition"):  # 2026-11-19: every scan is a row, in that order, at 0, 1, 2 ... with its label as the tick
             seq = ordered_scans(svc, [p.scan.scan_id for p in series], order, direction)
             notes.extend(seq.notes)
@@ -1212,6 +1216,11 @@ def figure_heatmap(
             row_labels=[row_labels[k] for k in good] if row_labels else None, row_amber=[row_amber[k] for k in good] if row_amber else None,
             y_title=("Scan" if y_labels == "name" else "Reaction path" if order == "path" else "Acquisition order") if row_labels else None,
         )  # fmt: skip
+        if row_labels and seq is not None:  # 2026-11-21: per-sample labels (Style ▸ Titles & labels); rows are in the order's sequence
+            at_seq = {sid: k for k, sid in enumerate(seq.ids)}
+            picked = [(series[rows[k][0]].scan.scan_id, at_seq[series[rows[k][0]].scan.scan_id]) for k in good]
+            texts_now = None if seq.ticks(y_labels, label_text)[0] else [row_labels[k] for k in good]
+            set_sample_axis(fig, seq, picked, [rows[k][1] for k in good], y_labels, label_text, texts_now)
         if mode != "difference" and float(n.get("saturate_pct") or 100.0) < 100.0:
             notes.append(
                 f"Colour saturated above {float(n['saturate_pct']):g} % of the maximum shown: brighter values take the top colour."
@@ -1347,6 +1356,33 @@ def scaled_potentials(infos: list[Any], notes: list[str] | None = None) -> tuple
             + ")."
         )
     return values, label
+
+
+def set_sample_axis(
+    fig: Any, seq: OrderedScans, picked: list[tuple[str, int]], ticks: list[Any], y_labels: str, label_text: str,
+    as_drawn: list[str] | None = None,
+) -> None:
+    """In place: the y axis of an ordered XRD figure described as a sample axis (``core.plot_text.sample_axis_meta``) so each scan's
+    label can be typed in Style ▸ Titles & labels (2026-11-21, second round). ``picked`` = ``(scan id, index in seq)`` per tick in
+    ``ticks`` order. The mode stays the one of the XRD panel (``y_labels`` / ``label_text``). ``as_drawn``: labels that are no mode of
+    their own (the heatmap's "P 1.65 · name"), used for every mode."""
+    from kabal.core import plot_text as ptx
+    from kabal.core.xrd.path import LABEL_MAX_CHARS
+
+    if y_labels == "name":
+        mode = "full_name" if label_text == "full_name" else "display_name"
+    else:
+        mode = label_text if label_text in ptx.LABEL_MODES else ptx.DEFAULT_LABEL_MODE
+    texts = {m: seq.texts(m) for m in ptx.LABEL_MODES}
+    items = []
+    for j, ((sid, k), tick) in enumerate(zip(picked, ticks, strict=True)):
+        labels = dict.fromkeys(ptx.LABEL_MODES, as_drawn[j]) if as_drawn is not None else {
+            m: (t[k] if k < len(t) else "") for m, t in texts.items()}  # fmt: skip
+        amber = bool(seq.amber[k]) if as_drawn is not None and k < len(seq.amber) else (
+            bool(seq.state_amber[k]) if k < len(seq.state_amber) else False)  # fmt: skip
+        items.append({"key": sid, "tick": float(tick), "labels": labels, "amber": amber})
+    fig.update_layout(meta=ptx.sample_axis_meta("y", items, mode=ptx.DEFAULT_LABEL_MODE if as_drawn is not None else mode,
+                                                max_chars=LABEL_MAX_CHARS))  # fmt: skip
 
 
 @dataclass

@@ -106,7 +106,8 @@ class PlotTextControls:
         fig = self._fig()
         titles = text.get("axis_titles") or {}
         meta = fig.layout.meta if fig is not None and isinstance(fig.layout.meta, dict) else {}
-        rows = ptx.sample_rows(meta, text.get("label_mode") or ptx.DEFAULT_LABEL_MODE)
+        fixed = ptx.fixed_mode(meta)
+        rows = ptx.sample_rows(meta, fixed or text.get("label_mode") or ptx.DEFAULT_LABEL_MODE)
         self._syncing = True
         try:
             self.show_title.value = bool(text.get("show_title"))
@@ -118,6 +119,7 @@ class PlotTextControls:
         finally:
             self._syncing = False
         self.sample_part.visible = bool(rows)
+        self.label_mode.visible = fixed is None  # the plot's own control chooses the mode (XRD cascade / heatmap)
         self._build_label_rows(rows, text.get("sample_labels") or {})
         for wd in (self.show_title, self.x_title, self.y_title, self.label_mode, self.reset_btn):
             wd.disabled = key is None
@@ -164,7 +166,7 @@ class PlotTextControls:
         self._store(self.read_widgets(), resync=False)
         fig = self._fig()
         meta = fig.layout.meta if fig is not None and isinstance(fig.layout.meta, dict) else {}
-        rows = dict(ptx.sample_rows(meta, self.label_mode.value))
+        rows = dict(ptx.sample_rows(meta, ptx.fixed_mode(meta) or self.label_mode.value))
         for key, inp in self._label_inputs.items():  # the placeholders follow the chosen label mode
             inp.placeholder = ptx.plain(rows.get(key, inp.placeholder))
 

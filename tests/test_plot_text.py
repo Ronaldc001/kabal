@@ -117,3 +117,22 @@ def test_the_camera_and_the_export_dialog_name_the_file_after_the_description(vi
     dialog.open_for(ExportRequest(lambda: view_pane, None, "XPS chemical states"))
     assert dialog.file_stem == "S2p_chemical-states_vs-reaction-path"
     assert dialog.downloads["png"].filename == "S2p_chemical-states_vs-reaction-path.png"
+
+
+def test_the_top_margin_kept_for_a_removed_title_is_given_back() -> None:
+    """2026-11-21 (second round): a plot whose builder reserved a top band for its title loses that band with the title; whatever sits
+    above the plot area (a paper annotation at the top edge) keeps its room; "Show plot title" keeps the margin as built."""
+    built = go.Figure(go.Scatter(x=[0, 1], y=[0, 1]))
+    built.update_layout(title={"text": "XRD phase signal share by scan", "font": {"size": 13}}, margin={"t": 46})
+    out = app_style.restyle(go.Figure(built), AppStyle(), None, PlotLook.of())
+    assert out.layout.margin.t == 19  # 46 − the 13-px title (1.3 line height + 10 px)
+    kept = app_style.restyle(go.Figure(built), AppStyle(), None, PlotLook.of(text={"show_title": True}))
+    assert kept.layout.margin.t == 46
+    noted = go.Figure(built)
+    noted.add_annotation(text="Calibration: C 1s 284.8 eV", xref="paper", yref="paper", x=1, y=1.0, yanchor="bottom", yshift=20,
+                         font={"size": 10}, showarrow=False)  # fmt: skip
+    out = app_style.restyle(noted, AppStyle(), None, PlotLook.of())
+    assert out.layout.margin.t == 37  # 20 px shift + one 10-px line (1.3 line height) + 4 px: the note keeps its room
+    fixed = go.Figure(built)
+    fixed.update_layout(margin={"autoexpand": False})
+    assert app_style.restyle(fixed, AppStyle(), None, PlotLook.of()).layout.margin.t == 46

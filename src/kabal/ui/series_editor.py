@@ -6,8 +6,8 @@ drawn as a light -> dark gradient of the series' base colour (``compare_colors.s
 the line style and the marker of the series, never of a cycle. "Shade cycles" (on by default) turns the gradient off for the whole
 plot: every cycle in its series' base colour (``curve_styles["*"]["shade_cycles"] = False``).
 
-The editor is a non-modal drawer opened from "Series…" in Plot Options or by the ✎ icon next to the legend title
-(:class:`LegendEditIcon`); on the plot a click on a legend entry edits its name and a drag moves the box (2026-11-19; the click no longer toggles the curve). Its body is the
+The editor is a non-modal drawer opened from "Series…" in Plot Options (the ✎ icon next to the legend was removed on 2026-11-21: it
+duplicated "✎ Edit legend"); on the plot a click on a legend entry edits its name and a drag moves the box (2026-11-19; the click no longer toggles the curve). Its body is the
 :class:`~kabal.ui.series_table.SeriesTable` the Style panel's curve list uses too. What it sets is the plot's look
 (``app_style.view_look("compare", kind)``: ``curve_colors`` and ``curve_styles``), which travels into the panel's PlotSpec when the
 plot is starred.
@@ -17,10 +17,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any
 
 import panel as pn
-import param
 import plotly.graph_objects as go
 
 from kabal.ui import app_style
@@ -179,79 +178,3 @@ class SeriesEditor:
         """Reset this plot: its colours, lines and markers back to the plot's own; Shade cycles on."""
         self._write(colors={}, styles={}, gradient={})
         self.refresh()
-
-
-class LegendEditIcon(pn.reactive.ReactiveHTML):
-    """While ``active``, a small ✎ button next to the legend title of the Plotly plot inside the element with class ``target`` (just
-    outside the legend's top-left corner when the legend has no title); a click on it adds one to ``clicks``. The legend itself keeps
-    Plotly's standard behaviour (a click toggles a series, a double click isolates it)."""
-
-    target = param.String(default="kabal-one-plot")
-    active = param.Boolean(default=False)
-    clicks = param.Integer(default=0)
-
-    _template = """<div id="kabal-legend-edit-bridge" style="display:none;"></div>"""
-
-    _scripts: ClassVar[dict[str, str]] = {
-        "render": """
-            const deep = (root, pred, out) => {
-                const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-                let n = walker.currentNode;
-                while (n) {
-                    if (n.nodeType === 1 && pred(n)) out.push(n);
-                    if (n.shadowRoot) deep(n.shadowRoot, pred, out);
-                    n = walker.nextNode();
-                }
-                return out;
-            };
-            const inside = (el) => {  // up through parents and shadow hosts: is the plot in the element with class data.target?
-                let n = el;
-                while (n) {
-                    if (n.classList && n.classList.contains(data.target)) return true;
-                    n = n.parentNode || n.host;
-                }
-                return false;
-            };
-            const place = () => {
-                const gds = deep(document, (n) => n.classList && n.classList.contains('js-plotly-plot'), []);
-                for (const gd of gds) {
-                    let btn = gd.querySelector(':scope > .kabal-legend-edit');
-                    const legend = gd.querySelector('.legend');
-                    const box = legend ? legend.querySelector('.bg') : null;
-                    const show = data.active && inside(gd) && box && box.getBoundingClientRect().width > 0;
-                    if (!show) { if (btn) btn.style.display = 'none'; continue; }
-                    if (!btn) {
-                        btn = document.createElement('button');
-                        btn.className = 'kabal-legend-edit';
-                        btn.type = 'button';
-                        btn.textContent = '\u270E';
-                        btn.title = 'Edit series (colour, line, marker)';
-                        btn.setAttribute('aria-label', 'Edit series');
-                        btn.style.cssText = 'position:absolute; z-index:5; width:22px; height:22px; padding:0; margin:0; border:1px solid #c9ccd1; '
-                            + 'border-radius:6px; background:#ffffff; color:#1f3a5f; font-size:13px; line-height:20px; text-align:center; '
-                            + 'cursor:pointer; box-shadow:none;';
-                        btn.addEventListener('mouseenter', () => { btn.style.background = '#f1f0ed'; });
-                        btn.addEventListener('mouseleave', () => { btn.style.background = '#ffffff'; });
-                        btn.addEventListener('click', (ev) => { ev.stopPropagation(); data.clicks = data.clicks + 1; });
-                        if (getComputedStyle(gd).position === 'static') gd.style.position = 'relative';
-                        gd.appendChild(btn);
-                    }
-                    const g = gd.getBoundingClientRect();
-                    const title = legend.querySelector('.legendtitletext');
-                    const t = title ? title.getBoundingClientRect() : null;
-                    const b = box.getBoundingClientRect();
-                    let x, y;
-                    if (t && t.width > 0) { x = t.right + 6; y = t.top + t.height / 2 - 11; }
-                    else { x = b.left - 26; y = b.top + 2; }  // no title: just outside the legend's top-left corner, clear of its entries
-                    btn.style.left = Math.round(x - g.left) + 'px';
-                    btn.style.top = Math.round(y - g.top) + 'px';
-                    btn.style.display = 'block';
-                }
-            };
-            if (state.timer) clearInterval(state.timer);
-            place();
-            state.timer = setInterval(place, 400);
-        """,
-        "active": "",
-        "remove": "if (state.timer) { clearInterval(state.timer); state.timer = null; }",
-    }

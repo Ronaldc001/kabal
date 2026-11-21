@@ -1078,10 +1078,45 @@ def has_title(fig: go.Figure) -> bool:
     return fig.layout.title is not None and bool(fig.layout.title.text)
 
 
+#: the top margin a plot keeps when nothing sits above its plot area (px; the mode bar overlays the plot)
+MIN_TOP_MARGIN_PX = 15
+
+
+def _text_lines(text: Any) -> int:
+    return str(text or "").lower().replace("<br />", "<br>").replace("<br/>", "<br>").count("<br>") + 1
+
+
+def _drop_title_margin(fig: go.Figure) -> None:
+    """In place: the top margin a builder reserved for the plot title it drew, given back once the title is removed (2026-11-21, second
+    round: plots kept an empty band at the top). The margin shrinks by the title's height, never below what sits above the plot area:
+    paper annotations at the top edge (their shift and lines) and :data:`MIN_TOP_MARGIN_PX`. A legend above the plot pushes the margin
+    itself (Plotly's auto-expand); a figure that turns auto-expand off, or has an annotation placed higher in paper units, keeps its
+    margin as built."""
+    lay = fig.layout
+    if lay.margin.autoexpand is False:
+        return
+    top = float(lay.margin.t) if lay.margin.t is not None else _DEFAULT_MARGIN[2]
+    title = lay.title
+    size = float(title.font.size or lay.font.size or 17) if title.font is not None else 17.0
+    title_px = size * 1.3 * _text_lines(title.text) + 10.0
+    need = float(MIN_TOP_MARGIN_PX)
+    for ann in lay.annotations or ():
+        if ann.yref != "paper" or ann.y is None or float(ann.y) < 1.0 - 1e-9 or ann.visible is False:
+            continue
+        if float(ann.y) > 1.0 + 1e-9:
+            return  # placed in paper units above the plot: its height in px is not known here
+        a_size = float((ann.font.size if ann.font is not None else None) or lay.font.size or 12)
+        need = max(need, float(ann.yshift or 0) + a_size * 1.3 * _text_lines(ann.text) + 4.0)
+    new = max(need, top - title_px)
+    if new < top:
+        fig.update_layout(margin={"t": round(new)})
+
+
 def apply_plot_text(fig: go.Figure, text: Mapping[str, Any]) -> None:
     """In place: the plot's texts (``core.plot_text``). The title is removed unless ``show_title`` (2026-11-21: no plot titles, on screen
     or in exports); typed axis titles replace the built ones; a sample axis (``layout.meta``) gets the chosen labels."""
     if has_title(fig) and not text.get("show_title"):
+        _drop_title_margin(fig)
         fig.layout.title.text = None
     if text.get("axis_titles"):
         for axis in list(fig.select_xaxes()) + list(fig.select_yaxes()):

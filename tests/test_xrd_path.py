@@ -267,3 +267,35 @@ def test_y_label_modes_in_the_cascade_soc_and_heatmap(series) -> None:
     assert _top_down_ticks(next(a for a in soc_n.figure.select_yaxes() if a.ticktext))[0] == names[ids[2]]
     assert not [a for a in soc_n.figure.layout.annotations if a.name == "kabal-soc-label"]
 
+
+
+def test_cascade_and_heatmap_rows_take_typed_sample_labels(series) -> None:
+    """2026-11-21 (second round): the cascade's and the heatmap's scan ticks are a sample axis: a label typed in Style ▸ Titles & labels
+    replaces that scan's tick (screen and exports); the XRD panel's own label choice stays the mode; the Style mode does not override it."""
+    import plotly.graph_objects as go
+
+    from kabal.core import plot_text as ptx
+    from kabal.core.xrd.processing import ProcessingParams
+    from kabal.ui import app_style
+    from kabal.ui import xrd_render as xr
+    from kabal.ui.app_style import AppStyle, PlotLook
+
+    svc, ids = series
+    prm = ProcessingParams()
+    names = {sid: svc.store.require_scan(sid).name for sid in ids}
+    for fig in (
+        xr.figure_cascade(svc, ids, prm, order="path", y_labels="potential").figure,
+        xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="path", y_labels="potential").figure,
+    ):
+        assert ptx.fixed_mode(fig.layout.meta) == "state_potential"
+        before = _top_down_ticks(fig.layout.yaxis)
+        assert before[0] == "Pristine"
+        look = PlotLook.of(text={"sample_labels": {ids[2]: "Fresh electrode"}, "label_mode": "display_name"})
+        out = app_style.restyle(go.Figure(fig), AppStyle(), None, look)
+        after = _top_down_ticks(out.layout.yaxis)
+        assert after[0] == "Fresh electrode" and after[1:] == before[1:]  # the panel's mode (State + potential) is kept
+    by_name = xr.figure_cascade(svc, ids, prm, order="path", y_labels="name").figure
+    assert ptx.fixed_mode(by_name.layout.meta) == "display_name"
+    out = app_style.restyle(go.Figure(by_name), AppStyle(), None, PlotLook.of(text={}))
+    first = _top_down_ticks(out.layout.yaxis)[0]
+    assert first == ptx._cut(names[ids[2]], 16) and len(first) <= 16  # the name, cut to the XRD tick length

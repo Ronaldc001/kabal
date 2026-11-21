@@ -75,11 +75,12 @@ def test_colour_line_marker_go_into_the_look_and_the_plotspec(app: KabalApp) -> 
     assert row["line"].value == "As built" and row["marker"].value == "As built"
 
 
-def test_legend_icon_opens_the_editor(app: KabalApp) -> None:  # noqa: F811
+def test_series_button_opens_the_editor(app: KabalApp) -> None:  # noqa: F811
+    """2026-11-21 (second round): no ✎ icon beside the legend (it duplicated "✎ Edit legend"); "Series…" opens the editor."""
     _compare(app, "Profile")
     cv = app.compare_view
-    assert cv._legend_edit.active is True
-    cv._legend_edit.clicks += 1
+    assert not hasattr(cv, "_legend_edit")
+    cv._series_btn.clicks += 1
     ed = cv.series_editor
     assert ed.drawer.is_open
     assert not [k for k, r in ed.rows.items() if "kabal-series-focus" in r["panel"].css_classes]

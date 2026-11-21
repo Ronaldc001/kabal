@@ -58,6 +58,7 @@ KIND_LABELS = {
     "xrd_pattern": "XRD pattern", "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
     "xrd_processing": "XRD processing", "xrd_peaks": "XRD peaks", "xrd_phases": "XRD phases", "xrd_compare": "XRD comparison",
     "xrd_cascade": "XRD cascade", "xrd_diff": "XRD difference", "xrd_semiquant": "XRD semi-quantification",
+    "xrd_heatmap": "XRD heatmap vs potential", "xrd_soc": "XRD vs state of charge",
     "xps_overlay": "XPS overlay", "xps_stack": "XPS stacked", "xps_shares": "XPS chemical states",
 }  # fmt: skip
 

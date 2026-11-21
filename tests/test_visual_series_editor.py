@@ -91,20 +91,9 @@ def test_visual_series_editor_from_plot_options_and_legend(page: Page, series_se
     page.wait_for_timeout(600)
     assert page.evaluate(_LEGEND_JS)["hidden"] == 0
 
-    # the ✎ icon next to the legend title opens the editor
-    icon = page.locator(".kabal-one-plot .kabal-legend-edit").first
-    expect(icon).to_be_visible(timeout=5000)
-    ib = icon.bounding_box()
-    lb = page.evaluate("""() => {
-      const deep = (root, out) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT); let n = w.currentNode;
-        while (n) { if (n.classList && n.classList.contains('js-plotly-plot')) out.push(n); if (n.shadowRoot) deep(n.shadowRoot, out); n = w.nextNode(); }
-        return out; };
-      const gd = deep(document, []).filter((g) => g.getBoundingClientRect().width > 0).pop();
-      const r = gd.querySelector('.legend .bg').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height };
-    }""")
-    assert ib and lb["x"] - 30 <= ib["x"] <= lb["x"] + lb["width"] + 30 and lb["y"] - 30 <= ib["y"] <= lb["y"] + 30, (ib, lb)
-    page.screenshot(path=str(ARTIFACTS / "review1114_legend_icon.png"))
-    icon.click()
+    # 2026-11-21 (second round): no ✎ icon beside the legend (it duplicated "✎ Edit legend"); "Series…" opens the editor
+    assert page.locator(".kabal-one-plot .kabal-legend-edit").count() == 0
+    page.locator(".kabal-series-btn .bk-btn").first.click()
     visual_wait.idle(page, start_timeout_ms=500)
     expect(sheet).to_be_visible(timeout=5000)
     rows = page.locator(".kabal-drawer-sheet-series .kabal-series-row")

@@ -86,14 +86,36 @@ def axis_title_for(text: Mapping[str, Any], axis_name: str, built: str) -> str |
 # ---------------------------------------------------------------------------------------------------------- sample axes
 
 
-def sample_axis_meta(axis: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def sample_axis_meta(
+    axis: str, items: Sequence[Mapping[str, Any]], mode: str | None = None, max_chars: int | None = None
+) -> dict[str, Any]:
     """The ``layout.meta`` entry of a sample axis: ``axis`` (``x`` / ``y``) and per sample ``key`` (stable id), ``tick`` (the value it is
-    drawn at: a category or a number), ``labels`` (``{mode: text}`` for :data:`LABEL_MODES`) and ``amber`` (its state is missing)."""
+    drawn at: a category or a number), ``labels`` (``{mode: text}`` for :data:`LABEL_MODES`) and ``amber`` (its state is missing).
+
+    ``mode`` (2026-11-21, second round): the label mode chosen by the plot's own control (the XRD cascade and heatmap have one); it then
+    wins over the look's ``label_mode`` and the Style panel offers only the per-sample labels. ``max_chars``: labels in a mode are cut to
+    that length with "…" (typed labels never are)."""
     rows = []
     for it in items:
         labels = {m: str((it.get("labels") or {}).get(m) or "") for m in LABEL_MODES}
         rows.append({"key": str(it["key"]), "tick": it["tick"], "labels": labels, "amber": bool(it.get("amber"))})
-    return {SAMPLE_AXIS_META: {"axis": axis, "items": rows}}
+    desc: dict[str, Any] = {"axis": axis, "items": rows}
+    if mode in LABEL_MODES:
+        desc["mode"] = mode
+    if max_chars:
+        desc["max_chars"] = int(max_chars)
+    return {SAMPLE_AXIS_META: desc}
+
+
+def fixed_mode(meta: Mapping[str, Any] | None) -> str | None:
+    """The label mode a figure's own control fixed for its sample axis (:func:`sample_axis_meta` ``mode``), else None."""
+    desc = meta.get(SAMPLE_AXIS_META) if isinstance(meta, Mapping) else None
+    mode = desc.get("mode") if isinstance(desc, Mapping) else None
+    return mode if mode in LABEL_MODES else None
+
+
+def _cut(text: str, n: int | None) -> str:
+    return text if not n or len(text) <= n else text[: n - 1].rstrip() + "…"
 
 
 def sample_ticks(meta: Mapping[str, Any], text: Mapping[str, Any], *, html: bool = True) -> tuple[str, list[Any], list[str]] | None:
@@ -103,12 +125,13 @@ def sample_ticks(meta: Mapping[str, Any], text: Mapping[str, Any], *, html: bool
     desc = meta.get(SAMPLE_AXIS_META) if isinstance(meta, Mapping) else None
     if not isinstance(desc, Mapping) or not desc.get("items"):
         return None
-    mode = text.get("label_mode") or DEFAULT_LABEL_MODE
+    mode = fixed_mode(meta) or text.get("label_mode") or DEFAULT_LABEL_MODE
     typed = text.get("sample_labels") or {}
+    cut = desc.get("max_chars")
     vals, texts = [], []
     for it in desc["items"]:
         labels = it.get("labels") or {}
-        label = typed.get(it["key"]) or labels.get(mode) or labels.get("display_name") or it["key"]
+        label = typed.get(it["key"]) or _cut(labels.get(mode) or labels.get("display_name") or it["key"], cut)
         if html and it.get("amber") and it["key"] not in typed and mode in ("state_potential", "potential"):
             label = f"<span style='color:{AMBER}'>{label}</span>"
         vals.append(it["tick"])

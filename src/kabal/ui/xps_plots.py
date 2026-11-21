@@ -183,7 +183,12 @@ def build_fit_figure(
         fig.add_hline(y=0.0, line={"color": "#94a3b8", "width": 1, "dash": "dot"}, row=2, col=1)
     apply_plotly_publication_theme(fig)
     title = label + (" · not fitted since the last change" if (has_fit and stale) else "")
-    top = 50 if note else 30
+    top = 50 if (note or (has_fit and stale)) else 30
+    if has_fit and stale:  # titles are not drawn (2026-11-21): the stale state is said above the plot, where the title was
+        fig.add_annotation(
+            text="Not fitted since the last change", xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom",
+            showarrow=False, font={"size": 11, "color": "#b45309"},
+        )  # fmt: skip
     fig.update_layout(
         showlegend=True, legend={"orientation": "h", "x": 0, "y": -0.2, "yanchor": "top", "font": {"size": 11}},
         margin={"l": 70, "r": 20, "t": top, "b": 115}, title={"text": title, "font": {"size": 13}, "x": 0.02, "y": 0.98, "yanchor": "top"},
